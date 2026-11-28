@@ -16,6 +16,7 @@ liuli-enhanced = { version = "=1.0.0", path = "../liuli-enhanced", optional = tr
 liuli-core = { workspace = true, features = ["host-testing"] }
 
 [features]
+mono = ["liuli-render/mono"]
 controlled-scroll = ["liuli-core/controlled-scroll"]
 misc-fixed = ["liuli-text/misc-fixed"]
 host-testing=["liuli-core/host-testing"]

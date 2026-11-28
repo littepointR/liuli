@@ -12,6 +12,8 @@ pub mod display;
 pub mod dma;
 pub mod drivers;
 mod effects;
+#[cfg(feature = "mono")]
+pub mod mono;
 pub mod pixel;
 pub mod raster;
 pub mod spi;

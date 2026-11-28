@@ -1,6 +1,8 @@
 //! A virtualized, controlled hierarchy for touch, keys and encoders.
 //! Every item has a stable, menu-wide ID. Only the open path is stored in RAM.
 use crate::{ButtonVariant, Theme};
+#[cfg(feature = "mono")]
+pub(crate) mod direct;
 #[cfg(feature = "menu-motion")]
 use crate::{PageTransition, TransitionRole, TransitionStyle};
 use core::num::NonZeroU16;
@@ -68,19 +70,23 @@ struct Level {
     anchor: Option<u16>,
 }
 
+#[cfg(feature = "menu-motion")]
+pub type RetainedTransition = Option<PageTransition>;
+#[cfg(not(feature = "menu-motion"))]
+pub type RetainedTransition = ();
+
 #[derive(Clone)]
-pub struct MenuState<const DEPTH: usize> {
+pub struct MenuState<const DEPTH: usize, T = RetainedTransition> {
     levels: [Level; DEPTH],
     depth: usize,
     viewport: u16,
     row: u16,
     split: bool,
     pending_focus: Option<Key>,
-    #[cfg(feature = "menu-motion")]
-    animation: Option<PageTransition>,
+    _animation: T,
 }
 
-impl<const D: usize> Default for MenuState<D> {
+impl<const D: usize, T: Default> Default for MenuState<D, T> {
     fn default() -> Self {
         assert!(D > 0, "menu depth includes the root level");
         Self {
@@ -90,13 +96,16 @@ impl<const D: usize> Default for MenuState<D> {
             row: 1,
             split: false,
             pending_focus: None,
-            #[cfg(feature = "menu-motion")]
-            animation: None,
+            _animation: T::default(),
         }
     }
 }
 
-impl<const D: usize> MenuState<D> {
+impl<const D: usize, T> MenuState<D, T> {
+    /// Stable identity of the selected item on this level.
+    pub fn selected(&self) -> Option<u16> {
+        self.levels[self.depth].selected
+    }
     /// Number of open branches. The root is depth zero.
     pub fn depth(&self) -> usize {
         self.depth
@@ -110,10 +119,14 @@ impl<const D: usize> MenuState<D> {
     pub fn layout_committed(&mut self) {
         self.pending_focus = None;
     }
+}
+
+#[cfg(feature = "menu-motion")]
+impl<const D: usize> MenuState<D> {
     /// Optional App::animations adapter. Without a clock binding navigation is immediate.
     #[cfg(feature = "menu-motion")]
     pub fn bind_animation(&mut self, key: Key, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
-        bind(key, self.animation.get_or_insert_with(PageTransition::new));
+        bind(key, self._animation.get_or_insert_with(PageTransition::new));
     }
 }
 
@@ -158,9 +171,9 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         }
         items.iter().position(|item| item.id == id)
     }
-    fn level<const D: usize>(
+    fn level<const D: usize, T>(
         &self,
-        state: &MenuState<D>,
+        state: &MenuState<D, T>,
         depth: usize,
     ) -> Option<&'a [MenuItem<'a, A>]> {
         let mut items = self.items;
@@ -176,21 +189,21 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         }
         Some(items)
     }
-    fn scroll_key<const D: usize>(&self, state: &MenuState<D>, depth: usize) -> Key {
+    fn scroll_key<const D: usize, T>(&self, state: &MenuState<D, T>, depth: usize) -> Key {
         let base = depth
             .checked_sub(1)
             .and_then(|d| state.levels[d].selected)
             .map_or(self.key, |id| self.item_key(id));
         Key(base.0 + 2)
     }
-    fn body_height<const D: usize>(&self, state: &MenuState<D>, depth: usize) -> u16 {
+    fn body_height<const D: usize, T>(&self, state: &MenuState<D, T>, depth: usize) -> u16 {
         state.viewport.saturating_sub(if depth > 0 {
             self.header_height(state)
         } else {
             0
         })
     }
-    fn header_height<const D: usize>(&self, state: &MenuState<D>) -> u16 {
+    fn header_height<const D: usize, T>(&self, state: &MenuState<D, T>) -> u16 {
         state.row.min(state.viewport / 2)
     }
 
@@ -223,7 +236,7 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         let mut changed = (height, row, split) != (state.viewport, state.row, state.split);
         #[cfg(feature = "menu-motion")]
         if t.motion.reduced
-            && let Some(animation) = &mut state.animation
+            && let Some(animation) = &mut state._animation
         {
             let previous = animation.frame();
             animation.apply_motion(t.motion, cx.now);
@@ -304,7 +317,7 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         changed
     }
 
-    fn restore<const D: usize>(&self, state: &mut MenuState<D>, items: &[MenuItem<'_, A>]) {
+    fn restore<const D: usize, T>(&self, state: &mut MenuState<D, T>, items: &[MenuItem<'_, A>]) {
         let h = i32::from(self.body_height(state, state.depth));
         let row = i32::from(state.row);
         let level = &mut state.levels[state.depth];
@@ -328,11 +341,19 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         }
     }
 
-    fn displayed<const D: usize>(&self, state: &MenuState<D>) -> core::ops::RangeInclusive<usize> {
+    fn displayed<const D: usize, T>(
+        &self,
+        state: &MenuState<D, T>,
+    ) -> core::ops::RangeInclusive<usize> {
         (state.depth - usize::from(state.is_split()))..=state.depth
     }
 
-    pub fn scroll<const D: usize>(&self, state: &mut MenuState<D>, key: Key, y: i32) -> Change {
+    pub fn scroll<const D: usize, T>(
+        &self,
+        state: &mut MenuState<D, T>,
+        key: Key,
+        y: i32,
+    ) -> Change {
         for d in self.displayed(state) {
             if key == self.scroll_key(state, d)
                 && let Some(items) = self.level(state, d)
@@ -350,7 +371,7 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         }
         Change::Unchanged
     }
-    pub fn can_back<const D: usize>(&self, state: &MenuState<D>, focus: Option<Key>) -> bool {
+    pub fn can_back<const D: usize, T>(&self, state: &MenuState<D, T>, focus: Option<Key>) -> bool {
         let Some(key) = focus else { return false };
         state.depth > 0
             && (key == self.back_key()
@@ -366,6 +387,85 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         event: UiAction,
         t: Theme,
         now: InstantMs,
+    ) -> MenuOutcome<A> {
+        let result = self.navigate(state, event);
+        #[cfg(feature = "menu-motion")]
+        if matches!(result, MenuOutcome::Navigated)
+            && let Some(animation) = &mut state._animation
+        {
+            animation.play_styled(t.motion, TransitionRole::Page, self.motion, now);
+        }
+        #[cfg(not(feature = "menu-motion"))]
+        let _ = (t, now);
+        result
+    }
+
+    /// Select an enabled sibling or dispatch an action using the same stable keys as pointer hits.
+    pub fn input<const D: usize, T>(
+        &self,
+        state: &mut MenuState<D, T>,
+        input: RawInput,
+    ) -> MenuOutcome<A> {
+        let depth = state.depth;
+        let items = self.level(state, depth).unwrap_or(&[]);
+        let level = state.levels[depth];
+        let event = match input {
+            RawInput::Nav(dir @ (NavDir::Next | NavDir::Prev | NavDir::Up | NavDir::Down))
+                if !items.is_empty() =>
+            {
+                let mut i = level.index.min(items.len() - 1);
+                for _ in items {
+                    i = if matches!(dir, NavDir::Next | NavDir::Down) {
+                        (i + 1) % items.len()
+                    } else if i == 0 {
+                        items.len() - 1
+                    } else {
+                        i - 1
+                    };
+                    if items[i].enabled {
+                        state.levels[depth].index = i;
+                        self.restore(state, items);
+                        return MenuOutcome::Navigated;
+                    }
+                }
+                return MenuOutcome::Ignored;
+            }
+            RawInput::Activate => match state.selected() {
+                Some(id) => UiAction {
+                    key: self.item_key(id),
+                    kind: ActionKind::Activate,
+                },
+                None => return MenuOutcome::Ignored,
+            },
+            RawInput::Back => UiAction {
+                key: self.back_key(),
+                kind: ActionKind::Dismiss,
+            },
+            _ => return MenuOutcome::Ignored,
+        };
+        self.navigate(state, event)
+    }
+
+    /// Set a single-pane allocation and reconcile a stable selection after data changes.
+    pub fn arrange<const D: usize, T>(&self, state: &mut MenuState<D, T>, viewport: u16, row: u16) {
+        state.viewport = viewport;
+        state.split = false;
+        state.row = row.max(R);
+        while state.depth > 0 && self.level(state, state.depth).is_none() {
+            state.depth -= 1;
+        }
+        let depth = state.depth;
+        let items = self.level(state, depth).unwrap_or(&[]);
+        if let Some(i) = Self::find(items, state.levels[depth]) {
+            state.levels[depth].index = i;
+        }
+        self.restore(state, items);
+    }
+
+    fn navigate<const D: usize, T>(
+        &self,
+        state: &mut MenuState<D, T>,
+        event: UiAction,
     ) -> MenuOutcome<A> {
         if event.key == self.back_key()
             && matches!(event.kind, ActionKind::Activate | ActionKind::Dismiss)
@@ -402,12 +502,6 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
                 }
             }
         }
-        #[cfg(feature = "menu-motion")]
-        if let Some(animation) = &mut state.animation {
-            animation.play_styled(t.motion, TransitionRole::Page, self.motion, now);
-        }
-        #[cfg(not(feature = "menu-motion"))]
-        let _ = (t, now);
         MenuOutcome::Navigated
     }
 
@@ -551,7 +645,7 @@ impl<A: Copy, const N: usize, const H: u16, const R: u16, const D: usize> Compon
                 })?;
                 #[cfg(feature = "menu-motion")]
                 if d == state.depth
-                    && let Some(animation) = &state.animation
+                    && let Some(animation) = &state._animation
                 {
                     animation.frame().apply(panes, panel)?;
                 }

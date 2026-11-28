@@ -6,6 +6,7 @@ version.workspace = true
 license.workspace = true
 
 [features]
+mono = []
 layers=["liuli-core/layers"]
 surfaces=["liuli-core/surfaces"]
 

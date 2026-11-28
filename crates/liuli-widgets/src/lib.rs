@@ -4,6 +4,8 @@
 pub mod components;
 pub mod controls;
 pub mod data;
+#[cfg(feature = "menu")]
+pub mod flow;
 pub mod ime;
 pub mod inputs;
 #[cfg(feature = "menu")]
