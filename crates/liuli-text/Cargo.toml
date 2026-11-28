@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 liuli-core.workspace = true
+
+[features]
+misc-fixed = []

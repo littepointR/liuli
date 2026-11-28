@@ -1,0 +1,562 @@
+//! A virtualized, controlled hierarchy for touch, keys and encoders.
+//! Every item has a stable, menu-wide ID. Only the open path is stored in RAM.
+use crate::{ButtonVariant, Theme};
+#[cfg(feature = "menu-motion")]
+use crate::{PageTransition, TransitionRole, TransitionStyle};
+use core::num::NonZeroU16;
+use liuli::component::{Component, Demand};
+use liuli::prelude::*;
+
+#[derive(Clone, Copy)]
+pub enum MenuTarget<'a, A> {
+    Branch(&'a [MenuItem<'a, A>]),
+    Action(A),
+}
+
+#[derive(Clone, Copy)]
+pub struct MenuItem<'a, A> {
+    pub id: u16,
+    pub title: &'a str,
+    pub target: MenuTarget<'a, A>,
+    pub icon: IconKind,
+    pub value: Option<&'a str>,
+    pub checked: bool,
+    pub enabled: bool,
+}
+
+impl<'a, A> MenuItem<'a, A> {
+    pub const fn action(id: u16, title: &'a str, action: A) -> Self {
+        Self::new(id, title, MenuTarget::Action(action))
+    }
+    pub const fn branch(id: u16, title: &'a str, children: &'a [Self]) -> Self {
+        Self::new(id, title, MenuTarget::Branch(children))
+    }
+    const fn new(id: u16, title: &'a str, target: MenuTarget<'a, A>) -> Self {
+        Self {
+            id,
+            title,
+            target,
+            icon: IconKind::None,
+            value: None,
+            checked: false,
+            enabled: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuPresentation {
+    #[default]
+    Auto,
+    SinglePane,
+    SplitPane,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuOutcome<A> {
+    Ignored,
+    Navigated,
+    Action(A),
+    DepthLimit,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Level {
+    selected: Option<u16>,
+    index: usize,
+    offset: i32,
+    anchor: Option<u16>,
+}
+
+#[derive(Clone)]
+pub struct MenuState<const DEPTH: usize> {
+    levels: [Level; DEPTH],
+    depth: usize,
+    viewport: u16,
+    row: u16,
+    split: bool,
+    pending_focus: Option<Key>,
+    #[cfg(feature = "menu-motion")]
+    animation: Option<PageTransition>,
+}
+
+impl<const D: usize> Default for MenuState<D> {
+    fn default() -> Self {
+        assert!(D > 0, "menu depth includes the root level");
+        Self {
+            levels: [Level::default(); D],
+            depth: 0,
+            viewport: 0,
+            row: 1,
+            split: false,
+            pending_focus: None,
+            #[cfg(feature = "menu-motion")]
+            animation: None,
+        }
+    }
+}
+
+impl<const D: usize> MenuState<D> {
+    /// Number of open branches. The root is depth zero.
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+    pub fn is_split(&self) -> bool {
+        self.split && self.depth > 0
+    }
+    pub fn offset(&self) -> i32 {
+        self.levels[self.depth].offset
+    }
+    pub fn layout_committed(&mut self) {
+        self.pending_focus = None;
+    }
+    /// Optional App::animations adapter. Without a clock binding navigation is immediate.
+    #[cfg(feature = "menu-motion")]
+    pub fn bind_animation(&mut self, key: Key, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+        bind(key, self.animation.get_or_insert_with(PageTransition::new));
+    }
+}
+
+/// ITEMS bounds siblings per level. HEIGHT and MIN_ROW bound materialized rows on
+/// large datasets. A menu reserves eight keys per item ID, starting at base + 8.
+#[derive(Clone, Copy)]
+pub struct Menu<'a, A, const ITEMS: usize, const HEIGHT: u16 = 536, const MIN_ROW: u16 = 16> {
+    pub key: Key,
+    pub items: &'a [MenuItem<'a, A>],
+    pub back_label: &'a str,
+    pub presentation: MenuPresentation,
+    pub pane_width: Option<u16>,
+    #[cfg(feature = "menu-motion")]
+    pub motion: Option<TransitionStyle>,
+}
+
+impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, R> {
+    pub const fn new(key: Key, items: &'a [MenuItem<'a, A>], back_label: &'a str) -> Self {
+        assert!(R > 0 && H > 0 && key.0 <= u32::MAX - (65536 * 8 + 7));
+        Self {
+            key,
+            items,
+            back_label,
+            presentation: MenuPresentation::Auto,
+            pane_width: None,
+            #[cfg(feature = "menu-motion")]
+            motion: None,
+        }
+    }
+
+    pub const fn item_key(&self, id: u16) -> Key {
+        Key(self.key.0 + (id as u32 + 1) * 8)
+    }
+    pub const fn back_key(&self) -> Key {
+        Key(self.key.0 + 1)
+    }
+
+    fn find(items: &[MenuItem<'a, A>], level: Level) -> Option<usize> {
+        let id = level.selected?;
+        if items.get(level.index).is_some_and(|item| item.id == id) {
+            return Some(level.index);
+        }
+        items.iter().position(|item| item.id == id)
+    }
+    fn level<const D: usize>(
+        &self,
+        state: &MenuState<D>,
+        depth: usize,
+    ) -> Option<&'a [MenuItem<'a, A>]> {
+        let mut items = self.items;
+        for level in &state.levels[..depth] {
+            let item = &items[Self::find(items, *level)?];
+            let MenuTarget::Branch(children) = item.target else {
+                return None;
+            };
+            if !item.enabled {
+                return None;
+            }
+            items = children;
+        }
+        Some(items)
+    }
+    fn scroll_key<const D: usize>(&self, state: &MenuState<D>, depth: usize) -> Key {
+        let base = depth
+            .checked_sub(1)
+            .and_then(|d| state.levels[d].selected)
+            .map_or(self.key, |id| self.item_key(id));
+        Key(base.0 + 2)
+    }
+    fn body_height<const D: usize>(&self, state: &MenuState<D>, depth: usize) -> u16 {
+        state.viewport.saturating_sub(if depth > 0 {
+            self.header_height(state)
+        } else {
+            0
+        })
+    }
+    fn header_height<const D: usize>(&self, state: &MenuState<D>) -> u16 {
+        state.row.min(state.viewport / 2)
+    }
+
+    /// Observe the actual menu allocation and current font, independently of display resolution.
+    pub fn resolve_layout<const D: usize>(
+        &self,
+        state: &mut MenuState<D>,
+        t: Theme,
+        cx: &mut LayoutContext<'_>,
+    ) -> bool {
+        let Some(node) = cx.tree.node_by_key(self.key) else {
+            return false;
+        };
+        let size = node.layout_rect.size();
+        let line = cx.fonts.line_height(t.typography.body);
+        let row = u32::from(t.density.control_height)
+            .max(line + 2 * u32::from(t.density.pad_y))
+            .clamp(R.into(), u16::MAX.into()) as u16;
+        let height = size.height.min(u16::MAX.into()) as u16;
+        let min_width = self
+            .pane_width
+            .map(u32::from)
+            .unwrap_or(10 * line + 2 * u32::from(t.density.pad_x));
+        let split = match self.presentation {
+            MenuPresentation::Auto => size.width >= 2 * min_width + u32::from(t.spacing),
+            MenuPresentation::SinglePane => false,
+            MenuPresentation::SplitPane => true,
+        };
+        let old_row = state.row;
+        let mut changed = (height, row, split) != (state.viewport, state.row, state.split);
+        #[cfg(feature = "menu-motion")]
+        if t.motion.reduced
+            && let Some(animation) = &mut state.animation
+        {
+            let previous = animation.frame();
+            animation.apply_motion(t.motion, cx.now);
+            changed |= previous != animation.frame();
+        }
+        state.viewport = height;
+        state.row = row;
+        state.split = split;
+        let mut items = self.items;
+        for d in 0..=state.depth {
+            let h = i32::from(self.body_height(state, d));
+            let level = &mut state.levels[d];
+            let index = Self::find(items, *level);
+            if let Some(i) = index {
+                changed |= level.index != i;
+                level.index = i;
+            }
+            let old_index = (level.offset / i32::from(old_row)) as usize;
+            let anchor = level
+                .anchor
+                .and_then(|id| {
+                    if items.get(old_index).is_some_and(|item| item.id == id) {
+                        Some(old_index)
+                    } else {
+                        items.iter().position(|item| item.id == id)
+                    }
+                })
+                .unwrap_or(old_index);
+            let extent = (items.len() as i64 * i64::from(row)).min(i64::from(i32::MAX)) as i32;
+            let y = (anchor as i64 * i64::from(row) + i64::from(level.offset % i32::from(old_row)))
+                .clamp(0, i64::from(extent.saturating_sub(h).max(0))) as i32;
+            changed |= y != level.offset;
+            level.offset = y;
+            level.anchor = items.get((y / i32::from(row)) as usize).map(|i| i.id);
+            if d == state.depth {
+                break;
+            }
+            if let Some(item) = index.and_then(|i| items.get(i))
+                && item.enabled
+                && let MenuTarget::Branch(children) = item.target
+            {
+                items = children;
+                continue;
+            }
+            state.depth = d;
+            self.restore(state, items);
+            changed = true;
+            break;
+        }
+        // Retain an edited list's focus by identity. A row that merely left the
+        // virtual window while dragging must not pull the viewport back to it.
+        if state.pending_focus.is_none()
+            && let Some(key) = cx.focus
+            && !cx
+                .tree
+                .node_by_key(key)
+                .is_some_and(|node| node.props.enabled())
+            && let Some(old) = cx.previous_tree.node_by_key(key)
+            && old.kind == NodeKind::Button
+            && let Some(parent) = old.parent.get().map(|i| &cx.previous_tree.nodes[i])
+            && parent.key == self.scroll_key(state, state.depth)
+        {
+            let old_index = ((old.layout_rect.y - parent.layout_rect.y + parent.scroll_y).max(0)
+                / i32::from(old_row)) as usize;
+            let current = items
+                .iter()
+                .position(|item| self.item_key(item.id) == key && item.enabled);
+            if current != Some(old_index) {
+                let previous_offset = state.offset();
+                state.levels[state.depth].index = current.unwrap_or(old_index);
+                self.restore(state, items);
+                changed |= previous_offset != state.offset();
+            }
+        }
+        if let Some(k) = state.pending_focus {
+            cx.requested_focus = Some(k);
+        }
+        changed
+    }
+
+    fn restore<const D: usize>(&self, state: &mut MenuState<D>, items: &[MenuItem<'_, A>]) {
+        let h = i32::from(self.body_height(state, state.depth));
+        let row = i32::from(state.row);
+        let level = &mut state.levels[state.depth];
+        let start = level.index.min(items.len().saturating_sub(1));
+        let nearest = (0..items.len()).find_map(|distance| {
+            [start.checked_sub(distance), start.checked_add(distance)]
+                .into_iter()
+                .flatten()
+                .find(|&i| items.get(i).is_some_and(|item| item.enabled))
+        });
+        if let Some(i) = nearest {
+            level.index = i;
+            level.selected = Some(items[i].id);
+            let top = (i as i64 * i64::from(row)).min(i64::from(i32::MAX - row)) as i32;
+            level.offset = level.offset.clamp((top + row - h).max(0).min(top), top);
+            level.anchor = items.get((level.offset / row) as usize).map(|i| i.id);
+            state.pending_focus = Some(self.item_key(items[i].id));
+        } else {
+            level.selected = None;
+            state.pending_focus = (state.depth > 0).then(|| self.back_key());
+        }
+    }
+
+    fn displayed<const D: usize>(&self, state: &MenuState<D>) -> core::ops::RangeInclusive<usize> {
+        (state.depth - usize::from(state.is_split()))..=state.depth
+    }
+
+    pub fn scroll<const D: usize>(&self, state: &mut MenuState<D>, key: Key, y: i32) -> Change {
+        for d in self.displayed(state) {
+            if key == self.scroll_key(state, d)
+                && let Some(items) = self.level(state, d)
+            {
+                let level = &mut state.levels[d];
+                if y == level.offset {
+                    return Change::Unchanged;
+                }
+                level.offset = y.max(0);
+                level.anchor = items
+                    .get((level.offset / i32::from(state.row)) as usize)
+                    .map(|i| i.id);
+                return Change::View;
+            }
+        }
+        Change::Unchanged
+    }
+    pub fn can_back<const D: usize>(&self, state: &MenuState<D>, focus: Option<Key>) -> bool {
+        let Some(key) = focus else { return false };
+        state.depth > 0
+            && (key == self.back_key()
+                || self.displayed(state).any(|d| {
+                    self.level(state, d)
+                        .is_some_and(|items| items.iter().any(|i| self.item_key(i.id) == key))
+                }))
+    }
+
+    pub fn handle<const D: usize>(
+        &self,
+        state: &mut MenuState<D>,
+        event: UiAction,
+        t: Theme,
+        now: InstantMs,
+    ) -> MenuOutcome<A> {
+        if event.key == self.back_key()
+            && matches!(event.kind, ActionKind::Activate | ActionKind::Dismiss)
+            && state.depth > 0
+        {
+            state.depth -= 1;
+            if let Some(items) = self.level(state, state.depth) {
+                self.restore(state, items);
+            }
+        } else {
+            if event.kind != ActionKind::Activate {
+                return MenuOutcome::Ignored;
+            }
+            let Some((d, i, item)) = self.displayed(state).find_map(|d| {
+                self.level(state, d)?
+                    .iter()
+                    .enumerate()
+                    .find(|(_, item)| self.item_key(item.id) == event.key && item.enabled)
+                    .map(|(i, item)| (d, i, item))
+            }) else {
+                return MenuOutcome::Ignored;
+            };
+            match item.target {
+                MenuTarget::Action(a) => return MenuOutcome::Action(a),
+                MenuTarget::Branch(children) => {
+                    if d + 1 >= D {
+                        return MenuOutcome::DepthLimit;
+                    }
+                    state.levels[d].selected = Some(item.id);
+                    state.levels[d].index = i;
+                    state.depth = d + 1;
+                    state.levels[state.depth] = Level::default();
+                    self.restore(state, children);
+                }
+            }
+        }
+        #[cfg(feature = "menu-motion")]
+        if let Some(animation) = &mut state.animation {
+            animation.play_styled(t.motion, TransitionRole::Page, self.motion, now);
+        }
+        #[cfg(not(feature = "menu-motion"))]
+        let _ = (t, now);
+        MenuOutcome::Navigated
+    }
+
+    pub fn component<'s, const D: usize>(
+        self,
+        state: &'s MenuState<D>,
+        theme: Theme,
+    ) -> impl Component + 's
+    where
+        'a: 's,
+        A: 's,
+    {
+        MenuView {
+            menu: self,
+            state,
+            theme,
+        }
+    }
+}
+
+struct MenuView<'s, 'a, A, const N: usize, const H: u16, const R: u16, const D: usize> {
+    menu: Menu<'a, A, N, H, R>,
+    state: &'s MenuState<D>,
+    theme: Theme,
+}
+
+/// Include both overscan rows and the worst sub-row alignment during a drag.
+const fn window_bound(viewport: u16, row: u16) -> usize {
+    (viewport as usize + row as usize - 1).div_ceil(row as usize) + 2
+}
+
+impl<A: Copy, const N: usize, const H: u16, const R: u16, const D: usize> Component
+    for MenuView<'_, '_, A, N, H, R, D>
+{
+    const DEMAND: Demand = {
+        let visible = window_bound(H, R);
+        let rows = if visible < N { visible } else { N };
+        let list = Demand::LEAF.repeated(rows + 2).enclosed();
+        let pane = list.siblings(Demand::LEAF).enclosed();
+        pane.repeated(if D > 1 { 2 } else { 1 }).enclosed()
+    };
+    fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
+        let Self {
+            menu,
+            state,
+            theme: t,
+        } = self;
+        let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
+        ui.row(menu.key, fill.gap(t.spacing), |panes| {
+            for d in menu.displayed(state) {
+                let items = menu.level(state, d).unwrap_or(&[]);
+                if items.len() > N {
+                    return Err(panes.business_limit(menu.key));
+                }
+                let mounted_bound = window_bound(H, R);
+                let viewport = menu.body_height(state, d);
+                if viewport > H
+                    && items.len() > mounted_bound
+                    && window_bound(viewport, state.row) > mounted_bound
+                {
+                    return Err(panes.business_limit(menu.key));
+                }
+                let scroll = menu.scroll_key(state, d);
+                let panel = Key(scroll.0 + 3);
+                panes.column(panel, fill, |pane| {
+                    if d > 0 {
+                        let title = menu
+                            .level(state, d - 1)
+                            .and_then(|items| items.get(state.levels[d - 1].index))
+                            .map_or("", |item| item.title);
+                        let height = Length::Px(menu.header_height(state).into());
+                        if d == state.depth {
+                            let text =
+                                pane.text_fmt(format_args!("{} {}", menu.back_label, title))?;
+                            pane.button(
+                                menu.back_key(),
+                                t.secondary_button()
+                                    .with_parts(t.parts.resolve(crate::WidgetClass::MENU_BACK))
+                                    .height(height)
+                                    .text(text),
+                            )?;
+                        } else {
+                            let text = pane.text_dyn(title)?;
+                            pane.label(Key(panel.0 + 1), t.caption().height(height).text(text))?;
+                        }
+                    }
+                    let level = state.levels[d];
+                    crate::virtual_window(
+                        pane,
+                        [scroll, Key(scroll.0 + 1), Key(scroll.0 + 2)],
+                        items
+                            .len()
+                            .try_into()
+                            .map_err(|_| BuildError::InvalidRange)?,
+                        NonZeroU16::new(state.row.max(R)).unwrap(),
+                        level.offset,
+                        menu.body_height(state, d),
+                        t.scroll_policy(ScrollPolicy::FREE),
+                        NodeProps::scroll_offset,
+                        |list, index| {
+                            let item = &items[index as usize];
+                            let text = if let Some(value) = item.value {
+                                list.text_fmt(format_args!("{}  {}", item.title, value))?
+                            } else {
+                                list.text_dyn(item.title)?
+                            };
+                            let selected = d < state.depth && level.selected == Some(item.id);
+                            let style = t
+                                .button_state(
+                                    if selected {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    },
+                                    item.enabled,
+                                )
+                                .with_parts(t.parts.resolve(crate::WidgetClass::MENU_ITEM));
+                            let icon = match (item.checked, item.icon, item.target) {
+                                (true, _, _) => IconKind::Check,
+                                (_, IconKind::None, MenuTarget::Branch(_)) => {
+                                    IconKind::ChevronRight
+                                }
+                                _ => item.icon,
+                            };
+                            list.button(
+                                menu.item_key(item.id),
+                                NodeProps {
+                                    height: Length::Px(state.row.max(R).into()),
+                                    text,
+                                    icon,
+                                    checked: selected || item.checked,
+                                    enabled: item.enabled,
+                                    max_lines: 1,
+                                    ellipsis: true,
+                                    text_align: TextAlign::Start,
+                                    ..style
+                                },
+                            )
+                        },
+                    )
+                })?;
+                #[cfg(feature = "menu-motion")]
+                if d == state.depth
+                    && let Some(animation) = &state.animation
+                {
+                    animation.frame().apply(panes, panel)?;
+                }
+            }
+            Ok(())
+        })
+    }
+}

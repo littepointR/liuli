@@ -748,14 +748,26 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
 
     fn commit_view_once(&mut self, now: InstantMs) -> Result<(), BuildError> {
         self.build_key = None;
-        self.build_draft()?;
-        self.commit_draft(now)
+        if !A::ADAPTIVE_LAYOUT {
+            self.build_draft()?;
+            return self.commit_draft(now).map(|_| ());
+        }
+        for _ in 0..4 {
+            self.build_draft()?;
+            if self.commit_draft(now)? {
+                return Ok(());
+            }
+        }
+        let error = BuildError::Layout(liuli_core::capacity::LayoutError::UnstableViewport);
+        self.view_pending = true;
+        self.last_build_error = Some(error);
+        Err(error)
     }
 
     // The application view and reconciliation both need stack scratch. Run them
     // in separate frames so their peaks do not add up on small MCU targets.
     #[inline(never)]
-    fn commit_draft(&mut self, now: InstantMs) -> Result<(), BuildError> {
+    fn commit_draft(&mut self, now: InstantMs) -> Result<bool, BuildError> {
         let old_page = self.active_page;
         let new_page = A::page_id(&self.model);
         let page_switched = self.has_committed_once && old_page != new_page;
@@ -834,6 +846,21 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             }
         };
 
+        let mut requested_focus = None;
+        if A::ADAPTIVE_LAYOUT {
+            let mut layout = liuli_core::view::LayoutContext {
+                now,
+                previous_tree: active_tree,
+                tree: cand_tree,
+                fonts: &self.fonts,
+                focus: cand_focus.focused_key(),
+                requested_focus: None,
+            };
+            if A::resolve_layout(&mut self.model, &mut layout) {
+                return Ok(false);
+            }
+            requested_focus = layout.requested_focus;
+        }
         if outcome.capture_target_invalidated {
             cand_pointer.set_active_id(None);
             cand_pointer.capture = CaptureKind::None;
@@ -931,6 +958,23 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             }
         }
 
+        if let Some(key) = requested_focus
+            && Some(key) != cand_focus.focused_key()
+            && let Some(slot) = cand_tree.find_slot_by_key(key)
+            && cand_focus.is_slot_eligible_in_scope(cand_tree, slot)
+        {
+            if let Some(old) = self.storage.focus.focused_slot(active_tree) {
+                self.storage.cand_damage.add(
+                    active_tree.nodes[usize::from(old)].visible_rect,
+                    self.screen,
+                );
+            }
+            self.storage
+                .cand_damage
+                .add(cand_tree.nodes[usize::from(slot)].visible_rect, self.screen);
+            cand_focus.editing = false;
+            cand_focus.set_focused_key(Some(key));
+        }
         let focus_info = PaintFocusInfo {
             focused_slot: cand_focus.focused_slot(cand_tree),
             ring_visible: cand_focus.ring_visible,
@@ -1026,7 +1070,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.last_content_focus = Some(k);
         }
 
-        Ok(())
+        A::layout_committed(&mut self.model);
+        Ok(true)
     }
 
     pub fn reemit_commands(&mut self) -> Result<(), TransactionError<()>> {
@@ -1443,8 +1488,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         };
         let had_local_damage = !self.storage.cand_damage.is_empty();
 
-        let message = effective_action
-            .and_then(|act| A::on_action(&self.model, act))
+        let local_back = effective_action
+            .filter(|act| {
+                input == RawInput::Back
+                    && act.kind == liuli_core::input::ActionKind::Dismiss
+                    && cur_tree.modal.is_none()
+            })
+            .and_then(|_| A::local_back(&self.model, self.storage.focus.focused_key()));
+        let consumed = consumed || local_back.is_some();
+        let message = local_back
+            .or_else(|| effective_action.and_then(|act| A::on_action(&self.model, act)))
             .or_else(|| pointer_ev.and_then(|(k, ev)| A::on_pointer(&self.model, k, ev)));
         // Focus may reveal more than one nested viewport in a single input transaction.
         let mut rebuild = false;

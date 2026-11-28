@@ -9,6 +9,49 @@ use liuli_widgets::{
 pub const LIST: Key = Key(720);
 pub const IMAGE: Key = Key(732);
 pub const TICKS: Key = Key(712);
+pub(super) const MENU: Key = Key(10000);
+
+#[derive(Clone, Copy)]
+enum Setting {
+    Level(i16),
+    Glass,
+}
+
+/// Build labels and checked states from business data; navigation is owned by the widget.
+fn with_menu<T>(
+    zh: bool,
+    value: i16,
+    glass: bool,
+    f: impl FnOnce(widgets::Menu<'_, Setting, 3>) -> T,
+) -> T {
+    use widgets::MenuItem as Item;
+    let levels = [
+        Item {
+            checked: value == 25,
+            ..Item::action(4, if zh { "低预设" } else { "Low" }, Setting::Level(25))
+        },
+        Item {
+            checked: value == 75,
+            ..Item::action(5, if zh { "高预设" } else { "High" }, Setting::Level(75))
+        },
+    ];
+    let presets = [Item::branch(3, if zh { "数值" } else { "Level" }, &levels)];
+    let display = [
+        Item {
+            checked: glass,
+            ..Item::action(6, if zh { "透明" } else { "Glass" }, Setting::Glass)
+        },
+        Item {
+            enabled: false,
+            ..Item::action(7, if zh { "禁用" } else { "Unavailable" }, Setting::Glass)
+        },
+    ];
+    let items = [
+        Item::branch(1, if zh { "预设" } else { "Presets" }, &presets),
+        Item::branch(2, if zh { "图形" } else { "Display" }, &display),
+    ];
+    f(widgets::Menu::new(MENU, &items, "<"))
+}
 const ART: Key = Key(8803);
 const CARD_COMPOSITION: SurfaceComposition = SurfaceComposition {
     clip_content: true,
@@ -55,6 +98,7 @@ pub enum SamplePage {
     Graphics,
     Keyboard,
     Buttons,
+    Menu,
 }
 
 struct SampleView<'a> {
@@ -62,7 +106,7 @@ struct SampleView<'a> {
     zh: bool,
 }
 
-fn pages<'a>(zh: bool) -> [widgets::TabPage<SamplePage, SampleView<'a>>; 5] {
+fn pages<'a>(zh: bool) -> [widgets::TabPage<SamplePage, SampleView<'a>>; 6] {
     [
         widgets::TabPage::new(
             SamplePage::Controls,
@@ -94,11 +138,22 @@ fn pages<'a>(zh: bool) -> [widgets::TabPage<SamplePage, SampleView<'a>>; 5] {
             TextRef::Static(if zh { "按钮" } else { "Buttons" }),
             |v: &SampleView, t, ui| v.samples.buttons(ui, t, v.zh),
         ),
+        widgets::TabPage::new(
+            SamplePage::Menu,
+            Key(798),
+            TextRef::Static(if zh { "选单" } else { "Menu" }),
+            |v: &SampleView, t, ui| {
+                with_menu(v.zh, v.samples.value, v.samples.glass, |menu| {
+                    ui.show(menu.component(&v.samples.menu, t))
+                })
+            },
+        ),
     ]
 }
 
 #[derive(Clone)]
 pub struct Samples {
+    pub menu: widgets::MenuState<3>,
     pub page: SamplePage,
     pub value: i16,
     pub last_button: Option<usize>,
@@ -127,6 +182,7 @@ pub struct Samples {
 impl Samples {
     pub(super) fn new() -> Self {
         Self {
+            menu: widgets::MenuState::default(),
             page: SamplePage::Controls,
             value: 25,
             last_button: None,
@@ -192,6 +248,18 @@ impl Samples {
             }
             return Change::View;
         }
+        if self.page == SamplePage::Menu {
+            let result = with_menu(false, self.value, self.glass, |m| {
+                m.handle(&mut self.menu, ev, _theme, now)
+            });
+            match result {
+                widgets::MenuOutcome::Action(Setting::Level(value)) => self.set_value(value),
+                widgets::MenuOutcome::Action(Setting::Glass) => self.glass = !self.glass,
+                widgets::MenuOutcome::Navigated => (),
+                _ => return Change::Unchanged,
+            }
+            return Change::View;
+        }
         match (ev.key, ev.kind) {
             (_, ActionKind::Dismiss) if self.confirm => self.confirm = false,
             (KNOB | TICKS | Key(713), ActionKind::Adjust(delta)) => {
@@ -248,6 +316,24 @@ impl Samples {
 
     pub(super) fn accepts_text(&self, key: Key) -> bool {
         self.page == SamplePage::Keyboard && key == FIELD
+    }
+    pub(super) fn menu_layout(&mut self, t: Theme, cx: &mut LayoutContext<'_>) -> bool {
+        with_menu(false, self.value, self.glass, |m| {
+            m.resolve_layout(&mut self.menu, t, cx)
+        })
+    }
+    pub(super) fn menu_back(&self, focus: Option<Key>) -> Option<UiAction> {
+        with_menu(false, self.value, self.glass, |m| {
+            m.can_back(&self.menu, focus).then_some(UiAction {
+                key: m.back_key(),
+                kind: ActionKind::Dismiss,
+            })
+        })
+    }
+    pub(super) fn menu_scroll(&mut self, key: Key, y: i32) -> Change {
+        with_menu(false, self.value, self.glass, |m| {
+            m.scroll(&mut self.menu, key, y)
+        })
     }
     pub(super) fn text(&mut self, key: Key, input: TextInput<'_>) -> Option<Change> {
         self.accepts_text(key).then(|| {

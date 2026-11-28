@@ -12,6 +12,48 @@ use liuli_widgets::TransitionKind;
 mod tabs;
 
 #[test]
+fn menu_gallery_opens_branches_applies_a_preset_and_returns() {
+    for (size, trace) in [
+        (
+            Size::new(240, 536),
+            include_str!("fixtures/portrait-menu.trace"),
+        ),
+        (
+            Size::new(800, 480),
+            include_str!("fixtures/h743-menu.trace"),
+        ),
+    ] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        for line in trace.lines().skip(1) {
+            liuli_sim::preview::replay_trace(&mut app, &format!("liuli-trace 1\n{line}")).unwrap();
+            if line == "2932 tick" {
+                assert_eq!(app.engine().model().samples.value, 75);
+                assert_eq!(app.engine().model().samples.menu.depth(), 2);
+                assert_eq!(
+                    app.engine().model().samples.menu.is_split(),
+                    size.width == 800
+                );
+            }
+            if line == "3000 kind=back" {
+                assert_eq!(app.engine().focus().focused_key(), Some(Key(10032)));
+            }
+        }
+        assert_eq!(app.engine().model().samples.value, 75);
+        assert_eq!(app.engine().model().samples.menu.depth(), 0);
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(10016)));
+    }
+}
+
+#[test]
 fn portrait_and_landscape_mount_the_same_catalog() {
     let catalog = |size| {
         let mut store = Storage::new();

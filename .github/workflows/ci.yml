@@ -89,9 +89,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: rustup target add thumbv7em-none-eabihf
+      - run: rustup target add thumbv7em-none-eabihf thumbv8m.main-none-eabi
       - run: cargo fetch --locked
       - run: cargo fetch --locked --manifest-path boards/fk743m2-iit6/Cargo.toml
+      - run: cargo fetch --locked --manifest-path boards/nucleo-u545re-q/Cargo.toml
       - run: cargo test --workspace --all-features --release --locked
       - run: cargo run -p liuli-fontpack --locked -- verify --project apps/liuli-alarms/assets/fonts.toml
       - run: python checks/package-sdk.py --fetch-toolchain-inputs

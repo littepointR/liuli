@@ -6,6 +6,10 @@ pub mod controls;
 pub mod data;
 pub mod ime;
 pub mod inputs;
+#[cfg(feature = "menu")]
+pub mod menu;
+#[cfg(feature = "menu")]
+pub use menu::{Menu, MenuItem, MenuOutcome, MenuPresentation, MenuState};
 mod pinyin_dict;
 pub mod style;
 pub mod tabs;
@@ -176,6 +180,31 @@ pub fn virtual_list_with_policy(
     offset: i32,
     viewport: u16,
     policy: ScrollPolicy,
+    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    virtual_window(
+        ui,
+        keys,
+        count,
+        row_height,
+        offset,
+        viewport,
+        policy,
+        NodeProps::initial_scroll_offset,
+        row,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn virtual_window(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    row_height: core::num::NonZeroU16,
+    offset: i32,
+    viewport: u16,
+    policy: ScrollPolicy,
+    position: impl FnOnce(NodeProps, i32) -> NodeProps,
     mut row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let h = u32::from(row_height.get());
@@ -197,7 +226,7 @@ pub fn virtual_list_with_policy(
         align_cross: Align::Stretch,
         ..NodeProps::new()
     };
-    ui.scroll_y(keys[0], props.initial_scroll_offset(y as i32), |list| {
+    ui.scroll_y(keys[0], position(props, y as i32), |list| {
         let spacer = |height| NodeProps {
             height: Length::Px(height),
             width: Length::Px(1),

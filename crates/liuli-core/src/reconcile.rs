@@ -173,7 +173,9 @@ pub fn reconcile_into(
         }
         node.kind = d.kind;
         node.props = d.props;
-        if old_slot == NO_MAP && matches!(d.kind, NodeKind::ScrollX | NodeKind::ScrollY) {
+        if matches!(d.kind, NodeKind::ScrollX | NodeKind::ScrollY)
+            && (old_slot == NO_MAP || d.props.controls_scroll())
+        {
             node.scroll_y = d.props.initial_scroll();
         }
         node.motion = d.motion;
@@ -252,6 +254,7 @@ pub fn reconcile_into(
         let op = &old.props;
         let np = &node.props;
         let structural_changed = op.width != np.width
+            || (cfg!(feature = "controlled-scroll") && old.scroll_y != node.scroll_y)
             || op.height != np.height
             || op.padding != np.padding
             || op.gap != np.gap

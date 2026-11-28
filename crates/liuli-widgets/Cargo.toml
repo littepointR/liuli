@@ -14,4 +14,6 @@ liuli-settings.workspace = true
 liuli-sim={version="=1.0.0",path="../../host/liuli-sim",default-features=false}
 
 [features]
+menu = ["liuli/controlled-scroll"]
+menu-motion = ["menu"]
 scene-planner = ["liuli/scene-planner"]

@@ -401,6 +401,7 @@ pub enum ShowcaseMsg {
     SamplePointer(Key, PointerEvent),
     ImageGesture(TransformGesture),
     ListOffset(i32),
+    MenuOffset(Key, i32),
     SetMotion(liuli_widgets::Motion),
     ToggleLocal,
     ToggleIndicator,
@@ -433,10 +434,26 @@ pub struct ShowcaseApp;
 impl App for ShowcaseApp {
     type Model = ShowcaseModel;
     type Msg = ShowcaseMsg;
+    const ADAPTIVE_LAYOUT: bool = true;
+    fn resolve_layout(m: &mut ShowcaseModel, cx: &mut LayoutContext<'_>) -> bool {
+        m.tab == ShowcaseTab::Widgets
+            && m.samples.page == SamplePage::Menu
+            && m.samples.menu_layout(m.theme(), cx)
+    }
+    fn layout_committed(m: &mut ShowcaseModel) {
+        m.samples.menu.layout_committed();
+    }
+    fn local_back(m: &ShowcaseModel, focus: Option<Key>) -> Option<ShowcaseMsg> {
+        if m.tab == ShowcaseTab::Widgets && m.samples.page == SamplePage::Menu {
+            return m.samples.menu_back(focus).map(ShowcaseMsg::SampleAction);
+        }
+        None
+    }
 
     fn animations(model: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
         bind(Key(50), &mut model.transition);
         bind(Key(475), &mut model.preview);
+        model.samples.menu.bind_animation(samples::MENU, bind);
     }
 
     fn scroll_controller(model: &mut Self::Model, key: Key) -> Option<&mut ScrollPhysics> {
@@ -455,6 +472,7 @@ impl App for ShowcaseApp {
                 model.samples.offset = y;
                 Change::View
             }
+            ShowcaseMsg::MenuOffset(k, y) => model.samples.menu_scroll(k, y),
             ShowcaseMsg::SetMotion(motion) => {
                 model.motion = motion;
                 model.transition.apply_motion(motion, now);
@@ -712,6 +730,12 @@ impl App for ShowcaseApp {
     }
 
     fn on_scroll(model: &Self::Model, key: Key, offset: i32) -> Option<Self::Msg> {
+        if model.tab == ShowcaseTab::Widgets
+            && model.samples.page == SamplePage::Menu
+            && key.0 >= samples::MENU.0
+        {
+            return Some(ShowcaseMsg::MenuOffset(key, offset));
+        }
         (model.tab == ShowcaseTab::Widgets && key == samples::LIST)
             .then_some(ShowcaseMsg::ListOffset(offset))
     }

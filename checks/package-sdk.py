@@ -72,6 +72,7 @@ def package(output, fetch=False):
         stage.mkdir()
         vendor = stage / "vendor"
         cargo("vendor", "--locked", "--offline", "--sync", str(ROOT/"boards/fk743m2-iit6/Cargo.toml"),
+              "--sync", str(ROOT/"boards/nucleo-u545re-q/Cargo.toml"),
               "--versioned-dirs", str(vendor))
         lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
         for pkg in (p for p in lock["package"] if "source" not in p):
@@ -92,6 +93,14 @@ def package(output, fetch=False):
         (stage/"tools").mkdir()
         for script in ("check-ui.py", "export-touch-trace.py", "build-ui.py"):
             shutil.copyfile(ROOT/"tools"/script, stage/"tools"/script)
+        nucleo = stage / "boards/nucleo-u545re-q"
+        shutil.copytree(ROOT / "boards/nucleo-u545re-q", nucleo, ignore=shutil.ignore_patterns("target", "__pycache__"))
+        nucleo_manifest = nucleo / "Cargo.toml"
+        contents = nucleo_manifest.read_text()
+        contents = contents.replace('path = "../../crates/liuli", ', "")
+        contents = contents.replace('path = "../../crates/liuli-widgets", ', "")
+        nucleo_manifest.write_text(contents)
+        (nucleo / "Cargo.lock").unlink()
         fk743 = stage / "boards/fk743m2-iit6"
         shutil.copytree(ROOT / "boards/fk743m2-iit6", fk743,
                         ignore=shutil.ignore_patterns("target", "__pycache__"))
@@ -145,6 +154,21 @@ def package(output, fetch=False):
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)
         cargo("generate-lockfile", "--offline", cwd=fk743, env=env)
+        cargo("generate-lockfile", "--offline", cwd=nucleo, env=env)
+        cargo("test", "--lib", "--locked", "--offline", cwd=nucleo, env=env)
+        fixed_fonts = vendor / f"liuli-text-{VERSION}" / "fonts/misc-fixed"
+        subprocess.run([sys.executable, str(fixed_fonts/"generate.py"),
+                        str(vendor/"embedded-graphics-0.8.2/fonts/src"), "--check"], check=True)
+        nucleo_cmd = [sys.executable, str(stage/"tools/build-ui.py"), "--app", str(nucleo_manifest), "--locked", "--offline"]
+        subprocess.run([*nucleo_cmd, "--action", "run", "--", "--example", "reference", "--release", "--",
+                        str(Path(scratch)/"oled-frames")], cwd=nucleo, env=env, check=True)
+        m33 = "thumbv8m.main-none-eabi"
+        m33_lib = Path(subprocess.check_output(["rustc", "--print", "target-libdir", "--target", m33], text=True).strip())
+        if any(m33_lib.glob("libcore-*.rlib")):
+            subprocess.run([*nucleo_cmd, "--", "--bin", "oled", "--release", "--target", m33],
+                           cwd=nucleo, env=env, check=True)
+            (nucleo/"firmware").mkdir()
+            shutil.copyfile(Path(env["CARGO_TARGET_DIR"])/m33/"release/oled", nucleo/"firmware/oled.elf")
         # Cross-build the extracted MCU consumer when the target is installed.
         installed = subprocess.check_output(["rustc", "--print", "target-libdir", "--target",
                                              "thumbv7em-none-eabihf"], text=True).strip()
@@ -221,11 +245,11 @@ def package(output, fetch=False):
                         "--offline", "--", "--release"], cwd=consumer, env=env, check=True)
         subprocess.run([str(Path(env["CARGO_TARGET_DIR"])/"release"/("planned-product"+exe_suffix)),
                         str(app/"assets/body.lf4")], cwd=consumer, env=env, check=True)
-        cargo("test", "--offline", cwd=widgets, env=env)
+        cargo("test", "--offline", "--features", "menu", cwd=widgets, env=env)
         cargo("test", "--offline", "--release", "--features", "desktop,enhanced,part-painters",
               "--test", "showcase", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=board / "rust", env=env)
-        cargo("doc", "--offline", "--no-deps", "--features", "enhanced", "-p", "liuli-alarms",
+        cargo("doc", "--offline", "--no-deps", "--features", "enhanced,liuli-widgets/menu-motion", "-p", "liuli-alarms",
               "-p", "liuli","-p","liuli-core","-p","liuli-text","-p","liuli-render",
               "-p","liuli-enhanced","-p","liuli-widgets",cwd=product,env=env)
         cargo("doc", "--offline", "--no-deps", "--lib", cwd=vendor/f"liuli-sim-{VERSION}", env=env)

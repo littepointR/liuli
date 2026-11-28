@@ -81,6 +81,39 @@ tabs.view(column, [Key(10), Key(20)], model, theme)?;
 
 布局引擎根据父约束和字体度量产生矩形。绘制和命中都使用布局产生的裁剪范围。控件库拥有语义、可选项与事件契约；应用声明页面、数据和业务更新。具有共同测量、输入或焦点语义的需求在相应库层实现，Demo 使用公开接口。修改这些契约时，用一个独立消费者测试及一条真实应用入口回放验证。页签回归同时覆盖临界宽度相差一像素、长标题、焦点、挂载和横滚；H743 验收比对范围包括顶栏标题及两侧操作。
 
+### 多级菜单
+
+给 `liuli-widgets` 启用 `menu` 特性。每个条目有一个在整棵菜单中唯一的 `u16` ID。分支借用子条目切片，叶子返回应用定义的动作。切片可以来自 Flash 中的常量，也可以由模型按需提供。条目支持图标、当前值、勾选和禁用状态。
+
+```rust
+use liuli::prelude::Key;
+use liuli_widgets::{Menu, MenuItem, MenuState};
+
+#[derive(Clone, Copy)]
+enum Command { Silent, Normal }
+const VOLUME: &[MenuItem<Command>] = &[
+    MenuItem::action(2, "Silent", Command::Silent),
+    MenuItem::action(3, "Normal", Command::Normal),
+];
+const SETTINGS: &[MenuItem<Command>] = &[MenuItem::branch(1, "Volume", VOLUME)];
+const MENU: Menu<'static, Command, 2> = Menu::new(Key(10000), SETTINGS, "Back");
+// 在模型中保存 MenuState<2>，两层包含根层。
+// 在有确定可用高度的容器里调用 ui.show(MENU.component(&model.menu, theme))。
+```
+
+| 应用入口 | 接入方式 |
+|---|---|
+| 布局 | 设置 `App::ADAPTIVE_LAYOUT = true`，在 `resolve_layout` 中转发给 `MENU.resolve_layout`，在 `layout_committed` 中调用状态的同名方法。菜单按容器分到的宽度、当前字体行高和主题间距选择单双栏。在候选布局内完成切换后才提交一帧。 |
+| 动作与返回 | 在 `update` 中交给 `MENU.handle`。收到 `MenuOutcome::Action(command)` 时更新业务模型。在 `local_back` 中用 `MENU.can_back` 检查当前焦点，只有它能返回时才向 `MENU.back_key()` 发送 `Dismiss`。引擎先处理编辑和模态框。 |
+| 滚动 | 将 `on_scroll` 的键和像素偏移转发给 `MENU.scroll`。父层保存可见条目锚点与行内偏移，返回时可恢复原位置。 |
+| 外观与动效 | 将局部主题传给组件和布局解析，使用 `WidgetClass::MENU_ITEM` 和 `MENU_BACK` 定制部件。需要层级切换动画时，启用 `menu-motion` 特性，并在 `App::animations` 中调用 `model.menu.bind_animation(MENU.key, bind)`。动画使用主题的页面转场，支持 `MENU.motion` 局部覆盖和减少动态效果。 |
+
+`MenuPresentation` 可选 `Auto`、`SinglePane` 或 `SplitPane`，`pane_width` 可覆盖自动模式的最小栏宽。双栏展示上一级和当前层，可以直接点上一级的同级分支。根层只有一栏。
+
+`Menu<Command, ITEMS, HEIGHT, MIN_ROW>` 的容量参数分别表示每层条目业务上限、规划用最大视口高度和最小行高。后两项默认 536 和 16 像素。规划器根据可见行和两侧预取行推导节点数。菜单键及各条目派生的键须与同场景的其他控件错开。使用 `item_key(id)` 可在检查器中定位真实行按钮。
+
+完整的公开接口消费者见 SDK 控件包中的 `tests/menu.rs`。Widget Demo 的「控件 → 选单」提供两份 `liuli-trace 1` 夹具，分别为 `tests/fixtures/portrait-menu.trace` 和 `h743-menu.trace`。
+
 ### 控件布局与部件样式
 
 控件通过 `NodeProps` 声明所需宽高，父容器分配空间，命中和焦点使用排版后的控件边界。需要单独限制页签时，在声明页签栏后用稳定键调用 `set_layout_constraints(key, min_w, max_w, min_h, max_h)`。例如将宽度的上下限均设为 `Some(80)`，就能让该页签在有足够空间时保持 80 像素宽。外边距参与排版，`set_offset` 在排版结果上移动控件及其命中区域。
@@ -253,6 +286,15 @@ let spec = SurfaceSpec::FLOATING.with_composition(&CARD);
 两档都支持 `ShadowSource::Outline`，从表面轮廓投影。增强档还支持 `ShadowSource::Content`，从合成后的子树透明度投影，适用于有透明孔洞的图标或图片。为基础档声明带内容投影的阴影会返回 `BuildError::UnsupportedEffect`。阴影可以延伸出布局框，最终输出仍受父级可见区域约束。引擎在表面移动或移除时同时考虑旧、新阴影范围。
 
 ## 字库与图片
+
+单色屏应用可在 `liuli` 依赖中启用 `features = ["misc-fixed"]`，使用原生单色点阵的可打印 ASCII 字库。下面的配置用 6×10 Medium 作正文，8×13 Bold 作标题。标题控件通过 `.font(FontId::Title20)` 选择标题槽位，实际尺寸由槽位绑定的字型决定。[U545 实板示例](nucleo-u545re-q.md)
+
+~~~rust
+use liuli::prelude::FontSet;
+use liuli::text::misc_fixed::{bold_8x13, medium_6x10};
+
+let fonts = FontSet::single(medium_6x10()).with_title(bold_8x13());
+~~~
 
 device-ui/assets/fonts.toml 中的 source、charset 和 output 都相对配置文件。每个 [[font]] 提供源字体、Unicode 字符集文件、字号和一个源字体具备的回退字符。budget 限制所有槽位生成的总字节数。把纯数字项目的 fallback 设置为项目中已有的字符即可；配置文件支持多项和自定义像素字号。
 

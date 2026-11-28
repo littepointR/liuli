@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "liuli-nucleo-u545"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata.liuli]
+capacity-example = "oled-capacity"
+
+[dependencies]
+liuli-widgets = { path = "../../crates/liuli-widgets", version = "=1.0.0", features = ["menu"] }
+liuli = { path = "../../crates/liuli", version = "=1.0.0", features = ["misc-fixed"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m-rt = "0.7.5"
+
+[dev-dependencies]
+embedded-graphics = "=0.8.2"
+liuli = { path = "../../crates/liuli", version = "=1.0.0", features = ["host-testing"] }
+
+[features]
+diagnostics = []
+
+[[bin]]
+name = "oled"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[example]]
+name = "oled-capacity"
+required-features = ["liuli/scene-planner"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

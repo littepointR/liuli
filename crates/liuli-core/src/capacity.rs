@@ -114,6 +114,7 @@ pub enum BuildError {
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum LayoutError {
+    UnstableViewport,
     InvalidScrollFill,
     EmptyTree,
 }

@@ -5,6 +5,8 @@ pub mod cache;
 pub mod coverage;
 pub mod font;
 pub mod layout;
+#[cfg(feature = "misc-fixed")]
+pub mod misc_fixed;
 pub mod storage;
 
 pub use cache::{FontCacheStats, GlyphPoolCache, MetricsCache, StreamingFont};

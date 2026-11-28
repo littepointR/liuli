@@ -21,6 +21,7 @@ pub mod prelude {
     pub use embedded_graphics_core::pixelcolor::{PixelColor, Rgb565};
     pub use embedded_graphics_core::primitives::Rectangle;
     pub use liuli_core::scene::{Scene, layout, scene};
+    pub use liuli_core::view::LayoutContext;
 
     pub use liuli_core::animation::{
         Animation, CubicBezier, Curve, Keyframe, Keyframes, Playback, Repeat, StyleCurve, Timing,

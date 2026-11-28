@@ -28,6 +28,17 @@ pub struct PageRestore {
     pub focus_key: Option<Key>,
 }
 
+/// Geometry from a candidate layout, before any pixels or focus changes are published.
+/// Adaptive components read their externally sized host and may select a different subtree.
+pub struct LayoutContext<'a> {
+    pub now: InstantMs,
+    pub previous_tree: &'a crate::node::RetainedTree,
+    pub tree: &'a crate::node::RetainedTree,
+    pub fonts: &'a dyn crate::layout::TextMeasurer,
+    pub focus: Option<Key>,
+    pub requested_focus: Option<Key>,
+}
+
 pub trait App {
     type Model;
     type Msg;
@@ -35,6 +46,20 @@ pub trait App {
     fn update(model: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change;
     fn view(model: &Self::Model) -> impl crate::scene::Scene;
     fn on_action(model: &Self::Model, event: UiAction) -> Option<Self::Msg>;
+
+    /// Opt in when mounting components that depend on their allocated viewport.
+    const ADAPTIVE_LAYOUT: bool = false;
+    /// Return true only when another build is needed. Observed hosts must have
+    /// a size independent of their adaptive content.
+    fn resolve_layout(_model: &mut Self::Model, _layout: &mut LayoutContext<'_>) -> bool {
+        false
+    }
+    fn layout_committed(_model: &mut Self::Model) {}
+
+    /// Give the focused component first refusal of Back after editing and modal handling.
+    fn local_back(_model: &Self::Model, _focus: Option<Key>) -> Option<Self::Msg> {
+        None
+    }
 
     /// Visit model-owned animations, including inactive ones. The engine advances them,
     /// coalesces wakeups and cancels a binding when its node leaves the committed tree.
@@ -641,6 +666,8 @@ pub enum TabLayout {
 }
 
 const SCROLL_OFFSET_PRESENT: i16 = i16::MIN;
+#[cfg(feature = "controlled-scroll")]
+const SCROLL_OFFSET_CONTROLLED: i16 = i16::MIN + 1;
 
 fn pack_payload(bits: u32) -> (i16, i16) {
     let [a, b, c, d] = bits.to_le_bytes();
@@ -1024,6 +1051,15 @@ impl NodeProps {
         self.step = SCROLL_OFFSET_PRESENT;
         (self.min, self.max) = pack_payload(offset.max(0) as u32);
         self
+    }
+    /// A model-owned offset. Pair this with App::on_scroll so gestures and
+    /// virtual content are reconciled at the same position.
+    #[cfg(feature = "controlled-scroll")]
+    pub fn scroll_offset(self, offset: i32) -> Self {
+        Self {
+            step: SCROLL_OFFSET_CONTROLLED,
+            ..self.initial_scroll_offset(offset)
+        }
     }
 
     pub const fn geometry(mut self, geometry: &'static crate::composition::WidgetGeometry) -> Self {
@@ -1627,10 +1663,20 @@ impl StoredProps {
         Key(unpack_payload(self.min, self.max))
     }
     pub(crate) fn initial_scroll(&self) -> i32 {
-        if self.step == SCROLL_OFFSET_PRESENT {
+        if self.step == SCROLL_OFFSET_PRESENT || self.controls_scroll() {
             unpack_payload(self.min, self.max) as i32
         } else {
             0
+        }
+    }
+    pub(crate) fn controls_scroll(&self) -> bool {
+        #[cfg(feature = "controlled-scroll")]
+        {
+            self.step == SCROLL_OFFSET_CONTROLLED
+        }
+        #[cfg(not(feature = "controlled-scroll"))]
+        {
+            false
         }
     }
     pub fn tab_layout(&self) -> TabLayout {

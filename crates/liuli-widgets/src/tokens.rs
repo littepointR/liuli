@@ -1155,6 +1155,8 @@ impl WidgetClass {
     pub const PROGRESS: Self = Self("liuli.progress");
     pub const SPARKLINE: Self = Self("liuli.sparkline");
     pub const TAB: Self = Self("liuli.tab");
+    pub const MENU_ITEM: Self = Self("liuli.menu.item");
+    pub const MENU_BACK: Self = Self("liuli.menu.back");
     pub const CHECKBOX: Self = Self("liuli.checkbox");
     pub const RADIO: Self = Self("liuli.radio");
 }

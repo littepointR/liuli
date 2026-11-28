@@ -11,7 +11,7 @@ capacity-example = "widget-demo-capacity"
 
 [dependencies]
 liuli.workspace = true
-liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets" }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets", features = ["menu-motion"] }
 liuli-sim = { version = "=1.0.0", path = "../../host/liuli-sim", optional = true, default-features = false }
 
 [features]
