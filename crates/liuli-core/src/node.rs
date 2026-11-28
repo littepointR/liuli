@@ -152,8 +152,12 @@ impl RetainedNode {
     }
 
     pub fn motion_target(&self, focused: bool) -> i32 {
+        self.state_channel_target(focused, self.motion.state())
+    }
+
+    pub fn state_channel_target(&self, focused: bool, state: crate::view::MotionState) -> i32 {
         use crate::view::MotionState::*;
-        match self.motion.state() {
+        match state {
             None => 0,
             Checked => i32::from(self.props.checked()) * 1000,
             Pressed => i32::from(self.pressed) * 1000,
@@ -217,7 +221,7 @@ const SPARSE_BINDINGS: usize = if MAX_TEXT_SLOTS != 0 && MAX_TEXT_SLOTS < MAX_NO
 pub(crate) struct TextGeometry {
     entries: [TextCache; MAX_TEXT_SLOTS],
     // Zero means absent. Full-size pools address the original slot directly.
-    binding: [u8; SPARSE_BINDINGS],
+    binding: [crate::capacity::RawSlot; SPARSE_BINDINGS],
 }
 impl TextGeometry {
     const EMPTY: Self = Self {
@@ -249,7 +253,7 @@ impl TextGeometry {
             return Err(crate::capacity::BuildError::TextSlots);
         }
         if let Some(tag) = self.binding.get_mut(slot) {
-            *tag = (ordinal + 1) as u8;
+            *tag = (ordinal + 1) as crate::capacity::RawSlot;
         }
         self.set(slot, cache);
         Ok(())
@@ -264,6 +268,14 @@ impl TextGeometry {
     }
 }
 
+pub(crate) const OVERLAY_POOL: usize =
+    if cfg!(feature = "overlays") || crate::capacity::MAX_MODALS > 1 {
+        crate::capacity::MAX_MODALS
+    } else {
+        0
+    };
+pub(crate) const HAS_OVERLAY_POOL: bool = OVERLAY_POOL > 0;
+
 pub struct RetainedTree {
     pub(crate) curves: crate::view::CurvePalette,
     pub effects: crate::effects::Effects,
@@ -276,12 +288,74 @@ pub struct RetainedTree {
     pub sparklines: SparklinePool,
     pub root: SlotLink,
     pub modal: SlotLink,
+    pub overlays: [SlotLink; OVERLAY_POOL],
+    pub overlay_count: [u8; HAS_OVERLAY_POOL as usize],
     pub(crate) scroll_views: [crate::capacity::NodeMask; crate::capacity::SCROLL as usize],
+    #[cfg(feature = "interactions")]
+    pub(crate) state_bits: [u8; MAX_NODES],
+    #[cfg(feature = "interactions")]
+    pub(crate) state_val_targets: [u16; MAX_NODES],
     pub active_count: u16,
     pub generation_hwm: [u32; MAX_NODES],
 }
 
 impl RetainedTree {
+    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+    #[inline]
+    pub(crate) fn child_effective_z(&self, parent_kind: NodeKind, cn: &RetainedNode) -> i16 {
+        #[cfg(feature = "overlays")]
+        let explicit = self.layout_extras.z_index(cn.key);
+        #[cfg(not(feature = "overlays"))]
+        let explicit = 0i8;
+        #[cfg(feature = "layout-plus")]
+        if explicit == 0 && parent_kind == NodeKind::ScrollY && self.layout_extras.is_sticky(cn.key)
+        {
+            return 1;
+        }
+        let _ = parent_kind;
+        i16::from(explicit)
+    }
+
+    #[inline]
+    pub fn overlay_len(&self) -> usize {
+        if HAS_OVERLAY_POOL {
+            usize::from(self.overlay_count.first().copied().unwrap_or(0)).min(OVERLAY_POOL)
+        } else {
+            usize::from(self.modal.is_some())
+        }
+    }
+
+    #[inline]
+    pub fn overlay_slots(&self) -> &[SlotLink] {
+        if HAS_OVERLAY_POOL {
+            &self.overlays[..self.overlay_len()]
+        } else if self.modal.is_some() {
+            core::slice::from_ref(&self.modal)
+        } else {
+            &[]
+        }
+    }
+
+    pub fn modal_key(&self) -> Option<Key> {
+        self.modal.get().map(|slot| self.nodes[slot].key)
+    }
+
+    #[inline]
+    pub fn trapping_overlay_count(&self) -> usize {
+        if HAS_OVERLAY_POOL {
+            self.overlay_slots()
+                .iter()
+                .filter_map(|l| l.get())
+                .filter(|&s| {
+                    let n = &self.nodes[s];
+                    n.occupied && n.props.overlay_policy().traps_focus()
+                })
+                .count()
+        } else {
+            usize::from(self.modal.is_some())
+        }
+    }
+
     pub fn scroll_slots(&self) -> impl Iterator<Item = (usize, &RetainedNode)> {
         let mut slots = self
             .scroll_views
@@ -358,14 +432,58 @@ impl RetainedTree {
                 continue;
             };
             if caster.props.visible() {
-                output = output.union(
+                let eff_shadow = if style.press_depth.is_enabled() && style.press_depth.is_lift() {
+                    shadow.apply_press_depth(15, style.press_depth)
+                } else {
                     shadow
+                };
+                output = output.union(
+                    eff_shadow
                         .bounds(caster.layout_rect)
                         .intersect(caster.clip_rect),
-                )
+                );
+                #[cfg(feature = "surfaces")]
+                if let Some(amb) = style.ambient_shadow {
+                    output =
+                        output.union(amb.bounds(caster.layout_rect).intersect(caster.clip_rect));
+                }
+            }
+        }
+        #[cfg(feature = "interactions")]
+        {
+            let overflow = self.layout_extras.paint_overflow(n.key);
+            if overflow > 0 {
+                output = output.union(
+                    n.layout_rect
+                        .expand(u32::from(overflow))
+                        .intersect(n.clip_rect),
+                );
+            }
+            if n.props.unbounded_clip() {
+                output = output.union(n.clip_rect);
             }
         }
         output
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    fn state_bit_target(&self, slot: usize, shift: u8) -> Option<i32> {
+        let raw = (self.state_bits[slot] >> shift) & 0x03;
+        if raw == 0 {
+            None
+        } else if raw >= 2 {
+            Some(crate::time::ANIM_SCALE)
+        } else {
+            Some(0)
+        }
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    fn set_state_bit_target(&mut self, slot: usize, shift: u8, target: i32) {
+        let code = if target != 0 { 2u8 } else { 1u8 };
+        self.state_bits[slot] = (self.state_bits[slot] & !(0x03u8 << shift)) | (code << shift);
     }
 
     pub fn sync_style_motion(
@@ -382,45 +500,158 @@ impl RetainedTree {
         use crate::time::AnimProp;
         use crate::view::MotionState;
         for (i, n) in self.nodes.iter().enumerate() {
-            if !n.occupied || n.motion.state() == crate::view::MotionState::None {
+            if !n.occupied {
                 continue;
             }
-            let target = n.motion_target(focused == Some(i as u16));
-            // Once a drag wins, the slider must track the finger and losing buttons must release immediately.
-            let direct = match (capture, n.motion.state()) {
-                (CaptureKind::Slider { id }, MotionState::Value) => id == n.id(i as u16),
-                (CaptureKind::Scrolling { scroll, .. }, MotionState::Pressed) => {
-                    self.is_descendant_of(i as u16, scroll.slot())
+            if n.motion.state() != MotionState::None {
+                let target = n.motion_target(focused == Some(i as u16));
+                // Once a drag wins, the slider must track the finger and losing buttons must release immediately.
+                let direct = match (capture, n.motion.state()) {
+                    (CaptureKind::Slider { id }, MotionState::Value) => id == n.id(i as u16),
+                    (CaptureKind::Scrolling { scroll, .. }, MotionState::Pressed) => {
+                        self.is_descendant_of(i as u16, scroll.slot())
+                    }
+                    _ => false,
+                };
+                let damage = self.style_bounds(i);
+                let instant = n.kind == NodeKind::Tab
+                    && self.part_styles.get(i).indicator_transition
+                        == crate::part_style::IndicatorMotion::Instant;
+                if n.motion_ms == 0 || n.style_target == 0 || direct || instant {
+                    anims.clear_property(n.key, AnimProp::Style);
+                } else if i32::from(n.style_target) - 1 != target {
+                    anims.start_with_curve(
+                        n.key,
+                        AnimProp::Style,
+                        i32::from(n.style_target) - 1,
+                        target,
+                        now,
+                        n.motion_ms.into(),
+                        damage,
+                        n.props.anim_easing(),
+                        n.motion.curve(&self.curves),
+                    );
                 }
-                _ => false,
-            };
-            let damage = self.style_bounds(i);
-            let instant = n.kind == NodeKind::Tab
-                && self.part_styles.get(i).indicator_transition
-                    == crate::part_style::IndicatorMotion::Instant;
-            if n.motion_ms == 0 || n.style_target == 0 || direct || instant {
-                anims.clear_property(n.key, AnimProp::Style);
-            } else if i32::from(n.style_target) - 1 != target {
-                anims.start_with_curve(
-                    n.key,
-                    AnimProp::Style,
-                    i32::from(n.style_target) - 1,
-                    target,
-                    now,
-                    n.motion_ms.into(),
-                    damage,
-                    n.props.anim_easing(),
-                    n.motion.curve(&self.curves),
-                );
+                anims.update_rect(n.key, AnimProp::Style, damage);
             }
-            anims.update_rect(n.key, AnimProp::Style, damage);
+            #[cfg(feature = "interactions")]
+            {
+                let mask = n.props.state_motion_mask();
+                if !mask.is_empty() {
+                    use crate::view::StateMotionMask;
+                    let focused_i = focused == Some(i as u16);
+                    let damage = self.style_bounds(i);
+                    let slider_direct =
+                        matches!(capture, CaptureKind::Slider { id } if id == n.id(i as u16));
+                    let scroll_direct = matches!(capture, CaptureKind::Scrolling { scroll, .. } if self.is_descendant_of(i as u16, scroll.slot()));
+                    for (flag, state, prop, shift) in [
+                        (
+                            StateMotionMask::PRESSED,
+                            MotionState::Pressed,
+                            AnimProp::StatePressed,
+                            0u8,
+                        ),
+                        (
+                            StateMotionMask::CHECKED,
+                            MotionState::Checked,
+                            AnimProp::StateChecked,
+                            2u8,
+                        ),
+                        (
+                            StateMotionMask::FOCUSED,
+                            MotionState::Focused,
+                            AnimProp::StateFocused,
+                            4u8,
+                        ),
+                    ] {
+                        if !mask.contains(flag) {
+                            continue;
+                        }
+                        let target = n.state_channel_target(focused_i, state);
+                        let direct = state == MotionState::Pressed && scroll_direct;
+                        let prev = self.state_bit_target(i, shift);
+                        if n.motion_ms == 0 || prev.is_none() || direct {
+                            anims.clear_property(n.key, prop);
+                        } else if let Some(prev_val) = prev
+                            && prev_val != target
+                        {
+                            anims.start_with_curve(
+                                n.key,
+                                prop,
+                                prev_val,
+                                target,
+                                now,
+                                n.motion_ms.into(),
+                                damage,
+                                n.props.anim_easing(),
+                                n.motion.curve(&self.curves),
+                            );
+                        }
+                        anims.update_rect(n.key, prop, damage);
+                    }
+                    if mask.contains(StateMotionMask::VALUE) {
+                        let target = n.state_channel_target(focused_i, MotionState::Value);
+                        let prev_raw = self.state_val_targets[i];
+                        if n.motion_ms == 0 || prev_raw == 0 || slider_direct {
+                            anims.clear_property(n.key, AnimProp::StateValue);
+                        } else if i32::from(prev_raw) - 1 != target {
+                            anims.start_with_curve(
+                                n.key,
+                                AnimProp::StateValue,
+                                i32::from(prev_raw) - 1,
+                                target,
+                                now,
+                                n.motion_ms.into(),
+                                damage,
+                                n.props.anim_easing(),
+                                n.motion.curve(&self.curves),
+                            );
+                        }
+                        anims.update_rect(n.key, AnimProp::StateValue, damage);
+                    }
+                }
+            }
         }
     }
 
     pub fn accept_style_targets(&mut self, focused: Option<u16>) {
-        for (i, n) in self.nodes.iter_mut().enumerate() {
-            if n.occupied && n.motion.state() != crate::view::MotionState::None {
-                n.style_target = 1 + n.motion_target(focused == Some(i as u16)) as u16;
+        for i in 0..MAX_NODES {
+            if !self.nodes[i].occupied {
+                continue;
+            }
+            if self.nodes[i].motion.state() != crate::view::MotionState::None {
+                let target = self.nodes[i].motion_target(focused == Some(i as u16));
+                self.nodes[i].style_target = 1 + target as u16;
+            }
+            #[cfg(feature = "interactions")]
+            {
+                let mask = self.nodes[i].props.state_motion_mask();
+                if !mask.is_empty() {
+                    use crate::view::{MotionState, StateMotionMask};
+                    let focused_i = focused == Some(i as u16);
+                    for (flag, state, shift) in [
+                        (StateMotionMask::PRESSED, MotionState::Pressed, 0u8),
+                        (StateMotionMask::CHECKED, MotionState::Checked, 2u8),
+                        (StateMotionMask::FOCUSED, MotionState::Focused, 4u8),
+                    ] {
+                        if mask.contains(flag) {
+                            let target = self.nodes[i].state_channel_target(focused_i, state);
+                            self.set_state_bit_target(i, shift, target);
+                        } else {
+                            self.state_bits[i] &= !(0x03u8 << shift);
+                        }
+                    }
+                    if mask.contains(StateMotionMask::VALUE) {
+                        let target =
+                            self.nodes[i].state_channel_target(focused_i, MotionState::Value);
+                        self.state_val_targets[i] = 1 + target as u16;
+                    } else {
+                        self.state_val_targets[i] = 0;
+                    }
+                } else {
+                    self.state_bits[i] = 0;
+                    self.state_val_targets[i] = 0;
+                }
             }
         }
     }
@@ -437,7 +668,13 @@ impl RetainedTree {
         sparklines: SparklinePool::ZERO,
         root: SlotLink::NONE,
         modal: SlotLink::NONE,
+        overlays: [SlotLink::NONE; OVERLAY_POOL],
+        overlay_count: [0; HAS_OVERLAY_POOL as usize],
         scroll_views: [crate::capacity::NodeMask::ZERO; crate::capacity::SCROLL as usize],
+        #[cfg(feature = "interactions")]
+        state_bits: [0; MAX_NODES],
+        #[cfg(feature = "interactions")]
+        state_val_targets: [0; MAX_NODES],
         active_count: 0,
         generation_hwm: [0; MAX_NODES],
     };
@@ -466,8 +703,15 @@ impl RetainedTree {
         self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
         self.root = SlotLink::NONE;
         self.modal = SlotLink::NONE;
+        self.overlays.fill(SlotLink::NONE);
+        self.overlay_count.fill(0);
         self.text_geometry.binding.fill(0);
         self.scroll_views.fill(crate::capacity::NodeMask::ZERO);
+        #[cfg(feature = "interactions")]
+        {
+            self.state_bits.fill(0);
+            self.state_val_targets.fill(0);
+        }
         self.active_count = 0;
     }
 

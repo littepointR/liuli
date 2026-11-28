@@ -1,4 +1,10 @@
 include!(concat!(env!("OUT_DIR"), "/capacity.rs"));
+
+#[cfg(not(liuli_wide_slots))]
+pub type RawSlot = u8;
+#[cfg(liuli_wide_slots)]
+pub type RawSlot = u16;
+
 /// A generic arena for host-only tests mounting unrelated and intentionally faulty scenes.
 pub const HOST_TESTING: bool = cfg!(all(feature = "host-testing", not(target_os = "none")));
 pub const MAX_TEXT_SLOTS: usize = if TEXT_SLOTS_LIMIT < MAX_NODES {
@@ -6,7 +12,6 @@ pub const MAX_TEXT_SLOTS: usize = if TEXT_SLOTS_LIMIT < MAX_NODES {
 } else {
     MAX_NODES
 };
-pub const MAX_MODALS: usize = 1;
 pub const MAX_ACTIONS: usize = 8;
 
 /// Compact fixed-size bitset spanning `0..MAX_NODES`.

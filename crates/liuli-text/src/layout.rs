@@ -639,6 +639,10 @@ impl TextMeasurer for Lf4Font<'_> {
         Lf4Font::line_height(self)
     }
 
+    fn ascent(&self, _font: FontId) -> u16 {
+        Lf4Font::ascent(self).max(0) as u16
+    }
+
     fn measure_text(
         &self,
         _font: FontId,
@@ -702,6 +706,11 @@ impl TextMeasurer for FontSet<'_> {
     }
 
     #[inline]
+    fn ascent(&self, font: FontId) -> u16 {
+        self.get(font).ascent().max(0) as u16
+    }
+
+    #[inline]
     fn measure_text(
         &self,
         font: FontId,
@@ -711,21 +720,16 @@ impl TextMeasurer for FontSet<'_> {
         ellipsis: bool,
         align: TextAlign,
     ) -> TextMeasureOut {
-        visit_layout_glyphs_styled(
-            self.get(font),
+        self.measure_text_styled(
+            font,
             text,
-            TextLayoutOptions {
-                max_width,
-                max_lines,
-                ellipsis,
-                align,
-            },
-            TextLayoutStyle {
-                fallback: self.fallback(),
-                ..TextLayoutStyle::default()
-            },
-            |_| {},
-            |_| {},
+            max_width,
+            max_lines,
+            ellipsis,
+            align,
+            WrapMode::Char,
+            0,
+            0,
         )
     }
 

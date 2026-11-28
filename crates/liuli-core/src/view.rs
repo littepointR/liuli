@@ -39,6 +39,41 @@ pub struct LayoutContext<'a> {
     pub requested_focus: Option<Key>,
 }
 
+impl LayoutContext<'_> {
+    /// Layout bounds of `key` in the previous committed frame, if still mounted there.
+    pub fn previous_rect(&self, key: Key) -> Option<Rect> {
+        let slot = self.previous_tree.find_slot_by_key(key)?;
+        Some(self.previous_tree.nodes[slot as usize].layout_rect)
+    }
+
+    /// Candidate layout bounds of `key` in the frame being prepared.
+    pub fn current_rect(&self, key: Key) -> Option<Rect> {
+        let slot = self.tree.find_slot_by_key(key)?;
+        Some(self.tree.nodes[slot as usize].layout_rect)
+    }
+}
+
+/// Scroll axis reported in [`ScrollUpdate`].
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[repr(u8)]
+pub enum ScrollAxis {
+    Vertical = 0,
+    Horizontal = 1,
+}
+
+/// Snapshot emitted to [`App::on_scroll_update`] when `App::NESTED_SCROLL` is enabled.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct ScrollUpdate {
+    pub key: Key,
+    pub axis: ScrollAxis,
+    pub offset: i32,
+    pub max_offset: i32,
+    pub viewport_extent: u32,
+    pub content_extent: u32,
+    pub delta: i32,
+    pub phase: crate::focus::ScrollPhase,
+}
+
 pub trait App {
     type Model;
     type Msg;
@@ -67,6 +102,12 @@ pub trait App {
         _model: &mut Self::Model,
         _bind: &mut dyn FnMut(Key, &mut dyn crate::animation::Animation),
     ) {
+    }
+
+    /// Opt in when a binding changes only the output of paint_model/paint_override
+    /// inside its mounted node. Geometry, hit testing and retained properties stay fixed.
+    fn animation_paints_only(_key: Key) -> bool {
+        false
     }
 
     fn accepts_text(_model: &Self::Model, _key: Key) -> bool {
@@ -181,6 +222,43 @@ pub trait App {
         None
     }
 
+    /// Opt in to `on_pre_scroll`, `on_overscroll`, and `on_scroll_update` coordination callbacks.
+    const NESTED_SCROLL: bool = false;
+
+    /// Consume part or all of a scroll offset delta (e.g. collapsible header) before the viewport scrolls.
+    /// Positive `delta` increases scroll offset (scrolls toward content end); negative `delta` decreases offset.
+    /// Returns `(consumed_delta, change)` where `consumed_delta` is clamped between `0` and `delta`.
+    fn on_pre_scroll(
+        _model: &mut Self::Model,
+        _scroll_key: Key,
+        _delta: i32,
+        _phase: crate::focus::ScrollPhase,
+        _now: InstantMs,
+    ) -> (i32, Change) {
+        (0, Change::Unchanged)
+    }
+
+    /// Receive residual delta after the viewport clamps at `0` or `max_offset` (e.g. pull-to-refresh or glow).
+    fn on_overscroll(
+        _model: &mut Self::Model,
+        _scroll_key: Key,
+        _unconsumed_delta: i32,
+        _at_end: bool,
+        _phase: crate::focus::ScrollPhase,
+        _now: InstantMs,
+    ) -> Change {
+        Change::Unchanged
+    }
+
+    /// Receive full scroll viewport metrics whenever scroll offset or phase updates.
+    fn on_scroll_update(
+        _model: &mut Self::Model,
+        _update: ScrollUpdate,
+        _now: InstantMs,
+    ) -> Change {
+        Change::Unchanged
+    }
+
     fn next_deadline(_model: &Self::Model, _now: InstantMs) -> Option<InstantMs> {
         None
     }
@@ -214,8 +292,8 @@ pub trait App {
 /// 1-based slot link so `0` represents an empty link and types using it remain all-zero in `.bss`.
 #[repr(transparent)]
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
-pub struct SlotLink(u8);
-const _: () = assert!(MAX_NODES <= u8::MAX as usize);
+pub struct SlotLink(crate::capacity::RawSlot);
+const _: () = assert!(MAX_NODES < crate::capacity::RawSlot::MAX as usize);
 
 impl SlotLink {
     pub const NONE: Self = Self(0);
@@ -223,7 +301,7 @@ impl SlotLink {
     #[inline]
     pub const fn from_slot(slot: usize) -> Option<Self> {
         if slot < MAX_NODES {
-            Some(Self((slot + 1) as u8))
+            Some(Self((slot + 1) as crate::capacity::RawSlot))
         } else {
             None
         }
@@ -232,7 +310,7 @@ impl SlotLink {
     #[inline]
     pub const fn from_slot_u16(slot: u16) -> Option<Self> {
         if (slot as usize) < MAX_NODES {
-            Some(Self((slot + 1) as u8))
+            Some(Self((slot + 1) as crate::capacity::RawSlot))
         } else {
             None
         }
@@ -253,8 +331,8 @@ impl SlotLink {
         if self.0 == 0 {
             None
         } else {
-            let idx = self.0 - 1;
-            if (idx as usize) < MAX_NODES {
+            let idx = (self.0 - 1) as usize;
+            if idx < MAX_NODES {
                 Some(idx as u16)
             } else {
                 None
@@ -308,6 +386,7 @@ pub enum Align {
     Center = 1,
     End = 2,
     Stretch = 3,
+    Baseline = 4,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
@@ -654,6 +733,63 @@ impl NodeKind {
     }
 }
 
+/// How an overlay interacts with focus trapping and scrim taps.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+#[repr(u8)]
+pub enum OverlayPolicy {
+    /// Traps navigation focus and consumes background touches without dismissing (default).
+    #[default]
+    Modal = 0,
+    /// Traps navigation focus and emits `ActionKind::Dismiss` when tapping the backdrop outside content.
+    LightDismiss = 1,
+    /// Floats above content without trapping focus or consuming misses.
+    Modeless = 2,
+}
+
+impl OverlayPolicy {
+    #[inline]
+    pub const fn from_raw(raw: u8) -> Self {
+        match raw & 0b11 {
+            1 => Self::LightDismiss,
+            2 => Self::Modeless,
+            _ => Self::Modal,
+        }
+    }
+
+    #[inline]
+    pub const fn traps_focus(self) -> bool {
+        !matches!(self, Self::Modeless)
+    }
+}
+
+/// Bitmask enabling simultaneous independent state transition channels on one widget.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+#[repr(transparent)]
+pub struct StateMotionMask(pub u8);
+
+impl StateMotionMask {
+    pub const NONE: Self = Self(0);
+    pub const PRESSED: Self = Self(1 << 0);
+    pub const CHECKED: Self = Self(1 << 1);
+    pub const FOCUSED: Self = Self(1 << 2);
+    pub const VALUE: Self = Self(1 << 3);
+
+    #[inline]
+    pub const fn union(self, other: Self) -> Self {
+        Self((self.0 | other.0) & 0x0F)
+    }
+
+    #[inline]
+    pub const fn contains(self, flag: Self) -> bool {
+        (self.0 & flag.0) == flag.0
+    }
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        (self.0 & 0x0F) == 0
+    }
+}
+
 /// Overflow policy for one semantic tab bar. Track widths are measured using the active font.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabLayout {
@@ -966,6 +1102,10 @@ pub struct NodeProps {
     pub stack_align: StackAlign,
     pub justify: Justify,
     pub grid_cols: u8,
+    pub overlay_policy: OverlayPolicy,
+    pub state_motion_mask: StateMotionMask,
+    pub smooth_corners: bool,
+    pub unbounded_clip: bool,
 }
 
 impl Default for NodeProps {
@@ -1035,6 +1175,10 @@ impl NodeProps {
             stack_align: StackAlign::TopStart,
             justify: Justify::Start,
             grid_cols: 0,
+            overlay_policy: OverlayPolicy::Modal,
+            state_motion_mask: StateMotionMask::NONE,
+            smooth_corners: false,
+            unbounded_clip: false,
         }
     }
 
@@ -1256,7 +1400,69 @@ impl NodeProps {
         self.editable = editable;
         self
     }
+
+    #[inline]
+    pub const fn overlay_policy(mut self, policy: OverlayPolicy) -> Self {
+        self.overlay_policy = policy;
+        self
+    }
+
+    #[inline]
+    pub const fn light_dismiss(mut self, enabled: bool) -> Self {
+        self.overlay_policy = if enabled {
+            OverlayPolicy::LightDismiss
+        } else {
+            OverlayPolicy::Modal
+        };
+        self
+    }
+
+    #[inline]
+    pub const fn modeless(mut self, enabled: bool) -> Self {
+        self.overlay_policy = if enabled {
+            OverlayPolicy::Modeless
+        } else {
+            OverlayPolicy::Modal
+        };
+        self
+    }
+
+    #[inline]
+    pub const fn smooth_corners(mut self, enabled: bool) -> Self {
+        self.smooth_corners = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn unbounded_clip(mut self, enabled: bool) -> Self {
+        self.unbounded_clip = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn state_motion_channels(
+        mut self,
+        mask: StateMotionMask,
+        duration_ms: u16,
+        easing: Easing,
+    ) -> Self {
+        self.state_motion_mask = StateMotionMask(mask.0 & 0x0F);
+        self.motion_ms = duration_ms;
+        self.anim_easing = easing;
+        self
+    }
 }
+
+#[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+const MODE_OVERLAY_POLICY_MASK: u8 = 0b11;
+#[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+const MODE_STATE_MOTION_SHIFT: u8 = 2;
+#[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+const MODE_STATE_MOTION_MASK: u8 = 0x0F << MODE_STATE_MOTION_SHIFT;
+#[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+const MODE_SMOOTH_CORNERS: u8 = 1 << 6;
+#[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+const MODE_UNBOUNDED_CLIP: u8 = 1 << 7;
 
 const EXT_POINTER_CAPTURE_MASK: u16 = 0b11;
 const EXT_FLAG_EDITABLE: u16 = 1 << 2;
@@ -1296,6 +1502,8 @@ pub struct StoredProps {
     pub radius: u8,
     pub focus_ring_raw: u8,
     pub press_feedback_raw: u8,
+    #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+    pub mode_flags: u8,
     pub bg_raw: Rgb565,
     pub border_raw: Rgb565,
     pub fg: Rgb565,
@@ -1340,6 +1548,8 @@ impl StoredProps {
         radius: 0,
         focus_ring_raw: 0,
         press_feedback_raw: 0,
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+        mode_flags: 0,
         bg_raw: Rgb565::new(0, 0, 0),
         border_raw: Rgb565::new(0, 0, 0),
         fg: Rgb565::new(0, 0, 0),
@@ -1437,6 +1647,11 @@ impl StoredProps {
         ext_flags |= ((p.paint_mode as u16) << EXT_PAINT_MODE_SHIFT) & EXT_PAINT_MODE_MASK;
         ext_flags |= ((p.stack_align as u16) << EXT_STACK_ALIGN_SHIFT) & EXT_STACK_ALIGN_MASK;
         ext_flags |= ((p.justify as u16) << EXT_JUSTIFY_SHIFT) & EXT_JUSTIFY_MASK;
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+        let mode_flags = (p.overlay_policy as u8 & MODE_OVERLAY_POLICY_MASK)
+            | ((p.state_motion_mask.0 << MODE_STATE_MOTION_SHIFT) & MODE_STATE_MOTION_MASK)
+            | (u8::from(p.smooth_corners) * MODE_SMOOTH_CORNERS)
+            | (u8::from(p.unbounded_clip) * MODE_UNBOUNDED_CLIP);
         Self {
             width: p.width,
             height: p.height,
@@ -1447,6 +1662,8 @@ impl StoredProps {
             radius: p.radius,
             focus_ring_raw: p.focus_ring.to_raw(),
             press_feedback_raw: p.press_feedback.to_raw(),
+            #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+            mode_flags,
             bg_raw,
             border_raw,
             fg: p.fg,
@@ -1656,6 +1873,78 @@ impl StoredProps {
     #[inline]
     pub const fn justify(&self) -> Justify {
         Justify::from_raw(((self.ext_flags & EXT_JUSTIFY_MASK) >> EXT_JUSTIFY_SHIFT) as u8)
+    }
+
+    #[inline]
+    pub(crate) const fn mode_bits(&self) -> u8 {
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+        {
+            self.mode_flags
+        }
+        #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
+        {
+            0
+        }
+    }
+
+    #[inline]
+    pub const fn overlay_policy(&self) -> OverlayPolicy {
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+        {
+            OverlayPolicy::from_raw(self.mode_flags & MODE_OVERLAY_POLICY_MASK)
+        }
+        #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
+        {
+            OverlayPolicy::Modal
+        }
+    }
+
+    #[inline]
+    pub const fn state_motion_mask(&self) -> StateMotionMask {
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+        {
+            StateMotionMask((self.mode_flags & MODE_STATE_MOTION_MASK) >> MODE_STATE_MOTION_SHIFT)
+        }
+        #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
+        {
+            StateMotionMask::NONE
+        }
+    }
+
+    #[inline]
+    pub const fn smooth_corners(&self) -> bool {
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+        {
+            (self.mode_flags & MODE_SMOOTH_CORNERS) != 0
+        }
+        #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
+        {
+            false
+        }
+    }
+
+    #[inline]
+    pub const fn unbounded_clip(&self) -> bool {
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+        {
+            (self.mode_flags & MODE_UNBOUNDED_CLIP) != 0
+        }
+        #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
+        {
+            false
+        }
+    }
+
+    #[inline]
+    pub const fn has_any_state_motion(&self) -> bool {
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
+        {
+            self.has_state_motion() || (self.mode_flags & MODE_STATE_MOTION_MASK) != 0
+        }
+        #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
+        {
+            self.has_state_motion()
+        }
     }
 
     #[inline]
@@ -1895,9 +2184,25 @@ pub struct ViewDraft {
     pub sparklines: SparklinePool,
     pub root: SlotLink,
     pub modal: SlotLink,
+    pub(crate) overlays: [SlotLink; crate::node::OVERLAY_POOL],
+    overlay_count: [u8; crate::node::HAS_OVERLAY_POOL as usize],
 }
 
 impl ViewDraft {
+    #[inline]
+    pub fn overlay_count(&self) -> usize {
+        if crate::node::HAS_OVERLAY_POOL {
+            usize::from(self.overlay_count[0])
+        } else {
+            usize::from(self.modal.is_some())
+        }
+    }
+
+    #[inline]
+    pub(crate) fn overlay_slots(&self) -> &[SlotLink] {
+        &self.overlays[..self.overlay_count().min(crate::node::OVERLAY_POOL)]
+    }
+
     pub fn part_style(&self, key: Key) -> &crate::part_style::WidgetPartStyle {
         self.nodes[..usize::from(self.count)]
             .iter()
@@ -1921,6 +2226,8 @@ impl ViewDraft {
         sparklines: SparklinePool::ZERO,
         root: SlotLink::NONE,
         modal: SlotLink::NONE,
+        overlays: [SlotLink::NONE; crate::node::OVERLAY_POOL],
+        overlay_count: [0; crate::node::HAS_OVERLAY_POOL as usize],
     };
 
     pub const fn new() -> Self {
@@ -1941,6 +2248,8 @@ impl ViewDraft {
         self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
         self.root = SlotLink::NONE;
         self.modal = SlotLink::NONE;
+        self.overlays.fill(SlotLink::NONE);
+        self.overlay_count.fill(0);
     }
 
     pub fn text_str(&self, text: TextRef) -> &str {
@@ -2044,6 +2353,10 @@ impl<'a, 'b> Children<'a, 'b> {
         #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
         if self.builder.choices.is_some() {
             let start = self.builder.draft.count as usize;
+            let start_eff = self.builder.draft.effects.len();
+            let start_parts = self.builder.draft.part_styles.used_count();
+            let start_extras = self.builder.draft.layout_extras.len();
+            let start_overlays = self.builder.draft.overlay_count();
             let choices = self.builder.choices.take();
             let result = child.render(self);
             self.builder.choices = choices;
@@ -2051,7 +2364,27 @@ impl<'a, 'b> Children<'a, 'b> {
             let added = &self.builder.draft.nodes[start..usize::from(self.builder.draft.count)];
             let texts = added.iter().filter(|n| n.kind.uses_text_slot()).count();
             let bound = C::DEMAND;
-            let extra = &mut self.builder.choices.as_mut().unwrap().reserved;
+            let aux = C::AUX_DEMAND;
+            let added_eff = self.builder.draft.effects.len().saturating_sub(start_eff);
+            let added_parts = self
+                .builder
+                .draft
+                .part_styles
+                .used_count()
+                .saturating_sub(start_parts);
+            let added_extras = self
+                .builder
+                .draft
+                .layout_extras
+                .len()
+                .saturating_sub(start_extras);
+            let added_overlays = self
+                .builder
+                .draft
+                .overlay_count()
+                .saturating_sub(start_overlays);
+            let ch_mut = self.builder.choices.as_mut().unwrap();
+            let extra = &mut ch_mut.reserved;
             extra.nodes += bound
                 .nodes
                 .checked_sub(added.len())
@@ -2061,6 +2394,11 @@ impl<'a, 'b> Children<'a, 'b> {
                 .checked_sub(texts)
                 .expect("component exceeded its text declaration");
             extra.depth = extra.depth.max(self.builder.depth + bound.depth);
+            let extra_aux = &mut ch_mut.reserved_aux;
+            extra_aux.effects += aux.effects.saturating_sub(added_eff);
+            extra_aux.part_styles += aux.part_styles.saturating_sub(added_parts);
+            extra_aux.layout_extras += aux.layout_extras.saturating_sub(added_extras);
+            extra_aux.overlays += aux.overlays.saturating_sub(added_overlays);
             return Ok(());
         }
         child.render(self)
@@ -2261,6 +2599,82 @@ impl<'a, 'b> Children<'a, 'b> {
             .map_err(|err| self.builder.fail(err))
     }
 
+    /// Enforce `width / height` ratio on a declared node when one axis is `Length::Content`.
+    #[cfg(feature = "layout-plus")]
+    pub fn set_aspect_ratio(
+        &mut self,
+        key: Key,
+        aspect: crate::part_style::AspectRatio,
+    ) -> Result<(), BuildError> {
+        self.ensure_key(key)?;
+        self.builder
+            .draft
+            .layout_extras
+            .set_aspect_ratio(key, aspect)
+            .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Pin a direct child of `ScrollY` to the viewport top while scrolling past its band.
+    #[cfg(feature = "layout-plus")]
+    pub fn set_sticky(&mut self, key: Key, sticky: bool) -> Result<(), BuildError> {
+        self.ensure_key(key)?;
+        self.builder
+            .draft
+            .layout_extras
+            .set_sticky(key, sticky)
+            .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Position an overlay relative to an already declared anchor target widget.
+    #[cfg(feature = "overlays")]
+    pub fn set_anchor(
+        &mut self,
+        key: Key,
+        anchor: crate::part_style::AnchorSpec,
+    ) -> Result<(), BuildError> {
+        self.ensure_key(key)?;
+        self.builder
+            .draft
+            .layout_extras
+            .set_anchor(key, anchor)
+            .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Set intra-parent paint & hit z-order tier (`-128..=127`) for an already declared node.
+    #[cfg(feature = "overlays")]
+    pub fn set_z_index(&mut self, key: Key, z_index: i8) -> Result<(), BuildError> {
+        self.ensure_key(key)?;
+        self.builder
+            .draft
+            .layout_extras
+            .set_z_index(key, z_index)
+            .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Expand pointer hit testing outward beyond `layout_rect` (`interactions` feature).
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn set_hit_slop(&mut self, key: Key, slop_px: u8) -> Result<(), BuildError> {
+        self.ensure_key(key)?;
+        self.builder
+            .draft
+            .layout_extras
+            .set_hit_slop(key, slop_px)
+            .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Expand retained ink bounds and paint clip beyond `layout_rect` (`interactions` feature).
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn set_paint_overflow(&mut self, key: Key, overflow_px: u8) -> Result<(), BuildError> {
+        self.ensure_key(key)?;
+        self.builder
+            .draft
+            .layout_extras
+            .set_paint_overflow(key, overflow_px)
+            .map_err(|err| self.builder.fail(err))
+    }
+
     #[inline]
     pub fn wrap<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
     where
@@ -2383,6 +2797,23 @@ impl<'a, 'b> Children<'a, 'b> {
     where
         F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
     {
+        self.builder
+            .scoped_container(key, NodeKind::Modal, props, f)
+    }
+
+    /// Declare an overlay with explicit modal/light-dismiss/modeless policy.
+    #[inline]
+    pub fn overlay<F>(
+        &mut self,
+        key: Key,
+        policy: OverlayPolicy,
+        mut props: NodeProps,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
+    {
+        props.overlay_policy = policy;
         self.builder
             .scoped_container(key, NodeKind::Modal, props, f)
     }
@@ -2679,14 +3110,20 @@ impl<'a> ViewBuilder<'a> {
         }
 
         if kind == NodeKind::Modal {
-            if self.draft.modal.is_some() {
-                return Err(self.fail(BuildError::NestedModal));
-            }
-            for &anc_link in &self.stack[..self.depth] {
-                if let Some(anc_idx) = anc_link.get()
-                    && self.draft.nodes[anc_idx].kind == NodeKind::Modal
-                {
+            if crate::node::HAS_OVERLAY_POOL {
+                if self.draft.overlay_count() >= crate::capacity::MAX_MODALS {
                     return Err(self.fail(BuildError::NestedModal));
+                }
+            } else {
+                if self.draft.modal.is_some() {
+                    return Err(self.fail(BuildError::NestedModal));
+                }
+                for &anc_link in &self.stack[..self.depth] {
+                    if let Some(anc_idx) = anc_link.get()
+                        && self.draft.nodes[anc_idx].kind == NodeKind::Modal
+                    {
+                        return Err(self.fail(BuildError::NestedModal));
+                    }
                 }
             }
         }
@@ -2728,7 +3165,7 @@ impl<'a> ViewBuilder<'a> {
         };
         let mut curve_slot = 0;
         if crate::capacity::MAX_ANIMATIONS != 0
-            && props.motion_state != MotionState::None
+            && (props.motion_state != MotionState::None || !props.state_motion_mask.is_empty())
             && props.motion_ms > 0
             && let Some(curve) = props.motion_curve
         {
@@ -2778,7 +3215,14 @@ impl<'a> ViewBuilder<'a> {
         }
 
         if kind == NodeKind::Modal {
-            self.draft.modal = link;
+            if crate::node::HAS_OVERLAY_POOL {
+                let idx = self.draft.overlay_count();
+                self.draft.overlays[idx] = link;
+                self.draft.overlay_count[0] = (idx + 1) as u8;
+            }
+            if props.overlay_policy.traps_focus() {
+                self.draft.modal = link;
+            }
         }
 
         Ok(link)

@@ -5,6 +5,91 @@ use crate::{
     path::{FillRule, Path, PathPaint, coverage},
 };
 
+/// Independent per-corner radii in logical pixels `[top_left, top_right, bottom_right, bottom_left]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CornerRadii {
+    pub top_left: u8,
+    pub top_right: u8,
+    pub bottom_right: u8,
+    pub bottom_left: u8,
+}
+
+impl CornerRadii {
+    pub const ZERO: Self = Self::uniform(0);
+
+    #[inline]
+    pub const fn new(top_left: u8, top_right: u8, bottom_right: u8, bottom_left: u8) -> Self {
+        Self {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        }
+    }
+
+    #[inline]
+    pub const fn uniform(r: u8) -> Self {
+        Self::new(r, r, r, r)
+    }
+
+    #[inline]
+    pub const fn top(r: u8) -> Self {
+        Self::new(r, r, 0, 0)
+    }
+
+    #[inline]
+    pub const fn bottom(r: u8) -> Self {
+        Self::new(0, 0, r, r)
+    }
+
+    #[inline]
+    pub const fn left(r: u8) -> Self {
+        Self::new(r, 0, 0, r)
+    }
+
+    #[inline]
+    pub const fn right(r: u8) -> Self {
+        Self::new(0, r, r, 0)
+    }
+
+    #[inline]
+    pub const fn to_array(self) -> [u8; 4] {
+        [
+            self.top_left,
+            self.top_right,
+            self.bottom_right,
+            self.bottom_left,
+        ]
+    }
+
+    #[inline]
+    pub const fn is_uniform(self) -> Option<u8> {
+        if self.top_left == self.top_right
+            && self.top_right == self.bottom_right
+            && self.bottom_right == self.bottom_left
+        {
+            Some(self.top_left)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub const fn max(self) -> u8 {
+        let a = if self.top_left > self.top_right {
+            self.top_left
+        } else {
+            self.top_right
+        };
+        let b = if self.bottom_right > self.bottom_left {
+            self.bottom_right
+        } else {
+            self.bottom_left
+        };
+        if a > b { a } else { b }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outline {
     /// Use the node's resolved corner radius, including local theme overrides.
@@ -14,6 +99,12 @@ pub enum Outline {
     Circle,
     Capsule,
     Path(&'static Path<'static>, FillRule),
+    /// Smooth corner curve using the node's resolved radius.
+    SmoothSurface,
+    /// Smooth corner curve using a fixed radius.
+    SmoothRounded(u8),
+    /// Independent per-corner radii.
+    Corners(CornerRadii),
 }
 impl Outline {
     /// Resolve logical dimensions after layout, in the same coordinates as the input rectangle.
@@ -30,8 +121,9 @@ impl Outline {
                 side / 2,
             ),
             Self::Capsule => (rect, side / 2),
-            Self::Rounded(r) => (rect, u32::from(r).min(side / 2)),
-            Self::Surface => (rect, u32::from(radius).min(side / 2)),
+            Self::Rounded(r) | Self::SmoothRounded(r) => (rect, u32::from(r).min(side / 2)),
+            Self::Surface | Self::SmoothSurface => (rect, u32::from(radius).min(side / 2)),
+            Self::Corners(c) => (rect, u32::from(c.max()).min(side / 2)),
             _ => (rect, 0),
         }
     }
@@ -40,11 +132,88 @@ impl Outline {
         if !rect.contains_point(p) {
             return 0;
         }
-        if let Self::Path(path, rule) = self {
-            return coverage(path.edges.iter(), rect, p, PathPaint::Fill(rule));
+        match self {
+            Self::Path(path, rule) => coverage(path.edges.iter(), rect, p, PathPaint::Fill(rule)),
+            #[cfg(feature = "surfaces")]
+            Self::SmoothSurface => {
+                smooth_rounded_coverage(rect, CornerRadii::uniform(radius), true, p)
+            }
+            #[cfg(feature = "surfaces")]
+            Self::SmoothRounded(rad) => {
+                smooth_rounded_coverage(rect, CornerRadii::uniform(rad), true, p)
+            }
+            #[cfg(feature = "surfaces")]
+            Self::Corners(c) => smooth_rounded_coverage(rect, c, false, p),
+            _ => rounded_coverage(rect, r, p),
         }
-        rounded_coverage(rect, r, p)
     }
+}
+
+/// Evaluate 4x4 subpixel corner coverage with independent per-corner radii (`smooth` softens corners).
+pub fn smooth_rounded_coverage(rect: Rect, radii: CornerRadii, smooth: bool, p: Point) -> u8 {
+    if !rect.contains_point(p) {
+        return 0;
+    }
+    let lx = (i64::from(p.x) - rect.left64()) as u32;
+    let ly = (i64::from(p.y) - rect.top64()) as u32;
+    let half_w = rect.w / 2;
+    let half_h = rect.h / 2;
+    let left = lx < half_w;
+    let top = ly < half_h;
+    let raw_r = match (left, top) {
+        (true, true) => radii.top_left,
+        (false, true) => radii.top_right,
+        (false, false) => radii.bottom_right,
+        (true, false) => radii.bottom_left,
+    };
+    let r = u32::from(raw_r).min(half_w).min(half_h);
+    if r == 0 {
+        return 15;
+    }
+    let cx = if left { lx } else { rect.w - 1 - lx };
+    let cy = if top { ly } else { rect.h - 1 - ly };
+    if cx >= r || cy >= r {
+        return 15;
+    }
+    let dx = 4 * (r - cx) as i32;
+    let dy = 4 * (r - cy) as i32;
+    let limit = (4 * r as i32) * (4 * r as i32);
+    let mut covered = 0u8;
+    for a in [1, 3] {
+        for b in [1, 3] {
+            let u = (dx - a).max(0);
+            let v = (dy - b).max(0);
+            let dist = if smooth {
+                // Squircle-blended radius: pulls corner slightly inside toward L2.4 look.
+                u * u + v * v + ((u * v) >> 3)
+            } else {
+                u * u + v * v
+            };
+            covered += u8::from(dist <= limit);
+        }
+    }
+    (covered * 15 + 2) / 4
+}
+
+pub fn round_corners_band(rect: Rect, radii: CornerRadii, smooth: bool, width: u8, p: Point) -> u8 {
+    let outer = smooth_rounded_coverage(rect, radii, smooth, p);
+    let w = u32::from(width);
+    if w == 0 || outer == 0 {
+        return outer;
+    }
+    let w_u8 = width;
+    let inner = CornerRadii::new(
+        radii.top_left.saturating_sub(w_u8),
+        radii.top_right.saturating_sub(w_u8),
+        radii.bottom_right.saturating_sub(w_u8),
+        radii.bottom_left.saturating_sub(w_u8),
+    );
+    outer.saturating_sub(smooth_rounded_coverage(
+        rect.inset(w, w, w, w),
+        inner,
+        smooth,
+        p,
+    ))
 }
 
 pub fn rounded_coverage(rect: Rect, r: u32, p: Point) -> u8 {
@@ -235,6 +404,12 @@ pub enum Mask {
     Opaque,
     FadeBottom(u16),
     Alpha(&'static Bitmap),
+    Corners(CornerRadii),
+    Circular {
+        center_x_permille: i16,
+        center_y_permille: i16,
+        radius_px: u16,
+    },
 }
 impl Mask {
     pub fn coverage(self, rect: Rect, p: Point) -> u8 {
@@ -257,8 +432,51 @@ impl Mask {
                     0,
                 )
                 .map_or(0, |(_, a)| a),
+            #[cfg(feature = "surfaces")]
+            Self::Corners(radii) => smooth_rounded_coverage(rect, radii, false, p),
+            #[cfg(feature = "surfaces")]
+            Self::Circular {
+                center_x_permille,
+                center_y_permille,
+                radius_px,
+            } => {
+                let cx = rect.x + (i64::from(rect.w) * i64::from(center_x_permille) / 1000) as i32;
+                let cy = rect.y + (i64::from(rect.h) * i64::from(center_y_permille) / 1000) as i32;
+                circular_reveal_coverage(Point::new(cx, cy), radius_px, p)
+            }
+            #[cfg(not(feature = "surfaces"))]
+            Self::Corners(_) | Self::Circular { .. } => 15,
         }
     }
+}
+
+/// Analytic 4x4 circular distance coverage for circular reveal masks.
+#[inline]
+pub fn circular_reveal_coverage(center: Point, radius_px: u16, p: Point) -> u8 {
+    if radius_px == 0 {
+        return 0;
+    }
+    let dx = (i64::from(p.x) - i64::from(center.x)).abs();
+    let dy = (i64::from(p.y) - i64::from(center.y)).abs();
+    let r = i64::from(radius_px);
+    if dx > r + 1 || dy > r + 1 {
+        return 0;
+    }
+    if dx * dx + dy * dy <= r.saturating_sub(1).pow(2) {
+        return 15;
+    }
+    let dx4 = 4 * dx;
+    let dy4 = 4 * dy;
+    let limit = (4 * r) * (4 * r);
+    let mut covered = 0u8;
+    for a in [-1i64, 1] {
+        for b in [-1i64, 1] {
+            let ux = dx4 + a;
+            let uy = dy4 + b;
+            covered += u8::from(ux * ux + uy * uy <= limit);
+        }
+    }
+    (covered * 15 + 2) / 4
 }
 #[inline(always)]
 pub fn get_a4(alpha: &[u8], i: usize) -> u8 {

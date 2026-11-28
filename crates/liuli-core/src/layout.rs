@@ -84,6 +84,9 @@ pub trait TextMeasurer {
     }
 
     fn line_height(&self, font: FontId) -> u32;
+    fn ascent(&self, font: FontId) -> u16 {
+        ((self.line_height(font) * 4) / 5).min(u16::MAX as u32) as u16
+    }
     fn measure_text(
         &self,
         font: FontId,
@@ -126,6 +129,10 @@ pub fn layout_tree(
         let root_c = Constraints::tight(screen.w, screen.h);
         measured_nodes = measure_iterative(tree, root, root_c, measurer);
         arrange_iterative(tree, root, screen, screen, screen, Some(measurer));
+        if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
+            measured_nodes =
+                measured_nodes.saturating_add(layout_portal_overlays(tree, screen, Some(measurer)));
+        }
     }
 
     for node in &mut tree.nodes {
@@ -144,6 +151,242 @@ pub fn relayout_scroll_subtree(tree: &mut RetainedTree, scroll_slot: u16, screen
     let rect = tree.nodes[scroll_slot as usize].layout_rect;
     let clip = tree.nodes[scroll_slot as usize].clip_rect;
     arrange_iterative(tree, scroll_slot, rect, clip, screen, None);
+    if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
+        let _ = layout_portal_overlays(tree, screen, None);
+    }
+}
+
+fn overlay_ancestors_visible(tree: &RetainedTree, slot: u16) -> bool {
+    let mut cur = tree.nodes[slot as usize].parent;
+    while let Some(idx) = cur.get() {
+        let n = &tree.nodes[idx];
+        if !n.occupied || !n.props.visible() {
+            return false;
+        }
+        cur = n.parent;
+    }
+    true
+}
+
+#[inline(never)]
+fn hide_portal_subtree(tree: &mut RetainedTree, start_slot: u16) {
+    let mut stack = [SlotLink::NONE; MAX_DEPTH + 2];
+    let mut sp = 0usize;
+    stack[0] = SlotLink::from_slot_u16(start_slot).unwrap_or(SlotLink::NONE);
+    if stack[0].is_some() {
+        sp = 1;
+    }
+    while sp > 0 {
+        sp -= 1;
+        let Some(idx) = stack[sp].get() else {
+            continue;
+        };
+        let (first_child, next_sibling) = {
+            let n = &mut tree.nodes[idx];
+            n.layout_rect = Rect::ZERO;
+            n.ink_rect = Rect::ZERO;
+            n.clip_rect = Rect::ZERO;
+            n.visible_rect = Rect::ZERO;
+            (n.first_child, n.next_sibling)
+        };
+        if idx != start_slot as usize && sp < stack.len() {
+            stack[sp] = next_sibling;
+            if next_sibling.is_some() {
+                sp += 1;
+            }
+        }
+        if sp < stack.len() && first_child.is_some() {
+            stack[sp] = first_child;
+            sp += 1;
+        }
+    }
+}
+
+#[cfg(feature = "overlays")]
+#[inline(never)]
+fn resolve_anchor_rect(
+    screen: Rect,
+    anchor: Rect,
+    outer_w: u32,
+    outer_h: u32,
+    spec: crate::part_style::AnchorSpec,
+) -> (i32, i32) {
+    use crate::part_style::AnchorPlacement;
+    let gap = i32::from(spec.gap);
+    let mw = outer_w as i32;
+    let mh = outer_h as i32;
+    let place = |p: AnchorPlacement| -> (i32, i32) {
+        match p {
+            AnchorPlacement::BottomStart => (
+                anchor.x,
+                anchor.y.saturating_add(anchor.h as i32).saturating_add(gap),
+            ),
+            AnchorPlacement::BottomEnd => (
+                anchor.x.saturating_add(anchor.w as i32).saturating_sub(mw),
+                anchor.y.saturating_add(anchor.h as i32).saturating_add(gap),
+            ),
+            AnchorPlacement::TopStart => {
+                (anchor.x, anchor.y.saturating_sub(mh).saturating_sub(gap))
+            }
+            AnchorPlacement::TopEnd => (
+                anchor.x.saturating_add(anchor.w as i32).saturating_sub(mw),
+                anchor.y.saturating_sub(mh).saturating_sub(gap),
+            ),
+            AnchorPlacement::RightStart => (
+                anchor.x.saturating_add(anchor.w as i32).saturating_add(gap),
+                anchor.y,
+            ),
+            AnchorPlacement::LeftStart => {
+                (anchor.x.saturating_sub(mw).saturating_sub(gap), anchor.y)
+            }
+            AnchorPlacement::Center => (
+                anchor.x.saturating_add((anchor.w as i32 - mw) / 2),
+                anchor.y.saturating_add((anchor.h as i32 - mh) / 2),
+            ),
+        }
+    };
+    let mut placement = spec.placement;
+    let (mut x, mut y) = place(placement);
+    if spec.flip {
+        let s_top = screen.y;
+        let s_bottom = screen.y.saturating_add(screen.h as i32);
+        let s_left = screen.x;
+        let s_right = screen.x.saturating_add(screen.w as i32);
+        let flipped = match placement {
+            AnchorPlacement::BottomStart if y.saturating_add(mh) > s_bottom => {
+                Some(AnchorPlacement::TopStart)
+            }
+            AnchorPlacement::BottomEnd if y.saturating_add(mh) > s_bottom => {
+                Some(AnchorPlacement::TopEnd)
+            }
+            AnchorPlacement::TopStart if y < s_top => Some(AnchorPlacement::BottomStart),
+            AnchorPlacement::TopEnd if y < s_top => Some(AnchorPlacement::BottomEnd),
+            AnchorPlacement::RightStart if x.saturating_add(mw) > s_right => {
+                Some(AnchorPlacement::LeftStart)
+            }
+            AnchorPlacement::LeftStart if x < s_left => Some(AnchorPlacement::RightStart),
+            _ => None,
+        };
+        if let Some(alt) = flipped {
+            let (ax, ay) = place(alt);
+            let fits_primary = match alt {
+                AnchorPlacement::TopStart | AnchorPlacement::TopEnd => ay >= s_top,
+                AnchorPlacement::BottomStart | AnchorPlacement::BottomEnd => {
+                    ay.saturating_add(mh) <= s_bottom
+                }
+                AnchorPlacement::LeftStart => ax >= s_left,
+                AnchorPlacement::RightStart => ax.saturating_add(mw) <= s_right,
+                AnchorPlacement::Center => true,
+            };
+            if fits_primary {
+                placement = alt;
+                x = ax;
+                y = ay;
+            }
+        }
+        let _ = placement;
+    }
+    if spec.clamp_to_screen {
+        let max_x = screen
+            .x
+            .saturating_add(screen.w.saturating_sub(outer_w) as i32);
+        let max_y = screen
+            .y
+            .saturating_add(screen.h.saturating_sub(outer_h) as i32);
+        x = x.clamp(screen.x, max_x.max(screen.x));
+        y = y.clamp(screen.y, max_y.max(screen.y));
+    }
+    (x, y)
+}
+
+#[inline(never)]
+fn layout_portal_overlays(
+    tree: &mut RetainedTree,
+    screen: Rect,
+    measurer: Option<&dyn TextMeasurer>,
+) -> u32 {
+    let mut measured = 0u32;
+    let count = tree.overlay_len().min(crate::node::OVERLAY_POOL);
+    let mut slots = [SlotLink::NONE; crate::node::OVERLAY_POOL];
+    slots[..count].copy_from_slice(&tree.overlay_slots()[..count]);
+
+    for &link in &slots[..count] {
+        let Some(slot) = link.get_u16() else {
+            continue;
+        };
+        if !tree.nodes[slot as usize].occupied
+            || !tree.nodes[slot as usize].props.visible()
+            || !overlay_ancestors_visible(tree, slot)
+        {
+            hide_portal_subtree(tree, slot);
+            continue;
+        }
+        if let Some(m) = measurer {
+            let ch_c = child_constraints_stack(screen.w, screen.h, &tree.nodes[slot as usize]);
+            measured = measured.saturating_add(measure_iterative(tree, slot, ch_c, m));
+        }
+        let cn = &tree.nodes[slot as usize];
+        let extra = tree.layout_extras.get(cn.key);
+        let m = extra.margin;
+        let outer_w = if matches!(cn.props.width, Length::Fill(_)) {
+            screen.w
+        } else {
+            cn.measured_size.width.saturating_add(m.horizontal())
+        };
+        let outer_h = if matches!(cn.props.height, Length::Fill(_)) {
+            screen.h
+        } else {
+            cn.measured_size.height.saturating_add(m.vertical())
+        };
+        let cw = outer_w.saturating_sub(m.horizontal());
+        let ch_h = outer_h.saturating_sub(m.vertical());
+        #[cfg(feature = "overlays")]
+        let anchored = extra.anchor.and_then(|spec| {
+            let a_slot = tree.find_slot_by_key(spec.target)?;
+            let anchor_node = &tree.nodes[a_slot as usize];
+            if !anchor_node.occupied || !anchor_node.props.visible() {
+                return None;
+            }
+            Some(resolve_anchor_rect(
+                screen,
+                anchor_node.layout_rect,
+                outer_w,
+                outer_h,
+                spec,
+            ))
+        });
+        #[cfg(not(feature = "overlays"))]
+        let anchored: Option<(i32, i32)> = None;
+        let (bx, by) = anchored.unwrap_or_else(|| {
+            let parent_align = cn
+                .parent
+                .get()
+                .filter(|&p| tree.nodes[p].kind == NodeKind::Root)
+                .map_or(Align::Start, |p| tree.nodes[p].props.align_cross);
+            stack_child_origin(
+                screen,
+                outer_w,
+                outer_h,
+                false,
+                parent_align,
+                cn.props.stack_align(),
+            )
+        });
+        let base = Rect::new(
+            bx.saturating_add(i32::from(m.left)),
+            by.saturating_add(i32::from(m.top)),
+            cw,
+            ch_h,
+        );
+        let arranged = extra.motion.arrange(extra.fit_slot(base), screen);
+        let final_rect = if !arranged.is_empty() && (extra.offset_x != 0 || extra.offset_y != 0) {
+            arranged.translate(i32::from(extra.offset_x), i32::from(extra.offset_y))
+        } else {
+            arranged
+        };
+        arrange_iterative(tree, slot, final_rect, screen, screen, measurer);
+    }
+    measured
 }
 
 #[inline]
@@ -181,7 +424,10 @@ fn is_main_fill(kind: NodeKind, child_w: Length, child_h: Length) -> Option<u16>
 fn first_visible_child(tree: &RetainedTree, mut ch: SlotLink) -> Option<u16> {
     while let Some(idx) = ch.get_u16() {
         let n = &tree.nodes[idx as usize];
-        if n.occupied && n.props.visible() {
+        if n.occupied
+            && n.props.visible()
+            && (!crate::node::HAS_OVERLAY_POOL || n.kind != NodeKind::Modal)
+        {
             return Some(idx);
         }
         ch = n.next_sibling;
@@ -330,12 +576,18 @@ fn measure_leaf(
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::Custom => {
-            let content = measurer.custom_size_styled(
-                n.key,
-                font,
-                Size::new(c.max_w.saturating_sub(pad_w), c.max_h.saturating_sub(pad_h)),
-                tree.part_styles.get(usize::from(slot)).metrics(),
-            );
+            let avail = Size::new(c.max_w.saturating_sub(pad_w), c.max_h.saturating_sub(pad_h));
+            let part = tree.part_styles.get(usize::from(slot));
+            #[cfg(feature = "part-painters")]
+            let content = if let Some(b) = part.behavior()
+                && let Some(measure_fn) = b.measure
+            {
+                measure_fn(&n.props, part.metrics(), font, avail, measurer)
+            } else {
+                measurer.custom_size_styled(n.key, font, avail, part.metrics())
+            };
+            #[cfg(not(feature = "part-painters"))]
+            let content = measurer.custom_size_styled(n.key, font, avail, part.metrics());
             let w = resolve_axis_size(width_prop, content.width.saturating_add(pad_w), c.max_w);
             let h = resolve_axis_size(height_prop, content.height.saturating_add(pad_h), c.max_h);
             c.clamp_size(Size::new(w, h))
@@ -354,6 +606,88 @@ fn measure_leaf(
     }
 }
 
+#[cfg(feature = "layout-plus")]
+fn apply_node_aspect(tree: &mut RetainedTree, slot: u16, c: Constraints) {
+    let n = &tree.nodes[slot as usize];
+    let ratio = tree.layout_extras.aspect_ratio(n.key);
+    if !ratio.is_active() {
+        return;
+    }
+    let width_prop = n.props.width;
+    let height_prop = n.props.height;
+    let sz = n.measured_size;
+    let (mut w, mut h) = (sz.width, sz.height);
+    if !matches!(width_prop, Length::Content) && matches!(height_prop, Length::Content) {
+        h = (u64::from(w) * u64::from(ratio.den) / u64::from(ratio.num)).min(u64::from(u32::MAX))
+            as u32;
+    } else if !matches!(height_prop, Length::Content) && matches!(width_prop, Length::Content) {
+        w = (u64::from(h) * u64::from(ratio.num) / u64::from(ratio.den)).min(u64::from(u32::MAX))
+            as u32;
+    } else if w > 0 {
+        h = (u64::from(w) * u64::from(ratio.den) / u64::from(ratio.num)).min(u64::from(u32::MAX))
+            as u32;
+    } else if h > 0 {
+        w = (u64::from(h) * u64::from(ratio.num) / u64::from(ratio.den)).min(u64::from(u32::MAX))
+            as u32;
+    }
+    tree.nodes[slot as usize].measured_size = c.clamp_size(Size::new(w, h));
+}
+
+#[cfg(feature = "layout-plus")]
+fn child_baseline_in_outer(
+    tree: &RetainedTree,
+    slot: u16,
+    measurer: Option<&dyn TextMeasurer>,
+) -> u32 {
+    let cn = &tree.nodes[slot as usize];
+    let m = tree.layout_extras.get(cn.key).margin;
+    let pad_top = u32::from(cn.props.padding.top);
+    let pad_v = cn.props.padding.vertical();
+    let base_in_box = match cn.kind {
+        NodeKind::Label => {
+            let tc = tree.text_cache(usize::from(slot));
+            let asc = measurer
+                .map(|mr| u32::from(mr.ascent(cn.props.font())))
+                .unwrap_or_else(|| {
+                    if tc.valid {
+                        (tc.size.height * 4) / 5
+                    } else {
+                        12
+                    }
+                });
+            let inner_h = cn.measured_size.height.saturating_sub(pad_v);
+            let text_top = if tc.valid {
+                match cn.props.align_cross {
+                    Align::Center if inner_h > tc.size.height => (inner_h - tc.size.height) / 2,
+                    Align::End if inner_h > tc.size.height => inner_h - tc.size.height,
+                    _ => 0,
+                }
+            } else {
+                0
+            };
+            pad_top.saturating_add(text_top).saturating_add(asc)
+        }
+        NodeKind::Button | NodeKind::Tab => {
+            let tc = tree.text_cache(usize::from(slot));
+            let asc = measurer
+                .map(|mr| u32::from(mr.ascent(cn.props.font())))
+                .unwrap_or_else(|| {
+                    if tc.valid {
+                        (tc.size.height * 4) / 5
+                    } else {
+                        12
+                    }
+                });
+            let inner_h = cn.measured_size.height.saturating_sub(pad_v);
+            let text_h = if tc.valid { tc.size.height } else { 16 };
+            let text_top = inner_h.saturating_sub(text_h) / 2;
+            pad_top.saturating_add(text_top).saturating_add(asc)
+        }
+        _ => cn.measured_size.height,
+    };
+    u32::from(m.top).saturating_add(base_in_box)
+}
+
 #[derive(Copy, Clone)]
 struct MeasureFrame {
     slot: u16,
@@ -364,6 +698,10 @@ struct MeasureFrame {
     non_fill_used: u32,
     fill_used: u32,
     cross_max: u32,
+    #[cfg(feature = "layout-plus")]
+    base_max: u32,
+    #[cfg(feature = "layout-plus")]
+    descent_max: u32,
     inner_max_w: u32,
     inner_max_h: u32,
     total_fill_weight: u32,
@@ -381,6 +719,10 @@ impl MeasureFrame {
         non_fill_used: 0,
         fill_used: 0,
         cross_max: 0,
+        #[cfg(feature = "layout-plus")]
+        base_max: 0,
+        #[cfg(feature = "layout-plus")]
+        descent_max: 0,
         inner_max_w: 0,
         inner_max_h: 0,
         total_fill_weight: 0,
@@ -435,6 +777,8 @@ fn measure_iterative(
             if !n_kind.is_container() {
                 let sz = measure_leaf(tree, slot, c, measurer);
                 tree.nodes[slot as usize].measured_size = sz;
+                #[cfg(feature = "layout-plus")]
+                apply_node_aspect(tree, slot, c);
                 sp -= 1;
                 continue;
             }
@@ -479,6 +823,8 @@ fn measure_iterative(
                     tree.nodes[slot as usize].content_height = pad_w;
                 }
                 tree.nodes[slot as usize].measured_size = c.clamp_size(Size::new(w, h));
+                #[cfg(feature = "layout-plus")]
+                apply_node_aspect(tree, slot, c);
                 sp -= 1;
                 continue;
             }
@@ -630,6 +976,14 @@ fn measure_iterative(
             if n_kind == NodeKind::Row {
                 stack[top].non_fill_used = stack[top].non_fill_used.saturating_add(prev_sz.width);
                 stack[top].cross_max = stack[top].cross_max.max(prev_sz.height);
+                #[cfg(feature = "layout-plus")]
+                if tree.nodes[slot as usize].props.align_cross == Align::Baseline {
+                    let base =
+                        child_baseline_in_outer(tree, prev, Some(measurer)).min(prev_sz.height);
+                    let desc = prev_sz.height.saturating_sub(base);
+                    stack[top].base_max = stack[top].base_max.max(base);
+                    stack[top].descent_max = stack[top].descent_max.max(desc);
+                }
             } else {
                 stack[top].non_fill_used = stack[top].non_fill_used.saturating_add(prev_sz.height);
                 stack[top].cross_max = stack[top].cross_max.max(prev_sz.width);
@@ -732,6 +1086,14 @@ fn measure_iterative(
                     if n_kind == NodeKind::Row {
                         stack[top].fill_used = stack[top].fill_used.saturating_add(prev_sz.width);
                         stack[top].cross_max = stack[top].cross_max.max(prev_sz.height);
+                        #[cfg(feature = "layout-plus")]
+                        if tree.nodes[slot as usize].props.align_cross == Align::Baseline {
+                            let base = child_baseline_in_outer(tree, prev, Some(measurer))
+                                .min(prev_sz.height);
+                            let desc = prev_sz.height.saturating_sub(base);
+                            stack[top].base_max = stack[top].base_max.max(base);
+                            stack[top].descent_max = stack[top].descent_max.max(desc);
+                        }
                     } else {
                         stack[top].fill_used = stack[top].fill_used.saturating_add(prev_sz.height);
                         stack[top].cross_max = stack[top].cross_max.max(prev_sz.width);
@@ -840,6 +1202,8 @@ fn measure_iterative(
                         let clamped = c.clamp_size(Size::new(w, h));
                         tree.nodes[slot as usize].content_height = content_main;
                         tree.nodes[slot as usize].measured_size = clamped;
+                        #[cfg(feature = "layout-plus")]
+                        apply_node_aspect(tree, slot, c);
                         // Arrangement clamps against the final allocated viewport.
                         sp -= 1;
                     }
@@ -865,6 +1229,8 @@ fn measure_iterative(
                         sp += 1;
                     } else {
                         finalize_grid_measure(tree, slot, c, stack[top].inner_max_w);
+                        #[cfg(feature = "layout-plus")]
+                        apply_node_aspect(tree, slot, c);
                         sp -= 1;
                     }
                 }
@@ -941,6 +1307,8 @@ fn measure_iterative(
                                     c.clamp_size(Size::new(w, h));
                             }
                         }
+                        #[cfg(feature = "layout-plus")]
+                        apply_node_aspect(tree, slot, c);
                         sp -= 1;
                     }
                 }
@@ -1284,8 +1652,28 @@ fn finalize_custom_measure(
         }
         ch = next_visible_sibling(tree, idx);
     }
-    let content_sz =
-        measurer.layout_custom(key, &child_sizes[..count], avail, &mut out_rects[..count]);
+    let content_sz = {
+        #[cfg(feature = "part-painters")]
+        if let Some(layout_fn) = tree
+            .part_styles
+            .get(usize::from(slot))
+            .behavior()
+            .and_then(|b| b.layout)
+        {
+            layout_fn(
+                &tree.nodes[slot as usize].props,
+                &child_sizes[..count],
+                avail,
+                &mut out_rects[..count],
+            )
+        } else {
+            measurer.layout_custom(key, &child_sizes[..count], avail, &mut out_rects[..count])
+        }
+        #[cfg(not(feature = "part-painters"))]
+        {
+            measurer.layout_custom(key, &child_sizes[..count], avail, &mut out_rects[..count])
+        }
+    };
     let w = resolve_axis_size(width_prop, content_sz.width.saturating_add(pad_w), c.max_w);
     let h = resolve_axis_size(
         height_prop,
@@ -1304,7 +1692,17 @@ fn arrange_custom_children(
     measurer: Option<&dyn TextMeasurer>,
 ) {
     let first_child = tree.nodes[slot as usize].first_child;
-    let Some(m) = measurer else {
+    #[cfg(feature = "part-painters")]
+    let behavior_layout = tree
+        .part_styles
+        .get(usize::from(slot))
+        .behavior()
+        .and_then(|b| b.layout);
+    #[cfg(not(feature = "part-painters"))]
+    let behavior_layout: Option<
+        fn(&crate::view::StoredProps, &[Size], Size, &mut [Rect]) -> Size,
+    > = None;
+    if measurer.is_none() && behavior_layout.is_none() {
         let padding = tree.nodes[slot as usize].props.padding;
         let dx = content.x - prev_rect.x - padding.left as i32;
         let dy = content.y - prev_rect.y - padding.top as i32;
@@ -1315,7 +1713,7 @@ fn arrange_custom_children(
             ch = next_visible_sibling(tree, idx);
         }
         return;
-    };
+    }
     let mut child_sizes = [Size::zero(); MAX_CUSTOM_CHILDREN];
     let mut out_rects = [Rect::ZERO; MAX_CUSTOM_CHILDREN];
     let mut child_slots = [0u16; MAX_CUSTOM_CHILDREN];
@@ -1330,12 +1728,21 @@ fn arrange_custom_children(
         }
         ch = next_visible_sibling(tree, idx);
     }
-    let _ = m.layout_custom(
-        key,
-        &child_sizes[..count],
-        content.size(),
-        &mut out_rects[..count],
-    );
+    if let Some(layout_fn) = behavior_layout {
+        let _ = layout_fn(
+            &tree.nodes[slot as usize].props,
+            &child_sizes[..count],
+            content.size(),
+            &mut out_rects[..count],
+        );
+    } else if let Some(m) = measurer {
+        let _ = m.layout_custom(
+            key,
+            &child_sizes[..count],
+            content.size(),
+            &mut out_rects[..count],
+        );
+    }
     for i in 0..count {
         tree.nodes[child_slots[i] as usize].ink_rect = out_rects[i].translate(content.x, content.y);
     }
@@ -1395,12 +1802,27 @@ fn finalize_flex_measure(tree: &mut RetainedTree, slot: u16, frame: &MeasureFram
         .saturating_add(frame.fill_used)
         .saturating_add(gap_total);
 
+    let row_cross_content = {
+        #[cfg(feature = "layout-plus")]
+        if n.props.align_cross == Align::Baseline {
+            frame
+                .cross_max
+                .max(frame.base_max.saturating_add(frame.descent_max))
+        } else {
+            frame.cross_max
+        }
+        #[cfg(not(feature = "layout-plus"))]
+        {
+            frame.cross_max
+        }
+    };
+
     let (w, h) = if n.kind == NodeKind::Row {
         (
             resolve_axis_size(n.props.width, main_content.saturating_add(pad_w), c.max_w),
             resolve_axis_size(
                 n.props.height,
-                frame.cross_max.saturating_add(pad_h),
+                row_cross_content.saturating_add(pad_h),
                 c.max_h,
             ),
         )
@@ -1415,6 +1837,8 @@ fn finalize_flex_measure(tree: &mut RetainedTree, slot: u16, frame: &MeasureFram
         )
     };
     tree.nodes[slot as usize].measured_size = c.clamp_size(Size::new(w, h));
+    #[cfg(feature = "layout-plus")]
+    apply_node_aspect(tree, slot, c);
 }
 
 #[derive(Copy, Clone)]
@@ -1434,6 +1858,8 @@ struct ArrangeDepthFrame {
     grid_cols: u8,
     grid_col: u8,
     grid_row_h: u16,
+    #[cfg(feature = "layout-plus")]
+    row_baseline: u32,
 }
 
 impl ArrangeDepthFrame {
@@ -1453,6 +1879,8 @@ impl ArrangeDepthFrame {
         grid_cols: 1,
         grid_col: 0,
         grid_row_h: 0,
+        #[cfg(feature = "layout-plus")]
+        row_baseline: 0,
     };
 }
 
@@ -1512,10 +1940,22 @@ fn arrange_iterative(
             {
                 let style = tree.effects.get(tree.nodes[slot as usize].key);
                 let part = tree.part_styles.get(slot as usize);
+                #[cfg(feature = "interactions")]
+                let paint_overflow = tree
+                    .layout_extras
+                    .paint_overflow(tree.nodes[slot as usize].key);
+                #[cfg(not(feature = "interactions"))]
+                let paint_overflow = 0u8;
                 let n = &mut tree.nodes[slot as usize];
                 n.layout_rect = rect;
                 n.clip_rect = own_clip;
-                refresh_node_ink_rect_with(n, tree.text_geometry.get(slot as usize), part, &style);
+                refresh_node_ink_rect_with(
+                    n,
+                    tree.text_geometry.get(slot as usize),
+                    part,
+                    &style,
+                    paint_overflow,
+                );
             }
 
             if !kind.is_container() {
@@ -1618,6 +2058,24 @@ fn arrange_iterative(
                             (0i64, 0u16, 0u16)
                         };
 
+                    #[cfg(feature = "layout-plus")]
+                    let row_baseline = if is_row
+                        && tree.nodes[slot as usize].props.align_cross == Align::Baseline
+                    {
+                        let mut base_max = 0u32;
+                        let mut bch = first_visible_child(tree, first_child);
+                        while let Some(b_idx) = bch {
+                            let outer = child_outer_size(tree, b_idx);
+                            let cb =
+                                child_baseline_in_outer(tree, b_idx, measurer).min(outer.height);
+                            base_max = base_max.max(cb);
+                            bch = next_visible_sibling(tree, b_idx);
+                        }
+                        base_max
+                    } else {
+                        0
+                    };
+
                     stack[top].phase = 1;
                     stack[top].next_child = first_visible_child(tree, first_child)
                         .and_then(SlotLink::from_slot_u16)
@@ -1630,6 +2088,10 @@ fn arrange_iterative(
                     stack[top].rem_left = rem_left;
                     stack[top].extra_gap = extra_gap;
                     stack[top].extra_gap_rem = extra_gap_rem;
+                    #[cfg(feature = "layout-plus")]
+                    {
+                        stack[top].row_baseline = row_baseline;
+                    }
                 }
                 NodeKind::ScrollY | NodeKind::ScrollX => {
                     let is_x = kind == NodeKind::ScrollX;
@@ -1787,6 +2249,19 @@ fn arrange_iterative(
                     };
                     let cross_off: i64 = match align_cross {
                         Align::Start | Align::Stretch => 0,
+                        #[cfg(feature = "layout-plus")]
+                        Align::Baseline if is_row => {
+                            let cb = child_baseline_in_outer(tree, ch, measurer).min(outer_cross);
+                            (i64::from(frame.row_baseline) - i64::from(cb))
+                                .min((avail_cross as i64) - (outer_cross as i64))
+                        }
+                        #[cfg(feature = "layout-plus")]
+                        Align::Baseline => 0,
+                        #[cfg(not(feature = "layout-plus"))]
+                        Align::Center | Align::Baseline => {
+                            ((avail_cross as i64) - (outer_cross as i64)) / 2
+                        }
+                        #[cfg(feature = "layout-plus")]
                         Align::Center => ((avail_cross as i64) - (outer_cross as i64)) / 2,
                         Align::End => (avail_cross as i64) - (outer_cross as i64),
                     }
@@ -1843,10 +2318,32 @@ fn arrange_iterative(
                         Align::End => content.x + content.w.saturating_sub(outer_w) as i32,
                         _ => content.x,
                     };
+                    let raw_y = frame.cursor + i64::from(m.top);
+                    #[allow(unused_mut)]
+                    let mut final_y = raw_y;
+                    #[cfg(feature = "layout-plus")]
+                    if tree.layout_extras.is_sticky(cn.key) && raw_y < i64::from(content.y) {
+                        let mut scan_cursor =
+                            frame.cursor + ch_h as i64 + m.vertical() as i64 + gap;
+                        let mut next_sticky_y = i64::MAX;
+                        let mut sib = next_visible_sibling(tree, ch);
+                        while let Some(sib_idx) = sib {
+                            let sn = &tree.nodes[sib_idx as usize];
+                            let sm = tree.layout_extras.get(sn.key).margin;
+                            if tree.layout_extras.is_sticky(sn.key) {
+                                next_sticky_y = scan_cursor + i64::from(sm.top);
+                                break;
+                            }
+                            scan_cursor +=
+                                sn.measured_size.height as i64 + sm.vertical() as i64 + gap;
+                            sib = next_visible_sibling(tree, sib_idx);
+                        }
+                        let max_pinned_y = next_sticky_y.saturating_sub(i64::from(ch_h));
+                        final_y = i64::from(content.y).min(max_pinned_y).max(raw_y);
+                    }
                     let rect = Rect::new(
                         cx.saturating_add(i32::from(m.left)),
-                        (frame.cursor + i64::from(m.top)).clamp(i32::MIN as i64, i32::MAX as i64)
-                            as i32,
+                        final_y.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                         cw,
                         ch_h,
                     );
@@ -2152,6 +2649,7 @@ pub fn refresh_node_ink_rect(node: &mut RetainedNode, cache: &TextCache) {
         cache,
         &crate::part_style::WidgetPartStyle::ZERO,
         &crate::effects::SurfaceStyle::FLAT,
+        0,
     );
 }
 pub(crate) fn refresh_node_ink_rect_with(
@@ -2159,6 +2657,7 @@ pub(crate) fn refresh_node_ink_rect_with(
     cache: &TextCache,
     part: &crate::part_style::WidgetPartStyle,
     style: &crate::effects::SurfaceStyle,
+    paint_overflow: u8,
 ) {
     let mut ink = node.layout_rect;
     if node.kind == NodeKind::Label && cache.valid {
@@ -2171,6 +2670,16 @@ pub(crate) fn refresh_node_ink_rect_with(
             ink = ink.union(node.focus_outline(part, style, node.clip_rect).bounds);
         }
     }
+    #[cfg(feature = "interactions")]
+    if paint_overflow > 0 {
+        ink = ink.expand(u32::from(paint_overflow));
+    }
+    #[cfg(feature = "interactions")]
+    if node.props.unbounded_clip() && paint_overflow == 0 {
+        ink = ink.union(node.clip_rect);
+    }
+    #[cfg(not(feature = "interactions"))]
+    let _ = paint_overflow;
     node.ink_rect = ink;
     node.visible_rect = ink.intersect(node.clip_rect);
 }

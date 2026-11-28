@@ -52,10 +52,141 @@ enum Pixels<'a> {
     },
 }
 
+/// How a bitmap or surface maps into its destination rectangle.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+#[repr(u8)]
+pub enum ImageFit {
+    /// Stretch non-uniformly to fill the entire destination box (default).
+    #[default]
+    Fill = 0,
+    /// Scale uniformly to fit inside the destination box while preserving aspect ratio.
+    Contain = 1,
+    /// Scale uniformly to cover the entire destination box, cropping overflow.
+    Cover = 2,
+    /// Draw at 1:1 native pixel size centered inside the destination box.
+    Center = 3,
+}
+
+/// Source sub-rectangle crop inside a bitmap, in source pixels.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+pub struct ImageCrop {
+    pub x: u16,
+    pub y: u16,
+    pub w: u16,
+    pub h: u16,
+}
+
+#[inline]
+pub fn layout_image_fit(
+    rect: crate::geometry::Rect,
+    src_w: u16,
+    src_h: u16,
+    angle: u8,
+    fit: ImageFit,
+) -> (crate::geometry::Rect, ImageCrop) {
+    let full = ImageCrop {
+        x: 0,
+        y: 0,
+        w: src_w,
+        h: src_h,
+    };
+    if matches!(fit, ImageFit::Fill) || rect.w == 0 || rect.h == 0 || src_w == 0 || src_h == 0 {
+        return (rect, full);
+    }
+    let quarter_swapped = matches!(angle, 64 | 192);
+    let eff_sw = if quarter_swapped { src_h } else { src_w } as u32;
+    let eff_sh = if quarter_swapped { src_w } else { src_h } as u32;
+    match fit {
+        ImageFit::Fill => (rect, full),
+        ImageFit::Center => {
+            let x = rect.x + ((rect.w as i32 - eff_sw as i32) / 2);
+            let y = rect.y + ((rect.h as i32 - eff_sh as i32) / 2);
+            (crate::geometry::Rect::new(x, y, eff_sw, eff_sh), full)
+        }
+        ImageFit::Contain => {
+            let mut shift = 0u32;
+            let mut rw = rect.w;
+            let mut rh = rect.h;
+            while rw > 0xFFFF || rh > 0xFFFF {
+                rw >>= 1;
+                rh >>= 1;
+                shift += 1;
+            }
+            let rw = rw.max(1);
+            let rh = rh.max(1);
+            let (dw, dh) = if rw * eff_sh <= rh * eff_sw {
+                let h = (((rw * eff_sh + eff_sw / 2) / eff_sw) << shift).max(1);
+                (rect.w, h.min(rect.h))
+            } else {
+                let w = (((rh * eff_sw + eff_sh / 2) / eff_sh) << shift).max(1);
+                (w.min(rect.w), rect.h)
+            };
+            let x = rect.x + ((rect.w.saturating_sub(dw)) / 2) as i32;
+            let y = rect.y + ((rect.h.saturating_sub(dh)) / 2) as i32;
+            (crate::geometry::Rect::new(x, y, dw, dh), full)
+        }
+        ImageFit::Cover => {
+            let mut rw = rect.w;
+            let mut rh = rect.h;
+            while rw > 0xFFFF || rh > 0xFFFF {
+                rw >>= 1;
+                rh >>= 1;
+            }
+            let rw = rw.max(1);
+            let rh = rh.max(1);
+            if rw * eff_sh >= rh * eff_sw {
+                let used_eh = ((eff_sw * rh + rw / 2) / rw).clamp(1, eff_sh) as u16;
+                let crop_y = ((eff_sh as u16).saturating_sub(used_eh)) / 2;
+                let crop = if quarter_swapped {
+                    ImageCrop {
+                        x: crop_y,
+                        y: 0,
+                        w: used_eh,
+                        h: src_h,
+                    }
+                } else {
+                    ImageCrop {
+                        x: 0,
+                        y: crop_y,
+                        w: src_w,
+                        h: used_eh,
+                    }
+                };
+                (rect, crop)
+            } else {
+                let used_ew = ((eff_sh * rw + rh / 2) / rh).clamp(1, eff_sw) as u16;
+                let crop_x = ((eff_sw as u16).saturating_sub(used_ew)) / 2;
+                let crop = if quarter_swapped {
+                    ImageCrop {
+                        x: 0,
+                        y: crop_x,
+                        w: src_w,
+                        h: used_ew,
+                    }
+                } else {
+                    ImageCrop {
+                        x: crop_x,
+                        y: 0,
+                        w: used_ew,
+                        h: src_h,
+                    }
+                };
+                (rect, crop)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BitmapView<'a> {
     width: u16,
     height: u16,
+    #[cfg(feature = "surfaces")]
+    stride: u16,
+    #[cfg(feature = "surfaces")]
+    crop_x: u16,
+    #[cfg(feature = "surfaces")]
+    crop_y: u16,
     chroma_key: Option<u16>,
     pixels: Pixels<'a>,
 }
@@ -70,9 +201,50 @@ impl<'a> BitmapView<'a> {
         Some(Self {
             width,
             height,
+            #[cfg(feature = "surfaces")]
+            stride: width,
+            #[cfg(feature = "surfaces")]
+            crop_x: 0,
+            #[cfg(feature = "surfaces")]
+            crop_y: 0,
             chroma_key: None,
             pixels: Pixels::Native(pixels),
         })
+    }
+
+    /// Return a zero-copy cropped view of this bitmap covering `crop` in source pixels.
+    pub const fn cropped(self, crop: ImageCrop) -> Option<Self> {
+        let end_x = match crop.x.checked_add(crop.w) {
+            Some(v) => v,
+            None => return None,
+        };
+        let end_y = match crop.y.checked_add(crop.h) {
+            Some(v) => v,
+            None => return None,
+        };
+        if crop.w == 0 || crop.h == 0 || end_x > self.width || end_y > self.height {
+            return None;
+        }
+        #[cfg(feature = "surfaces")]
+        {
+            Some(Self {
+                width: crop.w,
+                height: crop.h,
+                stride: self.stride,
+                crop_x: self.crop_x + crop.x,
+                crop_y: self.crop_y + crop.y,
+                chroma_key: self.chroma_key,
+                pixels: self.pixels,
+            })
+        }
+        #[cfg(not(feature = "surfaces"))]
+        {
+            if crop.x == 0 && crop.y == 0 && crop.w == self.width && crop.h == self.height {
+                Some(self)
+            } else {
+                None
+            }
+        }
     }
 
     #[inline]
@@ -145,6 +317,12 @@ impl<'a> BitmapView<'a> {
                 Some(Self {
                     width,
                     height,
+                    #[cfg(feature = "surfaces")]
+                    stride: width,
+                    #[cfg(feature = "surfaces")]
+                    crop_x: 0,
+                    #[cfg(feature = "surfaces")]
+                    crop_y: 0,
                     chroma_key: None,
                     pixels: Pixels::LittleEndian(pixels),
                 })
@@ -203,6 +381,12 @@ impl<'a> BitmapView<'a> {
                     Some(Self {
                         width,
                         height,
+                        #[cfg(feature = "surfaces")]
+                        stride: width,
+                        #[cfg(feature = "surfaces")]
+                        crop_x: 0,
+                        #[cfg(feature = "surfaces")]
+                        crop_y: 0,
                         chroma_key,
                         pixels: Pixels::Rle {
                             offsets,
@@ -217,6 +401,12 @@ impl<'a> BitmapView<'a> {
                     Some(Self {
                         width,
                         height,
+                        #[cfg(feature = "surfaces")]
+                        stride: width,
+                        #[cfg(feature = "surfaces")]
+                        crop_x: 0,
+                        #[cfg(feature = "surfaces")]
+                        crop_y: 0,
                         chroma_key: None,
                         pixels: Pixels::MaskA4(rest),
                     })
@@ -243,6 +433,12 @@ impl<'a> BitmapView<'a> {
                     Some(Self {
                         width,
                         height,
+                        #[cfg(feature = "surfaces")]
+                        stride: width,
+                        #[cfg(feature = "surfaces")]
+                        crop_x: 0,
+                        #[cfg(feature = "surfaces")]
+                        crop_y: 0,
                         chroma_key,
                         pixels: if is_i4 {
                             Pixels::Indexed4 {
@@ -274,6 +470,12 @@ impl<'a> BitmapView<'a> {
                         Some(Self {
                             width,
                             height,
+                            #[cfg(feature = "surfaces")]
+                            stride: width,
+                            #[cfg(feature = "surfaces")]
+                            crop_x: 0,
+                            #[cfg(feature = "surfaces")]
+                            crop_y: 0,
                             chroma_key,
                             pixels: Pixels::AlphaPlanar { pixels, alpha4 },
                         })
@@ -284,6 +486,12 @@ impl<'a> BitmapView<'a> {
                         Some(Self {
                             width,
                             height,
+                            #[cfg(feature = "surfaces")]
+                            stride: width,
+                            #[cfg(feature = "surfaces")]
+                            crop_x: 0,
+                            #[cfg(feature = "surfaces")]
+                            crop_y: 0,
                             chroma_key,
                             pixels: Pixels::LittleEndian(rest),
                         })
@@ -299,7 +507,15 @@ impl<'a> BitmapView<'a> {
         if sx >= usize::from(self.width) || sy >= usize::from(self.height) {
             return None;
         }
-        let idx = sy * usize::from(self.width) + sx;
+        #[cfg(feature = "surfaces")]
+        let (rx, ry, stride) = (
+            sx + usize::from(self.crop_x),
+            sy + usize::from(self.crop_y),
+            usize::from(self.stride),
+        );
+        #[cfg(not(feature = "surfaces"))]
+        let (rx, ry, stride) = (sx, sy, usize::from(self.width));
+        let idx = ry * stride + rx;
         let (raw, mut alpha) = match self.pixels {
             Pixels::Native(words) => (*words.get(idx)?, 15),
             Pixels::LittleEndian(bytes) => {
@@ -344,15 +560,15 @@ impl<'a> BitmapView<'a> {
                 payload,
                 has_alpha4,
             } => {
-                let tbl_off = sy * 4;
+                let tbl_off = ry * 4;
                 let row_start = u32::from_le_bytes([
                     *offsets.get(tbl_off)?,
                     *offsets.get(tbl_off + 1)?,
                     *offsets.get(tbl_off + 2)?,
                     *offsets.get(tbl_off + 3)?,
                 ]) as usize;
-                let row_end = if sy + 1 < usize::from(self.height) {
-                    let next_off = (sy + 1) * 4;
+                let row_end = if (ry + 1) * 4 + 3 < offsets.len() {
+                    let next_off = (ry + 1) * 4;
                     u32::from_le_bytes([
                         *offsets.get(next_off)?,
                         *offsets.get(next_off + 1)?,
@@ -373,11 +589,11 @@ impl<'a> BitmapView<'a> {
                     pos += 1;
                     let is_repeat = (ctrl & 0x80) != 0;
                     let run = usize::from(ctrl & 0x7F) + 1;
-                    if sx < col + run {
+                    if rx < col + run {
                         let px_pos = if is_repeat {
                             pos
                         } else {
-                            pos + (sx - col) * px_stride
+                            pos + (rx - col) * px_stride
                         };
                         let rgb =
                             u16::from_le_bytes([*payload.get(px_pos)?, *payload.get(px_pos + 1)?]);
@@ -660,6 +876,12 @@ impl OwnedBitmap {
         BitmapView {
             width: self.width,
             height: self.height,
+            #[cfg(feature = "surfaces")]
+            stride: self.width,
+            #[cfg(feature = "surfaces")]
+            crop_x: 0,
+            #[cfg(feature = "surfaces")]
+            crop_y: 0,
             chroma_key: None,
             pixels: Pixels::Native(&self.pixels),
         }

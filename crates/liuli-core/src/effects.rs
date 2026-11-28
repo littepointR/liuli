@@ -18,6 +18,28 @@ pub struct Shadow {
 }
 
 impl Shadow {
+    pub const DITHER_BIT: u8 = 0x80;
+
+    #[inline]
+    pub const fn with_dither(mut self, dither: bool) -> Self {
+        if dither {
+            self.opacity |= Self::DITHER_BIT;
+        } else {
+            self.opacity &= !Self::DITHER_BIT;
+        }
+        self
+    }
+
+    #[inline]
+    pub const fn dither(self) -> bool {
+        (self.opacity & Self::DITHER_BIT) != 0
+    }
+
+    #[inline]
+    pub const fn alpha(self) -> u8 {
+        self.opacity & 0x7F
+    }
+
     pub fn bounds(self, rect: Rect) -> Rect {
         rect.translate(self.x.into(), self.y.into())
             .expand(self.blur.into())
@@ -35,6 +57,38 @@ impl Shadow {
             y: (i16::from(self.y) * scale / 30) as i8,
             blur: (i16::from(self.blur) * scale / 30) as u8,
             ..self
+        }
+    }
+
+    /// Apply press depth response: compresses standard shadows, or lifts (`is_lift`) MD1 raised buttons/FABs.
+    pub fn apply_press_depth(self, amount: u8, depth: PressDepth) -> Self {
+        if !depth.is_enabled() {
+            return self;
+        }
+        if cfg!(feature = "surfaces") && depth.is_lift() {
+            let amt = i16::from(amount.min(15));
+            let boost_blur = ((u16::from(depth.scale()) * amt as u16 + 7) / 15) as u8;
+            let boost_xy = ((amt + 2) / 4) as i8;
+            let nx = if self.x < 0 {
+                self.x.saturating_sub(boost_xy)
+            } else if self.x > 0 {
+                self.x.saturating_add(boost_xy)
+            } else {
+                0
+            };
+            let ny = if self.y < 0 {
+                self.y.saturating_sub(boost_xy)
+            } else {
+                self.y.saturating_add(boost_xy)
+            };
+            Self {
+                x: nx,
+                y: ny,
+                blur: self.blur.saturating_add(boost_blur),
+                ..self
+            }
+        } else {
+            self.pressed_scaled(amount, depth.scale())
         }
     }
 }
@@ -75,9 +129,26 @@ impl PressDepth {
         }
     }
 
+    /// Elevated press-lift profile (MD1 raised button / FAB response on press).
+    #[inline]
+    pub const fn lift(duration_ms: u16, extra_blur: u8, easing: Easing) -> Self {
+        let clamped = if extra_blur > 24 { 24 } else { extra_blur };
+        Self {
+            duration_ms,
+            scale: clamped,
+            mode: 0x80 | (2 + easing as u8),
+        }
+    }
+
+    #[inline]
+    pub const fn is_lift(self) -> bool {
+        (self.mode & 0x80) != 0
+    }
+
     #[inline]
     pub const fn is_enabled(self) -> bool {
-        self.mode != 1 && (self.mode == 0 || self.scale > 0)
+        let raw = self.mode & 0x7F;
+        raw != 1 && (raw == 0 || self.is_lift() || self.scale > 0)
     }
 
     #[inline]
@@ -100,7 +171,7 @@ impl PressDepth {
 
     #[inline]
     pub const fn easing(self) -> Easing {
-        match self.mode {
+        match self.mode & 0x7F {
             0 | 1 => Easing::EaseOutCubic,
             n => Easing::from_id(n - 2),
         }
@@ -321,6 +392,10 @@ pub struct SurfaceStyle {
     pub press_depth: PressDepth,
     #[cfg(feature = "layers")]
     pub layer: Option<Layer>,
+    #[cfg(feature = "surfaces")]
+    pub ambient_shadow: Option<Shadow>,
+    #[cfg(feature = "surfaces")]
+    pub reveal: Option<(i16, i16, u16)>,
 }
 impl SurfaceStyle {
     pub const FLAT: Self = Self {
@@ -329,6 +404,10 @@ impl SurfaceStyle {
         press_depth: PressDepth::DEFAULT,
         #[cfg(feature = "layers")]
         layer: None,
+        #[cfg(feature = "surfaces")]
+        ambient_shadow: None,
+        #[cfg(feature = "surfaces")]
+        reveal: None,
     };
     pub const fn has_layers_support() -> bool {
         cfg!(feature = "layers")
@@ -343,6 +422,27 @@ impl SurfaceStyle {
     }
     pub const fn with_shadow(mut self, shadow: Shadow) -> Self {
         self.shadow = Some(shadow);
+        self
+    }
+    /// Attach both key and ambient shadows for layered elevation (e.g. MD1 2-6-16dp).
+    #[inline]
+    #[allow(unused_mut)]
+    pub const fn with_dual_shadow(mut self, key: Shadow, _ambient: Shadow) -> Self {
+        self.shadow = Some(key);
+        #[cfg(feature = "surfaces")]
+        {
+            self.ambient_shadow = Some(_ambient);
+        }
+        self
+    }
+    /// Apply an analytic circular reveal clip centered at `(cx_permille, cy_permille)` in node box coordinates.
+    #[inline]
+    #[allow(unused_mut)]
+    pub const fn reveal(mut self, _cx_permille: i16, _cy_permille: i16, _radius_px: u16) -> Self {
+        #[cfg(feature = "surfaces")]
+        {
+            self.reveal = Some((_cx_permille, _cy_permille, _radius_px));
+        }
         self
     }
     #[inline]
@@ -382,8 +482,16 @@ impl Effects {
         items: [(Key(0), SurfaceStyle::FLAT); MAX_EFFECTS],
         len: [0; (MAX_EFFECTS != 0) as usize],
     };
+    #[inline]
+    pub fn len(&self) -> usize {
+        usize::from(self.len.first().copied().unwrap_or(0))
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     pub fn iter(&self) -> &[(Key, SurfaceStyle)] {
-        &self.items[..usize::from(self.len.first().copied().unwrap_or(0))]
+        &self.items[..self.len()]
     }
     pub fn get(&self, key: Key) -> SurfaceStyle {
         self.iter()
@@ -392,21 +500,36 @@ impl Effects {
             .map_or(SurfaceStyle::FLAT, |item| item.1)
     }
     pub(crate) fn add(&mut self, key: Key, style: SurfaceStyle) -> Result<(), BuildError> {
-        if style.shadow.is_some_and(|s| s.opacity > 15)
-            || style.press_depth.scale() > 30
+        #[cfg(feature = "surfaces")]
+        let amb_bad = style.ambient_shadow.is_some_and(|s| s.alpha() > 15);
+        #[cfg(not(feature = "surfaces"))]
+        let amb_bad = false;
+        if style.shadow.is_some_and(|s| s.alpha() > 15)
+            || amb_bad
+            || (!style.press_depth.is_lift() && style.press_depth.scale() > 30)
+            || (style.press_depth.is_lift() && style.press_depth.scale() > 24)
             || style
                 .layer()
                 .is_some_and(|s| s.opacity > 15 || s.backdrop_radius > 8 || s.tint_alpha > 15)
         {
             return Err(BuildError::InvalidRange);
         }
-        if (!crate::capacity::SHADOWS && style.shadow.is_some())
-            || (!crate::capacity::MASKS && style.composition.is_some_and(|c| c.masks_content()))
+        #[cfg(feature = "surfaces")]
+        let has_amb = style.ambient_shadow.is_some();
+        #[cfg(not(feature = "surfaces"))]
+        let has_amb = false;
+        #[cfg(feature = "surfaces")]
+        let has_reveal = style.reveal.is_some();
+        #[cfg(not(feature = "surfaces"))]
+        let has_reveal = false;
+        if (!crate::capacity::SHADOWS && (style.shadow.is_some() || has_amb))
+            || (!crate::capacity::MASKS
+                && (has_reveal || style.composition.is_some_and(|c| c.masks_content())))
         {
             return Err(BuildError::UnsupportedEffect);
         }
         if !cfg!(feature = "layers")
-            && style.shadow.is_some()
+            && (style.shadow.is_some() || has_amb)
             && style
                 .composition
                 .is_some_and(|c| c.shadow_source == crate::composition::ShadowSource::Content)
@@ -416,7 +539,12 @@ impl Effects {
         if self.iter().iter().any(|i| i.0 == key) {
             return Err(BuildError::DuplicateKey);
         }
-        if style.composition.is_none() && style.shadow.is_none() && style.layer().is_none() {
+        if style.composition.is_none()
+            && style.shadow.is_none()
+            && !has_amb
+            && !has_reveal
+            && style.layer().is_none()
+        {
             return Ok(());
         }
         let entry = self
@@ -464,11 +592,12 @@ impl RetainedTree {
         if damage.is_empty() || damage.is_full_screen() {
             return;
         }
-        let mut expanded = 0u16;
+        let mut expanded = [0u64; MAX_EFFECTS.div_ceil(64)];
         for _ in 0..self.effects.iter().len() {
             let previous = expanded;
             for (i, &(key, style)) in self.effects.iter().iter().enumerate() {
-                if expanded & (1 << i) != 0 {
+                let (word, bit) = (i >> 6, 1u64 << (i & 63));
+                if expanded[word] & bit != 0 {
                     continue;
                 }
                 let Some(node) = self.node_by_key(key) else {
@@ -480,13 +609,25 @@ impl RetainedTree {
                 let rect = node.layout_rect;
                 let mut output = rect;
                 if let Some(shadow) = style.shadow {
-                    output = output.union(shadow.bounds(rect));
+                    let eff = if cfg!(feature = "surfaces")
+                        && style.press_depth.is_enabled()
+                        && style.press_depth.is_lift()
+                    {
+                        shadow.apply_press_depth(15, style.press_depth)
+                    } else {
+                        shadow
+                    };
+                    output = output.union(eff.bounds(rect));
+                }
+                #[cfg(feature = "surfaces")]
+                if let Some(amb) = style.ambient_shadow {
+                    output = output.union(amb.bounds(rect));
                 }
                 let output = output.intersect(node.clip_rect);
                 let input =
                     output.expand(style.layer().map_or(0, |s| u32::from(s.backdrop_radius)));
                 if damage.as_slice().iter().any(|r| r.intersects(input)) {
-                    expanded |= 1 << i;
+                    expanded[word] |= bit;
                     if !damage
                         .as_slice()
                         .iter()

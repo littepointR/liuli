@@ -325,6 +325,499 @@ impl Animation for Playback {
     }
 }
 
+/// Separate forward/reverse curves (standard pattern for shared-element & enter/exit asymmetry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DualCurve {
+    pub forward: Curve,
+    pub reverse: Curve,
+}
+
+impl DualCurve {
+    pub const fn new(forward: Curve, reverse: Curve) -> Self {
+        Self { forward, reverse }
+    }
+
+    pub const fn uniform(curve: Curve) -> Self {
+        Self {
+            forward: curve,
+            reverse: curve,
+        }
+    }
+
+    pub fn sample(self, time: u16, forward: bool) -> i16 {
+        if forward {
+            self.forward.sample(time)
+        } else {
+            self.reverse.sample(time)
+        }
+    }
+}
+
+impl Default for DualCurve {
+    fn default() -> Self {
+        Self::new(
+            Curve::Builtin(Easing::EaseOutCubic),
+            Curve::Builtin(Easing::EaseInCubic),
+        )
+    }
+}
+
+/// Interpolates geometry between source and destination layout bounds using `LayoutMotion`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeroTransition {
+    playback: Playback,
+    from: crate::geometry::Rect,
+    to: crate::geometry::Rect,
+    curve: DualCurve,
+    forward: bool,
+}
+
+impl HeroTransition {
+    pub const fn new(curve: DualCurve) -> Self {
+        Self {
+            playback: Playback::IDLE,
+            from: crate::geometry::Rect::ZERO,
+            to: crate::geometry::Rect::ZERO,
+            curve,
+            forward: true,
+        }
+    }
+
+    pub fn start_between(
+        &mut self,
+        from: crate::geometry::Rect,
+        to: crate::geometry::Rect,
+        now: InstantMs,
+        duration_ms: u32,
+        forward: bool,
+    ) {
+        self.from = from;
+        self.to = to;
+        self.forward = forward;
+        self.playback.play(now, Timing::once(duration_ms));
+    }
+
+    pub fn capture_from_layout(
+        &mut self,
+        key: crate::view::Key,
+        layout: &crate::view::LayoutContext<'_>,
+        duration_ms: u32,
+        forward: bool,
+    ) -> bool {
+        let Some(prev) = layout.previous_rect(key) else {
+            return false;
+        };
+        let Some(curr) = layout.current_rect(key) else {
+            return false;
+        };
+        if prev != curr {
+            self.start_between(prev, curr, layout.now, duration_ms, forward);
+            return true;
+        }
+        false
+    }
+
+    #[inline]
+    pub const fn active(&self) -> bool {
+        self.playback.running()
+    }
+
+    pub fn frame_for(
+        &self,
+        current: crate::geometry::Rect,
+        parent_content: crate::geometry::Rect,
+    ) -> (crate::part_style::LayoutMotion, i16, i16) {
+        if !self.playback.running() {
+            return (crate::part_style::LayoutMotion::IDENTITY, 0, 0);
+        }
+        let p = self.curve.sample(self.playback.progress(), self.forward);
+        crate::part_style::LayoutMotion::between_rects(current, self.from, parent_content, p)
+    }
+
+    pub fn apply(
+        &self,
+        ui: &mut crate::view::Children<'_, '_>,
+        key: crate::view::Key,
+        current: crate::geometry::Rect,
+        parent_content: crate::geometry::Rect,
+    ) -> Result<(), crate::capacity::BuildError> {
+        let (motion, dx, dy) = self.frame_for(current, parent_content);
+        ui.set_layout_motion(key, motion)?;
+        ui.set_offset(key, dx, dy)
+    }
+}
+
+impl Animation for HeroTransition {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        self.playback.advance(now)
+    }
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.playback.next_wakeup(now)
+    }
+    fn cancel(&mut self, now: InstantMs) {
+        self.playback.cancel(now);
+    }
+}
+
+/// Lifecycle phase for an animated mount/unmount subtree driven by [`Presence`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresencePhase {
+    Hidden,
+    Entering,
+    Visible,
+    Exiting,
+}
+
+/// Drives asymmetric enter/exit animations and delays unmount until exit finishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Presence {
+    phase: PresencePhase,
+    origin: i16,
+    playback: Playback,
+    curves: DualCurve,
+    enter_ms: u32,
+    exit_ms: u32,
+}
+
+impl Presence {
+    pub const fn new(
+        initially_present: bool,
+        enter_ms: u32,
+        exit_ms: u32,
+        curves: DualCurve,
+    ) -> Self {
+        Self {
+            phase: if initially_present {
+                PresencePhase::Visible
+            } else {
+                PresencePhase::Hidden
+            },
+            origin: if initially_present { 1000 } else { 0 },
+            playback: Playback::IDLE,
+            curves,
+            enter_ms,
+            exit_ms,
+        }
+    }
+
+    pub fn set_present(&mut self, present: bool, now: InstantMs) {
+        let current = self.sample(self.playback.progress_at(now));
+        match (present, self.phase) {
+            (true, PresencePhase::Hidden | PresencePhase::Exiting) => {
+                self.origin = current;
+                let duration = Self::remaining_ms(self.enter_ms, 1000 - i32::from(current));
+                if duration == 0 {
+                    self.phase = PresencePhase::Visible;
+                    self.playback = Playback::IDLE;
+                } else {
+                    self.phase = PresencePhase::Entering;
+                    self.playback.play(now, Timing::once(duration));
+                }
+            }
+            (false, PresencePhase::Visible | PresencePhase::Entering) => {
+                self.origin = current;
+                let duration = Self::remaining_ms(self.exit_ms, i32::from(current));
+                if duration == 0 {
+                    self.phase = PresencePhase::Hidden;
+                    self.playback = Playback::IDLE;
+                } else {
+                    self.phase = PresencePhase::Exiting;
+                    self.playback.play(
+                        now,
+                        Timing {
+                            reverse: true,
+                            ..Timing::once(duration)
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub const fn is_mounted(&self) -> bool {
+        !matches!(self.phase, PresencePhase::Hidden)
+    }
+
+    #[inline]
+    pub const fn phase(&self) -> PresencePhase {
+        self.phase
+    }
+
+    /// Curve-shaped progress in thousandths (`0` = hidden, `1000` = fully visible).
+    pub fn progress(&self) -> i16 {
+        self.sample(self.playback.progress())
+    }
+
+    fn remaining_ms(full: u32, distance: i32) -> u32 {
+        (u64::from(full) * u64::from(distance.unsigned_abs()))
+            .div_ceil(1000)
+            .min(u64::from(u32::MAX)) as u32
+    }
+
+    fn sample(&self, progress: u16) -> i16 {
+        let origin = i32::from(self.origin);
+        match self.phase {
+            PresencePhase::Hidden => 0,
+            PresencePhase::Visible => 1000,
+            PresencePhase::Entering => {
+                (origin + (1000 - origin) * i32::from(self.curves.sample(progress, true)) / 1000)
+                    .clamp(i16::MIN.into(), i16::MAX.into()) as i16
+            }
+            PresencePhase::Exiting => {
+                (origin * i32::from(self.curves.sample(progress, false)) / 1000)
+                    .clamp(i16::MIN.into(), i16::MAX.into()) as i16
+            }
+        }
+    }
+}
+
+impl Animation for Presence {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let changed = self.playback.advance(now);
+        if self.playback.finished_at(now) {
+            match self.phase {
+                PresencePhase::Entering => {
+                    self.phase = PresencePhase::Visible;
+                    return true;
+                }
+                PresencePhase::Exiting => {
+                    self.phase = PresencePhase::Hidden;
+                    return true;
+                }
+                PresencePhase::Hidden | PresencePhase::Visible => {}
+            }
+        }
+        changed
+    }
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.playback.next_wakeup(now)
+    }
+    fn cancel(&mut self, now: InstantMs) {
+        self.playback.cancel(now);
+    }
+}
+
+/// Underdamped/critically damped spring parameters in fixed-point integer units (`per s^2`, `per s`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpringConfig {
+    pub stiffness: i32,
+    pub damping: i32,
+    pub settle_pos_q8: i32,
+    pub settle_vel_q8: i32,
+}
+
+impl SpringConfig {
+    pub const DEFAULT: Self = Self {
+        stiffness: 200,
+        damping: 28,
+        settle_pos_q8: 128,
+        settle_vel_q8: 512,
+    };
+    pub const GENTLE: Self = Self {
+        stiffness: 120,
+        damping: 20,
+        settle_pos_q8: 128,
+        settle_vel_q8: 512,
+    };
+    pub const BOUNCY: Self = Self {
+        stiffness: 220,
+        damping: 18,
+        settle_pos_q8: 128,
+        settle_vel_q8: 512,
+    };
+}
+
+impl Default for SpringConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Fixed-point multi-detent spring controller (zero floats, 4 ms deterministic sub-stepping).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpringDetents<const N: usize> {
+    detents: [i32; N],
+    target_idx: usize,
+    pos_q8: i32,
+    vel_q8: i32,
+    config: SpringConfig,
+    running: bool,
+    last_ms: InstantMs,
+}
+
+impl<const N: usize> SpringDetents<N> {
+    pub const fn new(detents: [i32; N], initial_idx: usize) -> Self {
+        let idx = if N == 0 {
+            0
+        } else if initial_idx >= N {
+            N - 1
+        } else {
+            initial_idx
+        };
+        let pos_q8 = if N == 0 {
+            0
+        } else {
+            detents[idx].saturating_mul(256)
+        };
+        Self {
+            detents,
+            target_idx: idx,
+            pos_q8,
+            vel_q8: 0,
+            config: SpringConfig::DEFAULT,
+            running: false,
+            last_ms: InstantMs(0),
+        }
+    }
+
+    pub const fn with_config(mut self, config: SpringConfig) -> Self {
+        self.config = config;
+        self
+    }
+
+    pub fn set_detents(&mut self, detents: [i32; N]) {
+        self.detents = detents;
+        if N > 0 && self.target_idx >= N {
+            self.target_idx = N - 1;
+        }
+    }
+
+    pub fn set_drag(&mut self, pos: i32) {
+        self.pos_q8 = pos.saturating_mul(256);
+        self.vel_q8 = 0;
+        self.running = false;
+    }
+
+    pub fn snap_to(&mut self, idx: usize, now: InstantMs) {
+        self.advance(now);
+        self.aim(idx, now);
+    }
+
+    fn aim(&mut self, idx: usize, now: InstantMs) {
+        if N == 0 {
+            return;
+        }
+        self.target_idx = idx.min(N - 1);
+        let target_q8 = i64::from(self.detents[self.target_idx]) * 256;
+        if i64::from(self.pos_q8) == target_q8 && self.vel_q8 == 0 {
+            self.running = false;
+            return;
+        }
+        self.running = true;
+        self.last_ms = now;
+    }
+
+    pub fn release(&mut self, velocity_px_per_s: i32, now: InstantMs) -> usize {
+        if N == 0 {
+            return 0;
+        }
+        let projected = self.value().saturating_add(velocity_px_per_s * 150 / 1000);
+        let mut best_i = 0usize;
+        let mut best_d = (projected - self.detents[0]).saturating_abs();
+        for (i, &d) in self.detents.iter().enumerate().skip(1) {
+            let dist = (projected - d).saturating_abs();
+            if dist < best_d {
+                best_d = dist;
+                best_i = i;
+            }
+        }
+        self.target_idx = best_i;
+        self.vel_q8 = velocity_px_per_s.saturating_mul(256);
+        self.running = true;
+        self.last_ms = now;
+        best_i
+    }
+
+    #[inline]
+    pub const fn value(&self) -> i32 {
+        let round = if self.pos_q8 >= 0 { 128 } else { -128 };
+        (self.pos_q8.saturating_add(round)) / 256
+    }
+
+    #[inline]
+    pub const fn active_detent(&self) -> usize {
+        self.target_idx
+    }
+
+    #[inline]
+    pub const fn is_settling(&self) -> bool {
+        self.running
+    }
+
+    #[inline]
+    pub const fn detents(&self) -> &[i32; N] {
+        &self.detents
+    }
+}
+
+impl SpringDetents<1> {
+    /// Follow a continuously changing target, integrating the old target up to the event.
+    /// Both the position and the incoming velocity survive direction changes.
+    pub fn follow(&mut self, target: i32, now: InstantMs) {
+        self.advance(now);
+        self.detents[0] = target;
+        self.aim(0, now);
+    }
+}
+
+impl<const N: usize> Animation for SpringDetents<N> {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        if !self.running || N == 0 {
+            return false;
+        }
+        let mut rem = now.saturating_sub(self.last_ms).min(250);
+        if rem == 0 {
+            return false;
+        }
+        let prev_val = self.value();
+        let target_q8 = i64::from(self.detents[self.target_idx]) * 256;
+        let mut pos_q8 = i64::from(self.pos_q8);
+        let mut vel_q8 = i64::from(self.vel_q8);
+        let stiffness = i64::from(self.config.stiffness.max(1));
+        let damping = i64::from(self.config.damping.max(0));
+
+        while rem > 0 {
+            let step = rem.min(4) as i64;
+            rem -= step as u64;
+            let disp = pos_q8 - target_q8;
+            let accel = -stiffness * disp - damping * vel_q8;
+            vel_q8 += accel * step / 1000;
+            pos_q8 += vel_q8 * step / 1000;
+        }
+
+        if (pos_q8 - target_q8).abs() <= i64::from(self.config.settle_pos_q8)
+            && vel_q8.abs() <= i64::from(self.config.settle_vel_q8)
+        {
+            self.pos_q8 = target_q8.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            self.vel_q8 = 0;
+            self.running = false;
+        } else {
+            self.pos_q8 = pos_q8.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            self.vel_q8 = vel_q8.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        }
+        self.last_ms = now;
+        self.value() != prev_val || !self.running
+    }
+
+    fn next_wakeup(&self, _now: InstantMs) -> NextWakeup {
+        if self.running {
+            NextWakeup::At(self.last_ms.saturating_add(ANIM_SAMPLE_INTERVAL_MS))
+        } else {
+            NextWakeup::OnEvent
+        }
+    }
+
+    fn cancel(&mut self, _now: InstantMs) {
+        if N > 0 {
+            self.pos_q8 = self.detents[self.target_idx].saturating_mul(256);
+        }
+        self.vel_q8 = 0;
+        self.running = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +825,45 @@ mod tests {
         effects::PressDepth,
         view::{NodeProps, StoredProps},
     };
+
+    #[test]
+    fn reversing_presence_at_an_unsampled_time_preserves_position() {
+        let mut p = Presence::new(
+            false,
+            200,
+            200,
+            DualCurve::uniform(Curve::Builtin(Easing::Linear)),
+        );
+        p.set_present(true, InstantMs(0));
+        p.advance(InstantMs(32));
+        p.set_present(false, InstantMs(64));
+        assert_eq!(p.progress(), 320);
+        p.advance(InstantMs(80));
+        assert_eq!(p.progress(), 240);
+        p.set_present(true, InstantMs(96));
+        assert_eq!(p.progress(), 160);
+        p.advance(InstantMs(264));
+        assert_eq!(p.phase(), PresencePhase::Visible);
+    }
+
+    #[test]
+    fn moving_spring_target_integrates_before_each_retarget() {
+        let mut s = SpringDetents::new([0], 0);
+        for n in 1..=12 {
+            s.follow(n * 5, InstantMs(n as u64 * 16));
+        }
+        assert!((1..60).contains(&s.value()));
+        let mut sampled = s;
+        sampled.advance(InstantMs(200));
+        sampled.follow(-40, InstantMs(200));
+        s.follow(-40, InstantMs(200));
+        assert_eq!(s, sampled);
+        for t in (216..2200).step_by(16) {
+            s.advance(InstantMs(t));
+        }
+        assert_eq!(s.value(), -40);
+        assert!(!s.is_settling());
+    }
 
     #[test]
     fn curves_retain_their_id_and_custom_beziers_invert_time() {

@@ -272,7 +272,9 @@ pub fn draw_shadow(
     projection: Projection,
     radius: u8,
 ) {
-    if s.opacity == 0 || matches!(projection.0, 64 | 192) {
+    let op = s.alpha();
+    let dither = s.dither();
+    if op == 0 || matches!(projection.0, 64 | 192) {
         return;
     }
     let band = target.band_rect();
@@ -299,7 +301,7 @@ pub fn draw_shadow(
     };
     let recip = FalloffRecip::new(outer - inner_falloff);
     let shadow_raw = rgb565_to_u16(s.color);
-    let full_blend = BlendA4Pre::new(s.color, s.opacity);
+    let full_blend = BlendA4Pre::new(s.color, op);
     let band_w = band.w as usize;
     let has_alpha = target.has_alpha();
 
@@ -336,7 +338,7 @@ pub fn draw_shadow(
                     if caster_box.contains(x, y) {
                         continue;
                     }
-                    let alpha = eval_shadow_alpha(
+                    let mut alpha = eval_shadow_alpha(
                         shifted_box,
                         outer_x0,
                         outer_x1,
@@ -344,18 +346,26 @@ pub fn draw_shadow(
                         outer_y1,
                         inner_thresh,
                         outer,
-                        s.opacity,
+                        op,
                         recip,
                         x,
                         y,
                     );
+                    if cfg!(feature = "surfaces")
+                        && dither
+                        && alpha > 0
+                        && alpha < op
+                        && liuli_core::dither::bayer_4x4(x, y) > 7
+                    {
+                        alpha = alpha.saturating_sub(1);
+                    }
                     if alpha != 0 {
                         let idx = row_base + (x - band.x) as usize;
                         if has_alpha {
                             target.blend_pixel_a4(idx, shadow_raw, alpha);
                         } else {
                             let words = target.words_mut();
-                            words[idx] = if alpha == s.opacity {
+                            words[idx] = if alpha == op {
                                 full_blend.blend(words[idx])
                             } else {
                                 blend_a4_u16(shadow_raw, words[idx], alpha)
@@ -416,7 +426,7 @@ pub fn draw_shadow(
                 let Some(p) = foot.at_norm(y, foot_norm, fit_recip) else {
                     continue;
                 };
-                let alpha = eval_shadow_alpha(
+                let mut alpha = eval_shadow_alpha(
                     shifted_box,
                     outer_x0,
                     outer_x1,
@@ -424,18 +434,26 @@ pub fn draw_shadow(
                     outer_y1,
                     inner_thresh,
                     outer,
-                    s.opacity,
+                    op,
                     recip,
                     p.x,
                     p.y,
                 );
+                if cfg!(feature = "surfaces")
+                    && dither
+                    && alpha > 0
+                    && alpha < op
+                    && liuli_core::dither::bayer_4x4(tile_x + lx as i32, y) > 7
+                {
+                    alpha = alpha.saturating_sub(1);
+                }
                 if alpha != 0 {
                     let idx = row_off + lx;
                     if has_alpha {
                         target.blend_pixel_a4(idx, shadow_raw, alpha);
                     } else {
                         let words = target.words_mut();
-                        words[idx] = if alpha == s.opacity {
+                        words[idx] = if alpha == op {
                             full_blend.blend(words[idx])
                         } else {
                             blend_a4_u16(shadow_raw, words[idx], alpha)

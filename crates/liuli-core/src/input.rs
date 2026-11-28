@@ -77,6 +77,7 @@ pub enum RawInput {
     PointerMove { id: PointerId, pos: Point },
     PointerUp { id: PointerId, pos: Point },
     PointerCancel { id: PointerId },
+    PointerHover { id: PointerId, pos: Point },
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

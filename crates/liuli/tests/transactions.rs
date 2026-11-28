@@ -71,6 +71,92 @@ enum FaultMsg {
 struct FaultApp;
 
 #[test]
+fn paint_only_clock_updates_custom_pixels_without_rebuilding_and_recovers_after_failure() {
+    use core::cell::Cell;
+    struct Dot;
+    struct State {
+        views: Cell<u32>,
+        spring: SpringDetents<1>,
+        fail: bool,
+    }
+    impl App for Dot {
+        type Model = State;
+        type Msg = bool;
+        fn view(m: &State) -> impl Scene {
+            m.views.set(m.views.get() + 1);
+            layout(Key(1), NodeProps::new(), |v| {
+                v.custom(
+                    Key(2),
+                    NodeProps::new().size(Length::Px(24), Length::Px(16)),
+                )
+            })
+        }
+        fn animations(m: &mut State, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+            bind(Key(2), &mut m.spring);
+        }
+        fn animation_paints_only(key: Key) -> bool {
+            key == Key(2)
+        }
+        fn paint_model(
+            m: &State,
+            _: Key,
+            _: &StoredProps,
+            c: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if m.fail {
+                return Err(BuildError::InvalidRange);
+            }
+            c.fill(
+                Rect::new(m.spring.value(), 0, 2, 2),
+                Rgb565::new(31, 63, 31),
+            )
+        }
+        fn update(m: &mut State, fail: bool, _: InstantMs) -> Change {
+            m.fail = fail;
+            Change::Unchanged
+        }
+        fn on_action(_: &State, _: UiAction) -> Option<bool> {
+            None
+        }
+    }
+    let mut storage = Storage::new();
+    let mut spring = SpringDetents::new([0], 0);
+    spring.follow(18, InstantMs(0));
+    let mut e = Engine::<Dot>::new_in_place(
+        &mut storage,
+        State {
+            views: Cell::new(0),
+            spring,
+            fail: false,
+        },
+        Lf4Font::from_bytes(SETTINGS_LF4).unwrap(),
+        Rect::new(0, 0, 40, 20),
+        InstantMs(0),
+    )
+    .unwrap();
+    let views = e.model().views.get();
+    let mut pixels = VecTarget::new(40, 20);
+    let mut band = [0; 800];
+    e.present_sync(&mut pixels, &mut band).unwrap();
+    let first = pixels.fb.clone();
+    e.tick(InstantMs(64)).unwrap();
+    assert_eq!(e.model().views.get(), views);
+    assert!(!e.damage().is_empty());
+    e.present_sync(&mut pixels, &mut band).unwrap();
+    assert_ne!(pixels.fb, first);
+    let before_failure = e.scene_version();
+    e.try_message(true, InstantMs(65), false).unwrap();
+    assert!(e.tick(InstantMs(96)).is_err());
+    assert_eq!(e.scene_version(), before_failure);
+    assert!(e.view_pending());
+    let previous = pixels.fb.clone();
+    e.try_message(false, InstantMs(97), false).unwrap();
+    e.present_sync(&mut pixels, &mut band).unwrap();
+    assert_ne!(pixels.fb, previous);
+    assert!(!e.view_pending());
+}
+
+#[test]
 fn custom_animation_accepts_overdue_absolute_deadlines() {
     struct Alarm(Option<InstantMs>);
     impl Animation for Alarm {

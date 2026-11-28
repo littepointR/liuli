@@ -737,6 +737,10 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
         FontFace::line_height(self)
     }
 
+    fn ascent(&self, _font: FontId) -> u16 {
+        FontFace::ascent(self).max(0) as u16
+    }
+
     fn measure_text(
         &self,
         font: FontId,

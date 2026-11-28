@@ -43,6 +43,7 @@ fn bitmap_mask_composites_overlapping_paths_once_at_every_band_height() {
         path: &PATH,
         paint: PathPaint::Fill(FillRule::EvenOdd),
         color: BLUE,
+        alpha: 15,
     })
     .unwrap();
     let fonts = showcase_fonts().unwrap();

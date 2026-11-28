@@ -33,6 +33,7 @@ impl Recorder {
         let (kind, id, pos) = match input {
             RawInput::PointerDown { id, pos } => (c"down", id, Some(pos)),
             RawInput::PointerMove { id, pos } => (c"move", id, Some(pos)),
+            RawInput::PointerHover { id, pos } => (c"hover", id, Some(pos)),
             RawInput::PointerUp { id, pos } => (c"up", id, Some(pos)),
             RawInput::PointerCancel { id } => (c"cancel", id, None),
             _ => return,

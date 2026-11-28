@@ -165,6 +165,10 @@ pub enum AnimProp {
     Custom2 = 4,
     Custom3 = 5,
     Style = 6,
+    StatePressed = 7,
+    StateChecked = 8,
+    StateFocused = 9,
+    StateValue = 10,
 }
 
 impl AnimProp {

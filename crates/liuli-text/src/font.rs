@@ -1213,6 +1213,10 @@ impl<S: FontFace> liuli_core::layout::TextMeasurer for HybridFontSet<'_, S> {
         FontProvider::line_height(self, font)
     }
 
+    fn ascent(&self, font: FontId) -> u16 {
+        FontProvider::ascent(self, font).max(0) as u16
+    }
+
     fn measure_text(
         &self,
         font: FontId,

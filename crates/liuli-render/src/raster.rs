@@ -728,11 +728,15 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
         if next == range.end {
             break;
         }
-        let PaintCmd::MaskGroup {
-            rect, clip, end, ..
-        } = cmds.cmds[next]
-        else {
-            unreachable!()
+        let (rect, clip, end) = match cmds.cmds[next] {
+            PaintCmd::MaskGroup {
+                rect, clip, end, ..
+            } => (rect, clip, end),
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RevealGroup {
+                rect, clip, end, ..
+            } => (rect, clip, end),
+            _ => unreachable!(),
         };
         let area = rect.intersect(clip).intersect(target.band_rect());
         for row in 0..area.h {
@@ -764,6 +768,8 @@ fn next_mask(cmds: &CommandList, mut at: usize, end: usize) -> usize {
     while at < end {
         match cmds.cmds[at] {
             PaintCmd::MaskGroup { .. } => break,
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RevealGroup { .. } => break,
             PaintCmd::Group { end: group_end, .. } => {
                 at = usize::from(group_end).clamp(at + 1, end)
             }
@@ -803,16 +809,42 @@ fn paint_mask_tile<R: SceneResources + ?Sized, T: BandTextSource, A: crate::acce
     let mut replayed = u32::from(liuli_core::capacity::METRICS);
     loop {
         let frame = &mut frames[depth];
-        let PaintCmd::MaskGroup {
-            rect,
-            clip,
-            end,
-            radius,
-            composition,
-            slot,
-        } = cmds.cmds[frame.command]
-        else {
-            unreachable!()
+        enum GroupMask {
+            Composition {
+                radius: u8,
+                slot: u16,
+                composition: &'static liuli_core::composition::SurfaceComposition,
+            },
+            #[cfg(feature = "surfaces")]
+            Reveal { center: Point, radius_px: u16 },
+        }
+        let (rect, clip, end, gmask) = match cmds.cmds[frame.command] {
+            PaintCmd::MaskGroup {
+                rect,
+                clip,
+                end,
+                radius,
+                composition,
+                slot,
+            } => (
+                rect,
+                clip,
+                end,
+                GroupMask::Composition {
+                    radius,
+                    slot,
+                    composition,
+                },
+            ),
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RevealGroup {
+                center,
+                radius_px,
+                end,
+                rect,
+                clip,
+            } => (rect, clip, end, GroupMask::Reveal { center, radius_px }),
+            _ => unreachable!(),
         };
         let end = usize::from(end).min(cmds.count);
         let next = next_mask(cmds, cursor, end);
@@ -831,14 +863,21 @@ fn paint_mask_tile<R: SceneResources + ?Sized, T: BandTextSource, A: crate::acce
             )?;
         }
         if next < end {
-            let PaintCmd::MaskGroup {
-                end: child_end,
-                rect: child,
-                clip: child_clip,
-                ..
-            } = cmds.cmds[next]
-            else {
-                unreachable!()
+            let (child_end, child, child_clip) = match cmds.cmds[next] {
+                PaintCmd::MaskGroup {
+                    end: child_end,
+                    rect: child,
+                    clip: child_clip,
+                    ..
+                } => (child_end, child, child_clip),
+                #[cfg(feature = "surfaces")]
+                PaintCmd::RevealGroup {
+                    end: child_end,
+                    rect: child,
+                    clip: child_clip,
+                    ..
+                } => (child_end, child, child_clip),
+                _ => unreachable!(),
             };
             if depth + 1 == frames.len() || !child.intersect(child_clip).intersects(tile) {
                 cursor = usize::from(child_end).clamp(next + 1, end);
@@ -862,8 +901,12 @@ fn paint_mask_tile<R: SceneResources + ?Sized, T: BandTextSource, A: crate::acce
                 if !clip.contains_point(p) {
                     continue;
                 }
-                let a = liuli_core::composition::mul_a4(
-                    composition.coverage_with(
+                let mask_a = match gmask {
+                    GroupMask::Composition {
+                        radius,
+                        slot,
+                        composition,
+                    } => composition.coverage_with(
                         liuli_core::composition::body_outline(
                             resources.geometry(slot),
                             Some(composition),
@@ -872,6 +915,13 @@ fn paint_mask_tile<R: SceneResources + ?Sized, T: BandTextSource, A: crate::acce
                         radius,
                         p,
                     ),
+                    #[cfg(feature = "surfaces")]
+                    GroupMask::Reveal { center, radius_px } => {
+                        liuli_core::composition::circular_reveal_coverage(center, radius_px, p)
+                    }
+                };
+                let a = liuli_core::composition::mul_a4(
+                    mask_a,
                     liuli_core::composition::get_a4(&src.alpha, i),
                 );
                 if a != 0 {
@@ -919,7 +969,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
         if let PaintCmd::Group { end, .. } = *cmd {
             cursor = usize::from(end).clamp(cursor, range.end);
         }
-        if let PaintCmd::MaskGroup { end, .. } = *cmd {
+        if let PaintCmd::MaskGroup { end, .. } | PaintCmd::RevealGroup { end, .. } = *cmd {
             cursor = usize::from(end).clamp(cursor, range.end)
         }
         if let PaintCmd::PathRun { chunks, .. } = *cmd {
@@ -993,18 +1043,52 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     }
                 }
             }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::SmoothRoundedRect {
+                rect,
+                clip,
+                fill,
+                border_color,
+                radii,
+                border_width,
+                smooth,
+            } => {
+                crate::vector::draw_smooth_rounded_rect(
+                    target,
+                    band_rect,
+                    rect,
+                    clip,
+                    fill,
+                    border_color,
+                    radii,
+                    border_width,
+                    smooth,
+                );
+            }
+            #[cfg(not(feature = "surfaces"))]
+            PaintCmd::SmoothRoundedRect { .. } => {}
             PaintCmd::StaticPath {
                 rect,
                 clip,
                 path,
                 paint,
                 color,
-            } => crate::composition::draw_path(target, rect, clip, path.edges.iter(), paint, color),
+                alpha,
+            } => crate::composition::draw_path(
+                target,
+                rect,
+                clip,
+                path.edges.iter(),
+                paint,
+                color,
+                alpha,
+            ),
             PaintCmd::PathRun {
                 rect,
                 clip,
                 paint,
                 color,
+                alpha,
                 ..
             } => {
                 let edges = cmds.as_slice()[index + 1..cursor]
@@ -1015,7 +1099,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                         }
                         _ => &[][..],
                     });
-                crate::composition::draw_path(target, rect, clip, edges, paint, color)
+                crate::composition::draw_path(target, rect, clip, edges, paint, color, alpha)
             }
             PaintCmd::WideRoundShadow { .. }
             | PaintCmd::OutlineShadow { .. }
@@ -1045,7 +1129,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     liuli_core::path::PathPaint::Fill(rule),
                 )
             }),
-            PaintCmd::MaskGroup { .. } => {}
+            PaintCmd::MaskGroup { .. } | PaintCmd::RevealGroup { .. } => {}
             PaintCmd::Shadow {
                 rect,
                 clip,
@@ -1170,6 +1254,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 clip,
                 angle,
                 alpha,
+                fit,
                 ..
             }
             | PaintCmd::Surface {
@@ -1177,26 +1262,59 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 clip,
                 angle,
                 alpha,
+                fit,
                 ..
             } => {
+                if alpha == 0 {
+                    continue;
+                }
                 let Some(source) = cmds.image(*cmd) else {
                     continue;
                 };
-                let area = rect.intersect(clip).intersect(band_rect);
+                #[cfg(feature = "surfaces")]
+                let (draw_rect, src) = if fit == liuli_core::bitmap::ImageFit::Fill {
+                    (rect, source)
+                } else {
+                    let (draw_rect, crop) = liuli_core::bitmap::layout_image_fit(
+                        rect,
+                        source.width(),
+                        source.height(),
+                        angle,
+                        fit,
+                    );
+                    let src = if fit == liuli_core::bitmap::ImageFit::Cover {
+                        source.cropped(crop).unwrap_or(source)
+                    } else {
+                        source
+                    };
+                    (draw_rect, src)
+                };
+                #[cfg(not(feature = "surfaces"))]
+                let (draw_rect, src) = {
+                    let _ = fit;
+                    (rect, source)
+                };
+                let area = rect
+                    .intersect(draw_rect)
+                    .intersect(clip)
+                    .intersect(band_rect);
                 let stride = target.width() as usize;
                 for py in 0..area.h {
                     for px in 0..area.w {
                         let x = area.x as i64 + i64::from(px);
                         let y = area.y as i64 + i64::from(py);
-                        if let Some((raw, px_alpha)) = source.sample_rgba(
-                            (x - i64::from(rect.x)) as u32,
-                            (y - i64::from(rect.y)) as u32,
-                            rect.w,
-                            rect.h,
+                        if let Some((raw, px_alpha)) = src.sample_rgba(
+                            (x - i64::from(draw_rect.x)) as u32,
+                            (y - i64::from(draw_rect.y)) as u32,
+                            draw_rect.w,
+                            draw_rect.h,
                             angle,
                         ) {
-                            let eff_alpha =
-                                ((u16::from(px_alpha) * u16::from(alpha) + 7) / 15) as u8;
+                            let eff_alpha = if !cfg!(feature = "surfaces") || alpha >= 15 {
+                                px_alpha
+                            } else {
+                                ((u16::from(px_alpha) * u16::from(alpha) + 7) / 15) as u8
+                            };
                             if eff_alpha > 0 {
                                 let index = (y - i64::from(band_rect.y)) as usize * stride
                                     + (x - i64::from(band_rect.x)) as usize;
@@ -1474,6 +1592,36 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     0,
                 )?;
             }
+            PaintCmd::SubText {
+                font: font_id,
+                align,
+                text,
+                start,
+                len,
+                color,
+                wrap_width,
+                pos,
+                clip,
+            } => {
+                let s = liuli_core::paint::slice_utf8_safe(resources.text(text), start, len);
+                draw_text_cmd(
+                    target,
+                    band_rect,
+                    text_source,
+                    pos,
+                    clip,
+                    u32::from(wrap_width),
+                    s,
+                    color,
+                    font_id,
+                    align,
+                    1,
+                    false,
+                    TextStyleFlags::DEFAULT,
+                    0,
+                    0,
+                )?;
+            }
             PaintCmd::Icon {
                 rect,
                 clip,
@@ -1509,8 +1657,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 color,
                 width,
                 aa,
+                alpha,
             } => {
-                crate::vector::draw_line(target, band_rect, p0, p1, clip, color, width, aa);
+                crate::vector::draw_line_alpha(
+                    target, band_rect, p0, p1, clip, color, width, aa, alpha,
+                );
             }
             PaintCmd::Circle {
                 center,
@@ -1519,8 +1670,9 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 fill,
                 border_color,
                 border_width,
+                alpha,
             } => {
-                crate::vector::draw_circle(
+                crate::vector::draw_circle_alpha(
                     target,
                     band_rect,
                     center,
@@ -1529,6 +1681,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     fill,
                     border_color,
                     border_width,
+                    alpha,
                 );
             }
             PaintCmd::Arc {
@@ -1540,10 +1693,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 color,
                 width,
                 cap_round,
+                alpha,
             } => {
-                crate::vector::draw_arc(
+                crate::vector::draw_arc_alpha(
                     target, band_rect, center, radius, start_deg, sweep_deg, width, cap_round,
-                    clip, color,
+                    clip, color, alpha,
                 );
             }
             PaintCmd::GradientRect {

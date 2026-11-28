@@ -24,11 +24,12 @@ pub mod prelude {
     pub use liuli_core::view::LayoutContext;
 
     pub use liuli_core::animation::{
-        Animation, CubicBezier, Curve, Keyframe, Keyframes, Playback, Repeat, StyleCurve, Timing,
+        Animation, CubicBezier, Curve, DualCurve, HeroTransition, Keyframe, Keyframes, Playback,
+        Presence, PresencePhase, Repeat, SpringConfig, SpringDetents, StyleCurve, Timing,
     };
     pub use liuli_core::bitmap::{
-        Bitmap, BitmapView, L565_FLAG_ALPHA4, L565_FLAG_CHROMA_KEY, L565_FLAG_INDEXED4,
-        L565_FLAG_INDEXED8, L565_FLAG_MASK_A4, L565_FLAG_RLE,
+        Bitmap, BitmapView, ImageCrop, ImageFit, L565_FLAG_ALPHA4, L565_FLAG_CHROMA_KEY,
+        L565_FLAG_INDEXED4, L565_FLAG_INDEXED8, L565_FLAG_MASK_A4, L565_FLAG_RLE,
     };
     pub use liuli_core::capacity::{
         BuildError, DEFAULT_BAND_HEIGHT, DEFAULT_BAND_PIXELS, DEFAULT_BAND_WIDTH,
@@ -47,7 +48,7 @@ pub mod prelude {
         rgb888_to_rgb565_trunc,
     };
     pub use liuli_core::composition::{
-        FocusPart, FocusTarget, HitArea, Mask, Outline, PartBounds, ShadowSource,
+        CornerRadii, FocusPart, FocusTarget, HitArea, Mask, Outline, PartBounds, ShadowSource,
         SurfaceComposition, WidgetGeometry,
     };
     pub use liuli_core::damage::DamageSet;
@@ -56,6 +57,7 @@ pub mod prelude {
         rgb565_lerp_dithered, rgb888_to_rgb565_dithered,
     };
     pub use liuli_core::effects::{Layer, PressDepth, Projection, Shadow, SurfaceStyle};
+    pub use liuli_core::focus::ScrollPhase;
     pub use liuli_core::geometry::{Rect, Rotation, rgb565_to_u16, u16_to_rgb565};
     pub use liuli_core::i18n::{
         LocaleId, LocaleTable, PluralForm, TemplateDisplay, TextKey, format_template, plural_cjk,
@@ -72,9 +74,12 @@ pub mod prelude {
     };
     #[cfg(feature = "part-painters")]
     pub use liuli_core::paint::{PaintPart, PartPainter};
+    #[cfg(feature = "part-painters")]
+    pub use liuli_core::part_style::WidgetBehavior;
     pub use liuli_core::part_style::{
-        IconPosition, IndicatorLayout, IndicatorMotion, IndicatorShape, IndicatorSpan, LayoutExtra,
-        LayoutMotion, PartMetrics, VisualState, WidgetPart, WidgetPartStyle,
+        AnchorPlacement, AnchorSpec, AspectRatio, IconPosition, IndicatorLayout, IndicatorMotion,
+        IndicatorShape, IndicatorSpan, LayoutExtra, LayoutMotion, PartMetrics, VisualState,
+        WidgetPart, WidgetPartStyle,
     };
     pub use liuli_core::path::{FillRule, Path, PathPaint, PathVerb, PreparedPath};
     pub use liuli_core::time::{
@@ -83,9 +88,10 @@ pub mod prelude {
     };
     pub use liuli_core::view::{
         Align, App, Change, Children, EdgeInsets, FocusRingStyle, FontId, IconKind, Justify, Key,
-        Length, MotionState, NodeKind, NodeProps, PageRestore, PaintMode, PressFeedback,
-        SampleRing, ScrollPolicy, StackAlign, StateMotion, StoredProps, SubpixelOrder, TextAlign,
-        TextGamma, TextRef, TextStyleFlags, ViewBuilder, WrapMode,
+        Length, MotionState, NodeKind, NodeProps, OverlayPolicy, PageRestore, PaintMode,
+        PressFeedback, SampleRing, ScrollAxis, ScrollPolicy, ScrollUpdate, StackAlign, StateMotion,
+        StateMotionMask, StoredProps, SubpixelOrder, TextAlign, TextGamma, TextRef, TextStyleFlags,
+        ViewBuilder, WrapMode,
     };
     pub use liuli_render::{
         AlignedBand, BandMeta, BandSlot, BufferTooSmall, ByteOrder, ByteWindowBus, ByteWindowSink,

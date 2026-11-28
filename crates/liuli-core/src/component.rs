@@ -11,6 +11,74 @@ pub struct Demand {
     pub depth: usize,
 }
 
+/// Auxiliary fixed-capacity pool peaks derived alongside [`Demand`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AuxDemand {
+    pub effects: usize,
+    pub part_styles: usize,
+    pub layout_extras: usize,
+    pub overlays: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FullDemand {
+    pub tree: Demand,
+    pub aux: AuxDemand,
+}
+
+impl AuxDemand {
+    pub const EMPTY: Self = Self {
+        effects: 0,
+        part_styles: 0,
+        layout_extras: 0,
+        overlays: 0,
+    };
+    pub const fn with_effects(mut self, effects: usize) -> Self {
+        self.effects = effects;
+        self
+    }
+    pub const fn with_part_styles(mut self, part_styles: usize) -> Self {
+        self.part_styles = part_styles;
+        self
+    }
+    pub const fn with_layout_extras(mut self, layout_extras: usize) -> Self {
+        self.layout_extras = layout_extras;
+        self
+    }
+    pub const fn with_overlays(mut self, overlays: usize) -> Self {
+        self.overlays = overlays;
+        self
+    }
+    pub const fn siblings(self, other: Self) -> Self {
+        Self {
+            effects: self.effects.saturating_add(other.effects),
+            part_styles: self.part_styles.saturating_add(other.part_styles),
+            layout_extras: self.layout_extras.saturating_add(other.layout_extras),
+            overlays: self.overlays.saturating_add(other.overlays),
+        }
+    }
+    pub const fn alternative(self, other: Self) -> Self {
+        Self {
+            effects: maximum(self.effects, other.effects),
+            part_styles: maximum(self.part_styles, other.part_styles),
+            layout_extras: maximum(self.layout_extras, other.layout_extras),
+            overlays: maximum(self.overlays, other.overlays),
+        }
+    }
+    pub const fn repeated(self, limit: usize) -> Self {
+        if limit == 0 {
+            Self::EMPTY
+        } else {
+            Self {
+                effects: self.effects.saturating_mul(limit),
+                part_styles: self.part_styles.saturating_mul(limit),
+                layout_extras: self.layout_extras.saturating_mul(limit),
+                overlays: self.overlays.saturating_mul(limit),
+            }
+        }
+    }
+}
+
 impl Demand {
     pub const EMPTY: Self = Self {
         nodes: 0,
@@ -64,7 +132,47 @@ const fn maximum(a: usize, b: usize) -> usize {
 /// combinators. Implementors rendering imperatively must bound every emitted branch.
 pub trait Component {
     const DEMAND: Demand;
+    const AUX_DEMAND: AuxDemand = AuxDemand::EMPTY;
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError>;
+}
+
+/// Declare expected worst-case auxiliary pool usage on an arbitrary component wrapper.
+pub fn with_aux<
+    const EFFECTS: usize,
+    const PART_STYLES: usize,
+    const LAYOUT_EXTRAS: usize,
+    const OVERLAYS: usize,
+    C: Component,
+>(
+    component: C,
+) -> impl Component {
+    WithAux::<EFFECTS, PART_STYLES, LAYOUT_EXTRAS, OVERLAYS, C>(component)
+}
+struct WithAux<
+    const EFFECTS: usize,
+    const PART_STYLES: usize,
+    const LAYOUT_EXTRAS: usize,
+    const OVERLAYS: usize,
+    C,
+>(C);
+impl<
+    const EFFECTS: usize,
+    const PART_STYLES: usize,
+    const LAYOUT_EXTRAS: usize,
+    const OVERLAYS: usize,
+    C: Component,
+> Component for WithAux<EFFECTS, PART_STYLES, LAYOUT_EXTRAS, OVERLAYS, C>
+{
+    const DEMAND: Demand = C::DEMAND;
+    const AUX_DEMAND: AuxDemand = C::AUX_DEMAND.siblings(AuxDemand {
+        effects: EFFECTS,
+        part_styles: PART_STYLES,
+        layout_extras: LAYOUT_EXTRAS,
+        overlays: OVERLAYS,
+    });
+    fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
+        self.0.render(ui)
+    }
 }
 
 pub(crate) fn root<C: Component>(
@@ -107,6 +215,7 @@ where
 
 impl<C: Component, const N: usize> Component for [C; N] {
     const DEMAND: Demand = C::DEMAND.repeated(N);
+    const AUX_DEMAND: AuxDemand = C::AUX_DEMAND.repeated(N);
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         for child in self {
             child.render(ui)?;
@@ -167,8 +276,27 @@ pub fn container<P: FnOnce() -> NodeProps, C: Component>(
 }
 impl<P: FnOnce() -> NodeProps, C: Component> Component for Container<P, C> {
     const DEMAND: Demand = C::DEMAND.enclosed();
+    const AUX_DEMAND: AuxDemand = C::AUX_DEMAND;
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         ui.branch(self.0, self.1, self.2(), |ui| self.3.render(ui))
+    }
+}
+
+struct Overlay<P, C>(Key, crate::view::OverlayPolicy, P, C);
+/// Declare a portal overlay component contributing one entry to [`AuxDemand::overlays`].
+pub fn overlay<P: FnOnce() -> NodeProps, C: Component>(
+    key: Key,
+    policy: crate::view::OverlayPolicy,
+    props: P,
+    children: C,
+) -> impl Component {
+    Overlay(key, policy, props, children)
+}
+impl<P: FnOnce() -> NodeProps, C: Component> Component for Overlay<P, C> {
+    const DEMAND: Demand = C::DEMAND.enclosed();
+    const AUX_DEMAND: AuxDemand = C::AUX_DEMAND.siblings(AuxDemand::EMPTY.with_overlays(1));
+    fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
+        ui.overlay(self.0, self.1, self.2(), |ui| self.3.render(ui))
     }
 }
 
@@ -182,6 +310,7 @@ macro_rules! siblings {
     ($($t:ident $field:tt),+) => {
         impl<$($t: Component),+> Component for ($($t,)+) {
             const DEMAND: Demand = Demand::EMPTY$(.siblings($t::DEMAND))+;
+            const AUX_DEMAND: AuxDemand = AuxDemand::EMPTY$(.siblings($t::AUX_DEMAND))+;
             fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
                 $(self.$field.render(ui)?;)+ Ok(())
             }
@@ -194,6 +323,7 @@ siblings!(A 0, B 1, C 2, D 3);
 
 impl<C: Component> Component for Option<C> {
     const DEMAND: Demand = C::DEMAND;
+    const AUX_DEMAND: AuxDemand = C::AUX_DEMAND;
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         if let Some(component) = self {
             component.render(ui)?;
@@ -201,12 +331,19 @@ impl<C: Component> Component for Option<C> {
         Ok(())
     }
 }
+
+/// Mount `child` only while `mounted` (typically [`crate::animation::Presence::is_mounted`]),
+/// preserving bounded component capacity across enter and exit animations.
+pub fn presence<C: Component>(mounted: bool, child: C) -> impl Component {
+    if mounted { Some(child) } else { None }
+}
 pub enum Either<A, B> {
     First(A),
     Second(B),
 }
 impl<A: Component, B: Component> Component for Either<A, B> {
     const DEMAND: Demand = A::DEMAND.alternative(B::DEMAND);
+    const AUX_DEMAND: AuxDemand = A::AUX_DEMAND.alternative(B::AUX_DEMAND);
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         match self {
             Self::First(a) => a.render(ui),
@@ -235,6 +372,7 @@ where
     C: Component,
 {
     const DEMAND: Demand = C::DEMAND.repeated(LIMIT);
+    const AUX_DEMAND: AuxDemand = C::AUX_DEMAND.repeated(LIMIT);
     fn render(mut self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         for (index, item) in self.1.into_iter().enumerate() {
             if index >= LIMIT {

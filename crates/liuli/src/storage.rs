@@ -132,7 +132,7 @@ const _: () = {
     };
     assert!(
         liuli_core::capacity::CUSTOM_BUDGET
-            || core::mem::size_of::<Storage>().saturating_sub(PAINTER_BUDGET)
+            || core::mem::size_of::<Storage>().saturating_sub(OPT_IN_FEATURE_BUDGET)
                 <= 67_456 + layer_metadata
     );
 };
@@ -143,14 +143,53 @@ const _: () = {
     assert!(core::mem::size_of::<liuli_core::node::RetainedNode>() <= 232);
     assert!(
         liuli_core::capacity::CUSTOM_BUDGET
-            || core::mem::size_of::<Storage>().saturating_sub(PAINTER_BUDGET) <= 73_120
+            || core::mem::size_of::<Storage>().saturating_sub(OPT_IN_FEATURE_BUDGET) <= 73_120
     );
 };
 
-const PAINTER_BUDGET: usize = if cfg!(feature = "part-painters") {
-    liuli_core::part_style::MAX_PART_STYLES
-        * 3
-        * core::mem::size_of::<liuli_core::part_style::WidgetPartStyle>().saturating_sub(52)
-} else {
-    0
+const OPT_IN_FEATURE_BUDGET: usize = {
+    let part_styles = if cfg!(any(
+        feature = "part-painters",
+        feature = "surfaces",
+        feature = "interactions"
+    )) {
+        liuli_core::part_style::MAX_PART_STYLES
+            * 3
+            * core::mem::size_of::<liuli_core::part_style::WidgetPartStyle>().saturating_sub(52)
+    } else {
+        0
+    };
+    let surfaces = if cfg!(feature = "surfaces") {
+        liuli_core::effects::MAX_EFFECTS * 3 * 16
+            + liuli_core::capacity::MAX_COMMANDS
+                * 2
+                * core::mem::size_of::<liuli_core::paint::PaintCmd>().saturating_sub(44)
+    } else {
+        0
+    };
+    let layout_extras = if cfg!(any(
+        feature = "overlays",
+        feature = "interactions",
+        feature = "layout-plus"
+    )) {
+        liuli_core::part_style::MAX_LAYOUT_EXTRAS * 3 * 28
+    } else {
+        0
+    };
+    let overlays = if cfg!(feature = "overlays") { 64 } else { 0 };
+    let interactions = if cfg!(feature = "interactions") {
+        liuli_core::capacity::MAX_NODES * 6 + 16
+    } else {
+        0
+    };
+    let mode_props = if cfg!(any(
+        feature = "overlays",
+        feature = "surfaces",
+        feature = "interactions"
+    )) {
+        liuli_core::capacity::MAX_NODES * 3 * 4
+    } else {
+        0
+    };
+    part_styles + surfaces + layout_extras + overlays + interactions + mode_props
 };

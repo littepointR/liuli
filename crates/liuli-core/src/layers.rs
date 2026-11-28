@@ -216,7 +216,8 @@ fn backdrop_matches(
                     PaintCmd::Group { .. }
                     | PaintCmd::Surface { .. }
                     | PaintCmd::PathRun { .. }
-                    | PaintCmd::MaskGroup { .. } => return false,
+                    | PaintCmd::MaskGroup { .. }
+                    | PaintCmd::RevealGroup { .. } => return false,
                     _ => {}
                 }
             }

@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--locked", action="store_true")
     parser.add_argument("--action", choices=("build","run","test"), default="build", help="target Cargo action")
     parser.add_argument("--plan-only", action="store_true", help="emit the evaluated plan for a board toolchain")
+    parser.add_argument("--plan-aux", action="store_true", help="also emit derived auxiliary table budgets when available")
     parser.add_argument("--app-features", help="application features for the host declaration")
     parser.add_argument("build_args", nargs=argparse.REMAINDER, help="target cargo build arguments after --")
     args = parser.parse_args()
@@ -51,18 +52,24 @@ def main():
              "--example", example, "--features", ("scene-planner" if args.plan_example else "liuli/scene-planner"), *host_features, *common, "--", *args.plan_arg]
     host_env = os.environ.copy()
     host_env["LIULI_PRINT_CAPACITY"] = "1"
+    if args.plan_aux:
+        host_env["LIULI_PRINT_AUX_CAPACITY"] = "1"
     for name in ("PLANNED", "MAX_NODES", "MAX_DEPTH", "TEXT_SLOTS_LIMIT"):
         host_env.pop("LIULI_" + name, None)
     # Scratch space for analysing any supported tree, independent of the target.
-    host_env.update(LIULI_PLANNED="1", LIULI_MAX_NODES="250", LIULI_MAX_DEPTH="250", LIULI_TEXT_SLOTS_LIMIT="250")
-    output = subprocess.check_output(probe, cwd=app.parent, env=host_env, text=True).strip().split()
+    scratch_nodes = os.environ.get("LIULI_PLAN_MAX_NODES", "250")
+    host_env.update(LIULI_PLANNED="1", LIULI_MAX_NODES=scratch_nodes, LIULI_MAX_DEPTH="250", LIULI_TEXT_SLOTS_LIMIT=scratch_nodes)
+    lines = subprocess.check_output(probe, cwd=app.parent, env=host_env, text=True).splitlines()
+    output = lines[0].strip().split()
     if len(output) != 4 or output[0] != "liuli-capacity-v1":
         parser.error("capacity example must print liuli-capacity-v1 NODES DEPTH TEXT_SLOTS")
     nodes, depth, text_slots = map(int, output[1:])
-    if not (1 <= depth <= nodes <= 250 and 0 <= text_slots <= nodes):
-        parser.error(f"tree requires {nodes} nodes and {depth} levels (supported 1..250 nodes)")
+    if not (1 <= depth <= 250 and depth <= nodes <= 4096 and 0 <= text_slots <= nodes):
+        parser.error(f"tree requires {nodes} nodes and {depth} levels (supported 1..4096 nodes, depth<=250)")
     if args.plan_only:
         print(*output)
+        for extra in lines[1:]:
+            print(extra)
         return
     env = dict(os.environ, LIULI_MAX_NODES=str(nodes), LIULI_MAX_DEPTH=str(depth),
                LIULI_TEXT_SLOTS_LIMIT=str(text_slots), LIULI_PLANNED='1')

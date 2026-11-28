@@ -188,13 +188,20 @@ mod tests {
             );
         }
 
-        // Nested modal rejected
+        // Modal / overlay pool capacity limit rejected
         {
             let mut vb = ViewBuilder::new(&mut draft);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
-            vb.begin(Key(2), NodeKind::Modal, NodeProps::new()).unwrap();
+            for i in 0..crate::capacity::MAX_MODALS {
+                vb.begin(Key(2 + i as u32), NodeKind::Modal, NodeProps::new())
+                    .unwrap();
+            }
             assert_eq!(
-                vb.begin(Key(3), NodeKind::Modal, NodeProps::new()),
+                vb.begin(
+                    Key(2 + crate::capacity::MAX_MODALS as u32),
+                    NodeKind::Modal,
+                    NodeProps::new(),
+                ),
                 Err(BuildError::NestedModal)
             );
         }
@@ -853,18 +860,7 @@ mod tests {
                         &mut dmg,
                     )
                     .unwrap();
-                    emit_commands(
-                        &tree,
-                        &anims,
-                        PaintFocusInfo {
-                            focused_slot: None,
-                            ring_visible: false,
-                            editing: false,
-                        },
-                        screen,
-                        &mut cmds,
-                    )
-                    .unwrap();
+                    emit_commands(&tree, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
                 }
 
                 // Slider tiny geometry
@@ -909,18 +905,7 @@ mod tests {
                         &mut dmg,
                     )
                     .unwrap();
-                    emit_commands(
-                        &tree,
-                        &anims,
-                        PaintFocusInfo {
-                            focused_slot: None,
-                            ring_visible: false,
-                            editing: false,
-                        },
-                        screen,
-                        &mut cmds,
-                    )
-                    .unwrap();
+                    emit_commands(&tree, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
                 }
 
                 // ScrollY overflowing viewport including 9..=15 px heights
@@ -971,18 +956,7 @@ mod tests {
                         &mut dmg,
                     )
                     .unwrap();
-                    emit_commands(
-                        &tree,
-                        &anims,
-                        PaintFocusInfo {
-                            focused_slot: None,
-                            ring_visible: false,
-                            editing: false,
-                        },
-                        screen,
-                        &mut cmds,
-                    )
-                    .unwrap();
+                    emit_commands(&tree, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
                 }
             }
         }
@@ -1044,18 +1018,7 @@ mod tests {
             &mut dmg,
         )
         .unwrap();
-        emit_commands(
-            &tree,
-            &anims,
-            PaintFocusInfo {
-                focused_slot: None,
-                ring_visible: false,
-                editing: false,
-            },
-            screen,
-            &mut cmds,
-        )
-        .unwrap();
+        emit_commands(&tree, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
 
         let (c1, a1) = dispatch_input(
             &mut tree,
@@ -1154,18 +1117,7 @@ mod tests {
             &mut dmg,
         )
         .unwrap();
-        emit_commands(
-            &tree,
-            &anims,
-            PaintFocusInfo {
-                focused_slot: None,
-                ring_visible: false,
-                editing: false,
-            },
-            screen,
-            &mut cmds,
-        )
-        .unwrap();
+        emit_commands(&tree, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
         let mut focus2 = FocusState::new();
         let mut ptr2 = PointerState::new();
         let (cd, ad) = dispatch_input(
@@ -1467,18 +1419,7 @@ mod tests {
             &mut dmg,
         )
         .unwrap();
-        emit_commands(
-            &t1,
-            &anims,
-            PaintFocusInfo {
-                focused_slot: None,
-                ring_visible: false,
-                editing: false,
-            },
-            screen,
-            &mut cmds,
-        )
-        .unwrap();
+        emit_commands(&t1, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
         assert_eq!(
             cmds.as_slice()
                 .iter()
@@ -1508,18 +1449,7 @@ mod tests {
             dmg.as_slice(),
             &[t2.node_by_key(Key(2)).unwrap().visible_rect]
         );
-        emit_commands(
-            &t2,
-            &anims,
-            PaintFocusInfo {
-                focused_slot: None,
-                ring_visible: false,
-                editing: false,
-            },
-            screen,
-            &mut cmds,
-        )
-        .unwrap();
+        emit_commands(&t2, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
         let mut fill_count = 0usize;
         let mut second_w = None;
         for cmd in cmds.as_slice() {
@@ -1554,18 +1484,7 @@ mod tests {
                 &mut dmg,
             )
             .unwrap();
-            emit_commands(
-                &t1,
-                &anims,
-                PaintFocusInfo {
-                    focused_slot: None,
-                    ring_visible: false,
-                    editing: false,
-                },
-                screen,
-                &mut cmds,
-            )
-            .unwrap();
+            emit_commands(&t1, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
             let got_fill = cmds
                 .as_slice()
                 .iter()
@@ -2199,11 +2118,7 @@ mod tests {
         crate::paint::emit_commands(
             &tree,
             &anims,
-            crate::paint::PaintFocusInfo {
-                focused_slot: None,
-                ring_visible: false,
-                editing: false,
-            },
+            crate::paint::PaintFocusInfo::EMPTY,
             screen,
             &mut cmds,
         )

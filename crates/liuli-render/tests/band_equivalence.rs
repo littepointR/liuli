@@ -715,6 +715,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         color: Rgb565::new(31, 63, 0),
         width: 3,
         aa: true,
+        alpha: 15,
     })
     .unwrap();
     cmds.push(PaintCmd::Line {
@@ -724,6 +725,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         color: Rgb565::new(0, 63, 31),
         width: 1,
         aa: false,
+        alpha: 15,
     })
     .unwrap();
 
@@ -735,6 +737,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         fill: Some(Rgb565::new(28, 12, 6)),
         border_color: Some(Rgb565::new(31, 63, 31)),
         border_width: 2,
+        alpha: 15,
     })
     .unwrap();
     cmds.push(PaintCmd::Circle {
@@ -744,6 +747,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         fill: None,
         border_color: Some(Rgb565::new(8, 56, 16)),
         border_width: 3,
+        alpha: 15,
     })
     .unwrap();
 
@@ -757,6 +761,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         color: Rgb565::new(4, 48, 31),
         width: 6,
         cap_round: true,
+        alpha: 15,
     })
     .unwrap();
     cmds.push(PaintCmd::Arc {
@@ -768,6 +773,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         color: Rgb565::new(31, 40, 0),
         width: 4,
         cap_round: false,
+        alpha: 15,
     })
     .unwrap();
     cmds.push(PaintCmd::Arc {
@@ -779,6 +785,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
         color: Rgb565::new(24, 63, 24),
         width: 3,
         cap_round: false,
+        alpha: 15,
     })
     .unwrap();
 
@@ -795,7 +802,10 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
                 color,
                 width,
                 aa,
-            } => liuli_render::vector::draw_line(&mut sink, screen, p0, p1, clip, color, width, aa),
+                alpha,
+            } => liuli_render::vector::draw_line_alpha(
+                &mut sink, screen, p0, p1, clip, color, width, aa, alpha,
+            ),
             PaintCmd::Circle {
                 center,
                 clip,
@@ -803,7 +813,8 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
                 fill,
                 border_color,
                 border_width,
-            } => liuli_render::vector::draw_circle(
+                alpha,
+            } => liuli_render::vector::draw_circle_alpha(
                 &mut sink,
                 screen,
                 center,
@@ -812,6 +823,7 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
                 fill,
                 border_color,
                 border_width,
+                alpha,
             ),
             PaintCmd::Arc {
                 center,
@@ -822,9 +834,10 @@ fn vector_line_circle_arc_match_reference_across_band_heights() {
                 color,
                 width,
                 cap_round,
-            } => liuli_render::vector::draw_arc(
+                alpha,
+            } => liuli_render::vector::draw_arc_alpha(
                 &mut sink, screen, center, radius, start_deg, sweep_deg, width, cap_round, clip,
-                color,
+                color, alpha,
             ),
             _ => {}
         }
@@ -992,6 +1005,7 @@ fn alpha_mask_and_indexed_bitmaps_match_reference_across_band_heights() {
     cmds.push(PaintCmd::Bitmap {
         angle: 0,
         alpha: 15,
+        fit: liuli_core::bitmap::ImageFit::Fill,
         rect: Rect::new(16, 4, 8, 8),
         clip: screen,
         source: &I4_BMP,

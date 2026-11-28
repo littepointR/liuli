@@ -168,7 +168,27 @@ pub fn draw_line<S: PixelSink>(
     width: u8,
     aa: bool,
 ) {
-    if width == 0 {
+    draw_line_alpha(sink, buf_rect, p0, p1, clip, color, width, aa, 15);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_line_alpha<S: PixelSink>(
+    sink: &mut S,
+    buf_rect: Rect,
+    p0: Point,
+    p1: Point,
+    clip: Rect,
+    color: Rgb565,
+    width: u8,
+    aa: bool,
+    alpha: u8,
+) {
+    let alpha = if cfg!(feature = "surfaces") {
+        alpha.min(15)
+    } else {
+        15
+    };
+    if width == 0 || alpha == 0 {
         return;
     }
     let pad = i32::from(width) / 2 + 2;
@@ -249,6 +269,11 @@ pub fn draw_line<S: PixelSink>(
             } else {
                 0
             };
+            let cov = if alpha == 15 {
+                cov
+            } else {
+                liuli_core::composition::mul_a4(cov, alpha)
+            };
             if cov > 0 {
                 let idx = row_off + (gx - buf_rect.x) as usize;
                 emit_px(sink, idx, fg, cov);
@@ -268,12 +293,42 @@ pub fn draw_circle<S: PixelSink>(
     border_color: Option<Rgb565>,
     border_width: u8,
 ) {
+    draw_circle_alpha(
+        sink,
+        buf_rect,
+        center,
+        radius,
+        clip,
+        fill,
+        border_color,
+        border_width,
+        15,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_circle_alpha<S: PixelSink>(
+    sink: &mut S,
+    buf_rect: Rect,
+    center: Point,
+    radius: u16,
+    clip: Rect,
+    fill: Option<Rgb565>,
+    border_color: Option<Rgb565>,
+    border_width: u8,
+    alpha: u8,
+) {
+    let alpha = if cfg!(feature = "surfaces") {
+        alpha.min(15)
+    } else {
+        15
+    };
     let bw = if border_color.is_some() && border_width > 0 {
         i32::from(border_width).min(i32::from(radius) + 1)
     } else {
         0
     };
-    if fill.is_none() && bw == 0 {
+    if (fill.is_none() && bw == 0) || alpha == 0 {
         return;
     }
     let bound_r = i32::from(radius) + 2;
@@ -314,25 +369,35 @@ pub fn draw_circle<S: PixelSink>(
             if cov_outer == 0 {
                 continue;
             }
+            let cov_outer_a = if alpha == 15 {
+                cov_outer
+            } else {
+                liuli_core::composition::mul_a4(cov_outer, alpha)
+            };
             let idx = row_off + (gx - buf_rect.x) as usize;
             match (fill_u16, border_u16) {
                 (Some(fcol), Some(bcol)) => {
                     let cov_inner = (r_inner_q4 + 8 - dist_q4).clamp(0, 15) as u8;
                     if cov_inner >= 15 {
-                        sink.put_opaque(idx, fcol);
+                        emit_px(sink, idx, fcol, alpha);
                     } else if cov_inner == 0 {
-                        emit_px(sink, idx, bcol, cov_outer);
+                        emit_px(sink, idx, bcol, cov_outer_a);
                     } else {
                         let b_frac = ((cov_outer.saturating_sub(cov_inner) as u16) * 15
                             / u16::from(cov_outer)) as u8;
                         let mixed = blend_rgb565_a4_u16(bcol, fcol, b_frac);
-                        emit_px(sink, idx, mixed, cov_outer);
+                        emit_px(sink, idx, mixed, cov_outer_a);
                     }
                 }
-                (Some(fcol), None) => emit_px(sink, idx, fcol, cov_outer),
+                (Some(fcol), None) => emit_px(sink, idx, fcol, cov_outer_a),
                 (None, Some(bcol)) => {
                     let cov_inner = (r_inner_q4 + 8 - dist_q4).clamp(0, 15) as u8;
                     let bcov = cov_outer.saturating_sub(cov_inner);
+                    let bcov = if alpha == 15 {
+                        bcov
+                    } else {
+                        liuli_core::composition::mul_a4(bcov, alpha)
+                    };
                     emit_px(sink, idx, bcol, bcov);
                 }
                 (None, None) => {}
@@ -354,7 +419,31 @@ pub fn draw_arc<S: PixelSink>(
     clip: Rect,
     color: Rgb565,
 ) {
-    if width == 0 || sweep_deg == 0 {
+    draw_arc_alpha(
+        sink, buf_rect, center, radius, start_deg, sweep_deg, width, cap_round, clip, color, 15,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_arc_alpha<S: PixelSink>(
+    sink: &mut S,
+    buf_rect: Rect,
+    center: Point,
+    radius: u16,
+    start_deg: i16,
+    sweep_deg: i16,
+    width: u8,
+    cap_round: bool,
+    clip: Rect,
+    color: Rgb565,
+    alpha: u8,
+) {
+    let alpha = if cfg!(feature = "surfaces") {
+        alpha.min(15)
+    } else {
+        15
+    };
+    if width == 0 || sweep_deg == 0 || alpha == 0 {
         return;
     }
     let bound_r = i32::from(radius) + i32::from(width) + 2;
@@ -453,6 +542,11 @@ pub fn draw_arc<S: PixelSink>(
             } else {
                 0
             };
+            let cov = if alpha == 15 {
+                cov
+            } else {
+                liuli_core::composition::mul_a4(cov, alpha)
+            };
             if cov > 0 {
                 let idx = row_off + (gx - buf_rect.x) as usize;
                 emit_px(sink, idx, fg, cov);
@@ -548,6 +642,102 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
             };
             let idx = dst_row + (x - buf_rect.x) as usize;
             sink.put_opaque(idx, raw);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub fn draw_smooth_rounded_rect<S: PixelSink>(
+    sink: &mut S,
+    buf_rect: Rect,
+    rect: Rect,
+    clip: Rect,
+    fill: Option<Rgb565>,
+    border_color: Option<Rgb565>,
+    radii: [u8; 4],
+    border_width: u8,
+    smooth: bool,
+) {
+    let bw = if border_color.is_some() && border_width > 0 {
+        border_width
+    } else {
+        0
+    };
+    if fill.is_none() && bw == 0 {
+        return;
+    }
+    let eff = rect.intersect(clip).intersect(buf_rect);
+    if eff.is_empty() {
+        return;
+    }
+    let cr = liuli_core::composition::CornerRadii::new(radii[0], radii[1], radii[2], radii[3]);
+    let fill_raw = fill.map(rgb565_to_u16);
+    let border_raw = border_color.filter(|_| bw > 0).map(rgb565_to_u16);
+    let inner_rect = rect.inset(u32::from(bw), u32::from(bw), u32::from(bw), u32::from(bw));
+    let inner_cr = liuli_core::composition::CornerRadii::new(
+        radii[0].saturating_sub(bw),
+        radii[1].saturating_sub(bw),
+        radii[2].saturating_sub(bw),
+        radii[3].saturating_sub(bw),
+    );
+    let max_r = i32::from(cr.max())
+        .min((rect.w / 2) as i32)
+        .min((rect.h / 2) as i32);
+    let core_x0 = rect.x + max_r.max(i32::from(bw));
+    let core_x1 = rect.x + rect.w as i32 - max_r.max(i32::from(bw));
+    let core_y0 = rect.y + max_r.max(i32::from(bw));
+    let core_y1 = rect.y + rect.h as i32 - max_r.max(i32::from(bw));
+    let stride = buf_rect.w as usize;
+
+    for gy in eff.y..eff.y + eff.h as i32 {
+        let row_off = ((gy - buf_rect.y) as usize) * stride;
+        let in_y_core = gy >= core_y0 && gy < core_y1;
+        let mut gx = eff.x;
+        let end_x = eff.x + eff.w as i32;
+        while gx < end_x {
+            if in_y_core && gx >= core_x0 && gx < core_x1 {
+                let span_end = core_x1.min(end_x);
+                if let Some(fcol) = fill_raw {
+                    for x in gx..span_end {
+                        sink.put_opaque(row_off + (x - buf_rect.x) as usize, fcol);
+                    }
+                }
+                gx = span_end;
+                continue;
+            }
+            let p = Point::new(gx, gy);
+            let cov_outer = liuli_core::composition::smooth_rounded_coverage(rect, cr, smooth, p);
+            if cov_outer != 0 {
+                let idx = row_off + (gx - buf_rect.x) as usize;
+                match (fill_raw, border_raw) {
+                    (Some(fcol), Some(bcol)) => {
+                        let cov_inner = liuli_core::composition::smooth_rounded_coverage(
+                            inner_rect, inner_cr, smooth, p,
+                        );
+                        if cov_inner >= 15 {
+                            sink.put_opaque(idx, fcol);
+                        } else if cov_inner == 0 {
+                            emit_px(sink, idx, bcol, cov_outer);
+                        } else {
+                            let b_frac = ((cov_outer.saturating_sub(cov_inner) as u16) * 15
+                                / u16::from(cov_outer))
+                                as u8;
+                            let mixed = blend_rgb565_a4_u16(bcol, fcol, b_frac);
+                            emit_px(sink, idx, mixed, cov_outer);
+                        }
+                    }
+                    (Some(fcol), None) => emit_px(sink, idx, fcol, cov_outer),
+                    (None, Some(bcol)) => {
+                        let cov_inner = liuli_core::composition::smooth_rounded_coverage(
+                            inner_rect, inner_cr, smooth, p,
+                        );
+                        emit_px(sink, idx, bcol, cov_outer.saturating_sub(cov_inner));
+                    }
+                    (None, None) => {}
+                }
+            }
+            gx += 1;
         }
     }
 }

@@ -582,14 +582,24 @@ fn reference_path<'a>(
     clip: Rect,
     paint: liuli::prelude::PathPaint,
     color: Rgb565,
+    global_alpha: u8,
     edges: impl Iterator<Item = &'a liuli::core::path::PathEdge> + Clone,
 ) {
+    if global_alpha == 0 {
+        return;
+    }
+    let ga = global_alpha.min(15);
     let area = rect
         .intersect(clip)
         .intersect(Rect::new(0, 0, screen.w, screen.h));
     for y in area.y..area.bottom64() as i32 {
         for x in area.x..area.right64() as i32 {
-            let a = liuli::core::path::coverage(edges.clone(), rect, Point::new(x, y), paint);
+            let cov = liuli::core::path::coverage(edges.clone(), rect, Point::new(x, y), paint);
+            let a = if ga == 15 {
+                cov
+            } else {
+                liuli::core::composition::mul_a4(cov, ga)
+            };
             if a != 0 {
                 screen.blend_pixel_a4(
                     y as usize * screen.w as usize + x as usize,
@@ -607,6 +617,11 @@ fn reference_shadow(
     s: liuli::prelude::Shadow,
     alpha: impl Fn(Point) -> u8,
 ) {
+    let op = s.alpha();
+    let dither = s.dither();
+    if op == 0 {
+        return;
+    }
     let area = s
         .bounds(rect)
         .intersect(clip)
@@ -627,7 +642,14 @@ fn reference_shadow(
                     }
                 }
             }
-            let a = liuli::core::composition::mul_a4(((sum + size / 2) / size) as u8, s.opacity);
+            let base = ((sum + size / 2) / size) as u8;
+            let a = if dither {
+                let prod = u16::from(base) * u16::from(op)
+                    + u16::from(liuli::core::dither::bayer_4x4(x, y)) / 2;
+                (prod / 15).min(u16::from(op)) as u8
+            } else {
+                liuli::core::composition::mul_a4(base, op)
+            };
             if a != 0 {
                 screen.blend_pixel_a4(
                     y as usize * screen.w as usize + x as usize,
@@ -652,7 +674,9 @@ fn reference_command(mut cmd: PaintCmd, origin: Rect) -> PaintCmd {
     };
     let clip = match &mut cmd {
         PaintCmd::Empty | PaintCmd::PathEdges { .. } => return cmd,
-        PaintCmd::Text { pos, clip, .. } | PaintCmd::InlineText { pos, clip, .. } => {
+        PaintCmd::Text { pos, clip, .. }
+        | PaintCmd::InlineText { pos, clip, .. }
+        | PaintCmd::SubText { pos, clip, .. } => {
             point(pos);
             clip
         }
@@ -663,6 +687,13 @@ fn reference_command(mut cmd: PaintCmd, origin: Rect) -> PaintCmd {
         PaintCmd::Line { p0, p1, clip, .. } => {
             point(p0);
             point(p1);
+            clip
+        }
+        PaintCmd::RevealGroup {
+            center, rect, clip, ..
+        } => {
+            point(center);
+            *rect = rect.translate(dx, dy);
             clip
         }
         PaintCmd::Bitmap { rect, clip, .. }
@@ -685,6 +716,7 @@ fn reference_command(mut cmd: PaintCmd, origin: Rect) -> PaintCmd {
         | PaintCmd::StaticPath { rect, clip, .. }
         | PaintCmd::PathRing { rect, clip, .. }
         | PaintCmd::WideRound { rect, clip, .. }
+        | PaintCmd::SmoothRoundedRect { rect, clip, .. }
         | PaintCmd::PathRun { rect, clip, .. } => {
             *rect = rect.translate(dx, dy);
             clip
@@ -800,19 +832,50 @@ fn reference_range_with_source<S: SimTextSource>(
                     }
                 }
             }
+            PaintCmd::SmoothRoundedRect {
+                rect,
+                clip,
+                fill,
+                border_color,
+                radii,
+                border_width,
+                smooth,
+            } => {
+                liuli::render::vector::draw_smooth_rounded_rect(
+                    &mut screen,
+                    full,
+                    rect,
+                    clip,
+                    fill,
+                    border_color,
+                    radii,
+                    border_width,
+                    smooth,
+                );
+            }
             PaintCmd::StaticPath {
                 rect,
                 clip,
                 path,
                 paint,
                 color,
-            } => reference_path(&mut screen, rect, clip, paint, color, path.edges.iter()),
+                alpha,
+            } => reference_path(
+                &mut screen,
+                rect,
+                clip,
+                paint,
+                color,
+                alpha,
+                path.edges.iter(),
+            ),
             PaintCmd::PathRun {
                 rect,
                 clip,
                 paint,
                 color,
                 chunks,
+                alpha,
             } => {
                 let end = (cursor + usize::from(chunks)).min(range.end);
                 let edges = cmds.as_slice()[cursor..end].iter().flat_map(|c| match c {
@@ -821,7 +884,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     }
                     _ => &[][..],
                 });
-                reference_path(&mut screen, rect, clip, paint, color, edges);
+                reference_path(&mut screen, rect, clip, paint, color, alpha, edges);
                 cursor = end;
             }
             PaintCmd::WideRoundShadow {
@@ -846,6 +909,42 @@ fn reference_range_with_source<S: SimTextSource>(
                     liuli::prelude::PathPaint::Fill(rule),
                 )
             }),
+            PaintCmd::RevealGroup {
+                center,
+                radius_px,
+                end,
+                rect,
+                clip,
+            } => {
+                let end = usize::from(end).clamp(cursor, range.end);
+                let group = reference_range_with_source(
+                    cmds,
+                    resources,
+                    text_source,
+                    cursor..end,
+                    Rgb565::new(0, 0, 0),
+                    true,
+                    viewport,
+                )?;
+                cursor = end;
+                let area = rect.intersect(clip).intersect(full);
+                for y in area.y..area.bottom64() as i32 {
+                    for x in area.x..area.right64() as i32 {
+                        let i = y as usize * stride + x as usize;
+                        let a = liuli::core::composition::mul_a4(
+                            group.alpha.as_ref().unwrap()[i],
+                            liuli::core::composition::circular_reveal_coverage(
+                                center,
+                                radius_px,
+                                Point::new(x, y),
+                            ),
+                        );
+                        if a != 0 {
+                            screen.blend_pixel_a4(i, group.pixels[i], a)
+                        }
+                    }
+                }
+            }
             PaintCmd::MaskGroup {
                 slot,
                 radius,
@@ -894,6 +993,11 @@ fn reference_range_with_source<S: SimTextSource>(
                 projection,
                 radius,
             } => {
+                let op = shadow.alpha();
+                let dither = shadow.dither();
+                if op == 0 {
+                    continue;
+                }
                 let shape = rect.translate(shadow.x.into(), shadow.y.into());
                 let bounds = shadow.bounds(rect);
                 let area = bounds.intersect(clip).intersect(full);
@@ -917,14 +1021,17 @@ fn reference_range_with_source<S: SimTextSource>(
                         }
                         if let Some(p) = projection.unproject(bounds, pos) {
                             let d = corner_distance_2x(shape, r, p);
-                            let a = if d < inner_thresh {
-                                shadow.opacity
+                            let mut a = if d < inner_thresh {
+                                op
                             } else if d >= outer {
                                 0
                             } else {
-                                ((outer - d) * i64::from(shadow.opacity) / (outer - inner_falloff))
-                                    as u8
+                                ((outer - d) * i64::from(op) / (outer - inner_falloff)) as u8
                             };
+                            if dither && a > 0 && a < op && liuli::core::dither::bayer_4x4(x, y) > 7
+                            {
+                                a = a.saturating_sub(1);
+                            }
                             let i = y as usize * stride + x as usize;
                             screen.blend_pixel_a4(i, shadow_raw, a);
                         }
@@ -1101,6 +1208,7 @@ fn reference_range_with_source<S: SimTextSource>(
                 clip,
                 angle,
                 alpha,
+                fit,
                 ..
             }
             | PaintCmd::Surface {
@@ -1108,21 +1216,34 @@ fn reference_range_with_source<S: SimTextSource>(
                 clip,
                 angle,
                 alpha,
+                fit,
                 ..
             } => {
                 let Some(source) = cmds.image(*cmd) else {
                     continue;
                 };
-                let area = rect.intersect(clip).intersect(full);
+                let (draw_rect, crop) = liuli::core::bitmap::layout_image_fit(
+                    rect,
+                    source.width(),
+                    source.height(),
+                    angle,
+                    fit,
+                );
+                let src = if fit == liuli::core::bitmap::ImageFit::Cover {
+                    source.cropped(crop).unwrap_or(source)
+                } else {
+                    source
+                };
+                let area = rect.intersect(draw_rect).intersect(clip).intersect(full);
                 for py in 0..area.h {
                     for px in 0..area.w {
                         let x = area.x as i64 + i64::from(px);
                         let y = area.y as i64 + i64::from(py);
-                        if let Some((raw, px_alpha)) = source.sample_rgba(
-                            (x - i64::from(rect.x)) as u32,
-                            (y - i64::from(rect.y)) as u32,
-                            rect.w,
-                            rect.h,
+                        if let Some((raw, px_alpha)) = src.sample_rgba(
+                            (x - i64::from(draw_rect.x)) as u32,
+                            (y - i64::from(draw_rect.y)) as u32,
+                            draw_rect.w,
+                            draw_rect.h,
                             angle,
                         ) {
                             let eff_alpha =
@@ -1346,6 +1467,37 @@ fn reference_range_with_source<S: SimTextSource>(
                     0,
                 )?;
             }
+            PaintCmd::SubText {
+                font: font_id,
+                align,
+                text,
+                start,
+                len,
+                color,
+                wrap_width,
+                pos,
+                clip,
+            } => {
+                let s = liuli::core::paint::slice_utf8_safe(resources.text(text), start, len);
+                draw_sim_text_cmd(
+                    &mut screen,
+                    full,
+                    stride,
+                    text_source,
+                    pos,
+                    clip,
+                    u32::from(wrap_width),
+                    s,
+                    color,
+                    font_id,
+                    align,
+                    1,
+                    false,
+                    TextStyleFlags::DEFAULT,
+                    0,
+                    0,
+                )?;
+            }
             PaintCmd::Icon {
                 rect,
                 clip,
@@ -1543,8 +1695,19 @@ fn reference_range_with_source<S: SimTextSource>(
                 color,
                 width,
                 aa,
+                alpha,
             } => {
-                liuli::render::vector::draw_line(&mut screen, full, p0, p1, clip, color, width, aa);
+                liuli::render::vector::draw_line_alpha(
+                    &mut screen,
+                    full,
+                    p0,
+                    p1,
+                    clip,
+                    color,
+                    width,
+                    aa,
+                    alpha,
+                );
             }
             PaintCmd::Circle {
                 center,
@@ -1553,8 +1716,9 @@ fn reference_range_with_source<S: SimTextSource>(
                 fill,
                 border_color,
                 border_width,
+                alpha,
             } => {
-                liuli::render::vector::draw_circle(
+                liuli::render::vector::draw_circle_alpha(
                     &mut screen,
                     full,
                     center,
@@ -1563,6 +1727,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     fill,
                     border_color,
                     border_width,
+                    alpha,
                 );
             }
             PaintCmd::Arc {
@@ -1574,8 +1739,9 @@ fn reference_range_with_source<S: SimTextSource>(
                 color,
                 width,
                 cap_round,
+                alpha,
             } => {
-                liuli::render::vector::draw_arc(
+                liuli::render::vector::draw_arc_alpha(
                     &mut screen,
                     full,
                     center,
@@ -1586,6 +1752,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     cap_round,
                     clip,
                     color,
+                    alpha,
                 );
             }
             PaintCmd::GradientRect {

@@ -1,6 +1,7 @@
 use crate::BandTarget;
 use liuli_core::{
     composition::mul_a4,
+    dither::bayer_4x4,
     effects::Shadow,
     geometry::{Point, Rect, Rgb565, rgb565_to_u16},
     path::{self, PathEdge, PathPaint},
@@ -15,7 +16,16 @@ pub(crate) fn draw_path<'a, I: Iterator<Item = &'a PathEdge> + Clone>(
     edges: I,
     paint: PathPaint,
     color: Rgb565,
+    global_alpha: u8,
 ) {
+    let ga = if cfg!(feature = "surfaces") {
+        global_alpha.min(15)
+    } else {
+        15
+    };
+    if ga == 0 {
+        return;
+    }
     let band = target.band_rect();
     let area = band.intersect(clip).intersect(rect);
     let raw = rgb565_to_u16(color);
@@ -35,16 +45,27 @@ pub(crate) fn draw_path<'a, I: Iterator<Item = &'a PathEdge> + Clone>(
             let start = (y - band.y) as usize * band.w as usize + (x - band.x) as usize;
             let mut i = 0;
             while i < n {
-                if alpha[i] == 15 {
+                let cov = if ga == 15 {
+                    alpha[i]
+                } else {
+                    mul_a4(alpha[i], ga)
+                };
+                if cov == 15 {
                     let first = i;
-                    while i < n && alpha[i] == 15 {
+                    while i < n
+                        && (if ga == 15 {
+                            alpha[i]
+                        } else {
+                            mul_a4(alpha[i], ga)
+                        }) == 15
+                    {
                         i += 1
                     }
                     target.words_mut()[start + first..start + i].fill(raw);
                     target.set_opaque_span(start + first, i - first);
                 } else {
-                    if alpha[i] != 0 {
-                        target.blend_pixel_a4(start + i, raw, alpha[i]);
+                    if cov != 0 {
+                        target.blend_pixel_a4(start + i, raw, cov);
                     }
                     i += 1
                 }
@@ -62,9 +83,11 @@ pub(crate) fn coverage_shadow(
     shadow: Shadow,
     alpha: impl Fn(Point) -> u8,
 ) {
+    let op = shadow.alpha();
+    let dither = shadow.dither();
     let band = target.band_rect();
     let area = shadow.bounds(rect).intersect(clip).intersect(band);
-    if area.is_empty() || shadow.opacity == 0 {
+    if area.is_empty() || op == 0 {
         return;
     }
     let r = i32::from(shadow.blur);
@@ -87,7 +110,14 @@ pub(crate) fn coverage_shadow(
         let mut sum: i32 = (-r..=r).map(|dx| column(first.saturating_add(dx))).sum();
         let offset = (y - band.y) as usize * band.w as usize + (area.x - band.x) as usize;
         for x in 0..area.w {
-            let a = mul_a4(((sum + denom / 2) / denom) as u8, shadow.opacity);
+            let base = ((sum + denom / 2) / denom) as u8;
+            let a = if cfg!(feature = "surfaces") && dither {
+                let gx = area.x.saturating_add_unsigned(x);
+                let prod = u16::from(base) * u16::from(op) + u16::from(bayer_4x4(gx, y)) / 2;
+                (prod / 15).min(u16::from(op)) as u8
+            } else {
+                mul_a4(base, op)
+            };
             if a != 0 {
                 target.blend_pixel_a4(offset + x as usize, raw, a)
             }

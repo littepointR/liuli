@@ -14,7 +14,7 @@ use liuli_core::geometry::Rect;
 use liuli_core::input::{ActionKind, HoldKey, RawInput, UiAction};
 use liuli_core::layout::{ensure_visible, relayout_scroll_subtree};
 use liuli_core::node::{NodeId, RetainedTree};
-use liuli_core::paint::{CommandList, PaintFocusInfo, emit_commands_with_override};
+use liuli_core::paint::{CommandList, PaintFocusInfo, emit_commands_with_measurer};
 use liuli_core::reconcile::reconcile_into;
 use liuli_core::time::{
     AnimProp, Easing, InstantMs, MAX_REPEAT_STEPS_PER_ADVANCE, NextWakeup, REPEAT_DELAY_MS,
@@ -56,6 +56,9 @@ impl<A: App, F: TextMeasurer> TextMeasurer for AppMeasure<'_, A, F> {
     }
     fn line_height(&self, font: FontId) -> u32 {
         self.0.line_height(font)
+    }
+    fn ascent(&self, font: FontId) -> u16 {
+        self.0.ascent(font)
     }
     fn measure_text(
         &self,
@@ -677,7 +680,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             tree.is_id_valid(id)
                 .then(|| (id, tree.nodes[id.slot() as usize].key, self.active_page))
         });
+        let recovering = self.view_pending;
         self.commit_view_once(now)?;
+        if recovering {
+            // A failed model-driven paint may have left unchanged retained props.
+            self.storage.damage.add(self.screen, self.screen);
+        }
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         if let Some((id, key, page)) = previous {
             let tree = self.storage.active_tree();
@@ -700,20 +708,30 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         Ok(())
     }
 
-    fn sync_animations(&mut self, now: InstantMs, advance: bool) -> bool {
+    fn sync_animations(&mut self, now: InstantMs, advance: bool) -> (bool, Option<Rect>) {
         let tree = &self.storage.trees[self.storage.active_tree_idx as usize];
         let (mut changed, mut wake) = self.scroll.sample::<A>(tree, &mut self.model, now, advance);
+        let mut repaint: Option<Rect> = None;
         if liuli_core::capacity::MAX_ANIMATIONS != 0 {
             A::animations(&mut self.model, &mut |key, animation| {
                 let due = animation.next_wakeup(now);
                 if due == NextWakeup::OnEvent {
                     return;
                 }
-                if tree.node_by_key(key).is_some() {
+                if let Some(node) = tree.node_by_key(key) {
                     let ready =
                         due == NextWakeup::Now || matches!(due, NextWakeup::At(t) if t <= now);
                     let next = if advance && ready {
-                        changed |= animation.advance(now);
+                        if animation.advance(now) {
+                            if A::animation_paints_only(key) {
+                                repaint =
+                                    Some(repaint.map_or(node.visible_rect, |old| {
+                                        old.union(node.visible_rect)
+                                    }));
+                            } else {
+                                changed = true;
+                            }
+                        }
                         animation.next_wakeup(now)
                     } else {
                         due
@@ -725,7 +743,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             });
         }
         self.animation_wake.fill(wake);
-        changed
+        (changed, repaint)
     }
 
     // Keep the application's view-builder temporaries off the reconciliation stack.
@@ -873,7 +891,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             if node.occupied
                 && let Some(limit) = node.scroll_limit()
                 && !page_switched
-                && active_tree.modal == cand_tree.modal
+                && active_tree.modal_key() == cand_tree.modal_key()
                 && !outcome.revealed_tab_bars.get(idx)
                 && let Some((controller, origin)) =
                     self.scroll
@@ -890,6 +908,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
 
         let was_modal = active_tree.modal.is_some();
         let is_modal = cand_tree.modal.is_some();
+        let was_traps = active_tree.trapping_overlay_count();
+        let is_traps = cand_tree.trapping_overlay_count();
         if page_switched {
             cand_pointer.clear(cand_tree, &mut self.storage.cand_damage, self.screen);
             cand_repeat.clear();
@@ -942,6 +962,20 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 A::is_tab_key,
             );
             cand_repeat.clear();
+        } else if is_modal && active_tree.modal_key() != cand_tree.modal_key() {
+            cand_pointer.clear(cand_tree, &mut self.storage.cand_damage, self.screen);
+            cand_repeat.clear();
+            if is_traps > was_traps {
+                cand_focus.on_modal_pushed(cand_tree);
+            } else if is_traps < was_traps {
+                cand_focus.on_modal_popped_to_top(
+                    cand_tree,
+                    &mut self.storage.cand_damage,
+                    self.screen,
+                );
+            } else {
+                cand_focus.focus_top_modal(cand_tree);
+            }
         } else {
             if !self.has_committed_once && !is_modal && cand_focus.focused_key().is_none() {
                 let first = cand_focus
@@ -975,11 +1009,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             cand_focus.editing = false;
             cand_focus.set_focused_key(Some(key));
         }
-        let focus_info = PaintFocusInfo {
-            focused_slot: cand_focus.focused_slot(cand_tree),
-            ring_visible: cand_focus.ring_visible,
-            editing: cand_focus.editing,
-        };
+        let focus_info = Self::paint_focus_info_for(cand_tree, &cand_focus, &cand_pointer);
 
         cand_tree.sync_style_motion(
             &mut self.storage.cand_anims,
@@ -988,16 +1018,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             cand_pointer.capture,
         );
         cand_tree.sync_press_depth(&mut self.storage.cand_anims, now);
-        if let Err(err) = emit_commands_with_override(
+        if let Err(err) = Self::emit_scene_commands(
+            &self.fonts,
+            &self.model,
+            self.screen,
             cand_tree,
             &self.storage.cand_anims,
             focus_info,
-            self.screen,
             &mut self.storage.cmds[cand_c_idx],
-            |key, props, canvas| A::paint_model(&self.model, key, props, canvas),
-            |key, kind, props, state, canvas| {
-                A::paint_override(&self.model, key, kind, props, state, canvas)
-            },
         ) {
             self.build_key = self.storage.cmds[cand_c_idx].effect_error_key;
             self.view_pending = true;
@@ -1082,16 +1110,71 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             .map_err(TransactionError::Build)
     }
 
+    fn paint_focus_info_for(
+        tree: &RetainedTree,
+        focus: &FocusState,
+        pointer: &PointerState,
+    ) -> PaintFocusInfo {
+        #[cfg(feature = "interactions")]
+        {
+            let (press_origin_slot, press_origin_local) = match pointer.press_origin(tree) {
+                Some((slot, x, y)) => (
+                    Some(slot),
+                    liuli_core::geometry::Point::new(i32::from(x), i32::from(y)),
+                ),
+                None => (None, liuli_core::geometry::Point::new(0, 0)),
+            };
+            PaintFocusInfo {
+                focused_slot: focus.focused_slot(tree),
+                ring_visible: focus.ring_visible,
+                editing: focus.editing,
+                hovered_slot: pointer.hovered_slot(tree),
+                press_origin_slot,
+                press_origin_local,
+            }
+        }
+        #[cfg(not(feature = "interactions"))]
+        {
+            let _ = pointer;
+            PaintFocusInfo {
+                focused_slot: focus.focused_slot(tree),
+                ring_visible: focus.ring_visible,
+                editing: focus.editing,
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn emit_scene_commands(
+        fonts: &F,
+        model: &A::Model,
+        screen: Rect,
+        tree: &RetainedTree,
+        anims: &liuli_core::time::AnimPool,
+        focus_info: PaintFocusInfo,
+        out: &mut CommandList,
+    ) -> Result<(), BuildError> {
+        emit_commands_with_measurer(
+            tree,
+            anims,
+            focus_info,
+            screen,
+            Some(fonts),
+            out,
+            |key, props, canvas| A::paint_model(model, key, props, canvas),
+            |key, kind, props, state, canvas| {
+                A::paint_override(model, key, kind, props, state, canvas)
+            },
+        )
+    }
+
     fn reemit_commands_inner(&mut self) -> Result<(), BuildError> {
         let active_t_idx = self.storage.active_tree_idx as usize;
         let active_c_idx = self.storage.active_cmd_idx as usize;
         let cand_c_idx = 1 - active_c_idx;
         let tree = &self.storage.trees[active_t_idx];
-        let focus_info = PaintFocusInfo {
-            focused_slot: self.storage.focus.focused_slot(tree),
-            ring_visible: self.storage.focus.ring_visible,
-            editing: self.storage.focus.editing,
-        };
+        let focus_info =
+            Self::paint_focus_info_for(tree, &self.storage.focus, self.storage.pointer_state());
         self.storage.cand_anims.copy_from(&self.storage.anims);
         let capture = self.storage.pointer_state().capture;
         tree.sync_style_motion(
@@ -1104,16 +1187,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             &mut self.storage.cand_anims,
             self.storage.clock.last().unwrap_or_default(),
         );
-        if let Err(err) = emit_commands_with_override(
+        if let Err(err) = Self::emit_scene_commands(
+            &self.fonts,
+            &self.model,
+            self.screen,
             tree,
             &self.storage.cand_anims,
             focus_info,
-            self.screen,
             &mut self.storage.cmds[cand_c_idx],
-            |key, props, canvas| A::paint_model(&self.model, key, props, canvas),
-            |key, kind, props, state, canvas| {
-                A::paint_override(&self.model, key, kind, props, state, canvas)
-            },
         ) {
             self.build_key = self.storage.cmds[cand_c_idx].effect_error_key;
             self.last_build_error = Some(err);
@@ -1241,6 +1322,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 input,
                 RawInput::PointerDown { .. }
                     | RawInput::PointerMove { .. }
+                    | RawInput::PointerHover { .. }
                     | RawInput::PointerUp { .. }
                     | RawInput::PointerCancel { .. }
             )
@@ -1318,6 +1400,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         self.storage.cand_damage.clear();
 
+        let _ = self.scroll.take_pending_view();
         let saved_scroll = self.scroll;
         if matches!(input, RawInput::PointerDown { .. }) && saved_pointer.active_id().is_none() {
             self.scroll.set_pressed_at(now);
@@ -1396,6 +1479,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     }
                 }
             }
+            RawInput::PointerHover { .. } => {}
             RawInput::PointerMove { id, pos } => {
                 if self.storage.repeat.source == RepeatSource::Pointer
                     && self.storage.repeat.pointer_id == id
@@ -1498,16 +1582,53 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let consumed = consumed || local_back.is_some();
         let message = local_back
             .or_else(|| effective_action.and_then(|act| A::on_action(&self.model, act)))
-            .or_else(|| pointer_ev.and_then(|(k, ev)| A::on_pointer(&self.model, k, ev)));
+            .or_else(|| {
+                #[cfg(feature = "part-painters")]
+                if let Some((k, ev)) = pointer_ev
+                    && let Some(slot) = cur_tree.find_slot_by_key(k)
+                    && let Some(handler) = cur_tree
+                        .part_styles
+                        .get(usize::from(slot))
+                        .behavior()
+                        .and_then(|b| b.on_pointer)
+                    && let Some(kind) = handler(&cur_tree.nodes[usize::from(slot)].props, ev)
+                {
+                    return A::on_action(&self.model, UiAction { key: k, kind });
+                }
+                pointer_ev.and_then(|(k, ev)| A::on_pointer(&self.model, k, ev))
+            });
         // Focus may reveal more than one nested viewport in a single input transaction.
-        let mut rebuild = false;
+        let mut rebuild = self.scroll.take_pending_view();
         for (index, node) in cur_tree.nodes.iter().enumerate() {
             if node.occupied
                 && saved_scroll_y[index] != node.scroll_y
-                && node.scroll_limit().is_some()
-                && let Some(msg) = A::on_scroll(&self.model, node.key, node.scroll_y)
+                && let Some(limit) = node.scroll_limit()
             {
-                rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+                if let Some(msg) = A::on_scroll(&self.model, node.key, node.scroll_y) {
+                    rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+                }
+                if A::NESTED_SCROLL && self.scroll.active_key() != Some(node.key) {
+                    let (axis, viewport_extent) = match node.kind {
+                        NodeKind::ScrollX | NodeKind::TabBar => {
+                            (liuli_core::view::ScrollAxis::Horizontal, node.layout_rect.w)
+                        }
+                        _ => (liuli_core::view::ScrollAxis::Vertical, node.layout_rect.h),
+                    };
+                    rebuild |= A::on_scroll_update(
+                        &mut self.model,
+                        liuli_core::view::ScrollUpdate {
+                            key: node.key,
+                            axis,
+                            offset: node.scroll_y,
+                            max_offset: limit,
+                            viewport_extent,
+                            content_extent: node.content_height,
+                            delta: node.scroll_y.saturating_sub(saved_scroll_y[index]),
+                            phase: liuli_core::focus::ScrollPhase::Move,
+                        },
+                        now,
+                    ) == Change::View;
+                }
             }
         }
         if let Some(msg) = message {
@@ -1643,11 +1764,26 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let mut any_change = false;
         let mut build_err: Option<BuildError> = None;
         let timer_changed = A::on_timer(&mut self.model, now) == Change::View;
-        let animation_changed = self.sync_animations(now, true);
-        if timer_changed || animation_changed {
-            match self.commit_view_inner(now) {
-                Ok(()) => any_change = true,
-                Err(err) => build_err = Some(err),
+        let (animation_changed, repaint) = self.sync_animations(now, true);
+        if timer_changed || animation_changed || repaint.is_some() {
+            let result = if timer_changed || animation_changed || self.view_pending {
+                self.commit_view_inner(now)
+            } else {
+                self.reemit_commands_inner()
+            };
+            match result {
+                Ok(()) => {
+                    any_change = true;
+                    if let Some(dirty) = repaint {
+                        self.storage.damage.add(dirty, self.screen);
+                        self.storage.trees[self.storage.active_tree_idx as usize]
+                            .expand_effect_damage(&mut self.storage.damage, self.screen);
+                    }
+                }
+                Err(err) => {
+                    self.view_pending = true;
+                    build_err = Some(err);
+                }
             }
         }
 
@@ -1789,21 +1925,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             let active_c_idx = self.storage.active_cmd_idx as usize;
             let cand_c_idx = 1 - active_c_idx;
             let tree = &self.storage.trees[active_t_idx];
-            let focus_info = PaintFocusInfo {
-                focused_slot: self.storage.focus.focused_slot(tree),
-                ring_visible: self.storage.focus.ring_visible,
-                editing: self.storage.focus.editing,
-            };
-            if let Err(err) = emit_commands_with_override(
+            let focus_info =
+                Self::paint_focus_info_for(tree, &self.storage.focus, self.storage.pointer_state());
+            if let Err(err) = Self::emit_scene_commands(
+                &self.fonts,
+                &self.model,
+                self.screen,
                 tree,
                 &self.storage.cand_anims,
                 focus_info,
-                self.screen,
                 &mut self.storage.cmds[cand_c_idx],
-                |key, props, canvas| A::paint_model(&self.model, key, props, canvas),
-                |key, kind, props, state, canvas| {
-                    A::paint_override(&self.model, key, kind, props, state, canvas)
-                },
             ) {
                 self.build_key = self.storage.cmds[cand_c_idx].effect_error_key;
                 self.storage.cand_damage.clear();

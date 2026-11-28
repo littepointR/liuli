@@ -1,12 +1,12 @@
 mod selection;
 use crate::capacity::{BuildError, MAX_COMMANDS, MAX_DEPTH, MAX_NODES};
-use crate::geometry::{Point, Rect, Rgb565};
+use crate::geometry::{Point, Rect, Rgb565, Size};
 use crate::node::{RetainedNode, RetainedTree};
 use crate::part_style::{IconPosition, VisualState, WidgetPartStyle};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp};
 use crate::view::{
     Align, BUTTON_ICON_GAP, BUTTON_ICON_SIZE, FontId, IconKind, Key, NodeKind, PaintMode, SlotLink,
-    StoredProps, TextAlign, TextStyleFlags,
+    StoredProps, TextAlign, TextStyleFlags, WrapMode,
 };
 use selection::{paint_selection, paint_sliding_indicator, paint_tab, selection_progress};
 
@@ -21,6 +21,7 @@ pub enum PaintCmd {
     Bitmap {
         angle: u8,
         alpha: u8,
+        fit: crate::bitmap::ImageFit,
         rect: Rect,
         clip: Rect,
         source: &'static crate::bitmap::Bitmap,
@@ -31,6 +32,7 @@ pub enum PaintCmd {
         index: u16,
         angle: u8,
         alpha: u8,
+        fit: crate::bitmap::ImageFit,
     } = 9,
     Shadow {
         rect: Rect,
@@ -120,6 +122,7 @@ pub enum PaintCmd {
         color: Rgb565,
         width: u8,
         aa: bool,
+        alpha: u8,
     } = 13,
     Circle {
         center: Point,
@@ -128,6 +131,7 @@ pub enum PaintCmd {
         fill: Option<Rgb565>,
         border_color: Option<Rgb565>,
         border_width: u8,
+        alpha: u8,
     } = 14,
     Arc {
         center: Point,
@@ -138,6 +142,7 @@ pub enum PaintCmd {
         color: Rgb565,
         width: u8,
         cap_round: bool,
+        alpha: u8,
     } = 15,
     InlineText {
         pos: Point,
@@ -158,16 +163,18 @@ pub enum PaintCmd {
         radius: u8,
     } = 17,
     StaticPath {
-        paint: crate::path::PathPaint,
+        alpha: u8,
         color: Rgb565,
+        paint: crate::path::PathPaint,
+        path: &'static crate::path::Path<'static>,
         rect: Rect,
         clip: Rect,
-        path: &'static crate::path::Path<'static>,
     } = 19,
     PathRun {
         paint: crate::path::PathPaint,
         color: Rgb565,
         chunks: u16,
+        alpha: u8,
         rect: Rect,
         clip: Rect,
     } = 20,
@@ -176,8 +183,8 @@ pub enum PaintCmd {
         edges: [crate::path::PathEdge; 4],
     } = 21,
     MaskGroup {
-        slot: u8,
         radius: u8,
+        slot: u16,
         end: u16,
         rect: Rect,
         clip: Rect,
@@ -212,6 +219,22 @@ pub enum PaintCmd {
         shadow: crate::effects::Shadow,
         radius: u32,
     } = 26,
+    SmoothRoundedRect {
+        border_width: u8,
+        smooth: bool,
+        fill: Option<Rgb565>,
+        border_color: Option<Rgb565>,
+        radii: [u8; 4],
+        rect: Rect,
+        clip: Rect,
+    } = 27,
+    RevealGroup {
+        radius_px: u16,
+        end: u16,
+        center: Point,
+        rect: Rect,
+        clip: Rect,
+    } = 28,
     AlphaMask {
         color: Rgb565,
         alpha: u8,
@@ -219,6 +242,32 @@ pub enum PaintCmd {
         clip: Rect,
         source: &'static crate::bitmap::Bitmap,
     } = 18,
+    SubText {
+        font: FontId,
+        align: TextAlign,
+        text: TextId,
+        start: u16,
+        len: u16,
+        color: Rgb565,
+        wrap_width: u16,
+        pos: Point,
+        clip: Rect,
+    } = 29,
+}
+
+/// Safely slice a UTF-8 string by approximate byte offset and length on valid char boundaries.
+#[inline]
+pub fn slice_utf8_safe(s: &str, start: u16, len: u16) -> &str {
+    let bytes = s.as_bytes();
+    let mut b0 = usize::from(start).min(bytes.len());
+    while b0 < bytes.len() && !s.is_char_boundary(b0) {
+        b0 += 1;
+    }
+    let mut b1 = b0.saturating_add(usize::from(len)).min(bytes.len());
+    while b1 > b0 && !s.is_char_boundary(b1) {
+        b1 -= 1;
+    }
+    &s[b0..b1]
 }
 
 pub const GRADIENT_HORIZONTAL: u8 = 0;
@@ -343,6 +392,8 @@ impl PaintCmd {
                 rect, clip, outer, ..
             } => rect.expand(outer.max(0) as u32).intersect(clip),
             Self::WideRound { rect, clip, .. }
+            | Self::SmoothRoundedRect { rect, clip, .. }
+            | Self::RevealGroup { rect, clip, .. }
             | Self::Group { rect, clip, .. }
             | Self::StaticPath { rect, clip, .. }
             | Self::PathRun { rect, clip, .. }
@@ -359,7 +410,9 @@ impl PaintCmd {
             | Self::Sparkline { rect, clip, .. }
             | Self::GradientRect { rect, clip, .. }
             | Self::AlphaMask { rect, clip, .. } => rect.intersect(clip),
-            Self::Text { clip, .. } | Self::InlineText { clip, .. } => clip,
+            Self::Text { clip, .. }
+            | Self::InlineText { clip, .. }
+            | Self::SubText { clip, .. } => clip,
             Self::Line {
                 p0,
                 p1,
@@ -621,6 +674,17 @@ impl CommandList {
             {
                 return Err(BuildError::UnsupportedEffect);
             }
+            PaintCmd::SmoothRoundedRect { .. } => {
+                if !cfg!(feature = "surfaces") {
+                    return Err(BuildError::UnsupportedEffect);
+                }
+            }
+            PaintCmd::RevealGroup { .. } => {
+                if !cfg!(feature = "surfaces") || !MASKS || crate::capacity::MAX_EFFECTS == 0 {
+                    return Err(BuildError::UnsupportedEffect);
+                }
+                self.has_masks.fill(true);
+            }
             PaintCmd::MaskGroup { .. } => {
                 if !MASKS || crate::capacity::MAX_EFFECTS == 0 {
                     return Err(BuildError::UnsupportedEffect);
@@ -642,7 +706,7 @@ impl Default for CommandList {
 }
 
 pub trait SceneResources {
-    fn geometry(&self, _slot: u8) -> Option<&'static crate::composition::WidgetGeometry> {
+    fn geometry(&self, _slot: u16) -> Option<&'static crate::composition::WidgetGeometry> {
         None
     }
     fn text(&self, id: TextId) -> &str;
@@ -650,7 +714,7 @@ pub trait SceneResources {
 }
 
 impl SceneResources for RetainedTree {
-    fn geometry(&self, slot: u8) -> Option<&'static crate::composition::WidgetGeometry> {
+    fn geometry(&self, slot: u16) -> Option<&'static crate::composition::WidgetGeometry> {
         self.nodes
             .get(usize::from(slot))
             .and_then(|n| n.props.geometry)
@@ -695,11 +759,31 @@ impl SceneResources for SliceSceneResources<'_> {
     }
 }
 
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct PaintFocusInfo {
     pub focused_slot: Option<u16>,
     pub ring_visible: bool,
     pub editing: bool,
+    #[cfg(feature = "interactions")]
+    pub hovered_slot: Option<u16>,
+    #[cfg(feature = "interactions")]
+    pub press_origin_slot: Option<u16>,
+    #[cfg(feature = "interactions")]
+    pub press_origin_local: Point,
+}
+
+impl PaintFocusInfo {
+    pub const EMPTY: Self = Self {
+        focused_slot: None,
+        ring_visible: false,
+        editing: false,
+        #[cfg(feature = "interactions")]
+        hovered_slot: None,
+        #[cfg(feature = "interactions")]
+        press_origin_slot: None,
+        #[cfg(feature = "interactions")]
+        press_origin_local: Point::new(0, 0),
+    };
 }
 
 #[derive(Copy, Clone)]
@@ -707,6 +791,87 @@ struct PaintDepthFrame {
     slot: u16,
     stage: u8,
     next_child: SlotLink,
+    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+    cur_z: i16,
+    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+    next_z: i16,
+}
+
+impl PaintDepthFrame {
+    #[inline]
+    const fn enter(slot: u16) -> Self {
+        Self {
+            slot,
+            stage: 0,
+            next_child: SlotLink::NONE,
+            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+            cur_z: 256,
+            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+            next_z: 256,
+        }
+    }
+}
+
+#[cfg(any(feature = "overlays", feature = "layout-plus"))]
+fn min_child_z(tree: &RetainedTree, parent_kind: NodeKind, first_child: SlotLink) -> i16 {
+    let mut best = 256i16;
+    let mut link = first_child;
+    while let Some(idx) = link.get() {
+        let cn = &tree.nodes[idx];
+        if cn.occupied
+            && cn.props.visible()
+            && (!crate::node::HAS_OVERLAY_POOL || cn.kind != NodeKind::Modal)
+        {
+            best = best.min(tree.child_effective_z(parent_kind, cn));
+        }
+        link = cn.next_sibling;
+    }
+    best
+}
+
+fn portal_ancestors_visible(tree: &RetainedTree, slot: usize) -> bool {
+    let mut cur = tree.nodes[slot].parent;
+    while let Some(p) = cur.get() {
+        let pn = &tree.nodes[p];
+        if !pn.occupied || !pn.props.visible() {
+            return false;
+        }
+        cur = pn.parent;
+    }
+    true
+}
+
+fn next_portal_overlay_slot(tree: &RetainedTree, done: &mut u16) -> Option<u16> {
+    let slots = tree.overlay_slots();
+    let mut best: Option<(i16, usize, u16)> = None;
+    for (idx, link) in slots.iter().enumerate() {
+        let bit = 1u16 << idx;
+        if (*done & bit) != 0 {
+            continue;
+        }
+        let Some(slot) = link.get() else {
+            *done |= bit;
+            continue;
+        };
+        let n = &tree.nodes[slot];
+        if !n.occupied || !n.props.visible() || !portal_ancestors_visible(tree, slot) {
+            *done |= bit;
+            continue;
+        }
+        #[cfg(feature = "overlays")]
+        let z = i16::from(tree.layout_extras.z_index(n.key));
+        #[cfg(not(feature = "overlays"))]
+        let z = 0i16;
+        if best.is_none_or(|(bz, _, _)| z < bz) {
+            best = Some((z, idx, slot as u16));
+        }
+    }
+    if let Some((_, idx, slot)) = best {
+        *done |= 1u16 << idx;
+        Some(slot)
+    } else {
+        None
+    }
 }
 
 /// Current interaction and animation state delivered to `App::paint_override` and `paint_custom`.
@@ -717,8 +882,25 @@ pub struct PaintState {
     pub editing: bool,
     pub checked: bool,
     pub enabled: bool,
+    #[cfg(feature = "interactions")]
+    pub hovered: bool,
+    /// Widget-local press point if available (retained across release for exit ripple effects).
+    #[cfg(feature = "interactions")]
+    pub press_origin: Option<Point>,
     /// Current normalized state transition, or the legacy custom channel when unbound.
     pub anim_progress: i32,
+}
+
+impl PaintState {
+    /// Center of widget bounds if no pointer press origin was captured (e.g. keyboard activation).
+    #[inline]
+    pub fn ink_origin(&self, size: Size) -> Point {
+        #[cfg(feature = "interactions")]
+        if let Some(p) = self.press_origin {
+            return p;
+        }
+        Point::new((size.width / 2) as i32, (size.height / 2) as i32)
+    }
 }
 
 /// Result returned by `App::paint_override`.
@@ -759,6 +941,8 @@ impl Eq for PartPainter {}
 #[derive(Copy, Clone)]
 struct BuiltinPaintCtx<'a> {
     composition: Option<&'static crate::composition::SurfaceComposition>,
+    tree: &'a RetainedTree,
+    measurer: Option<&'a dyn crate::layout::TextMeasurer>,
     node: &'a RetainedNode,
     text: &'a crate::node::TextCache,
     anims: &'a AnimPool,
@@ -772,6 +956,28 @@ struct BuiltinPaintCtx<'a> {
 }
 
 impl<'a> BuiltinPaintCtx<'a> {
+    #[inline]
+    fn is_hovered(self) -> bool {
+        #[cfg(feature = "interactions")]
+        {
+            self.state.hovered
+        }
+        #[cfg(not(feature = "interactions"))]
+        {
+            false
+        }
+    }
+
+    #[inline]
+    fn state_fg(self) -> Rgb565 {
+        resolve_state_fg_with(self.node, self.part, self.is_hovered())
+    }
+
+    #[inline]
+    fn state_bg(self) -> Option<Rgb565> {
+        resolve_state_bg_with(self.node, self.part, self.root_bg, self.is_hovered())
+    }
+
     fn canvas<'b>(self, bounds: Rect, clip: Rect, commands: &'b mut CommandList) -> WidgetCanvas<'b>
     where
         'a: 'b,
@@ -879,11 +1085,11 @@ impl WidgetCanvas<'_> {
     }
 
     pub fn foreground(&self) -> Rgb565 {
-        resolve_state_fg(self.ctx.node, self.ctx.part)
+        self.ctx.state_fg()
     }
 
     pub fn background(&self) -> Option<Rgb565> {
-        resolve_state_bg(self.ctx.node, self.ctx.part, self.ctx.root_bg)
+        self.ctx.state_bg()
     }
 
     /// Draw the themed selection part in widget-local coordinates. A composite widget
@@ -980,6 +1186,18 @@ impl WidgetCanvas<'_> {
         angle: u8,
         alpha: u8,
     ) -> Result<(), BuildError> {
+        self.surface_fit(rect, source, crate::bitmap::ImageFit::Fill, angle, alpha)
+    }
+
+    #[cfg(feature = "owned-images")]
+    pub fn surface_fit(
+        &mut self,
+        rect: Rect,
+        source: alloc::sync::Arc<crate::bitmap::OwnedBitmap>,
+        fit: crate::bitmap::ImageFit,
+        angle: u8,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
         let clip = self.current_clip();
         let rect = rect.translate(self.bounds.x, self.bounds.y);
         if alpha == 0 || !rect.intersects(clip) {
@@ -997,6 +1215,7 @@ impl WidgetCanvas<'_> {
             index,
             alpha: alpha.min(15),
             angle,
+            fit,
         })
     }
 
@@ -1004,6 +1223,17 @@ impl WidgetCanvas<'_> {
         &mut self,
         rect: Rect,
         source: &'static crate::bitmap::Bitmap,
+        angle: u8,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        self.bitmap_fit(rect, source, crate::bitmap::ImageFit::Fill, angle, alpha)
+    }
+
+    pub fn bitmap_fit(
+        &mut self,
+        rect: Rect,
+        source: &'static crate::bitmap::Bitmap,
+        fit: crate::bitmap::ImageFit,
         angle: u8,
         alpha: u8,
     ) -> Result<(), BuildError> {
@@ -1016,6 +1246,7 @@ impl WidgetCanvas<'_> {
                 source,
                 angle,
                 alpha: alpha.min(15),
+                fit,
             })?;
         }
         Ok(())
@@ -1070,6 +1301,37 @@ impl WidgetCanvas<'_> {
                 radius,
                 border_color,
                 border_width,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Fill and/or stroke a rounded rectangle with independent corner radii (`surfaces` feature).
+    #[cfg(feature = "surfaces")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn smooth_rounded_rect(
+        &mut self,
+        rect: Rect,
+        fill: Option<Rgb565>,
+        radii: crate::composition::CornerRadii,
+        border_color: Option<Rgb565>,
+        border_width: u8,
+        smooth: bool,
+    ) -> Result<(), BuildError> {
+        if fill.is_none() && (border_color.is_none() || border_width == 0) {
+            return Ok(());
+        }
+        let clip = self.current_clip();
+        let g = self.to_global(rect);
+        if !g.intersect(clip).is_empty() {
+            self.commands.push(PaintCmd::SmoothRoundedRect {
+                rect: g,
+                clip,
+                fill,
+                border_color,
+                radii: radii.to_array(),
+                border_width,
+                smooth,
             })?;
         }
         Ok(())
@@ -1176,7 +1438,7 @@ impl WidgetCanvas<'_> {
         radius: u8,
         shadow: crate::effects::Shadow,
     ) -> Result<(), BuildError> {
-        if shadow.opacity == 0 {
+        if shadow.alpha() == 0 {
             return Ok(());
         }
         let clip = self.current_clip();
@@ -1201,7 +1463,20 @@ impl WidgetCanvas<'_> {
         width: u8,
         aa: bool,
     ) -> Result<(), BuildError> {
-        if width == 0 {
+        self.line_alpha(p0, p1, color, width, aa, 15)
+    }
+
+    pub fn line_alpha(
+        &mut self,
+        p0: Point,
+        p1: Point,
+        color: Rgb565,
+        width: u8,
+        aa: bool,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        let alpha = alpha.min(15);
+        if width == 0 || alpha == 0 {
             return Ok(());
         }
         let cmd = PaintCmd::Line {
@@ -1211,6 +1486,7 @@ impl WidgetCanvas<'_> {
             color,
             width,
             aa,
+            alpha,
         };
         if !cmd.bounds().is_empty() {
             self.commands.push(cmd)?;
@@ -1226,6 +1502,21 @@ impl WidgetCanvas<'_> {
         paint: crate::path::PathPaint,
         color: Rgb565,
     ) -> Result<(), BuildError> {
+        self.static_path_alpha(rect, path, paint, color, 15)
+    }
+
+    pub fn static_path_alpha(
+        &mut self,
+        rect: Rect,
+        path: &'static crate::path::Path<'static>,
+        paint: crate::path::PathPaint,
+        color: Rgb565,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        let alpha = alpha.min(15);
+        if alpha == 0 {
+            return Ok(());
+        }
         let rect = self.to_global(rect);
         let clip = self.current_clip();
         if !path.edges.is_empty() && rect.intersects(clip) {
@@ -1235,6 +1526,7 @@ impl WidgetCanvas<'_> {
                 clip,
                 paint,
                 color,
+                alpha,
             })?
         }
         Ok(())
@@ -1247,6 +1539,21 @@ impl WidgetCanvas<'_> {
         paint: crate::path::PathPaint,
         color: Rgb565,
     ) -> Result<(), BuildError> {
+        self.path_alpha(rect, path, paint, color, 15)
+    }
+
+    pub fn path_alpha(
+        &mut self,
+        rect: Rect,
+        path: crate::path::Path<'_>,
+        paint: crate::path::PathPaint,
+        color: Rgb565,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        let alpha = alpha.min(15);
+        if alpha == 0 {
+            return Ok(());
+        }
         let rect = self.to_global(rect);
         let clip = self.current_clip();
         if path.edges.is_empty() || !rect.intersects(clip) {
@@ -1262,6 +1569,7 @@ impl WidgetCanvas<'_> {
             paint,
             color,
             chunks: chunks as u16,
+            alpha,
         })?;
         for slice in path.edges.chunks(4) {
             let mut edges = [crate::path::PathEdge::EMPTY; 4];
@@ -1281,7 +1589,20 @@ impl WidgetCanvas<'_> {
         border_color: Option<Rgb565>,
         border_width: u8,
     ) -> Result<(), BuildError> {
-        if fill.is_none() && (border_color.is_none() || border_width == 0) {
+        self.circle_alpha(center, radius, fill, border_color, border_width, 15)
+    }
+
+    pub fn circle_alpha(
+        &mut self,
+        center: Point,
+        radius: u16,
+        fill: Option<Rgb565>,
+        border_color: Option<Rgb565>,
+        border_width: u8,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        let alpha = alpha.min(15);
+        if alpha == 0 || (fill.is_none() && (border_color.is_none() || border_width == 0)) {
             return Ok(());
         }
         let cmd = PaintCmd::Circle {
@@ -1291,6 +1612,7 @@ impl WidgetCanvas<'_> {
             fill,
             border_color,
             border_width,
+            alpha,
         };
         if !cmd.bounds().is_empty() {
             self.commands.push(cmd)?;
@@ -1309,7 +1631,25 @@ impl WidgetCanvas<'_> {
         cap_round: bool,
         color: Rgb565,
     ) -> Result<(), BuildError> {
-        if width == 0 || sweep_deg == 0 {
+        self.arc_alpha(
+            center, radius, start_deg, sweep_deg, width, cap_round, color, 15,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn arc_alpha(
+        &mut self,
+        center: Point,
+        radius: u16,
+        start_deg: i16,
+        sweep_deg: i16,
+        width: u8,
+        cap_round: bool,
+        color: Rgb565,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        let alpha = alpha.min(15);
+        if width == 0 || sweep_deg == 0 || alpha == 0 {
             return Ok(());
         }
         let cmd = PaintCmd::Arc {
@@ -1321,6 +1661,7 @@ impl WidgetCanvas<'_> {
             color,
             width,
             cap_round,
+            alpha,
         };
         if !cmd.bounds().is_empty() {
             self.commands.push(cmd)?;
@@ -1440,6 +1781,132 @@ impl WidgetCanvas<'_> {
         }
         Ok(())
     }
+
+    pub fn measure_text(&self, font: FontId, s: &str, max_w: u32) -> Size {
+        if let Some(m) = self.ctx.measurer {
+            m.measure_text(font, s, max_w, 0, false, TextAlign::Start)
+                .size
+        } else {
+            Size::new((s.chars().count() as u32).saturating_mul(8).min(max_w), 16)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn measure_text_styled(
+        &self,
+        font: FontId,
+        s: &str,
+        max_w: u32,
+        max_lines: u8,
+        ellipsis: bool,
+        align: TextAlign,
+        wrap: WrapMode,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> crate::layout::TextMeasureOut {
+        if let Some(m) = self.ctx.measurer {
+            m.measure_text_styled(
+                font,
+                s,
+                max_w,
+                max_lines,
+                ellipsis,
+                align,
+                wrap,
+                letter_spacing,
+                line_spacing,
+            )
+        } else {
+            let w = (s.chars().count() as u32).saturating_mul(8).min(max_w);
+            crate::layout::TextMeasureOut {
+                size: Size::new(w, 16),
+                ink: Rect::new(0, 0, w, 16),
+                lines: u16::from(!s.is_empty()),
+            }
+        }
+    }
+
+    pub fn line_height(&self, font: FontId) -> u32 {
+        self.ctx.measurer.map_or(16, |m| m.line_height(font).max(1))
+    }
+
+    pub fn ascent(&self, font: FontId) -> u16 {
+        self.ctx.measurer.map_or(12, |m| m.ascent(font))
+    }
+
+    /// Borrow the text stored on this widget node (`props.text()`).
+    pub fn node_text_str(&self) -> &str {
+        self.ctx.tree.text_str(self.ctx.node.props.text())
+    }
+
+    /// Draw a zero-copy byte slice of this node's own stored text (`props.text()`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn line_text(
+        &mut self,
+        local_pos: Point,
+        byte_start: u16,
+        byte_len: u16,
+        font: FontId,
+        color: Rgb565,
+        max_width: u32,
+        align: TextAlign,
+    ) -> Result<(), BuildError> {
+        let g = Point::new(self.bounds.x + local_pos.x, self.bounds.y + local_pos.y);
+        let clip = self.current_clip();
+        if clip.is_empty() || max_width == 0 || byte_len == 0 {
+            return Ok(());
+        }
+        self.commands.push(PaintCmd::SubText {
+            font,
+            align,
+            text: TextId(self.slot),
+            start: byte_start,
+            len: byte_len,
+            color,
+            wrap_width: max_width.min(u16::MAX as u32) as u16,
+            pos: g,
+            clip,
+        })
+    }
+
+    /// Temporarily expand the canvas clip to the node's ink bounds (`unbounded_clip` / `paint_overflow`).
+    pub fn with_unbounded_clip<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let expanded = self.ctx.node.visible_rect.intersect(self.ctx.screen);
+        let depth = usize::from(self.clip_depth);
+        if depth >= MAX_CLIP_DEPTH {
+            let prev = self.clip_stack[depth - 1];
+            self.clip_stack[depth - 1] = expanded;
+            let res = f(self);
+            self.clip_stack[depth - 1] = prev;
+            return res;
+        }
+        self.clip_stack[depth] = expanded;
+        self.clip_depth += 1;
+        let res = f(self);
+        self.clip_depth -= 1;
+        res
+    }
+
+    /// Current progress (`0..=1000`) for one `StateMotionMask` channel on this node.
+    pub fn state_progress(&self, state: crate::view::MotionState) -> i32 {
+        use crate::view::MotionState;
+        let prop = match state {
+            MotionState::None => return 0,
+            MotionState::Pressed => AnimProp::StatePressed,
+            MotionState::Checked => AnimProp::StateChecked,
+            MotionState::Focused => AnimProp::StateFocused,
+            MotionState::Value => AnimProp::StateValue,
+        };
+        self.ctx
+            .anims
+            .cached_value(self.ctx.node.key, prop)
+            .unwrap_or_else(|| {
+                self.ctx
+                    .node
+                    .state_channel_target(self.state.focused, state)
+            })
+            .clamp(0, ANIM_SCALE)
+    }
 }
 
 pub fn emit_commands(
@@ -1471,6 +1938,26 @@ pub fn emit_commands_with_override(
     focus: PaintFocusInfo,
     screen: Rect,
     out: &mut CommandList,
+    custom: impl FnMut(Key, &StoredProps, &mut WidgetCanvas<'_>) -> Result<(), BuildError>,
+    override_cb: impl FnMut(
+        Key,
+        NodeKind,
+        &StoredProps,
+        PaintState,
+        &mut WidgetCanvas<'_>,
+    ) -> Result<PaintOverride, BuildError>,
+) -> Result<(), BuildError> {
+    emit_commands_with_measurer(tree, anims, focus, screen, None, out, custom, override_cb)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn emit_commands_with_measurer(
+    tree: &RetainedTree,
+    anims: &AnimPool,
+    focus: PaintFocusInfo,
+    screen: Rect,
+    measurer: Option<&dyn crate::layout::TextMeasurer>,
+    out: &mut CommandList,
     mut custom: impl FnMut(Key, &StoredProps, &mut WidgetCanvas<'_>) -> Result<(), BuildError>,
     mut override_cb: impl FnMut(
         Key,
@@ -1490,18 +1977,11 @@ pub fn emit_commands_with_override(
     let root = &tree.nodes[root_idx];
     out.root_bg = root.props.bg().unwrap_or(Rgb565::new(0, 0, 0));
 
-    let mut stack = [PaintDepthFrame {
-        slot: 0,
-        stage: 0,
-        next_child: SlotLink::NONE,
-    }; MAX_DEPTH + 2];
+    let mut stack = [PaintDepthFrame::enter(0); MAX_DEPTH + 2];
     let mut sp = 0usize;
-    stack[sp] = PaintDepthFrame {
-        slot: root_idx as u16,
-        stage: 0,
-        next_child: SlotLink::NONE,
-    };
+    stack[sp] = PaintDepthFrame::enter(root_idx as u16);
     sp += 1;
+    let mut portal_done: u16 = 0;
 
     let mut outline_layer = None;
     let mut group_at = [0u16; MAX_DEPTH + 2];
@@ -1577,53 +2057,46 @@ pub fn emit_commands_with_override(
             let backdrop_end = out.count;
             group_at[top] = 0;
             let mut composite_shadow = None;
+            #[cfg(feature = "surfaces")]
+            if !shadow_in_group && let Some(ambient) = effect.ambient_shadow {
+                let ambient = if effect.press_depth.is_enabled() {
+                    let press = resolve_press_alpha(node, effect.press_depth, anims);
+                    ambient.apply_press_depth(press, effect.press_depth)
+                } else {
+                    ambient
+                };
+                let (ambient, projection) = scale_shadow_with_layer(ambient, effect.layer());
+                push_shadow_cmd(
+                    out,
+                    outline,
+                    rect,
+                    node.props.radius,
+                    clip,
+                    ambient,
+                    projection,
+                )?;
+            }
             if let Some(shadow) = effect.shadow {
-                let mut shadow = if effect.press_depth.is_enabled() {
-                    let press = if effect.press_depth.duration_ms() == 0 {
-                        if node.pressed { 15 } else { 0 }
-                    } else {
-                        anims
-                            .cached_value(node.key, AnimProp::PressDepth)
-                            .unwrap_or(if node.pressed { 15 } else { 0 })
-                    };
-                    shadow.pressed_scaled(press as u8, effect.press_depth.scale())
+                let shadow = if effect.press_depth.is_enabled() {
+                    let press = resolve_press_alpha(node, effect.press_depth, anims);
+                    shadow.apply_press_depth(press, effect.press_depth)
                 } else {
                     shadow
                 };
-                let projection = effect.layer().map_or(crate::effects::Projection(0), |l| {
-                    shadow.opacity = (u16::from(shadow.opacity) * u16::from(l.opacity) / 15) as u8;
-                    l.projection
-                });
-                if !rect.is_empty() && shadow.bounds(rect).intersects(clip) && shadow.opacity > 0 {
+                let (shadow, projection) = scale_shadow_with_layer(shadow, effect.layer());
+                if !rect.is_empty() && shadow.bounds(rect).intersects(clip) && shadow.alpha() > 0 {
                     if shadow_in_group {
                         composite_shadow = Some(shadow);
-                    } else if let crate::composition::Outline::Path(path, rule) = outline {
-                        out.push(PaintCmd::OutlineShadow {
-                            rule,
-                            path,
+                    } else {
+                        push_shadow_cmd(
+                            out,
+                            outline,
                             rect,
+                            node.props.radius,
                             clip,
                             shadow,
-                        })?;
-                    } else {
-                        let (rect, radius) = outline.bounds_and_radius(rect, node.props.radius);
-                        if let Ok(radius) = u8::try_from(radius) {
-                            out.push(PaintCmd::Shadow {
-                                rect,
-                                clip,
-                                shadow,
-                                projection,
-                                radius,
-                            })?;
-                        } else {
-                            // Projected circles and capsules use the layer compositor above.
-                            out.push(PaintCmd::WideRoundShadow {
-                                rect,
-                                clip,
-                                shadow,
-                                radius,
-                            })?;
-                        }
+                            projection,
+                        )?;
                     }
                 }
             }
@@ -1666,6 +2139,22 @@ pub fn emit_commands_with_override(
                     out.effect_error_key = None;
                 }
             }
+            #[cfg(feature = "surfaces")]
+            if visible
+                && group_at[top] == 0
+                && let Some((cx_pm, cy_pm, radius)) = effect.reveal
+            {
+                let cx = rect.x + (rect.w as i32 * i32::from(cx_pm)) / 1000;
+                let cy = rect.y + (rect.h as i32 * i32::from(cy_pm)) / 1000;
+                group_at[top] = (out.count + 1) as u16;
+                out.push(PaintCmd::RevealGroup {
+                    center: Point::new(cx, cy),
+                    radius_px: radius,
+                    end: 0,
+                    rect,
+                    clip,
+                })?;
+            }
             if visible
                 && group_at[top] == 0
                 && let Some(composition) = effect.composition
@@ -1673,7 +2162,7 @@ pub fn emit_commands_with_override(
             {
                 group_at[top] = (out.count + 1) as u16;
                 out.push(PaintCmd::MaskGroup {
-                    slot: frame.slot as u8,
+                    slot: frame.slot,
                     rect,
                     clip,
                     composition,
@@ -1698,17 +2187,31 @@ pub fn emit_commands_with_override(
                 } else {
                     anims.cached_value(node.key, AnimProp::Custom0).unwrap_or(0)
                 };
+                #[cfg(feature = "interactions")]
+                let is_hovered = focus.hovered_slot == Some(frame.slot);
+                #[cfg(feature = "interactions")]
+                let press_origin = if focus.press_origin_slot == Some(frame.slot) {
+                    Some(focus.press_origin_local)
+                } else {
+                    None
+                };
                 let state = PaintState {
                     pressed: node.pressed,
                     focused: is_focused && focus.ring_visible,
                     editing: is_focused && focus.editing,
                     checked: node.props.checked(),
                     enabled: node.props.enabled(),
+                    #[cfg(feature = "interactions")]
+                    hovered: is_hovered,
+                    #[cfg(feature = "interactions")]
+                    press_origin,
                     anim_progress,
                 };
                 let root_bg = out.root_bg;
                 let ctx = BuiltinPaintCtx {
                     composition: effect.composition,
+                    tree,
+                    measurer,
                     state,
                     text: tree.text_cache(usize::from(frame.slot)),
                     node,
@@ -1729,7 +2232,7 @@ pub fn emit_commands_with_override(
                     crate::part_style::WidgetPart::Main,
                     rect,
                     node.clip_rect,
-                    resolve_state_fg(node, part),
+                    ctx.state_fg(),
                     15,
                     out,
                 )?;
@@ -1740,7 +2243,17 @@ pub fn emit_commands_with_override(
                 {
                     let mut canvas = ctx.canvas(rect, node.clip_rect, out);
                     if node.kind == NodeKind::Custom {
-                        custom(node.key, &node.props, &mut canvas)?;
+                        #[cfg(feature = "part-painters")]
+                        let done = if let Some(b_paint) = part.behavior().and_then(|b| b.paint) {
+                            b_paint(&node.props, state, &mut canvas)? == PaintOverride::Handled
+                        } else {
+                            false
+                        };
+                        #[cfg(not(feature = "part-painters"))]
+                        let done = false;
+                        if !done {
+                            custom(node.key, &node.props, &mut canvas)?;
+                        }
                     } else if override_cb(node.key, node.kind, &node.props, state, &mut canvas)?
                         == PaintOverride::Default
                     {
@@ -1757,17 +2270,45 @@ pub fn emit_commands_with_override(
 
             stack[top].stage = 1;
             stack[top].next_child = node.first_child;
+            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+            {
+                stack[top].cur_z = min_child_z(tree, node.kind, node.first_child);
+                stack[top].next_z = 256;
+            }
         } else {
-            // Walk children in forward declaration order; emit post-children overlays when finished.
+            // Walk children in forward declaration order (tiered by z_index); emit post-children overlays when finished.
             let mut next_link = frame.next_child;
             let mut found = None;
             while let Some(ch_idx) = next_link.get() {
                 let cn = &tree.nodes[ch_idx];
-                if cn.occupied && cn.props.visible() {
-                    found = Some((ch_idx, cn.next_sibling));
-                    break;
+                if cn.occupied
+                    && cn.props.visible()
+                    && (!crate::node::HAS_OVERLAY_POOL || cn.kind != NodeKind::Modal)
+                {
+                    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+                    {
+                        let cz = tree.child_effective_z(node.kind, cn);
+                        if cz == frame.cur_z {
+                            found = Some((ch_idx, cn.next_sibling));
+                            break;
+                        } else if cz > frame.cur_z && cz < stack[top].next_z {
+                            stack[top].next_z = cz;
+                        }
+                    }
+                    #[cfg(not(any(feature = "overlays", feature = "layout-plus")))]
+                    {
+                        found = Some((ch_idx, cn.next_sibling));
+                        break;
+                    }
                 }
                 next_link = cn.next_sibling;
+            }
+            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+            if found.is_none() && stack[top].next_z <= i16::from(i8::MAX) {
+                stack[top].cur_z = stack[top].next_z;
+                stack[top].next_z = 256;
+                stack[top].next_child = node.first_child;
+                continue;
             }
 
             if let Some((ch_idx, after_sib)) = found {
@@ -1786,11 +2327,7 @@ pub fn emit_commands_with_override(
                         }
                     });
                 }
-                stack[sp] = PaintDepthFrame {
-                    slot: ch_idx as u16,
-                    stage: 0,
-                    next_child: SlotLink::NONE,
-                };
+                stack[sp] = PaintDepthFrame::enter(ch_idx as u16);
                 sp += 1;
                 continue;
             }
@@ -1838,16 +2375,109 @@ pub fn emit_commands_with_override(
                             )
                         };
                         if !thumb_rect.intersect(clip).is_empty() {
-                            out.push(PaintCmd::FillRoundedRect {
-                                rect: thumb_rect,
-                                clip,
-                                color: sb_part.knob_color().unwrap_or(node.props.accent),
-                                radius: sb_part.knob_radius().unwrap_or(1),
-                                border_color: None,
-                                border_width: 0,
-                            })?;
+                            let thumb_color = sb_part.knob_color().unwrap_or(node.props.accent);
+                            #[cfg(feature = "part-painters")]
+                            let sb_handled = if sb_part.painter().is_some() {
+                                let sb_ctx = BuiltinPaintCtx {
+                                    composition: effect.composition,
+                                    tree,
+                                    measurer,
+                                    node,
+                                    text: tree.text_cache(usize::from(frame.slot)),
+                                    anims,
+                                    focus,
+                                    screen,
+                                    part: sb_part,
+                                    slot: frame.slot,
+                                    root_bg: out.root_bg,
+                                    in_tab_bar: false,
+                                    state: PaintState {
+                                        pressed: node.pressed,
+                                        focused: focus.focused_slot == Some(frame.slot)
+                                            && focus.ring_visible,
+                                        editing: false,
+                                        checked: node.props.checked(),
+                                        enabled: node.props.enabled(),
+                                        ..PaintState::default()
+                                    },
+                                };
+                                sb_ctx.paint_part(
+                                    crate::part_style::WidgetPart::Knob,
+                                    thumb_rect,
+                                    clip,
+                                    thumb_color,
+                                    15,
+                                    out,
+                                )? == PaintOverride::Handled
+                            } else {
+                                false
+                            };
+                            #[cfg(not(feature = "part-painters"))]
+                            let sb_handled = false;
+                            if !sb_handled {
+                                out.push(PaintCmd::FillRoundedRect {
+                                    rect: thumb_rect,
+                                    clip,
+                                    color: thumb_color,
+                                    radius: sb_part.knob_radius().unwrap_or(1),
+                                    border_color: None,
+                                    border_width: 0,
+                                })?;
+                            }
                         }
                     }
+                }
+            }
+
+            #[cfg(feature = "part-painters")]
+            if rect.intersects(node.clip_rect) && !node.visible_rect.is_empty() {
+                let fg_part = tree.part_styles.get(usize::from(frame.slot));
+                if fg_part.painter().is_some() {
+                    let is_focused = focus.focused_slot == Some(frame.slot);
+                    #[cfg(feature = "interactions")]
+                    let is_hovered = focus.hovered_slot == Some(frame.slot);
+                    #[cfg(feature = "interactions")]
+                    let press_origin = if focus.press_origin_slot == Some(frame.slot) {
+                        Some(focus.press_origin_local)
+                    } else {
+                        None
+                    };
+                    let fg_ctx = BuiltinPaintCtx {
+                        composition: effect.composition,
+                        tree,
+                        measurer,
+                        node,
+                        text: tree.text_cache(usize::from(frame.slot)),
+                        anims,
+                        focus,
+                        screen,
+                        part: fg_part,
+                        slot: frame.slot,
+                        root_bg: out.root_bg,
+                        in_tab_bar: false,
+                        state: PaintState {
+                            pressed: node.pressed,
+                            focused: is_focused && focus.ring_visible,
+                            editing: is_focused && focus.editing,
+                            checked: node.props.checked(),
+                            enabled: node.props.enabled(),
+                            #[cfg(feature = "interactions")]
+                            hovered: is_hovered,
+                            #[cfg(feature = "interactions")]
+                            press_origin,
+                            anim_progress: anims
+                                .cached_value(node.key, AnimProp::Style)
+                                .unwrap_or(0),
+                        },
+                    };
+                    fg_ctx.paint_part(
+                        crate::part_style::WidgetPart::Foreground,
+                        rect,
+                        clip,
+                        fg_ctx.state_fg(),
+                        15,
+                        out,
+                    )?;
                 }
             }
 
@@ -1876,14 +2506,49 @@ pub fn emit_commands_with_override(
             {
                 let focused = &tree.nodes[usize::from(slot)];
                 let part = tree.part_styles.get(usize::from(slot));
-                emit_focus_outline(
-                    &tree.effects.get(focused.key),
-                    focused,
-                    part,
-                    screen,
-                    focus.editing,
-                    out,
-                )?;
+                let focused_effect = tree.effects.get(focused.key);
+                #[cfg(feature = "part-painters")]
+                let ring_handled = if part.painter().is_some() {
+                    let r_clip = focused.clip_rect.intersect(screen);
+                    let r_col = part.focused_border().unwrap_or(focused.props.focus_color);
+                    let ring_ctx = BuiltinPaintCtx {
+                        composition: focused_effect.composition,
+                        tree,
+                        measurer,
+                        node: focused,
+                        text: tree.text_cache(usize::from(slot)),
+                        anims,
+                        focus,
+                        screen,
+                        part,
+                        slot,
+                        root_bg: out.root_bg,
+                        in_tab_bar: false,
+                        state: PaintState {
+                            pressed: focused.pressed,
+                            focused: true,
+                            editing: focus.editing,
+                            checked: focused.props.checked(),
+                            enabled: focused.props.enabled(),
+                            ..PaintState::default()
+                        },
+                    };
+                    ring_ctx.paint_part(
+                        crate::part_style::WidgetPart::FocusRing,
+                        focused.layout_rect,
+                        r_clip,
+                        r_col,
+                        15,
+                        out,
+                    )? == PaintOverride::Handled
+                } else {
+                    false
+                };
+                #[cfg(not(feature = "part-painters"))]
+                let ring_handled = false;
+                if !ring_handled {
+                    emit_focus_outline(&focused_effect, focused, part, screen, focus.editing, out)?;
+                }
                 outline_layer = None;
             }
             if group_at[top] != 0 {
@@ -1896,13 +2561,21 @@ pub fn emit_commands_with_override(
                 } else {
                     out.count as u16
                 };
-                if let PaintCmd::Group { end: limit, .. } | PaintCmd::MaskGroup { end: limit, .. } =
-                    &mut out.cmds[start]
+                if let PaintCmd::Group { end: limit, .. }
+                | PaintCmd::MaskGroup { end: limit, .. }
+                | PaintCmd::RevealGroup { end: limit, .. } = &mut out.cmds[start]
                 {
                     *limit = end;
                 }
             }
             sp -= 1;
+        }
+        if sp == 0
+            && crate::node::HAS_OVERLAY_POOL
+            && let Some(ov_slot) = next_portal_overlay_slot(tree, &mut portal_done)
+        {
+            stack[0] = PaintDepthFrame::enter(ov_slot);
+            sp = 1;
         }
     }
     #[cfg(feature = "layers")]
@@ -1912,16 +2585,24 @@ pub fn emit_commands_with_override(
     Ok(())
 }
 
-fn color_state(node: &RetainedNode, pressed: bool) -> VisualState {
+fn color_state_with(node: &RetainedNode, pressed: bool, hovered: bool) -> VisualState {
+    #[cfg(feature = "interactions")]
+    let h = u8::from(hovered) * VisualState::HOVERED.0;
+    #[cfg(not(feature = "interactions"))]
+    let h = {
+        let _ = hovered;
+        0u8
+    };
     VisualState(
         (u8::from(!node.props.enabled()) * VisualState::DISABLED.0)
             | (u8::from(pressed) * VisualState::PRESSED.0)
+            | h
             | (u8::from(node.props.checked()) * VisualState::CHECKED.0),
     )
 }
 
-fn resolve_state_fg(node: &RetainedNode, part: &WidgetPartStyle) -> Rgb565 {
-    part.foreground(color_state(node, node.pressed), node.props.fg)
+fn resolve_state_fg_with(node: &RetainedNode, part: &WidgetPartStyle, hovered: bool) -> Rgb565 {
+    part.foreground(color_state_with(node, node.pressed, hovered), node.props.fg)
 }
 
 fn resolve_state_bg(
@@ -1932,13 +2613,32 @@ fn resolve_state_bg(
     state_background(node, part, root_bg, node.pressed)
 }
 
+fn resolve_state_bg_with(
+    node: &RetainedNode,
+    part: &WidgetPartStyle,
+    root_bg: Rgb565,
+    hovered: bool,
+) -> Option<Rgb565> {
+    state_background_with(node, part, root_bg, node.pressed, hovered)
+}
+
 fn state_background(
     node: &RetainedNode,
     part: &WidgetPartStyle,
     root_bg: Rgb565,
     pressed: bool,
 ) -> Option<Rgb565> {
-    if let Some(c) = part.background(color_state(node, pressed)) {
+    state_background_with(node, part, root_bg, pressed, false)
+}
+
+fn state_background_with(
+    node: &RetainedNode,
+    part: &WidgetPartStyle,
+    root_bg: Rgb565,
+    pressed: bool,
+    hovered: bool,
+) -> Option<Rgb565> {
+    if let Some(c) = part.background(color_state_with(node, pressed, hovered)) {
         return Some(c);
     }
     if pressed {
@@ -2033,7 +2733,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CommandList) -> Result
                     Point::new(text_x, text_y),
                     text_clip,
                     TextId(ctx.slot),
-                    resolve_state_fg(node, ctx.part),
+                    ctx.state_fg(),
                     inner.w,
                     node.props.max_lines,
                     node.props.ellipsis(),
@@ -2079,12 +2779,13 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CommandList) -> Result
 fn paint_button_node(ctx: BuiltinPaintCtx<'_>, out: &mut CommandList) -> Result<(), BuildError> {
     let node = ctx.node;
     let part = ctx.part;
-    let mut bg = resolve_state_bg(node, part, ctx.root_bg);
+    let mut bg = ctx.state_bg();
     if node.motion.state() == crate::view::MotionState::Pressed
         && let Some(p) = ctx.anims.cached_value(node.key, AnimProp::Style)
     {
-        let off = state_background(node, part, ctx.root_bg, false);
-        let on = state_background(node, part, ctx.root_bg, true);
+        let hov = ctx.is_hovered();
+        let off = state_background_with(node, part, ctx.root_bg, false, hov);
+        let on = state_background_with(node, part, ctx.root_bg, true, hov);
         bg = match p {
             ..=0 => off,
             ANIM_SCALE.. => on,
@@ -2239,7 +2940,7 @@ fn draw_control_content(
 ) -> Result<(), BuildError> {
     let node = ctx.node;
     let clip = node.clip_rect.intersect(content.inner);
-    let fg_col = resolve_state_fg(node, ctx.part);
+    let fg_col = ctx.state_fg();
     let Point {
         x: text_x,
         y: text_y,
@@ -2350,16 +3051,26 @@ fn paint_toggle_parts(
             .unwrap_or(node.props.accent);
         let track_color = blend_rgb565_scale(track_off, track_on, progress, ANIM_SCALE);
         let r = part.track_radius().unwrap_or((track_h / 2) as u8);
-        out.push(PaintCmd::FillRoundedRect {
-            rect: track_rect,
+        if ctx.paint_part(
+            crate::part_style::WidgetPart::Track,
+            track_rect,
             clip,
-            color: track_color,
-            radius: r,
-            border_color: part
-                .track_border_color()
-                .or_else(|| node.props.border_color()),
-            border_width: part.track_border_width().unwrap_or(node.props.border_width),
-        })?;
+            track_color,
+            15,
+            out,
+        )? == PaintOverride::Default
+        {
+            out.push(PaintCmd::FillRoundedRect {
+                rect: track_rect,
+                clip,
+                color: track_color,
+                radius: r,
+                border_color: part
+                    .track_border_color()
+                    .or_else(|| node.props.border_color()),
+                border_width: part.track_border_width().unwrap_or(node.props.border_width),
+            })?;
+        }
     }
 
     if draw_knob {
@@ -2383,23 +3094,31 @@ fn paint_toggle_parts(
                 track_x + inset as i32 + ((travel * progress + ANIM_SCALE / 2) / ANIM_SCALE);
             let knob_y = track_y + ((track_h as i32 - kh as i32) / 2);
             let knob_rect = Rect::new(knob_x, knob_y, kw, kh);
-            let knob_col = part
-                .knob_color()
-                .unwrap_or_else(|| resolve_state_fg(node, part));
-            out.push(PaintCmd::FillRoundedRect {
-                rect: knob_rect,
+            let knob_col = part.knob_color().unwrap_or_else(|| ctx.state_fg());
+            if ctx.paint_part(
+                crate::part_style::WidgetPart::Knob,
+                knob_rect,
                 clip,
-                color: knob_col,
-                radius: part.knob_radius().unwrap_or((kh / 2) as u8),
-                border_color: part.knob_border_color(),
-                border_width: part.knob_border_width().unwrap_or(
-                    if part.knob_border_color().is_some() {
-                        1
-                    } else {
-                        0
-                    },
-                ),
-            })?;
+                knob_col,
+                15,
+                out,
+            )? == PaintOverride::Default
+            {
+                out.push(PaintCmd::FillRoundedRect {
+                    rect: knob_rect,
+                    clip,
+                    color: knob_col,
+                    radius: part.knob_radius().unwrap_or((kh / 2) as u8),
+                    border_color: part.knob_border_color(),
+                    border_width: part.knob_border_width().unwrap_or(
+                        if part.knob_border_color().is_some() {
+                            1
+                        } else {
+                            0
+                        },
+                    ),
+                })?;
+            }
         }
     }
     Ok(())
@@ -2449,24 +3168,46 @@ fn paint_slider_parts(
 
     if draw_track && usable_w > 0 {
         let track_rect = Rect::new(track_x, track_y, usable_w, track_h);
-        out.push(PaintCmd::FillRoundedRect {
-            rect: track_rect,
+        if ctx.paint_part(
+            crate::part_style::WidgetPart::Track,
+            track_rect,
             clip,
-            color: track_bg,
-            radius: part.track_radius().unwrap_or((track_h / 2) as u8),
-            border_color: part.track_border_color(),
-            border_width: part.track_border_width().unwrap_or(0),
-        })?;
+            track_bg,
+            15,
+            out,
+        )? == PaintOverride::Default
+        {
+            out.push(PaintCmd::FillRoundedRect {
+                rect: track_rect,
+                clip,
+                color: track_bg,
+                radius: part.track_radius().unwrap_or((track_h / 2) as u8),
+                border_color: part.track_border_color(),
+                border_width: part.track_border_width().unwrap_or(0),
+            })?;
+        }
 
         if fill_w > 0 {
-            out.push(PaintCmd::FillRoundedRect {
-                rect: Rect::new(track_x, track_y, fill_w, track_h),
+            let ind_rect = Rect::new(track_x, track_y, fill_w, track_h);
+            let ind_color = part.indicator_color().unwrap_or(node.props.accent);
+            if ctx.paint_part(
+                crate::part_style::WidgetPart::Indicator,
+                ind_rect,
                 clip,
-                color: part.indicator_color().unwrap_or(node.props.accent),
-                radius: part.indicator_radius().unwrap_or((track_h / 2) as u8),
-                border_color: None,
-                border_width: 0,
-            })?;
+                ind_color,
+                15,
+                out,
+            )? == PaintOverride::Default
+            {
+                out.push(PaintCmd::FillRoundedRect {
+                    rect: ind_rect,
+                    clip,
+                    color: ind_color,
+                    radius: part.indicator_radius().unwrap_or((track_h / 2) as u8),
+                    border_color: None,
+                    border_width: 0,
+                })?;
+            }
         }
     }
 
@@ -2478,24 +3219,33 @@ fn paint_slider_parts(
         };
         let knob_y = rect.y + ((rect.h.saturating_sub(knob_h)) / 2) as i32;
         let is_editing = ctx.focus.editing && ctx.focus.focused_slot == Some(ctx.slot);
-        let knob_col = part
-            .knob_color()
-            .unwrap_or_else(|| resolve_state_fg(node, part));
+        let knob_col = part.knob_color().unwrap_or_else(|| ctx.state_fg());
         let default_border_w = part.knob_border_width().unwrap_or(1);
-        out.push(PaintCmd::FillRoundedRect {
-            rect: Rect::new(knob_x, knob_y, knob_w, knob_h),
+        let knob_rect = Rect::new(knob_x, knob_y, knob_w, knob_h);
+        if ctx.paint_part(
+            crate::part_style::WidgetPart::Knob,
+            knob_rect,
             clip,
-            color: knob_col,
-            radius: part
-                .knob_radius()
-                .unwrap_or_else(|| 4u8.min((knob_h / 2) as u8)),
-            border_color: Some(if is_editing {
-                part.focused_border().unwrap_or(node.props.focus_color)
-            } else {
-                part.knob_border_color().unwrap_or(node.props.accent)
-            }),
-            border_width: if is_editing { 2 } else { default_border_w },
-        })?;
+            knob_col,
+            15,
+            out,
+        )? == PaintOverride::Default
+        {
+            out.push(PaintCmd::FillRoundedRect {
+                rect: knob_rect,
+                clip,
+                color: knob_col,
+                radius: part
+                    .knob_radius()
+                    .unwrap_or_else(|| 4u8.min((knob_h / 2) as u8)),
+                border_color: Some(if is_editing {
+                    part.focused_border().unwrap_or(node.props.focus_color)
+                } else {
+                    part.knob_border_color().unwrap_or(node.props.accent)
+                }),
+                border_width: if is_editing { 2 } else { default_border_w },
+            })?;
+        }
     }
     Ok(())
 }
@@ -2523,14 +3273,24 @@ fn paint_progress_bar_node(
         .track_border_color()
         .or_else(|| node.props.border_color());
     let border_width = part.track_border_width().unwrap_or(node.props.border_width);
-    out.push(PaintCmd::FillRoundedRect {
+    if ctx.paint_part(
+        crate::part_style::WidgetPart::Track,
         rect,
         clip,
-        color: track_bg,
-        radius,
-        border_color,
-        border_width,
-    })?;
+        track_bg,
+        15,
+        out,
+    )? == PaintOverride::Default
+    {
+        out.push(PaintCmd::FillRoundedRect {
+            rect,
+            clip,
+            color: track_bg,
+            radius,
+            border_color,
+            border_width,
+        })?;
+    }
 
     let bw = part.indicator_inset().map(u32::from).unwrap_or_else(|| {
         if border_color.is_some() && border_width > 0 {
@@ -2558,14 +3318,26 @@ fn paint_progress_bar_node(
                 .unwrap_or_else(|| radius.saturating_sub(bw as u8))
                 .min((fill_rect.h / 2).min(255) as u8)
                 .min((fill_rect.w / 2).min(255) as u8);
-            out.push(PaintCmd::FillRoundedRect {
-                rect: fill_rect,
-                clip: clip.intersect(inner),
-                color: part.indicator_color().unwrap_or(node.props.accent),
-                radius: fill_r,
-                border_color: None,
-                border_width: 0,
-            })?;
+            let ind_clip = clip.intersect(inner);
+            let ind_color = part.indicator_color().unwrap_or(node.props.accent);
+            if ctx.paint_part(
+                crate::part_style::WidgetPart::Indicator,
+                fill_rect,
+                ind_clip,
+                ind_color,
+                15,
+                out,
+            )? == PaintOverride::Default
+            {
+                out.push(PaintCmd::FillRoundedRect {
+                    rect: fill_rect,
+                    clip: ind_clip,
+                    color: ind_color,
+                    radius: fill_r,
+                    border_color: None,
+                    border_width: 0,
+                })?;
+            }
         }
     }
     Ok(())
@@ -2588,7 +3360,81 @@ fn emit_path_stroke(
         path,
         color,
         paint: crate::path::PathPaint::Stroke(units),
+        alpha: 15,
     })
+}
+
+#[inline]
+fn resolve_press_alpha(
+    node: &RetainedNode,
+    press_depth: crate::effects::PressDepth,
+    anims: &AnimPool,
+) -> u8 {
+    if !press_depth.is_enabled() {
+        return 0;
+    }
+    if press_depth.duration_ms() == 0 {
+        if node.pressed { 15 } else { 0 }
+    } else {
+        anims
+            .cached_value(node.key, AnimProp::PressDepth)
+            .unwrap_or(if node.pressed { 15 } else { 0 }) as u8
+    }
+}
+
+#[inline]
+fn scale_shadow_with_layer(
+    mut shadow: crate::effects::Shadow,
+    layer: Option<crate::effects::Layer>,
+) -> (crate::effects::Shadow, crate::effects::Projection) {
+    let projection = layer.map_or(crate::effects::Projection(0), |l| {
+        let scaled = (u16::from(shadow.alpha()) * u16::from(l.opacity) / 15) as u8;
+        shadow.opacity = (shadow.opacity & crate::effects::Shadow::DITHER_BIT) | scaled;
+        l.projection
+    });
+    (shadow, projection)
+}
+
+fn push_shadow_cmd(
+    out: &mut CommandList,
+    outline: crate::composition::Outline,
+    rect: Rect,
+    base_radius: u8,
+    clip: Rect,
+    shadow: crate::effects::Shadow,
+    projection: crate::effects::Projection,
+) -> Result<(), BuildError> {
+    if !rect.is_empty() && shadow.bounds(rect).intersects(clip) && shadow.alpha() > 0 {
+        if let crate::composition::Outline::Path(path, rule) = outline {
+            out.push(PaintCmd::OutlineShadow {
+                rule,
+                path,
+                rect,
+                clip,
+                shadow,
+            })?;
+        } else {
+            let (rect, radius) = outline.bounds_and_radius(rect, base_radius);
+            if let Ok(radius) = u8::try_from(radius) {
+                out.push(PaintCmd::Shadow {
+                    rect,
+                    clip,
+                    shadow,
+                    projection,
+                    radius,
+                })?;
+            } else {
+                // Projected circles and capsules use the layer compositor above.
+                out.push(PaintCmd::WideRoundShadow {
+                    rect,
+                    clip,
+                    shadow,
+                    radius,
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
 fn emit_focus_outline(
     style: &crate::effects::SurfaceStyle,
@@ -2692,21 +3538,34 @@ fn emit_box_bg_and_border(
     ctx: BuiltinPaintCtx<'_>,
     out: &mut CommandList,
 ) -> Result<(), BuildError> {
-    emit_box_fill(ctx, resolve_state_bg(ctx.node, ctx.part, ctx.root_bg), out)
+    emit_box_fill(ctx, ctx.state_bg(), out)
 }
 fn emit_box_fill(
     ctx: BuiltinPaintCtx<'_>,
     bg: Option<Rgb565>,
     out: &mut CommandList,
 ) -> Result<(), BuildError> {
-    emit_surface(ctx.node, ctx.composition, bg, out)
+    if ctx.paint_part(
+        crate::part_style::WidgetPart::Background,
+        ctx.node.layout_rect,
+        ctx.node.clip_rect,
+        bg.unwrap_or(ctx.root_bg),
+        if bg.is_some() { 15 } else { 0 },
+        out,
+    )? == PaintOverride::Handled
+    {
+        return Ok(());
+    }
+    emit_surface(ctx.node, ctx.composition, ctx.part, bg, out)
 }
 fn emit_surface(
     node: &RetainedNode,
     composition: Option<&crate::composition::SurfaceComposition>,
+    part: &WidgetPartStyle,
     bg: Option<Rgb565>,
     out: &mut CommandList,
 ) -> Result<(), BuildError> {
+    let _ = part;
     let rect = node.layout_rect;
     let clip = node.clip_rect;
     if !rect.intersects(clip) {
@@ -2725,6 +3584,7 @@ fn emit_surface(
                     path,
                     paint: crate::path::PathPaint::Fill(rule),
                     color,
+                    alpha: 15,
                 })?
             }
         }
@@ -2734,6 +3594,33 @@ fn emit_surface(
             emit_path_stroke(out, path, rect, clip, node.props.border_width, color)?;
         }
         return Ok(());
+    }
+    #[cfg(feature = "surfaces")]
+    {
+        let explicit_radii = part.corner_radii().or(match outline {
+            crate::composition::Outline::Corners(r) => Some(r),
+            _ => None,
+        });
+        let is_smooth = node.props.smooth_corners()
+            || matches!(
+                outline,
+                crate::composition::Outline::SmoothSurface
+                    | crate::composition::Outline::SmoothRounded(_)
+            );
+        if explicit_radii.is_some() || is_smooth {
+            let clamped = radius.min(u32::from(rect.w.min(rect.h)) / 2).min(255) as u8;
+            let radii = explicit_radii.unwrap_or(crate::composition::CornerRadii::uniform(clamped));
+            out.push(PaintCmd::SmoothRoundedRect {
+                rect,
+                clip,
+                fill: bg,
+                border_color: node.props.border_color(),
+                radii: radii.to_array(),
+                border_width: node.props.border_width,
+                smooth: is_smooth,
+            })?;
+            return Ok(());
+        }
     }
     if radius > 255 {
         if let Some(color) = bg {

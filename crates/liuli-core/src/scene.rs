@@ -1,7 +1,7 @@
 //! A complete application view. The same declaration is used to build and size it.
 use crate::{
     capacity::BuildError,
-    component::{Component, Demand},
+    component::{AuxDemand, Component, Demand, FullDemand},
     view::{Children, Key, NodeProps, ViewBuilder},
 };
 
@@ -9,6 +9,12 @@ pub trait Scene {
     fn build(self, out: &mut ViewBuilder<'_>) -> Result<(), BuildError>;
     fn static_demand(&self) -> Option<Demand> {
         None
+    }
+    fn static_full_demand(&self) -> Option<FullDemand> {
+        self.static_demand().map(|tree| FullDemand {
+            tree,
+            aux: AuxDemand::EMPTY,
+        })
     }
 }
 
@@ -25,6 +31,12 @@ impl<C: Component> Scene for Composed<C> {
     }
     fn static_demand(&self) -> Option<Demand> {
         Some(C::DEMAND.enclosed())
+    }
+    fn static_full_demand(&self) -> Option<FullDemand> {
+        Some(FullDemand {
+            tree: C::DEMAND.enclosed(),
+            aux: C::AUX_DEMAND,
+        })
     }
 }
 
@@ -61,6 +73,7 @@ mod planning {
         path: Vec<usize>,
         widths: Vec<usize>,
         pub(crate) reserved: Demand,
+        pub(crate) reserved_aux: AuxDemand,
     }
     impl Choices {
         pub(crate) fn select(&mut self, count: usize) -> usize {
@@ -85,12 +98,18 @@ mod planning {
 
     /// Evaluate every declared structural alternative. Errors stop the build.
     pub fn capacity<A: App>(model: &A::Model) -> Result<Demand, BuildError> {
-        if let Some(bound) = A::view(model).static_demand() {
+        Ok(capacity_full::<A>(model)?.tree)
+    }
+
+    /// Evaluate every declared structural alternative, returning both tree and auxiliary pool peaks.
+    pub fn capacity_full<A: App>(model: &A::Model) -> Result<FullDemand, BuildError> {
+        if let Some(bound) = A::view(model).static_full_demand() {
             return Ok(bound);
         }
         let mut choices = Choices::default();
         let mut draft = ViewDraft::new();
         let mut peak = Demand::EMPTY;
+        let mut aux_peak = AuxDemand::EMPTY;
         loop {
             let mut out = ViewBuilder::new(&mut draft);
             out.choices = Some(&mut choices);
@@ -113,10 +132,32 @@ mod planning {
             current.nodes += choices.reserved.nodes;
             current.text_slots += choices.reserved.text_slots;
             current.depth = current.depth.max(choices.reserved.depth);
+            let current_aux = AuxDemand {
+                effects: draft
+                    .effects
+                    .len()
+                    .saturating_add(choices.reserved_aux.effects),
+                part_styles: draft
+                    .part_styles
+                    .used_count()
+                    .saturating_add(choices.reserved_aux.part_styles),
+                layout_extras: draft
+                    .layout_extras
+                    .len()
+                    .saturating_add(choices.reserved_aux.layout_extras),
+                overlays: draft
+                    .overlay_count()
+                    .saturating_add(choices.reserved_aux.overlays),
+            };
             peak = peak.alternative(current);
+            aux_peak = aux_peak.alternative(current_aux);
             choices.reserved = Demand::EMPTY;
+            choices.reserved_aux = AuxDemand::EMPTY;
             if !choices.advance() {
-                return Ok(peak);
+                return Ok(FullDemand {
+                    tree: peak,
+                    aux: aux_peak,
+                });
             }
         }
     }
@@ -125,4 +166,4 @@ mod planning {
 #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
 pub(crate) use planning::Choices;
 #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
-pub use planning::capacity;
+pub use planning::{capacity, capacity_full};

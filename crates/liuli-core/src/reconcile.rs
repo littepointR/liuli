@@ -6,7 +6,7 @@ use crate::node::{RetainedTree, TextCache};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp, InstantMs, TOGGLE_ANIM_DURATION_MS};
 use crate::view::{NodeKind, SlotLink, ViewDraft};
 
-const NO_MAP: u8 = u8::MAX;
+const NO_MAP: crate::capacity::RawSlot = crate::capacity::RawSlot::MAX;
 const _: () = assert!(MAX_NODES < NO_MAP as usize);
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
@@ -62,11 +62,11 @@ pub fn reconcile_into(
         if let Some(old_slot) = active.find_slot_by_key(d.key) {
             let old = &active.nodes[old_slot as usize];
             if old.kind == d.kind {
-                let s_u8 = old_slot as u8;
-                draft_to_cand[d_idx] = s_u8;
+                let s_raw = old_slot as crate::capacity::RawSlot;
+                draft_to_cand[d_idx] = s_raw;
                 matched_old_mask.set(old_slot as usize);
                 cand_occupied_mask.set(old_slot as usize);
-                matched_from_old[old_slot as usize] = s_u8;
+                matched_from_old[old_slot as usize] = s_raw;
             }
         }
     }
@@ -97,7 +97,7 @@ pub fn reconcile_into(
             }
             candidate.generation_hwm[next_free] = prev_gen + 1;
             cand_occupied_mask.set(next_free);
-            *slot = next_free as u8;
+            *slot = next_free as crate::capacity::RawSlot;
             next_free += 1;
             break;
         }
@@ -195,6 +195,13 @@ pub fn reconcile_into(
         }
         None => SlotLink::NONE,
     };
+    if crate::node::HAS_OVERLAY_POOL {
+        let slots = draft.overlay_slots();
+        for (i, &link) in slots.iter().enumerate() {
+            candidate.overlays[i] = map_link(link);
+        }
+        candidate.overlay_count[0] = slots.len() as u8;
+    }
     candidate.active_count = draft.count;
 
     // Global theme / modal / initial screen checks.
@@ -207,7 +214,8 @@ pub fn reconcile_into(
         Some(r) => active.nodes[r].layout_rect,
         None => Rect::ZERO,
     };
-    let modal_changed = active.modal.is_some() != candidate.modal.is_some();
+    let modal_changed = active.modal_key() != candidate.modal_key()
+        || active.overlay_len() != candidate.overlay_len();
     let global_invalidate =
         !has_active || active_theme != cand_theme || old_screen != screen || modal_changed;
     outcome.modal_changed = modal_changed;
@@ -273,6 +281,7 @@ pub fn reconcile_into(
             || op.stack_align() != np.stack_align()
             || op.paint_mode() != np.paint_mode()
             || op.justify() != np.justify()
+            || op.overlay_policy() != np.overlay_policy()
             || (node.kind == NodeKind::Grid && op.grid_cols() != np.grid_cols())
             || (node.kind == NodeKind::TabBar && op.tab_layout() != np.tab_layout())
             || (node.kind == NodeKind::Tab && op.min != np.min)
@@ -284,10 +293,39 @@ pub fn reconcile_into(
             || old_extra.min_h != new_extra.min_h
             || old_extra.max_h != new_extra.max_h
             || old_extra.margin != new_extra.margin
+            || {
+                #[cfg(feature = "overlays")]
+                {
+                    old_extra.anchor != new_extra.anchor || old_extra.z_index != new_extra.z_index
+                }
+                #[cfg(not(feature = "overlays"))]
+                {
+                    false
+                }
+            }
+            || {
+                #[cfg(feature = "layout-plus")]
+                {
+                    old_extra.aspect != new_extra.aspect || old_extra.sticky != new_extra.sticky
+                }
+                #[cfg(not(feature = "layout-plus"))]
+                {
+                    false
+                }
+            }
             || button_part_measure
             || (node.kind == NodeKind::Custom
                 && part_changed
-                && old_part.metrics() != new_part.metrics());
+                && (old_part.metrics() != new_part.metrics() || {
+                    #[cfg(feature = "part-painters")]
+                    {
+                        old_part.behavior() != new_part.behavior()
+                    }
+                    #[cfg(not(feature = "part-painters"))]
+                    {
+                        false
+                    }
+                }));
 
         let mut text_changed_measure = false;
         let old_text = active.text_str(op.text());
@@ -344,7 +382,27 @@ pub fn reconcile_into(
 
         let timing_changed = old.motion_ms != node.motion_ms
             || old.motion.curve(&active.curves) != node.motion.curve(&candidate.curves)
-            || op.anim_easing() != np.anim_easing();
+            || op.anim_easing() != np.anim_easing()
+            || {
+                #[cfg(feature = "interactions")]
+                {
+                    op.state_motion_mask() != np.state_motion_mask()
+                }
+                #[cfg(not(feature = "interactions"))]
+                {
+                    false
+                }
+            };
+        #[cfg(feature = "interactions")]
+        let (old_overflow, new_overflow, overflow_or_slop_changed) = (
+            old_extra.paint_overflow,
+            new_extra.paint_overflow,
+            old_extra.paint_overflow != new_extra.paint_overflow
+                || old_extra.hit_slop != new_extra.hit_slop,
+        );
+        #[cfg(not(feature = "interactions"))]
+        let (old_overflow, new_overflow, overflow_or_slop_changed) = (0u8, 0u8, false);
+        let _ = old_overflow;
         let visual_changed = (node.kind == NodeKind::Custom && op != np)
             || op.bg() != np.bg()
             || op.border_color() != np.border_color()
@@ -371,8 +429,10 @@ pub fn reconcile_into(
             || op.paint_mode() != np.paint_mode()
             || op.editable() != np.editable()
             || op.pointer_capture() != np.pointer_capture()
+            || op.mode_bits() != np.mode_bits()
             || part_changed
             || old_extra.custom_rev != new_extra.custom_rev
+            || overflow_or_slop_changed
             || sparkline_changed;
 
         let binding_changed = old.motion.state() != node.motion.state();
@@ -393,7 +453,11 @@ pub fn reconcile_into(
             || op.geometry != np.geometry
             || op.radius != np.radius
             || old_effect != new_effect
+            || overflow_or_slop_changed
+            || op.unbounded_clip() != np.unbounded_clip()
             || (np.geometry.is_some() && (part_changed || op != np));
+        #[cfg(feature = "interactions")]
+        let (old_mask, new_mask) = (op.state_motion_mask(), np.state_motion_mask());
         let c_node = &mut candidate.nodes[c_idx];
         if let Some(cache) = updated_cache {
             candidate.text_geometry.set(c_idx, cache);
@@ -404,6 +468,7 @@ pub fn reconcile_into(
                 candidate.text_geometry.get(c_idx),
                 new_part,
                 &new_effect,
+                new_overflow,
             );
         }
         if order_changed || structural_changed || text_changed_measure {
@@ -420,6 +485,45 @@ pub fn reconcile_into(
             || depth.press_depth.duration_ms() == 0
         {
             anims.clear_property(node_key, AnimProp::PressDepth);
+        }
+        #[cfg(feature = "interactions")]
+        {
+            let mut bits = active.state_bits[old_slot as usize];
+            let mut val_target = active.state_val_targets[old_slot as usize];
+            for (flag, prop, shift) in [
+                (
+                    crate::view::StateMotionMask::PRESSED,
+                    AnimProp::StatePressed,
+                    0u8,
+                ),
+                (
+                    crate::view::StateMotionMask::CHECKED,
+                    AnimProp::StateChecked,
+                    2u8,
+                ),
+                (
+                    crate::view::StateMotionMask::FOCUSED,
+                    AnimProp::StateFocused,
+                    4u8,
+                ),
+            ] {
+                if !old_mask.contains(flag) || !new_mask.contains(flag) {
+                    bits &= !(0x03u8 << shift);
+                }
+                if !new_mask.contains(flag) {
+                    anims.clear_property(node_key, prop);
+                }
+            }
+            if !old_mask.contains(crate::view::StateMotionMask::VALUE)
+                || !new_mask.contains(crate::view::StateMotionMask::VALUE)
+            {
+                val_target = 0;
+            }
+            if !new_mask.contains(crate::view::StateMotionMask::VALUE) {
+                anims.clear_property(node_key, AnimProp::StateValue);
+            }
+            candidate.state_bits[c_idx] = bits;
+            candidate.state_val_targets[c_idx] = val_target;
         }
         if binding_changed {
             c_node.reset_style_target();
@@ -442,6 +546,29 @@ pub fn reconcile_into(
                 anim_easing,
                 c_node.motion.curve(&candidate.curves),
             );
+        }
+        #[cfg(feature = "interactions")]
+        if timing_changed && c_node.motion_ms > 0 && !new_mask.is_empty() {
+            for prop in [
+                AnimProp::StatePressed,
+                AnimProp::StateChecked,
+                AnimProp::StateFocused,
+                AnimProp::StateValue,
+            ] {
+                if let Some(target) = anims.active_target(node_key, prop) {
+                    anims.start_with_curve(
+                        node_key,
+                        prop,
+                        target,
+                        target,
+                        now,
+                        c_node.motion_ms.into(),
+                        old_vis_rect,
+                        anim_easing,
+                        c_node.motion.curve(&candidate.curves),
+                    );
+                }
+            }
         }
         if toggle_changed {
             let start_def = if old_checked { ANIM_SCALE } else { 0 };

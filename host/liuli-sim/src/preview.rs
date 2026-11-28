@@ -981,6 +981,13 @@ fn parse_input_strict(body: &str) -> Result<RawInput, String> {
                 y.ok_or_else(|| "missing 'y' coordinate".to_string())?,
             ),
         }),
+        "hover" => Ok(RawInput::PointerHover {
+            id: parse_pointer_id(v)?,
+            pos: Point::new(
+                x.ok_or_else(|| "missing 'x' coordinate".to_string())?,
+                y.ok_or_else(|| "missing 'y' coordinate".to_string())?,
+            ),
+        }),
         "up" => Ok(RawInput::PointerUp {
             id: parse_pointer_id(v)?,
             pos: Point::new(

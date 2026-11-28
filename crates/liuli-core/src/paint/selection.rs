@@ -129,6 +129,7 @@ pub(super) fn paint_sliding_indicator(
                 checked: true,
                 enabled: owner.props.enabled(),
                 anim_progress: progress,
+                ..super::PaintState::default()
             },
             part: selected_part,
             ..ctx
@@ -218,6 +219,7 @@ fn tab_surface(
     super::emit_surface(
         node,
         composition,
+        part,
         resolve_state_bg(node, part, root_bg),
         out,
     )?;

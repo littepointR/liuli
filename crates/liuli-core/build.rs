@@ -2,6 +2,7 @@ use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo::rustc-check-cfg=cfg(liuli_wide_slots)");
     let planned = env::var("LIULI_PLANNED").as_deref() == Ok("1");
     if planned {
         for name in [
@@ -15,12 +16,15 @@ fn main() {
             );
         }
     }
+    let overlays_enabled = env::var_os("CARGO_FEATURE_OVERLAYS").is_some();
+    let max_modals_default = if overlays_enabled { 4 } else { 1 };
     let mut output = String::new();
     let mut custom = false;
     for (name, default, min, max) in [
-        ("MAX_NODES", 64, 1, 250),
-        ("TEXT_SLOTS_LIMIT", 250, 0, 250),
+        ("MAX_NODES", 64, 1, 4096),
+        ("TEXT_SLOTS_LIMIT", 250, 0, 4096),
         ("MAX_DEPTH", 12, 1, 250),
+        ("MAX_MODALS", max_modals_default, 1, 16),
         ("MAX_TEXT_BYTES", 1024, 0, 65535),
         ("MAX_COMMANDS", 256, 1, 65534),
         ("MAX_DAMAGE", 12, 1, 255),
@@ -55,6 +59,9 @@ fn main() {
             (min..=max).contains(&value),
             "{key} must be in {min}..={max}"
         );
+        if name == "MAX_NODES" && value > 250 {
+            println!("cargo::rustc-cfg=liuli_wide_slots");
+        }
         // Preserve the stock memory ceiling for tuning values or smaller pools.
         if (name.starts_with("MAX_") || name == "FOCUS_HISTORY") && value > default {
             custom = true;

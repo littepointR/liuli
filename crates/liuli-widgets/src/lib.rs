@@ -740,6 +740,7 @@ mod tests {
                         checked: props.checked(),
                         enabled: props.enabled(),
                         anim_progress: 0,
+                        ..PaintState::default()
                     },
                     canvas,
                 );
@@ -1589,6 +1590,7 @@ mod tests {
                 focused_slot: None,
                 ring_visible: false,
                 editing: false,
+                ..Default::default()
             },
             screen,
             &mut cmds,

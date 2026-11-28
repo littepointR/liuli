@@ -262,6 +262,7 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
                 let slot = match event {
                     RawInput::PointerDown { pos, .. }
                     | RawInput::PointerMove { pos, .. }
+                    | RawInput::PointerHover { pos, .. }
                     | RawInput::PointerUp { pos, .. } => {
                         liuli::core::focus::active_scope_root(tree)
                             .and_then(|root| liuli::core::focus::hit_test_in_scope(tree, root, pos))

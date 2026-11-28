@@ -203,7 +203,7 @@ pub fn run_replay_str(
                     frames_presented += 1;
                 }
             }
-            "down" | "move" | "up" => {
+            "down" | "move" | "up" | "hover" => {
                 require_argc(line_no, time_ms, op, args, 3)?;
                 let id: u8 = args[0].parse().map_err(|e| {
                     format!("line {line_no} (t={time_ms} ms, op={op}): bad pointer id: {e}")
@@ -221,6 +221,10 @@ pub fn run_replay_str(
                         pos,
                     },
                     "move" => RawInput::PointerMove {
+                        id: PointerId(id),
+                        pos,
+                    },
+                    "hover" => RawInput::PointerHover {
                         id: PointerId(id),
                         pos,
                     },
@@ -473,6 +477,7 @@ fn check_expectation(
                 CaptureKind::ScrollCandidate { .. } => "candidate",
                 CaptureKind::Scrolling { .. } => "scrolling",
                 CaptureKind::CustomPointer { .. } => "custom_pointer",
+                CaptureKind::ScrimDismiss(_) => "scrim_dismiss",
             };
             if actual != expected {
                 return Err(format!(

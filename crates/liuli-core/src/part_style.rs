@@ -4,10 +4,62 @@ use crate::view::Key;
 
 /// Maximum distinct part styles per scene. Identical styles share one entry.
 pub use crate::capacity::MAX_PART_STYLES;
-const _: () = assert!(MAX_NODES <= u8::MAX as usize);
+const _: () = assert!(MAX_NODES < crate::capacity::RawSlot::MAX as usize);
 
 /// Maximum per-node layout offsets / custom revisions per scene graph.
 pub use crate::capacity::MAX_LAYOUT_EXTRAS;
+
+/// Placement relative to an anchor widget's screen bounds for portal overlays.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+#[repr(u8)]
+pub enum AnchorPlacement {
+    #[default]
+    BottomStart = 0,
+    BottomEnd = 1,
+    TopStart = 2,
+    TopEnd = 3,
+    RightStart = 4,
+    LeftStart = 5,
+    Center = 6,
+}
+
+impl AnchorPlacement {
+    #[inline]
+    pub const fn from_raw(raw: u8) -> Self {
+        match raw & 0x07 {
+            1 => Self::BottomEnd,
+            2 => Self::TopStart,
+            3 => Self::TopEnd,
+            4 => Self::RightStart,
+            5 => Self::LeftStart,
+            6 => Self::Center,
+            _ => Self::BottomStart,
+        }
+    }
+}
+
+/// Positioning contract for a portal overlay attached to an in-tree target widget.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub struct AnchorSpec {
+    pub target: Key,
+    pub placement: AnchorPlacement,
+    pub gap: i8,
+    pub flip: bool,
+    pub clamp_to_screen: bool,
+}
+
+impl AnchorSpec {
+    #[inline]
+    pub const fn new(target: Key, placement: AnchorPlacement) -> Self {
+        Self {
+            target,
+            placement,
+            gap: 4,
+            flip: true,
+            clamp_to_screen: true,
+        }
+    }
+}
 
 const BINDING_BYTES: usize = match MAX_PART_STYLES {
     0 => 0,
@@ -26,6 +78,8 @@ pub enum WidgetPart {
     Content = 4,
     FocusRing = 5,
     Icon = 6,
+    Background = 7,
+    Foreground = 8,
     Custom(u32),
 }
 
@@ -108,12 +162,68 @@ impl VisualState {
     pub const EDITING: Self = Self(1 << 2);
     pub const CHECKED: Self = Self(1 << 3);
     pub const DISABLED: Self = Self(1 << 4);
+    pub const HOVERED: Self = Self(1 << 5);
 
     #[inline]
     pub const fn contains(self, flag: Self) -> bool {
         (self.0 & flag.0) == flag.0
     }
 }
+
+/// Extensible measure/layout/paint/pointer behavior bundle attached via `WidgetPartStyle::with_behavior`.
+#[cfg(feature = "part-painters")]
+#[derive(Copy, Clone, Debug)]
+pub struct WidgetBehavior {
+    pub measure: Option<
+        fn(
+            &crate::view::StoredProps,
+            PartMetrics,
+            crate::view::FontId,
+            Size,
+            &dyn crate::layout::TextMeasurer,
+        ) -> Size,
+    >,
+    pub layout: Option<fn(&crate::view::StoredProps, &[Size], Size, &mut [Rect]) -> Size>,
+    pub paint: Option<
+        fn(
+            &crate::view::StoredProps,
+            crate::paint::PaintState,
+            &mut crate::paint::WidgetCanvas<'_>,
+        ) -> Result<crate::paint::PaintOverride, BuildError>,
+    >,
+    pub on_pointer: Option<
+        fn(
+            &crate::view::StoredProps,
+            crate::input::PointerEvent,
+        ) -> Option<crate::input::ActionKind>,
+    >,
+}
+#[cfg(feature = "part-painters")]
+impl WidgetBehavior {
+    pub const EMPTY: Self = Self {
+        measure: None,
+        layout: None,
+        paint: None,
+        on_pointer: None,
+    };
+}
+#[cfg(feature = "part-painters")]
+impl Default for WidgetBehavior {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+#[cfg(feature = "part-painters")]
+impl PartialEq for WidgetBehavior {
+    fn eq(&self, rhs: &Self) -> bool {
+        self.measure.map(|f| f as usize) == rhs.measure.map(|f| f as usize)
+            && self.layout.map(|f| f as usize) == rhs.layout.map(|f| f as usize)
+            && self.paint.map(|f| f as usize) == rhs.paint.map(|f| f as usize)
+            && self.on_pointer.map(|f| f as usize) == rhs.on_pointer.map(|f| f as usize)
+    }
+}
+#[cfg(feature = "part-painters")]
+impl Eq for WidgetBehavior {}
 
 /// Icon placement inside `NodeKind::Button`.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
@@ -154,6 +264,12 @@ const HAS_HIDE_SCROLLBAR: u32 = 1 << 24;
 const HAS_SPARKLINE_WIDTH: u32 = 1 << 25;
 const HAS_INDICATOR_LAYOUT: u32 = 1 << 26;
 const HAS_INDICATOR_MOTION: u32 = 1 << 27;
+#[cfg(feature = "surfaces")]
+const HAS_CORNER_RADII: u32 = 1 << 29;
+#[cfg(feature = "part-painters")]
+const HAS_BEHAVIOR: u32 = 1 << 30;
+#[cfg(feature = "interactions")]
+const HAS_HOVERED_COLORS: u32 = 1 << 31;
 
 /// Part dimensions available during intrinsic measurement. Paint-only properties
 /// such as selection decorations cannot accidentally become layout dependencies.
@@ -172,6 +288,8 @@ pub struct WidgetPartStyle {
     pub present: u32,
     #[cfg(feature = "part-painters")]
     painter: Option<&'static crate::paint::PartPainter>,
+    #[cfg(feature = "part-painters")]
+    behavior: Option<&'static WidgetBehavior>,
     pub track_color: Rgb565,
     pub track_border_color: Rgb565,
     pub indicator_color: Rgb565,
@@ -185,6 +303,12 @@ pub struct WidgetPartStyle {
     pub disabled_fg: Rgb565,
     pub checked_bg: Rgb565,
     pub checked_fg: Rgb565,
+    #[cfg(feature = "interactions")]
+    pub hovered_bg: Rgb565,
+    #[cfg(feature = "interactions")]
+    pub hovered_fg: Rgb565,
+    #[cfg(feature = "interactions")]
+    hovered_mask: u8,
     pub track_thickness: u8,
     pub track_radius: u8,
     pub track_border_width: u8,
@@ -201,6 +325,8 @@ pub struct WidgetPartStyle {
     pub hide_scrollbar: bool,
     indicator_geometry: IndicatorLayout,
     pub indicator_transition: IndicatorMotion,
+    #[cfg(feature = "surfaces")]
+    corner_radii: [u8; 4],
 }
 
 impl Default for IndicatorLayout {
@@ -215,7 +341,11 @@ impl Default for WidgetPartStyle {
     }
 }
 
-#[cfg(not(feature = "part-painters"))]
+#[cfg(all(
+    not(feature = "part-painters"),
+    not(feature = "surfaces"),
+    not(feature = "interactions")
+))]
 const _: () = assert!(core::mem::size_of::<WidgetPartStyle>() <= 52);
 
 impl WidgetPartStyle {
@@ -223,6 +353,8 @@ impl WidgetPartStyle {
         present: 0,
         #[cfg(feature = "part-painters")]
         painter: None,
+        #[cfg(feature = "part-painters")]
+        behavior: None,
         track_color: Rgb565::new(0, 0, 0),
         track_border_color: Rgb565::new(0, 0, 0),
         indicator_color: Rgb565::new(0, 0, 0),
@@ -236,6 +368,12 @@ impl WidgetPartStyle {
         disabled_fg: Rgb565::new(0, 0, 0),
         checked_bg: Rgb565::new(0, 0, 0),
         checked_fg: Rgb565::new(0, 0, 0),
+        #[cfg(feature = "interactions")]
+        hovered_bg: Rgb565::new(0, 0, 0),
+        #[cfg(feature = "interactions")]
+        hovered_fg: Rgb565::new(0, 0, 0),
+        #[cfg(feature = "interactions")]
+        hovered_mask: 0,
         track_thickness: 0,
         track_radius: 0,
         track_border_width: 0,
@@ -255,11 +393,35 @@ impl WidgetPartStyle {
             ..IndicatorLayout::UNDERLINE
         },
         indicator_transition: IndicatorMotion::Reveal,
+        #[cfg(feature = "surfaces")]
+        corner_radii: [0; 4],
     };
 
     #[inline]
     pub const fn new() -> Self {
         Self::ZERO
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[inline]
+    pub const fn with_corner_radii(mut self, radii: crate::composition::CornerRadii) -> Self {
+        self.present |= HAS_CORNER_RADII;
+        self.corner_radii = radii.to_array();
+        self
+    }
+
+    #[inline]
+    pub const fn corner_radii(&self) -> Option<crate::composition::CornerRadii> {
+        #[cfg(feature = "surfaces")]
+        if (self.present & HAS_CORNER_RADII) != 0 {
+            return Some(crate::composition::CornerRadii::new(
+                self.corner_radii[0],
+                self.corner_radii[1],
+                self.corner_radii[2],
+                self.corner_radii[3],
+            ));
+        }
+        None
     }
 
     pub const fn with_indicator_layout(mut self, layout: IndicatorLayout) -> Self {
@@ -287,6 +449,7 @@ impl WidgetPartStyle {
             state,
             self.disabled_fg(),
             self.pressed_fg(),
+            self.hovered_fg(),
             self.checked_fg(),
         )
         .unwrap_or(fallback)
@@ -297,6 +460,7 @@ impl WidgetPartStyle {
             state,
             self.disabled_bg(),
             self.pressed_bg(),
+            self.hovered_bg(),
             self.checked_bg(),
         )
     }
@@ -306,15 +470,53 @@ impl WidgetPartStyle {
         state: VisualState,
         disabled: Option<Rgb565>,
         pressed: Option<Rgb565>,
+        hovered: Option<Rgb565>,
         checked: Option<Rgb565>,
     ) -> Option<Rgb565> {
         [
             (VisualState::DISABLED, disabled),
             (VisualState::PRESSED, pressed),
+            (VisualState::HOVERED, hovered),
             (VisualState::CHECKED, checked),
         ]
         .into_iter()
         .find_map(|(flag, color)| color.filter(|_| state.contains(flag)))
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub const fn with_hovered_bg(mut self, color: Rgb565) -> Self {
+        self.present |= HAS_HOVERED_COLORS;
+        self.hovered_bg = color;
+        self.hovered_mask |= 1;
+        self
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub const fn with_hovered_fg(mut self, color: Rgb565) -> Self {
+        self.present |= HAS_HOVERED_COLORS;
+        self.hovered_fg = color;
+        self.hovered_mask |= 2;
+        self
+    }
+
+    #[inline]
+    pub const fn hovered_bg(&self) -> Option<Rgb565> {
+        #[cfg(feature = "interactions")]
+        if (self.present & HAS_HOVERED_COLORS) != 0 && (self.hovered_mask & 1) != 0 {
+            return Some(self.hovered_bg);
+        }
+        None
+    }
+
+    #[inline]
+    pub const fn hovered_fg(&self) -> Option<Rgb565> {
+        #[cfg(feature = "interactions")]
+        if (self.present & HAS_HOVERED_COLORS) != 0 && (self.hovered_mask & 2) != 0 {
+            return Some(self.hovered_fg);
+        }
+        None
     }
 
     #[inline]
@@ -331,6 +533,20 @@ impl WidgetPartStyle {
     #[cfg(feature = "part-painters")]
     pub(crate) const fn painter(&self) -> Option<&'static crate::paint::PartPainter> {
         self.painter
+    }
+
+    #[cfg(feature = "part-painters")]
+    #[inline]
+    pub const fn with_behavior(mut self, behavior: Option<&'static WidgetBehavior>) -> Self {
+        self.present |= HAS_BEHAVIOR;
+        self.behavior = behavior;
+        self
+    }
+
+    #[cfg(feature = "part-painters")]
+    #[inline]
+    pub const fn behavior(&self) -> Option<&'static WidgetBehavior> {
+        self.behavior
     }
 
     pub const fn is_empty(&self) -> bool {
@@ -795,6 +1011,24 @@ impl WidgetPartStyle {
         if p & (1 << 28) != 0 {
             self.painter = over.painter;
         }
+        #[cfg(feature = "part-painters")]
+        if (p & HAS_BEHAVIOR) != 0 {
+            self.behavior = over.behavior;
+        }
+        #[cfg(feature = "surfaces")]
+        if (p & HAS_CORNER_RADII) != 0 {
+            self.corner_radii = over.corner_radii;
+        }
+        #[cfg(feature = "interactions")]
+        if (p & HAS_HOVERED_COLORS) != 0 {
+            if (over.hovered_mask & 1) != 0 {
+                self.hovered_bg = over.hovered_bg;
+            }
+            if (over.hovered_mask & 2) != 0 {
+                self.hovered_fg = over.hovered_fg;
+            }
+            self.hovered_mask |= over.hovered_mask;
+        }
         if p & HAS_INDICATOR_LAYOUT != 0 {
             self.indicator_geometry = over.indicator_geometry;
         }
@@ -920,7 +1154,7 @@ impl PartStyles {
         *packed = (*packed & !(15 << shift)) | (id << shift);
     }
 
-    pub(crate) fn copy_from_draft(&mut self, draft: &Self, slots: &[u8]) {
+    pub(crate) fn copy_from_draft(&mut self, draft: &Self, slots: &[crate::capacity::RawSlot]) {
         if MAX_PART_STYLES == 0 {
             return;
         }
@@ -932,7 +1166,14 @@ impl PartStyles {
         }
     }
 
-    pub(crate) fn get(&self, node: usize) -> &WidgetPartStyle {
+    pub fn used_count(&self) -> usize {
+        self.references[..MAX_PART_STYLES]
+            .iter()
+            .filter(|&&r| r > 0)
+            .count()
+    }
+
+    pub fn get(&self, node: usize) -> &WidgetPartStyle {
         self.id(node)
             .checked_sub(1)
             .map_or(&WidgetPartStyle::ZERO, |s| &self.styles[usize::from(s)])
@@ -960,21 +1201,108 @@ impl PartStyles {
     }
 }
 
-/// Translation as a fraction of the parent's content box and centred resizing of the
+/// Aspect ratio `num / den` (`width / height`), applied when one axis uses `Length::Content`.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+pub struct AspectRatio {
+    pub num: u16,
+    pub den: u16,
+}
+
+impl AspectRatio {
+    pub const ZERO: Self = Self { num: 0, den: 0 };
+
+    #[inline]
+    pub const fn new(width_ratio: u16, height_ratio: u16) -> Self {
+        Self {
+            num: width_ratio,
+            den: height_ratio,
+        }
+    }
+
+    #[inline]
+    pub const fn is_active(self) -> bool {
+        self.num > 0 && self.den > 0
+    }
+}
+
+/// Translation as a fraction of the parent's content box and scaled resizing of the
 /// child's arranged box, in thousandths. Siblings keep their original layout slots.
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct LayoutMotion {
     pub x: i16,
     pub y: i16,
-    /// Change relative to normal size. Zero keeps the assigned size.
+    /// Uniform change relative to normal size in thousandths. Zero keeps the assigned size.
     pub grow: i16,
+    /// Additional horizontal scale delta in thousandths (active under `layout-plus`).
+    pub grow_x: i16,
+    /// Additional vertical scale delta in thousandths (active under `layout-plus`).
+    pub grow_y: i16,
+    /// Horizontal pivot offset from center (500) in thousandths (`-500` = left, `+500` = right).
+    pub pivot_dx: i16,
+    /// Vertical pivot offset from center (500) in thousandths (`-500` = top, `+500` = bottom).
+    pub pivot_dy: i16,
 }
 impl LayoutMotion {
     pub const IDENTITY: Self = Self {
         x: 0,
         y: 0,
         grow: 0,
+        grow_x: 0,
+        grow_y: 0,
+        pivot_dx: 0,
+        pivot_dy: 0,
     };
+
+    #[inline]
+    pub const fn with_offset(mut self, x: i16, y: i16) -> Self {
+        self.x = x;
+        self.y = y;
+        self
+    }
+
+    #[inline]
+    pub const fn with_scale_xy(mut self, grow_x: i16, grow_y: i16) -> Self {
+        self.grow_x = grow_x;
+        self.grow_y = grow_y;
+        self
+    }
+
+    /// Set scale pivot in thousandths (`0..=1000`; `500` is centered and `0` is top-left).
+    #[inline]
+    pub const fn with_pivot(mut self, px_permille: i16, py_permille: i16) -> Self {
+        self.pivot_dx = px_permille.saturating_sub(500);
+        self.pivot_dy = py_permille.saturating_sub(500);
+        self
+    }
+
+    /// Compute `(LayoutMotion, offset_x, offset_y)` interpolating a node from `from` (at `0`)
+    /// to `current` (at `1000`), anchored on top-left pivot `(0, 0)`.
+    pub fn between_rects(
+        current: Rect,
+        from: Rect,
+        _parent_content: Rect,
+        progress_permille: i16,
+    ) -> (Self, i16, i16) {
+        let p = i64::from(progress_permille);
+        let interp = |a: i64, b: i64| a + (b - a) * p / 1000;
+        let cur_x = i64::from(current.x);
+        let cur_y = i64::from(current.y);
+        let cur_w = i64::from(current.w.max(1));
+        let cur_h = i64::from(current.h.max(1));
+        let ix = interp(i64::from(from.x), cur_x);
+        let iy = interp(i64::from(from.y), cur_y);
+        let iw = interp(i64::from(from.w), i64::from(current.w)).max(0);
+        let ih = interp(i64::from(from.h), i64::from(current.h)).max(0);
+        let gx = ((iw - i64::from(current.w)) * 1000 / cur_w)
+            .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+        let gy = ((ih - i64::from(current.h)) * 1000 / cur_h)
+            .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+        let dx = (ix - cur_x).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+        let dy = (iy - cur_y).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16;
+        let motion = Self::IDENTITY.with_scale_xy(gx, gy).with_pivot(0, 0);
+        (motion, dx, dy)
+    }
+
     pub(crate) fn arrange(
         self,
         rect: crate::geometry::Rect,
@@ -983,20 +1311,44 @@ impl LayoutMotion {
         if self == Self::IDENTITY {
             return rect;
         }
-        let scale = (1000 + i64::from(self.grow)).max(0);
-        let axis = |origin, extent, space, offset| {
-            let length = (i64::from(extent) * scale / 1000).min(i64::from(u32::MAX));
-            let position = i64::from(origin)
-                + (i64::from(extent) - length) / 2
-                + i64::from(space) * i64::from(offset) / 1000;
-            (
-                position.clamp(i32::MIN.into(), i32::MAX.into()) as i32,
-                length as u32,
-            )
-        };
-        let (x, w) = axis(rect.x, rect.w, parent.w, self.x);
-        let (y, h) = axis(rect.y, rect.h, parent.h, self.y);
-        crate::geometry::Rect::new(x, y, w, h)
+        #[cfg(feature = "layout-plus")]
+        {
+            let scale_x = (1000 + i64::from(self.grow) + i64::from(self.grow_x)).max(0);
+            let scale_y = (1000 + i64::from(self.grow) + i64::from(self.grow_y)).max(0);
+            let px = (500 + i64::from(self.pivot_dx)).clamp(0, 1000);
+            let py = (500 + i64::from(self.pivot_dy)).clamp(0, 1000);
+            let axis =
+                |origin: i32, extent: u32, space: u32, offset: i16, scale: i64, pivot: i64| {
+                    let length = (i64::from(extent) * scale / 1000).min(i64::from(u32::MAX));
+                    let position = i64::from(origin)
+                        + (i64::from(extent) - length) * pivot / 1000
+                        + i64::from(space) * i64::from(offset) / 1000;
+                    (
+                        position.clamp(i32::MIN.into(), i32::MAX.into()) as i32,
+                        length as u32,
+                    )
+                };
+            let (x, w) = axis(rect.x, rect.w, parent.w, self.x, scale_x, px);
+            let (y, h) = axis(rect.y, rect.h, parent.h, self.y, scale_y, py);
+            crate::geometry::Rect::new(x, y, w, h)
+        }
+        #[cfg(not(feature = "layout-plus"))]
+        {
+            let scale = (1000 + i64::from(self.grow)).max(0);
+            let axis = |origin, extent, space, offset| {
+                let length = (i64::from(extent) * scale / 1000).min(i64::from(u32::MAX));
+                let position = i64::from(origin)
+                    + (i64::from(extent) - length) / 2
+                    + i64::from(space) * i64::from(offset) / 1000;
+                (
+                    position.clamp(i32::MIN.into(), i32::MAX.into()) as i32,
+                    length as u32,
+                )
+            };
+            let (x, w) = axis(rect.x, rect.w, parent.w, self.x);
+            let (y, h) = axis(rect.y, rect.h, parent.h, self.y);
+            crate::geometry::Rect::new(x, y, w, h)
+        }
     }
 }
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
@@ -1015,6 +1367,18 @@ pub struct LayoutExtra {
     pub max_h: u16,
     /// Outer margin around the node's layout box.
     pub margin: crate::view::EdgeInsets,
+    #[cfg(feature = "overlays")]
+    pub anchor: Option<AnchorSpec>,
+    #[cfg(feature = "overlays")]
+    pub z_index: i8,
+    #[cfg(feature = "interactions")]
+    pub hit_slop: u8,
+    #[cfg(feature = "interactions")]
+    pub paint_overflow: u8,
+    #[cfg(feature = "layout-plus")]
+    pub aspect: AspectRatio,
+    #[cfg(feature = "layout-plus")]
+    pub sticky: bool,
 }
 
 impl LayoutExtra {
@@ -1048,6 +1412,18 @@ impl LayoutExtra {
         min_h: 0,
         max_h: 0,
         margin: crate::view::EdgeInsets::ZERO,
+        #[cfg(feature = "overlays")]
+        anchor: None,
+        #[cfg(feature = "overlays")]
+        z_index: 0,
+        #[cfg(feature = "interactions")]
+        hit_slop: 0,
+        #[cfg(feature = "interactions")]
+        paint_overflow: 0,
+        #[cfg(feature = "layout-plus")]
+        aspect: AspectRatio::ZERO,
+        #[cfg(feature = "layout-plus")]
+        sticky: false,
     };
 
     #[inline]
@@ -1057,10 +1433,26 @@ impl LayoutExtra {
 
     #[inline]
     pub const fn is_zero(&self) -> bool {
+        #[cfg(feature = "overlays")]
+        if self.anchor.is_some() || self.z_index != 0 {
+            return false;
+        }
+        #[cfg(feature = "interactions")]
+        if self.hit_slop != 0 || self.paint_overflow != 0 {
+            return false;
+        }
+        #[cfg(feature = "layout-plus")]
+        if self.aspect.num != 0 || self.aspect.den != 0 || self.sticky {
+            return false;
+        }
         self.offset_x == 0
             && self.motion.x == 0
             && self.motion.y == 0
             && self.motion.grow == 0
+            && self.motion.grow_x == 0
+            && self.motion.grow_y == 0
+            && self.motion.pivot_dx == 0
+            && self.motion.pivot_dy == 0
             && self.offset_y == 0
             && self.custom_rev == 0
             && !self.has_bounds()
@@ -1076,34 +1468,127 @@ impl LayoutExtra {
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 struct PackedLayoutExtra {
     offset: (i16, i16),
-    motion: LayoutMotion,
+    motion_base: [i16; 3],
+    #[cfg(feature = "layout-plus")]
+    motion_ext: [i16; 4],
     revision: [u16; 2],
     widths: [u16; 2],
     heights: [u16; 2],
     margin: crate::view::EdgeInsets,
+    #[cfg(feature = "overlays")]
+    anchor_key: [u16; 2],
+    #[cfg(feature = "overlays")]
+    anchor_flags: u8,
+    #[cfg(feature = "overlays")]
+    anchor_gap: i8,
+    #[cfg(feature = "overlays")]
+    z_index: i8,
+    #[cfg(feature = "interactions")]
+    hit_slop: u8,
+    #[cfg(feature = "interactions")]
+    paint_overflow: u8,
+    #[cfg(feature = "layout-plus")]
+    aspect: [u16; 2],
+    #[cfg(feature = "layout-plus")]
+    sticky: u8,
 }
 impl PackedLayoutExtra {
     const fn new(v: LayoutExtra) -> Self {
+        #[cfg(feature = "overlays")]
+        let (anchor_key, anchor_flags, anchor_gap) = match v.anchor {
+            Some(spec) => (
+                [spec.target.0 as u16, (spec.target.0 >> 16) as u16],
+                0x80 | ((spec.placement as u8) & 0x07)
+                    | ((spec.flip as u8) << 3)
+                    | ((spec.clamp_to_screen as u8) << 4),
+                spec.gap,
+            ),
+            None => ([0, 0], 0, 0),
+        };
         Self {
             offset: (v.offset_x, v.offset_y),
-            motion: v.motion,
+            motion_base: [v.motion.x, v.motion.y, v.motion.grow],
+            #[cfg(feature = "layout-plus")]
+            motion_ext: [
+                v.motion.grow_x,
+                v.motion.grow_y,
+                v.motion.pivot_dx,
+                v.motion.pivot_dy,
+            ],
             revision: [v.custom_rev as u16, (v.custom_rev >> 16) as u16],
             widths: [v.min_w, v.max_w],
             heights: [v.min_h, v.max_h],
             margin: v.margin,
+            #[cfg(feature = "overlays")]
+            anchor_key,
+            #[cfg(feature = "overlays")]
+            anchor_flags,
+            #[cfg(feature = "overlays")]
+            anchor_gap,
+            #[cfg(feature = "overlays")]
+            z_index: v.z_index,
+            #[cfg(feature = "interactions")]
+            hit_slop: v.hit_slop,
+            #[cfg(feature = "interactions")]
+            paint_overflow: v.paint_overflow,
+            #[cfg(feature = "layout-plus")]
+            aspect: [v.aspect.num, v.aspect.den],
+            #[cfg(feature = "layout-plus")]
+            sticky: if v.sticky { 1 } else { 0 },
         }
     }
     fn unpack(self) -> LayoutExtra {
+        #[cfg(feature = "overlays")]
+        let anchor = if (self.anchor_flags & 0x80) != 0 {
+            Some(AnchorSpec {
+                target: Key(u32::from(self.anchor_key[0]) | (u32::from(self.anchor_key[1]) << 16)),
+                placement: AnchorPlacement::from_raw(self.anchor_flags & 0x07),
+                gap: self.anchor_gap,
+                flip: (self.anchor_flags & (1 << 3)) != 0,
+                clamp_to_screen: (self.anchor_flags & (1 << 4)) != 0,
+            })
+        } else {
+            None
+        };
+        #[cfg(feature = "layout-plus")]
+        let (grow_x, grow_y, pivot_dx, pivot_dy) = (
+            self.motion_ext[0],
+            self.motion_ext[1],
+            self.motion_ext[2],
+            self.motion_ext[3],
+        );
+        #[cfg(not(feature = "layout-plus"))]
+        let (grow_x, grow_y, pivot_dx, pivot_dy) = (0, 0, 0, 0);
         LayoutExtra {
             offset_x: self.offset.0,
             offset_y: self.offset.1,
-            motion: self.motion,
+            motion: LayoutMotion {
+                x: self.motion_base[0],
+                y: self.motion_base[1],
+                grow: self.motion_base[2],
+                grow_x,
+                grow_y,
+                pivot_dx,
+                pivot_dy,
+            },
             custom_rev: u32::from(self.revision[0]) | (u32::from(self.revision[1]) << 16),
             min_w: self.widths[0],
             max_w: self.widths[1],
             min_h: self.heights[0],
             max_h: self.heights[1],
             margin: self.margin,
+            #[cfg(feature = "overlays")]
+            anchor,
+            #[cfg(feature = "overlays")]
+            z_index: self.z_index,
+            #[cfg(feature = "interactions")]
+            hit_slop: self.hit_slop,
+            #[cfg(feature = "interactions")]
+            paint_overflow: self.paint_overflow,
+            #[cfg(feature = "layout-plus")]
+            aspect: AspectRatio::new(self.aspect[0], self.aspect[1]),
+            #[cfg(feature = "layout-plus")]
+            sticky: self.sticky != 0,
         }
     }
 }
@@ -1120,6 +1605,16 @@ impl LayoutExtras {
         items: [PackedLayoutExtra::new(LayoutExtra::ZERO); MAX_LAYOUT_EXTRAS],
         len: [0; (MAX_LAYOUT_EXTRAS != 0) as usize],
     };
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        usize::from(self.len.first().copied().unwrap_or(0))
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 
     #[inline]
     pub fn get(&self, key: Key) -> LayoutExtra {
@@ -1203,5 +1698,114 @@ impl LayoutExtras {
         self.upsert(key, |e| {
             e.margin = margin;
         })
+    }
+
+    #[cfg(feature = "overlays")]
+    pub fn set_anchor(&mut self, key: Key, anchor: AnchorSpec) -> Result<(), BuildError> {
+        self.upsert(key, |e| {
+            e.anchor = Some(anchor);
+        })
+    }
+
+    #[cfg(feature = "overlays")]
+    pub fn set_z_index(&mut self, key: Key, z_index: i8) -> Result<(), BuildError> {
+        self.upsert(key, |e| {
+            e.z_index = z_index;
+        })
+    }
+
+    #[cfg(feature = "overlays")]
+    #[inline]
+    pub fn z_index(&self, key: Key) -> i8 {
+        let used = usize::from(self.len.first().copied().unwrap_or(0));
+        if used == 0 {
+            return 0;
+        }
+        self.keys[..used]
+            .iter()
+            .position(|&k| k == key)
+            .map_or(0, |i| self.items[i].z_index)
+    }
+
+    #[cfg(feature = "interactions")]
+    pub fn set_hit_slop(&mut self, key: Key, slop_px: u8) -> Result<(), BuildError> {
+        self.upsert(key, |e| {
+            e.hit_slop = slop_px;
+        })
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn hit_slop(&self, key: Key) -> u8 {
+        let used = usize::from(self.len.first().copied().unwrap_or(0));
+        if used == 0 {
+            return 0;
+        }
+        self.keys[..used]
+            .iter()
+            .position(|&k| k == key)
+            .map_or(0, |i| self.items[i].hit_slop)
+    }
+
+    #[cfg(feature = "interactions")]
+    pub fn set_paint_overflow(&mut self, key: Key, overflow_px: u8) -> Result<(), BuildError> {
+        self.upsert(key, |e| {
+            e.paint_overflow = overflow_px;
+        })
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn paint_overflow(&self, key: Key) -> u8 {
+        let used = usize::from(self.len.first().copied().unwrap_or(0));
+        if used == 0 {
+            return 0;
+        }
+        self.keys[..used]
+            .iter()
+            .position(|&k| k == key)
+            .map_or(0, |i| self.items[i].paint_overflow)
+    }
+
+    #[cfg(feature = "layout-plus")]
+    pub fn set_aspect_ratio(&mut self, key: Key, aspect: AspectRatio) -> Result<(), BuildError> {
+        self.upsert(key, |e| {
+            e.aspect = aspect;
+        })
+    }
+
+    #[cfg(feature = "layout-plus")]
+    #[inline]
+    pub fn aspect_ratio(&self, key: Key) -> AspectRatio {
+        let used = usize::from(self.len.first().copied().unwrap_or(0));
+        if used == 0 {
+            return AspectRatio::ZERO;
+        }
+        self.keys[..used]
+            .iter()
+            .position(|&k| k == key)
+            .map_or(AspectRatio::ZERO, |i| {
+                AspectRatio::new(self.items[i].aspect[0], self.items[i].aspect[1])
+            })
+    }
+
+    #[cfg(feature = "layout-plus")]
+    pub fn set_sticky(&mut self, key: Key, sticky: bool) -> Result<(), BuildError> {
+        self.upsert(key, |e| {
+            e.sticky = sticky;
+        })
+    }
+
+    #[cfg(feature = "layout-plus")]
+    #[inline]
+    pub fn is_sticky(&self, key: Key) -> bool {
+        let used = usize::from(self.len.first().copied().unwrap_or(0));
+        if used == 0 {
+            return false;
+        }
+        self.keys[..used]
+            .iter()
+            .position(|&k| k == key)
+            .is_some_and(|i| self.items[i].sticky != 0)
     }
 }

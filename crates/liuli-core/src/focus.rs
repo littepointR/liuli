@@ -11,7 +11,7 @@ use crate::time::{InstantMs, NextWakeup};
 use crate::view::{Key, NodeKind, SlotLink};
 
 const DRAG_THRESHOLD_PX: i32 = crate::capacity::DRAG_THRESHOLD_PX as i32;
-const _: () = assert!(MAX_NODES < u8::MAX as usize);
+const _: () = assert!(MAX_NODES < crate::capacity::RawSlot::MAX as usize);
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 #[repr(u8)]
@@ -37,6 +37,7 @@ pub enum CaptureKind {
         id: NodeId,
         start_pos: Point,
     } = 5,
+    ScrimDismiss(NodeId) = 6,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -44,6 +45,14 @@ pub struct PointerState {
     has_active: bool,
     active_id: PointerId,
     pub capture: CaptureKind,
+    #[cfg(feature = "interactions")]
+    press_key: Key,
+    #[cfg(feature = "interactions")]
+    press_local_x: i16,
+    #[cfg(feature = "interactions")]
+    press_local_y: i16,
+    #[cfg(feature = "interactions")]
+    hovered_key: Key,
 }
 
 impl PointerState {
@@ -51,10 +60,61 @@ impl PointerState {
         has_active: false,
         active_id: PointerId(0),
         capture: CaptureKind::None,
+        #[cfg(feature = "interactions")]
+        press_key: Key(0),
+        #[cfg(feature = "interactions")]
+        press_local_x: 0,
+        #[cfg(feature = "interactions")]
+        press_local_y: 0,
+        #[cfg(feature = "interactions")]
+        hovered_key: Key(0),
     };
 
     pub const fn new() -> Self {
         Self::ZERO
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn hovered_slot(&self, tree: &RetainedTree) -> Option<u16> {
+        if self.hovered_key.0 == 0 {
+            return None;
+        }
+        let slot = tree.find_slot_by_key(self.hovered_key)?;
+        tree.is_effectively_enabled_and_visible(slot)
+            .then_some(slot)
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn set_hovered_slot(&mut self, tree: &RetainedTree, slot: Option<u16>) {
+        self.hovered_key = slot.map_or(Key(0), |s| tree.nodes[s as usize].key);
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn press_origin(&self, tree: &RetainedTree) -> Option<(u16, i16, i16)> {
+        if self.press_key.0 == 0 {
+            return None;
+        }
+        let slot = tree.find_slot_by_key(self.press_key)?;
+        Some((slot, self.press_local_x, self.press_local_y))
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn set_press_origin(&mut self, key: Key, local_x: i16, local_y: i16) {
+        self.press_key = key;
+        self.press_local_x = local_x;
+        self.press_local_y = local_y;
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn clear_press_origin(&mut self) {
+        self.press_key = Key(0);
+        self.press_local_x = 0;
+        self.press_local_y = 0;
     }
 
     #[inline]
@@ -91,6 +151,14 @@ impl PointerState {
             tree.nodes[slot].pressed = false;
             damage.add(tree.nodes[slot].visible_rect, screen);
         }
+        #[cfg(feature = "interactions")]
+        {
+            if let Some(h) = self.hovered_slot(tree) {
+                damage.add(tree.nodes[h as usize].visible_rect, screen);
+            }
+            self.hovered_key = Key(0);
+            self.clear_press_origin();
+        }
         self.set_active_id(None);
         self.capture = CaptureKind::None;
     }
@@ -101,7 +169,8 @@ impl PointerState {
             CaptureKind::Button(id)
             | CaptureKind::Slider { id }
             | CaptureKind::Scrolling { scroll: id, .. }
-            | CaptureKind::CustomPointer { id, .. } => Some(id),
+            | CaptureKind::CustomPointer { id, .. }
+            | CaptureKind::ScrimDismiss(id) => Some(id),
             CaptureKind::ScrollCandidate { candidate, .. } => Some(candidate),
         }
     }
@@ -129,6 +198,8 @@ pub struct FocusState {
     has_modal_trigger: bool,
     modal_saved_key: Key,
     modal_saved_ring: bool,
+    modal_stack: [(Key, u8); crate::node::OVERLAY_POOL],
+    modal_stack_len: [u8; crate::node::HAS_OVERLAY_POOL as usize],
 }
 
 impl FocusState {
@@ -142,6 +213,8 @@ impl FocusState {
         has_modal_trigger: false,
         modal_saved_key: Key(0),
         modal_saved_ring: false,
+        modal_stack: [(Key(0), 0); crate::node::OVERLAY_POOL],
+        modal_stack_len: [0; crate::node::HAS_OVERLAY_POOL as usize],
     };
 
     pub const fn new() -> Self {
@@ -239,20 +312,102 @@ impl FocusState {
         self.set_focused_key(first);
     }
 
-    pub fn on_modal_opened(&mut self, tree: &RetainedTree) {
+    fn push_modal_frame(&mut self, key: Option<Key>, ring: bool) {
         if !self.has_modal_trigger
-            && let Some(prev) = self.focused_key()
+            && let Some(prev) = key
         {
             self.has_modal_trigger = true;
             self.modal_saved_key = prev;
-            self.modal_saved_ring = self.ring_visible;
+            self.modal_saved_ring = ring;
         }
+        if crate::node::HAS_OVERLAY_POOL {
+            let len = usize::from(self.modal_stack_len[0]);
+            if len < crate::node::OVERLAY_POOL {
+                let flags = u8::from(key.is_some()) | (u8::from(ring) << 1);
+                self.modal_stack[len] = (key.unwrap_or(Key(0)), flags);
+                self.modal_stack_len[0] = (len + 1) as u8;
+            }
+        }
+    }
+
+    fn pop_modal_frame(&mut self) -> Option<(Option<Key>, bool)> {
+        if crate::node::HAS_OVERLAY_POOL {
+            let len = usize::from(self.modal_stack_len[0]);
+            if len > 0 {
+                let new_len = len - 1;
+                self.modal_stack_len[0] = new_len as u8;
+                let (k, flags) = self.modal_stack[new_len];
+                self.modal_stack[new_len] = (Key(0), 0);
+                if new_len == 0 {
+                    self.has_modal_trigger = false;
+                    self.modal_saved_key = Key(0);
+                    self.modal_saved_ring = false;
+                }
+                return Some(((flags & 1 != 0).then_some(k), (flags & 2) != 0));
+            }
+        }
+        if self.has_modal_trigger {
+            let out = (Some(self.modal_saved_key), self.modal_saved_ring);
+            self.has_modal_trigger = false;
+            self.modal_saved_key = Key(0);
+            self.modal_saved_ring = false;
+            Some(out)
+        } else {
+            None
+        }
+    }
+
+    pub fn focus_top_modal(&mut self, tree: &RetainedTree) {
         self.editing = false;
         if let Some(modal_slot) = tree.modal.get_u16() {
             let first =
                 first_focusable_in_scope(tree, modal_slot).map(|s| tree.nodes[s as usize].key);
             self.set_focused_key(first);
         }
+    }
+
+    pub fn on_modal_opened(&mut self, tree: &RetainedTree) {
+        if crate::node::HAS_OVERLAY_POOL {
+            self.clear_modal_trigger();
+            self.push_modal_frame(self.focused_key(), self.ring_visible);
+        } else if !self.has_modal_trigger
+            && let Some(prev) = self.focused_key()
+        {
+            self.has_modal_trigger = true;
+            self.modal_saved_key = prev;
+            self.modal_saved_ring = self.ring_visible;
+        }
+        self.focus_top_modal(tree);
+    }
+
+    pub fn on_modal_pushed(&mut self, tree: &RetainedTree) {
+        self.push_modal_frame(self.focused_key(), self.ring_visible);
+        self.focus_top_modal(tree);
+    }
+
+    pub fn on_modal_popped_to_top(
+        &mut self,
+        tree: &mut RetainedTree,
+        damage: &mut DamageSet,
+        screen: Rect,
+    ) {
+        self.editing = false;
+        let Some(scope_root) = active_scope_root(tree) else {
+            self.set_focused_key(None);
+            return;
+        };
+        if let Some((Some(trigger_key), _)) = self.pop_modal_frame()
+            && let Some(slot) = tree.find_slot_by_key(trigger_key)
+            && is_focus_eligible_in_scope(tree, slot, scope_root)
+        {
+            self.set_focused_key(Some(trigger_key));
+            if let Some(scroll_slot) = ensure_visible(tree, slot, screen) {
+                damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
+            }
+            return;
+        }
+        let first = first_focusable_in_scope(tree, scope_root).map(|s| tree.nodes[s as usize].key);
+        self.set_focused_key(first);
     }
 
     pub fn on_modal_closed(
@@ -272,21 +427,22 @@ impl FocusState {
         is_tab: impl Fn(Key) -> bool,
     ) {
         self.editing = false;
-        if self.has_modal_trigger {
-            let trigger_key = self.modal_saved_key;
-            // Restore the target. Input inside the modal may have changed the indication.
-            self.clear_modal_trigger();
-
-            if let Some(root_slot) = tree.root.get_u16()
-                && let Some(slot) = tree.find_slot_by_key(trigger_key)
-                && is_focus_eligible_in_scope(tree, slot, root_slot)
-            {
-                self.set_focused_key(Some(trigger_key));
-                if let Some(scroll_slot) = ensure_visible(tree, slot, screen) {
-                    damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
-                }
-                return;
+        let mut root_trigger = None;
+        while let Some((key, _)) = self.pop_modal_frame() {
+            if key.is_some() {
+                root_trigger = key;
             }
+        }
+        if let Some(trigger_key) = root_trigger
+            && let Some(root_slot) = tree.root.get_u16()
+            && let Some(slot) = tree.find_slot_by_key(trigger_key)
+            && is_focus_eligible_in_scope(tree, slot, root_slot)
+        {
+            self.set_focused_key(Some(trigger_key));
+            if let Some(scroll_slot) = ensure_visible(tree, slot, screen) {
+                damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
+            }
+            return;
         }
         let first = self
             .first_content_focusable(tree, is_tab)
@@ -299,6 +455,8 @@ impl FocusState {
         self.has_modal_trigger = false;
         self.modal_saved_key = Key(0);
         self.modal_saved_ring = false;
+        self.modal_stack.fill((Key(0), 0));
+        self.modal_stack_len.fill(0);
     }
 
     pub fn is_slot_eligible_in_scope(&self, tree: &RetainedTree, slot: u16) -> bool {
@@ -413,9 +571,13 @@ fn is_focus_eligible_in_scope(tree: &RetainedTree, slot: u16, scope_root: u16) -
 
 #[derive(Copy, Clone)]
 struct WalkCursor {
-    slot: u8,
+    slot: crate::capacity::RawSlot,
     entered: bool,
     next_child: SlotLink,
+    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+    cur_z: i16,
+    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+    next_z: i16,
 }
 
 impl WalkCursor {
@@ -423,7 +585,24 @@ impl WalkCursor {
         slot: 0,
         entered: false,
         next_child: SlotLink::NONE,
+        #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+        cur_z: 256,
+        #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+        next_z: 256,
     };
+
+    #[inline]
+    const fn enter(slot: u16) -> Self {
+        Self {
+            slot: slot as crate::capacity::RawSlot,
+            entered: false,
+            next_child: SlotLink::NONE,
+            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+            cur_z: 256,
+            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+            next_z: 256,
+        }
+    }
 }
 
 pub fn collect_focusables_in_scope(
@@ -439,11 +618,7 @@ pub fn collect_focusables_in_scope(
     let mut sp = 0usize;
     let mut count = 0usize;
 
-    stack[sp] = WalkCursor {
-        slot: scope_root as u8,
-        entered: false,
-        next_child: SlotLink::NONE,
-    };
+    stack[sp] = WalkCursor::enter(scope_root);
     sp += 1;
 
     while sp > 0 {
@@ -452,11 +627,10 @@ pub fn collect_focusables_in_scope(
         let n = &tree.nodes[slot];
 
         if !stack[top].entered {
-            if !n.occupied
-                || !n.props.visible()
-                || !n.props.enabled()
-                || (modal_skip && n.kind == NodeKind::Modal)
-            {
+            let skip_modal = (modal_skip
+                || (crate::node::HAS_OVERLAY_POOL && slot as u16 != scope_root))
+                && n.kind == NodeKind::Modal;
+            if !n.occupied || !n.props.visible() || !n.props.enabled() || skip_modal {
                 sp -= 1;
                 continue;
             }
@@ -474,11 +648,7 @@ pub fn collect_focusables_in_scope(
             };
             stack[top].next_child = tree.nodes[ch].next_sibling;
             if sp < stack.len() {
-                stack[sp] = WalkCursor {
-                    slot: ch as u8,
-                    entered: false,
-                    next_child: SlotLink::NONE,
-                };
+                stack[sp] = WalkCursor::enter(ch as u16);
                 sp += 1;
             }
         }
@@ -557,11 +727,7 @@ fn first_focusable_in_scope(tree: &RetainedTree, scope_root: u16) -> Option<u16>
     let mut stack = [WalkCursor::EMPTY; MAX_DEPTH + 2];
     let mut sp = 0usize;
 
-    stack[sp] = WalkCursor {
-        slot: scope_root as u8,
-        entered: false,
-        next_child: SlotLink::NONE,
-    };
+    stack[sp] = WalkCursor::enter(scope_root);
     sp += 1;
 
     while sp > 0 {
@@ -570,11 +736,10 @@ fn first_focusable_in_scope(tree: &RetainedTree, scope_root: u16) -> Option<u16>
         let n = &tree.nodes[slot];
 
         if !stack[top].entered {
-            if !n.occupied
-                || !n.props.visible()
-                || !n.props.enabled()
-                || (modal_skip && n.kind == NodeKind::Modal)
-            {
+            let skip_modal = (modal_skip
+                || (crate::node::HAS_OVERLAY_POOL && slot as u16 != scope_root))
+                && n.kind == NodeKind::Modal;
+            if !n.occupied || !n.props.visible() || !n.props.enabled() || skip_modal {
                 sp -= 1;
                 continue;
             }
@@ -590,11 +755,7 @@ fn first_focusable_in_scope(tree: &RetainedTree, scope_root: u16) -> Option<u16>
             };
             stack[top].next_child = tree.nodes[ch].next_sibling;
             if sp < stack.len() {
-                stack[sp] = WalkCursor {
-                    slot: ch as u8,
-                    entered: false,
-                    next_child: SlotLink::NONE,
-                };
+                stack[sp] = WalkCursor::enter(ch as u16);
                 sp += 1;
             }
         }
@@ -953,12 +1114,29 @@ pub fn dispatch_input_with_scroll(
                 return (false, None, None);
             }
 
-            let is_modal_scope = tree.modal.get_u16() == Some(scope_root);
-            let hit = hit_test_in_scope(tree, scope_root, pos);
+            let (hit_scope, hit) = if crate::node::HAS_OVERLAY_POOL {
+                if let Some((ov_scope, hit_slot)) =
+                    hit_unblocked_modeless_overlays(tree, scope_root, pos)
+                {
+                    (ov_scope, Some(hit_slot))
+                } else {
+                    (scope_root, hit_test_in_scope(tree, scope_root, pos))
+                }
+            } else {
+                (scope_root, hit_test_in_scope(tree, scope_root, pos))
+            };
+            let is_modal_scope = tree.modal.get_u16() == Some(hit_scope);
             let Some(hit_slot) = hit else {
                 if is_modal_scope {
                     pointer.set_active_id(Some(id));
-                    pointer.capture = CaptureKind::None;
+                    pointer.capture = if crate::node::HAS_OVERLAY_POOL
+                        && tree.nodes[hit_scope as usize].props.overlay_policy()
+                            == crate::view::OverlayPolicy::LightDismiss
+                    {
+                        CaptureKind::ScrimDismiss(tree.nodes[hit_scope as usize].id(hit_scope))
+                    } else {
+                        CaptureKind::None
+                    };
                     return (true, None, None);
                 }
                 return (false, None, None);
@@ -978,13 +1156,33 @@ pub fn dispatch_input_with_scroll(
             let scroll_anc = if hit_kind.is_scroll_view() {
                 Some(hit_slot)
             } else {
-                find_scroll_ancestor(tree, hit_slot, scope_root)
+                find_scroll_ancestor(tree, hit_slot, hit_scope)
             };
             let hit_id = tree.nodes[hit_slot as usize].id(hit_slot);
 
             if hit_kind == NodeKind::Modal {
-                pointer.capture = CaptureKind::None;
+                pointer.capture = if crate::node::HAS_OVERLAY_POOL
+                    && tree.nodes[hit_slot as usize].props.overlay_policy()
+                        == crate::view::OverlayPolicy::LightDismiss
+                {
+                    CaptureKind::ScrimDismiss(hit_id)
+                } else {
+                    CaptureKind::None
+                };
                 return (true, None, None);
+            }
+
+            #[cfg(feature = "interactions")]
+            {
+                if let Some(h) = pointer.hovered_slot(tree) {
+                    damage.add(tree.nodes[h as usize].visible_rect, screen);
+                    pointer.set_hovered_slot(tree, None);
+                }
+                let lp = tree.local_point(hit_slot, pos).unwrap_or(pos);
+                let r = tree.nodes[hit_slot as usize].layout_rect;
+                let lx = (lp.x - r.x).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                let ly = (lp.y - r.y).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                pointer.set_press_origin(tree.nodes[hit_slot as usize].key, lx, ly);
             }
 
             if let Some(scroll_slot) = scroll_anc {
@@ -1046,6 +1244,8 @@ pub fn dispatch_input_with_scroll(
                 pointer.capture = CaptureKind::Button(hit_id);
                 (true, None, None)
             } else {
+                #[cfg(feature = "interactions")]
+                pointer.clear_press_origin();
                 pointer.capture = CaptureKind::None;
                 (is_modal_scope, None, None)
             }
@@ -1202,6 +1402,7 @@ pub fn dispatch_input_with_scroll(
                     }
                     (true, None, None)
                 }
+                CaptureKind::ScrimDismiss(_) => (true, None, None),
                 CaptureKind::Scrolling {
                     scroll,
                     start_pos,
@@ -1301,6 +1502,25 @@ pub fn dispatch_input_with_scroll(
                         (false, None, None)
                     }
                 }
+                CaptureKind::ScrimDismiss(modal_id) => {
+                    if crate::node::HAS_OVERLAY_POOL
+                        && tree.is_id_valid(modal_id)
+                        && hit_test_in_scope(tree, modal_id.slot(), pos)
+                            .is_none_or(|s| s == modal_id.slot())
+                    {
+                        let key = tree.nodes[modal_id.slot() as usize].key;
+                        (
+                            true,
+                            Some(UiAction {
+                                key,
+                                kind: ActionKind::Dismiss,
+                            }),
+                            None,
+                        )
+                    } else {
+                        (true, None, None)
+                    }
+                }
                 CaptureKind::Scrolling {
                     scroll,
                     start_pos,
@@ -1364,12 +1584,77 @@ pub fn dispatch_input_with_scroll(
             pointer.clear(tree, damage, screen);
             (true, None, cancel_ev)
         }
+        RawInput::PointerHover { id: _, pos } => {
+            #[cfg(feature = "interactions")]
+            {
+                if pointer.active_id().is_some() {
+                    return (false, None, None);
+                }
+                let hit = if crate::node::HAS_OVERLAY_POOL {
+                    if let Some((_, hit_slot)) =
+                        hit_unblocked_modeless_overlays(tree, scope_root, pos)
+                    {
+                        Some(hit_slot)
+                    } else {
+                        hit_test_in_scope(tree, scope_root, pos)
+                    }
+                } else {
+                    hit_test_in_scope(tree, scope_root, pos)
+                };
+                let new_hover =
+                    hit.filter(|&s| is_interactive_leaf_or_row(&tree.nodes[s as usize]));
+                let old_hover = pointer.hovered_slot(tree);
+                if new_hover != old_hover {
+                    if let Some(old) = old_hover {
+                        damage.add(tree.nodes[old as usize].visible_rect, screen);
+                    }
+                    if let Some(new) = new_hover {
+                        damage.add(tree.nodes[new as usize].visible_rect, screen);
+                    }
+                    pointer.set_hovered_slot(tree, new_hover);
+                    return (true, None, None);
+                }
+                (false, None, None)
+            }
+            #[cfg(not(feature = "interactions"))]
+            {
+                let _ = pos;
+                (false, None, None)
+            }
+        }
     }
+}
+
+fn is_in_unblocked_modeless_overlay(tree: &RetainedTree, slot: u16, scope_root: u16) -> bool {
+    if !crate::node::HAS_OVERLAY_POOL || tree.overlay_len() == 0 {
+        return false;
+    }
+    let modal_slot = tree.modal.get_u16();
+    let mut above_modal = modal_slot != Some(scope_root);
+    for link in tree.overlay_slots() {
+        let Some(ov) = link.get_u16() else {
+            continue;
+        };
+        if Some(ov) == modal_slot {
+            above_modal = true;
+            continue;
+        }
+        if above_modal
+            && !tree.nodes[ov as usize].props.overlay_policy().traps_focus()
+            && tree.is_descendant_of(slot, ov)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[inline]
 fn capture_id_in_scope(tree: &RetainedTree, id: NodeId, scope_root: u16) -> Option<u16> {
-    if tree.is_id_valid(id) && tree.is_descendant_of(id.slot(), scope_root) {
+    if tree.is_id_valid(id)
+        && (tree.is_descendant_of(id.slot(), scope_root)
+            || is_in_unblocked_modeless_overlay(tree, id.slot(), scope_root))
+    {
         Some(id.slot())
     } else {
         None
@@ -1580,9 +1865,23 @@ fn apply_scroll_drag(
     let max_scroll = sv.scroll_limit().unwrap_or(0);
     let new_offset = desired_offset.clamp(0, max_scroll);
     if new_offset != sv.scroll_y {
+        if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
+            for i in 0..tree.overlay_len() {
+                if let Some(s) = tree.overlay_slots()[i].get() {
+                    damage.add(tree.nodes[s].visible_rect, screen);
+                }
+            }
+        }
         tree.nodes[scroll_slot as usize].scroll_y = new_offset;
         relayout_scroll_subtree(tree, scroll_slot, screen);
         damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
+        if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
+            for i in 0..tree.overlay_len() {
+                if let Some(s) = tree.overlay_slots()[i].get() {
+                    damage.add(tree.nodes[s].visible_rect, screen);
+                }
+            }
+        }
     }
 }
 
@@ -1662,11 +1961,29 @@ pub fn is_interactive_leaf_or_row(n: &crate::node::RetainedNode) -> bool {
 
 fn pointer_hits_slot(tree: &RetainedTree, slot: u16, pos: Point) -> bool {
     let n = &tree.nodes[slot as usize];
-    n.occupied
-        && tree.is_effectively_enabled_and_visible(slot)
-        && tree
-            .hit_point(slot, pos)
-            .is_some_and(|p| n.layout_rect.intersect(n.clip_rect).contains_point(p))
+    if !n.occupied || !tree.is_effectively_enabled_and_visible(slot) {
+        return false;
+    }
+    if tree
+        .hit_point(slot, pos)
+        .is_some_and(|p| n.layout_rect.intersect(n.clip_rect).contains_point(p))
+    {
+        return true;
+    }
+    #[cfg(feature = "interactions")]
+    {
+        let slop = u32::from(tree.layout_extras.hit_slop(n.key));
+        if slop > 0
+            && let Some(p) = tree.local_point(slot, pos)
+        {
+            return n
+                .layout_rect
+                .expand(slop)
+                .intersect(n.clip_rect)
+                .contains_point(p);
+        }
+    }
+    false
 }
 
 fn find_scroll_ancestor(tree: &RetainedTree, slot: u16, scope_root: u16) -> Option<u16> {
@@ -1722,21 +2039,84 @@ fn scroll_for_drag(
     nearest
 }
 
+fn hit_unblocked_modeless_overlays(
+    tree: &RetainedTree,
+    scope_root: u16,
+    pos: Point,
+) -> Option<(u16, u16)> {
+    if !crate::node::HAS_OVERLAY_POOL || tree.overlay_len() == 0 {
+        return None;
+    }
+    let modal_slot = tree.modal.get_u16();
+    let is_modal = modal_slot == Some(scope_root);
+    let mut done: u16 = 0;
+    for _ in 0..tree.overlay_len() {
+        let mut best: Option<(i16, usize, u16)> = None;
+        for (idx, link) in tree.overlay_slots().iter().enumerate() {
+            if (done & (1u16 << idx)) != 0 {
+                continue;
+            }
+            let Some(ov) = link.get_u16() else {
+                continue;
+            };
+            #[cfg(feature = "overlays")]
+            let z = i16::from(tree.layout_extras.z_index(tree.nodes[ov as usize].key));
+            #[cfg(not(feature = "overlays"))]
+            let z = 0i16;
+            if best.is_none_or(|(bz, bidx, _)| z > bz || (z == bz && idx > bidx)) {
+                best = Some((z, idx, ov));
+            }
+        }
+        let Some((_, idx, ov)) = best else {
+            break;
+        };
+        done |= 1u16 << idx;
+        if is_modal && Some(ov) == modal_slot {
+            break;
+        }
+        let n = &tree.nodes[ov as usize];
+        if !n.occupied
+            || !n.props.visible()
+            || !n.props.enabled()
+            || n.props.overlay_policy().traps_focus()
+        {
+            continue;
+        }
+        if let Some(hit) = hit_test_in_scope(tree, ov, pos) {
+            return Some((ov, hit));
+        }
+    }
+    None
+}
+
+#[cfg(any(feature = "overlays", feature = "layout-plus"))]
+fn min_child_z_focus(tree: &RetainedTree, parent_kind: NodeKind, first_child: SlotLink) -> i16 {
+    let mut best = 256i16;
+    let mut link = first_child;
+    while let Some(idx) = link.get() {
+        let cn = &tree.nodes[idx];
+        if cn.occupied
+            && cn.props.visible()
+            && (!crate::node::HAS_OVERLAY_POOL || cn.kind != NodeKind::Modal)
+        {
+            best = best.min(tree.child_effective_z(parent_kind, cn));
+        }
+        link = cn.next_sibling;
+    }
+    best
+}
+
 pub fn hit_test_in_scope(tree: &RetainedTree, scope_root: u16, pos: Point) -> Option<u16> {
     if (scope_root as usize) >= MAX_NODES || !tree.nodes[scope_root as usize].occupied {
         return None;
     }
     let modal_skip = tree.root.get_u16() == Some(scope_root);
-    let mut order = [0u8; MAX_NODES];
+    let mut order = [0 as crate::capacity::RawSlot; MAX_NODES];
     let mut order_len = 0usize;
 
     let mut stack = [WalkCursor::EMPTY; MAX_DEPTH + 2];
     let mut sp = 0usize;
-    stack[sp] = WalkCursor {
-        slot: scope_root as u8,
-        entered: false,
-        next_child: SlotLink::NONE,
-    };
+    stack[sp] = WalkCursor::enter(scope_root);
     sp += 1;
 
     while sp > 0 {
@@ -1745,52 +2125,116 @@ pub fn hit_test_in_scope(tree: &RetainedTree, scope_root: u16, pos: Point) -> Op
         let n = &tree.nodes[slot];
 
         if !stack[top].entered {
-            if !n.occupied || !n.props.visible() || (modal_skip && n.kind == NodeKind::Modal) {
+            let skip_modal = n.kind == NodeKind::Modal
+                && ((modal_skip && n.props.overlay_policy().traps_focus())
+                    || (crate::node::HAS_OVERLAY_POOL && slot as u16 != scope_root));
+            if !n.occupied || !n.props.visible() || skip_modal {
                 sp -= 1;
                 continue;
             }
-            order[order_len] = slot as u8;
+            order[order_len] = slot as crate::capacity::RawSlot;
             order_len += 1;
             stack[top].entered = true;
             stack[top].next_child = n.first_child;
+            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+            {
+                stack[top].cur_z = min_child_z_focus(tree, n.kind, n.first_child);
+                stack[top].next_z = 256;
+            }
         } else {
-            let Some(ch) = stack[top].next_child.get() else {
+            let mut next_link = stack[top].next_child;
+            let mut found = None;
+            while let Some(ch) = next_link.get() {
+                let cn = &tree.nodes[ch];
+                if cn.occupied
+                    && cn.props.visible()
+                    && (!crate::node::HAS_OVERLAY_POOL || cn.kind != NodeKind::Modal)
+                {
+                    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+                    {
+                        let cz = tree.child_effective_z(n.kind, cn);
+                        if cz == stack[top].cur_z {
+                            found = Some((ch, cn.next_sibling));
+                            break;
+                        } else if cz > stack[top].cur_z && cz < stack[top].next_z {
+                            stack[top].next_z = cz;
+                        }
+                    }
+                    #[cfg(not(any(feature = "overlays", feature = "layout-plus")))]
+                    {
+                        found = Some((ch, cn.next_sibling));
+                        break;
+                    }
+                }
+                next_link = cn.next_sibling;
+            }
+            #[cfg(any(feature = "overlays", feature = "layout-plus"))]
+            if found.is_none() && stack[top].next_z <= i16::from(i8::MAX) {
+                stack[top].cur_z = stack[top].next_z;
+                stack[top].next_z = 256;
+                stack[top].next_child = tree.nodes[slot].first_child;
+                continue;
+            }
+            let Some((ch, after)) = found else {
                 sp -= 1;
                 continue;
             };
-            stack[top].next_child = tree.nodes[ch].next_sibling;
+            stack[top].next_child = after;
             if sp < stack.len() {
-                stack[sp] = WalkCursor {
-                    slot: ch as u8,
-                    entered: false,
-                    next_child: SlotLink::NONE,
-                };
+                stack[sp] = WalkCursor::enter(ch as u16);
                 sp += 1;
             }
         }
     }
 
-    for &slot_u8 in order[..order_len].iter().rev() {
-        let slot = slot_u8 as usize;
+    #[cfg(feature = "interactions")]
+    let mut best_slop: Option<(u16, i64)> = None;
+    for &slot_raw in order[..order_len].iter().rev() {
+        let slot = slot_raw as usize;
         let n = &tree.nodes[slot];
         if !n.props.enabled() {
             continue;
         }
-        let hit_box = n.layout_rect.intersect(n.clip_rect);
-        if !tree
-            .hit_point(slot as u16, pos)
-            .is_some_and(|p| hit_box.contains_point(p))
+        if !(is_interactive_leaf_or_row(n)
+            || matches!(n.kind, NodeKind::ScrollY | NodeKind::ScrollX)
+            || (n.kind == NodeKind::Modal && n.props.overlay_policy().traps_focus()))
         {
             continue;
         }
-        if is_interactive_leaf_or_row(n)
-            || matches!(
-                n.kind,
-                NodeKind::ScrollY | NodeKind::ScrollX | NodeKind::Modal
-            )
+        let hit_box = n.layout_rect.intersect(n.clip_rect);
+        if tree
+            .hit_point(slot as u16, pos)
+            .is_some_and(|p| hit_box.contains_point(p))
         {
             return Some(slot as u16);
         }
+        #[cfg(feature = "interactions")]
+        {
+            let slop = u32::from(tree.layout_extras.hit_slop(n.key));
+            if slop > 0
+                && let Some(p) = tree.local_point(slot as u16, pos)
+                && n.layout_rect
+                    .expand(slop)
+                    .intersect(n.clip_rect)
+                    .contains_point(p)
+            {
+                let cx = i64::from(n.layout_rect.x) + i64::from(n.layout_rect.w) / 2;
+                let cy = i64::from(n.layout_rect.y) + i64::from(n.layout_rect.h) / 2;
+                let dx = i64::from(p.x) - cx;
+                let dy = i64::from(p.y) - cy;
+                let dist2 = dx * dx + dy * dy;
+                if best_slop.is_none_or(|(_, best)| dist2 < best) {
+                    best_slop = Some((slot as u16, dist2));
+                }
+            }
+        }
     }
-    None
+    #[cfg(feature = "interactions")]
+    {
+        best_slop.map(|(slot, _)| slot)
+    }
+    #[cfg(not(feature = "interactions"))]
+    {
+        None
+    }
 }
