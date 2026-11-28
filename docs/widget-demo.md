@@ -155,3 +155,29 @@ python tools/build-ui.py --app apps/liuli-widget-demo/Cargo.toml --app-features 
 python tools/build-ui.py --app apps/liuli-widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --showcase --replay apps/liuli-widget-demo/tests/fixtures/h743-motion.trace --scanout target/motion-flip.rgb565
 python boards/fk743m2-iit6/jlink.py --speed 12000 --motion-gallery target/motion-flip.rgb565
 ```
+
+## 三块屏幕上的同一份菜单
+
+彩屏在「控件 → 选单」展示共享页面，U545 上电即进入该页。标题和进度条共用一行，菜单占余下高度，底部说明跟随字体测量。彩屏主题给进度条设置高度样式，进入子级时播放 260 ms 的上浮转场。窄屏显示一级，宽屏可以同时操作父、子两栏。单色后端在同一组控件上使用焦点、滚动、按压和进度弹簧。[声明与后端选择](sdk.md#跨屏菜单页面) · [OLED 实板数据](nucleo-u545re-q.md)
+
+S3 的自动回放固件在启动时将随包的竖屏输入轨迹送入引擎。每个检查点等待整屏 RGB565 提交完成，输出 FNV-1a 摘要。用相同版本和增强配置生成桌面可执行文件，再将串口记录与桌面对照。日常固件的构建命令省略 `--menu-replay`。
+
+```sh
+python tools/build-ui.py --app apps/liuli-widget-demo/Cargo.toml --app-features desktop,enhanced --action build --locked --offline -- --bin liuli-widget-demo --release
+python boards/waveshare-s3-amoled/build.py --profile widget-demo --menu-replay --offline
+python boards/waveshare-s3-amoled/verify-menu.py --log s3-serial.log --demo target/release/liuli-widget-demo --trace apps/liuli-widget-demo/tests/fixtures/portrait-menu.trace
+```
+
+2026-11-28 在 240×536 S3 上得到 8 组与桌面一致的整屏摘要。进入子菜单后，1,280 ms 的转场中间帧为 `6eb6e8f4`，1,732 ms 的停稳帧为 `05333521`。选择 75% 并返回根级后为 `8fc69f83`。记录验证到显示总线提交。
+
+H743 的页脚显示实时采样值和编译时节点上限。横屏轨迹在首页点按「暂停」后进入菜单，桌面参考程序使用与板端一致的 800×480 展台容量规划。这样可以连同页脚一起核对整屏。桌面回放另检查菜单转场的中间帧和停稳帧。Windows 的桌面可执行文件名带 `.exe`。
+
+```sh
+python tools/build-ui.py --app apps/liuli-widget-demo/Cargo.toml --app-features desktop,enhanced --plan-arg showcase --plan-arg 800 --plan-arg 480 --action build --locked --offline -- --bin liuli-widget-demo --release
+target/release/liuli-widget-demo --showcase --size 800x480 --replay apps/liuli-widget-demo/tests/fixtures/h743-menu.trace --scanout target/h743-menu.rgb565
+python boards/fk743m2-iit6/build.py --backend st-hal --profile enhanced --diagnostics --offline --out target/menu-h743
+python boards/fk743m2-iit6/jlink.py --ram-writer --diagnostics --speed 1000 --flash target/menu-h743/widget-demo.bin
+python boards/fk743m2-iit6/jlink.py --speed 100 --widget-samples apps/liuli-widget-demo/tests/fixtures/h743-menu.trace target/h743-menu.rgb565 --full-scanout
+```
+
+2026-11-29 在 FK743M2-IIT6 上验证了 HAL+LL 增强诊断固件。Flash 全镜像 1,246,804 B，CRC32 为 `9d080f23`。启动时识别到 GT911。自动输入进入子菜单、选择 75% 并返回根级后，实板显存与桌面参考的 768,000 字节全部一致，SHA-256 为 `5b689866e28d5549eee368e813e5632ce78059c4ea0e7b0551b82477a666d57f`。

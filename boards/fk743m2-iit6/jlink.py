@@ -229,6 +229,7 @@ def main():
     p.add_argument("--motion-gallery", type=Path, metavar="SCANOUT",
                    help="exercise the H743 showcase gallery against the desktop h743-motion.trace scanout")
     p.add_argument("--themed-motion", nargs=2, type=Path, metavar=("TRACE","SCANOUT"), help="replay the Motion style fixture and compare its full content pane")
+    p.add_argument("--full-scanout", action="store_true", help="compare all 480 rows of the widget sample replay")
     p.add_argument("--widget-samples", nargs=2, type=Path, metavar=("TRACE", "SCANOUT"),
                    help="replay the widget catalog trace and compare its content pane")
     p.add_argument("--startup-focus", type=Path, metavar="DESKTOP_DEMO",
@@ -281,7 +282,8 @@ def main():
             showcase_trace(c, uid, *args.themed_motion, 4, "Motion")
         if args.widget_samples:
             from probe import showcase_trace
-            showcase_trace(c, uid, *args.widget_samples, 5, "Widget samples")
+            showcase_trace(c, uid, *args.widget_samples, 5, "Widget samples",
+                           compare_rows=480 if args.full_scanout else 430)
         if args.startup_focus:
             from probe import startup_focus
             startup_focus(c, uid, args.startup_focus)

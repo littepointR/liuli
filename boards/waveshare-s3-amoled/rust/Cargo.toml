@@ -39,6 +39,7 @@ opt-level = 3
 
 [features]
 diagnostics=[]
+menu-replay=["widget-demo","diagnostics"]
 effects-benchmark=["widget-demo","diagnostics"]
 input-trace=[]
 enhanced=["liuli/enhanced"]

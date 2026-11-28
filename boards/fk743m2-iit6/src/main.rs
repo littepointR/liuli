@@ -222,6 +222,7 @@ async fn run() -> Result<(), u32> {
                     4 => RawInput::PointerCancel { id },
                     7 => RawInput::Nav(NavDir::Next),
                     8 => RawInput::Nav(NavDir::Prev),
+                    9 => RawInput::Back,
                     _ => return Err(21),
                 };
                 ui.handle_input(ev, event_time).map_err(|_| 19u32)?;

@@ -1,5 +1,49 @@
 use std::{env, path::PathBuf};
 fn main() {
+    if env::var_os("CARGO_FEATURE_MENU_REPLAY").is_some() {
+        use std::fmt::Write;
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let file = ["apps/liuli-widget-demo", "liuli-widget-demo"]
+            .iter()
+            .map(|dir| root.join(dir).join("tests/fixtures/portrait-menu.trace"))
+            .find(|p| p.is_file())
+            .expect("packaged portrait menu fixture");
+        println!("cargo:rerun-if-changed={}", file.display());
+        let trace = std::fs::read_to_string(file).unwrap();
+        let mut lines = trace.lines();
+        assert_eq!(lines.next(), Some("liuli-trace 1"));
+        let mut output = String::from("&[");
+        for line in lines {
+            let (ms, event) = line.split_once(' ').unwrap();
+            let ms: u32 = ms.parse().unwrap();
+            let input = match event {
+                "tick" => "None".into(),
+                "kind=back" => "Some(RawInput::Back)".into(),
+                _ => {
+                    let fields: std::collections::BTreeMap<_, _> = event
+                        .split('&')
+                        .map(|kv| kv.split_once('=').unwrap())
+                        .collect();
+                    assert_eq!(fields["v"], "1");
+                    let kind = match fields["kind"] {
+                        "down" => "PointerDown",
+                        "up" => "PointerUp",
+                        _ => panic!("unsupported menu trace event"),
+                    };
+                    let x: i32 = fields["x"].parse().unwrap();
+                    let y: i32 = fields["y"].parse().unwrap();
+                    format!("Some(RawInput::{kind}{{id:PointerId(0),pos:Point::new({x},{y})}})")
+                }
+            };
+            writeln!(output, "({ms},{input}),").unwrap();
+        }
+        output.push(']');
+        std::fs::write(
+            PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("menu_steps.rs"),
+            output,
+        )
+        .unwrap();
+    }
     if env::var_os("CARGO_FEATURE_BENCHMARK").is_none() {
         return;
     }

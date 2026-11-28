@@ -234,6 +234,10 @@ int board_sleep_cycle(void) {
   return err;
 }
 int64_t board_now_us(void) { return esp_timer_get_time(); }
+void board_menu_frame(unsigned ms,unsigned depth,unsigned value,unsigned digest,int64_t elapsed) {
+  ESP_LOGI("liuli","menu_replay ms=%u depth=%u value=%u fnv=%08x update_present_us=%lld",
+           ms,depth,value,digest,(long long)elapsed);
+}
 void board_wait(void) { vTaskDelay(pdMS_TO_TICKS(10)); }
 // Return true when the next loop should read the touch controller.
 int board_wait_input(uint32_t deadline_ms, uint32_t since_read_ms, int active) {

@@ -24,6 +24,11 @@ mod application {
     }
 }
 use application::BoardApp;
+#[cfg(all(
+    feature = "menu-replay",
+    not(any(feature = "benchmark", feature = "effects-benchmark"))
+))]
+mod menu_replay;
 
 #[cfg(feature = "benchmark")]
 mod benchmark;
@@ -113,7 +118,7 @@ trait FrameGlyphs: GlyphPixels {
 impl FrameGlyphs for InlinePixels {}
 fn present(
     e: &mut Engine<'_, '_, BoardApp>,
-    target: &mut Display<'_>,
+    target: &mut impl DisplaySink<Error = ()>,
     scratch: &mut [u16],
     glyphs: &mut impl FrameGlyphs,
 ) -> Result<PresentStatus, ()> {
@@ -167,7 +172,14 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     #[cfg(not(feature = "enhanced"))]
     let mut glyphs = InlinePixels;
     let initial = unsafe { board_now_us() };
-    let now = InstantMs(initial as u64 / 1000);
+    let now = if cfg!(all(
+        feature = "menu-replay",
+        not(any(feature = "benchmark", feature = "effects-benchmark"))
+    )) {
+        InstantMs(0)
+    } else {
+        InstantMs(initial as u64 / 1000)
+    };
     let storage_ptr = &raw mut STORAGE;
     let scratch_ptr = &raw mut SCRATCH;
     let wire_ptr = &raw mut WIRE;
@@ -217,6 +229,23 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     if effects_benchmark::run(&mut engine, &mut display, scratch, &mut glyphs, now).is_err() {
         return -8;
     }
+    #[cfg(all(
+        feature = "menu-replay",
+        not(any(feature = "benchmark", feature = "effects-benchmark"))
+    ))]
+    if menu_replay::run(&mut engine, &mut display, scratch, &mut glyphs).is_err() {
+        return -9;
+    }
+    #[cfg(all(
+        feature = "menu-replay",
+        not(any(feature = "benchmark", feature = "effects-benchmark"))
+    ))]
+    let clock_offset = menu_replay::end_ms() - unsafe { board_now_us() } / 1000;
+    #[cfg(not(all(
+        feature = "menu-replay",
+        not(any(feature = "benchmark", feature = "effects-benchmark"))
+    )))]
+    let clock_offset = 0;
     let mut tracker = TouchTracker::<2>::new();
     let mut read_touch = true;
     let mut last_read = now;
@@ -225,7 +254,7 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     let mut trace = input_trace::Recorder::start(now);
     loop {
         let start = unsafe { board_now_us() };
-        let now = InstantMs(start as u64 / 1000);
+        let now = InstantMs((start / 1000 + clock_offset) as u64);
         let mut points = [Contact::default(); 2];
         let status = if read_touch {
             last_read = now;
@@ -274,7 +303,7 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
             Ok(_) => {}
             Err(_) => return -5,
         }
-        let after = InstantMs(unsafe { board_now_us() } as u64 / 1000);
+        let after = InstantMs((unsafe { board_now_us() } / 1000 + clock_offset) as u64);
         let deadline_ms = match engine.wakeup(after) {
             NextWakeup::Now => 0,
             NextWakeup::At(t) => t.0.saturating_sub(after.0).min(u64::from(u32::MAX - 1)) as u32,

@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--rust-only", action="store_true")
     parser.add_argument("--effects-benchmark",action="store_true",help="exercise the widget demo with a fixed clock and report on-board timings")
     parser.add_argument("--trace-input", action="store_true", help="stream accepted inputs and clock advances over the debug serial port")
+    parser.add_argument("--menu-replay", action="store_true", help="replay the portrait gallery menu fixture on the real LCD")
     parser.add_argument("--diagnostics", action="store_true", help="collect frame, bus, and heap metrics")
     parser.add_argument("--touch-irq", type=int, metavar="GPIO", help="wired FT3168 interrupt input")
     parser.add_argument("--touch-poll-ms", type=int, default=10)
@@ -31,7 +32,11 @@ def main():
     command = ["cargo", "+esp", "build", "-Zbuild-std=" + components, "--locked",
                "--target", TARGET, "--release", "--ignore-rust-version", "--target-dir", str(out / "rust")]
     features = [] if args.profile == "basic" else [args.profile]
-    diagnostics = args.diagnostics or args.effects_benchmark or args.profile in ("benchmark", "sleep-benchmark")
+    diagnostics = args.diagnostics or args.effects_benchmark or args.menu_replay or args.profile in ("benchmark", "sleep-benchmark")
+    if args.menu_replay:
+        if args.profile != "widget-demo" or args.effects_benchmark:
+            parser.error("--menu-replay requires the widget-demo showcase")
+        features.append("menu-replay")
     if args.diagnostics:
         features.append("diagnostics")
     if args.effects_benchmark:

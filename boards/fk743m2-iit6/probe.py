@@ -178,10 +178,11 @@ def showcase_trace(commander, uid, trace, reference, page, label, observe=None, 
             if query != "tick":
                 event = dict(parse_qsl(query, strict_parsing=True))
                 kind = event["kind"]
-                if kind in ("next", "prev"):
-                    issue(link, seq, 7 if kind == "next" else 8)
+                key_inputs = {"cancel": 4, "next": 7, "prev": 8, "back": 9}
+                if kind in key_inputs:
+                    issue(link, seq, key_inputs[kind])
                 else:
-                    action = {"down":1, "up":2, "move":3, "cancel":4}[kind]
+                    action = {"down": 1, "up": 2, "move": 3}[kind]
                     issue(link, seq, action, int(event["x"]) | int(event["y"]) << 16)
             if observe is not None:
                 observe(link, kind)
