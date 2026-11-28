@@ -674,7 +674,7 @@ pub fn paint_multi_line_editor<const CAP: usize>(
     };
     canvas.rounded_rect(Rect::new(0, 0, sz.width, sz.height), bg, 4, Some(border), 1)?;
 
-    let line_h = 18i32;
+    let line_h = (canvas.line_height(props.font()) as i32).max(12);
     let pad = 6i32;
     let (cur_line, cur_col) = state.cursor_line_col();
     let max_rows = ((sz.height as i32 - pad * 2) / line_h).max(1) as usize;
@@ -682,6 +682,10 @@ pub fn paint_multi_line_editor<const CAP: usize>(
         .scroll_line
         .max(cur_line.saturating_add(1).saturating_sub(max_rows));
     let inner_w = sz.width.saturating_sub((pad * 2) as u32) as u16;
+    let font = props.font();
+    let node_text = canvas.node_text_str();
+    let can_subtext = !node_text.is_empty() && node_text == state.text();
+    let base_ptr = state.text().as_ptr() as usize;
 
     for (line_idx, line) in state.text().split('\n').enumerate() {
         if line_idx < first_line {
@@ -693,32 +697,49 @@ pub fn paint_multi_line_editor<const CAP: usize>(
         }
         let y = pad + vis_row as i32 * line_h;
         if !line.is_empty() {
-            // Paint line chunk cleanly using inline_text for zero-alloc slice rendering (<=12B chunks).
-            let mut x = pad;
-            let mut rest = line;
-            while !rest.is_empty() && x < sz.width as i32 - pad {
-                let mut take = rest.len().min(12);
-                while !rest.is_char_boundary(take) {
-                    take -= 1;
+            if can_subtext {
+                let start_off = (line.as_ptr() as usize).saturating_sub(base_ptr);
+                if let (Ok(s), Ok(l)) = (u16::try_from(start_off), u16::try_from(line.len())) {
+                    canvas.line_text(
+                        Point::new(pad, y),
+                        s,
+                        l,
+                        font,
+                        props.fg,
+                        u32::from(inner_w),
+                        TextAlign::Start,
+                    )?;
                 }
-                if take == 0 {
-                    break;
+            } else {
+                // Chunk fallback when caller did not mirror state text into NodeProps::text.
+                let mut x = pad;
+                let mut rest = line;
+                while !rest.is_empty() && x < sz.width as i32 - pad {
+                    let mut take = rest.len().min(12);
+                    while !rest.is_char_boundary(take) {
+                        take -= 1;
+                    }
+                    if take == 0 {
+                        break;
+                    }
+                    let seg = &rest[..take];
+                    canvas.text(
+                        Rect::new(x, y, u32::from(inner_w), line_h as u32),
+                        seg,
+                        props.fg,
+                        font,
+                        TextAlign::Start,
+                    )?;
+                    let adv = canvas.measure_text(font, seg, u32::from(inner_w)).width as i32;
+                    x += adv.max(1);
+                    rest = &rest[take..];
                 }
-                let seg = &rest[..take];
-                canvas.text(
-                    Rect::new(x, y, u32::from(inner_w), line_h as u32),
-                    seg,
-                    props.fg,
-                    props.font(),
-                    TextAlign::Start,
-                )?;
-                x += (seg.chars().count() as i32) * 8;
-                rest = &rest[take..];
             }
         }
         if paint_state.focused && line_idx == cur_line {
-            let prefix_chars = line[..cur_col.min(line.len())].chars().count() as i32;
-            let cx = (pad + prefix_chars * 8).min(sz.width as i32 - pad);
+            let prefix = &line[..cur_col.min(line.len())];
+            let prefix_w = canvas.measure_text(font, prefix, u32::MAX).width as i32;
+            let cx = (pad + prefix_w).min(sz.width as i32 - pad);
             canvas.fill(
                 Rect::new(cx, y, 2, (line_h - 2).max(4) as u32),
                 props.accent,

@@ -420,6 +420,14 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 - **实时性能分析与文件监听**：`host/liuli-sim` 提供 `FrameProfile`（保留最近 64 帧耗时与脏面积统计，`GET /api/profile`）与 `FileWatcher`（通过 `PreviewServer::watch_path` 注册，暴露 `GET /api/watch`）；浏览器预览面板提供“性能 HUD”开关与自动刷新轮询。
 - **设计到代码**：参见 [Figma 设计到代码工作流](figma-workflow.md)。
 
+### 8. 第三方设计系统扩展缝（`design-system` 特性）
+启用 `design-system`（或按需开启 `overlays`、`surfaces`、`part-painters`、`interactions`、`layout-plus`、`scroll-coord`）后，应用与控件包可完全通过公开接口构建任意风格规范（含 MD1 等）：
+- **多层弹层与锚定气泡**：`Children::overlay(key, OverlayPolicy::{Modal, LightDismiss, Modeless}, ...)`、`Children::set_anchor(key, AnchorSpec)`、`Children::set_z_index(key, z)` 与嵌套模态焦点栈。
+- **质感表面与圆角**：`CornerRadii` 四角独立圆角、`SurfaceStyle::with_dual_shadow`、`PressDepth::lift`、`SurfaceStyle::reveal`、`BitmapView::cropped` + `ImageFit`。
+- **Part 定制与交互扩展**：`WidgetPart::{Background, Foreground}`、`WidgetBehavior`（`measure` / `layout` / `paint` / `on_pointer`）、`WidgetCanvas::{measure_text, ascent, line_height, line_text}`、`RawInput::PointerHover` / `VisualState::HOVERED`、`StateMotionMask` 多通道并发状态动效、`Children::set_hit_slop` / `set_paint_overflow` 与抬手保留 `PaintState::press_origin`。
+- **高级布局与物理联动**：`Align::Baseline`、`AspectRatio`（`set_aspect_ratio`）、`ScrollY` 粘性吸顶（`set_sticky`）、`HeroTransition` + `LayoutContext::{previous_rect, current_rect}`、`Presence` / `presence(...)`、`SpringDetents` 与 `App::NESTED_SCROLL`（`on_pre_scroll` / `on_overscroll` / `on_scroll_update`）。
+- **设计系统控件扩展**：`liuli_widgets::{ink, scroll_ext, overlays, physics}` 提供 `RIPPLE_PAINTER` / `with_ink_ripple`、`CollapsingHeader`、`PullToRefresh`、`OverscrollGlow`、`HeightCache` / `variable_virtual_list`、`anchored_popover` / `anchored_dropdown`、`BottomSheet`、`NavigationDrawer` 与 `SwipeDismiss`。
+
 ## 版本与兼容性
 
 1.0.0 沿用 RC1 已冻结的应用、组件与资源接口。应用、控件、模拟器、资源工具和参考板使用同一个 SDK 版本。升级时先保留原 LF4 和应用回放，再在新 SDK 的供应目录中构建并核对它们。安装包自带 liuli-sim 命令，可在空目录内重放两个 v0.2 应用。打包验收会把 12 幅输出和原始 PPM 逐字节比较。

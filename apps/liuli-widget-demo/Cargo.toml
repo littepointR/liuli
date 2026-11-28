@@ -15,6 +15,7 @@ liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets", featu
 liuli-sim = { version = "=1.0.0", path = "../../host/liuli-sim", optional = true, default-features = false }
 
 [features]
+design-system = ["liuli/design-system", "liuli-widgets/design-system"]
 part-painters = ["liuli/part-painters"]
 desktop = ["dep:liuli-sim"]
 enhanced = ["liuli/enhanced"]

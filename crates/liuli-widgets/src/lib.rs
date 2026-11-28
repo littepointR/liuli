@@ -10,7 +10,15 @@ pub mod inputs;
 pub mod menu;
 #[cfg(feature = "menu")]
 pub use menu::{Menu, MenuItem, MenuOutcome, MenuPresentation, MenuState};
+#[cfg(feature = "design-system")]
+pub mod ink;
+#[cfg(feature = "design-system")]
+pub mod overlays;
+#[cfg(feature = "design-system")]
+pub mod physics;
 mod pinyin_dict;
+#[cfg(feature = "design-system")]
+pub mod scroll_ext;
 pub mod style;
 pub mod tabs;
 pub use tabs::{TabLayout, TabPage, Tabs, tab_strip, tabs, tabs_in_columns};
@@ -33,9 +41,22 @@ pub use ime::{
     paint_soft_keyboard, paint_text_box, soft_keyboard, soft_keyboard_on_pointer, text_box,
     text_box_on_pointer, text_box_with_focus,
 };
+#[cfg(feature = "design-system")]
+pub use ink::{RIPPLE_PAINTER, ink_part_style, with_ink_ripple};
 pub use inputs::{
     DropdownState, MultiLineState, RollerState, checkbox, dropdown, multi_line_editor,
     paint_checkbox, paint_multi_line_editor, paint_radio, paint_roller, radio, roller,
+};
+#[cfg(feature = "design-system")]
+pub use overlays::{
+    BottomSheet, NavigationDrawer, anchored_dropdown, anchored_dropdown_action, anchored_popover,
+};
+#[cfg(feature = "design-system")]
+pub use physics::SwipeDismiss;
+#[cfg(feature = "design-system")]
+pub use scroll_ext::{
+    CollapsingHeader, HeightCache, OverscrollGlow, PullToRefresh, paint_overscroll_glow,
+    variable_virtual_list,
 };
 pub use style::{ButtonVariant, Compositor, Elevation, Material, ResolvedSurface, SurfaceSpec};
 pub use theme::{Style, Theme, ThemePreset};

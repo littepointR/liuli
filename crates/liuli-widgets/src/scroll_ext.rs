@@ -1,0 +1,599 @@
+//! Scroll coordination and variable-height virtualization helpers (`design-system` feature).
+
+use core::num::NonZeroU16;
+use liuli::prelude::*;
+
+/// Coordinates a collapsible header with a scrollable child viewport via [`App::NESTED_SCROLL`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CollapsingHeader {
+    min_height: u16,
+    max_height: u16,
+    collapsed_px: u16,
+    expand_immediately: bool,
+}
+
+impl CollapsingHeader {
+    /// Construct an initially expanded header sizing between `min_height` and `max_height`.
+    #[inline]
+    pub const fn new(min_height: u16, max_height: u16) -> Self {
+        let lo = if min_height <= max_height {
+            min_height
+        } else {
+            max_height
+        };
+        Self {
+            min_height: lo,
+            max_height,
+            collapsed_px: 0,
+            expand_immediately: false,
+        }
+    }
+
+    /// Expand on any downward drag even while the child list still has positive scroll offset.
+    #[inline]
+    pub const fn with_immediate_expand(mut self, immediate: bool) -> Self {
+        self.expand_immediately = immediate;
+        self
+    }
+
+    #[inline]
+    pub const fn min_height(&self) -> u16 {
+        self.min_height
+    }
+
+    #[inline]
+    pub const fn max_height(&self) -> u16 {
+        self.max_height
+    }
+
+    #[inline]
+    pub const fn range_px(&self) -> u16 {
+        self.max_height.saturating_sub(self.min_height)
+    }
+
+    /// Visible header height in logical pixels.
+    #[inline]
+    pub const fn current_height(&self) -> u16 {
+        self.max_height.saturating_sub(self.collapsed_px)
+    }
+
+    /// Collapse progress in thousandths (`0` = expanded, `1000` = fully collapsed).
+    #[inline]
+    pub const fn progress_permille(&self) -> u16 {
+        let range = self.range_px();
+        if range == 0 {
+            0
+        } else {
+            ((self.collapsed_px as u32 * 1000) / range as u32) as u16
+        }
+    }
+
+    /// Snap the header directly to expanded (`false`) or collapsed (`true`).
+    #[inline]
+    pub fn set_collapsed(&mut self, collapsed: bool) {
+        self.collapsed_px = if collapsed { self.range_px() } else { 0 };
+    }
+
+    /// Feed incremental `delta` from [`App::on_pre_scroll`], returning `(consumed_delta, change)`.
+    pub fn on_pre_scroll(&mut self, delta: i32, scroll_offset: i32) -> (i32, Change) {
+        let range = i32::from(self.range_px());
+        if range == 0 || delta == 0 {
+            return (0, Change::Unchanged);
+        }
+        if delta > 0 {
+            let avail = range.saturating_sub(i32::from(self.collapsed_px));
+            let take = delta.min(avail).max(0);
+            if take == 0 {
+                return (0, Change::Unchanged);
+            }
+            self.collapsed_px = (i32::from(self.collapsed_px) + take) as u16;
+            (take, Change::View)
+        } else if self.expand_immediately || scroll_offset <= 0 {
+            let avail = i32::from(self.collapsed_px);
+            let take = (-delta).min(avail).max(0);
+            if take == 0 {
+                return (0, Change::Unchanged);
+            }
+            self.collapsed_px = (i32::from(self.collapsed_px) - take) as u16;
+            (-take, Change::View)
+        } else {
+            (0, Change::Unchanged)
+        }
+    }
+
+    /// Render the header container sized to [`Self::current_height`], passing `progress_permille` to `f`.
+    pub fn view<F>(
+        &self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        props: NodeProps,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'_, '_>, u16) -> Result<(), BuildError>,
+    {
+        let p = self.progress_permille();
+        ui.column(
+            key,
+            NodeProps {
+                height: Length::Px(u32::from(self.current_height())),
+                ..props
+            },
+            |col| f(col, p),
+        )
+    }
+}
+
+/// Top-edge pull-to-refresh state and animated indicator helper backed by [`App::on_overscroll`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PullToRefresh {
+    threshold_px: u16,
+    max_pull_px: u16,
+    pull_q8: i32,
+    start_q8: i32,
+    target_q8: i32,
+    refreshing: bool,
+    playback: Playback,
+}
+
+impl PullToRefresh {
+    #[inline]
+    pub const fn new(threshold_px: u16, max_pull_px: u16) -> Self {
+        let th = if threshold_px == 0 { 1 } else { threshold_px };
+        let mx = if max_pull_px < th { th } else { max_pull_px };
+        Self {
+            threshold_px: th,
+            max_pull_px: mx,
+            pull_q8: 0,
+            start_q8: 0,
+            target_q8: 0,
+            refreshing: false,
+            playback: Playback::IDLE,
+        }
+    }
+
+    #[inline]
+    pub const fn pull_px(&self) -> u16 {
+        let px = (self.pull_q8 + 128) >> 8;
+        if px <= 0 { 0 } else { px as u16 }
+    }
+
+    #[inline]
+    pub const fn is_refreshing(&self) -> bool {
+        self.refreshing
+    }
+
+    /// Pull progress toward trigger threshold (`0..=1000`).
+    #[inline]
+    pub const fn progress_permille(&self) -> u16 {
+        let p = (self.pull_px() as u32 * 1000) / self.threshold_px as u32;
+        if p > 1000 { 1000 } else { p as u16 }
+    }
+
+    fn animate_to(&mut self, target_px: u16, now: InstantMs) {
+        self.start_q8 = self.pull_q8;
+        self.target_q8 = i32::from(target_px.min(self.max_pull_px)) * 256;
+        if self.start_q8 == self.target_q8 {
+            self.playback = Playback::IDLE;
+        } else {
+            self.playback.play(now, Timing::once(200));
+        }
+    }
+
+    /// Consume top overscroll delta from [`App::on_overscroll`].
+    /// Returns `(triggered_refresh, change)`.
+    pub fn on_overscroll(
+        &mut self,
+        unconsumed_delta: i32,
+        at_end: bool,
+        phase: ScrollPhase,
+        now: InstantMs,
+    ) -> (bool, Change) {
+        let max_q8 = i32::from(self.max_pull_px) * 256;
+        let thresh_q8 = i32::from(self.threshold_px) * 256;
+        let prev_px = self.pull_px();
+        match phase {
+            ScrollPhase::Begin | ScrollPhase::Move => {
+                if !at_end && unconsumed_delta < 0 {
+                    self.playback = Playback::IDLE;
+                    let step_q8 = (-unconsumed_delta).saturating_mul(256);
+                    let damped_q8 = if self.pull_q8 >= thresh_q8 {
+                        step_q8 / 2
+                    } else {
+                        step_q8
+                    };
+                    self.pull_q8 = self.pull_q8.saturating_add(damped_q8).min(max_q8);
+                } else if unconsumed_delta > 0 && self.pull_q8 > 0 {
+                    self.playback = Playback::IDLE;
+                    self.pull_q8 = self
+                        .pull_q8
+                        .saturating_sub(unconsumed_delta.saturating_mul(256))
+                        .max(0);
+                }
+                let changed = if self.pull_px() != prev_px {
+                    Change::View
+                } else {
+                    Change::Unchanged
+                };
+                (false, changed)
+            }
+            ScrollPhase::Release => {
+                if !self.refreshing && self.pull_px() >= self.threshold_px {
+                    self.refreshing = true;
+                    self.animate_to(self.threshold_px, now);
+                    (true, Change::View)
+                } else if self.pull_q8 > 0 {
+                    let target = if self.refreshing {
+                        self.threshold_px
+                    } else {
+                        0
+                    };
+                    self.animate_to(target, now);
+                    (false, Change::View)
+                } else {
+                    (false, Change::Unchanged)
+                }
+            }
+            ScrollPhase::Cancel => {
+                if self.pull_q8 > 0 {
+                    let target = if self.refreshing {
+                        self.threshold_px
+                    } else {
+                        0
+                    };
+                    self.animate_to(target, now);
+                    (false, Change::View)
+                } else {
+                    (false, Change::Unchanged)
+                }
+            }
+        }
+    }
+
+    /// Complete an active refresh cycle and animate the indicator closed.
+    pub fn finish_refresh(&mut self, now: InstantMs) {
+        self.refreshing = false;
+        self.animate_to(0, now);
+    }
+
+    /// Render the compact pull indicator strip when pulled or actively refreshing.
+    pub fn indicator_view(
+        &self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        label_key: Key,
+        idle_text: TextRef,
+        refreshing_text: TextRef,
+        theme: crate::Theme,
+    ) -> Result<(), BuildError> {
+        let h = self.pull_px();
+        if h == 0 && !self.refreshing {
+            return Ok(());
+        }
+        ui.row(
+            key,
+            NodeProps {
+                width: Length::Fill(1),
+                height: Length::Px(u32::from(h.max(if self.refreshing { 24 } else { 0 }))),
+                align_cross: Align::Center,
+                justify: Justify::Center,
+                gap: theme.spacing,
+                bg: Some(theme.surface_alt),
+                ..NodeProps::new()
+            },
+            |row| {
+                row.label(
+                    label_key,
+                    NodeProps {
+                        text: if self.refreshing {
+                            refreshing_text
+                        } else {
+                            idle_text
+                        },
+                        fg: theme.accent,
+                        font: theme.font,
+                        ..NodeProps::new()
+                    },
+                )
+            },
+        )
+    }
+}
+
+impl Animation for PullToRefresh {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let changed = self.playback.advance(now);
+        let p = Easing::EaseOutCubic.apply(i64::from(self.playback.progress()));
+        let next = i64::from(self.start_q8)
+            + (i64::from(self.target_q8) - i64::from(self.start_q8)) * p / 1000;
+        let prev = self.pull_q8;
+        self.pull_q8 = next.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        if self.playback.finished_at(now) {
+            self.pull_q8 = self.target_q8;
+            self.playback = Playback::IDLE;
+        }
+        changed || self.pull_q8 != prev
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.playback.next_wakeup(now)
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        self.playback.cancel(now);
+        self.pull_q8 = self.target_q8;
+    }
+}
+
+/// Edge-glow intensity tracker (`0..=1000`) for overscroll boundaries with smooth fade decay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OverscrollGlow {
+    top_permille: u16,
+    bottom_permille: u16,
+    start_top: u16,
+    start_bottom: u16,
+    decay: Playback,
+}
+
+impl OverscrollGlow {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            top_permille: 0,
+            bottom_permille: 0,
+            start_top: 0,
+            start_bottom: 0,
+            decay: Playback::IDLE,
+        }
+    }
+
+    #[inline]
+    pub const fn intensity(&self) -> (u16, u16) {
+        (self.top_permille, self.bottom_permille)
+    }
+
+    /// Accumulate edge overscroll intensity and decay smoothly on release/cancel.
+    pub fn on_overscroll(
+        &mut self,
+        unconsumed_delta: i32,
+        at_end: bool,
+        phase: ScrollPhase,
+        now: InstantMs,
+    ) -> Change {
+        match phase {
+            ScrollPhase::Begin | ScrollPhase::Move => {
+                let mag = unconsumed_delta.saturating_abs().min(80) as u16;
+                let boost = mag.saturating_mul(16);
+                let prev = self.intensity();
+                if !at_end && unconsumed_delta < 0 {
+                    self.decay = Playback::IDLE;
+                    self.top_permille = self.top_permille.saturating_add(boost).min(1000);
+                } else if at_end && unconsumed_delta > 0 {
+                    self.decay = Playback::IDLE;
+                    self.bottom_permille = self.bottom_permille.saturating_add(boost).min(1000);
+                }
+                if self.intensity() != prev {
+                    Change::View
+                } else {
+                    Change::Unchanged
+                }
+            }
+            ScrollPhase::Release | ScrollPhase::Cancel => {
+                if self.top_permille > 0 || self.bottom_permille > 0 {
+                    self.start_top = self.top_permille;
+                    self.start_bottom = self.bottom_permille;
+                    self.decay.play(now, Timing::once(220));
+                    Change::View
+                } else {
+                    Change::Unchanged
+                }
+            }
+        }
+    }
+}
+
+impl Animation for OverscrollGlow {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let changed = self.decay.advance(now);
+        let p = 1000
+            - Easing::EaseOutCubic
+                .apply(i64::from(self.decay.progress()))
+                .clamp(0, 1000) as i32;
+        let prev = self.intensity();
+        self.top_permille = ((i32::from(self.start_top) * p) / 1000) as u16;
+        self.bottom_permille = ((i32::from(self.start_bottom) * p) / 1000) as u16;
+        if self.decay.finished_at(now) {
+            self.top_permille = 0;
+            self.bottom_permille = 0;
+            self.decay = Playback::IDLE;
+        }
+        changed || self.intensity() != prev
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.decay.next_wakeup(now)
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        self.decay.cancel(now);
+        self.top_permille = 0;
+        self.bottom_permille = 0;
+    }
+}
+
+/// Draw subtle translucent overscroll glow bands along the top and/or bottom edges of `size`.
+pub fn paint_overscroll_glow(
+    canvas: &mut WidgetCanvas<'_>,
+    size: Size,
+    color: Rgb565,
+    top_permille: u16,
+    bottom_permille: u16,
+) -> Result<(), BuildError> {
+    if size.width == 0 || size.height == 0 {
+        return Ok(());
+    }
+    let paint_edge = |c: &mut WidgetCanvas<'_>, permille: u16, at_bottom: bool| {
+        if permille == 0 {
+            return Ok(());
+        }
+        let max_h = (size.height / 6).clamp(4, 18);
+        let band_h = ((u32::from(permille) * max_h) / 1000).clamp(2, max_h);
+        let alpha = ((u32::from(permille) * 6 + 500) / 1000).clamp(1, 6) as u8;
+        let y = if at_bottom {
+            size.height.saturating_sub(band_h) as i32
+        } else {
+            0
+        };
+        c.overlay(Rect::new(0, y, size.width, band_h), color, alpha)
+    };
+    paint_edge(canvas, top_permille, false)?;
+    paint_edge(canvas, bottom_permille, true)
+}
+
+/// Fixed-capacity prefix-height cache for variable-height virtualized scroll lists (`no_std`, zero heap).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeightCache<const N: usize> {
+    default_height: u16,
+    heights: [u16; N],
+}
+
+impl<const N: usize> HeightCache<N> {
+    #[inline]
+    pub const fn new(default_height: NonZeroU16) -> Self {
+        Self {
+            default_height: default_height.get(),
+            heights: [0; N],
+        }
+    }
+
+    #[inline]
+    pub const fn default_height(&self) -> u16 {
+        self.default_height
+    }
+
+    #[inline]
+    pub fn row_height(&self, index: usize) -> u16 {
+        self.heights
+            .get(index)
+            .copied()
+            .filter(|&h| h > 0)
+            .unwrap_or(self.default_height)
+    }
+
+    #[inline]
+    pub fn set_height(&mut self, index: usize, height: u16) {
+        if index < N {
+            self.heights[index] = height.max(1);
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self) {
+        self.heights.fill(0);
+    }
+
+    /// Total pixel height of `count` rows.
+    pub fn total_height(&self, count: usize) -> u32 {
+        let cached = count.min(N);
+        let mut total = 0u32;
+        for i in 0..cached {
+            total = total.saturating_add(u32::from(self.row_height(i)));
+        }
+        if count > N {
+            total = total.saturating_add(
+                (count - N)
+                    .min(u32::MAX as usize)
+                    .saturating_mul(usize::from(self.default_height))
+                    .min(u32::MAX as usize) as u32,
+            );
+        }
+        total
+    }
+
+    /// Vertical start coordinate of row `index`.
+    pub fn offset_of(&self, index: usize) -> u32 {
+        self.total_height(index)
+    }
+
+    /// Find `(first_index, row_start_y)` covering vertical `offset` within `count` rows.
+    pub fn index_at_offset(&self, offset: u32, count: usize) -> (usize, u32) {
+        let mut acc = 0u32;
+        let cached = count.min(N);
+        for i in 0..cached {
+            let h = u32::from(self.row_height(i));
+            if acc.saturating_add(h) > offset {
+                return (i, acc);
+            }
+            acc = acc.saturating_add(h);
+        }
+        if count > N {
+            let dh = u32::from(self.default_height.max(1));
+            let rem = offset.saturating_sub(acc);
+            let extra = (rem / dh) as usize;
+            let idx = (N + extra).min(count.saturating_sub(1));
+            let start = acc.saturating_add((idx - N) as u32 * dh);
+            return (idx, start);
+        }
+        (count.saturating_sub(1), acc)
+    }
+}
+
+/// Variable-height virtualized scroll list backed by [`HeightCache`].
+/// Materializes visible rows plus one overscan row on each side between leading and trailing spacers.
+#[allow(clippy::too_many_arguments)]
+pub fn variable_virtual_list<const N: usize>(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    cache: &HeightCache<N>,
+    offset: i32,
+    viewport: u16,
+    policy: ScrollPolicy,
+    mut row: impl FnMut(&mut Children<'_, '_>, u32, u16) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let total_count = count as usize;
+    let total_h = cache.total_height(total_count);
+    let max_scroll = total_h.saturating_sub(u32::from(viewport));
+    let y = (offset.max(0) as u32).min(max_scroll);
+    let (vis_start, _) = if total_count == 0 {
+        (0, 0)
+    } else {
+        cache.index_at_offset(y, total_count)
+    };
+    let first = vis_start.saturating_sub(1);
+    let first_y = cache.offset_of(first);
+    let view_bottom = y.saturating_add(u32::from(viewport));
+    let mut end = vis_start;
+    let mut cur_y = cache.offset_of(end);
+    while end < total_count && cur_y < view_bottom {
+        cur_y = cur_y.saturating_add(u32::from(cache.row_height(end)));
+        end += 1;
+    }
+    if end < total_count {
+        end += 1;
+    }
+    let after_h = total_h.saturating_sub(cache.offset_of(end));
+
+    let list_props = NodeProps {
+        scroll: Some(policy),
+        width: Length::Fill(1),
+        height: Length::Px(u32::from(viewport)),
+        align_cross: Align::Stretch,
+        ..NodeProps::new()
+    }
+    .initial_scroll_offset(y.min(i32::MAX as u32) as i32);
+
+    ui.scroll_y(keys[0], list_props, |list| {
+        let spacer = |height: u32| NodeProps {
+            width: Length::Px(1),
+            height: Length::Px(height),
+            ..NodeProps::new()
+        };
+        list.label(keys[1], spacer(first_y))?;
+        for idx in first..end {
+            let rh = cache.row_height(idx);
+            row(list, idx as u32, rh)?;
+        }
+        list.label(keys[2], spacer(after_h))
+    })
+}

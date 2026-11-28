@@ -17,3 +17,4 @@ liuli-sim={version="=1.0.0",path="../../host/liuli-sim",default-features=false}
 menu = ["liuli/controlled-scroll"]
 menu-motion = ["menu"]
 scene-planner = ["liuli/scene-planner"]
+design-system = ["liuli/design-system", "menu-motion"]
