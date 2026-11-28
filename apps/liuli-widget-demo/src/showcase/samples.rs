@@ -9,49 +9,31 @@ use liuli_widgets::{
 pub const LIST: Key = Key(720);
 pub const IMAGE: Key = Key(732);
 pub const TICKS: Key = Key(712);
-pub(super) const MENU: Key = Key(10000);
+pub(super) use liuli_menu_demo::MENU;
+use liuli_menu_demo::{PAGE, Setting, Values, with_menu};
 
-#[derive(Clone, Copy)]
-enum Setting {
-    Level(i16),
-    Glass,
+fn menu_theme(t: Theme, inverted: bool) -> Theme {
+    let t = if inverted {
+        t.with_colors(if t.background == Theme::LIGHT.background {
+            Theme::DARK.colors
+        } else {
+            Theme::LIGHT.colors
+        })
+    } else {
+        t
+    };
+    #[cfg(feature = "enhanced")]
+    let t = t.with_motion(widgets::Motion {
+        page: widgets::TransitionStyle::new(
+            widgets::TransitionKind::FloatUp,
+            260,
+            Easing::EaseOutCubic,
+        ),
+        ..t.motion
+    });
+    t
 }
 
-/// Build labels and checked states from business data; navigation is owned by the widget.
-fn with_menu<T>(
-    zh: bool,
-    value: i16,
-    glass: bool,
-    f: impl FnOnce(widgets::Menu<'_, Setting, 3>) -> T,
-) -> T {
-    use widgets::MenuItem as Item;
-    let levels = [
-        Item {
-            checked: value == 25,
-            ..Item::action(4, if zh { "低预设" } else { "Low" }, Setting::Level(25))
-        },
-        Item {
-            checked: value == 75,
-            ..Item::action(5, if zh { "高预设" } else { "High" }, Setting::Level(75))
-        },
-    ];
-    let presets = [Item::branch(3, if zh { "数值" } else { "Level" }, &levels)];
-    let display = [
-        Item {
-            checked: glass,
-            ..Item::action(6, if zh { "透明" } else { "Glass" }, Setting::Glass)
-        },
-        Item {
-            enabled: false,
-            ..Item::action(7, if zh { "禁用" } else { "Unavailable" }, Setting::Glass)
-        },
-    ];
-    let items = [
-        Item::branch(1, if zh { "预设" } else { "Presets" }, &presets),
-        Item::branch(2, if zh { "图形" } else { "Display" }, &display),
-    ];
-    f(widgets::Menu::new(MENU, &items, "<"))
-}
 const ART: Key = Key(8803);
 const CARD_COMPOSITION: SurfaceComposition = SurfaceComposition {
     clip_content: true,
@@ -143,8 +125,19 @@ fn pages<'a>(zh: bool) -> [widgets::TabPage<SamplePage, SampleView<'a>>; 6] {
             Key(798),
             TextRef::Static(if zh { "选单" } else { "Menu" }),
             |v: &SampleView, t, ui| {
-                with_menu(v.zh, v.samples.value, v.samples.glass, |menu| {
-                    ui.show(menu.component(&v.samples.menu, t))
+                let value = v.samples.value as u8;
+                let values = Values::new(
+                    if v.zh { "数值 " } else { "Level " },
+                    if v.zh {
+                        "选择预设"
+                    } else {
+                        "Select a preset or display mode"
+                    },
+                    value,
+                );
+                let theme = menu_theme(t, v.samples.menu_inverse);
+                with_menu(v.zh, value, v.samples.menu_inverse, |menu| {
+                    PAGE.mount(ui, &values, menu, &v.samples.menu, theme)
                 })
             },
         ),
@@ -154,6 +147,7 @@ fn pages<'a>(zh: bool) -> [widgets::TabPage<SamplePage, SampleView<'a>>; 6] {
 #[derive(Clone)]
 pub struct Samples {
     pub menu: widgets::MenuState<3>,
+    menu_inverse: bool,
     pub page: SamplePage,
     pub value: i16,
     pub last_button: Option<usize>,
@@ -183,6 +177,7 @@ impl Samples {
     pub(super) fn new() -> Self {
         Self {
             menu: widgets::MenuState::default(),
+            menu_inverse: false,
             page: SamplePage::Controls,
             value: 25,
             last_button: None,
@@ -249,12 +244,19 @@ impl Samples {
             return Change::View;
         }
         if self.page == SamplePage::Menu {
-            let result = with_menu(false, self.value, self.glass, |m| {
-                m.handle(&mut self.menu, ev, _theme, now)
+            let result = with_menu(false, self.value as u8, self.menu_inverse, |m| {
+                m.handle(
+                    &mut self.menu,
+                    ev,
+                    menu_theme(_theme, self.menu_inverse),
+                    now,
+                )
             });
             match result {
-                widgets::MenuOutcome::Action(Setting::Level(value)) => self.set_value(value),
-                widgets::MenuOutcome::Action(Setting::Glass) => self.glass = !self.glass,
+                widgets::MenuOutcome::Action(Setting::Level(value)) => {
+                    self.set_value(i16::from(value))
+                }
+                widgets::MenuOutcome::Action(Setting::Invert(v)) => self.menu_inverse = v,
                 widgets::MenuOutcome::Navigated => (),
                 _ => return Change::Unchanged,
             }
@@ -318,12 +320,12 @@ impl Samples {
         self.page == SamplePage::Keyboard && key == FIELD
     }
     pub(super) fn menu_layout(&mut self, t: Theme, cx: &mut LayoutContext<'_>) -> bool {
-        with_menu(false, self.value, self.glass, |m| {
-            m.resolve_layout(&mut self.menu, t, cx)
+        with_menu(false, self.value as u8, self.menu_inverse, |m| {
+            m.resolve_layout(&mut self.menu, menu_theme(t, self.menu_inverse), cx)
         })
     }
     pub(super) fn menu_back(&self, focus: Option<Key>) -> Option<UiAction> {
-        with_menu(false, self.value, self.glass, |m| {
+        with_menu(false, self.value as u8, self.menu_inverse, |m| {
             m.can_back(&self.menu, focus).then_some(UiAction {
                 key: m.back_key(),
                 kind: ActionKind::Dismiss,
@@ -331,7 +333,7 @@ impl Samples {
         })
     }
     pub(super) fn menu_scroll(&mut self, key: Key, y: i32) -> Change {
-        with_menu(false, self.value, self.glass, |m| {
+        with_menu(false, self.value as u8, self.menu_inverse, |m| {
             m.scroll(&mut self.menu, key, y)
         })
     }

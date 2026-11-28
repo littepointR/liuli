@@ -33,8 +33,37 @@ fn menu_gallery_opens_branches_applies_a_preset_and_returns() {
             true,
         )
         .unwrap();
+        #[cfg(feature = "enhanced")]
+        let mut moving = Vec::new();
         for line in trace.lines().skip(1) {
             liuli_sim::preview::replay_trace(&mut app, &format!("liuli-trace 1\n{line}")).unwrap();
+            if size.width == 800 && line == "532 tick" {
+                assert!(
+                    !app.engine().model().live_sample,
+                    "pause the live footer before comparing scanouts"
+                );
+            }
+            #[cfg(feature = "enhanced")]
+            if matches!(line, "1280 tick" | "1732 tick") {
+                let bounds = app
+                    .engine()
+                    .active_tree()
+                    .node_by_key(Key(10000))
+                    .unwrap()
+                    .layout_rect;
+                let mut pixels = Vec::new();
+                for y in bounds.y..bounds.y + bounds.h as i32 {
+                    let start = y as usize * size.width as usize + bounds.x as usize;
+                    pixels
+                        .extend_from_slice(&app.screen().words()[start..start + bounds.w as usize]);
+                }
+                assert_eq!(app.engine().model().samples.menu.depth(), 1);
+                if line == "1280 tick" {
+                    moving = pixels;
+                } else {
+                    assert_ne!(moving, pixels, "page entrance must change the visible menu");
+                }
+            }
             if line == "2932 tick" {
                 assert_eq!(app.engine().model().samples.value, 75);
                 assert_eq!(app.engine().model().samples.menu.depth(), 2);

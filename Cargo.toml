@@ -10,6 +10,7 @@ members = [
     "crates/liuli-enhanced",
     "apps/liuli-alarms",
     "apps/liuli-widget-demo",
+    "apps/liuli-menu-demo",
     "host/liuli-sim",
     "tools/liuli-fontpack",
 ]

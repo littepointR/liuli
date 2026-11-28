@@ -1,0 +1,11 @@
+[package]
+name = "liuli-menu-demo"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Shared settings page declaration for the Liuli reference displays"
+
+[dependencies]
+liuli.workspace = true
+liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets", features = ["menu"] }

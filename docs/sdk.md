@@ -114,6 +114,12 @@ const MENU: Menu<'static, Command, 2> = Menu::new(Key(10000), SETTINGS, "Back");
 
 完整的公开接口消费者见 SDK 控件包中的 `tests/menu.rs`。Widget Demo 的「控件 → 选单」提供两份 `liuli-trace 1` 夹具，分别为 `tests/fixtures/portrait-menu.trace` 和 `h743-menu.trace`。
 
+#### 跨屏菜单页面
+
+`liuli-menu-demo` 在 `src/lib.rs` 导出同一棵 `Menu` 和一份 `FlowLayout`。布局按父节点在前的顺序声明稳定键、行、列、标题、进度条、菜单和说明文字。`FlowValues` 按键提供文字、百分比和语义高度。彩屏通过 `PAGE.mount` 使用保留树、自动分栏、命中测试及主题；启用 `flow-elevation` 后根据绑定和主题绘制阴影。菜单的页面转场由 `menu-motion` 和主题共同控制。
+
+单色页式屏幕可组合 `mono` 和 `flow-motion`。`MonoPage` 持有一份有界几何表和一个单栏菜单，按键与旋钮经 `Menu::input` 使用同一套业务导航。页状态中的几何容量取 `PAGE.node_count()`，进度动效轨道数取 `PAGE.meters()`，产品只指定菜单允许打开的最大层数。`needs_frame()` 表示当前有失效内容或未完成的运动。外部数据变化时调用 `invalidate_values()`，下次绘制将按文本和可用空间重新排版。[参考板及占用测量](nucleo-u545re-q.md)
+
 ### 控件布局与部件样式
 
 控件通过 `NodeProps` 声明所需宽高，父容器分配空间，命中和焦点使用排版后的控件边界。需要单独限制页签时，在声明页签栏后用稳定键调用 `set_layout_constraints(key, min_w, max_w, min_h, max_h)`。例如将宽度的上下限均设为 `Some(80)`，就能让该页签在有足够空间时保持 80 像素宽。外边距参与排版，`set_offset` 在排版结果上移动控件及其命中区域。
