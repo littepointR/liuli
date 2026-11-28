@@ -6,6 +6,7 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=st");
     println!("cargo:rerun-if-changed=memory.x");
+    println!("cargo:rerun-if-changed=device.x");
     println!("cargo:rerun-if-env-changed=CLANG");
     println!("cargo:rerun-if-env-changed=PYTHON");
     let out = env::var("OUT_DIR").unwrap();

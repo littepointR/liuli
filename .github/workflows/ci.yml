@@ -19,6 +19,8 @@ jobs:
       - run: cargo fmt --manifest-path checks/firmware/Cargo.toml -- --check
       - run: cargo check --workspace --all-targets --locked
       - run: cargo test --workspace --locked
+      - run: cargo test -p liuli-widgets --features mono --test menu_flow --locked
+      - run: cargo test -p liuli-widgets --features flow-motion --test menu_flow --locked
       - run: cargo test --workspace --release --locked
       - run: cargo test -p liuli-widget-demo --features desktop,enhanced --test showcase --release --locked
       - run: cargo test -p liuli-core --doc --locked
@@ -37,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: thumbv7em-none-eabihf
+          targets: thumbv7em-none-eabihf,thumbv8m.main-none-eabi
           components: llvm-tools
       - run: cargo fmt --manifest-path boards/fk743m2-iit6/Cargo.toml -- --check
       - shell: pwsh
@@ -55,9 +57,11 @@ jobs:
           if-no-files-found: error
       - run: cargo fetch --locked --manifest-path checks/cost-probe/Cargo.toml
       - run: python checks/cost-probe/measure.py
+      - run: cargo fetch --locked --manifest-path boards/nucleo-u545re-q/Cargo.toml
+      - run: python checks/cost-probe/menu.py
       - shell: pwsh
         run: |
-          foreach ($feature in 'layers', 'owned-images', 'multitouch', 'complex-text', 'text-field', 'part-painters') {
+          foreach ($feature in 'layers', 'owned-images', 'multitouch', 'complex-text', 'text-field', 'overlays', 'surfaces', 'part-painters', 'interactions', 'layout-plus', 'scroll-coord', 'design-system') {
             cargo check --locked --target thumbv7em-none-eabihf -p liuli --no-default-features --features $feature
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

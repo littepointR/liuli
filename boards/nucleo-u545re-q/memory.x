@@ -1,5 +1,5 @@
 MEMORY
 {
-  FLASH : ORIGIN = 0x08000000, LENGTH = 512K
-  RAM   : ORIGIN = 0x20000000, LENGTH = 192K /* SRAM1 */
+  FLASH : ORIGIN = 0x08000000, LENGTH = 32K
+  RAM   : ORIGIN = 0x20000000, LENGTH = 6K /* includes main and interrupt stack */
 }

@@ -99,6 +99,7 @@ def package(output, fetch=False):
         contents = nucleo_manifest.read_text()
         contents = contents.replace('path = "../../crates/liuli", ', "")
         contents = contents.replace('path = "../../crates/liuli-widgets", ', "")
+        contents = contents.replace('path = "../../apps/liuli-menu-demo", ', "")
         nucleo_manifest.write_text(contents)
         (nucleo / "Cargo.lock").unlink()
         fk743 = stage / "boards/fk743m2-iit6"
@@ -159,14 +160,13 @@ def package(output, fetch=False):
         fixed_fonts = vendor / f"liuli-text-{VERSION}" / "fonts/misc-fixed"
         subprocess.run([sys.executable, str(fixed_fonts/"generate.py"),
                         str(vendor/"embedded-graphics-0.8.2/fonts/src"), "--check"], check=True)
-        nucleo_cmd = [sys.executable, str(stage/"tools/build-ui.py"), "--app", str(nucleo_manifest), "--locked", "--offline"]
-        subprocess.run([*nucleo_cmd, "--action", "run", "--", "--example", "reference", "--release", "--",
-                        str(Path(scratch)/"oled-frames")], cwd=nucleo, env=env, check=True)
+        cargo("run", "--locked", "--offline", "--example", "reference", "--release", "--",
+              str(Path(scratch)/"oled-frames"), cwd=nucleo, env=env)
         m33 = "thumbv8m.main-none-eabi"
         m33_lib = Path(subprocess.check_output(["rustc", "--print", "target-libdir", "--target", m33], text=True).strip())
         if any(m33_lib.glob("libcore-*.rlib")):
-            subprocess.run([*nucleo_cmd, "--", "--bin", "oled", "--release", "--target", m33],
-                           cwd=nucleo, env=env, check=True)
+            cargo("build", "--locked", "--offline", "--bin", "oled", "--release", "--target", m33,
+                  cwd=nucleo, env=env)
             (nucleo/"firmware").mkdir()
             shutil.copyfile(Path(env["CARGO_TARGET_DIR"])/m33/"release/oled", nucleo/"firmware/oled.elf")
         # Cross-build the extracted MCU consumer when the target is installed.

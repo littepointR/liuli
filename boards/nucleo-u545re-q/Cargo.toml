@@ -8,21 +8,22 @@ edition = "2024"
 license = "MIT"
 publish = false
 
-[package.metadata.liuli]
-capacity-example = "oled-capacity"
 
 [dependencies]
-liuli-widgets = { path = "../../crates/liuli-widgets", version = "=1.0.0", features = ["menu"] }
+liuli-menu-demo = { path = "../../apps/liuli-menu-demo", version = "=1.0.0" }
+liuli-widgets = { path = "../../crates/liuli-widgets", version = "=1.0.0", features = ["mono"] }
 liuli = { path = "../../crates/liuli", version = "=1.0.0", features = ["misc-fixed"] }
 
 [target.'cfg(target_os = "none")'.dependencies]
-cortex-m-rt = "0.7.5"
+cortex-m-rt = { version = "0.7.5", features = ["device", "paint-stack"] }
 
 [dev-dependencies]
 embedded-graphics = "=0.8.2"
 liuli = { path = "../../crates/liuli", version = "=1.0.0", features = ["host-testing"] }
 
 [features]
+default = ["motion"]
+motion = ["liuli-widgets/flow-motion"]
 diagnostics = []
 
 [[bin]]
@@ -31,9 +32,6 @@ path = "src/main.rs"
 test = false
 bench = false
 
-[[example]]
-name = "oled-capacity"
-required-features = ["liuli/scene-planner"]
 
 [profile.release]
 opt-level = "s"

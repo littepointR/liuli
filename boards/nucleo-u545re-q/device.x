@@ -1,0 +1,1 @@
+/* IRQ vectors and handlers are provided by the ST LL board adapter. */

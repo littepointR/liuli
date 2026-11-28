@@ -28,7 +28,9 @@ void board_init(void)
     i2c_pin(LL_GPIO_PIN_7); /* Arduino D14 / SDA */
     LL_GPIO_SetPinPull(GPIOC, LL_GPIO_PIN_13, LL_GPIO_PULL_DOWN);
     LL_GPIO_SetPinMode(GPIOC, LL_GPIO_PIN_13, LL_GPIO_MODE_INPUT);
-    SysTick_Config(16000000U / 100U);
+    SysTick_Config(16000000U / 1000U);
+    NVIC_EnableIRQ(I2C1_EV_IRQn);
+    NVIC_EnableIRQ(I2C1_ER_IRQn);
 }
 
 uint32_t board_button(void)
@@ -42,8 +44,8 @@ static void bus_init(void)
 {
     LL_APB1_GRP1_ForceReset(LL_APB1_GRP1_PERIPH_I2C1);
     LL_APB1_GRP1_ReleaseReset(LL_APB1_GRP1_PERIPH_I2C1);
-    /* HSI16, prescaler 2, 125 ns timing ticks. Standard mode, about 95 kHz. */
-    LL_I2C_SetTiming(I2C1, 0x1042262AU);
+    /* Fast mode at HSI16, 62.5 ns timing ticks, analog filter enabled. */
+    LL_I2C_SetTiming(I2C1, 0x00300B15U);
     LL_I2C_Enable(I2C1);
 }
 
@@ -88,9 +90,65 @@ uint8_t oled_connect(void)
     return 0;
 }
 
-int oled_page(uint8_t addr, uint8_t page, const uint8_t *row)
+/* IRQ owns the span until both command and data transactions end in STOP. */
+static uint8_t data[129], command[4], address;
+static volatile unsigned count, index_tx, phase;
+static volatile int result;
+
+static void transmit(unsigned next_phase)
 {
-    const uint8_t position[] = { (uint8_t)(0xb0 | page), 0x00, 0x10 };
-    return write_block(addr, 0x00, position, sizeof position)
-        && write_block(addr, 0x40, row, 128);
+    phase = next_phase;
+    index_tx = 0;
+    LL_I2C_HandleTransfer(I2C1, address << 1, LL_I2C_ADDRSLAVE_7BIT,
+        phase == 1 ? sizeof command : count, LL_I2C_MODE_AUTOEND, LL_I2C_GENERATE_START_WRITE);
 }
+
+void oled_submit(uint8_t addr, uint8_t page, uint8_t column, const uint8_t *src, unsigned len)
+{
+    address = addr;
+    command[0] = 0; command[1] = 0xb0 | page;
+    command[2] = column & 15; command[3] = 0x10 | (column >> 4);
+    data[0] = 0x40;
+    for (unsigned i = 0; i < len; ++i) data[i+1] = src[i];
+    count = len+1;
+    result = 0;
+    LL_I2C_EnableIT_ERR(I2C1);
+    LL_I2C_EnableIT_STOP(I2C1);
+    LL_I2C_EnableIT_TX(I2C1);
+    transmit(1);
+}
+
+int oled_poll(void) { return result; }
+void oled_abort(void) {
+    NVIC_DisableIRQ(I2C1_EV_IRQn); NVIC_DisableIRQ(I2C1_ER_IRQn);
+    bus_init(); phase = 0; result = -1;
+    NVIC_ClearPendingIRQ(I2C1_EV_IRQn); NVIC_ClearPendingIRQ(I2C1_ER_IRQn);
+    NVIC_EnableIRQ(I2C1_EV_IRQn); NVIC_EnableIRQ(I2C1_ER_IRQn);
+}
+
+static void i2c_irq(void)
+{
+    if (!phase) return;
+    unsigned size = phase == 1 ? sizeof command : count;
+    if (LL_I2C_IsActiveFlag_STOP(I2C1) || LL_I2C_IsActiveFlag_ARLO(I2C1) || LL_I2C_IsActiveFlag_BERR(I2C1)) {
+        int ok = LL_I2C_IsActiveFlag_STOP(I2C1) && !LL_I2C_IsActiveFlag_NACK(I2C1)
+              && !LL_I2C_IsActiveFlag_ARLO(I2C1) && !LL_I2C_IsActiveFlag_BERR(I2C1) && index_tx == size;
+        LL_I2C_ClearFlag_STOP(I2C1); LL_I2C_ClearFlag_NACK(I2C1);
+        LL_I2C_ClearFlag_ARLO(I2C1); LL_I2C_ClearFlag_BERR(I2C1);
+        if (ok && phase == 1) { transmit(2); return; }
+        LL_I2C_DisableIT_TX(I2C1); LL_I2C_DisableIT_STOP(I2C1); LL_I2C_DisableIT_ERR(I2C1);
+        phase = 0; result = ok ? 1 : -1;
+    } else if (LL_I2C_IsActiveFlag_TXIS(I2C1) && index_tx < size) {
+        uint8_t byte = phase == 1 ? command[index_tx] : data[index_tx];
+        ++index_tx;
+        LL_I2C_TransmitData8(I2C1, byte);
+    }
+}
+
+extern void DefaultHandler(void);
+__attribute__((used, section(".vector_table.interrupts")))
+void (*const __INTERRUPTS[LSECSSD_IRQn+1])(void) = {
+    [0 ... I2C1_EV_IRQn-1] = DefaultHandler,
+    [I2C1_EV_IRQn] = i2c_irq, [I2C1_ER_IRQn] = i2c_irq,
+    [I2C1_ER_IRQn+1 ... LSECSSD_IRQn] = DefaultHandler
+};

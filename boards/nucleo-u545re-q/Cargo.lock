@@ -90,12 +90,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "liuli-menu-demo"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+ "liuli-widgets",
+]
+
+[[package]]
 name = "liuli-nucleo-u545"
 version = "1.0.0"
 dependencies = [
  "cortex-m-rt",
  "embedded-graphics",
  "liuli",
+ "liuli-menu-demo",
  "liuli-widgets",
 ]
 
