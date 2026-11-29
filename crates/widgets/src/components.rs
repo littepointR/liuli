@@ -1,6 +1,9 @@
 //! Capacity-aware forms of the standard composite widgets. Single-node controls
 //! such as a gauge or checkbox can be used directly with `component::single`.
-use crate::{DropdownState, TabLayout, TableColumn, Theme};
+use crate::{
+    CalendarState, DatePickerState, DropdownState, Ipv4InputState, PinInputState, RangeSliderState,
+    SpinBoxState, TabLayout, TableColumn, Theme, TimePickerState, WeekdayRepeatState,
+};
 use liuli::{
     component::{Component, Demand},
     prelude::*,
@@ -127,4 +130,86 @@ pub fn data_table<'a, const ROWS: usize, const COLS: usize>(
         height,
         theme,
     }
+}
+
+struct SingleLeaf<F>(F);
+impl<F> Component for SingleLeaf<F>
+where
+    F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+{
+    const DEMAND: Demand = Demand::LEAF;
+    fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
+        (self.0)(ui)
+    }
+}
+
+pub fn spin_box(key: Key, state: SpinBoxState, width: Length, theme: Theme) -> impl Component {
+    SingleLeaf(move |ui: &mut Children<'_, '_>| crate::spin_box(ui, key, state, width, theme))
+}
+
+pub fn date_picker(
+    key: Key,
+    state: DatePickerState,
+    width: Length,
+    height: u16,
+    theme: Theme,
+) -> impl Component {
+    SingleLeaf(move |ui: &mut Children<'_, '_>| {
+        crate::date_picker(ui, key, state, width, height, theme)
+    })
+}
+
+pub fn time_picker(
+    key: Key,
+    state: TimePickerState,
+    width: Length,
+    height: u16,
+    theme: Theme,
+) -> impl Component {
+    SingleLeaf(move |ui: &mut Children<'_, '_>| {
+        crate::time_picker(ui, key, state, width, height, theme)
+    })
+}
+
+pub fn calendar(
+    key: Key,
+    state: CalendarState,
+    width: Length,
+    height: u16,
+    theme: Theme,
+) -> impl Component {
+    SingleLeaf(move |ui: &mut Children<'_, '_>| {
+        crate::calendar(ui, key, state, width, height, theme)
+    })
+}
+
+pub fn weekday_repeat(
+    key: Key,
+    state: WeekdayRepeatState,
+    width: Length,
+    theme: Theme,
+) -> impl Component {
+    SingleLeaf(move |ui: &mut Children<'_, '_>| crate::weekday_repeat(ui, key, state, width, theme))
+}
+
+pub fn pin_input<const N: usize>(
+    key: Key,
+    state: &PinInputState<N>,
+    width: Length,
+    theme: Theme,
+) -> impl Component + '_ {
+    SingleLeaf(move |ui: &mut Children<'_, '_>| crate::pin_input(ui, key, state, width, theme))
+}
+
+pub fn ipv4_input(key: Key, state: Ipv4InputState, width: Length, theme: Theme) -> impl Component {
+    SingleLeaf(move |ui: &mut Children<'_, '_>| crate::ipv4_input(ui, key, state, width, theme))
+}
+
+pub fn range_slider(
+    key: Key,
+    state: RangeSliderState,
+    width: Length,
+    theme: Theme,
+) -> impl Component {
+    SingleLeaf(move |ui: &mut Children<'_, '_>| crate::range_slider(ui, key, state, width, theme))
 }

@@ -1,0 +1,830 @@
+use liuli::prelude::*;
+
+use crate::Theme;
+use crate::canvas_ext::{FillPattern, contrast_text_on, fill_pattern_rect, is_high_contrast_mono};
+
+/// Declarative descriptor for a responsive settings or parameter [`form_row`].
+#[derive(Clone, Copy, Debug)]
+pub struct FormRowSpec<'a> {
+    pub icon: IconKind,
+    pub title: TextRef,
+    pub subtitle: Option<TextRef>,
+    pub error: Option<TextRef>,
+    pub value_text: Option<&'a str>,
+    pub compact: bool,
+}
+
+impl<'a> FormRowSpec<'a> {
+    #[inline]
+    pub const fn new(title: TextRef) -> Self {
+        Self {
+            icon: IconKind::None,
+            title,
+            subtitle: None,
+            error: None,
+            value_text: None,
+            compact: false,
+        }
+    }
+
+    #[inline]
+    pub const fn with_icon(mut self, icon: IconKind) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    #[inline]
+    pub const fn with_subtitle(mut self, subtitle: TextRef) -> Self {
+        self.subtitle = Some(subtitle);
+        self
+    }
+
+    #[inline]
+    pub const fn with_error(mut self, error: TextRef) -> Self {
+        self.error = Some(error);
+        self
+    }
+
+    #[inline]
+    pub const fn with_compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self
+    }
+}
+
+/// Declare a responsive labeled form/property row (`icon + title/subtitle/error + trailing control`).
+#[track_caller]
+pub fn form_row(
+    ui: &mut Children<'_, '_>,
+    base_key: u32,
+    spec: FormRowSpec<'_>,
+    theme: Theme,
+    trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let has_err = spec.error.is_some();
+    let border_col = if has_err { theme.danger } else { theme.border };
+    let border_w = if has_err && theme.is_monochrome() {
+        2
+    } else {
+        theme.shape.border_width.max(1)
+    };
+    let root_props = NodeProps::new()
+        .width(Length::Fill(1))
+        .height(Length::Content)
+        .padding(EdgeInsets::symmetric(
+            theme.density.pad_x,
+            theme.density.pad_y,
+        ))
+        .gap(theme.density.spacing.min(4))
+        .bg(theme.surface)
+        .border(border_col, border_w)
+        .radius(theme.shape.radius_md)
+        .align_cross(Align::Stretch);
+
+    ui.column(Key(base_key), root_props, |col| {
+        if spec.compact {
+            col.row(
+                Key(base_key + 1),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .gap(4)
+                    .align_cross(Align::Center),
+                |hdr| {
+                    if spec.icon != IconKind::None {
+                        hdr.label(
+                            Key(base_key + 2),
+                            NodeProps::new()
+                                .width(Length::Px(14))
+                                .height(Length::Px(14))
+                                .icon(spec.icon)
+                                .fg(if has_err { theme.danger } else { theme.accent }),
+                        )?;
+                    }
+                    hdr.label(
+                        Key(base_key + 3),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .fg(theme.text)
+                            .font(theme.font)
+                            .text(spec.title),
+                    )
+                },
+            )?;
+            col.row(
+                Key(base_key + 4),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .align_cross(Align::Center),
+                trailing,
+            )?;
+        } else {
+            col.row(
+                Key(base_key + 1),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .gap(theme.density.spacing)
+                    .align_cross(Align::Center),
+                |r| {
+                    if spec.icon != IconKind::None {
+                        r.label(
+                            Key(base_key + 2),
+                            NodeProps::new()
+                                .width(Length::Px(16))
+                                .height(Length::Px(16))
+                                .icon(spec.icon)
+                                .fg(if has_err { theme.danger } else { theme.accent }),
+                        )?;
+                    }
+                    r.column(
+                        Key(base_key + 3),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(1),
+                        |meta| {
+                            meta.label(
+                                Key(base_key + 4),
+                                NodeProps::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Content)
+                                    .fg(theme.text)
+                                    .font(theme.font)
+                                    .text(spec.title),
+                            )?;
+                            if let Some(sub) = spec.subtitle {
+                                meta.label(
+                                    Key(base_key + 5),
+                                    NodeProps::new()
+                                        .width(Length::Fill(1))
+                                        .height(Length::Content)
+                                        .fg(theme.text_muted)
+                                        .font(theme.typography.caption)
+                                        .text(sub),
+                                )?;
+                            }
+                            Ok(())
+                        },
+                    )?;
+                    trailing(r)
+                },
+            )?;
+        }
+
+        if let Some(err) = spec.error {
+            col.label(
+                Key(base_key + 6),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .fg(theme.danger)
+                    .font(theme.typography.caption)
+                    .text(err),
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// Declare a collapsible [`accordion_header`] trigger row (`ChevronDown` vs `ChevronRight`).
+#[track_caller]
+pub fn accordion_header(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    title: TextRef,
+    summary: Option<TextRef>,
+    expanded: bool,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let icon = if expanded {
+        IconKind::ChevronDown
+    } else {
+        IconKind::ChevronRight
+    };
+    let h = theme.control_height.max(20);
+    ui.row(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Px(u32::from(h)))
+                .padding(EdgeInsets::symmetric(theme.density.pad_x, 2))
+                .gap(theme.density.spacing)
+                .bg(if expanded {
+                    theme.surface_alt
+                } else {
+                    theme.surface
+                })
+                .border(theme.border, theme.shape.border_width.max(1))
+                .radius(theme.shape.radius_md)
+                .fg(theme.text)
+                .align_cross(Align::Center)
+                .checked(expanded)
+                .focusable(true)
+                .clickable(true)
+        },
+        |r| {
+            r.label(
+                Key(key.0.wrapping_add(1)),
+                NodeProps::new()
+                    .width(Length::Px(14))
+                    .height(Length::Px(14))
+                    .icon(icon)
+                    .fg(if expanded {
+                        theme.accent
+                    } else {
+                        theme.text_muted
+                    }),
+            )?;
+            r.label(
+                Key(key.0.wrapping_add(2)),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .fg(theme.text)
+                    .font(theme.font)
+                    .text(title),
+            )?;
+            if let Some(sum) = summary {
+                r.label(
+                    Key(key.0.wrapping_add(3)),
+                    NodeProps::new()
+                        .width(Length::Content)
+                        .height(Length::Content)
+                        .fg(theme.text_muted)
+                        .font(theme.typography.caption)
+                        .text(sum),
+                )?;
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Metadata for one row in a flat-array `no_std` hierarchy [`tree_row`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeNodeSpec {
+    pub label: TextRef,
+    pub depth: u8,
+    pub has_children: bool,
+    pub expanded: bool,
+    pub selected: bool,
+    pub is_last_sibling: bool,
+    pub icon: IconKind,
+}
+
+impl TreeNodeSpec {
+    #[inline]
+    pub const fn new(label: TextRef, depth: u8) -> Self {
+        Self {
+            label,
+            depth,
+            has_children: false,
+            expanded: false,
+            selected: false,
+            is_last_sibling: false,
+            icon: IconKind::None,
+        }
+    }
+
+    #[inline]
+    pub const fn with_children(mut self, has: bool, expanded: bool) -> Self {
+        self.has_children = has;
+        self.expanded = expanded;
+        self
+    }
+
+    #[inline]
+    pub const fn with_selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    #[inline]
+    pub const fn with_icon(mut self, icon: IconKind) -> Self {
+        self.icon = icon;
+        self
+    }
+}
+
+/// Declare a clickable/focusable tree node row rendered with [`paint_tree_row`].
+#[track_caller]
+pub fn tree_row(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    spec: TreeNodeSpec,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = theme.control_height.clamp(18, 34);
+    let rev = u32::from(spec.depth)
+        | (u32::from(spec.has_children) << 8)
+        | (u32::from(spec.expanded) << 9)
+        | (u32::from(spec.selected) << 10);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Px(u32::from(h)))
+                .bg(if spec.selected {
+                    theme.accent
+                } else {
+                    theme.surface
+                })
+                .fg(theme.text)
+                .accent(theme.accent)
+                .border(theme.border, 1)
+                .radius(theme.shape.radius_sm)
+                .font(theme.font)
+                .text(spec.label)
+                .checked(spec.selected)
+                .focusable(true)
+                .clickable(true)
+        },
+    )?;
+    ui.set_custom_rev(key, rev.max(1))
+}
+
+/// Paint indentation guide lines, caret icon, optional node icon, and label for [`tree_row`].
+pub fn paint_tree_row(
+    spec: TreeNodeSpec,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    if spec.selected || paint_state.focused {
+        canvas.rounded_rect(
+            Rect::new(0, 0, sz.width, sz.height),
+            bg,
+            props.radius,
+            if paint_state.focused {
+                Some(props.focus_color)
+            } else {
+                None
+            },
+            u8::from(paint_state.focused),
+        )?;
+    }
+
+    let ink = contrast_text_on(bg, props.fg, liuli::core::color::invert_rgb565(bg));
+    let indent_step = 14i32;
+    let cy = (sz.height / 2) as i32;
+    let base_x = 6 + i32::from(spec.depth.min(6)) * indent_step;
+    let guide_col = mix_rgb565(bg, ink, 110);
+
+    for d in 0..i32::from(spec.depth.min(6)) {
+        let gx = 6 + d * indent_step + 5;
+        if d + 1 == i32::from(spec.depth) {
+            let bot = if spec.is_last_sibling {
+                cy
+            } else {
+                sz.height as i32
+            };
+            canvas.line(Point::new(gx, 0), Point::new(gx, bot), guide_col, 1, false)?;
+            canvas.line(
+                Point::new(gx, cy),
+                Point::new(gx + 7, cy),
+                guide_col,
+                1,
+                false,
+            )?;
+        } else {
+            canvas.line(
+                Point::new(gx, 0),
+                Point::new(gx, sz.height as i32),
+                guide_col,
+                1,
+                false,
+            )?;
+        }
+    }
+
+    let mut cur_x = base_x;
+    if spec.has_children {
+        let caret = if spec.expanded {
+            IconKind::ChevronDown
+        } else {
+            IconKind::ChevronRight
+        };
+        canvas.icon(Rect::new(cur_x, cy - 6, 12, 12), caret, ink)?;
+    }
+    cur_x += 14;
+    if spec.icon != IconKind::None {
+        canvas.icon(Rect::new(cur_x, cy - 6, 12, 12), spec.icon, ink)?;
+        cur_x += 16;
+    }
+
+    let tw = sz.width.saturating_sub(cur_x as u32 + 4);
+    if tw > 0 {
+        canvas.node_text(
+            Rect::new(cur_x, 0, tw, sz.height),
+            props,
+            ink,
+            TextAlign::Start,
+        )?;
+    }
+    Ok(())
+}
+
+/// Declare a multi-step wizard / pipeline progress bar rendered with [`paint_wizard_steps`].
+#[track_caller]
+pub fn wizard_steps(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    steps: &[&str],
+    current: u8,
+    height: u16,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let rev = (u32::from(current) << 8) | (steps.len() as u32 & 0xFF);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            ..NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Px(u32::from(height.max(18))))
+                .bg(theme.surface)
+                .fg(theme.text)
+                .accent(theme.accent)
+                .border(theme.border, 1)
+                .font(theme.typography.caption)
+        },
+    )?;
+    ui.set_custom_rev(key, rev.max(1))
+}
+
+/// Paint multi-step progress circles, checks, connecting lines, and labels (micro-compacts on `<160px`).
+pub fn paint_wizard_steps(
+    steps: &[&str],
+    current: u8,
+    error_mask: u8,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let count = steps.len().min(6);
+    if count == 0 || sz.width < 32 || sz.height < 16 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let mono = is_high_contrast_mono(bg, props.fg);
+    let compact = sz.width < 160 || sz.height < 32;
+    let node_r = if compact { 5u16 } else { 9u16 };
+    let cy = if compact {
+        (sz.height / 2) as i32
+    } else {
+        i32::from(node_r) + 4
+    };
+    let slot_w = (sz.width / count as u32).max(16) as i32;
+
+    for i in 0..count {
+        let cx = i as i32 * slot_w + slot_w / 2;
+        if i + 1 < count {
+            let next_cx = (i as i32 + 1) * slot_w + slot_w / 2;
+            let done = (i as u8) < current;
+            let line_col = if done {
+                props.accent
+            } else {
+                props.border_color().unwrap_or(mix_rgb565(bg, props.fg, 96))
+            };
+            canvas.line(
+                Point::new(cx + i32::from(node_r) + 2, cy),
+                Point::new(next_cx - i32::from(node_r) - 2, cy),
+                line_col,
+                if done { 2 } else { 1 },
+                false,
+            )?;
+        }
+
+        let is_done = (i as u8) < current;
+        let is_cur = (i as u8) == current;
+        let is_err = (error_mask & (1 << i)) != 0;
+        let fill = if is_done || is_cur { props.accent } else { bg };
+        let border = if is_err {
+            props.focus_color
+        } else if is_cur || is_done {
+            props.accent
+        } else {
+            props.border_color().unwrap_or(props.fg)
+        };
+        canvas.circle(
+            Point::new(cx, cy),
+            node_r,
+            Some(fill),
+            Some(border),
+            if is_cur { 2 } else { 1 },
+        )?;
+        let inner_fg = contrast_text_on(fill, props.fg, bg);
+        if is_done {
+            canvas.icon(Rect::new(cx - 5, cy - 5, 10, 10), IconKind::Check, inner_fg)?;
+        } else if is_err {
+            canvas.icon(
+                Rect::new(cx - 5, cy - 5, 10, 10),
+                IconKind::Warning,
+                inner_fg,
+            )?;
+        } else if !compact || !mono {
+            let d = [b'1' + (i as u8)];
+            let ds = core::str::from_utf8(&d).unwrap_or("1");
+            canvas.text(
+                Rect::new(cx - 6, cy - 6, 12, 12),
+                ds,
+                inner_fg,
+                FontId::Small12,
+                TextAlign::Center,
+            )?;
+        }
+
+        if !compact && sz.height >= 34 {
+            canvas.text(
+                Rect::new(
+                    i as i32 * slot_w,
+                    cy + i32::from(node_r) + 2,
+                    slot_w as u32,
+                    14,
+                ),
+                steps[i],
+                if is_cur {
+                    props.fg
+                } else {
+                    mix_rgb565(bg, props.fg, 165)
+                },
+                FontId::Small12,
+                TextAlign::Center,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Semantic alert severity level for [`banner`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum BannerKind {
+    #[default]
+    Info = 0,
+    Success = 1,
+    Warning = 2,
+    Danger = 3,
+}
+
+impl BannerKind {
+    #[inline]
+    pub const fn icon(self) -> IconKind {
+        match self {
+            Self::Info => IconKind::Info,
+            Self::Success => IconKind::Check,
+            Self::Warning => IconKind::Warning,
+            Self::Danger => IconKind::Error,
+        }
+    }
+
+    #[inline]
+    pub const fn accent_color(self, theme: Theme) -> Rgb565 {
+        match self {
+            Self::Info => theme.accent,
+            Self::Success => theme.success,
+            Self::Warning => theme.colors.warning,
+            Self::Danger => theme.danger,
+        }
+    }
+}
+
+/// Declare an inline status alert [`banner`] with optional action button.
+#[track_caller]
+#[allow(clippy::too_many_arguments)]
+pub fn banner(
+    ui: &mut Children<'_, '_>,
+    base_key: u32,
+    kind: BannerKind,
+    message: TextRef,
+    action_label: Option<TextRef>,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let tone = kind.accent_color(theme);
+    let mono = theme.is_monochrome();
+    let row_bg = if mono {
+        theme.surface
+    } else {
+        mix_rgb565(theme.surface, tone, 36)
+    };
+    let bw = if mono && matches!(kind, BannerKind::Warning | BannerKind::Danger) {
+        2
+    } else {
+        theme.shape.border_width.max(1)
+    };
+    ui.row(
+        Key(base_key),
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Content)
+            .padding(EdgeInsets::symmetric(
+                theme.density.pad_x,
+                theme.density.pad_y,
+            ))
+            .gap(theme.density.spacing)
+            .bg(row_bg)
+            .border(if mono { theme.border } else { tone }, bw)
+            .radius(theme.shape.radius_md)
+            .align_cross(Align::Center),
+        |r| {
+            r.label(
+                Key(base_key + 1),
+                NodeProps::new()
+                    .width(Length::Px(14))
+                    .height(Length::Px(14))
+                    .icon(kind.icon())
+                    .fg(tone),
+            )?;
+            r.label(
+                Key(base_key + 2),
+                NodeProps {
+                    wrap: WrapMode::Word,
+                    ..NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Content)
+                        .fg(theme.text)
+                        .font(theme.font)
+                        .max_lines(2)
+                        .text(message)
+                },
+            )?;
+            if let Some(act) = action_label {
+                r.button(
+                    Key(base_key + 3),
+                    theme
+                        .outline_button()
+                        .width(Length::Content)
+                        .height(Length::Px(u32::from(
+                            theme.density.control_height.clamp(18, 28),
+                        )))
+                        .padding(EdgeInsets::symmetric(6, 0))
+                        .font(theme.typography.caption)
+                        .text(act),
+                )?;
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Centered placeholder card for empty lists, disconnected devices, or idle standby views.
+#[track_caller]
+#[allow(clippy::too_many_arguments)]
+pub fn empty_state(
+    ui: &mut Children<'_, '_>,
+    base_key: u32,
+    icon: IconKind,
+    title: TextRef,
+    subtitle: TextRef,
+    action_label: Option<TextRef>,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    ui.column(
+        Key(base_key),
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Content)
+            .padding(EdgeInsets::all(theme.density.card_pad))
+            .gap(theme.density.spacing)
+            .bg(theme.surface)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .radius(theme.shape.radius_md)
+            .align_cross(Align::Center),
+        |c| {
+            if icon != IconKind::None {
+                c.label(
+                    Key(base_key + 1),
+                    NodeProps::new()
+                        .width(Length::Px(22))
+                        .height(Length::Px(22))
+                        .icon(icon)
+                        .fg(theme.text_muted),
+                )?;
+            }
+            c.label(
+                Key(base_key + 2),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .fg(theme.text)
+                    .font(theme.font)
+                    .text_align(TextAlign::Center)
+                    .text(title),
+            )?;
+            c.label(
+                Key(base_key + 3),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .fg(theme.text_muted)
+                    .font(theme.typography.caption)
+                    .text_align(TextAlign::Center)
+                    .text(subtitle),
+            )?;
+            if let Some(act) = action_label {
+                c.button(
+                    Key(base_key + 4),
+                    theme
+                        .secondary_button()
+                        .width(Length::Content)
+                        .padding(EdgeInsets::symmetric(10, 0))
+                        .font(theme.typography.caption)
+                        .text(act),
+                )?;
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Hardware function-key legend strip (`F1..F4` or `Left / Center / Right` softkeys).
+#[track_caller]
+pub fn softkey_bar(
+    ui: &mut Children<'_, '_>,
+    base_key: u32,
+    labels: &[&'static str],
+    active_idx: Option<usize>,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    if labels.is_empty() {
+        return Ok(());
+    }
+    let h = theme.density.caption_height.clamp(14, 24);
+    ui.row(
+        Key(base_key),
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Px(u32::from(h)))
+            .gap(2)
+            .bg(theme.background),
+        |r| {
+            for (i, &lbl) in labels.iter().take(4).enumerate() {
+                let active = active_idx == Some(i);
+                let fill = if active {
+                    theme.accent
+                } else {
+                    theme.surface_alt
+                };
+                let fg = contrast_text_on(fill, theme.text, theme.background);
+                r.button(
+                    Key(base_key + 1 + i as u32),
+                    NodeProps {
+                        focus_color: theme.focus,
+                        focus_ring: theme.interaction.focus,
+                        press_feedback: theme.interaction.press_surface,
+                        ..NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Px(u32::from(h)))
+                            .padding(EdgeInsets::ZERO)
+                            .bg(fill)
+                            .fg(fg)
+                            .border(theme.border, 1)
+                            .radius(theme.shape.radius_sm)
+                            .font(FontId::Small12)
+                            .text_align(TextAlign::Center)
+                            .text(TextRef::Static(lbl))
+                            .checked(active)
+                            .clickable(true)
+                            .focusable(true)
+                    },
+                )?;
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Utility strip for [`BannerKind`] mono stripe badges when custom painted.
+pub fn paint_banner_accent_stripe(
+    rect: Rect,
+    mono: bool,
+    color: Rgb565,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    if mono {
+        fill_pattern_rect(
+            canvas,
+            rect,
+            FillPattern::DiagSlash { step: 3 },
+            color,
+            None,
+        )
+    } else {
+        canvas.fill(rect, color)
+    }
+}

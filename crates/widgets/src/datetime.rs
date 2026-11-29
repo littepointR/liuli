@@ -1,0 +1,1500 @@
+use liuli::prelude::*;
+
+use crate::Theme;
+use crate::canvas_ext::{contrast_text_on, is_high_contrast_mono};
+use crate::numeric::{push_bytes, push_u32_dec};
+
+/// Pure `const` Gregorian calendar date (`1900..=2199`, validated month & leap-year day).
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
+pub struct CalendarDate {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+}
+
+impl Default for CalendarDate {
+    fn default() -> Self {
+        Self::new(2026, 1, 1)
+    }
+}
+
+impl CalendarDate {
+    #[inline]
+    pub const fn is_leap_year(year: u16) -> bool {
+        (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+    }
+
+    #[inline]
+    pub const fn days_in_month(year: u16, month: u8) -> u8 {
+        match month {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => {
+                if Self::is_leap_year(year) {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => 31,
+        }
+    }
+
+    #[inline]
+    pub const fn new(year: u16, month: u8, day: u8) -> Self {
+        let y = if year < 1900 {
+            1900
+        } else if year > 2199 {
+            2199
+        } else {
+            year
+        };
+        let m = if month < 1 {
+            1
+        } else if month > 12 {
+            12
+        } else {
+            month
+        };
+        let dim = Self::days_in_month(y, m);
+        let d = if day < 1 {
+            1
+        } else if day > dim {
+            dim
+        } else {
+            day
+        };
+        Self {
+            year: y,
+            month: m,
+            day: d,
+        }
+    }
+
+    #[inline]
+    pub const fn clamped(self, min: Self, max: Self) -> Self {
+        let s_days = self.to_days();
+        let min_days = min.to_days();
+        let max_days = max.to_days();
+        if s_days < min_days {
+            min
+        } else if s_days > max_days {
+            max
+        } else {
+            self
+        }
+    }
+
+    /// Days since Unix epoch (`1970-01-01 = 0`, `O(1)` Howard Hinnant civil-days transform).
+    pub const fn to_days(self) -> i32 {
+        let y = (self.year as i32) - if self.month <= 2 { 1 } else { 0 };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = y - era * 400;
+        let m = self.month as i32;
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + (self.day as i32) - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    /// Inverse of [`CalendarDate::to_days`].
+    pub const fn from_days(days: i32) -> Self {
+        let z = days + 719_468;
+        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = y + if m <= 2 { 1 } else { 0 };
+        Self::new(year as u16, m as u8, d as u8)
+    }
+
+    /// ISO weekday index (`0 = Mon .. 6 = Sun`).
+    #[inline]
+    pub const fn weekday_mon0(self) -> u8 {
+        // 1970-01-01 was Thursday (index 3 in Mon=0..Sun=6).
+        let rem = (self.to_days() + 3).rem_euclid(7);
+        rem as u8
+    }
+
+    /// Sunday-first weekday index (`0 = Sun .. 6 = Sat`).
+    #[inline]
+    pub const fn weekday_sun0(self) -> u8 {
+        (self.weekday_mon0() + 1) % 7
+    }
+
+    #[inline]
+    pub const fn add_days(self, delta: i32) -> Self {
+        Self::from_days(self.to_days().saturating_add(delta))
+    }
+
+    pub const fn add_months(self, delta: i32) -> Self {
+        let total = (self.year as i32) * 12 + (self.month as i32 - 1) + delta;
+        let y = total.div_euclid(12);
+        let m = (total.rem_euclid(12) + 1) as u8;
+        Self::new(y as u16, m, self.day)
+    }
+
+    pub fn format_iso<'a>(self, out: &'a mut [u8; 10]) -> &'a str {
+        let mut pos = 0usize;
+        push_u32_dec(out, &mut pos, u32::from(self.year), 4);
+        push_bytes(out, &mut pos, b"-");
+        push_u32_dec(out, &mut pos, u32::from(self.month), 2);
+        push_bytes(out, &mut pos, b"-");
+        push_u32_dec(out, &mut pos, u32::from(self.day), 2);
+        core::str::from_utf8(&out[..pos]).unwrap_or("2026-01-01")
+    }
+}
+
+/// Time of day (`00:00:00 ..= 23:59:59`).
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default)]
+pub struct TimeOfDay {
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+impl TimeOfDay {
+    #[inline]
+    pub const fn new(hour: u8, minute: u8, second: u8) -> Self {
+        Self {
+            hour: hour % 24,
+            minute: minute % 60,
+            second: second % 60,
+        }
+    }
+
+    #[inline]
+    pub const fn total_seconds(self) -> u32 {
+        (self.hour as u32) * 3600 + (self.minute as u32) * 60 + (self.second as u32)
+    }
+
+    #[inline]
+    pub const fn from_seconds(secs: u32) -> Self {
+        let s = secs % 86_400;
+        Self {
+            hour: (s / 3600) as u8,
+            minute: ((s % 3600) / 60) as u8,
+            second: (s % 60) as u8,
+        }
+    }
+
+    #[inline]
+    pub const fn add_seconds(self, delta: i32) -> Self {
+        let s = (self.total_seconds() as i64 + delta as i64).rem_euclid(86_400);
+        Self::from_seconds(s as u32)
+    }
+}
+
+/// Interactive multi-column/inline date picker state (`Year`, `Month`, `Day`).
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct DatePickerState {
+    pub date: CalendarDate,
+    pub min: CalendarDate,
+    pub max: CalendarDate,
+    /// `0 = Year`, `1 = Month`, `2 = Day`.
+    pub active_field: u8,
+    pointer_active: bool,
+    rev: u32,
+}
+
+impl Default for DatePickerState {
+    fn default() -> Self {
+        Self::new(CalendarDate::new(2026, 11, 30))
+    }
+}
+
+impl DatePickerState {
+    #[inline]
+    pub const fn new(date: CalendarDate) -> Self {
+        Self {
+            date,
+            min: CalendarDate::new(2000, 1, 1),
+            max: CalendarDate::new(2099, 12, 31),
+            active_field: 0,
+            pointer_active: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn with_range(mut self, min: CalendarDate, max: CalendarDate) -> Self {
+        self.min = min;
+        self.max = max;
+        self.date = self.date.clamped(min, max);
+        self
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn select_field(&mut self, field: u8) -> bool {
+        let f = field.min(2);
+        if f != self.active_field {
+            self.active_field = f;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn advance_field(&mut self) -> bool {
+        let next = (self.active_field + 1) % 3;
+        self.active_field = next;
+        self.rev = self.rev.wrapping_add(1).max(1);
+        next != 0
+    }
+
+    pub fn step_field(&mut self, delta: i32) -> bool {
+        let raw = match self.active_field {
+            0 => {
+                let ny = (i32::from(self.date.year) + delta)
+                    .clamp(i32::from(self.min.year), i32::from(self.max.year))
+                    as u16;
+                CalendarDate::new(ny, self.date.month, self.date.day)
+            }
+            1 => {
+                let nm = (i32::from(self.date.month) - 1 + delta).rem_euclid(12) + 1;
+                CalendarDate::new(self.date.year, nm as u8, self.date.day)
+            }
+            _ => {
+                let dim = CalendarDate::days_in_month(self.date.year, self.date.month) as i32;
+                let nd = (i32::from(self.date.day) - 1 + delta).rem_euclid(dim) + 1;
+                CalendarDate::new(self.date.year, self.date.month, nd as u8)
+            }
+        };
+        let clamped = raw.clamped(self.min, self.max);
+        if clamped != self.date {
+            self.date = clamped;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Activate if self.pointer_active => {
+                self.pointer_active = false;
+                false
+            }
+            ActionKind::Adjust(d) => self.step_field(i32::from(d)),
+            ActionKind::SwipeRight => self.select_field((self.active_field + 1).min(2)),
+            ActionKind::SwipeLeft => self.select_field(self.active_field.saturating_sub(1)),
+            ActionKind::Activate => {
+                self.advance_field();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        match event.phase {
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                return false;
+            }
+            PointerPhase::Move => return false,
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    return false;
+                }
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+            }
+        }
+        if size.width == 0 {
+            return false;
+        }
+        let col = if (event.local.x as u32) < (size.width * 40 / 100) {
+            0
+        } else if (event.local.x as u32) < (size.width * 70 / 100) {
+            1
+        } else {
+            2
+        };
+        let mut changed = self.select_field(col);
+        if size.height >= 48 {
+            if event.local.y < (size.height as i32) / 3 {
+                changed |= self.step_field(-1);
+            } else if event.local.y >= ((size.height as i32) * 2) / 3 {
+                changed |= self.step_field(1);
+            }
+        } else if !changed {
+            changed |= if event.local.y < (size.height as i32) / 2 {
+                self.step_field(1)
+            } else {
+                self.step_field(-1)
+            };
+        }
+        changed
+    }
+}
+
+#[track_caller]
+pub fn date_picker(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: DatePickerState,
+    width: Length,
+    height: u16,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = height.max(theme.control_height.min(20));
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            repeatable: true,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockY)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+fn format_2d(buf: &mut [u8; 4], v: u32, min_digits: usize) -> &str {
+    let mut pos = 0usize;
+    push_u32_dec(buf, &mut pos, v, min_digits);
+    core::str::from_utf8(&buf[..pos]).unwrap_or("00")
+}
+
+/// Paint [`DatePickerState`], automatically adapting between a 3-column roller and a compact inline
+/// `[YYYY]-[MM]-[DD]` segmented editor when space is tight (`height < 72 || width < 132`).
+pub fn paint_date_picker(
+    state: DatePickerState,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 60 || sz.height < 14 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let border = if paint_state.focused || paint_state.editing {
+        props.focus_color
+    } else {
+        props.border_color().unwrap_or(props.fg)
+    };
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        props.radius,
+        Some(border),
+        if paint_state.editing { 2 } else { 1 },
+    )?;
+
+    let y_w = (sz.width * 40 / 100).max(20);
+    let m_w = (sz.width * 30 / 100).max(16);
+    let d_w = sz.width.saturating_sub(y_w + m_w).max(16);
+    let cols = [
+        (0i32, y_w, 0u8),
+        (y_w as i32, m_w, 1u8),
+        ((y_w + m_w) as i32, d_w, 2u8),
+    ];
+
+    if sz.height >= 72 && sz.width >= 132 {
+        let row_h = (sz.height / 3).max(18);
+        let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
+        canvas.rounded_rect(
+            Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h),
+            props.accent,
+            4,
+            None,
+            0,
+        )?;
+        let center_fg = contrast_text_on(props.accent, props.fg, bg);
+        let dim = mix_rgb565(bg, props.fg, 160);
+        let lh = canvas.line_height(props.font()).min(row_h);
+        let voff = ((row_h.saturating_sub(lh)) / 2) as i32;
+
+        for (cx, cw, fid) in cols {
+            if cx > 0 {
+                canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border)?;
+            }
+            let active = (paint_state.focused || paint_state.editing) && state.active_field == fid;
+            if active {
+                canvas.fill(
+                    Rect::new(cx + 3, mid_y + 1, cw.saturating_sub(6), 2),
+                    contrast_text_on(props.accent, props.focus_color, bg),
+                )?;
+            }
+            for row_off in -1i32..=1 {
+                let ry = mid_y + row_off * (row_h as i32) + voff;
+                let col_txt = if row_off == 0 { center_fg } else { dim };
+                let mut tmp = [0u8; 4];
+                let txt = match fid {
+                    0 => {
+                        let y = (i32::from(state.date.year) + row_off)
+                            .clamp(i32::from(state.min.year), i32::from(state.max.year))
+                            as u32;
+                        format_2d(&mut tmp, y, 4)
+                    }
+                    1 => {
+                        let m = (i32::from(state.date.month) - 1 + row_off).rem_euclid(12) + 1;
+                        format_2d(&mut tmp, m as u32, 2)
+                    }
+                    _ => {
+                        let dim_days =
+                            CalendarDate::days_in_month(state.date.year, state.date.month) as i32;
+                        let d = (i32::from(state.date.day) - 1 + row_off).rem_euclid(dim_days) + 1;
+                        format_2d(&mut tmp, d as u32, 2)
+                    }
+                };
+                canvas.text(
+                    Rect::new(cx, ry, cw, lh),
+                    txt,
+                    col_txt,
+                    props.font(),
+                    TextAlign::Center,
+                )?;
+            }
+        }
+    } else {
+        // Micro/inline `[YYYY]-[MM]-[DD]` fallback for <= 64px screens or single-row forms.
+        let lh = canvas
+            .line_height(props.font())
+            .min(sz.height.saturating_sub(2));
+        let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+        let mono = is_high_contrast_mono(bg, props.fg);
+        for (cx, cw, fid) in cols {
+            let active = (paint_state.focused || paint_state.editing) && state.active_field == fid;
+            let fg = if active {
+                let fill_r =
+                    Rect::new(cx + 2, 2, cw.saturating_sub(4), sz.height.saturating_sub(4));
+                canvas.rounded_rect(fill_r, props.accent, 2, None, 0)?;
+                if !mono && paint_state.editing {
+                    canvas.stroke_rounded_rect(fill_r, props.focus_color, 1, 2)?;
+                }
+                contrast_text_on(props.accent, props.fg, bg)
+            } else {
+                props.fg
+            };
+            let mut tmp = [0u8; 4];
+            let txt = match fid {
+                0 => format_2d(&mut tmp, u32::from(state.date.year), 4),
+                1 => format_2d(&mut tmp, u32::from(state.date.month), 2),
+                _ => format_2d(&mut tmp, u32::from(state.date.day), 2),
+            };
+            canvas.text(
+                Rect::new(cx + 2, ty, cw.saturating_sub(4), lh),
+                txt,
+                fg,
+                props.font(),
+                TextAlign::Center,
+            )?;
+            if fid < 2 {
+                canvas.fill(
+                    Rect::new(cx + cw as i32 - 1, (sz.height / 2) as i32, 3, 1),
+                    props.fg,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Interactive month-grid calendar widget state.
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct CalendarState {
+    pub view_year: u16,
+    pub view_month: u8,
+    pub selected: CalendarDate,
+    pub today: Option<CalendarDate>,
+    pub min: Option<CalendarDate>,
+    pub max: Option<CalendarDate>,
+    pub monday_first: bool,
+    pointer_active: bool,
+    rev: u32,
+}
+
+impl Default for CalendarState {
+    fn default() -> Self {
+        Self::new(CalendarDate::new(2026, 11, 30))
+    }
+}
+
+impl CalendarState {
+    #[inline]
+    pub const fn new(selected: CalendarDate) -> Self {
+        Self {
+            view_year: selected.year,
+            view_month: selected.month,
+            selected,
+            today: Some(selected),
+            min: None,
+            max: None,
+            monday_first: true,
+            pointer_active: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn with_today(mut self, today: Option<CalendarDate>) -> Self {
+        self.today = today;
+        self
+    }
+
+    #[inline]
+    pub const fn with_bounds(
+        mut self,
+        min: Option<CalendarDate>,
+        max: Option<CalendarDate>,
+    ) -> Self {
+        self.min = min;
+        self.max = max;
+        self
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    #[inline]
+    pub fn is_enabled(&self, d: CalendarDate) -> bool {
+        if let Some(min) = self.min
+            && d < min
+        {
+            return false;
+        }
+        if let Some(max) = self.max
+            && d > max
+        {
+            return false;
+        }
+        true
+    }
+
+    pub fn shift_month(&mut self, delta: i32) {
+        let next = CalendarDate::new(self.view_year, self.view_month, 1).add_months(delta);
+        self.view_year = next.year;
+        self.view_month = next.month;
+        self.rev = self.rev.wrapping_add(1).max(1);
+    }
+
+    pub fn select_date(&mut self, date: CalendarDate) -> bool {
+        if !self.is_enabled(date) {
+            return false;
+        }
+        self.selected = date;
+        self.view_year = date.year;
+        self.view_month = date.month;
+        self.rev = self.rev.wrapping_add(1).max(1);
+        true
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        let delta = match action.kind {
+            ActionKind::Adjust(d) => i32::from(d),
+            ActionKind::SwipeLeft => -1,
+            ActionKind::SwipeRight => 1,
+            _ => return false,
+        };
+        let next = self.selected.add_days(delta);
+        self.select_date(next)
+    }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        match event.phase {
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                return false;
+            }
+            PointerPhase::Move => return false,
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    return false;
+                }
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+            }
+        }
+        if size.width < 56 || size.height < 56 {
+            return false;
+        }
+        let header_h = (size.height / 7).clamp(16, 28) as i32;
+        if event.local.y < header_h {
+            if event.local.x < header_h + 8 {
+                self.shift_month(-1);
+                return true;
+            }
+            if event.local.x >= (size.width as i32) - (header_h + 8) {
+                self.shift_month(1);
+                return true;
+            }
+            return false;
+        }
+        let weekday_h = (size.height / 10).clamp(10, 16) as i32;
+        let grid_y0 = header_h + weekday_h;
+        if event.local.y < grid_y0 {
+            return false;
+        }
+        let cell_w = (size.width / 7).max(1) as i32;
+        let cell_h = ((size.height as i32 - grid_y0) / 6).max(1);
+        let col = (event.local.x / cell_w).clamp(0, 6);
+        let row = ((event.local.y - grid_y0) / cell_h).clamp(0, 5);
+        let slot = row * 7 + col;
+
+        let first = CalendarDate::new(self.view_year, self.view_month, 1);
+        let lead = if self.monday_first {
+            first.weekday_mon0() as i32
+        } else {
+            first.weekday_sun0() as i32
+        };
+        let day_num = slot - lead + 1;
+        let dim = CalendarDate::days_in_month(self.view_year, self.view_month) as i32;
+        if (1..=dim).contains(&day_num) {
+            let candidate = CalendarDate::new(self.view_year, self.view_month, day_num as u8);
+            return self.select_date(candidate);
+        }
+        false
+    }
+}
+
+#[track_caller]
+pub fn calendar(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: CalendarState,
+    width: Length,
+    height: u16,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(height.max(64))))
+                .bg(theme.surface)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.typography.caption)
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockX)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+pub fn paint_calendar(
+    state: CalendarState,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 56 || sz.height < 56 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let border = if paint_state.focused || paint_state.editing {
+        props.focus_color
+    } else {
+        props.border_color().unwrap_or(props.fg)
+    };
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        props.radius,
+        Some(border),
+        1,
+    )?;
+
+    let header_h = (sz.height / 7).clamp(16, 28);
+    let weekday_h = (sz.height / 10).clamp(10, 16);
+    let icon_sz = (header_h.saturating_sub(6)).min(12).max(8);
+    let iy = ((header_h.saturating_sub(icon_sz)) / 2) as i32;
+    canvas.icon(
+        Rect::new(6, iy, icon_sz, icon_sz),
+        IconKind::ChevronLeft,
+        props.fg,
+    )?;
+    canvas.icon(
+        Rect::new((sz.width - 6 - icon_sz) as i32, iy, icon_sz, icon_sz),
+        IconKind::ChevronRight,
+        props.fg,
+    )?;
+
+    let mut ym_buf = [0u8; 8];
+    let mut pos = 0usize;
+    push_u32_dec(&mut ym_buf, &mut pos, u32::from(state.view_year), 4);
+    push_bytes(&mut ym_buf, &mut pos, b"-");
+    push_u32_dec(&mut ym_buf, &mut pos, u32::from(state.view_month), 2);
+    let ym_str = core::str::from_utf8(&ym_buf[..pos]).unwrap_or("2026-01");
+    let font = props.font();
+    let lh = canvas.line_height(font);
+    canvas.text(
+        Rect::new(
+            header_h as i32,
+            ((header_h.saturating_sub(lh)) / 2) as i32,
+            sz.width.saturating_sub(header_h * 2),
+            lh.min(header_h),
+        ),
+        ym_str,
+        props.fg,
+        font,
+        TextAlign::Center,
+    )?;
+
+    let cell_w = (sz.width / 7).max(6);
+    let left_pad = ((sz.width.saturating_sub(cell_w * 7)) / 2) as i32;
+    const MON_HDR: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
+    const SUN_HDR: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
+    let hdrs = if state.monday_first {
+        &MON_HDR
+    } else {
+        &SUN_HDR
+    };
+    let mut_col = mix_rgb565(bg, props.fg, 170);
+    for (c, &lbl) in hdrs.iter().enumerate() {
+        canvas.text(
+            Rect::new(
+                left_pad + (c as i32) * (cell_w as i32),
+                header_h as i32,
+                cell_w,
+                weekday_h,
+            ),
+            lbl,
+            mut_col,
+            FontId::Small12,
+            TextAlign::Center,
+        )?;
+    }
+
+    let grid_y0 = (header_h + weekday_h) as i32;
+    let cell_h = ((sz.height.saturating_sub(header_h + weekday_h)) / 6).max(6);
+    let first = CalendarDate::new(state.view_year, state.view_month, 1);
+    let lead = if state.monday_first {
+        first.weekday_mon0() as usize
+    } else {
+        first.weekday_sun0() as usize
+    };
+    let dim = CalendarDate::days_in_month(state.view_year, state.view_month) as usize;
+    let disabled_col = mix_rgb565(bg, props.fg, 96);
+
+    for d in 1..=dim {
+        let slot = lead + d - 1;
+        let r = slot / 7;
+        let c = slot % 7;
+        if r >= 6 {
+            break;
+        }
+        let cx = left_pad + (c as i32) * (cell_w as i32);
+        let cy = grid_y0 + (r as i32) * (cell_h as i32);
+        let date = CalendarDate::new(state.view_year, state.view_month, d as u8);
+        let is_sel = date == state.selected;
+        let is_today = state.today == Some(date);
+        let enabled = state.is_enabled(date);
+
+        let fg = if is_sel {
+            canvas.rounded_rect(
+                Rect::new(
+                    cx + 1,
+                    cy + 1,
+                    cell_w.saturating_sub(2),
+                    cell_h.saturating_sub(2),
+                ),
+                props.accent,
+                3,
+                if paint_state.editing {
+                    Some(props.focus_color)
+                } else {
+                    None
+                },
+                1,
+            )?;
+            contrast_text_on(props.accent, props.fg, bg)
+        } else {
+            if is_today {
+                canvas.stroke_rounded_rect(
+                    Rect::new(
+                        cx + 1,
+                        cy + 1,
+                        cell_w.saturating_sub(2),
+                        cell_h.saturating_sub(2),
+                    ),
+                    props.fg,
+                    1,
+                    3,
+                )?;
+            }
+            if enabled { props.fg } else { disabled_col }
+        };
+
+        let mut db = [0u8; 4];
+        let ds = format_2d(&mut db, d as u32, 1);
+        let row_ty = cy + ((cell_h.saturating_sub(lh)) / 2) as i32;
+        canvas.text(
+            Rect::new(cx, row_ty, cell_w, lh.min(cell_h)),
+            ds,
+            fg,
+            FontId::Small12,
+            TextAlign::Center,
+        )?;
+    }
+    Ok(())
+}
+
+/// Interactive `HH:MM(:SS)` / `12h AM-PM` time picker state.
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct TimePickerState {
+    pub time: TimeOfDay,
+    pub use_24h: bool,
+    pub show_seconds: bool,
+    /// `0 = Hour`, `1 = Minute`, `2 = Second (or AM/PM)`.
+    pub active_field: u8,
+    pointer_active: bool,
+    rev: u32,
+}
+
+impl Default for TimePickerState {
+    fn default() -> Self {
+        Self::new(TimeOfDay::new(12, 30, 0), true, true)
+    }
+}
+
+impl TimePickerState {
+    #[inline]
+    pub const fn new(time: TimeOfDay, use_24h: bool, show_seconds: bool) -> Self {
+        Self {
+            time,
+            use_24h,
+            show_seconds,
+            active_field: 0,
+            pointer_active: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    #[inline]
+    fn field_count(self) -> u8 {
+        if self.show_seconds || !self.use_24h {
+            3
+        } else {
+            2
+        }
+    }
+
+    pub fn step_field(&mut self, delta: i32) -> bool {
+        let next = match self.active_field {
+            0 => TimeOfDay::new(
+                (i32::from(self.time.hour) + delta).rem_euclid(24) as u8,
+                self.time.minute,
+                self.time.second,
+            ),
+            1 => TimeOfDay::new(
+                self.time.hour,
+                (i32::from(self.time.minute) + delta).rem_euclid(60) as u8,
+                self.time.second,
+            ),
+            _ if !self.use_24h && !self.show_seconds => TimeOfDay::new(
+                (self.time.hour + 12) % 24,
+                self.time.minute,
+                self.time.second,
+            ),
+            _ => TimeOfDay::new(
+                self.time.hour,
+                self.time.minute,
+                (i32::from(self.time.second) + delta).rem_euclid(60) as u8,
+            ),
+        };
+        if next != self.time {
+            self.time = next;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        let fc = self.field_count();
+        match action.kind {
+            ActionKind::Activate if self.pointer_active => {
+                self.pointer_active = false;
+                false
+            }
+            ActionKind::Adjust(d) => self.step_field(i32::from(d)),
+            ActionKind::SwipeRight => {
+                self.active_field = (self.active_field + 1).min(fc - 1);
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            ActionKind::SwipeLeft => {
+                self.active_field = self.active_field.saturating_sub(1);
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            ActionKind::Activate => {
+                self.active_field = (self.active_field + 1) % fc;
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        match event.phase {
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                return false;
+            }
+            PointerPhase::Move => return false,
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    return false;
+                }
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+            }
+        }
+        if size.width == 0 {
+            return false;
+        }
+        let fc = usize::from(self.field_count());
+        let col = ((event.local.x.max(0) as usize * fc) / (size.width as usize)).min(fc - 1) as u8;
+        let changed_col = col != self.active_field;
+        self.active_field = col;
+        let stepped = if size.height >= 48 {
+            if event.local.y < (size.height as i32) / 3 {
+                self.step_field(-1)
+            } else if event.local.y >= ((size.height as i32) * 2) / 3 {
+                self.step_field(1)
+            } else {
+                false
+            }
+        } else if !changed_col {
+            if event.local.y < (size.height as i32) / 2 {
+                self.step_field(1)
+            } else {
+                self.step_field(-1)
+            }
+        } else {
+            false
+        };
+        if changed_col && !stepped {
+            self.rev = self.rev.wrapping_add(1).max(1);
+        }
+        changed_col || stepped
+    }
+}
+
+#[track_caller]
+pub fn time_picker(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: TimePickerState,
+    width: Length,
+    height: u16,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = height.max(theme.control_height.min(20));
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            repeatable: true,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockY)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+pub fn paint_time_picker(
+    state: TimePickerState,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 48 || sz.height < 14 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let border = if paint_state.focused || paint_state.editing {
+        props.focus_color
+    } else {
+        props.border_color().unwrap_or(props.fg)
+    };
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        props.radius,
+        Some(border),
+        if paint_state.editing { 2 } else { 1 },
+    )?;
+
+    let fc = u32::from(state.field_count());
+    let cw = (sz.width / fc).max(14);
+    let lh = canvas
+        .line_height(props.font())
+        .min(sz.height.saturating_sub(2));
+    let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+
+    if sz.height >= 72 && sz.width >= 100 {
+        let row_h = (sz.height / 3).max(18);
+        let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
+        canvas.rounded_rect(
+            Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h),
+            props.accent,
+            4,
+            None,
+            0,
+        )?;
+        let center_fg = contrast_text_on(props.accent, props.fg, bg);
+        let dim = mix_rgb565(bg, props.fg, 160);
+        let voff = ((row_h.saturating_sub(lh)) / 2) as i32;
+        for f in 0..fc {
+            let cx = (f * cw) as i32;
+            for ro in -1i32..=1 {
+                let mut tmp = [0u8; 4];
+                let txt = time_field_str(state, f as u8, ro, &mut tmp);
+                let col = if ro == 0 { center_fg } else { dim };
+                canvas.text(
+                    Rect::new(cx, mid_y + ro * (row_h as i32) + voff, cw, lh),
+                    txt,
+                    col,
+                    props.font(),
+                    TextAlign::Center,
+                )?;
+            }
+        }
+    } else {
+        for f in 0..fc {
+            let cx = (f * cw) as i32;
+            let active =
+                (paint_state.focused || paint_state.editing) && state.active_field == (f as u8);
+            let fg = if active {
+                canvas.rounded_rect(
+                    Rect::new(cx + 2, 2, cw.saturating_sub(4), sz.height.saturating_sub(4)),
+                    props.accent,
+                    2,
+                    None,
+                    0,
+                )?;
+                contrast_text_on(props.accent, props.fg, bg)
+            } else {
+                props.fg
+            };
+            let mut tmp = [0u8; 4];
+            let txt = time_field_str(state, f as u8, 0, &mut tmp);
+            canvas.text(
+                Rect::new(cx + 2, ty, cw.saturating_sub(4), lh),
+                txt,
+                fg,
+                props.font(),
+                TextAlign::Center,
+            )?;
+            if f == 0 || (f == 1 && state.show_seconds) {
+                let sx = cx + cw as i32 - 1;
+                let cy = (sz.height / 2) as i32;
+                canvas.fill(Rect::new(sx, cy - 3, 2, 2), props.fg)?;
+                canvas.fill(Rect::new(sx, cy + 2, 2, 2), props.fg)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn time_field_str<'a>(
+    state: TimePickerState,
+    field: u8,
+    offset: i32,
+    buf: &'a mut [u8; 4],
+) -> &'a str {
+    match field {
+        0 => {
+            let h24 = (i32::from(state.time.hour) + offset).rem_euclid(24) as u32;
+            let disp = if state.use_24h {
+                h24
+            } else {
+                let h12 = h24 % 12;
+                if h12 == 0 { 12 } else { h12 }
+            };
+            format_2d(buf, disp, 2)
+        }
+        1 => {
+            let m = (i32::from(state.time.minute) + offset).rem_euclid(60) as u32;
+            format_2d(buf, m, 2)
+        }
+        _ if !state.use_24h && !state.show_seconds => {
+            let is_pm = (state.time.hour >= 12) ^ (offset.rem_euclid(2) != 0);
+            if is_pm { "PM" } else { "AM" }
+        }
+        _ => {
+            let s = (i32::from(state.time.second) + offset).rem_euclid(60) as u32;
+            format_2d(buf, s, 2)
+        }
+    }
+}
+
+/// Countdown / timer duration editor state (`HH:MM:SS` up to `max_seconds`).
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct DurationPickerState {
+    pub total_seconds: u32,
+    pub max_seconds: u32,
+    pub active_field: u8,
+    rev: u32,
+}
+
+impl Default for DurationPickerState {
+    fn default() -> Self {
+        Self::new(900, 359_999)
+    }
+}
+
+impl DurationPickerState {
+    #[inline]
+    pub const fn new(total_seconds: u32, max_seconds: u32) -> Self {
+        let clamped = if total_seconds > max_seconds {
+            max_seconds
+        } else {
+            total_seconds
+        };
+        Self {
+            total_seconds: clamped,
+            max_seconds,
+            active_field: 1,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn step(&mut self, delta: i32) -> bool {
+        let unit = match self.active_field {
+            0 => 3600i64,
+            1 => 60i64,
+            _ => 1i64,
+        };
+        let next = (i64::from(self.total_seconds) + i64::from(delta) * unit)
+            .clamp(0, i64::from(self.max_seconds)) as u32;
+        if next != self.total_seconds {
+            self.total_seconds = next;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Adjust(d) => self.step(i32::from(d)),
+            ActionKind::Activate => {
+                self.active_field = (self.active_field + 1) % 3;
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[track_caller]
+pub fn duration_picker(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: DurationPickerState,
+    width: Length,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let time = TimeOfDay::new(
+        (state.total_seconds / 3600).min(99) as u8,
+        ((state.total_seconds % 3600) / 60) as u8,
+        (state.total_seconds % 60) as u8,
+    );
+    let tp = TimePickerState {
+        time,
+        use_24h: true,
+        show_seconds: true,
+        active_field: state.active_field,
+        pointer_active: false,
+        rev: state.rev,
+    };
+    time_picker(ui, key, tp, width, theme.control_height, theme)
+}
+
+pub fn paint_duration_picker(
+    state: DurationPickerState,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let tp = TimePickerState {
+        time: TimeOfDay::new(
+            (state.total_seconds / 3600).min(23) as u8,
+            ((state.total_seconds % 3600) / 60) as u8,
+            (state.total_seconds % 60) as u8,
+        ),
+        use_24h: true,
+        show_seconds: true,
+        active_field: state.active_field,
+        pointer_active: false,
+        rev: state.rev,
+    };
+    paint_time_picker(tp, props, paint_state, canvas)
+}
+
+/// Compact 7-day bitmask (`Mon = bit 0 .. Sun = bit 6`).
+#[derive(Clone, Copy, Eq, PartialEq, Hash, Debug, Default)]
+#[repr(transparent)]
+pub struct WeekdayRepeat(pub u8);
+
+impl WeekdayRepeat {
+    pub const NONE: Self = Self(0);
+    pub const WEEKDAYS: Self = Self(0b001_1111);
+    pub const WEEKENDS: Self = Self(0b110_0000);
+    pub const EVERY_DAY: Self = Self(0b111_1111);
+
+    #[inline]
+    pub const fn has(self, mon0_day: u8) -> bool {
+        mon0_day < 7 && (self.0 & (1 << mon0_day)) != 0
+    }
+
+    #[inline]
+    pub const fn toggled(self, mon0_day: u8) -> Self {
+        if mon0_day < 7 {
+            Self(self.0 ^ (1 << mon0_day))
+        } else {
+            self
+        }
+    }
+}
+
+/// Interactive weekday bitmask selector state (`touch` + `rotary` cursor).
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct WeekdayRepeatState {
+    pub mask: WeekdayRepeat,
+    pub cursor: u8,
+    pointer_active: bool,
+    rev: u32,
+}
+
+impl Default for WeekdayRepeatState {
+    fn default() -> Self {
+        Self::new(WeekdayRepeat::WEEKDAYS)
+    }
+}
+
+impl WeekdayRepeatState {
+    #[inline]
+    pub const fn new(mask: WeekdayRepeat) -> Self {
+        Self {
+            mask,
+            cursor: 0,
+            pointer_active: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn toggle(&mut self, day: u8) -> bool {
+        if day < 7 {
+            self.mask = self.mask.toggled(day);
+            self.cursor = day;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Activate if self.pointer_active => {
+                self.pointer_active = false;
+                false
+            }
+            ActionKind::Adjust(d) => {
+                self.cursor = (i32::from(self.cursor) + i32::from(d)).rem_euclid(7) as u8;
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            ActionKind::SwipeLeft => {
+                self.cursor = (i32::from(self.cursor) - 1).rem_euclid(7) as u8;
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            ActionKind::SwipeRight => {
+                self.cursor = (self.cursor + 1) % 7;
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            ActionKind::Activate => self.toggle(self.cursor),
+            _ => false,
+        }
+    }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        match event.phase {
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                return false;
+            }
+            PointerPhase::Move => return false,
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    return false;
+                }
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+            }
+        }
+        if size.width == 0 {
+            return false;
+        }
+        let day = ((event.local.x.max(0) as usize * 7) / (size.width as usize)).min(6) as u8;
+        self.toggle(day)
+    }
+}
+
+#[track_caller]
+pub fn weekday_repeat(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: WeekdayRepeatState,
+    width: Length,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = theme.control_height.clamp(16, 32);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.typography.caption)
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockX)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+pub fn paint_weekday_repeat(
+    state: WeekdayRepeatState,
+    labels: Option<[&str; 7]>,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    const EN_DAYS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
+    let sz = canvas.size();
+    if sz.width < 42 || sz.height < 12 {
+        return Ok(());
+    }
+    let gap = if sz.width < 112 { 1u32 } else { 3u32 };
+    let cell_w = ((sz.width.saturating_sub(gap * 6)) / 7).max(5);
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let days = labels.unwrap_or(EN_DAYS);
+    let lh = canvas.line_height(props.font()).min(sz.height);
+    let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+
+    for (i, lbl) in days.iter().enumerate() {
+        let x = (i as i32) * ((cell_w + gap) as i32);
+        let active = state.mask.has(i as u8);
+        let focused =
+            (paint_state.focused || paint_state.editing) && usize::from(state.cursor) == i;
+        let fill = if active { props.accent } else { bg };
+        let bcol = if focused {
+            props.focus_color
+        } else if active {
+            props.accent
+        } else {
+            props.border_color().unwrap_or(props.fg)
+        };
+        canvas.rounded_rect(
+            Rect::new(x, 0, cell_w, sz.height),
+            fill,
+            props.radius.min(6),
+            Some(bcol),
+            if focused { 2 } else { 1 },
+        )?;
+        let fg = contrast_text_on(fill, props.fg, bg);
+        canvas.text(
+            Rect::new(x, ty, cell_w, lh),
+            lbl,
+            fg,
+            props.font(),
+            TextAlign::Center,
+        )?;
+    }
+    Ok(())
+}

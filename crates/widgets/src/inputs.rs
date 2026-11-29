@@ -25,15 +25,11 @@ pub fn paint_checkbox(
     let by = ((sz.height.saturating_sub(box_sz)) / 2) as i32;
     let bx = i32::from(parts.indicator_inset().unwrap_or(2));
     let progress = checked_progress(props, state);
-    let fill = liuli::core::paint::blend_rgb565_scale(
-        parts
-            .track_color()
-            .or(canvas.background())
-            .unwrap_or(Rgb565::new(4, 8, 4)),
-        accent,
-        progress,
-        1000,
-    );
+    let track_bg = parts
+        .track_color()
+        .or(canvas.background())
+        .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
+    let fill = liuli::core::paint::blend_rgb565_scale(track_bg, accent, progress, 1000);
     let border = if state.focused {
         parts.focused_border().unwrap_or(props.focus_color)
     } else if state.checked {
@@ -54,8 +50,7 @@ pub fn paint_checkbox(
         let p2 = Point::new(bx + (box_sz as i32 * 4) / 5, by + (box_sz as i32) / 4);
         let tick = parts
             .icon_color()
-            .or(props.bg())
-            .unwrap_or(Rgb565::new(31, 63, 31));
+            .unwrap_or_else(|| crate::canvas_ext::contrast_text_on(accent, track_bg, props.fg));
         canvas.line(p0, p1, tick, 2, true)?;
         canvas.line(p1, p2, tick, 2, true)?;
     }
@@ -68,7 +63,7 @@ pub fn paint_checkbox(
             if state.enabled || parts.disabled_fg().is_some() {
                 canvas.foreground()
             } else {
-                Rgb565::new(14, 28, 14)
+                mix_rgb565(track_bg, canvas.foreground(), 145)
             },
             TextAlign::Start,
         )?;
@@ -378,9 +373,12 @@ pub fn paint_roller(
     let sz = canvas.size();
     let row_h = (sz.height / 3).max(16);
     let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
-        props.bg().unwrap_or(Rgb565::new(2, 4, 2)),
+        bg,
         4,
         Some(if paint_state.focused {
             props.focus_color
@@ -409,7 +407,8 @@ pub fn paint_roller(
     } else {
         (state.selected.min(count - 1) as isize, 0)
     };
-    let dim = Rgb565::new(15, 30, 15);
+    let center_fg = crate::canvas_ext::contrast_text_on(props.accent, props.fg, bg);
+    let dim = mix_rgb565(bg, props.fg, 160);
     let inner_clip = Rect::new(
         1,
         2,
@@ -427,7 +426,7 @@ pub fn paint_roller(
         if row_y + (row_h as i32) <= 0 || row_y >= sz.height as i32 {
             continue;
         }
-        let col = if slot_off == 0 { props.fg } else { dim };
+        let col = if slot_off == 0 { center_fg } else { dim };
         let target = center_slot + slot_off;
         let idx = if state.wrap {
             Some(target.rem_euclid(count as isize) as usize)
@@ -691,7 +690,9 @@ pub fn paint_multi_line_editor<const CAP: usize>(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    let bg = props.bg().unwrap_or(Rgb565::new(2, 4, 2));
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     let border = if paint_state.focused {
         props.focus_color
     } else {

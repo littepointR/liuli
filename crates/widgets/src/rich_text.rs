@@ -1,0 +1,767 @@
+use liuli::core::layout::TextMeasurer;
+use liuli::prelude::*;
+
+use crate::canvas_ext::{contrast_text_on, is_high_contrast_mono};
+use crate::numeric::paint_chunked_text;
+use crate::{Theme, ViewportClass};
+
+/// Inline styled fragment for [`paint_rich_text`], [`paint_rich_text_with`], and [`measure_rich_text`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextSpan<'a> {
+    pub text: &'a str,
+    pub color: Option<Rgb565>,
+    pub font: Option<FontId>,
+    pub underline: bool,
+    pub bold: bool,
+    pub strikethrough: bool,
+    pub bg: Option<Rgb565>,
+    pub border: Option<Rgb565>,
+    pub icon: IconKind,
+    pub link_id: Option<u16>,
+}
+
+impl<'a> TextSpan<'a> {
+    #[inline]
+    pub const fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            color: None,
+            font: None,
+            underline: false,
+            bold: false,
+            strikethrough: false,
+            bg: None,
+            border: None,
+            icon: IconKind::None,
+            link_id: None,
+        }
+    }
+
+    #[inline]
+    pub const fn badge(text: &'a str, fg: Rgb565, bg: Rgb565) -> Self {
+        Self::new(text).with_color(fg).with_bg(bg)
+    }
+
+    #[inline]
+    pub const fn icon(kind: IconKind, color: Rgb565) -> Self {
+        Self {
+            text: "",
+            color: Some(color),
+            font: None,
+            underline: false,
+            bold: false,
+            strikethrough: false,
+            bg: None,
+            border: None,
+            icon: kind,
+            link_id: None,
+        }
+    }
+
+    #[inline]
+    pub const fn with_color(mut self, color: Rgb565) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    #[inline]
+    pub const fn with_font(mut self, font: FontId) -> Self {
+        self.font = Some(font);
+        self
+    }
+
+    #[inline]
+    pub const fn with_underline(mut self, underline: bool) -> Self {
+        self.underline = underline;
+        self
+    }
+
+    #[inline]
+    pub const fn with_bold(mut self, bold: bool) -> Self {
+        self.bold = bold;
+        self
+    }
+
+    #[inline]
+    pub const fn with_strikethrough(mut self, strikethrough: bool) -> Self {
+        self.strikethrough = strikethrough;
+        self
+    }
+
+    #[inline]
+    pub const fn with_bg(mut self, bg: Rgb565) -> Self {
+        self.bg = Some(bg);
+        self
+    }
+
+    #[inline]
+    pub const fn with_border(mut self, border: Rgb565) -> Self {
+        self.border = Some(border);
+        self
+    }
+
+    #[inline]
+    pub const fn with_icon(mut self, icon: IconKind) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    #[inline]
+    pub const fn with_link(mut self, link_id: u16) -> Self {
+        self.link_id = Some(link_id);
+        self
+    }
+}
+
+/// Wrapping and monochrome options for [`paint_rich_text_with`] and [`measure_rich_text`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct RichTextOptions {
+    /// Maximum wrapped lines (`0` = unlimited).
+    pub max_lines: u8,
+    pub ellipsis: bool,
+    pub line_gap: u8,
+    pub mono: bool,
+}
+
+impl RichTextOptions {
+    pub const DEFAULT: Self = Self {
+        max_lines: 0,
+        ellipsis: false,
+        line_gap: 2,
+        mono: false,
+    };
+
+    #[inline]
+    pub const fn with_max_lines(mut self, max_lines: u8, ellipsis: bool) -> Self {
+        self.max_lines = max_lines;
+        self.ellipsis = ellipsis;
+        self
+    }
+
+    #[inline]
+    pub const fn with_line_gap(mut self, line_gap: u8) -> Self {
+        self.line_gap = line_gap;
+        self
+    }
+
+    #[inline]
+    pub const fn with_mono(mut self, mono: bool) -> Self {
+        self.mono = mono;
+        self
+    }
+}
+
+/// Declare a rich-text custom container rendered with [`paint_rich_text`].
+#[track_caller]
+pub fn rich_text(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    width: Length,
+    height: u16,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let min_h = if ViewportClass::from_size(Size::new(320, u32::from(height))).is_micro() {
+        16
+    } else {
+        height
+    };
+    ui.custom(
+        key,
+        NodeProps::new()
+            .width(width)
+            .height(Length::Px(u32::from(min_h)))
+            .fg(theme.text)
+            .accent(theme.accent)
+            .font(theme.font),
+    )
+}
+
+trait RichMetrics {
+    fn measure(&self, font: FontId, s: &str, max_w: u32) -> u32;
+    fn line_height(&self, font: FontId) -> u32;
+    fn ascent(&self, font: FontId) -> u32;
+}
+
+impl RichMetrics for WidgetCanvas<'_> {
+    #[inline]
+    fn measure(&self, font: FontId, s: &str, max_w: u32) -> u32 {
+        self.measure_text(font, s, max_w).width
+    }
+
+    #[inline]
+    fn line_height(&self, font: FontId) -> u32 {
+        self.line_height(font).max(1)
+    }
+
+    #[inline]
+    fn ascent(&self, font: FontId) -> u32 {
+        u32::from(self.ascent(font))
+    }
+}
+
+struct OptMeasurer<'a>(Option<&'a dyn TextMeasurer>);
+
+impl RichMetrics for OptMeasurer<'_> {
+    #[inline]
+    fn measure(&self, font: FontId, s: &str, max_w: u32) -> u32 {
+        if let Some(m) = self.0 {
+            m.measure_text(font, s, max_w, 0, false, TextAlign::Start)
+                .size
+                .width
+        } else {
+            let cw = match font {
+                FontId::Small12 => 7u32,
+                FontId::Body16 => 8u32,
+                FontId::Title20 => 10u32,
+                FontId::Display28 => 14u32,
+                _ => 8u32,
+            };
+            (s.chars().count() as u32).saturating_mul(cw).min(max_w)
+        }
+    }
+
+    #[inline]
+    fn line_height(&self, font: FontId) -> u32 {
+        if let Some(m) = self.0 {
+            m.line_height(font).max(1)
+        } else {
+            match font {
+                FontId::Small12 => 14,
+                FontId::Body16 => 18,
+                FontId::Title20 => 22,
+                FontId::Display28 => 30,
+                _ => 18,
+            }
+        }
+    }
+
+    #[inline]
+    fn ascent(&self, font: FontId) -> u32 {
+        if let Some(m) = self.0 {
+            u32::from(m.ascent(font))
+        } else {
+            (self.line_height(font) * 4) / 5
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LinePiece {
+    span_idx: u16,
+    b_start: u16,
+    b_len: u16,
+    width: u16,
+    height: u16,
+    ascent: u16,
+    is_icon: bool,
+    is_pill: bool,
+}
+
+impl LinePiece {
+    const EMPTY: Self = Self {
+        span_idx: 0,
+        b_start: 0,
+        b_len: 0,
+        width: 0,
+        height: 0,
+        ascent: 0,
+        is_icon: false,
+        is_pill: false,
+    };
+}
+
+const MAX_LINE_PIECES: usize = 20;
+
+fn next_wrap_segment_bytes(
+    s: &str,
+    max_w: u32,
+    avail_w: u32,
+    font: FontId,
+    m: &impl RichMetrics,
+) -> (usize, usize) {
+    if s.starts_with('\n') {
+        return (0, 1);
+    }
+    let bytes = s.as_bytes();
+    let mut best_fit = 0usize;
+    let mut i = 0usize;
+    let limit = avail_w.max(8);
+
+    // Try greedy word/token progression on ASCII spaces or punctuation boundaries.
+    while i < bytes.len() {
+        if bytes[i] == b'\n' {
+            break;
+        }
+        let ch = s[i..].chars().next().unwrap_or(' ');
+        let next_i = i + ch.len_utf8();
+        let w = m.measure(font, &s[..next_i], max_w);
+        if w > limit && i > 0 {
+            break;
+        }
+        let is_break = ch == ' ' || ch == '-' || !ch.is_ascii();
+        if is_break || next_i == bytes.len() || bytes.get(next_i) == Some(&b'\n') {
+            best_fit = next_i;
+        }
+        if w > limit {
+            return (next_i, next_i);
+        }
+        i = next_i;
+    }
+
+    if best_fit > 0 {
+        let trimmed = best_fit;
+        return (trimmed, trimmed);
+    }
+
+    // Single long token wider than `avail_w`: split character-by-character within `avail_w`.
+    let mut fit = 0usize;
+    for (idx, ch) in s.char_indices() {
+        if ch == '\n' {
+            break;
+        }
+        let end = idx + ch.len_utf8();
+        let w = m.measure(font, &s[..end], max_w);
+        if w > limit && idx > 0 {
+            break;
+        }
+        fit = end;
+        if w >= limit {
+            break;
+        }
+    }
+    if fit == 0 {
+        if let Some(ch) = s.chars().next() {
+            fit = ch.len_utf8();
+        }
+    }
+    (fit, fit)
+}
+
+#[derive(Clone, Copy)]
+struct RichCursor {
+    span_idx: usize,
+    byte_off: usize,
+    icon_done: bool,
+    line_no: usize,
+    y: i32,
+}
+
+fn next_rich_line<M: RichMetrics>(
+    spans: &[TextSpan<'_>],
+    default_font: FontId,
+    max_width: u32,
+    opts: RichTextOptions,
+    m: &M,
+    cur: &mut RichCursor,
+    out: &mut [LinePiece; MAX_LINE_PIECES],
+) -> Option<(usize, u32, u32, u32, bool)> {
+    if cur.span_idx >= spans.len() {
+        return None;
+    }
+    if opts.max_lines > 0 && cur.line_no >= usize::from(opts.max_lines) {
+        return None;
+    }
+    let mut count = 0usize;
+    let mut cur_x = 0u32;
+    let mut line_h = 0u32;
+    let mut line_ascent = 0u32;
+
+    while cur.span_idx < spans.len() {
+        let span = spans[cur.span_idx];
+        let font = span.font.unwrap_or(default_font);
+        let lh = m.line_height(font);
+        let asc = m.ascent(font);
+
+        if span.icon != IconKind::None && !cur.icon_done {
+            let icon_sz = lh.saturating_sub(2).clamp(10, 16);
+            let iw = icon_sz + 3;
+            if (cur_x > 0 && cur_x + iw > max_width) || count >= MAX_LINE_PIECES {
+                break;
+            }
+            out[count] = LinePiece {
+                span_idx: cur.span_idx as u16,
+                b_start: 0,
+                b_len: 0,
+                width: iw.min(u16::MAX as u32) as u16,
+                height: lh.min(u16::MAX as u32) as u16,
+                ascent: asc.min(u16::MAX as u32) as u16,
+                is_icon: true,
+                is_pill: span.bg.is_some() || span.border.is_some(),
+            };
+            count += 1;
+            cur_x += iw;
+            line_h = line_h.max(lh);
+            line_ascent = line_ascent.max(asc);
+            cur.icon_done = true;
+        }
+
+        let bytes = span.text.as_bytes();
+        if cur.byte_off >= bytes.len() {
+            cur.span_idx += 1;
+            cur.byte_off = 0;
+            cur.icon_done = false;
+            continue;
+        }
+        if bytes[cur.byte_off] == b'\n' {
+            cur.byte_off += 1;
+            if count == 0 {
+                line_h = m.line_height(default_font);
+                line_ascent = m.ascent(default_font);
+            }
+            cur.line_no += 1;
+            return Some((count, cur_x, line_h, line_ascent, false));
+        }
+
+        let is_pill = span.bg.is_some() || span.border.is_some();
+        let pad_x = if is_pill { 8u32 } else { 0 };
+        let avail = max_width.saturating_sub(cur_x);
+        if (avail <= pad_x + 4 && cur_x > 0) || count >= MAX_LINE_PIECES {
+            break;
+        }
+        let (take, adv) = next_wrap_segment_bytes(
+            &span.text[cur.byte_off..],
+            max_width,
+            max_width.saturating_sub(cur_x + pad_x),
+            font,
+            m,
+        );
+        if take == 0 && adv == 0 {
+            cur.span_idx += 1;
+            cur.byte_off = 0;
+            cur.icon_done = false;
+            continue;
+        }
+        let piece_txt = &span.text[cur.byte_off..cur.byte_off + take];
+        let tw = m.measure(font, piece_txt, max_width).saturating_add(pad_x);
+        if cur_x > 0 && cur_x + tw > max_width {
+            if piece_txt == " " {
+                cur.byte_off += adv;
+            }
+            break;
+        }
+        let eff_h = if is_pill { lh + 2 } else { lh };
+        out[count] = LinePiece {
+            span_idx: cur.span_idx as u16,
+            b_start: cur.byte_off.min(u16::MAX as usize) as u16,
+            b_len: take.min(u16::MAX as usize) as u16,
+            width: tw.min(u16::MAX as u32) as u16,
+            height: eff_h.min(u16::MAX as u32) as u16,
+            ascent: asc.min(u16::MAX as u32) as u16,
+            is_icon: false,
+            is_pill,
+        };
+        count += 1;
+        cur_x += tw;
+        line_h = line_h.max(eff_h);
+        line_ascent = line_ascent.max(asc);
+        cur.byte_off += adv;
+        if cur.byte_off >= bytes.len() {
+            cur.span_idx += 1;
+            cur.byte_off = 0;
+            cur.icon_done = false;
+        }
+    }
+
+    if count == 0 {
+        None
+    } else {
+        cur.line_no += 1;
+        let has_more = cur.span_idx < spans.len();
+        let hit_limit = opts.max_lines > 0 && cur.line_no >= usize::from(opts.max_lines);
+        Some((count, cur_x, line_h, line_ascent, has_more && hit_limit))
+    }
+}
+
+#[inline(never)]
+fn layout_rich_text_walk<M: RichMetrics>(
+    spans: &[TextSpan<'_>],
+    default_font: FontId,
+    max_width: u32,
+    opts: RichTextOptions,
+    m: &M,
+    mut on_line: impl FnMut(usize, i32, u32, u32, &[LinePiece]) -> Result<(), BuildError>,
+) -> Result<Size, BuildError> {
+    if spans.is_empty() || max_width == 0 {
+        return Ok(Size::zero());
+    }
+    let gap = u32::from(opts.line_gap);
+    let mut pieces = [LinePiece::EMPTY; MAX_LINE_PIECES];
+    let mut cur = RichCursor {
+        span_idx: 0,
+        byte_off: 0,
+        icon_done: false,
+        line_no: 0,
+        y: 0,
+    };
+    let mut max_line_w = 0u32;
+    let mut any_line = false;
+    while let Some((cnt, w, lh, la, _)) = next_rich_line(
+        spans,
+        default_font,
+        max_width,
+        opts,
+        m,
+        &mut cur,
+        &mut pieces,
+    ) {
+        any_line = true;
+        on_line(cur.line_no - 1, cur.y, lh, la, &pieces[..cnt])?;
+        max_line_w = max_line_w.max(w);
+        cur.y += (lh + gap) as i32;
+    }
+    let total_h = (cur.y.max(0) as u32).saturating_sub(if any_line { gap } else { 0 });
+    Ok(Size::new(max_line_w, total_h))
+}
+
+/// Measure the bounding size of wrapped [`TextSpan`]s using real font glyph metrics.
+pub fn measure_rich_text(
+    measurer: Option<&dyn TextMeasurer>,
+    spans: &[TextSpan<'_>],
+    default_font: FontId,
+    max_width: u32,
+    opts: RichTextOptions,
+) -> Size {
+    let m = OptMeasurer(measurer);
+    layout_rich_text_walk(spans, default_font, max_width, opts, &m, |_, _, _, _, _| {
+        Ok(())
+    })
+    .unwrap_or_else(|_| Size::zero())
+}
+
+/// Hit-test a local coordinate inside wrapped [`TextSpan`]s and return the tapped `link_id`.
+pub fn hit_test_rich_text(
+    measurer: Option<&dyn TextMeasurer>,
+    spans: &[TextSpan<'_>],
+    default_font: FontId,
+    max_width: u32,
+    opts: RichTextOptions,
+    point: Point,
+) -> Option<u16> {
+    let m = OptMeasurer(measurer);
+    let mut hit: Option<u16> = None;
+    let _ = layout_rich_text_walk(
+        spans,
+        default_font,
+        max_width,
+        opts,
+        &m,
+        |_, y, lh, _, pcs| {
+            if hit.is_some() || point.y < y || point.y >= y + (lh as i32) {
+                return Ok(());
+            }
+            let mut x = 0i32;
+            for p in pcs {
+                let pw = i32::from(p.width);
+                if point.x >= x && point.x < x + pw {
+                    hit = spans.get(usize::from(p.span_idx)).and_then(|s| s.link_id);
+                    break;
+                }
+                x += pw;
+            }
+            Ok(())
+        },
+    );
+    hit
+}
+
+/// Render inline styled [`TextSpan`]s with baseline alignment, wrapping, pill badges, and icons.
+pub fn paint_rich_text(
+    spans: &[TextSpan<'_>],
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    paint_rich_text_with(spans, RichTextOptions::DEFAULT, props, canvas)
+}
+
+/// Render inline styled [`TextSpan`]s with explicit wrapping, ellipsis, and monochrome options.
+pub fn paint_rich_text_with(
+    spans: &[TextSpan<'_>],
+    opts: RichTextOptions,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width == 0 || sz.height == 0 || spans.is_empty() {
+        return Ok(());
+    }
+    let default_font = props.font();
+    let container_bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let mono = opts.mono || is_high_contrast_mono(container_bg, props.fg);
+
+    struct MetricsWrap<'a, 'b>(&'a WidgetCanvas<'b>);
+    impl RichMetrics for MetricsWrap<'_, '_> {
+        #[inline]
+        fn measure(&self, font: FontId, s: &str, max_w: u32) -> u32 {
+            self.0.measure_text(font, s, max_w).width
+        }
+        #[inline]
+        fn line_height(&self, font: FontId) -> u32 {
+            self.0.line_height(font).max(1)
+        }
+        #[inline]
+        fn ascent(&self, font: FontId) -> u32 {
+            u32::from(self.0.ascent(font))
+        }
+    }
+
+    let gap = u32::from(opts.line_gap);
+    let mut pieces = [LinePiece::EMPTY; MAX_LINE_PIECES];
+    let mut cur = RichCursor {
+        span_idx: 0,
+        byte_off: 0,
+        icon_done: false,
+        line_no: 0,
+        y: 0,
+    };
+
+    while cur.y < sz.height as i32 {
+        let next = {
+            let m = MetricsWrap(canvas);
+            next_rich_line(
+                spans,
+                default_font,
+                sz.width,
+                opts,
+                &m,
+                &mut cur,
+                &mut pieces,
+            )
+        };
+        let Some((cnt, _, lh, line_ascent, clipped_ellipsis)) = next else {
+            break;
+        };
+        let y = cur.y;
+        let mut x = 0i32;
+        for (pi, p) in pieces[..cnt].iter().enumerate() {
+            let span = spans[usize::from(p.span_idx)];
+            let font = span.font.unwrap_or(default_font);
+            let span_fg = if opts.mono {
+                props.fg
+            } else {
+                span.color.unwrap_or(props.fg)
+            };
+            let pw = u32::from(p.width);
+            let baseline_y = y + line_ascent.saturating_sub(u32::from(p.ascent)) as i32;
+
+            if p.is_icon {
+                let icon_sz = lh.saturating_sub(2).clamp(10, 16);
+                let iy = y + (lh.saturating_sub(icon_sz) / 2) as i32;
+                canvas.icon(Rect::new(x, iy, icon_sz, icon_sz), span.icon, span_fg)?;
+                x += i32::from(p.width);
+                continue;
+            }
+
+            let raw_txt = &span.text[usize::from(p.b_start)..usize::from(p.b_start + p.b_len)];
+            let draw_fg = if p.is_pill {
+                let fill = if opts.mono {
+                    span.bg.map(|_| props.accent)
+                } else {
+                    span.bg.or(if mono { Some(props.accent) } else { None })
+                };
+                let b_col = if opts.mono {
+                    if span.border.is_some() || span.bg.is_some() {
+                        Some(props.fg)
+                    } else {
+                        None
+                    }
+                } else {
+                    span.border.or(if mono { Some(props.fg) } else { None })
+                };
+                if let Some(bg_col) = fill {
+                    canvas.rounded_rect(
+                        Rect::new(x, y + 1, pw.saturating_sub(1), lh.saturating_sub(2)),
+                        bg_col,
+                        3,
+                        b_col,
+                        u8::from(b_col.is_some()),
+                    )?;
+                    contrast_text_on(bg_col, span_fg, container_bg)
+                } else {
+                    if let Some(bc) = b_col {
+                        canvas.stroke_rounded_rect(
+                            Rect::new(x, y + 1, pw.saturating_sub(1), lh.saturating_sub(2)),
+                            bc,
+                            1,
+                            3,
+                        )?;
+                    }
+                    span_fg
+                }
+            } else {
+                span_fg
+            };
+
+            let tx = if p.is_pill { x + 4 } else { x };
+            let tw = if p.is_pill { pw.saturating_sub(8) } else { pw };
+            let ty = if p.is_pill {
+                baseline_y + 1
+            } else {
+                baseline_y
+            };
+            let text_rect = Rect::new(tx, ty, tw.max(1), u32::from(p.height));
+
+            let emit_ellipsis = opts.ellipsis && clipped_ellipsis && pi + 1 == cnt;
+            if emit_ellipsis && tw >= 16 {
+                let ell_w = canvas.measure_text(font, "...", tw).width;
+                let cut_w = tw.saturating_sub(ell_w);
+                if cut_w > 0 {
+                    canvas.push_clip(Rect::new(tx, y, cut_w, lh));
+                    paint_chunked_text(
+                        canvas,
+                        text_rect,
+                        raw_txt,
+                        draw_fg,
+                        font,
+                        TextAlign::Start,
+                    )?;
+                    canvas.pop_clip();
+                }
+                canvas.text(
+                    Rect::new(tx + cut_w as i32, ty, ell_w + 4, u32::from(p.height)),
+                    "...",
+                    draw_fg,
+                    font,
+                    TextAlign::Start,
+                )?;
+            } else {
+                paint_chunked_text(canvas, text_rect, raw_txt, draw_fg, font, TextAlign::Start)?;
+                if span.bold {
+                    paint_chunked_text(
+                        canvas,
+                        Rect::new(tx + 1, ty, tw.max(1), u32::from(p.height)),
+                        raw_txt,
+                        draw_fg,
+                        font,
+                        TextAlign::Start,
+                    )?;
+                }
+            }
+
+            if span.underline || span.link_id.is_some() {
+                let uy = ty + i32::from(p.ascent) + 1;
+                canvas.line(
+                    Point::new(tx, uy),
+                    Point::new(tx + tw as i32, uy),
+                    draw_fg,
+                    1,
+                    false,
+                )?;
+            }
+            if span.strikethrough {
+                let sy = ty + i32::from(p.ascent) - ((i32::from(p.ascent) * 3) / 8);
+                canvas.line(
+                    Point::new(tx, sy),
+                    Point::new(tx + tw as i32, sy),
+                    draw_fg,
+                    1,
+                    false,
+                )?;
+            }
+            x += i32::from(p.width);
+        }
+        cur.y += (lh + gap) as i32;
+    }
+    Ok(())
+}

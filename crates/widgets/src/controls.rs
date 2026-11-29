@@ -64,17 +64,25 @@ pub fn paint_arc_knob(
     let cx = body.x.saturating_add_unsigned(body.w / 2);
     let cy = body.y.saturating_add_unsigned(body.h / 2);
     let radius = ((min_dim / 2).saturating_sub(u32::from(stroke_w) / 2 + 2)).max(2) as u16;
-    let track_col = props.bg().unwrap_or(Rgb565::new(8, 16, 8));
+    let track_col = props
+        .bg()
+        .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
+    let mono_track = track_col == props.accent || contrast_ratio_x10(track_col, props.accent) < 12;
 
-    canvas.arc(
-        Point::new(cx, cy),
-        radius,
-        135,
-        270,
-        stroke_w,
-        true,
-        track_col,
-    )?;
+    if mono_track {
+        // On 1-bit displays where track surface equals arc ink, render crisp outline ticks instead.
+        canvas.circle(Point::new(cx, cy), radius, None, Some(props.fg), 1)?;
+    } else {
+        canvas.arc(
+            Point::new(cx, cy),
+            radius,
+            135,
+            270,
+            stroke_w,
+            true,
+            track_col,
+        )?;
+    }
 
     let sweep = if props.has_state_motion() {
         ((270 * i64::from(state.anim_progress.clamp(0, 1000)) + 500) / 1000) as i16
@@ -107,11 +115,12 @@ pub fn paint_arc_knob(
     } else {
         props.fg
     };
+    let cutout = props.bg().unwrap_or(props.accent);
     canvas.circle(
         Point::new(dot_x, dot_y),
         dot_r,
         Some(dot_col),
-        Some(props.accent),
+        Some(cutout),
         1,
     )?;
 

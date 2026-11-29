@@ -3,7 +3,7 @@ use liuli::prelude::*;
 
 use crate::style::{ButtonVariant, Elevation, Material, ResolvedSurface, SurfaceSpec};
 use crate::tokens::{
-    ColorScheme, ComponentParts, Density, EffectTier, EffectsConfig, ElevationLevel,
+    ColorMode, ColorScheme, ComponentParts, Density, EffectTier, EffectsConfig, ElevationLevel,
     ElevationScale, GlassStyle, InteractionStyle, Motion, Shape, Typography,
 };
 
@@ -174,6 +174,115 @@ impl Theme {
         Motion::STANDARD,
         EffectsConfig::GLASS,
     );
+
+    pub const MONO_DARK: Self = Self::from_parts(
+        StyleSource::named("Theme::MONO_DARK"),
+        ThemePreset::Industrial,
+        ColorScheme::MONO_DARK,
+        Density::MICRO,
+        Shape::SHARP,
+        Typography::COMPACT_CAPTIONS,
+        ElevationScale::DARK,
+        GlassStyle::TINT_ONLY,
+        InteractionStyle::DARK
+            .with_press_surface(PressFeedback::None)
+            .with_press_accent(PressFeedback::None),
+        Motion::SNAPPY,
+        EffectsConfig::FLAT,
+    );
+
+    pub const MONO_LIGHT: Self = Self::from_parts(
+        StyleSource::named("Theme::MONO_LIGHT"),
+        ThemePreset::Industrial,
+        ColorScheme::MONO_LIGHT,
+        Density::MICRO,
+        Shape::SHARP,
+        Typography::COMPACT_CAPTIONS,
+        ElevationScale::LIGHT,
+        GlassStyle::TINT_ONLY,
+        InteractionStyle::LIGHT
+            .with_press_surface(PressFeedback::None)
+            .with_press_accent(PressFeedback::None),
+        Motion::SNAPPY,
+        EffectsConfig::FLAT,
+    );
+
+    pub const EINK_LIGHT: Self = Self::from_parts(
+        StyleSource::named("Theme::EINK_LIGHT"),
+        ThemePreset::Industrial,
+        ColorScheme::MONO_LIGHT,
+        Density::COMPACT,
+        Shape::SHARP,
+        Typography::COMPACT_CAPTIONS,
+        ElevationScale::LIGHT,
+        GlassStyle::TINT_ONLY,
+        InteractionStyle::LIGHT
+            .with_press_surface(PressFeedback::None)
+            .with_press_accent(PressFeedback::None),
+        Motion::REDUCED,
+        EffectsConfig::FLAT,
+    );
+
+    #[inline]
+    pub const fn color_mode(&self) -> ColorMode {
+        self.colors.color_mode
+    }
+
+    #[inline]
+    pub const fn is_monochrome(&self) -> bool {
+        self.colors.is_monochrome()
+    }
+
+    #[track_caller]
+    pub fn with_color_mode(mut self, mode: ColorMode) -> Self {
+        match mode {
+            ColorMode::FullColor => {
+                self.colors.color_mode = ColorMode::FullColor;
+                self
+            }
+            ColorMode::Grayscale => {
+                let to_gray = |c: Rgb565| {
+                    liuli::core::color::gray8_to_rgb565(liuli::core::color::rgb565_to_gray8(c))
+                };
+                let mut c = self.colors;
+                c.background = to_gray(c.background);
+                c.surface = to_gray(c.surface);
+                c.surface_raised = to_gray(c.surface_raised);
+                c.surface_floating = to_gray(c.surface_floating);
+                c.surface_alt = to_gray(c.surface_alt);
+                c.border = to_gray(c.border);
+                c.border_strong = to_gray(c.border_strong);
+                c.text = to_gray(c.text);
+                c.text_muted = to_gray(c.text_muted);
+                c.text_disabled = to_gray(c.text_disabled);
+                c.accent = to_gray(c.accent);
+                c.on_accent = to_gray(c.on_accent);
+                c.danger = to_gray(c.danger);
+                c.on_danger = to_gray(c.on_danger);
+                c.success = to_gray(c.success);
+                c.warning = to_gray(c.warning);
+                c.focus = to_gray(c.focus);
+                c.overlay = to_gray(c.overlay);
+                c.knob = to_gray(c.knob);
+                c.color_mode = ColorMode::Grayscale;
+                self.with_colors(c)
+            }
+            ColorMode::Monochrome1Bit => {
+                let target_colors = if self.is_dark {
+                    ColorScheme::MONO_DARK
+                } else {
+                    ColorScheme::MONO_LIGHT
+                };
+                self.with_colors(target_colors)
+                    .with_effects(EffectsConfig::FLAT)
+                    .with_interaction(
+                        self.interaction
+                            .with_press_surface(PressFeedback::None)
+                            .with_press_accent(PressFeedback::None),
+                    )
+            }
+        }
+    }
 
     #[inline]
     pub const fn preset(preset: ThemePreset, dark: bool) -> Self {

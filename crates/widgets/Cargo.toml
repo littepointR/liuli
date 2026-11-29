@@ -11,7 +11,7 @@ liuli.workspace = true
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "misc-fixed"] }
 liuli-settings.workspace = true
-liuli-sim={version="=1.0.0",path="../../host/liuli-sim",default-features=false}
+liuli-sim={version="=1.0.0",path="../../host/sim",default-features=false}
 
 [features]
 menu = ["liuli/controlled-scroll"]

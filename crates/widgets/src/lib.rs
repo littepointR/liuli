@@ -1,11 +1,15 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod canvas_ext;
+pub mod charts;
 pub mod components;
 pub mod controls;
 pub mod data;
+pub mod datetime;
 #[cfg(feature = "menu")]
 pub mod flow;
+pub mod hmi;
 pub mod ime;
 pub mod inputs;
 #[cfg(feature = "menu")]
@@ -14,11 +18,14 @@ pub mod menu;
 pub use menu::{Menu, MenuItem, MenuOutcome, MenuPresentation, MenuState};
 #[cfg(feature = "design-system")]
 pub mod ink;
+pub mod numeric;
 #[cfg(feature = "design-system")]
 pub mod overlays;
 #[cfg(feature = "design-system")]
 pub mod physics;
 mod pinyin_dict;
+pub mod qrcode;
+pub mod rich_text;
 #[cfg(feature = "design-system")]
 pub mod scroll_ext;
 pub mod style;
@@ -31,13 +38,35 @@ pub mod ui;
 
 use liuli::prelude::*;
 
+pub use canvas_ext::{
+    FillPattern, SeriesMarker, StrokeDash, contrast_text_on, draw_dashed_line, draw_series_marker,
+    fill_pattern_rect, is_high_contrast_mono,
+};
+pub use charts::{
+    ChartAxisSpec, ChartCursor, DonutSlice, HBarItem, ThresholdBand, WaveformBuffer,
+    chart_index_from_x, paint_area_chart, paint_donut_chart, paint_horizontal_bar_chart,
+    paint_segmented_arc_gauge, paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart,
+    paint_vu_meter, paint_waveform,
+};
 pub use controls::{
     arc_knob, arc_knob_from_pointer, badge_button, paint_arc_knob, paint_ticked_slider,
 };
 pub use data::{
-    AnimatedSeries, ChartSeries, GaugeSpec, TableColumn, TextSpan, data_table, gauge,
-    paint_bar_chart, paint_gauge, paint_multi_line_chart, paint_rich_text, paint_spinner,
-    rich_text, spinner,
+    AnimatedSeries, ChartSeries, GaugeSpec, RichTextOptions, TableColumn, TextSpan, data_table,
+    gauge, hit_test_rich_text, measure_rich_text, paint_bar_chart, paint_gauge,
+    paint_multi_line_chart, paint_rich_text, paint_rich_text_with, paint_spinner, rich_text,
+    spinner,
+};
+pub use datetime::{
+    CalendarDate, CalendarState, DatePickerState, DurationPickerState, TimeOfDay, TimePickerState,
+    WeekdayRepeat, WeekdayRepeatState, calendar, date_picker, duration_picker, paint_calendar,
+    paint_date_picker, paint_duration_picker, paint_time_picker, paint_weekday_repeat, time_picker,
+    weekday_repeat,
+};
+pub use hmi::{
+    BannerKind, FormRowSpec, TreeNodeSpec, accordion_header, banner, empty_state, form_row,
+    paint_banner_accent_stripe, paint_tree_row, paint_wizard_steps, softkey_bar, tree_row,
+    wizard_steps,
 };
 pub use ime::{
     DEFAULT_PINYIN_DICT, FixedTextEditor, ImeDict, ImeEvent, ImeState, InputMode, StaticPinyinDict,
@@ -50,6 +79,12 @@ pub use inputs::{
     DropdownState, MultiLineState, RollerState, checkbox, dropdown, multi_line_editor,
     paint_checkbox, paint_multi_line_editor, paint_radio, paint_roller, radio, roller,
 };
+pub use numeric::{
+    HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxSpec, SpinBoxState,
+    color_temp_slider, format_fixed_decimal, hex_input, ipv4_input, paint_color_temp_slider,
+    paint_hex_input, paint_ipv4_input, paint_pin_input, paint_range_slider, paint_spin_box,
+    pin_input, range_slider, spin_box,
+};
 #[cfg(feature = "design-system")]
 pub use overlays::{
     BottomSheet, NavigationDrawer, anchored_dropdown, anchored_dropdown_action,
@@ -57,6 +92,7 @@ pub use overlays::{
 };
 #[cfg(feature = "design-system")]
 pub use physics::SwipeDismiss;
+pub use qrcode::{QrCode, QrEcc, paint_qr_code, qr_code};
 #[cfg(feature = "design-system")]
 pub use scroll_ext::{
     CollapsingHeader, HeightCache, OverscrollGlow, PullToRefresh, paint_overscroll_glow,
@@ -65,9 +101,9 @@ pub use scroll_ext::{
 pub use style::{ButtonVariant, Compositor, Elevation, Material, ResolvedSurface, SurfaceSpec};
 pub use theme::{Style, Theme, ThemePreset};
 pub use tokens::{
-    ColorScheme, ComponentParts, Density, EffectTier, EffectsConfig, ElevationLevel,
-    ElevationScale, GlassStyle, InteractionStyle, Motion, PartRule, Shape, Typography, WidgetClass,
-    contrast_ratio_x10, rgb8,
+    ColorMode, ColorScheme, ComponentParts, Density, EffectTier, EffectsConfig, ElevationLevel,
+    ElevationScale, GlassStyle, InteractionStyle, Motion, PartRule, Shape, Typography,
+    ViewportClass, WidgetClass, contrast_ratio_x10, rgb8,
 };
 pub use transition::{
     OverlayPresence, PageTransition, TransitionFrame, TransitionKind, TransitionRole,

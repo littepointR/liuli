@@ -8,7 +8,7 @@ description = "Complete optional MD1, MD2, MD3, iOS, and Fluent design systems b
 
 [dependencies]
 liuli = { workspace = true, features = ["design-system"] }
-liuli-widgets = { version = "=1.0.0", path = "../liuli-widgets", features = ["design-system"] }
+liuli-widgets = { version = "=1.0.0", path = "../widgets", features = ["design-system"] }
 
 [features]
 default = ["layers"]
@@ -16,4 +16,4 @@ layers = ["liuli/layers"]
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "design-system", "layers"] }
-liuli-sim = { version = "=1.0.0", path = "../../host/liuli-sim", default-features = false }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false }

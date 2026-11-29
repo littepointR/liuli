@@ -30,6 +30,7 @@ pub const LIGHT_COLORS: ColorScheme = ColorScheme {
     overlay: PURPLE_600,
     knob: rgb8(255, 255, 255),
     is_dark: false,
+    color_mode: liuli_widgets::ColorMode::FullColor,
 };
 
 pub const DARK_COLORS: ColorScheme = ColorScheme {
@@ -53,6 +54,7 @@ pub const DARK_COLORS: ColorScheme = ColorScheme {
     overlay: PURPLE_200,
     knob: rgb8(245, 245, 248),
     is_dark: true,
+    color_mode: liuli_widgets::ColorMode::FullColor,
 };
 
 /// Compute MD2 dark-theme elevation surface overlay (`#121212` + semi-transparent white).

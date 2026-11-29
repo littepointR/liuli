@@ -8,7 +8,7 @@ use liuli_themes::showcase::{
 };
 use liuli_themes::{DesignSystem, ThemeVariant};
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/liuli-settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
 
 fn font_set() -> FontSet<'static> {
     let f = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();

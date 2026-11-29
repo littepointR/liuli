@@ -1,0 +1,1201 @@
+use liuli::prelude::*;
+use liuli::render::vector::sin_cos_q12;
+
+use crate::ChartSeries;
+use crate::canvas_ext::{
+    FillPattern, SeriesMarker, StrokeDash, contrast_text_on, draw_dashed_line, draw_series_marker,
+    fill_pattern_rect, is_high_contrast_mono,
+};
+use crate::numeric::format_fixed_decimal;
+
+/// Axis, tick, legend, and monochrome configuration shared by industrial charts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChartAxisSpec<'a> {
+    pub y_min: i16,
+    pub y_max: i16,
+    pub auto_range: bool,
+    pub y_ticks: u8,
+    pub x_labels: &'a [&'a str],
+    pub show_legend: bool,
+    pub unit: &'a str,
+    pub mono: bool,
+}
+
+impl Default for ChartAxisSpec<'_> {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl<'a> ChartAxisSpec<'a> {
+    pub const DEFAULT: Self = Self {
+        y_min: 0,
+        y_max: 100,
+        auto_range: false,
+        y_ticks: 3,
+        x_labels: &[],
+        show_legend: true,
+        unit: "",
+        mono: false,
+    };
+
+    #[inline]
+    pub const fn with_range(mut self, min: i16, max: i16) -> Self {
+        self.y_min = min;
+        self.y_max = max;
+        self.auto_range = false;
+        self
+    }
+
+    #[inline]
+    pub const fn with_auto_range(mut self, auto: bool) -> Self {
+        self.auto_range = auto;
+        self
+    }
+
+    #[inline]
+    pub const fn with_x_labels(mut self, labels: &'a [&'a str]) -> Self {
+        self.x_labels = labels;
+        self
+    }
+
+    #[inline]
+    pub const fn with_unit(mut self, unit: &'a str) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    #[inline]
+    pub const fn with_mono(mut self, mono: bool) -> Self {
+        self.mono = mono;
+        self
+    }
+
+    pub fn resolve_range(&self, series: &[ChartSeries<'_>]) -> (i16, i16) {
+        if !self.auto_range {
+            return if self.y_min < self.y_max {
+                (self.y_min, self.y_max)
+            } else {
+                (self.y_min, self.y_min.saturating_add(10))
+            };
+        }
+        let mut lo = i16::MAX;
+        let mut hi = i16::MIN;
+        for s in series {
+            for &v in s.values {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+        if lo > hi {
+            (self.y_min, self.y_max.max(self.y_min.saturating_add(1)))
+        } else if lo == hi {
+            (lo.saturating_sub(5), hi.saturating_add(5))
+        } else {
+            let pad = ((i32::from(hi) - i32::from(lo)) / 10).max(1) as i16;
+            (lo.saturating_sub(pad), hi.saturating_add(pad))
+        }
+    }
+}
+
+/// Optional upper/lower warning threshold limits rendered onto telemetry charts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThresholdBand {
+    pub upper_warn: Option<i16>,
+    pub lower_warn: Option<i16>,
+    pub warn_color: Rgb565,
+}
+
+impl ThresholdBand {
+    #[inline]
+    pub const fn new(warn_color: Rgb565) -> Self {
+        Self {
+            upper_warn: None,
+            lower_warn: None,
+            warn_color,
+        }
+    }
+
+    #[inline]
+    pub const fn with_upper(mut self, v: i16) -> Self {
+        self.upper_warn = Some(v);
+        self
+    }
+
+    #[inline]
+    pub const fn with_lower(mut self, v: i16) -> Self {
+        self.lower_warn = Some(v);
+        self
+    }
+}
+
+/// Interactive crosshair readout cursor index over chart samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ChartCursor {
+    pub sample_index: Option<usize>,
+}
+
+/// Map a local X coordinate inside `plot` to the nearest sample index in `0..count`.
+#[inline]
+pub fn chart_index_from_x(plot: Rect, count: usize, local_x: i32) -> Option<usize> {
+    if count == 0 || plot.w == 0 {
+        return None;
+    }
+    if count == 1 {
+        return Some(0);
+    }
+    let rel = (local_x - plot.x).clamp(0, plot.w as i32);
+    let idx = (i64::from(rel) * (count as i64 - 1) + i64::from(plot.w) / 2) / i64::from(plot.w);
+    Some((idx as usize).min(count - 1))
+}
+
+fn value_to_y(plot: Rect, val: i16, min: i16, max: i16) -> i32 {
+    let span = (i64::from(max) - i64::from(min)).max(1);
+    let norm = i64::from(val.clamp(min, max)) - i64::from(min);
+    let off = (norm * i64::from(plot.h.saturating_sub(1))) / span;
+    plot.y + plot.h as i32 - 1 - off as i32
+}
+
+fn sample_x(plot: Rect, idx: usize, total: usize) -> i32 {
+    if total <= 1 {
+        plot.x + (plot.w as i32) / 2
+    } else {
+        plot.x + ((idx as i64 * i64::from(plot.w.saturating_sub(1))) / (total as i64 - 1)) as i32
+    }
+}
+
+/// Shared coordinate frame setup for [`paint_telemetry_chart`] and [`paint_area_chart`].
+fn compute_plot_frame(sz: Size, axis: &ChartAxisSpec<'_>, series_count: usize) -> (Rect, i32, i32) {
+    let legend_h = if axis.show_legend && series_count > 0 && sz.height >= 80 {
+        16i32
+    } else {
+        0
+    };
+    let x_axis_h = if !axis.x_labels.is_empty() && sz.height >= 64 {
+        14i32
+    } else {
+        0
+    };
+    let y_axis_w = if axis.y_ticks > 0 && sz.width >= 110 {
+        32i32
+    } else {
+        6
+    };
+    let right_pad = 6i32;
+    let top_pad = 6 + legend_h;
+    let bot_pad = 6 + x_axis_h;
+    let pw = sz.width.saturating_sub((y_axis_w + right_pad) as u32);
+    let ph = sz.height.saturating_sub((top_pad + bot_pad) as u32);
+    (Rect::new(y_axis_w, top_pad, pw, ph), legend_h, x_axis_h)
+}
+
+fn draw_chart_axes_and_legend(
+    canvas: &mut WidgetCanvas<'_>,
+    sz: Size,
+    plot: Rect,
+    legend_h: i32,
+    axis: &ChartAxisSpec<'_>,
+    series: &[ChartSeries<'_>],
+    y_min: i16,
+    y_max: i16,
+    bg: Rgb565,
+    fg: Rgb565,
+    mono: bool,
+) -> Result<(), BuildError> {
+    let grid_col = if mono { fg } else { mix_rgb565(bg, fg, 36) };
+    let ticks = axis.y_ticks.clamp(1, 5);
+    if plot.w >= 4 && plot.h >= 4 {
+        for r in 0..ticks {
+            let gy = if ticks <= 1 {
+                plot.y + (plot.h as i32) / 2
+            } else {
+                plot.y + ((plot.h as i32 - 1) * i32::from(r)) / i32::from(ticks - 1)
+            };
+            draw_dashed_line(
+                canvas,
+                Point::new(plot.x, gy),
+                Point::new(plot.x + plot.w as i32 - 1, gy),
+                grid_col,
+                1,
+                if mono && r > 0 && r + 1 < ticks {
+                    StrokeDash::Dashed { on: 6, off: 8 }
+                } else {
+                    StrokeDash::Solid
+                },
+            )?;
+            if plot.x >= 24 {
+                let val = y_max as i32
+                    - ((i32::from(y_max) - i32::from(y_min)) * i32::from(r))
+                        / i32::from((ticks - 1).max(1));
+                let mut buf = [0u8; 10];
+                let lbl = format_fixed_decimal(&mut buf, val, 0, "", "");
+                canvas.text(
+                    Rect::new(2, gy - 6, (plot.x - 4) as u32, 12),
+                    lbl,
+                    mix_rgb565(bg, fg, 165),
+                    FontId::Small12,
+                    TextAlign::End,
+                )?;
+            }
+        }
+    }
+
+    if !axis.x_labels.is_empty() && plot.y + (plot.h as i32) + 12 <= sz.height as i32 {
+        let count = axis.x_labels.len();
+        let ly = plot.y + plot.h as i32 + 2;
+        for (i, lbl) in axis.x_labels.iter().enumerate() {
+            let cx = sample_x(plot, i, count);
+            let lw = 36u32;
+            let align = if i == 0 {
+                TextAlign::Start
+            } else if i + 1 == count {
+                TextAlign::End
+            } else {
+                TextAlign::Center
+            };
+            let lx = match align {
+                TextAlign::Start => cx,
+                TextAlign::End => (cx - lw as i32).max(0),
+                TextAlign::Center => (cx - (lw as i32) / 2).max(0),
+            };
+            canvas.text(
+                Rect::new(lx, ly, lw, 12),
+                lbl,
+                mix_rgb565(bg, fg, 165),
+                FontId::Small12,
+                align,
+            )?;
+        }
+    }
+
+    if legend_h > 0 && !series.is_empty() {
+        let mut lx = plot.x;
+        let max_x = sz.width as i32 - 6;
+        for (si, s) in series.iter().enumerate() {
+            if lx + 28 >= max_x {
+                break;
+            }
+            if mono {
+                draw_series_marker(
+                    canvas,
+                    Point::new(lx + 4, 11),
+                    SeriesMarker::for_series(si),
+                    fg,
+                    Some(bg),
+                )?;
+            } else {
+                canvas.fill(Rect::new(lx, 7, 8, 8), s.color)?;
+            }
+            canvas.text(
+                Rect::new(lx + 11, 5, 56, 12),
+                s.name,
+                fg,
+                FontId::Small12,
+                TextAlign::Start,
+            )?;
+            lx += 64;
+        }
+    }
+    Ok(())
+}
+
+/// Paint multi-series telemetry chart with axes, legend, thresholds, and interactive crosshair cursor.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_telemetry_chart(
+    series: &[ChartSeries<'_>],
+    axis: ChartAxisSpec<'_>,
+    threshold: Option<ThresholdBand>,
+    cursor: ChartCursor,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 32 || sz.height < 24 || series.is_empty() {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        4,
+        props.border_color(),
+        props.border_width,
+    )?;
+
+    let mono = axis.mono
+        || is_high_contrast_mono(bg, props.fg)
+        || (series.len() > 1 && series.windows(2).all(|w| w[0].color == w[1].color));
+    let (y_min, y_max) = axis.resolve_range(series);
+    let (plot, legend_h, _) = compute_plot_frame(sz, &axis, series.len());
+    if plot.w < 4 || plot.h < 4 {
+        return Ok(());
+    }
+
+    draw_chart_axes_and_legend(
+        canvas, sz, plot, legend_h, &axis, series, y_min, y_max, bg, props.fg, mono,
+    )?;
+
+    if let Some(th) = threshold {
+        let warn_col = if mono { props.fg } else { th.warn_color };
+        if let Some(hi) = th.upper_warn {
+            let ty = value_to_y(plot, hi, y_min, y_max);
+            if ty > plot.y && !mono {
+                canvas.overlay(
+                    Rect::new(plot.x, plot.y, plot.w, (ty - plot.y) as u32),
+                    warn_col,
+                    2,
+                )?;
+            }
+            draw_dashed_line(
+                canvas,
+                Point::new(plot.x, ty),
+                Point::new(plot.x + plot.w as i32 - 1, ty),
+                warn_col,
+                1,
+                StrokeDash::Dashed { on: 8, off: 6 },
+            )?;
+        }
+        if let Some(lo) = th.lower_warn {
+            let by = value_to_y(plot, lo, y_min, y_max);
+            draw_dashed_line(
+                canvas,
+                Point::new(plot.x, by),
+                Point::new(plot.x + plot.w as i32 - 1, by),
+                warn_col,
+                1,
+                StrokeDash::Dashed { on: 8, off: 6 },
+            )?;
+        }
+    }
+
+    let max_n = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
+    for (si, s) in series.iter().enumerate() {
+        let n = s.values.len();
+        if n == 0 {
+            continue;
+        }
+        let col = if mono { props.fg } else { s.color };
+        let dash = if mono {
+            StrokeDash::for_series(si)
+        } else {
+            StrokeDash::Solid
+        };
+        let marker = if mono {
+            SeriesMarker::for_series(si)
+        } else {
+            SeriesMarker::Circle
+        };
+        let mut prev = Point::new(
+            sample_x(plot, 0, n),
+            value_to_y(plot, s.values[0], y_min, y_max),
+        );
+        draw_series_marker(canvas, prev, marker, col, Some(bg))?;
+        for i in 1..n {
+            let cur = Point::new(
+                sample_x(plot, i, n),
+                value_to_y(plot, s.values[i], y_min, y_max),
+            );
+            if matches!(dash, StrokeDash::Solid) {
+                canvas.line(prev, cur, col, 2, !mono)?;
+            } else {
+                draw_dashed_line(canvas, prev, cur, col, 1, dash)?;
+            }
+            draw_series_marker(canvas, cur, marker, col, Some(bg))?;
+            prev = cur;
+        }
+    }
+
+    if let Some(ci) = cursor.sample_index
+        && max_n > 0
+    {
+        let idx = ci.min(max_n - 1);
+        let cx = sample_x(plot, idx, max_n);
+        let cur_col = if mono { props.fg } else { props.focus_color };
+        draw_dashed_line(
+            canvas,
+            Point::new(cx, plot.y),
+            Point::new(cx, plot.y + plot.h as i32 - 1),
+            cur_col,
+            1,
+            StrokeDash::Dashed { on: 6, off: 6 },
+        )?;
+        if let Some(primary) = series.first()
+            && let Some(&val) = primary.values.get(idx)
+        {
+            let cy = value_to_y(plot, val, y_min, y_max);
+            canvas.circle(Point::new(cx, cy), 3, Some(cur_col), Some(bg), 1)?;
+            let mut rbuf = [0u8; 16];
+            let rtxt = format_fixed_decimal(&mut rbuf, i32::from(val), 0, "", axis.unit);
+            let pw = ((rtxt.len() as u32) * 7 + 8).min(plot.w);
+            let px = (cx - (pw as i32) / 2).clamp(plot.x, plot.x + (plot.w - pw) as i32);
+            let pill = Rect::new(px, plot.y + 1, pw, 14);
+            let pill_fill = if mono { props.fg } else { props.accent };
+            canvas.rounded_rect(pill, pill_fill, 3, Some(cur_col), 1)?;
+            let tfg = contrast_text_on(pill_fill, props.fg, bg);
+            canvas.text(pill, rtxt, tfg, FontId::Small12, TextAlign::Center)?;
+        }
+    }
+    Ok(())
+}
+
+/// Paint filled area chart (tonal gradient columns on color, clipped hatch pattern on `Monochrome1Bit`).
+pub fn paint_area_chart(
+    series: ChartSeries<'_>,
+    axis: ChartAxisSpec<'_>,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let n = series.values.len();
+    if sz.width < 24 || sz.height < 20 || n == 0 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        4,
+        props.border_color(),
+        props.border_width,
+    )?;
+    let mono = axis.mono || is_high_contrast_mono(bg, props.fg);
+    let (y_min, y_max) = axis.resolve_range(&[series]);
+    let (plot, legend_h, _) = compute_plot_frame(sz, &axis, 1);
+    if plot.w < 4 || plot.h < 4 {
+        return Ok(());
+    }
+    draw_chart_axes_and_legend(
+        canvas,
+        sz,
+        plot,
+        legend_h,
+        &axis,
+        &[series],
+        y_min,
+        y_max,
+        bg,
+        props.fg,
+        mono,
+    )?;
+
+    let baseline = plot.y + plot.h as i32 - 1;
+    let strip_step = (plot.w as i32 / 36).max(2);
+    let fill_col = if mono {
+        props.fg
+    } else {
+        mix_rgb565(bg, series.color, 96)
+    };
+    let mut x = plot.x;
+    while x < plot.x + plot.w as i32 {
+        let sw = (strip_step as u32).min((plot.x + plot.w as i32 - x) as u32);
+        let pos_q8 = if n <= 1 {
+            0
+        } else {
+            (((x - plot.x) as i64) * ((n - 1) as i64) * 256)
+                / i64::from(plot.w.saturating_sub(1).max(1))
+        };
+        let i0 = ((pos_q8 >> 8) as usize).min(n - 1);
+        let i1 = (i0 + 1).min(n - 1);
+        let frac = (pos_q8 & 255) as i64;
+        let v = (i64::from(series.values[i0]) * (256 - frac) + i64::from(series.values[i1]) * frac)
+            >> 8;
+        let y_top = value_to_y(plot, v as i16, y_min, y_max);
+        let h = (baseline - y_top).max(1) as u32;
+        if mono {
+            // Vertical hatch spacing preserves clarity in 1-bit without pattern over-commanding.
+            if ((x - plot.x) % (strip_step * 2)) == 0 {
+                canvas.fill(Rect::new(x, y_top, 1, h), fill_col)?;
+            }
+        } else {
+            canvas.fill(Rect::new(x, y_top, sw, h), fill_col)?;
+        }
+        x += strip_step;
+    }
+
+    let line_col = if mono { props.fg } else { series.color };
+    let mut prev = Point::new(
+        sample_x(plot, 0, n),
+        value_to_y(plot, series.values[0], y_min, y_max),
+    );
+    for i in 1..n {
+        let cur = Point::new(
+            sample_x(plot, i, n),
+            value_to_y(plot, series.values[i], y_min, y_max),
+        );
+        canvas.line(prev, cur, line_col, 2, !mono)?;
+        prev = cur;
+    }
+    Ok(())
+}
+
+/// Paint stacked vertical bars across multiple [`ChartSeries`] (patterns distinguish series in 1bpp).
+pub fn paint_stacked_bar_chart(
+    series: &[ChartSeries<'_>],
+    max_total: i16,
+    mono: bool,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let pad = 6i32;
+    let cw = sz.width.saturating_sub((pad * 2) as u32);
+    let ch = sz.height.saturating_sub((pad * 2) as u32);
+    if cw < 8 || ch < 8 || series.is_empty() || max_total <= 0 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        4,
+        props.border_color(),
+        props.border_width,
+    )?;
+
+    let groups = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
+    if groups == 0 {
+        return Ok(());
+    }
+    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let slot_w = (cw as i32 / groups as i32).max(4);
+    let bar_w = (slot_w - 4).max(2) as u32;
+    let base_y = pad + ch as i32;
+    let span = i64::from(max_total);
+
+    for g in 0..groups {
+        let bx = pad + (g as i32) * slot_w + 2;
+        let mut cur_y = base_y;
+        for (si, s) in series.iter().enumerate() {
+            let v = i64::from(s.values.get(g).copied().unwrap_or(0).max(0));
+            if v == 0 {
+                continue;
+            }
+            let h = ((v * i64::from(ch)) / span).max(1) as i32;
+            let top = (cur_y - h).max(pad);
+            let eff_h = (cur_y - top) as u32;
+            if eff_h == 0 {
+                continue;
+            }
+            let r = Rect::new(bx, top, bar_w, eff_h);
+            let col = if is_mono { props.fg } else { s.color };
+            if is_mono && si > 0 {
+                fill_pattern_rect(canvas, r, FillPattern::for_series(si), col, Some(bg))?;
+                canvas.stroke_rect(r, col, 1)?;
+            } else {
+                canvas.fill(r, col)?;
+            }
+            if top > pad {
+                canvas.fill(Rect::new(bx, top, bar_w, 1), bg)?;
+            }
+            cur_y = top;
+        }
+    }
+    Ok(())
+}
+
+/// Category bar item for [`paint_horizontal_bar_chart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HBarItem<'a> {
+    pub label: &'a str,
+    pub value: i16,
+    pub color: Rgb565,
+}
+
+/// Paint labeled horizontal comparison bars with inline numeric value labels.
+pub fn paint_horizontal_bar_chart(
+    items: &[HBarItem<'_>],
+    max_val: i16,
+    unit: &str,
+    mono: bool,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if items.is_empty() || max_val <= 0 || sz.width < 48 || sz.height < 20 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        4,
+        props.border_color(),
+        props.border_width,
+    )?;
+
+    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let pad = 6i32;
+    let inner_h = sz.height.saturating_sub((pad * 2) as u32);
+    let row_h = (inner_h / (items.len() as u32)).max(10);
+    let label_w = (sz.width / 4).clamp(32, 72);
+    let val_w = 38u32;
+    let bar_x = pad + label_w as i32 + 4;
+    let max_bar_w = sz
+        .width
+        .saturating_sub((pad * 2) as u32 + label_w + val_w + 8)
+        .max(8);
+
+    for (i, item) in items.iter().enumerate() {
+        let ry = pad + (i as i32) * (row_h as i32);
+        let bh = row_h.saturating_sub(4).clamp(5, 14);
+        let by = ry + ((row_h.saturating_sub(bh)) / 2) as i32;
+        canvas.text(
+            Rect::new(pad, ry, label_w, row_h),
+            item.label,
+            props.fg,
+            FontId::Small12,
+            TextAlign::Start,
+        )?;
+        let bw = (((i64::from(item.value.clamp(0, max_val)) * i64::from(max_bar_w))
+            / i64::from(max_val)) as u32)
+            .max(1);
+        let col = if is_mono { props.fg } else { item.color };
+        canvas.rounded_rect(
+            Rect::new(bar_x, by, max_bar_w, bh),
+            bg,
+            2,
+            Some(if is_mono {
+                props.fg
+            } else {
+                mix_rgb565(bg, props.fg, 60)
+            }),
+            1,
+        )?;
+        let fill_r = Rect::new(bar_x, by, bw, bh);
+        if is_mono && i > 0 {
+            fill_pattern_rect(canvas, fill_r, FillPattern::for_series(i), col, Some(bg))?;
+            canvas.stroke_rect(fill_r, col, 1)?;
+        } else {
+            canvas.rounded_rect(fill_r, col, 2, None, 0)?;
+        }
+        let mut vb = [0u8; 10];
+        let vs = format_fixed_decimal(&mut vb, i32::from(item.value), 0, "", unit);
+        canvas.text(
+            Rect::new((sz.width as i32) - pad - (val_w as i32), ry, val_w, row_h),
+            vs,
+            props.fg,
+            FontId::Small12,
+            TextAlign::End,
+        )?;
+    }
+    Ok(())
+}
+
+/// Sector entry for [`paint_donut_chart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DonutSlice {
+    pub label: &'static str,
+    pub value: u16,
+    pub color: Rgb565,
+}
+
+/// Paint a proportional donut/ring chart with center readout and radial cut separators in monochrome.
+pub fn paint_donut_chart(
+    slices: &[DonutSlice],
+    inner_ratio_pct: u8,
+    center_text: &str,
+    mono: bool,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let min_dim = sz.width.min(sz.height);
+    if min_dim < 20 || slices.is_empty() {
+        return Ok(());
+    }
+    let total: u64 = slices.iter().map(|s| u64::from(s.value)).sum();
+    if total == 0 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let cx = (sz.width / 2) as i32;
+    let cy = (sz.height / 2) as i32;
+    let outer_r = (min_dim / 2).saturating_sub(4).max(6);
+    let pct = inner_ratio_pct.clamp(0, 85);
+    let ring_w = ((outer_r * u32::from(100 - pct)) / 100).clamp(3, outer_r) as u8;
+    let mid_r = (outer_r.saturating_sub(u32::from(ring_w) / 2)).max(2) as u16;
+
+    let mut acc = 0u64;
+    let mut start_deg = -90i16;
+    for (idx, s) in slices.iter().enumerate() {
+        if s.value == 0 {
+            continue;
+        }
+        acc += u64::from(s.value);
+        let end_deg = if idx + 1 == slices.len() {
+            270i16
+        } else {
+            (-90i64 + ((acc * 360) / total) as i64) as i16
+        };
+        let sweep = (end_deg - start_deg).max(1);
+        let col = if is_mono {
+            if idx % 2 == 0 {
+                props.fg
+            } else {
+                mix_rgb565(bg, props.fg, 165)
+            }
+        } else {
+            s.color
+        };
+        canvas.arc(
+            Point::new(cx, cy),
+            mid_r,
+            start_deg,
+            sweep,
+            ring_w,
+            false,
+            col,
+        )?;
+        if is_mono {
+            let (sn, cs) = sin_cos_q12(i32::from(start_deg));
+            let r_in = outer_r.saturating_sub(u32::from(ring_w)) as i32;
+            let r_out = outer_r as i32;
+            canvas.line(
+                Point::new(cx + ((r_in * cs) >> 12), cy + ((r_in * sn) >> 12)),
+                Point::new(cx + ((r_out * cs) >> 12), cy + ((r_out * sn) >> 12)),
+                bg,
+                2,
+                false,
+            )?;
+        }
+        start_deg = end_deg;
+    }
+
+    if !center_text.is_empty() && inner_ratio_pct >= 40 {
+        canvas.text(
+            Rect::new(cx - (mid_r as i32), cy - 8, u32::from(mid_r) * 2, 16),
+            center_text,
+            props.fg,
+            FontId::Small12,
+            TextAlign::Center,
+        )?;
+    }
+    Ok(())
+}
+
+/// Paint a discrete N-segment industrial arc bar gauge with threshold segments.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_segmented_arc_gauge(
+    active_segments: u8,
+    total_segments: u8,
+    warn_from: u8,
+    danger_from: u8,
+    mono: bool,
+    label: &str,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let min_dim = sz.width.min(sz.height);
+    let total = total_segments.clamp(3, 24);
+    if min_dim < 20 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let cx = (sz.width / 2) as i32;
+    let cy = (sz.height / 2) as i32;
+    let stroke_w = (min_dim / 9).clamp(3, 10) as u8;
+    let rad = (min_dim / 2).saturating_sub(u32::from(stroke_w) + 2).max(4) as u16;
+
+    let gap_deg = 4i16;
+    let total_deg = 270i16;
+    let step_deg = total_deg / i16::from(total);
+    let seg_sweep = (step_deg - gap_deg).max(2);
+
+    for i in 0..total {
+        let start = 135i16 + i16::from(i) * step_deg;
+        let lit = i < active_segments;
+        let col = if !lit {
+            if is_mono {
+                mix_rgb565(bg, props.fg, 64)
+            } else {
+                bg
+            }
+        } else if is_mono {
+            props.fg
+        } else if i >= danger_from {
+            Rgb565::new(28, 12, 10)
+        } else if i >= warn_from {
+            Rgb565::new(30, 44, 6)
+        } else {
+            props.accent
+        };
+        canvas.arc(
+            Point::new(cx, cy),
+            rad,
+            start,
+            seg_sweep,
+            stroke_w,
+            false,
+            col,
+        )?;
+    }
+
+    if !label.is_empty() {
+        canvas.text(
+            Rect::new(cx - i32::from(rad), cy - 8, u32::from(rad) * 2, 16),
+            label,
+            props.fg,
+            props.font(),
+            TextAlign::Center,
+        )?;
+    }
+    Ok(())
+}
+
+/// `O(1)` ring-buffered telemetry oscilloscope / audio waveform buffer (`no_std`, zero shift).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaveformBuffer<const N: usize> {
+    samples: [i16; N],
+    head: u16,
+    len: u16,
+    pub peak_hold: i16,
+    rev: u32,
+}
+
+impl<const N: usize> Default for WaveformBuffer<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> WaveformBuffer<N> {
+    pub const fn new() -> Self {
+        Self {
+            samples: [0; N],
+            head: 0,
+            len: 0,
+            peak_hold: i16::MIN,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn push(&mut self, sample: i16) {
+        if N == 0 {
+            return;
+        }
+        let cap = N.min(u16::MAX as usize);
+        let idx = (self.head as usize) % cap;
+        self.samples[idx] = sample;
+        self.head = ((idx + 1) % cap) as u16;
+        if usize::from(self.len) < cap {
+            self.len += 1;
+        }
+        if sample > self.peak_hold {
+            self.peak_hold = sample;
+        }
+        self.rev = self.rev.wrapping_add(1).max(1);
+    }
+
+    pub fn decay_peak(&mut self, step: i16) {
+        if self.peak_hold > i16::MIN.saturating_add(step) {
+            self.peak_hold = self.peak_hold.saturating_sub(step.max(1));
+        }
+    }
+
+    pub fn sample_at(&self, oldest_index: usize) -> Option<i16> {
+        let len = usize::from(self.len);
+        if N == 0 || oldest_index >= len {
+            return None;
+        }
+        let cap = N.min(u16::MAX as usize);
+        let start = (cap + (self.head as usize) - len) % cap;
+        Some(self.samples[(start + oldest_index) % cap])
+    }
+}
+
+/// Paint an `O(1)` scrolling oscilloscope strip chart with optional peak-hold dashed line.
+pub fn paint_waveform<const N: usize>(
+    buf: &WaveformBuffer<N>,
+    min: i16,
+    max: i16,
+    show_peak_hold: bool,
+    mono: bool,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 16 || sz.height < 12 || min >= max {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        4,
+        props.border_color(),
+        props.border_width,
+    )?;
+    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let plot = Rect::new(
+        4,
+        4,
+        sz.width.saturating_sub(8),
+        sz.height.saturating_sub(8),
+    );
+    if plot.w < 4 || plot.h < 4 {
+        return Ok(());
+    }
+
+    let mid_v = ((i32::from(min) + i32::from(max)) / 2) as i16;
+    let mid_y = value_to_y(plot, mid_v, min, max);
+    draw_dashed_line(
+        canvas,
+        Point::new(plot.x, mid_y),
+        Point::new(plot.x + plot.w as i32 - 1, mid_y),
+        if is_mono {
+            props.fg
+        } else {
+            mix_rgb565(bg, props.fg, 64)
+        },
+        1,
+        StrokeDash::Dotted { step: 5 },
+    )?;
+
+    if show_peak_hold && buf.peak_hold > i16::MIN {
+        let py = value_to_y(plot, buf.peak_hold, min, max);
+        let peak_col = if is_mono { props.fg } else { props.focus_color };
+        draw_dashed_line(
+            canvas,
+            Point::new(plot.x, py),
+            Point::new(plot.x + plot.w as i32 - 1, py),
+            peak_col,
+            1,
+            StrokeDash::Dashed { on: 4, off: 3 },
+        )?;
+    }
+
+    let len = buf.len();
+    if len == 0 {
+        return Ok(());
+    }
+    let col = if is_mono { props.fg } else { props.accent };
+    let mut prev = Point::new(
+        sample_x(plot, 0, len),
+        value_to_y(plot, buf.sample_at(0).unwrap_or(mid_v), min, max),
+    );
+    for i in 1..len {
+        let s = buf.sample_at(i).unwrap_or(mid_v);
+        let cur = Point::new(sample_x(plot, i, len), value_to_y(plot, s, min, max));
+        canvas.line(prev, cur, col, 1, false)?;
+        prev = cur;
+    }
+    Ok(())
+}
+
+/// Paint a segmented LED VU / level bar meter with peak hold (`1bpp` OLED or color panel).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_vu_meter(
+    level: u16,
+    max_level: u16,
+    peak: u16,
+    segments: u8,
+    vertical: bool,
+    mono: bool,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let count = segments.clamp(4, 20);
+    if sz.width < 8 || sz.height < 8 || max_level == 0 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let pad = 2i32;
+    let gap = 2i32;
+    let lit_count = ((u32::from(level.min(max_level)) * u32::from(count)
+        + u32::from(max_level) / 2)
+        / u32::from(max_level)) as u8;
+    let peak_idx = if peak > 0 {
+        Some(
+            (((u32::from(peak.min(max_level)) * u32::from(count)) / u32::from(max_level))
+                .saturating_sub(1)) as u8,
+        )
+    } else {
+        None
+    };
+
+    if vertical {
+        let seg_h = ((sz.height as i32 - pad * 2 - gap * (i32::from(count) - 1)) / i32::from(count))
+            .max(2) as u32;
+        let seg_w = sz.width.saturating_sub((pad * 2) as u32);
+        for i in 0..count {
+            let y = sz.height as i32 - pad - (i32::from(i) + 1) * (seg_h as i32 + gap) + gap;
+            let lit = i < lit_count || peak_idx == Some(i);
+            paint_vu_cell(
+                canvas,
+                Rect::new(pad, y, seg_w, seg_h),
+                i,
+                count,
+                lit,
+                is_mono,
+                bg,
+                props,
+            )?;
+        }
+    } else {
+        let seg_w = ((sz.width as i32 - pad * 2 - gap * (i32::from(count) - 1)) / i32::from(count))
+            .max(2) as u32;
+        let seg_h = sz.height.saturating_sub((pad * 2) as u32);
+        for i in 0..count {
+            let x = pad + i32::from(i) * (seg_w as i32 + gap);
+            let lit = i < lit_count || peak_idx == Some(i);
+            paint_vu_cell(
+                canvas,
+                Rect::new(x, pad, seg_w, seg_h),
+                i,
+                count,
+                lit,
+                is_mono,
+                bg,
+                props,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_vu_cell(
+    canvas: &mut WidgetCanvas<'_>,
+    r: Rect,
+    idx: u8,
+    total: u8,
+    lit: bool,
+    mono: bool,
+    bg: Rgb565,
+    props: &StoredProps,
+) -> Result<(), BuildError> {
+    if lit {
+        let col = if mono {
+            props.fg
+        } else if idx * 10 >= total * 8 {
+            Rgb565::new(28, 12, 10)
+        } else if idx * 10 >= total * 6 {
+            Rgb565::new(30, 44, 6)
+        } else {
+            props.accent
+        };
+        canvas.fill(r, col)
+    } else if mono {
+        canvas.stroke_rect(r, props.fg, 1)
+    } else {
+        canvas.fill(r, mix_rgb565(bg, props.fg, 36))
+    }
+}
+
+/// Paint a `rows × cols` matrix heatmap / BMS / IO channel status grid.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_status_grid(
+    rows: u8,
+    cols: u8,
+    values: &[i16],
+    min: i16,
+    max: i16,
+    low_col: Rgb565,
+    high_col: Rgb565,
+    mono: bool,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let r = rows.max(1);
+    let c = cols.max(1);
+    if sz.width < u32::from(c) * 6 || sz.height < u32::from(r) * 6 || min >= max {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        4,
+        props.border_color(),
+        props.border_width,
+    )?;
+    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let pad = 4i32;
+    let gap = 2i32;
+    let cw = ((sz.width as i32 - pad * 2 - gap * (i32::from(c) - 1)) / i32::from(c)).max(4) as u32;
+    let ch = ((sz.height as i32 - pad * 2 - gap * (i32::from(r) - 1)) / i32::from(r)).max(4) as u32;
+    let span = i64::from(max) - i64::from(min);
+
+    for row in 0..usize::from(r) {
+        for col in 0..usize::from(c) {
+            let idx = row * usize::from(c) + col;
+            let Some(&val) = values.get(idx) else {
+                break;
+            };
+            let x = pad + (col as i32) * (cw as i32 + gap);
+            let y = pad + (row as i32) * (ch as i32 + gap);
+            let cell = Rect::new(x, y, cw, ch);
+            let t255 = (((i64::from(val.clamp(min, max)) - i64::from(min)) * 255) / span) as u8;
+            if is_mono {
+                let tier = t255 / 64; // 0..=3
+                match tier {
+                    0 => canvas.stroke_rect(cell, props.fg, 1)?,
+                    1 => {
+                        fill_pattern_rect(
+                            canvas,
+                            cell,
+                            FillPattern::SparseDots { step: 5 },
+                            props.fg,
+                            Some(bg),
+                        )?;
+                        canvas.stroke_rect(cell, props.fg, 1)?;
+                    }
+                    2 => {
+                        fill_pattern_rect(
+                            canvas,
+                            cell,
+                            FillPattern::DiagSlash { step: 4 },
+                            props.fg,
+                            Some(bg),
+                        )?;
+                        canvas.stroke_rect(cell, props.fg, 1)?;
+                    }
+                    _ => canvas.fill(cell, props.fg)?,
+                }
+            } else {
+                let fill = mix_rgb565(low_col, high_col, t255);
+                canvas.rounded_rect(cell, fill, 2, None, 0)?;
+            }
+        }
+    }
+    Ok(())
+}

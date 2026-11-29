@@ -35,6 +35,7 @@ pub const LIGHT_COLORS: ColorScheme = ColorScheme {
     overlay: rgb8(0, 0, 0),
     knob: rgb8(255, 255, 255),
     is_dark: false,
+    color_mode: liuli_widgets::ColorMode::FullColor,
 };
 
 pub const DARK_COLORS: ColorScheme = ColorScheme {
@@ -58,6 +59,7 @@ pub const DARK_COLORS: ColorScheme = ColorScheme {
     overlay: rgb8(255, 255, 255),
     knob: rgb8(245, 245, 245),
     is_dark: true,
+    color_mode: liuli_widgets::ColorMode::FullColor,
 };
 
 const MD1_SHAPE: Shape = Shape {

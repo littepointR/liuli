@@ -8,6 +8,103 @@ pub const fn rgb8(r: u8, g: u8, b: u8) -> Rgb565 {
     liuli::core::color::rgb888_to_rgb565_trunc(r, g, b)
 }
 
+/// Panel color capability profile for widget and theme rendering adaptation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ColorMode {
+    #[default]
+    FullColor = 0,
+    Grayscale = 1,
+    Monochrome1Bit = 2,
+}
+
+/// Responsive display tier classification derived from logical viewport dimensions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum ViewportClass {
+    /// Micro screens such as `128x64`, `128x32`, or `96x96`.
+    Micro = 0,
+    /// Small screens such as `160x128`, `240x240`, or `240x320`.
+    Compact = 1,
+    /// Medium HMI panels (`320x240` .. `639x480`).
+    #[default]
+    Regular = 2,
+    /// Wide panels (`>= 640px`, e.g. `800x480`, `1024x600`).
+    Wide = 3,
+}
+
+const fn const_isqrt_u64(n: u64) -> u64 {
+    if n < 2 {
+        return n;
+    }
+    let mut x = 1u64 << ((64 - n.leading_zeros()).div_ceil(2));
+    loop {
+        let y = (x + n / x) >> 1;
+        if y >= x {
+            return x;
+        }
+        x = y;
+    }
+}
+
+impl ViewportClass {
+    /// Classify a logical viewport size into a responsive UI density/layout tier.
+    #[inline]
+    pub const fn from_size(size: Size) -> Self {
+        let min_dim = if size.width < size.height {
+            size.width
+        } else {
+            size.height
+        };
+        let area = (size.width as u64) * (size.height as u64);
+        if min_dim <= 96 || area <= 16_384 {
+            Self::Micro
+        } else if size.width < 320 || size.height < 280 {
+            Self::Compact
+        } else if size.width >= 640 {
+            Self::Wide
+        } else {
+            Self::Regular
+        }
+    }
+
+    #[inline]
+    pub const fn is_micro(self) -> bool {
+        matches!(self, Self::Micro)
+    }
+
+    /// Compute horizontal safe inset per side for a row `[y, y + row_h)` inside a round display bezel.
+    pub const fn polar_safe_inset_x(diameter: u32, y: i32, row_h: u32, margin: u16) -> u16 {
+        if diameter == 0 {
+            return margin;
+        }
+        let r = (diameter / 2) as i64;
+        let cy = r;
+        let y0 = y as i64;
+        let y1 = y0 + (if row_h > 0 { row_h as i64 - 1 } else { 0 });
+        let d0 = (y0 - cy).abs();
+        let d1 = (y1 - cy).abs();
+        let worst_dy = if d0 > d1 { d0 } else { d1 };
+        if worst_dy >= r {
+            let half = diameter / 2;
+            return if half > u16::MAX as u32 {
+                u16::MAX
+            } else {
+                half as u16
+            };
+        }
+        let half_chord = const_isqrt_u64((r * r - worst_dy * worst_dy) as u64) as i64;
+        let inset = (r - half_chord) + (margin as i64);
+        if inset < 0 {
+            0
+        } else if inset > u16::MAX as i64 {
+            u16::MAX
+        } else {
+            inset as u16
+        }
+    }
+}
+
 /// Semantic color palette with tonal elevation and interactive feedback roles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ColorScheme {
@@ -31,6 +128,7 @@ pub struct ColorScheme {
     pub overlay: Rgb565,
     pub knob: Rgb565,
     pub is_dark: bool,
+    pub color_mode: ColorMode,
 }
 
 impl ColorScheme {
@@ -55,6 +153,7 @@ impl ColorScheme {
         overlay: rgb8(6, 10, 16),
         knob: rgb8(252, 254, 255),
         is_dark: true,
+        color_mode: ColorMode::FullColor,
     };
 
     pub const LIULI_LIGHT: Self = Self {
@@ -78,6 +177,7 @@ impl ColorScheme {
         overlay: rgb8(16, 24, 36),
         knob: rgb8(252, 254, 255),
         is_dark: false,
+        color_mode: ColorMode::FullColor,
     };
 
     pub const CLASSIC_DARK: Self = Self {
@@ -101,6 +201,7 @@ impl ColorScheme {
         overlay: rgb8(4, 6, 8),
         knob: rgb8(252, 254, 255),
         is_dark: true,
+        color_mode: ColorMode::FullColor,
     };
 
     pub const CLASSIC_LIGHT: Self = Self {
@@ -124,6 +225,7 @@ impl ColorScheme {
         overlay: rgb8(16, 20, 26),
         knob: rgb8(252, 254, 255),
         is_dark: false,
+        color_mode: ColorMode::FullColor,
     };
 
     pub const INDUSTRIAL_DARK: Self = Self {
@@ -147,6 +249,7 @@ impl ColorScheme {
         overlay: rgb8(4, 4, 6),
         knob: rgb8(252, 254, 255),
         is_dark: true,
+        color_mode: ColorMode::FullColor,
     };
 
     pub const INDUSTRIAL_LIGHT: Self = Self {
@@ -170,7 +273,115 @@ impl ColorScheme {
         overlay: rgb8(12, 14, 18),
         knob: rgb8(252, 254, 255),
         is_dark: false,
+        color_mode: ColorMode::FullColor,
     };
+
+    pub const MONO_DARK: Self = Self {
+        background: rgb8(0, 0, 0),
+        surface: rgb8(0, 0, 0),
+        surface_raised: rgb8(0, 0, 0),
+        surface_floating: rgb8(0, 0, 0),
+        surface_alt: rgb8(0, 0, 0),
+        border: rgb8(255, 255, 255),
+        border_strong: rgb8(255, 255, 255),
+        text: rgb8(255, 255, 255),
+        text_muted: rgb8(200, 200, 200),
+        text_disabled: rgb8(160, 160, 160),
+        accent: rgb8(255, 255, 255),
+        on_accent: rgb8(0, 0, 0),
+        danger: rgb8(255, 255, 255),
+        on_danger: rgb8(0, 0, 0),
+        success: rgb8(255, 255, 255),
+        warning: rgb8(255, 255, 255),
+        focus: rgb8(255, 255, 255),
+        overlay: rgb8(0, 0, 0),
+        knob: rgb8(255, 255, 255),
+        is_dark: true,
+        color_mode: ColorMode::Monochrome1Bit,
+    };
+
+    pub const MONO_LIGHT: Self = Self {
+        background: rgb8(255, 255, 255),
+        surface: rgb8(255, 255, 255),
+        surface_raised: rgb8(255, 255, 255),
+        surface_floating: rgb8(255, 255, 255),
+        surface_alt: rgb8(255, 255, 255),
+        border: rgb8(0, 0, 0),
+        border_strong: rgb8(0, 0, 0),
+        text: rgb8(0, 0, 0),
+        text_muted: rgb8(48, 48, 48),
+        text_disabled: rgb8(96, 96, 96),
+        accent: rgb8(0, 0, 0),
+        on_accent: rgb8(255, 255, 255),
+        danger: rgb8(0, 0, 0),
+        on_danger: rgb8(255, 255, 255),
+        success: rgb8(0, 0, 0),
+        warning: rgb8(0, 0, 0),
+        focus: rgb8(0, 0, 0),
+        overlay: rgb8(255, 255, 255),
+        knob: rgb8(0, 0, 0),
+        is_dark: false,
+        color_mode: ColorMode::Monochrome1Bit,
+    };
+
+    pub const GRAYSCALE_DARK: Self = Self {
+        background: rgb8(8, 8, 8),
+        surface: rgb8(20, 20, 20),
+        surface_raised: rgb8(32, 32, 32),
+        surface_floating: rgb8(44, 44, 44),
+        surface_alt: rgb8(40, 40, 40),
+        border: rgb8(92, 92, 92),
+        border_strong: rgb8(148, 148, 148),
+        text: rgb8(248, 248, 248),
+        text_muted: rgb8(176, 176, 176),
+        text_disabled: rgb8(116, 116, 116),
+        accent: rgb8(220, 220, 220),
+        on_accent: rgb8(12, 12, 12),
+        danger: rgb8(240, 240, 240),
+        on_danger: rgb8(12, 12, 12),
+        success: rgb8(200, 200, 200),
+        warning: rgb8(216, 216, 216),
+        focus: rgb8(255, 255, 255),
+        overlay: rgb8(0, 0, 0),
+        knob: rgb8(255, 255, 255),
+        is_dark: true,
+        color_mode: ColorMode::Grayscale,
+    };
+
+    pub const GRAYSCALE_LIGHT: Self = Self {
+        background: rgb8(244, 244, 244),
+        surface: rgb8(255, 255, 255),
+        surface_raised: rgb8(255, 255, 255),
+        surface_floating: rgb8(255, 255, 255),
+        surface_alt: rgb8(224, 224, 224),
+        border: rgb8(160, 160, 160),
+        border_strong: rgb8(96, 96, 96),
+        text: rgb8(12, 12, 12),
+        text_muted: rgb8(84, 84, 84),
+        text_disabled: rgb8(136, 136, 136),
+        accent: rgb8(32, 32, 32),
+        on_accent: rgb8(255, 255, 255),
+        danger: rgb8(24, 24, 24),
+        on_danger: rgb8(255, 255, 255),
+        success: rgb8(64, 64, 64),
+        warning: rgb8(48, 48, 48),
+        focus: rgb8(0, 0, 0),
+        overlay: rgb8(16, 16, 16),
+        knob: rgb8(24, 24, 24),
+        is_dark: false,
+        color_mode: ColorMode::Grayscale,
+    };
+
+    #[inline]
+    pub const fn with_color_mode(mut self, mode: ColorMode) -> Self {
+        self.color_mode = mode;
+        self
+    }
+
+    #[inline]
+    pub const fn is_monochrome(self) -> bool {
+        matches!(self.color_mode, ColorMode::Monochrome1Bit)
+    }
 
     #[inline]
     pub const fn with_background(mut self, c: Rgb565) -> Self {
@@ -285,6 +496,19 @@ pub struct Density {
 }
 
 impl Density {
+    pub const MICRO: Self = Self {
+        control_height: 16,
+        spacing: 2,
+        pad_x: 4,
+        pad_y: 1,
+        card_pad: 3,
+        title_height: 14,
+        caption_height: 12,
+        progress_height: 8,
+        sparkline_height: 28,
+        toggle_width: 28,
+    };
+
     pub const COMPACT: Self = Self {
         control_height: 28,
         spacing: 4,

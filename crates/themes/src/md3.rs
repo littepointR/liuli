@@ -165,6 +165,7 @@ impl Md3Scheme {
             overlay: self.on_primary_container,
             knob: self.on_primary,
             is_dark: variant.is_dark(),
+            color_mode: liuli_widgets::ColorMode::FullColor,
         }
     }
 }

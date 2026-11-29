@@ -1,0 +1,1571 @@
+use liuli::prelude::*;
+
+use crate::Theme;
+use crate::canvas_ext::{FillPattern, contrast_text_on, fill_pattern_rect, is_high_contrast_mono};
+
+#[inline]
+pub(crate) fn push_bytes(buf: &mut [u8], pos: &mut usize, bytes: &[u8]) {
+    let take = bytes.len().min(buf.len().saturating_sub(*pos));
+    if take > 0 {
+        buf[*pos..*pos + take].copy_from_slice(&bytes[..take]);
+        *pos += take;
+    }
+}
+
+pub(crate) fn push_u32_dec(buf: &mut [u8], pos: &mut usize, mut val: u32, min_digits: usize) {
+    let mut tmp = [0u8; 12];
+    let mut len = 0usize;
+    if val == 0 {
+        tmp[0] = b'0';
+        len = 1;
+    } else {
+        while val > 0 && len < tmp.len() {
+            tmp[len] = b'0' + (val % 10) as u8;
+            val /= 10;
+            len += 1;
+        }
+    }
+    while len < min_digits && len < tmp.len() {
+        tmp[len] = b'0';
+        len += 1;
+    }
+    for i in (0..len).rev() {
+        push_bytes(buf, pos, &[tmp[i]]);
+    }
+}
+
+/// Format an `i32` fixed-point decimal with `decimals` fractional places without `core::fmt`.
+pub fn format_fixed_decimal<'a>(
+    out: &'a mut [u8],
+    value: i32,
+    decimals: u8,
+    prefix: &str,
+    suffix: &str,
+) -> &'a str {
+    let mut pos = 0usize;
+    push_bytes(out, &mut pos, prefix.as_bytes());
+    let neg = value < 0;
+    let abs_val = value.unsigned_abs();
+    if neg {
+        push_bytes(out, &mut pos, b"-");
+    }
+    let dec = decimals.min(4);
+    if dec == 0 {
+        push_u32_dec(out, &mut pos, abs_val, 1);
+    } else {
+        let mut scale = 1u32;
+        for _ in 0..dec {
+            scale *= 10;
+        }
+        let whole = abs_val / scale;
+        let frac = abs_val % scale;
+        push_u32_dec(out, &mut pos, whole, 1);
+        push_bytes(out, &mut pos, b".");
+        push_u32_dec(out, &mut pos, frac, usize::from(dec));
+    }
+    push_bytes(out, &mut pos, suffix.as_bytes());
+    core::str::from_utf8(&out[..pos]).unwrap_or("")
+}
+
+#[inline]
+pub(crate) fn paint_chunked_text(
+    canvas: &mut WidgetCanvas<'_>,
+    rect: Rect,
+    s: &str,
+    color: Rgb565,
+    font: FontId,
+    align: TextAlign,
+) -> Result<(), BuildError> {
+    if s.len() <= 12 {
+        return canvas.text(rect, s, color, font, align);
+    }
+    let total_w = canvas.measure_text(font, s, rect.w).width;
+    let start_x = match align {
+        TextAlign::Start => rect.x,
+        TextAlign::Center => rect.x + ((rect.w.saturating_sub(total_w)) / 2) as i32,
+        TextAlign::End => rect.x + (rect.w.saturating_sub(total_w)) as i32,
+    };
+    let mut x = start_x;
+    let mut rem = s;
+    while !rem.is_empty() {
+        let mut take = 0usize;
+        for (idx, ch) in rem.char_indices() {
+            let end = idx + ch.len_utf8();
+            if end <= 12 {
+                take = end;
+            } else {
+                break;
+            }
+        }
+        if take == 0 {
+            break;
+        }
+        let chunk = &rem[..take];
+        let cw = canvas.measure_text(font, chunk, rect.w).width.max(1);
+        canvas.text(
+            Rect::new(x, rect.y, cw.saturating_add(4), rect.h),
+            chunk,
+            color,
+            font,
+            TextAlign::Start,
+        )?;
+        x = x.saturating_add(cw as i32);
+        rem = &rem[take..];
+    }
+    Ok(())
+}
+
+/// Optional labels and button visibility for [`spin_box`] and [`paint_spin_box`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpinBoxSpec<'a> {
+    pub prefix: &'a str,
+    pub suffix: &'a str,
+    pub show_buttons: bool,
+}
+
+impl Default for SpinBoxSpec<'_> {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl<'a> SpinBoxSpec<'a> {
+    pub const DEFAULT: Self = Self {
+        prefix: "",
+        suffix: "",
+        show_buttons: true,
+    };
+
+    #[inline]
+    pub const fn with_prefix(mut self, prefix: &'a str) -> Self {
+        self.prefix = prefix;
+        self
+    }
+
+    #[inline]
+    pub const fn with_suffix(mut self, suffix: &'a str) -> Self {
+        self.suffix = suffix;
+        self
+    }
+
+    #[inline]
+    pub const fn with_buttons(mut self, show: bool) -> Self {
+        self.show_buttons = show;
+        self
+    }
+}
+
+/// Interactive numeric parameter editor state supporting integer or fixed-point decimal values
+/// and optional per-digit cursor editing on rotary/key inputs.
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct SpinBoxState {
+    pub value: i32,
+    pub min: i32,
+    pub max: i32,
+    pub step: i32,
+    pub decimals: u8,
+    /// `None` uses fixed `step`; `Some(k)` steps by `10^k` (place-value cursor editing).
+    pub cursor_digit: Option<u8>,
+    pub wrap: bool,
+    pointer_active: bool,
+    rev: u32,
+}
+
+impl Default for SpinBoxState {
+    fn default() -> Self {
+        Self::new(0, 0, 100, 1)
+    }
+}
+
+impl SpinBoxState {
+    #[inline]
+    pub const fn new(value: i32, min: i32, max: i32, step: i32) -> Self {
+        let lo = if min <= max { min } else { max };
+        let hi = if min <= max { max } else { min };
+        let clamped = if value < lo {
+            lo
+        } else if value > hi {
+            hi
+        } else {
+            value
+        };
+        Self {
+            value: clamped,
+            min: lo,
+            max: hi,
+            step: if step <= 0 { 1 } else { step },
+            decimals: 0,
+            cursor_digit: None,
+            wrap: false,
+            pointer_active: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn with_decimals(mut self, decimals: u8) -> Self {
+        self.decimals = if decimals > 4 { 4 } else { decimals };
+        self
+    }
+
+    #[inline]
+    pub const fn with_digit_cursor(mut self, place_power10: u8) -> Self {
+        self.cursor_digit = Some(if place_power10 > 6 { 6 } else { place_power10 });
+        self
+    }
+
+    #[inline]
+    pub const fn with_wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    fn effective_step(&self) -> i64 {
+        if let Some(pow) = self.cursor_digit {
+            let mut s = 1i64;
+            for _ in 0..pow.min(6) {
+                s *= 10;
+            }
+            s
+        } else {
+            i64::from(self.step.max(1))
+        }
+    }
+
+    pub fn set_value(&mut self, next: i32) -> bool {
+        let clamped = if self.wrap && self.max > self.min {
+            let span = i64::from(self.max) - i64::from(self.min) + 1;
+            let rel = (i64::from(next) - i64::from(self.min)).rem_euclid(span);
+            (i64::from(self.min) + rel) as i32
+        } else {
+            next.clamp(self.min, self.max)
+        };
+        if clamped != self.value {
+            self.value = clamped;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn step_by(&mut self, delta: i32) -> bool {
+        let s = self.effective_step();
+        let next = (i64::from(self.value) + i64::from(delta) * s)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        self.set_value(next)
+    }
+
+    pub fn cycle_digit_cursor(&mut self, max_power: u8) -> bool {
+        let top = max_power.clamp(1, 6);
+        let cur = self.cursor_digit.unwrap_or(0);
+        let next = if cur == 0 { top } else { cur - 1 };
+        self.cursor_digit = Some(next);
+        self.rev = self.rev.wrapping_add(1).max(1);
+        true
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Activate if self.pointer_active => {
+                self.pointer_active = false;
+                false
+            }
+            ActionKind::Adjust(delta) => self.step_by(i32::from(delta)),
+            ActionKind::SwipeRight => self.step_by(1),
+            ActionKind::SwipeLeft => self.step_by(-1),
+            ActionKind::Activate if self.cursor_digit.is_some() => self.cycle_digit_cursor(3),
+            _ => false,
+        }
+    }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent, show_buttons: bool) -> bool {
+        match event.phase {
+            PointerPhase::Cancel | PointerPhase::Move => {
+                if event.phase == PointerPhase::Cancel {
+                    self.pointer_active = false;
+                }
+                return false;
+            }
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    return false;
+                }
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+            }
+        }
+        let has_btns = show_buttons && size.width >= 76;
+        if has_btns {
+            let btn_w = (size.height.clamp(16, 34)) as i32;
+            if event.local.x < btn_w {
+                return self.step_by(-1);
+            }
+            if event.local.x >= (size.width as i32) - btn_w {
+                return self.step_by(1);
+            }
+            if self.cursor_digit.is_some() {
+                return self.cycle_digit_cursor(3);
+            }
+            false
+        } else if event.local.x < (size.width as i32) / 2 {
+            self.step_by(-1)
+        } else {
+            self.step_by(1)
+        }
+    }
+}
+
+/// Declare an interactive [`spin_box`] numeric editor backed by `NodeKind::Custom`.
+#[track_caller]
+pub fn spin_box(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: SpinBoxState,
+    width: Length,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = theme.control_height.max(16);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            repeatable: true,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockX)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+/// Render [`SpinBoxState`] onto `WidgetCanvas` with +/- buttons, fixed-point text, and active digit cue.
+pub fn paint_spin_box(
+    state: SpinBoxState,
+    spec: SpinBoxSpec<'_>,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 12 || sz.height < 10 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let border = if paint_state.focused || paint_state.editing {
+        props.focus_color
+    } else {
+        props.border_color().unwrap_or(props.fg)
+    };
+    let bw = if paint_state.editing {
+        2
+    } else {
+        props.border_width.max(1)
+    };
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        props.radius,
+        Some(border),
+        bw,
+    )?;
+
+    let has_btns = spec.show_buttons && sz.width >= 76;
+    let btn_w = if has_btns { sz.height.clamp(16, 34) } else { 0 };
+    if has_btns {
+        let icon_inset = ((btn_w.saturating_sub(12)) / 2) as i32;
+        let iy = ((sz.height.saturating_sub(12)) / 2) as i32;
+        canvas.fill(
+            Rect::new(btn_w as i32, 1, 1, sz.height.saturating_sub(2)),
+            border,
+        )?;
+        canvas.fill(
+            Rect::new(
+                (sz.width - btn_w) as i32 - 1,
+                1,
+                1,
+                sz.height.saturating_sub(2),
+            ),
+            border,
+        )?;
+        canvas.icon(Rect::new(icon_inset, iy, 12, 12), IconKind::Minus, props.fg)?;
+        canvas.icon(
+            Rect::new((sz.width - btn_w) as i32 + icon_inset, iy, 12, 12),
+            IconKind::Plus,
+            props.fg,
+        )?;
+    }
+
+    let center_x = (btn_w as i32) + 2;
+    let center_w = sz.width.saturating_sub(btn_w * 2 + 4);
+    let mut txt_buf = [0u8; 32];
+    let text = format_fixed_decimal(
+        &mut txt_buf,
+        state.value,
+        state.decimals,
+        spec.prefix,
+        spec.suffix,
+    );
+    let mono = is_high_contrast_mono(bg, props.fg);
+    let highlight = paint_state.editing && (mono || state.cursor_digit.is_some());
+    let text_col = if highlight && mono {
+        canvas.fill(
+            Rect::new(center_x, 2, center_w, sz.height.saturating_sub(4)),
+            props.accent,
+        )?;
+        contrast_text_on(props.accent, bg, props.fg)
+    } else {
+        props.fg
+    };
+    let line_h = canvas.line_height(props.font()).min(sz.height);
+    let ty = ((sz.height.saturating_sub(line_h)) / 2) as i32;
+    paint_chunked_text(
+        canvas,
+        Rect::new(center_x, ty, center_w, line_h),
+        text,
+        text_col,
+        props.font(),
+        TextAlign::Center,
+    )?;
+
+    if paint_state.editing && !has_btns && sz.width >= 36 {
+        let arrow_y = (sz.height / 2) as i32;
+        canvas.line(
+            Point::new(3, arrow_y),
+            Point::new(6, arrow_y - 3),
+            text_col,
+            1,
+            false,
+        )?;
+        canvas.line(
+            Point::new(3, arrow_y),
+            Point::new(6, arrow_y + 3),
+            text_col,
+            1,
+            false,
+        )?;
+        let rx = sz.width as i32 - 4;
+        canvas.line(
+            Point::new(rx, arrow_y),
+            Point::new(rx - 3, arrow_y - 3),
+            text_col,
+            1,
+            false,
+        )?;
+        canvas.line(
+            Point::new(rx, arrow_y),
+            Point::new(rx - 3, arrow_y + 3),
+            text_col,
+            1,
+            false,
+        )?;
+    }
+    Ok(())
+}
+
+/// Fixed-length numeric PIN / passcode input state (`N = 4` or `6`), operable by touch or rotary knob.
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct PinInputState<const N: usize> {
+    digits: [u8; N],
+    len: u8,
+    pub pending_digit: u8,
+    pub masked: bool,
+    pointer_active: bool,
+    rev: u32,
+}
+
+impl<const N: usize> Default for PinInputState<N> {
+    fn default() -> Self {
+        Self::new(true)
+    }
+}
+
+impl<const N: usize> PinInputState<N> {
+    #[inline]
+    pub const fn new(masked: bool) -> Self {
+        Self {
+            digits: [0; N],
+            len: 0,
+            pending_digit: 0,
+            masked,
+            pointer_active: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        usize::from(self.len).min(N)
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn is_complete(&self) -> bool {
+        usize::from(self.len) >= N
+    }
+
+    #[inline]
+    pub fn digits(&self) -> &[u8] {
+        &self.digits[..self.len()]
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn push_digit(&mut self, digit: u8) -> bool {
+        let idx = usize::from(self.len);
+        if idx >= N {
+            return false;
+        }
+        self.digits[idx] = digit % 10;
+        self.len += 1;
+        self.rev = self.rev.wrapping_add(1).max(1);
+        true
+    }
+
+    pub fn backspace(&mut self) -> bool {
+        if self.len == 0 {
+            return false;
+        }
+        self.len -= 1;
+        self.rev = self.rev.wrapping_add(1).max(1);
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+        self.pending_digit = 0;
+        self.rev = self.rev.wrapping_add(1).max(1);
+    }
+
+    pub fn set_at(&mut self, index: usize, digit: u8) -> bool {
+        if index >= N {
+            return false;
+        }
+        self.digits[index] = digit % 10;
+        if index >= usize::from(self.len) {
+            self.len = (index + 1) as u8;
+        }
+        self.rev = self.rev.wrapping_add(1).max(1);
+        true
+    }
+
+    pub fn step_pending(&mut self, delta: i32) -> bool {
+        let cur = i32::from(self.pending_digit);
+        let next = (cur + delta).rem_euclid(11) as u8; // 0..=9 + 10 (backspace)
+        if next != self.pending_digit {
+            self.pending_digit = next;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn commit_pending(&mut self) -> bool {
+        if self.pending_digit >= 10 {
+            self.backspace()
+        } else {
+            self.push_digit(self.pending_digit)
+        }
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Activate if self.pointer_active => {
+                self.pointer_active = false;
+                false
+            }
+            ActionKind::Adjust(delta) => self.step_pending(i32::from(delta)),
+            ActionKind::Activate => self.commit_pending(),
+            ActionKind::Dismiss | ActionKind::SwipeLeft => self.backspace(),
+            _ => false,
+        }
+    }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        match event.phase {
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                return false;
+            }
+            PointerPhase::Move => return false,
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    return false;
+                }
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+            }
+        }
+        if N == 0 || size.width == 0 {
+            return false;
+        }
+        let slot = ((event.local.x.max(0) as usize * N) / (size.width as usize)).min(N - 1);
+        if slot < self.len() {
+            let next = (self.digits[slot] + 1) % 10;
+            self.set_at(slot, next)
+        } else {
+            self.push_digit(self.pending_digit % 10)
+        }
+    }
+}
+
+#[track_caller]
+pub fn pin_input<const N: usize>(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: &PinInputState<N>,
+    width: Length,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = theme.control_height.max(22);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockX)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+pub fn paint_pin_input<const N: usize>(
+    state: &PinInputState<N>,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if N == 0 || sz.width < (N as u32) * 8 {
+        return Ok(());
+    }
+    let gap = if sz.width < 96 { 2u32 } else { 6u32 };
+    let cell_w = ((sz.width.saturating_sub(gap * (N as u32 - 1))) / (N as u32)).max(6);
+    let cell_h = sz.height;
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let mono = is_high_contrast_mono(bg, props.fg);
+    let cursor = state.len();
+
+    for i in 0..N {
+        let x = (i as i32) * ((cell_w + gap) as i32);
+        let is_cur = (paint_state.focused || paint_state.editing) && i == cursor.min(N - 1);
+        let filled = i < cursor;
+        let fill_col = if is_cur && paint_state.editing && mono {
+            props.accent
+        } else {
+            bg
+        };
+        let border_col = if is_cur {
+            props.focus_color
+        } else if filled {
+            props.accent
+        } else {
+            props.border_color().unwrap_or(props.fg)
+        };
+        canvas.rounded_rect(
+            Rect::new(x, 0, cell_w, cell_h),
+            fill_col,
+            props.radius.min(6),
+            Some(border_col),
+            if is_cur { 2 } else { 1 },
+        )?;
+        let ink = contrast_text_on(fill_col, props.fg, bg);
+        if filled {
+            if state.masked {
+                let cx = x + (cell_w / 2) as i32;
+                let cy = (cell_h / 2) as i32;
+                let r = ((cell_w.min(cell_h)) / 6).clamp(2, 5) as u16;
+                canvas.circle(Point::new(cx, cy), r, Some(ink), None, 0)?;
+            } else {
+                let d_ch = [b'0' + (state.digits[i] % 10)];
+                let s = core::str::from_utf8(&d_ch).unwrap_or("0");
+                let lh = canvas.line_height(props.font()).min(cell_h);
+                let ty = ((cell_h.saturating_sub(lh)) / 2) as i32;
+                canvas.text(
+                    Rect::new(x, ty, cell_w, lh),
+                    s,
+                    ink,
+                    props.font(),
+                    TextAlign::Center,
+                )?;
+            }
+        } else if is_cur && paint_state.editing {
+            let sym = if state.pending_digit >= 10 {
+                "<"
+            } else {
+                let b = [b'0' + (state.pending_digit % 10)];
+                return_digit_or_sym(canvas, x, cell_w, cell_h, b[0], ink, props.font())?;
+                continue;
+            };
+            let lh = canvas.line_height(props.font()).min(cell_h);
+            let ty = ((cell_h.saturating_sub(lh)) / 2) as i32;
+            canvas.text(
+                Rect::new(x, ty, cell_w, lh),
+                sym,
+                ink,
+                props.font(),
+                TextAlign::Center,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn return_digit_or_sym(
+    canvas: &mut WidgetCanvas<'_>,
+    x: i32,
+    w: u32,
+    h: u32,
+    ch: u8,
+    color: Rgb565,
+    font: FontId,
+) -> Result<(), BuildError> {
+    let arr = [ch];
+    let s = core::str::from_utf8(&arr).unwrap_or("0");
+    let lh = canvas.line_height(font).min(h);
+    let ty = ((h.saturating_sub(lh)) / 2) as i32;
+    canvas.text(Rect::new(x, ty, w, lh), s, color, font, TextAlign::Center)
+}
+
+/// Four-octet IPv4 address editor with per-octet segment selection (`touch` + `rotary`).
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct Ipv4InputState {
+    pub octets: [u8; 4],
+    pub active_octet: u8,
+    pointer_active: bool,
+    rev: u32,
+}
+
+impl Default for Ipv4InputState {
+    fn default() -> Self {
+        Self::new([192, 168, 1, 100])
+    }
+}
+
+impl Ipv4InputState {
+    #[inline]
+    pub const fn new(octets: [u8; 4]) -> Self {
+        Self {
+            octets,
+            active_octet: 0,
+            pointer_active: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn select_octet(&mut self, index: u8) -> bool {
+        let idx = index.min(3);
+        if idx != self.active_octet {
+            self.active_octet = idx;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn step(&mut self, delta: i32) -> bool {
+        let idx = usize::from(self.active_octet.min(3));
+        let next = (i32::from(self.octets[idx]) + delta).rem_euclid(256) as u8;
+        if next != self.octets[idx] {
+            self.octets[idx] = next;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn advance_octet(&mut self) -> bool {
+        let next = (self.active_octet + 1) % 4;
+        self.active_octet = next;
+        self.rev = self.rev.wrapping_add(1).max(1);
+        next != 0
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Activate if self.pointer_active => {
+                self.pointer_active = false;
+                false
+            }
+            ActionKind::Adjust(d) => self.step(i32::from(d)),
+            ActionKind::SwipeRight => self.select_octet((self.active_octet + 1).min(3)),
+            ActionKind::SwipeLeft => self.select_octet(self.active_octet.saturating_sub(1)),
+            ActionKind::Activate => {
+                self.advance_octet();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        match event.phase {
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                return false;
+            }
+            PointerPhase::Move => return false,
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    return false;
+                }
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+            }
+        }
+        if size.width == 0 {
+            return false;
+        }
+        let seg = ((event.local.x.max(0) as usize * 4) / (size.width as usize)).min(3) as u8;
+        if seg != self.active_octet {
+            self.select_octet(seg)
+        } else if event.local.y < (size.height as i32) / 2 {
+            self.step(1)
+        } else {
+            self.step(-1)
+        }
+    }
+}
+
+#[track_caller]
+pub fn ipv4_input(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: Ipv4InputState,
+    width: Length,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = theme.control_height.max(18);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            repeatable: true,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockX)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+pub fn paint_ipv4_input(
+    state: Ipv4InputState,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 48 || sz.height < 12 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let border = if paint_state.focused || paint_state.editing {
+        props.focus_color
+    } else {
+        props.border_color().unwrap_or(props.fg)
+    };
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        props.radius,
+        Some(border),
+        if paint_state.editing { 2 } else { 1 },
+    )?;
+
+    let inner_x = 3i32;
+    let inner_w = sz.width.saturating_sub(6);
+    let seg_w = (inner_w / 4).max(10);
+    let line_h = canvas
+        .line_height(props.font())
+        .min(sz.height.saturating_sub(2));
+    let ty = ((sz.height.saturating_sub(line_h)) / 2) as i32;
+
+    for (i, &oct) in state.octets.iter().enumerate() {
+        let sx = inner_x + (i as i32) * (seg_w as i32);
+        let active = (paint_state.focused || paint_state.editing)
+            && usize::from(state.active_octet.min(3)) == i;
+        let seg_fg = if active {
+            canvas.rounded_rect(
+                Rect::new(sx, 2, seg_w.saturating_sub(2), sz.height.saturating_sub(4)),
+                props.accent,
+                3,
+                None,
+                0,
+            )?;
+            contrast_text_on(props.accent, props.fg, bg)
+        } else {
+            props.fg
+        };
+        let mut buf = [0u8; 4];
+        let mut p = 0usize;
+        push_u32_dec(&mut buf, &mut p, u32::from(oct), 1);
+        let txt = core::str::from_utf8(&buf[..p]).unwrap_or("0");
+        canvas.text(
+            Rect::new(sx, ty, seg_w.saturating_sub(2), line_h),
+            txt,
+            seg_fg,
+            props.font(),
+            TextAlign::Center,
+        )?;
+        if i < 3 {
+            let dx = sx + (seg_w as i32) - 2;
+            canvas.fill(Rect::new(dx, (sz.height as i32) - 6, 2, 2), props.fg)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fixed-width hexadecimal register editor (`2`, `4`, or `8` nibbles, formatted `0x...`).
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct HexInputState {
+    pub value: u32,
+    pub nibbles: u8,
+    pub active_nibble: u8,
+    rev: u32,
+}
+
+impl Default for HexInputState {
+    fn default() -> Self {
+        Self::new(0x1A2F, 4)
+    }
+}
+
+impl HexInputState {
+    #[inline]
+    pub const fn new(value: u32, nibbles: u8) -> Self {
+        let n = if nibbles <= 2 {
+            2
+        } else if nibbles <= 4 {
+            4
+        } else {
+            8
+        };
+        let mask = if n == 8 {
+            u32::MAX
+        } else {
+            (1u32 << (n * 4)) - 1
+        };
+        Self {
+            value: value & mask,
+            nibbles: n,
+            active_nibble: 0,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn step_active_nibble(&mut self, delta: i32) -> bool {
+        let idx = self.active_nibble.min(self.nibbles - 1);
+        let shift = u32::from(self.nibbles - 1 - idx) * 4;
+        let cur = ((self.value >> shift) & 0x0F) as i32;
+        let next = (cur + delta).rem_euclid(16) as u32;
+        if next != cur as u32 {
+            self.value = (self.value & !(0x0Fu32 << shift)) | (next << shift);
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Adjust(d) => self.step_active_nibble(i32::from(d)),
+            ActionKind::Activate => {
+                self.active_nibble = (self.active_nibble + 1) % self.nibbles;
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[track_caller]
+pub fn hex_input(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: HexInputState,
+    width: Length,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = theme.control_height.max(18);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .focusable(true)
+                .editable(true)
+                .clickable(true)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+pub fn paint_hex_input(
+    state: HexInputState,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let border = if paint_state.focused || paint_state.editing {
+        props.focus_color
+    } else {
+        props.border_color().unwrap_or(props.fg)
+    };
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        props.radius,
+        Some(border),
+        if paint_state.editing { 2 } else { 1 },
+    )?;
+
+    let total_chars = 2 + usize::from(state.nibbles);
+    let cell_w = ((sz.width.saturating_sub(8)) / (total_chars as u32)).max(6);
+    let lh = canvas.line_height(props.font()).min(sz.height);
+    let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+    let x0 = 4 + ((sz.width.saturating_sub(8 + cell_w * total_chars as u32)) / 2) as i32;
+    canvas.text(
+        Rect::new(x0, ty, cell_w * 2, lh),
+        "0x",
+        mix_rgb565(bg, props.fg, 175),
+        props.font(),
+        TextAlign::Center,
+    )?;
+
+    const HEX_DIGITS: [u8; 16] = *b"0123456789ABCDEF";
+    for i in 0..state.nibbles {
+        let shift = u32::from(state.nibbles - 1 - i) * 4;
+        let nib = ((state.value >> shift) & 0x0F) as usize;
+        let nx = x0 + ((2 + i as u32) * cell_w) as i32;
+        let active = (paint_state.focused || paint_state.editing) && i == state.active_nibble;
+        let fg = if active {
+            canvas.rounded_rect(
+                Rect::new(nx, 2, cell_w, sz.height.saturating_sub(4)),
+                props.accent,
+                2,
+                None,
+                0,
+            )?;
+            contrast_text_on(props.accent, props.fg, bg)
+        } else {
+            props.fg
+        };
+        let b = [HEX_DIGITS[nib]];
+        let s = core::str::from_utf8(&b).unwrap_or("0");
+        canvas.text(
+            Rect::new(nx, ty, cell_w, lh),
+            s,
+            fg,
+            props.font(),
+            TextAlign::Center,
+        )?;
+    }
+    Ok(())
+}
+
+/// Dual-thumb bounded `[low..=high]` range slider state (`touch` + `rotary`).
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct RangeSliderState {
+    pub low: i16,
+    pub high: i16,
+    pub min: i16,
+    pub max: i16,
+    pub step: i16,
+    /// `0` edits low thumb, `1` edits high thumb.
+    pub active_thumb: u8,
+    pointer_active: bool,
+    rev: u32,
+}
+
+impl Default for RangeSliderState {
+    fn default() -> Self {
+        Self::new(25, 75, 0, 100, 5)
+    }
+}
+
+impl RangeSliderState {
+    #[inline]
+    pub const fn new(low: i16, high: i16, min: i16, max: i16, step: i16) -> Self {
+        let lo_bound = if min <= max { min } else { max };
+        let hi_bound = if min <= max { max } else { min };
+        let a = if low < lo_bound {
+            lo_bound
+        } else if low > hi_bound {
+            hi_bound
+        } else {
+            low
+        };
+        let b = if high < a {
+            a
+        } else if high > hi_bound {
+            hi_bound
+        } else {
+            high
+        };
+        Self {
+            low: a,
+            high: b,
+            min: lo_bound,
+            max: hi_bound,
+            step: if step <= 0 { 1 } else { step },
+            active_thumb: 0,
+            pointer_active: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn set_low(&mut self, next: i16) -> bool {
+        let v = next.clamp(self.min, self.high);
+        if v != self.low {
+            self.low = v;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_high(&mut self, next: i16) -> bool {
+        let v = next.clamp(self.low, self.max);
+        if v != self.high {
+            self.high = v;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn step_active(&mut self, delta: i32) -> bool {
+        let dv = i32::from(self.step.max(1)) * delta;
+        if self.active_thumb == 0 {
+            let next = (i32::from(self.low) + dv).clamp(i32::from(self.min), i32::from(self.high));
+            self.set_low(next as i16)
+        } else {
+            let next = (i32::from(self.high) + dv).clamp(i32::from(self.low), i32::from(self.max));
+            self.set_high(next as i16)
+        }
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Activate if self.pointer_active => {
+                self.pointer_active = false;
+                false
+            }
+            ActionKind::Adjust(d) => self.step_active(i32::from(d)),
+            ActionKind::SwipeLeft => self.step_active(-1),
+            ActionKind::SwipeRight => self.step_active(1),
+            ActionKind::Activate => {
+                self.active_thumb ^= 1;
+                self.rev = self.rev.wrapping_add(1).max(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        if size.width <= 12 || self.min >= self.max {
+            return false;
+        }
+        let pad = 8i32;
+        let track_w = (size.width as i32 - pad * 2).max(1);
+        let (min, max, step) = (self.min, self.max, self.step);
+        let span = i64::from(max) - i64::from(min);
+        let val_from_x = |lx: i32| -> i16 {
+            let clamped_x = (lx - pad).clamp(0, track_w);
+            let raw = i64::from(min)
+                + (i64::from(clamped_x) * span + i64::from(track_w) / 2) / i64::from(track_w);
+            let step = i64::from(step.max(1));
+            let snapped = i64::from(min) + (((raw - i64::from(min)) + step / 2) / step) * step;
+            snapped.clamp(i64::from(min), i64::from(max)) as i16
+        };
+        let x_of = |v: i16| -> i32 {
+            let rel = i64::from(v.clamp(min, max)) - i64::from(min);
+            pad + ((rel * i64::from(track_w)) / span) as i32
+        };
+
+        let select_and_move = |this: &mut Self, lx: i32| -> bool {
+            let d_lo = (lx - x_of(this.low)).abs();
+            let d_hi = (lx - x_of(this.high)).abs();
+            this.active_thumb = if d_lo <= d_hi { 0 } else { 1 };
+            let v = val_from_x(lx);
+            let _ = if this.active_thumb == 0 {
+                this.set_low(v)
+            } else {
+                this.set_high(v)
+            };
+            this.rev = this.rev.wrapping_add(1).max(1);
+            true
+        };
+
+        match event.phase {
+            PointerPhase::Down => {
+                self.pointer_active = true;
+                select_and_move(self, event.local.x)
+            }
+            PointerPhase::Move => {
+                let v = val_from_x(event.local.x);
+                if self.active_thumb == 0 {
+                    self.set_low(v)
+                } else {
+                    self.set_high(v)
+                }
+            }
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    false
+                } else {
+                    select_and_move(self, event.local.x)
+                }
+            }
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                false
+            }
+        }
+    }
+}
+
+#[track_caller]
+pub fn range_slider(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: RangeSliderState,
+    width: Length,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = theme.control_height.max(20);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.knob_or_text())
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockX)
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())
+}
+
+pub fn paint_range_slider(
+    state: RangeSliderState,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 16 || sz.height < 10 {
+        return Ok(());
+    }
+    let pad = 8i32;
+    let track_w = (sz.width as i32 - pad * 2).max(1);
+    let track_h = (sz.height / 5).clamp(4, 8);
+    let cy = (sz.height / 2) as i32;
+    let ty = cy - (track_h / 2) as i32;
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let mono = is_high_contrast_mono(bg, props.fg);
+
+    canvas.rounded_rect(
+        Rect::new(pad, ty, track_w as u32, track_h),
+        bg,
+        (track_h / 2) as u8,
+        Some(props.border_color().unwrap_or(props.fg)),
+        1,
+    )?;
+
+    let span = (i64::from(state.max) - i64::from(state.min)).max(1);
+    let x_of = |v: i16| -> i32 {
+        let rel = i64::from(v.clamp(state.min, state.max)) - i64::from(state.min);
+        pad + ((rel * i64::from(track_w)) / span) as i32
+    };
+    let lx = x_of(state.low);
+    let hx = x_of(state.high).max(lx);
+    let sel_w = ((hx - lx) as u32).max(2);
+    canvas.fill(Rect::new(lx, ty, sel_w, track_h), props.accent)?;
+
+    let thumb_r = ((sz.height / 2).saturating_sub(2)).clamp(4, 8) as u16;
+    for (idx, tx) in [(0u8, lx), (1u8, hx)] {
+        let active = (paint_state.focused || paint_state.editing) && state.active_thumb == idx;
+        let fill = if mono && !active { bg } else { props.fg };
+        let border = if active {
+            props.focus_color
+        } else {
+            props.accent
+        };
+        canvas.circle(
+            Point::new(tx, cy),
+            thumb_r,
+            Some(fill),
+            Some(border),
+            if active { 2 } else { 1 },
+        )?;
+    }
+    Ok(())
+}
+
+/// Declare a Kelvin color-temperature slider (`min_k..=max_k`, e.g. `2700..=6500`).
+#[track_caller]
+pub fn color_temp_slider(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    kelvin: i16,
+    min_k: i16,
+    max_k: i16,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    let h = theme.control_height.max(22);
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .font(theme.font)
+                .range(min_k, max_k, 100)
+                .value(kelvin.clamp(min_k, max_k.max(min_k)))
+                .focusable(true)
+                .editable(true)
+                .pointer_capture(PointerCaptureMode::LockX)
+        },
+    )
+}
+
+/// Paint a warm-to-cool Kelvin color-temperature bar with stippled monochrome degradation and readout.
+pub fn paint_color_temp_slider(
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    let sz = canvas.size();
+    if sz.width < 24 || sz.height < 12 {
+        return Ok(());
+    }
+    let readout_w = if sz.width >= 96 { 48u32 } else { 0 };
+    let pad = 6i32;
+    let bar_w = sz
+        .width
+        .saturating_sub(readout_w + (pad as u32) * 2)
+        .max(12);
+    let bar_h = (sz.height / 2).clamp(8, 16);
+    let bar_y = ((sz.height.saturating_sub(bar_h)) / 2) as i32;
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let mono = is_high_contrast_mono(bg, props.fg);
+
+    if mono {
+        let half = bar_w / 2;
+        canvas.rounded_rect(
+            Rect::new(pad, bar_y, bar_w, bar_h),
+            bg,
+            3,
+            Some(props.fg),
+            1,
+        )?;
+        fill_pattern_rect(
+            canvas,
+            Rect::new(
+                pad + 1,
+                bar_y + 1,
+                half.saturating_sub(1),
+                bar_h.saturating_sub(2),
+            ),
+            FillPattern::SparseDots { step: 4 },
+            props.fg,
+            None,
+        )?;
+        fill_pattern_rect(
+            canvas,
+            Rect::new(
+                pad + half as i32,
+                bar_y + 1,
+                (bar_w - half).saturating_sub(1),
+                bar_h.saturating_sub(2),
+            ),
+            FillPattern::DiagSlash { step: 4 },
+            props.fg,
+            None,
+        )?;
+    } else {
+        let half = bar_w / 2;
+        let warm = Rgb565::new(31, 38, 8);
+        let neutral = Rgb565::new(31, 61, 29);
+        let cool = Rgb565::new(18, 52, 31);
+        canvas.gradient_rect(
+            Rect::new(pad, bar_y, half.max(1), bar_h),
+            warm,
+            neutral,
+            GRADIENT_HORIZONTAL,
+            3,
+        )?;
+        canvas.gradient_rect(
+            Rect::new(pad + half as i32, bar_y, bar_w.saturating_sub(half), bar_h),
+            neutral,
+            cool,
+            GRADIENT_HORIZONTAL,
+            3,
+        )?;
+        canvas.stroke_rounded_rect(
+            Rect::new(pad, bar_y, bar_w, bar_h),
+            props.border_color().unwrap_or(props.fg),
+            1,
+            3,
+        )?;
+    }
+
+    let min = i64::from(props.min);
+    let max = i64::from(props.max).max(min + 1);
+    let val = i64::from(props.value).clamp(min, max);
+    let tx = pad + (((val - min) * i64::from(bar_w)) / (max - min)) as i32;
+    let cy = (sz.height / 2) as i32;
+    let r = ((sz.height / 2).saturating_sub(2)).clamp(4, 8) as u16;
+    canvas.circle(
+        Point::new(tx, cy),
+        r,
+        Some(if paint_state.editing {
+            props.focus_color
+        } else {
+            props.fg
+        }),
+        Some(bg),
+        2,
+    )?;
+
+    if readout_w > 0 {
+        let mut buf = [0u8; 10];
+        let s = format_fixed_decimal(&mut buf, props.value as i32, 0, "", "K");
+        let lh = canvas.line_height(FontId::Small12).min(sz.height);
+        let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+        canvas.text(
+            Rect::new(pad + bar_w as i32 + 4, ty, readout_w, lh),
+            s,
+            props.fg,
+            FontId::Small12,
+            TextAlign::End,
+        )?;
+    }
+    Ok(())
+}
+
+trait ThemeKnobExt {
+    fn knob_or_text(self) -> Rgb565;
+}
+
+impl ThemeKnobExt for Theme {
+    #[inline]
+    fn knob_or_text(self) -> Rgb565 {
+        if self.is_monochrome() {
+            self.text
+        } else {
+            self.colors.knob
+        }
+    }
+}

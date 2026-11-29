@@ -183,9 +183,16 @@ pub fn paint_gauge(
     let cy = (sz.height / 2) as i32;
     let stroke_w = (min_dim / 12).clamp(2, 8) as u8;
     let radius = ((min_dim / 2).saturating_sub(u32::from(stroke_w) + 2)).max(4) as u16;
-    let track = props.bg().unwrap_or(Rgb565::new(6, 12, 6));
+    let track = props
+        .bg()
+        .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
+    let mono_track = track == props.accent || contrast_ratio_x10(track, props.accent) < 12;
 
-    canvas.arc(Point::new(cx, cy), radius, 135, 270, stroke_w, true, track)?;
+    if mono_track {
+        canvas.circle(Point::new(cx, cy), radius, None, Some(props.fg), 1)?;
+    } else {
+        canvas.arc(Point::new(cx, cy), radius, 135, 270, stroke_w, true, track)?;
+    }
     let sweep = if props.has_state_motion() {
         ((270 * i64::from(canvas.state.anim_progress.clamp(0, 1000)) + 500) / 1000) as i16
     } else {
@@ -260,9 +267,12 @@ pub fn paint_bar_chart(
     if cw < 4 || ch < 4 || min >= max || series.is_empty() {
         return Ok(());
     }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
-        props.bg().unwrap_or(Rgb565::new(2, 4, 2)),
+        bg,
         4,
         props.border_color(),
         props.border_width,
@@ -272,6 +282,9 @@ pub fn paint_bar_chart(
     if groups == 0 {
         return Ok(());
     }
+    let mono_series = series.len() > 1
+        && (crate::canvas_ext::is_high_contrast_mono(bg, props.fg)
+            || series.windows(2).all(|w| w[0].color == w[1].color));
     let span = i64::from(max) - i64::from(min);
     let group_w = (cw as i32 / groups as i32).max(2);
     let s_count = series.len() as i32;
@@ -287,7 +300,21 @@ pub fn paint_bar_chart(
             let norm = i64::from(val.clamp(min, max)) - i64::from(min);
             let bh = ((norm * i64::from(ch)) / span).clamp(1, i64::from(ch)) as u32;
             let bx = gx + (si as i32) * (bar_w as i32);
-            canvas.fill(Rect::new(bx, base_y - bh as i32, bar_w, bh), s.color)?;
+            let r = Rect::new(bx, base_y - bh as i32, bar_w, bh);
+            if mono_series && si > 0 {
+                crate::canvas_ext::fill_pattern_rect(
+                    canvas,
+                    r,
+                    crate::canvas_ext::FillPattern::for_series(si),
+                    s.color,
+                    Some(bg),
+                )?;
+                if bh >= 4 && bar_w >= 4 {
+                    canvas.stroke_rect(r, s.color, 1)?;
+                }
+            } else {
+                canvas.fill(r, s.color)?;
+            }
         }
     }
     Ok(())
@@ -308,33 +335,59 @@ pub fn paint_multi_line_chart(
     if cw < 4 || ch < 4 || min >= max || series.is_empty() {
         return Ok(());
     }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
-        props.bg().unwrap_or(Rgb565::new(2, 4, 2)),
+        bg,
         4,
         props.border_color(),
         props.border_width,
     )?;
 
-    let grid_col = Rgb565::new(6, 12, 6);
+    let high_contrast = crate::canvas_ext::is_high_contrast_mono(bg, props.fg);
+    let grid_col = if high_contrast {
+        props.fg
+    } else {
+        mix_rgb565(bg, props.fg, 36)
+    };
+    let grid_dash = if high_contrast {
+        crate::canvas_ext::StrokeDash::Dotted { step: 6 }
+    } else {
+        crate::canvas_ext::StrokeDash::Solid
+    };
     for r in 0..3 {
         let gy = pad + ((ch as i32) * r) / 2;
-        canvas.line(
+        crate::canvas_ext::draw_dashed_line(
+            canvas,
             Point::new(pad, gy),
             Point::new(pad + cw as i32, gy),
             grid_col,
             1,
-            false,
+            grid_dash,
         )?;
     }
 
+    let mono_series =
+        series.len() > 1 && (high_contrast || series.windows(2).all(|w| w[0].color == w[1].color));
     let span = i64::from(max) - i64::from(min);
     let base_y = pad + ch as i32;
-    for s in series {
+    for (si, s) in series.iter().enumerate() {
         let n = s.values.len();
         if n == 0 {
             continue;
         }
+        let dash = if mono_series {
+            crate::canvas_ext::StrokeDash::for_series(si)
+        } else {
+            crate::canvas_ext::StrokeDash::Solid
+        };
+        let marker = if mono_series {
+            crate::canvas_ext::SeriesMarker::for_series(si)
+        } else {
+            crate::canvas_ext::SeriesMarker::Circle
+        };
         let point_at = |i: usize| -> Point {
             let x = if n <= 1 {
                 pad + (cw as i32) / 2
@@ -346,11 +399,15 @@ pub fn paint_multi_line_chart(
             Point::new(x, base_y - y_off)
         };
         let mut prev = point_at(0);
-        canvas.circle(prev, 2, Some(s.color), None, 0)?;
+        crate::canvas_ext::draw_series_marker(canvas, prev, marker, s.color, Some(bg))?;
         for i in 1..n {
             let cur = point_at(i);
-            canvas.line(prev, cur, s.color, 2, true)?;
-            canvas.circle(cur, 2, Some(s.color), None, 0)?;
+            if matches!(dash, crate::canvas_ext::StrokeDash::Solid) {
+                canvas.line(prev, cur, s.color, 2, !high_contrast)?;
+            } else {
+                crate::canvas_ext::draw_dashed_line(canvas, prev, cur, s.color, 1, dash)?;
+            }
+            crate::canvas_ext::draw_series_marker(canvas, cur, marker, s.color, Some(bg))?;
             prev = cur;
         }
     }
@@ -405,11 +462,17 @@ pub fn paint_spinner(
     let cy = (sz.height / 2) as i32;
     let stroke_w = (min_dim / 8).clamp(2, 6) as u8;
     let rad = ((min_dim / 2).saturating_sub(u32::from(stroke_w) / 2 + 1)).max(2) as u16;
-    let track = props.bg().unwrap_or(Rgb565::new(6, 12, 6));
+    let track = props
+        .bg()
+        .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
     let start_deg = spinner_start_deg(now);
     let sweep = spinner_sweep_deg(now);
 
-    canvas.arc(Point::new(cx, cy), rad, 0, 360, stroke_w, false, track)?;
+    if contrast_ratio_x10(track, props.accent) >= 12 {
+        canvas.arc(Point::new(cx, cy), rad, 0, 360, stroke_w, false, track)?;
+    } else {
+        canvas.circle(Point::new(cx, cy), rad, None, Some(props.accent), 1)?;
+    }
     canvas.arc(
         Point::new(cx, cy),
         rad,
@@ -421,58 +484,10 @@ pub fn paint_spinner(
     )
 }
 
-/// Inline styled fragment for [`paint_rich_text`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextSpan<'a> {
-    pub text: &'a str,
-    pub color: Option<Rgb565>,
-    pub font: Option<FontId>,
-    pub underline: bool,
-}
-
-impl<'a> TextSpan<'a> {
-    #[inline]
-    pub const fn new(text: &'a str) -> Self {
-        Self {
-            text,
-            color: None,
-            font: None,
-            underline: false,
-        }
-    }
-
-    #[inline]
-    pub const fn with_color(mut self, color: Rgb565) -> Self {
-        self.color = Some(color);
-        self
-    }
-
-    #[inline]
-    pub const fn with_underline(mut self, underline: bool) -> Self {
-        self.underline = underline;
-        self
-    }
-}
-
-/// Declare a rich-text custom container rendered with [`paint_rich_text`].
-#[track_caller]
-pub fn rich_text(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    width: Length,
-    height: u16,
-    theme: Theme,
-) -> Result<(), BuildError> {
-    ui.custom(
-        key,
-        NodeProps::new()
-            .width(width)
-            .height(Length::Px(u32::from(height)))
-            .fg(theme.text)
-            .accent(theme.accent)
-            .font(theme.font),
-    )
-}
+pub use crate::rich_text::{
+    RichTextOptions, TextSpan, hit_test_rich_text, measure_rich_text, paint_rich_text,
+    paint_rich_text_with, rich_text,
+};
 
 /// Fixed-point multi-point series interpolator for smooth chart and sparkline updates (`no_std`, zero-alloc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -581,74 +596,4 @@ impl<const N: usize> Animation for AnimatedSeries<N> {
         self.playback = Playback::IDLE;
         self.rev = self.rev.wrapping_add(1).max(1);
     }
-}
-
-/// Render inline styled [`TextSpan`]s with horizontal wrapping and optional underlines.
-pub fn paint_rich_text(
-    spans: &[TextSpan<'_>],
-    props: &StoredProps,
-    canvas: &mut WidgetCanvas<'_>,
-) -> Result<(), BuildError> {
-    let sz = canvas.size();
-    let max_w = sz.width as i32;
-    let line_h = 18i32;
-    let mut x = 0i32;
-    let mut y = 0i32;
-
-    for span in spans {
-        let color = span.color.unwrap_or(props.fg);
-        let font = span.font.unwrap_or_else(|| props.font());
-        let char_w = match font {
-            FontId::Small12 => 7i32,
-            FontId::Body16 => 8i32,
-            FontId::Title20 => 10i32,
-            FontId::Display28 => 14i32,
-            _ => 8,
-        };
-        let mut rest = span.text;
-        while !rest.is_empty() && y < sz.height as i32 {
-            let avail_chars = ((max_w - x) / char_w).max(0) as usize;
-            if avail_chars == 0 {
-                x = 0;
-                y += line_h;
-                continue;
-            }
-            let take_chars = avail_chars.min(12);
-            let mut take_bytes = 0usize;
-            for (cnt, (idx, ch)) in rest.char_indices().enumerate() {
-                if cnt >= take_chars {
-                    break;
-                }
-                take_bytes = idx + ch.len_utf8();
-            }
-            if take_bytes == 0 {
-                break;
-            }
-            let seg = &rest[..take_bytes];
-            let seg_w = (seg.chars().count() as i32) * char_w;
-            canvas.text(
-                Rect::new(x, y, seg_w.max(char_w) as u32, line_h as u32),
-                seg,
-                color,
-                font,
-                TextAlign::Start,
-            )?;
-            if span.underline {
-                canvas.line(
-                    Point::new(x, y + line_h - 3),
-                    Point::new(x + seg_w, y + line_h - 3),
-                    color,
-                    1,
-                    false,
-                )?;
-            }
-            x += seg_w;
-            rest = &rest[take_bytes..];
-            if !rest.is_empty() && x + char_w > max_w {
-                x = 0;
-                y += line_h;
-            }
-        }
-    }
-    Ok(())
 }
