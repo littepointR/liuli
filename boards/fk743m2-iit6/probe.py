@@ -36,8 +36,8 @@ def attach(commander, link, uid, speed=None):
             time.sleep(1)
 
 
-def wait_for_ack(link, seq):
-    deadline = time.monotonic() + 8
+def wait_for_ack(link, seq, timeout=8):
+    deadline = time.monotonic() + timeout
     state = []
     while time.monotonic() < deadline:
         state = link.memory_read32(0x24000000, 16)
@@ -50,7 +50,7 @@ def wait_for_ack(link, seq):
     raise RuntimeError(f"no acknowledgement for sequence {seq}: {state}")
 
 
-def issue(link, seq, action, point=None):
+def issue(link, seq, action, point=None, *, timeout=8):
     # Publish data before the sequence. Reads and writes are ordered by the SWD connection.
     fields = [(0x2400002c, action)]
     if point is not None:
@@ -63,7 +63,7 @@ def issue(link, seq, action, point=None):
                 break
         else:
             raise RuntimeError(f"mailbox readback mismatch for {addr:#x}")
-    return wait_for_ack(link, seq)
+    return wait_for_ack(link, seq, timeout)
 
 
 def read_snapshot(link, size):
@@ -272,7 +272,7 @@ def motion_gallery(commander, uid, reference):
 
         def snapshot(seq):
             state = issue(link, seq, 6)
-            if state[8] != 3 or not 0 < state[14] <= 512*1024 or state[9] & 6:
+            if state[8] != 5 or not 0 < state[14] <= 512*1024 or state[9] & 6:
                 raise RuntimeError(f"unexpected showcase page, snapshot size or LTDC status: {state}")
             return stage(expand_snapshot(read_snapshot(link, state[14])))
 
@@ -347,9 +347,14 @@ def touch_wakeup(commander, uid, elf):
     verified = False
     try:
         attach(commander, link, uid)
-        for offset in range(0, len(image), 4096):
-            block = image[offset:offset+4096]
-            if bytes(link.memory_read8(FLASH + offset, len(block))) != block:
+        for offset in range(0, len(image), 1024):
+            block = image[offset:offset+1024]
+            for attempt in range(3):
+                words = link.memory_read32(FLASH + offset, (len(block)+3)//4)
+                if struct.pack(f"<{len(words)}I", *words)[:len(block)] == block:
+                    break
+                time.sleep(0.025 * (attempt+1))
+            else:
                 raise ValueError(f"installed flash differs from {elf} at block {offset:#x}")
         verified = True
         link.reset(halt=False)

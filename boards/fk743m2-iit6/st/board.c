@@ -27,6 +27,8 @@ int fk_st_clocks(void) {
         .APB2CLKDivider = RCC_APB2_DIV2, .APB3CLKDivider = RCC_APB3_DIV2, .APB4CLKDivider = RCC_APB4_DIV2
     };
     if (HAL_RCC_ClockConfig(&clocks, FLASH_LATENCY_4) != HAL_OK) return 4;
+    // Keep the monotonic millisecond clock advancing during a multi-contact I2C read.
+    HAL_NVIC_SetPriority(SysTick_IRQn, 5, 0);
     RCC_PeriphCLKInitTypeDef periph = {
         .PeriphClockSelection = RCC_PERIPHCLK_LTDC | RCC_PERIPHCLK_FMC,
         .FmcClockSelection = RCC_FMCCLKSOURCE_PLL,
@@ -51,6 +53,7 @@ void fk_core_init(void) {
         .IsBufferable = MPU_ACCESS_NOT_BUFFERABLE
     };
 #ifdef LIULI_DIAGNOSTICS
+    HAL_DBGMCU_EnableDBGSleepMode();
     MPU_Region_InitTypeDef report_sram = {
         .Enable = MPU_REGION_ENABLE, .Number = MPU_REGION_NUMBER2, .BaseAddress = 0x24000000,
         .Size = MPU_REGION_SIZE_64B, .AccessPermission = MPU_REGION_FULL_ACCESS,
@@ -89,16 +92,24 @@ void fk_dcache_clean_invalidate(uint32_t addr, uint32_t len) {
     __DSB();
 }
 
-void fk_dma2d_wait(void) {
+uint32_t fk_dma2d_wait(void) {
+    const uint32_t start = DWT->CYCCNT;
     while (DMA2D->CR & DMA2D_CR_START) {
+        if ((uint32_t)(DWT->CYCCNT - start) > SystemCoreClock / 10u) {
+            __HAL_RCC_DMA2D_FORCE_RESET();
+            __HAL_RCC_DMA2D_RELEASE_RESET();
+            return 1;
+        }
     }
-    DMA2D->IFCR = DMA2D_IFCR_CTEIF | DMA2D_IFCR_CTCIF | DMA2D_IFCR_CCTCIF;
+    const uint32_t fault = DMA2D->ISR & (DMA2D_ISR_TEIF | DMA2D_ISR_CEIF);
+    DMA2D->IFCR = DMA2D_IFCR_CTEIF | DMA2D_IFCR_CTCIF | DMA2D_IFCR_CCTCIF | DMA2D_IFCR_CCEIF;
     __DSB();
+    return fault;
 }
 
-void fk_dma2d_fill(uint32_t dst, uint32_t w, uint32_t h, uint32_t off, uint32_t color) {
-    if (w == 0 || h == 0) return;
-    fk_dma2d_wait();
+uint32_t fk_dma2d_fill(uint32_t dst, uint32_t w, uint32_t h, uint32_t off, uint32_t color) {
+    if (w == 0 || h == 0) return 0;
+    if (fk_dma2d_wait()) return 1;
     DMA2D->CR = DMA2D_CR_MODE_0 | DMA2D_CR_MODE_1;
     DMA2D->OPFCCR = 2u;
     DMA2D->OCOLR = color;
@@ -107,19 +118,19 @@ void fk_dma2d_fill(uint32_t dst, uint32_t w, uint32_t h, uint32_t off, uint32_t 
     DMA2D->NLR = ((w & 0x3FFFU) << DMA2D_NLR_PL_Pos) | (h & 0xFFFFU);
     __DSB();
     DMA2D->CR |= DMA2D_CR_START;
-    fk_dma2d_wait();
+    return fk_dma2d_wait();
 }
 
-void fk_dma2d_copy_async(uint32_t src, uint32_t dst, uint32_t w, uint32_t h, uint32_t off) {
+void fk_dma2d_copy_async(uint32_t src, uint32_t dst, uint32_t w, uint32_t h, uint32_t src_off, uint32_t dst_off) {
     if (w == 0 || h == 0) return;
     fk_dma2d_wait();
     DMA2D->CR = 0u;
     DMA2D->FGPFCCR = 2u;
     DMA2D->OPFCCR = 2u;
     DMA2D->FGMAR = src;
-    DMA2D->FGOR = off;
+    DMA2D->FGOR = src_off;
     DMA2D->OMAR = dst;
-    DMA2D->OOR = off;
+    DMA2D->OOR = dst_off;
     DMA2D->NLR = ((w & 0x3FFFU) << DMA2D_NLR_PL_Pos) | (h & 0xFFFFU);
     __DSB();
     DMA2D->CR |= DMA2D_CR_START;
@@ -257,3 +268,19 @@ void fk_touch_irq_init(void) {
 }
 void fk_touch_irq_ack(void) { __HAL_GPIO_EXTI_CLEAR_IT(GPIO_PIN_3); }
 #endif
+
+// APB1 /2 gives the basic timers a 200 MHz kernel clock on both backends.
+void fk_sample_timer_init(uint32_t period_ms) {
+    __HAL_RCC_TIM7_CLK_ENABLE();
+    TIM7->CR1 = 0;
+    TIM7->PSC = 19999;
+    TIM7->ARR = period_ms * 10 - 1;
+    TIM7->EGR = TIM_EGR_UG;
+    TIM7->SR = 0;
+    TIM7->DIER = TIM_DIER_UIE;
+    HAL_NVIC_SetPriority(TIM7_IRQn, 15, 0);
+    HAL_NVIC_ClearPendingIRQ(TIM7_IRQn);
+    HAL_NVIC_EnableIRQ(TIM7_IRQn);
+}
+void fk_sample_timer_enable(int run) { TIM7->CR1 = run ? TIM_CR1_CEN : 0; }
+void fk_sample_timer_ack(void) { TIM7->SR = 0; }

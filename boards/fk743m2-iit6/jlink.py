@@ -279,10 +279,10 @@ def main():
             motion_gallery(c, uid, args.motion_gallery)
         if args.themed_motion:
             from probe import showcase_trace
-            showcase_trace(c, uid, *args.themed_motion, 4, "Motion")
+            showcase_trace(c, uid, *args.themed_motion, 5, "Graphics")
         if args.widget_samples:
             from probe import showcase_trace
-            showcase_trace(c, uid, *args.widget_samples, 5, "Widget samples",
+            showcase_trace(c, uid, *args.widget_samples, 3, "Widget samples",
                            compare_rows=480 if args.full_scanout else 430)
         if args.startup_focus:
             from probe import startup_focus

@@ -2,17 +2,17 @@
 #![no_main]
 
 mod display;
+#[cfg(feature = "frame-replay")]
+mod frame_replay;
 mod hardware;
 #[cfg(feature = "enhanced")]
 mod heap;
+mod sampling;
+#[cfg(not(feature = "frame-replay"))]
 mod touch;
 #[cfg(feature = "touch-irq")]
 mod touch_irq;
 const TOUCH_POLL_MS: u64 = include!(concat!(env!("OUT_DIR"), "/poll.rs"));
-#[cfg(feature = "st-hal")]
-unsafe extern "C" {
-    fn HAL_GetTick() -> u32;
-}
 
 use display::{Display, HEIGHT, WIDTH};
 use hardware as hw;
@@ -76,7 +76,14 @@ fn present(
 ) -> Result<(), u32> {
     #[cfg(feature = "diagnostics")]
     let start = hw::cycles();
-    let _status = ui.present(screen, band).map_err(|_| 20u32)?;
+    let _status = match ui.present(screen, band) {
+        Ok(status) => status,
+        // The presenter invalidates the pending buffer on a failed copy/transfer.
+        Err(FrameError::Display(PresentError::Target(10))) => {
+            ui.present(screen, band).map_err(|_| 20u32)?
+        }
+        Err(_) => return Err(20),
+    };
     #[cfg(feature = "diagnostics")]
     if _status == PresentStatus::Presented {
         *_frames = _frames.wrapping_add(1);
@@ -101,8 +108,12 @@ async fn run() -> Result<(), u32> {
         heap::init();
     }
     let mut screen = Display::new()?;
-    let mut touch = touch::Touch::detect().ok();
-    record!(6, touch.as_ref().map_or(0, |t| t.product));
+    #[cfg(not(feature = "frame-replay"))]
+    let touch = {
+        let device = touch::Touch::detect().ok();
+        record!(6, device.as_ref().map_or(0, |t| t.product));
+        device
+    };
     // Reset is the only caller; interrupts never access UI state.
     let storage_ptr = &raw mut STORAGE;
     let band_ptr = &raw mut STRIPE;
@@ -135,62 +146,44 @@ async fn run() -> Result<(), u32> {
     let mut frames = 0;
     present(&mut ui, &mut screen, band, &mut frames)?;
     record!(1, 4);
-    #[cfg(feature = "st-hal")]
-    let mut clock = {
-        let mut c = MonotonicClock32::new(1);
-        c.sample(unsafe { HAL_GetTick() });
-        c
-    };
-    #[cfg(feature = "embassy")]
-    let start = embassy_time::Instant::now();
-    let mut next_poll = 0u64;
-    #[cfg(feature = "diagnostics")]
-    let mut io_errors = 0u32;
+    sampling::init();
+    #[cfg(feature = "frame-replay")]
+    {
+        frame_replay::run(&mut ui, &mut screen, band, &mut frames)
+    }
+    #[cfg(not(feature = "frame-replay"))]
+    {
+        event_loop(ui, screen, band, frames, touch).await
+    }
+}
+
+#[cfg(not(feature = "frame-replay"))]
+async fn event_loop(
+    mut ui: Ui<'_>,
+    mut screen: Display,
+    band: &mut [u16],
+    mut frames: u32,
+    touch: Option<touch::Touch>,
+) -> Result<(), u32> {
+    let mut clock = MonotonicClock32::new(1);
+    clock.sample(sampling::millis());
+    sampling::install(touch);
+    let mut contacts = sampling::Contacts::default();
     let mut retry_at = 1000;
     loop {
-        #[cfg(feature = "st-hal")]
-        let now = clock.sample(unsafe { HAL_GetTick() });
-        // TIM5 continues while the executor sleeps between polls.
-        #[cfg(feature = "embassy")]
-        let now = InstantMs(start.elapsed().as_millis());
+        let cutoff = sampling::millis();
+        let now = clock.sample(cutoff);
+        contacts.drain(&mut ui, cutoff, now)?;
         if ui.wakeup(now) == NextWakeup::Now {
             ui.tick(now).map_err(|_| 18u32)?;
         }
-        if touch.is_none() && now.0 >= retry_at {
-            touch = touch::Touch::detect().ok();
-            next_poll = now.0;
-            record!(6, touch.as_ref().map_or(0, |t| t.product));
+        if !sampling::online() && now.0 >= retry_at {
+            let device = touch::Touch::detect().ok();
+            record!(6, device.as_ref().map_or(0, |t| t.product));
+            sampling::install(device);
             retry_at = now.0 + 2000;
         }
-        #[cfg(feature = "touch-irq")]
-        let touch_event = touch_irq::take();
-        #[cfg(not(feature = "touch-irq"))]
-        let touch_event = false;
-        if let Some(t) = touch.as_mut()
-            && (now.0 >= next_poll || touch_event)
-        {
-            let mut dispatch_ok = true;
-            if !t.poll(|ev| {
-                dispatch_ok &= ui.handle_input(ev, now).is_ok();
-            }) {
-                #[cfg(feature = "diagnostics")]
-                {
-                    io_errors = io_errors.saturating_add(1);
-                    record!(7, io_errors);
-                }
-                touch = None;
-                retry_at = now.0 + 1000;
-            } else {
-                next_poll = if cfg!(feature = "touch-irq") && !t.active() {
-                    u64::MAX
-                } else {
-                    now.0 + TOUCH_POLL_MS
-                };
-            }
-            if !dispatch_ok {
-                return Err(19);
-            }
-        }
+        record!(7, sampling::errors());
         #[cfg(feature = "diagnostics")]
         let (seq, ack) = {
             // Optional SWD test input: the host publishes coordinates before the sequence.
@@ -213,6 +206,7 @@ async fn run() -> Result<(), u32> {
                         present(&mut ui, &mut screen, band, &mut frames)?;
                         hw::delay(16_000);
                         event_time = InstantMs(now.0 + 16);
+                        contacts.drain(&mut ui, cutoff.wrapping_add(16), event_time)?;
                         ui.tick(event_time).map_err(|_| 18u32)?;
                         RawInput::PointerUp { id, pos: point }
                     }
@@ -238,14 +232,13 @@ async fn run() -> Result<(), u32> {
         if seq != ack {
             record!(13, seq);
         }
-        #[cfg(feature = "st-hal")]
-        let after = clock.sample(unsafe { HAL_GetTick() });
-        #[cfg(feature = "embassy")]
-        let after = InstantMs(start.elapsed().as_millis());
-        let touch_deadline = if touch.is_some() { next_poll } else { retry_at };
-        let mut wait_ms = touch_deadline
-            .saturating_sub(after.0)
-            .min(u64::from(i32::MAX as u32));
+        let after = clock.sample(sampling::millis());
+        // Bound sleep across the u32 clock wrap and retry a missing controller.
+        let mut wait_ms = if sampling::online() {
+            1000
+        } else {
+            retry_at.saturating_sub(after.0)
+        };
         if cfg!(feature = "diagnostics") {
             wait_ms = wait_ms.min(4);
         }
@@ -254,28 +247,28 @@ async fn run() -> Result<(), u32> {
             NextWakeup::At(t) => wait_ms = wait_ms.min(t.0.saturating_sub(after.0)),
             NextWakeup::OnEvent => {}
         }
+        if !contacts.active() && wait_ms > 2 {
+            let start = sampling::millis();
+            screen.repair_idle(|| {
+                !sampling::pending()
+                    && u64::from(sampling::millis().wrapping_sub(start)) + 1 < wait_ms
+            });
+            wait_ms = wait_ms.saturating_sub(u64::from(sampling::millis().wrapping_sub(start)));
+        }
         #[cfg(feature = "st-hal")]
         {
-            let start = unsafe { HAL_GetTick() };
-            while unsafe { HAL_GetTick() }.wrapping_sub(start) < wait_ms as u32 {
-                #[cfg(feature = "touch-irq")]
-                if touch_irq::pending() {
-                    break;
-                }
+            let start = sampling::millis();
+            while sampling::millis().wrapping_sub(start) < wait_ms as u32 && !sampling::pending() {
                 cortex_m::asm::wfi();
             }
         }
-        #[cfg(all(feature = "embassy", feature = "touch-irq"))]
+        #[cfg(feature = "embassy")]
         if wait_ms != 0 {
             let _ = embassy_time::with_timeout(
                 embassy_time::Duration::from_millis(wait_ms),
-                touch_irq::wait(),
+                sampling::wait(),
             )
             .await;
-        }
-        #[cfg(all(feature = "embassy", not(feature = "touch-irq")))]
-        if wait_ms != 0 {
-            embassy_time::Timer::after_millis(wait_ms).await;
         }
     }
 }

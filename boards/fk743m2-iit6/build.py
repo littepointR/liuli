@@ -50,6 +50,7 @@ def main():
     ui.add_argument("--studio", dest="showcase", action="store_false", help="build the Spool recorder example")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--replay-trace", type=Path, help="build a self-timed SWD frame profiling fixture")
     args = parser.parse_args()
     out = args.out.resolve()
     build = out / "cargo"
@@ -61,15 +62,44 @@ def main():
     features = [args.backend]
     if args.touch_irq:
         features.append('touch-irq')
-    if args.diagnostics:
+    if args.diagnostics or args.replay_trace:
         features.append("diagnostics")
+    if args.replay_trace:
+        features.append("frame-replay")
     if args.profile == "enhanced":
         features.append("enhanced")
     if args.showcase:
         features.append("showcase")
     cmd.extend(["--no-default-features", "--features", ",".join(features)])
     env = dict(os.environ, FK743_TOUCH_POLL_MS=str(args.touch_poll_ms))
-    env.setdefault("LIULI_METRICS", "1" if args.diagnostics else "0")
+    if args.replay_trace:
+        from urllib.parse import parse_qsl
+        lines = args.replay_trace.read_text(encoding="utf-8").splitlines()
+        if lines[:1] != ["liuli-trace 1"] or not 1 <= len(lines)-1 <= 256:
+            parser.error("expected liuli-trace 1 with 1..256 input samples")
+        steps = []
+        last = 0
+        for row in lines[1:]:
+            ms, query = row.split(" ", 1)
+            ms = int(ms)
+            if not last <= ms < 60_000:
+                parser.error("expected monotonic timestamps below one minute")
+            last = ms
+            ev = "None"
+            if query != "tick":
+                fields = dict(parse_qsl(query, strict_parsing=True))
+                ident = int(fields["v"])
+                if not 0 <= ident < 16:
+                    parser.error("GT911 supports touch IDs 0..15")
+                kind = {"down":"Down","move":"Move","up":"Up","cancel":"Cancel"}[fields["kind"]]
+                pos = "" if kind == "Cancel" else f',pos:Point::new({int(fields["x"])},{int(fields["y"])})'
+                ev = f"Some(RawInput::Pointer{kind}{{id:PointerId({ident}){pos}}})"
+            steps.append(f"({ms},{ev})")
+        out.mkdir(parents=True, exist_ok=True)
+        fixture = out / "frame_steps.rs"
+        fixture.write_text("&[" + ",\n".join(steps) + "]", encoding="ascii")
+        env["FK743_FRAME_STEPS"] = str(fixture)
+    env.setdefault("LIULI_METRICS", "1" if args.diagnostics or args.replay_trace else "0")
     env.setdefault("LIULI_DMA", "0")
     root = BOARD.parents[1]
     planner = [sys.executable, str(root / "tools/build-ui.py"), "--plan-only",

@@ -14,7 +14,11 @@
 .else
 .word Fault
 .endif
-.rept 141
+.rept 45
+.word Fault
+.endr
+.word TIM7
+.rept 95
 .word Fault
 .endr
 

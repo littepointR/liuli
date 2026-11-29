@@ -12,9 +12,9 @@ unsafe extern "C" {
     fn fk_display_status() -> u32;
     fn fk_dcache_clean(addr: u32, len: u32);
     fn fk_dcache_clean_invalidate(addr: u32, len: u32);
-    fn fk_dma2d_wait();
-    fn fk_dma2d_fill(dst: u32, w: u32, h: u32, off: u32, color: u32);
-    fn fk_dma2d_copy_async(src: u32, dst: u32, w: u32, h: u32, off: u32);
+    fn fk_dma2d_wait() -> u32;
+    fn fk_dma2d_fill(dst: u32, w: u32, h: u32, off: u32, color: u32) -> u32;
+    fn fk_dma2d_copy_async(src: u32, dst: u32, w: u32, h: u32, src_off: u32, dst_off: u32);
     fn fk_cycles() -> u32;
     fn fk_pin_mode(pin: u32, output: u32, open_drain: u32);
     fn fk_pin_write(pin: u32, high: u32);
@@ -51,14 +51,22 @@ pub fn clean_cache(addr: usize, len: usize) {
 pub fn clean_invalidate_cache(addr: usize, len: usize) {
     unsafe { fk_dcache_clean_invalidate(addr as u32, len as u32) }
 }
-pub fn dma2d_wait() {
-    unsafe { fk_dma2d_wait() }
+pub fn dma2d_wait() -> Result<(), u32> {
+    if unsafe { fk_dma2d_wait() } == 0 {
+        Ok(())
+    } else {
+        Err(10)
+    }
 }
-pub fn dma2d_fill(dst: usize, w: u32, h: u32, off: u32, color: u16) {
-    unsafe { fk_dma2d_fill(dst as u32, w, h, off, u32::from(color)) }
+pub fn dma2d_fill(dst: usize, w: u32, h: u32, off: u32, color: u16) -> Result<(), u32> {
+    if unsafe { fk_dma2d_fill(dst as u32, w, h, off, u32::from(color)) } == 0 {
+        Ok(())
+    } else {
+        Err(10)
+    }
 }
-pub fn dma2d_copy_async(src: usize, dst: usize, w: u32, h: u32, off: u32) {
-    unsafe { fk_dma2d_copy_async(src as u32, dst as u32, w, h, off) }
+pub fn dma2d_copy_async(src: usize, dst: usize, w: u32, h: u32, src_off: u32, dst_off: u32) {
+    unsafe { fk_dma2d_copy_async(src as u32, dst as u32, w, h, src_off, dst_off) }
 }
 pub fn cycles() -> u32 {
     unsafe { fk_cycles() }
