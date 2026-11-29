@@ -25,7 +25,8 @@ def measure(profile, features):
         sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
         nm = shutil.which("llvm-nm", path=str(sysroot / "lib/rustlib" / host / "bin"))
     symbols = subprocess.check_output([nm or "llvm-nm", "--demangle", elf], text=True)
-    for name in ("PageTransition", "draw_shadow", "draw_sparkline", "raster::", "Engine<"):
+    for name in ("PageTransition", "draw_shadow", "draw_sparkline", "raster::", "Engine<",
+                 "scroll_copy::", "RepairWindows", "PendingRepair", "TouchQueue<", "RasterProfile", "RasterSpan"):
         assert name not in symbols, f"{profile} linked unused UI code: {name}"
     has_spring = "SpringDetents<1>" in symbols
     assert has_spring == (profile == "prod"), (profile, has_spring)

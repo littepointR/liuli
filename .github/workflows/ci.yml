@@ -22,7 +22,8 @@ jobs:
       - run: cargo test -p liuli-widgets --features mono --test menu_flow --locked
       - run: cargo test -p liuli-widgets --features flow-motion --test menu_flow --locked
       - run: cargo test --workspace --release --locked
-      - run: cargo test -p liuli-widget-demo --features desktop,enhanced --test showcase --release --locked
+      - run: cargo test -p liuli-widget-demo --features desktop,enhanced --test showcase --test composition --release --locked
+      - run: cargo test -p liuli-render --features scroll-copy --test scroll_copy --locked
       - run: cargo test -p liuli-core --doc --locked
       - run: cargo test -p liuli-render --doc --locked
       - run: cargo test -p liuli --test capacity --locked -- --nocapture
@@ -66,6 +67,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - run: cargo check -p liuli-settings --target thumbv7em-none-eabihf --no-default-features --locked
+      - run: cargo check -p liuli-themes --target thumbv7em-none-eabihf --no-default-features --locked
+      - run: cargo check -p liuli-themes --target thumbv7em-none-eabihf --locked
       - working-directory: checks/firmware
         run: python ../../tools/build-ui.py --app ../../apps/liuli-settings/Cargo.toml --firmware Cargo.toml --plan-arg terminal --locked -- --target thumbv7em-none-eabihf --release
       - shell: pwsh
