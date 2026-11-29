@@ -1,0 +1,76 @@
+# 滑块与区间控制
+
+:::lead
+覆盖连续滑块、物理刻度尺滑块、双端阈值范围滑块与冷暖色温控制条。
+:::
+
+:::specs
+分类: 基础交互 | 节点: 1 | 状态: 16位有符号整数 (零堆) | 单色: 空心外框与斜纹区间带
+:::
+
+:::playground wg-slider
+
+## 视觉表现
+
+:::cards
+@item 四类连续轨道 | 外观形态
+连续滑块展示圆角主轨；刻度滑块经由绘制覆写叠加等分标尺；区间滑块严格维持下限不超过上限；色温条自动呈现暖橙至冷白过渡。
+@item 1bpp 单色适配 | 二值策略
+黑白屏幕上未选轨道退化为一像素空心框，有效区间中段采用高对比实体白条配左右分型游标，色温条转为带高低极标的明暗对比带。
+:::
+
+## 交互方式
+
+:::cards
+@item 横向锁轴拖拽 | 触摸交互
+首次横向滑动超过手势阈值即锁定水平轴拖拽，避免误触发外层竖直列表滚动；区间滑块自动吸附距离手指最近的低值或高值游标。
+@item 旋钮增量与句柄切换 | 键盘输入
+通过增量动作直接按步长微调数值；按下激活可在区间滑块的下限与上限手柄之间切换，长按方向键四百毫秒后按八十毫秒连发步进。
+:::
+
+## 接入示例
+
+:::tabs
+@tab 声明挂载
+```rust
+let mut ui = ThemedUi::new(root, theme);
+ui.slider_range(Key(10), 0..=100, model.volume, 5)?;
+range_slider(ui.raw(), Key(11), model.temp_band, Length::Fill(1), theme)?;
+color_temp_slider(ui.raw(), Key(12), model.kelvin, 2700, 6500, theme)?;
+```
+@tab 事件响应
+```rust
+fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
+    match (ev.key, ev.kind) {
+        (Key(10), ActionKind::SetValue(v)) => Some(Msg::Volume(v)),
+        (Key(10), ActionKind::Adjust(s))   => Some(Msg::Volume(m.volume + s * 5)),
+        (Key(12), ActionKind::SetValue(k)) => Some(Msg::Kelvin(k)),
+        _ => None, // RangeSlider 可直接转发 ev 至 m.temp_band.on_action(ev)
+    }
+}
+fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
+    if key == Key(11) {
+        let mut next = m.temp_band;
+        if next.on_pointer(ev.size, ev) { return Some(Msg::TempBand(next)); }
+    }
+    None
+}
+```
+@tab 绘制定制
+```rust
+fn paint_override(_m: &Model, k: Key, _: NodeKind, p: &StoredProps, s: PaintState, c: &mut WidgetCanvas<'_>) -> Result<PaintOverride, BuildError> {
+    if k == Key(10) { return paint_ticked_slider(p, s, 6, c); }
+    Ok(PaintOverride::Default)
+}
+```
+:::
+
+## 接口速查
+
+| 接口或类型 | 职责 | 参数与约束 |
+|---|---|---|
+| `ThemedUi::slider_range` / `slider` | 标准闭区间连续滑块 | 上下限倒置或步长非正时返回 `BuildError::InvalidRange` |
+| `paint_ticked_slider` | 为标准滑块叠加分段刻度 | 在 `paint_override` 返回 |
+| `RangeSliderState` / `range_slider` | 双游标区间滑块与状态 | `.with_active_thumb` 切换当前编辑端，`paint_range_slider` 绘图 |
+| `color_temp_slider` / `paint_color_temp_slider` | 开尔文色温调节条 | 例如传入 `2700..=6500` 区间 |
+| `ActionKind::SetValue` / `Adjust` | 滑块绝对赋值与步进动作 | 横向拖拽与编码器增量共用一套协议 |

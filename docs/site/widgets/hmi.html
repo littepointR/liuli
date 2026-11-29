@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HMI 表单与树 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link active" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">控件库 / 导航、HMI 与弹层 / HMI 表单与树</div>
+      <h1 id="工业表单与向导横幅"><a class="anchor-link" href="#工业表单与向导横幅" title="复制小节链接">#</a>工业表单与向导横幅</h1>
+<div class="doc-lead"><p>集成参数设置行、折叠面板、缩进树、步进向导、警示横幅、缺省空页与底部物理功能键栏。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>分类</span><strong>工业人机</strong></div><div class="spec-pill"><span>节点</span><strong>每元件 1 至 4</strong></div><div class="spec-pill"><span>状态</span><strong>布尔展开位 (零堆)</strong></div><div class="spec-pill"><span>单色</span><strong>斜纹边带配两像素粗框</strong></div></div>
+<div class="pg-mount" data-playground="wg-hmi"></div>
+<h2 id="视觉表现"><a class="anchor-link" href="#视觉表现" title="复制小节链接">#</a>视觉表现</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>参数行、折叠栏与缩进树</strong><span class="card-badge">表单与树</span></div><div class="info-card-body"><p>参数设置行提供图标、副标题、报错红标及窄屏上下紧凑布局；折叠首行自动翻转展开箭头；树节点自动画出父子层次缩进线。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>向导、横幅与物理硬键栏</strong><span class="card-badge">状态引导</span></div><div class="info-card-body"><p>步骤向导窄屏时自动隐藏文字只留序号圆圈；警告横幅在黑白屏切换斜纹警示条配两像素边框；功能键栏直连工业按键对应位。</p></div></div></div>
+<h2 id="交互方式"><a class="anchor-link" href="#交互方式" title="复制小节链接">#</a>交互方式</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>整行响应与子按键索引</strong><span class="card-badge">点击映射</span></div><div class="info-card-body"><p>折叠头、树节点行与警告横幅按键内置点击能力，触发基准键或固定偏移按钮键；底排功能栏依序把按下传给前四路功能标识。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>无色彩失真报错提示</strong><span class="card-badge">聚焦与告警</span></div><div class="info-card-body"><p>携带错误信息字段的设置行会在边界同步画出显著轮廓提示，在单色屏幕同样保有完整无遗漏的校验感知。</p></div></div></div>
+<h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="事件响应">事件响应</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="绘制回调">绘制回调</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust">form_row(ui.raw(), <span class="tok-num">600</span>, <span class="tok-ty">FormRowSpec</span>::new(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;过流保护&quot;</span>)).with_icon(<span class="tok-ty">IconKind</span>::<span class="tok-ty">Warning</span>).with_error(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;超上限&quot;</span>)), theme, |tr| {
+    <span class="tok-ty">ThemedUi</span>::new(tr, theme).toggle(<span class="tok-ty">Key</span>(<span class="tok-num">605</span>), model.ocp)
+})?;
+accordion_header(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">610</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;串口通道&quot;</span>), <span class="tok-ty">Some</span>(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;4 已开启&quot;</span>)), model.exp, theme)?;
+tree_row(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">615</span>), <span class="tok-ty">TreeNodeSpec</span>::new(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;Bus0&quot;</span>), <span class="tok-num">0</span>).with_children(<span class="tok-kw">true</span>, model.exp), theme)?;
+wizard_steps(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">620</span>), &amp;[<span class="tok-str">&quot;配网&quot;</span>, <span class="tok-str">&quot;校验&quot;</span>, <span class="tok-str">&quot;完成&quot;</span>], model.step, <span class="tok-num">36</span>, theme)?;
+banner(ui.raw(), <span class="tok-num">630</span>, <span class="tok-ty">BannerKind</span>::<span class="tok-ty">Warning</span>, <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;未检出 SD 卡&quot;</span>), <span class="tok-ty">Some</span>(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;重试&quot;</span>)), theme)?;
+empty_state(ui.raw(), <span class="tok-num">650</span>, <span class="tok-ty">IconKind</span>::<span class="tok-ty">Search</span>, <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;暂无记录&quot;</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;请先采集数据&quot;</span>), <span class="tok-ty">None</span>, theme)?;
+softkey_bar(ui.raw(), <span class="tok-num">670</span>, &amp;[<span class="tok-str">&quot;返回&quot;</span>, <span class="tok-str">&quot;校准&quot;</span>, <span class="tok-str">&quot;保存&quot;</span>, <span class="tok-str">&quot;帮助&quot;</span>], <span class="tok-ty">Some</span>(<span class="tok-num">1</span>), theme)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> on_action(_m: &amp;<span class="tok-ty">Model</span>, ev: <span class="tok-ty">UiAction</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
+    <span class="tok-kw">match</span> (ev.key, ev.kind) {
+        (<span class="tok-ty">Key</span>(<span class="tok-num">610</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">Activate</span>) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">ToggleAccordion</span>),
+        (<span class="tok-ty">Key</span>(<span class="tok-num">615</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">Activate</span>) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">ToggleTreeNode</span>),
+        (<span class="tok-ty">Key</span>(<span class="tok-num">633</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">Activate</span>) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">RetryMountSd</span>), <span class="tok-com">// banner action = base + 3</span>
+        (<span class="tok-ty">Key</span>(<span class="tok-num">672</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">Activate</span>) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Calibrate</span>),    <span class="tok-com">// softkey[1] = base + 2</span>
+        _ =&gt; <span class="tok-ty">None</span>,
+    }
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+    <span class="tok-kw">let</span> mono = theme.is_monochrome();
+    <span class="tok-kw">match</span> k {
+        <span class="tok-ty">Key</span>(<span class="tok-num">615</span>) =&gt; paint_tree_row(<span class="tok-ty">TreeNodeSpec</span>::new(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;Bus0&quot;</span>), <span class="tok-num">0</span>), props, ps, canvas),
+        <span class="tok-ty">Key</span>(<span class="tok-num">620</span>) =&gt; paint_wizard_steps(&amp;[<span class="tok-str">&quot;配网&quot;</span>, <span class="tok-str">&quot;校验&quot;</span>, <span class="tok-str">&quot;完成&quot;</span>], m.step, <span class="tok-num">0</span>, props, canvas),
+        _ =&gt; paint_banner_accent_stripe(props.rect(), mono, <span class="tok-ty">BannerKind</span>::<span class="tok-ty">Danger</span>.accent_color(theme), canvas),
+    }
+}</code></pre></div></div></div>
+<h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>form_row</code> / <code>FormRowSpec</code></td><td>表单参数与开关合成行</td><td>从 <code>base_key</code> 起占用约 6 个槽位，相邻行间隔至少 <code>+10</code></td></tr><tr data-filterable><td><code>accordion_header</code> / <code>tree_row</code> / <code>TreeNodeSpec</code> / <code>paint_tree_row</code></td><td>折叠头与多级缩进树</td><td><code>tree_row</code> 需在 <code>paint_model</code> 绑定绘制</td></tr><tr data-filterable><td><code>wizard_steps</code> / <code>paint_wizard_steps</code></td><td>进度步骤引导条</td><td><code>&lt; 160 px</code> 时自动精简只显编号圆圈</td></tr><tr data-filterable><td><code>banner</code> / <code>BannerKind</code> / <code>paint_banner_accent_stripe</code></td><td>分级提醒横幅</td><td><code>Info</code>/<code>Success</code>/<code>Warning</code>/<code>Danger</code>；动作按钮固定占 <code>base_key + 3</code></td></tr><tr data-filterable><td><code>empty_state</code> / <code>softkey_bar</code></td><td>缺省引导与 <code>F1..F4</code> 硬键底栏</td><td><code>empty_state</code> 按钮占 <code>base_key + 4</code>；<code>softkey_bar</code> 至多占 <code>base_key + 1..=4</code></td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../widgets/menu.html"><small>← 上一篇</small><div>Menu 虚拟菜单</div></a><a data-dir="next" style="text-align:right" href="../widgets/overlays.html"><small>下一篇 →</small><div>Overlays &amp; Sheet</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

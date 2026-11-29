@@ -74,3 +74,5 @@ Cargo 特性 `owned-images`、`layers`、`multitouch`、`complex-text`、`text-f
 减少动态效果是运行时偏好，静态开关决定内存布局。关闭指标后计数查询返回零。字体角色保留原有常量，扩展角色可用 `FontId::from_raw` 指定，使用 `with_slot` 前为该索引配置足够的槽位。检查器通过 `tree.text_cache(slot)` 读取文字缓存，趋势线池通过 `count()` 返回长度。
 
 SDK 内的 `capacity-consumer` 使用独立控件包，验证增删、重排、弹层、错误恢复和千条虚拟列表。仓库的[链接探针](../checks/cost-probe/measure.py)比较同一程序五种配置的 Flash 和静态 RAM。
+
+增强档可以按产品分别配置两代图层的内存与像素加速。[图层预算、固定块池与板级配置](layer-memory.md)

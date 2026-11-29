@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>控件选型地图 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link active" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">控件库 / 控件选型地图</div>
+      <h1 id="控件选型地图"><a class="anchor-link" href="#控件选型地图" title="复制小节链接">#</a>控件选型地图</h1>
+<div class="doc-lead"><p>按交互方式与屏幕特性定位所需组件，每页提供七种面板实屏演示与接入速查。</p></div>
+<input type="search" class="inline-filter" data-filter-input placeholder="输入关键字筛选控件（例如：旋钮、OLED、日期、二维码、虚拟列表、抽屉）..." />
+<div class="pg-mount" data-playground="widget-finder"></div>
+<h2 id="基础与选择"><a class="anchor-link" href="#基础与选择" title="复制小节链接">#</a>基础与选择</h2>
+<div class="bento-grid"><a class="bento-card" data-filterable href="button.html"><div class="bento-top"><strong>按钮与角标</strong><span class="bento-tag">6 语义变体</span></div><p>含按压水波纹、禁用过滤与告警计数角标</p></a><a class="bento-card" data-filterable href="switch-checkbox.html"><div class="bento-top"><strong>开关与选择控件</strong><span class="bento-tag">1至3节点</span></div><p>整行滑动开关、复选框、单选圆钮与互斥按钮组</p></a><a class="bento-card" data-filterable href="slider.html"><div class="bento-top"><strong>滑块与区间控制</strong><span class="bento-tag">横轴锁定</span></div><p>连续、刻度、双向阈值区间及冷暖色温条</p></a><a class="bento-card" data-filterable href="arc-knob.html"><div class="bento-top"><strong>弧形旋钮</strong><span class="bento-tag">270° 圆盘</span></div><p>底部防跳死区与纯整数角度解算，增益调节首选</p></a><a class="bento-card" data-filterable href="dropdown-roller.html"><div class="bento-top"><strong>下拉与滚筒选择</strong><span class="bento-tag">防裁切浮层</span></div><p>锚定自动翻转下拉菜单与首尾循环滚筒</p></a></div>
+<h2 id="数值日期与文本"><a class="anchor-link" href="#数值日期与文本" title="复制小节链接">#</a>数值、日期与文本</h2>
+<div class="bento-grid"><a class="bento-card" data-filterable href="spinbox.html"><div class="bento-top"><strong>定点小数框</strong><span class="bento-tag">零浮点微调</span></div><p>逐位十进制精度光标、前后缀及窄屏简略模式</p></a><a class="bento-card" data-filterable href="segmented-inputs.html"><div class="bento-top"><strong>分段安全与协议输入</strong><span class="bento-tag">独立分段</span></div><p>安全密码、点分网段与多半字节十六进制寄存器调试</p></a><a class="bento-card" data-filterable href="datetime-picker.html"><div class="bento-top"><strong>日期与时间选择器</strong><span class="bento-tag">高度自适应</span></div><p>宽屏三列滚筒与微屏内联切换，内置平闰年历法</p></a><a class="bento-card" data-filterable href="calendar.html"><div class="bento-top"><strong>月视图日历</strong><span class="bento-tag">六行七列</span></div><p>起止范围限制、今日标注与单旋钮跨月游走</p></a><a class="bento-card" data-filterable href="textbox-ime.html"><div class="bento-top"><strong>文本框与中文输入法</strong><span class="bento-tag">拼音 / 九宫格</span></div><p>定长单多行编辑、密码掩码与离线中文输入法</p></a><a class="bento-card" data-filterable href="rich-text.html"><div class="bento-top"><strong>富文本混排</strong><span class="bento-tag">片段排版</span></div><p>行内多字号、胶囊徽章、矢量图标与超链接命中</p></a></div>
+<h2 id="仪表图表与表格"><a class="anchor-link" href="#仪表图表与表格" title="复制小节链接">#</a>仪表、图表与表格</h2>
+<div class="bento-grid"><a class="bento-card" data-filterable href="gauge-progress.html"><div class="bento-top"><strong>仪表盘与加载圈</strong><span class="bento-tag">指针与分段</span></div><p>两百七十度圆盘、分段告警弧、进度条与加载动画</p></a><a class="bento-card" data-filterable href="chart.html"><div class="bento-top"><strong>遥测与数据图表</strong><span class="bento-tag">单色自动纹理</span></div><p>多线趋势、报警阈值带、柱状图、排行条与环形图</p></a><a class="bento-card" data-filterable href="waveform-grid.html"><div class="bento-top"><strong>示波器与状态矩阵</strong><span class="bento-tag">环形缓冲</span></div><p>高刷示波峰值线、音平电平条与电芯温区热力阵</p></a><a class="bento-card" data-filterable href="table-list.html"><div class="bento-top"><strong>表格与千条虚化列表</strong><span class="bento-tag">固定窗口槽位</span></div><p>结构化多列表格与流畅滚动千条日志的虚化视口</p></a></div>
+<h2 id="导航hmi-与弹层"><a class="anchor-link" href="#导航hmi-与弹层" title="复制小节链接">#</a>导航、HMI 与弹层</h2>
+<div class="bento-grid"><a class="bento-card" data-filterable href="tabs-navigator.html"><div class="bento-top"><strong>标签页与页面路由栈</strong><span class="bento-tag">页面记忆</span></div><p>懒建造多页标签、跨页焦点与滚动偏移自动还原</p></a><a class="bento-card" data-filterable href="menu.html"><div class="bento-top"><strong>虚拟树形菜单</strong><span class="bento-tag">单双栏切换</span></div><p>常量闪存存储树结构，支持微屏单色缓冲直出</p></a><a class="bento-card" data-filterable href="hmi.html"><div class="bento-top"><strong>工业表单与向导横幅</strong><span class="bento-tag">工业高频件</span></div><p>报错设置行、折叠头、导引线层级树、步骤与硬键栏</p></a><a class="bento-card" data-filterable href="overlays.html"><div class="bento-top"><strong>弹层与弹簧抽屉</strong><span class="bento-tag">弹簧多档位</span></div><p>上拉手势抽屉、断点侧栏、锚定气泡、确认模态与轻提示</p></a><a class="bento-card" data-filterable href="qrcode.html"><div class="bento-top"><strong>离线二维码</strong><span class="bento-tag">片上编码</span></div><p>版本一至四防反色静区渲染与横向指令合并优化</p></a></div>
+      <div class="pager"><a data-dir="prev" href="../features/footprint.html"><small>← 上一篇</small><div>按需裁剪与容量预算</div></a><a data-dir="next" style="text-align:right" href="../widgets/button.html"><small>下一篇 →</small><div>Button 按钮</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#基础与选择">基础与选择</a><a class="toc-l2" href="#数值日期与文本">数值、日期与文本</a><a class="toc-l2" href="#仪表图表与表格">仪表、图表与表格</a><a class="toc-l2" href="#导航hmi-与弹层">导航、HMI 与弹层</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

@@ -83,3 +83,5 @@ python package-firmware.py --sdk . --basic target/basic/idf --enhanced target/en
 基础和增强告警固件、独立模板固件在构建前读取应用声明并设置目标容量。Widget Demo 沿用兼容容量档。普通运行默认每 10 ms 轮询 FT3168，可用 `--touch-poll-ms` 设置间隔。已接出 FT3168 INT 的板型可以用 `--touch-irq GPIO` 指定引脚。空闲时 FreeRTOS 等待边沿或 UI 截止时间，活动触点和 I/O 失败使用有限间隔复读。输入录制保留时钟推进。
 
 `--diagnostics` 开启帧、字体及传输计时。基准配置自动启用。普通镜像默认裁掉引擎指标与异步 DMA 会话。QSPI 仍由板包使用 DMA 传输。
+
+增强档可以按产品分别配置两代图层的内存与像素加速。[图层预算、固定块池与板级配置](layer-memory.md)

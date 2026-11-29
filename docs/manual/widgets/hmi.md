@@ -1,0 +1,79 @@
+# 工业表单与向导横幅
+
+:::lead
+集成参数设置行、折叠面板、缩进树、步进向导、警示横幅、缺省空页与底部物理功能键栏。
+:::
+
+:::specs
+分类: 工业人机 | 节点: 每元件 1 至 4 | 状态: 布尔展开位 (零堆) | 单色: 斜纹边带配两像素粗框
+:::
+
+:::playground wg-hmi
+
+## 视觉表现
+
+:::cards
+@item 参数行、折叠栏与缩进树 | 表单与树
+参数设置行提供图标、副标题、报错红标及窄屏上下紧凑布局；折叠首行自动翻转展开箭头；树节点自动画出父子层次缩进线。
+@item 向导、横幅与物理硬键栏 | 状态引导
+步骤向导窄屏时自动隐藏文字只留序号圆圈；警告横幅在黑白屏切换斜纹警示条配两像素边框；功能键栏直连工业按键对应位。
+:::
+
+## 交互方式
+
+:::cards
+@item 整行响应与子按键索引 | 点击映射
+折叠头、树节点行与警告横幅按键内置点击能力，触发基准键或固定偏移按钮键；底排功能栏依序把按下传给前四路功能标识。
+@item 无色彩失真报错提示 | 聚焦与告警
+携带错误信息字段的设置行会在边界同步画出显著轮廓提示，在单色屏幕同样保有完整无遗漏的校验感知。
+:::
+
+## 接入示例
+
+:::tabs
+@tab 声明挂载
+```rust
+form_row(ui.raw(), 600, FormRowSpec::new(TextRef::Static("过流保护")).with_icon(IconKind::Warning).with_error(TextRef::Static("超上限")), theme, |tr| {
+    ThemedUi::new(tr, theme).toggle(Key(605), model.ocp)
+})?;
+accordion_header(ui.raw(), Key(610), TextRef::Static("串口通道"), Some(TextRef::Static("4 已开启")), model.exp, theme)?;
+tree_row(ui.raw(), Key(615), TreeNodeSpec::new(TextRef::Static("Bus0"), 0).with_children(true, model.exp), theme)?;
+wizard_steps(ui.raw(), Key(620), &["配网", "校验", "完成"], model.step, 36, theme)?;
+banner(ui.raw(), 630, BannerKind::Warning, TextRef::Static("未检出 SD 卡"), Some(TextRef::Static("重试")), theme)?;
+empty_state(ui.raw(), 650, IconKind::Search, TextRef::Static("暂无记录"), TextRef::Static("请先采集数据"), None, theme)?;
+softkey_bar(ui.raw(), 670, &["返回", "校准", "保存", "帮助"], Some(1), theme)?;
+```
+@tab 事件响应
+```rust
+fn on_action(_m: &Model, ev: UiAction) -> Option<Msg> {
+    match (ev.key, ev.kind) {
+        (Key(610), ActionKind::Activate) => Some(Msg::ToggleAccordion),
+        (Key(615), ActionKind::Activate) => Some(Msg::ToggleTreeNode),
+        (Key(633), ActionKind::Activate) => Some(Msg::RetryMountSd), // banner action = base + 3
+        (Key(672), ActionKind::Activate) => Some(Msg::Calibrate),    // softkey[1] = base + 2
+        _ => None,
+    }
+}
+```
+@tab 绘制回调
+```rust
+fn paint_model(m: &Model, k: Key, props: &StoredProps, ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    let mono = theme.is_monochrome();
+    match k {
+        Key(615) => paint_tree_row(TreeNodeSpec::new(TextRef::Static("Bus0"), 0), props, ps, canvas),
+        Key(620) => paint_wizard_steps(&["配网", "校验", "完成"], m.step, 0, props, canvas),
+        _ => paint_banner_accent_stripe(props.rect(), mono, BannerKind::Danger.accent_color(theme), canvas),
+    }
+}
+```
+:::
+
+## 接口速查
+
+| 接口或类型 | 职责 | 参数与约束 |
+|---|---|---|
+| `form_row` / `FormRowSpec` | 表单参数与开关合成行 | 从 `base_key` 起占用约 6 个槽位，相邻行间隔至少 `+10` |
+| `accordion_header` / `tree_row` / `TreeNodeSpec` / `paint_tree_row` | 折叠头与多级缩进树 | `tree_row` 需在 `paint_model` 绑定绘制 |
+| `wizard_steps` / `paint_wizard_steps` | 进度步骤引导条 | `< 160 px` 时自动精简只显编号圆圈 |
+| `banner` / `BannerKind` / `paint_banner_accent_stripe` | 分级提醒横幅 | `Info`/`Success`/`Warning`/`Danger`；动作按钮固定占 `base_key + 3` |
+| `empty_state` / `softkey_bar` | 缺省引导与 `F1..F4` 硬键底栏 | `empty_state` 按钮占 `base_key + 4`；`softkey_bar` 至多占 `base_key + 1..=4` |

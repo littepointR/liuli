@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>多屏自适应布局 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link active" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">核心特性 / 多屏自适应布局</div>
+      <h1 id="多屏自适应布局"><a class="anchor-link" href="#多屏自适应布局" title="复制小节链接">#</a>多屏自适应布局</h1>
+<div class="doc-lead"><p>纯整数弹性盒、网格与流式容器搭配四档视口感知，一套声明兼容微屏、圆表、竖屏与宽屏终端。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>模块</span><strong>核心布局</strong></div><div class="spec-pill"><span>特性门</span><strong>默认 (可选高级锚定)</strong></div><div class="spec-pill"><span>动态堆</span><strong>0 B</strong></div><div class="spec-pill"><span>支持形状</span><strong>方屏 · 圆形表盘</strong></div></div>
+<div class="pg-mount" data-playground="layout-playground"></div>
+<h2 id="工作原理"><a class="anchor-link" href="#工作原理" title="复制小节链接">#</a>工作原理</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>五类无浮点容器原语</strong><span class="card-badge">排列规则</span></div><div class="info-card-body"><p>支持竖排、横排、自动折行、等分网格与层叠定位，全流程采用 32 位定点数计算宽高与留白，无需软件浮点开销。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>视口感知与圆形安全边界</strong><span class="card-badge">响应式适配</span></div><div class="info-card-body"><p>引擎按分辨率自动划分为微屏、紧凑、常规与宽屏四档，并在圆形屏幕中自动依据行坐标计算弦长安全内缩，防止边角文字被表壳裁切。</p></div></div></div>
+<div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>1. 自底向上测量内容尺寸</h3><p>每层节点先测量文字、图标与最小子项宽高，确定固定像素、按内容收缩或剩余空间按权重切分的基准值。</p></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>2. 两阶段自适应协商</h3><p>开启自适应回调时，界面可读取父容器实际分配像素并在宽窄切换后触发轻量重排，实现单双栏、换行与精简标签切换。</p></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>3. 浮层智能翻转与防溢出</h3><p>弹出面板附着在目标控件旁侧时，若贴近屏幕边缘则自动向对侧翻转或夹紧，保证任何分辨率下完整可见。</p></div></div></div>
+<h2 id="典型用法"><a class="anchor-link" href="#典型用法" title="复制小节链接">#</a>典型用法</h2>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="响应式单双栏切换">响应式单双栏切换</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="圆形安全内缩与边缘翻转浮层">圆形安全内缩与边缘翻转浮层</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">impl</span> <span class="tok-ty">App</span> <span class="tok-kw">for</span> <span class="tok-ty">MyApp</span> {
+    <span class="tok-kw">const</span> ADAPTIVE_LAYOUT: <span class="tok-ty">bool</span> = <span class="tok-kw">true</span>;
+
+    <span class="tok-kw">fn</span> resolve_layout(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, layout: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">LayoutContext</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">bool</span> {
+        <span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(rect) = layout.current_rect(K_HOST) {
+            <span class="tok-kw">let</span> narrow = rect.width &lt; <span class="tok-num">260</span>;
+            <span class="tok-kw">if</span> m.narrow != narrow {
+                m.narrow = narrow;
+                <span class="tok-kw">return</span> <span class="tok-kw">true</span>;
+            }
+        }
+        <span class="tok-kw">false</span>
+    }
+}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// 240x240 圆形屏幕按当前行 Y 坐标自动算安全左右边距</span>
+<span class="tok-kw">let</span> pad_x = <span class="tok-ty">ViewportClass</span>::polar_safe_inset_x(<span class="tok-num">240</span>, row_y, <span class="tok-num">28</span>, <span class="tok-num">6</span>);
+
+<span class="tok-com">// 锚定浮层自动按屏幕边界执行 flip / clamp</span>
+ui.overlay(K_POP, <span class="tok-ty">OverlayPolicy</span>::<span class="tok-ty">LightDismiss</span>, props, |ov| ...)?;
+ui.set_anchor(K_POP, <span class="tok-ty">AnchorSpec</span>::below(K_TRIGGER, <span class="tok-num">4</span>))?;</code></pre></div></div></div>
+<h2 id="配置速查"><a class="anchor-link" href="#配置速查" title="复制小节链接">#</a>配置速查</h2>
+<div class="table-wrap"><table><thead><tr><th>能力 / 类型</th><th>作用说明</th><th>注意事项</th></tr></thead><tbody><tr data-filterable><td><code>ViewportClass</code> (<code>Micro</code> / <code>Compact</code> / <code>Regular</code> / <code>Wide</code>)</td><td>根据屏宽划分四档密度与排布层级</td><td><code>128x64</code> 自动归为 <code>Micro</code></td></tr><tr data-filterable><td><code>ViewportClass::polar_safe_inset_x</code></td><td>计算圆形表面每行安全水平边距</td><td>传入表盘直径、当前行坐标与行高</td></tr><tr data-filterable><td><code>ADAPTIVE_LAYOUT</code> / <code>resolve_layout</code></td><td>支持按实际布局宽度重调结构</td><td>被观测容器严禁使用 <code>Length::Content</code>，防 <code>UnstableViewport</code> 震荡</td></tr><tr data-filterable><td><code>ui.custom_container</code> / <code>MAX_CUSTOM_CHILDREN</code></td><td>自定义子控件排布输出</td><td>单个自定义容器默认最多容纳 <code>16</code> 个子项</td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../features/transactions.html"><small>← 上一篇</small><div>帧事务与回滚</div></a><a data-dir="next" style="text-align:right" href="../features/scrolling.html"><small>下一篇 →</small><div>滚动与嵌套联动</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#工作原理">工作原理</a><a class="toc-l2" href="#典型用法">典型用法</a><a class="toc-l2" href="#配置速查">配置速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

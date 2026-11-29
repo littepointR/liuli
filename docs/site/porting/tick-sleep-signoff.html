@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>时钟、休眠与真机验收 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link active" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">硬件移植 / 时钟、休眠与真机验收</div>
+      <h1 id="时钟休眠与真机验收"><a class="anchor-link" href="#时钟休眠与真机验收" title="复制小节链接">#</a>时钟、休眠与真机验收</h1>
+<div class="doc-lead"><p>包含触摸抬起差分队列、无惧三十二位计数器回绕的时基转换与固件签核清单。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>分类</span><strong>时钟与输入</strong></div><div class="spec-pill"><span>溢出保护</span><strong>32位单调映射</strong></div><div class="spec-pill"><span>验证方式</span><strong>实板串口回放与像素对比</strong></div></div>
+<h2 id="接入步骤"><a class="anchor-link" href="#接入步骤" title="复制小节链接">#</a>接入步骤</h2>
+<div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>触摸快照差分防丢包</h3><p>硬件轮询仅上报道当前接触点集，借助接触点追踪器可在任意帧前后自动推出抬起、移动与按下严格次序，且仅当事件安全投递进队列后才推进内部状态：</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> tracker = <span class="tok-ty">TouchTracker</span>::&lt;<span class="tok-num">5</span>&gt;::new();
+<span class="tok-kw">let</span> _ = tracker.try_update(&amp;points[..count], |raw_ev| {
+    queue.push(now_u32, <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Input</span>(raw_ev));
+    <span class="tok-ty">Ok</span>::&lt;(), ()&gt;(())
+});
+queue.finish_snapshot(count == <span class="tok-num">0</span>);</code></pre></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>时钟回绕隔离与中断解耦</h3><p>将微秒或微控制器高速硬件定时器通过单调转换器折算为连续单调毫秒时间戳，确保主循环始终在严格有序的时间线推进而不发生时间倒流错误：</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> cutoff_ms = clock.sample(raw_hw_cnt_u32());
+
+<span class="tok-kw">while</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>((sample_ms, sample)) = queue.pop_due(cutoff_ms.<span class="tok-num">0</span> <span class="tok-kw">as</span> <span class="tok-ty">u32</span>) {
+    <span class="tok-kw">match</span> sample {
+        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Input</span>(ev) =&gt; { <span class="tok-kw">let</span> _ = engine.handle_input(ev, <span class="tok-ty">InstantMs</span>(sample_ms <span class="tok-kw">as</span> <span class="tok-ty">u64</span>)); }
+        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Tick</span> =&gt; { <span class="tok-kw">let</span> _ = engine.tick(<span class="tok-ty">InstantMs</span>(sample_ms <span class="tok-kw">as</span> <span class="tok-ty">u64</span>)); }
+        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">CancelContacts</span> =&gt; {}
+    }
+}</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>真机签核勾选清单</h3><p>点击勾选下列出厂验收条目（进度自动本地保存）：</p>
+<ul class="signoff-list" data-signoff-list="true"><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>零数据段初始化</strong>：确认最终固件镜像数据段严格为零字节，静态池全部位于未初始化清零区</span></label></li><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>静态栈安全水位</strong>：离线检查任务最坏调用链远低于可用栈预算上限</span></label></li><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>静止零总线轮询</strong>：静止画面半秒窗口内引脚抓包确认无无效轮询波形</span></label></li><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>真机触摸回放一致</strong>：采集实板串口轨迹在桌面模拟器重放得到完全一致的点击与偏移结果</span></label></li><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>显存逐像素核对</strong>：读取实板显示内存并与桌面渲染基准比对零失配</span></label></li></ul></div></div></div>
+<h2 id="电源重连规范"><a class="anchor-link" href="#电源重连规范" title="复制小节链接">#</a>电源重连规范</h2>
+<div class="callout callout-caution"><div class="callout-title">危险警告 Caution</div><div class="callout-body">低功耗模式曾关断面板外设供电时，重上电并初始化屏控芯片后须立即触发一次全屏重建，避免残存未定义显存造成局部花屏。</div></div>
+<div class="table-wrap"><table><thead><tr><th>接口</th><th>职责</th></tr></thead><tbody><tr data-filterable><td><code>TouchTracker</code> / <code>TouchQueue</code></td><td>差分合成标准触摸阶段并在中断与主循环间无锁解耦</td></tr><tr data-filterable><td><code>MonotonicClock32</code> / <code>InstantMs</code></td><td>把溢出回绕的 32 位硬件计数器转为单调毫秒时间戳</td></tr><tr data-filterable><td><code>engine.invalidate_screen()</code></td><td>面板掉电重启或外设清屏后强制刷新整屏脏区</td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../porting/builtin-drivers.html"><small>← 上一篇</small><div>内置面板与触控驱动</div></a><a data-dir="next" style="text-align:right" href="../tools/figma-and-replay.html"><small>下一篇 →</small><div>字体 Figma 与回放</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#接入步骤">接入步骤</a><a class="toc-l2" href="#电源重连规范">电源重连规范</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

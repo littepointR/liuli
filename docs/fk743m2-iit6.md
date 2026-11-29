@@ -93,3 +93,5 @@ Windows 把桌面程序路径写为 `target/release/liuli-widget-demo.exe`。在
 实板空闲验收可运行 `jlink.py --speed 12000 --touch-wakeup target/fk743-irq/widget-demo.elf`。工具要求已安装的镜像与 ELF 完整匹配，使用 pylink-square 和 llvm-nm，在 500 ms 静止期间监测触摸总线，再触发一次 EXTI3 软件中断，核对执行到达中断入口及 GT911 读事务并复位。该测试覆盖唤醒与分发；物理 INT 电气时序需单独测量。
 
 板上定时回放、分段计时与后台缓冲像素验收命令见[图形拖动与输入延迟](hardware/frame-pipeline.md)。
+
+增强档可以按产品分别配置两代图层的内存与像素加速。[图层预算、固定块池与板级配置](layer-memory.md)

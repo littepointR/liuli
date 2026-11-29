@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>为什么选择琉璃 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link active" href="index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="features/transactions.html">帧事务与回滚</a><a class="nav-link" href="features/layout.html">多屏自适应布局</a><a class="nav-link" href="features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="features/animations.html">物理动效与转场</a><a class="nav-link" href="features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="widgets/button.html">Button 按钮</a><a class="nav-link" href="widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">总览 / 为什么选择琉璃</div>
+      <h1 id="琉璃嵌入式界面引擎"><a class="anchor-link" href="#琉璃嵌入式界面引擎" title="复制小节链接">#</a>琉璃嵌入式界面引擎</h1>
+<div class="doc-lead"><p>纯安全零堆的嵌入式保留树界面引擎，一套声明适配百二十八像素单色微屏与八百宽工业真彩屏。</p></div>
+<div class="pg-mount" data-playground="hero-showcase"></div>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>97 KiB 极简闪存</strong><span class="card-badge">最小裁剪</span></div><div class="info-card-body"><p>关闭阴影与矢量扩展并将节点精简至两个后，微控制器最小固件镜像不足百千字节，静态内存低至三千字节。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>零数据段启动</strong><span class="card-badge">原地就绪</span></div><div class="info-card-body"><p>引擎静态存储区全量全零静置于未初始化内存段，上电无需从闪存搬运初始化副本。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>全程零动态堆</strong><span class="card-badge">确定性内存</span></div><div class="info-card-body"><p>无垃圾回收与堆碎片风险，八行条带刷屏缓冲与双棵保留树均在编译期静态锁死容量边界。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>静止零周期唤醒</strong><span class="card-badge">按需休眠</span></div><div class="info-card-body"><p>页面静止且无未决动效与定时器时返回事件等待态，处理器直接深度睡眠直到下次硬件中断。</p></div></div></div>
+<h2 id="按角色快速进入"><a class="anchor-link" href="#按角色快速进入" title="复制小节链接">#</a>按角色快速进入</h2>
+<div class="bento-grid"><a class="bento-card" data-filterable href="getting-started/desktop.html"><div class="bento-top"><strong>五分钟桌面跑通</strong><span class="bento-tag">桌面预览</span></div><p>无需开发板，直接运行桌面模拟窗口、查看脏区重绘并执行像素回归</p></a><a class="bento-card" data-filterable href="getting-started/mcu.html"><div class="bento-top"><strong>裸机芯片点亮骨架</strong><span class="bento-tag">硬件点亮</span></div><p>获取静态存储声明、同步刷屏接口与按需休眠事件循环最小工程结构</p></a><a class="bento-card" data-filterable href="widgets/index.html"><div class="bento-top"><strong>探索二十类控件图鉴</strong><span class="bento-tag">实屏沙盒</span></div><p>每类控件配备七种真实面板光学预览、编码器操纵台与可复制接入范例</p></a><a class="bento-card" data-filterable href="features/footprint.html"><div class="bento-top"><strong>按需裁剪与容量推演</strong><span class="bento-tag">预算控制</span></div><p>实时估算节点数与缓存上限，掌握只为你启用的特性付费的链接原则</p></a></div>
+<h2 id="分层与协同架构"><a class="anchor-link" href="#分层与协同架构" title="复制小节链接">#</a>分层与协同架构</h2>
+<svg class="arch-svg" viewBox="0 0 760 220" xmlns="http://www.w3.org/2000/svg">
+  <rect x="8" y="8" width="744" height="204" rx="14" fill="var(--bg-elev)" stroke="var(--border)"/>
+  <g font-family="Segoe UI, sans-serif" font-size="13" text-anchor="middle">
+    <rect x="28" y="26" width="210" height="46" rx="10" fill="var(--bg-soft)" stroke="var(--celadon)"/>
+    <text x="133" y="47" fill="var(--celadon)" font-weight="700">控件库层</text>
+    <text x="133" y="63" fill="var(--text-muted)" font-size="11">主题 · 软键盘 · 图表 · 菜单 · 弹层</text>
+
+    <rect x="266" y="26" width="210" height="46" rx="10" fill="var(--bg-soft)" stroke="var(--accent)"/>
+    <text x="371" y="47" fill="var(--accent)" font-weight="700">增强扩展层 (可选)</text>
+    <text x="371" y="63" fill="var(--text-muted)" font-size="11">矢量多语混排 · 双向手势识别</text>
+
+    <rect x="504" y="26" width="228" height="46" rx="10" fill="var(--bg-soft)" stroke="var(--border)"/>
+    <text x="618" y="47" fill="var(--text)" font-weight="700">业务应用层</text>
+    <text x="618" y="63" fill="var(--text-muted)" font-size="11">状态模型 · 更新 · 视图 · 动作分发</text>
+
+    <rect x="148" y="96" width="464" height="42" rx="10" fill="var(--celadon-soft)" stroke="var(--celadon)"/>
+    <text x="380" y="114" fill="var(--text)" font-weight="700">核心事务引擎 (双树隔离 · 原地存储 · 传输忙锁 · 按需休眠)</text>
+    <text x="380" y="129" fill="var(--text-muted)" font-size="11">防回绕时钟 · 触摸差分追踪 · 页面焦点记忆</text>
+
+    <rect x="28" y="156" width="224" height="42" rx="10" fill="var(--bg-soft)" stroke="var(--border)"/>
+    <text x="140" y="174" fill="var(--text)" font-weight="700">保留树与布局</text>
+    <text x="140" y="189" fill="var(--text-muted)" font-size="11">弹性排版 · 脏区比对 · 多语字典</text>
+
+    <rect x="268" y="156" width="224" height="42" rx="10" fill="var(--bg-soft)" stroke="var(--border)"/>
+    <text x="380" y="174" fill="var(--text)" font-weight="700">字体与流式缓存</text>
+    <text x="380" y="189" fill="var(--text-muted)" font-size="11">四阶抗锯齿位图 · 分块零读盘缓存</text>
+
+    <rect x="508" y="156" width="224" height="42" rx="10" fill="var(--bg-soft)" stroke="var(--border)"/>
+    <text x="620" y="174" fill="var(--text)" font-weight="700">条带与面板驱动</text>
+    <text x="620" y="189" fill="var(--text-muted)" font-size="11">八行光栅 · 双缓冲传输 · 单色直出</text>
+  </g>
+</svg>
+<h2 id="实证与专项归档"><a class="anchor-link" href="#实证与专项归档" title="复制小节链接">#</a>实证与专项归档</h2>
+<ul><li>规范与审计：<a href="../architecture.md">架构与裁剪要求</a> · <a href="../customization-cost-audit.md">可定制性链接探针审计</a> · <a href="../qualification.md">硬件验收实录</a></li><li>专项工具规范：<a href="../capacity.md">容量推导指南</a> · <a href="../font-format.md">LF4 字体格式</a> · <a href="../replay-format.md">Trace 回放规范</a> · <a href="../figma-workflow.md">Figma 离线协同</a></li><li>参考开发板：<a href="../fk743m2-iit6.md">FK743M2-IIT6 (STM32H743)</a> · <a href="../waveshare-s3.md">Waveshare ESP32-S3</a> · <a href="../nucleo-u545re-q.md">NUCLEO-U545RE-Q (1bpp OLED)</a></li></ul>
+      <div class="pager"><div></div><a data-dir="next" style="text-align:right" href="getting-started/desktop.html"><small>下一篇 →</small><div>5 分钟桌面跑通</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#按角色快速进入">按角色快速进入</a><a class="toc-l2" href="#分层与协同架构">分层与协同架构</a><a class="toc-l2" href="#实证与专项归档">实证与专项归档</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="search-index.js"></script>
+  <script src="app.js"></script>
+  <script src="assets/liuli-web.js"></script>
+  <script src="assets/liuli-wasm.js"></script>
+  <script src="demos.js"></script>
+</body>
+</html>

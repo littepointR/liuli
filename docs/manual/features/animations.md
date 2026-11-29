@@ -1,0 +1,63 @@
+# 物理动效与转场
+
+:::lead
+单一单调毫秒时钟统筹物理弹簧、16 种页面转场与浮层无阻塞退场，动效结束瞬间立即休眠零耗电。
+:::
+
+:::specs
+模块: 物理动效与页面转场 | 特性门: 默认基础缓动 (图层/弹簧可选) | 默认周期: 16 ms
+:::
+
+:::playground motion-transition-lab
+
+## 工作原理
+
+:::cards
+@item 分级动效节省算力 | 零浪费调度
+控件按压切换只更新属性，图表波形可跳过全树重算直接重绘局部光栅，而整页滑入或缩放则驱动独立图层变换；无需高刷的区域一概静止。
+@item 浮层平滑退场不阻断点击 | 流畅手感
+弹出窗口在淡出消散的那一瞬间即主动交出遮罩拦截权，用户不必等动画完全播完即可立刻点击底层下一个控件，消除卡顿粘滞感。
+:::
+
+:::steps
+### 1. 触发状态跃迁或页面切换
+界面改变时登记缓动时间曲线、初始目标值或选用 16 种物理转场之一，动画调度表开始向主循环通告下一次唤醒时刻。
+
+### 2. 步进采样与按需脏区合并
+每次时钟推进按当前耗时查表计算定点比例，并将动画影响区域与原有脏矩形求并集，仅重绘运动覆盖带。
+
+### 3. 完成注销回归深度休眠
+一旦曲线到达终点或节点被卸载移除，对应计时槽位即刻清零释放，引擎恢复纯事件待命唤醒，MCU 停止周期点亮。
+:::
+
+## 典型用法
+
+:::tabs
+@tab 页面转场动画播放
+```rust
+let style = theme.motion
+    .transition(TransitionRole::Page)
+    .unwrap_or(TransitionStyle::new(TransitionKind::SlideLeft, 240, Easing::EaseOutCubic));
+
+let frame: TransitionFrame = model.page_transition.frame();
+frame.apply(ui, K_PAGE_BODY)?;
+```
+@tab 局部直刷白名单跳过全树测量
+```rust
+impl App for ScopeApp {
+    fn animations(m: &mut Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+        bind(K_WAVE, &mut m.wave_anim);
+    }
+    fn animation_paints_only(key: Key) -> bool { key == K_WAVE }
+}
+```
+:::
+
+## 配置速查
+
+| 类型与配置 | 含义 | 适用说明 |
+|---|---|---|
+| `TransitionKind` (16 种) / `TransitionRole` / `PageTransition` | Slide / Float / Zoom / Pop / Bounce / Shake / Flip 转场 | 页面切换与视图挂载 |
+| `SpringPhysics` / `SpringDetents` / `AnimatedSeries` | 阻尼弹簧、吸附挡位与多曲线平滑数值过渡 | 滚动滑行、抽屉与仪表 |
+| `OverlayPresence` | 管理弹窗打开/退场动画周期及半透明遮罩透明度 | 避免退场过程挡住下一次点击 |
+| `LIULI_MAX_ANIMATIONS=0` / `motion.reduced` | 全局编译裁剪掉动效状态机或运行时瞬切无动效 | 极低功耗 E-Ink 或极致尺寸 |

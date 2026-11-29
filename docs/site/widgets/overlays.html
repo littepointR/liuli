@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Overlays &amp; Sheet · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link active" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">控件库 / 导航、HMI 与弹层 / Overlays &amp; Sheet</div>
+      <h1 id="弹层与弹簧抽屉"><a class="anchor-link" href="#弹层与弹簧抽屉" title="复制小节链接">#</a>弹层与弹簧抽屉</h1>
+<div class="doc-lead"><p>包含轻量确认框与提示条，以及弹性多档上拉抽屉、自适应侧边导航、锚定气泡与滑动消除。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>分类</span><strong>浮层与遮罩</strong></div><div class="spec-pill"><span>模态约束</span><strong>单一活跃模态窗口</strong></div><div class="spec-pill"><span>状态</span><strong>零堆弹簧状态</strong></div><div class="spec-pill"><span>单色</span><strong>锐利外框隔离背景</strong></div></div>
+<div class="pg-mount" data-playground="wg-overlays"></div>
+<h2 id="视觉表现"><a class="anchor-link" href="#视觉表现" title="复制小节链接">#</a>视觉表现</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>弹性多档与侧栏断点</strong><span class="card-badge">抽屉自适应</span></div><div class="info-card-body"><p>底部抽屉在宽屏自动居中约束宽度，窄屏全宽吸附底边并随开启高度渐变暗化背板遮罩；导航抽屉在视口超越断点宽度后固定展成常驻侧栏。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>模态焦点环与无阻断提示</strong><span class="card-badge">焦点安全</span></div><div class="info-card-body"><p>独占模态弹窗开启期间把方向键与焦点锁在内部选项中，退场瞬间归还原触发按钮；轻量提示条完全不拦截下方点击操作。</p></div></div></div>
+<h2 id="交互方式"><a class="anchor-link" href="#交互方式" title="复制小节链接">#</a>交互方式</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>惯性甩动预测与点击消退</strong><span class="card-badge">触摸交互</span></div><div class="info-card-body"><p>上拉或下抛顶部手柄松手后，弹簧物理依据当前瞬时速度滑入最近停驻档位；点击蒙版外部或气泡外侧自动派发关闭动作。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>返回优先闭环与旋钮调档</strong><span class="card-badge">键盘旋钮</span></div><div class="info-card-body"><p>聚焦顶部手柄旋转编码器即可逐级切档；按物理返回键优先收起顶层激活弹层而不误触底层页面回退，单一模态策略禁止多重叠加互斥抢占。</p></div></div></div>
+<h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="弹簧与事件">弹簧与事件</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="确认与侧栏">确认与侧栏</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// Model: sheet: BottomSheet::&lt;3&gt;::new([0, 180, 320], OverlayPolicy::Modal)</span>
+model.sheet.view(ui.raw(), [<span class="tok-ty">Key</span>(<span class="tok-num">700</span>), <span class="tok-ty">Key</span>(<span class="tok-num">701</span>), <span class="tok-ty">Key</span>(<span class="tok-num">702</span>)], viewport.width <span class="tok-kw">as</span> <span class="tok-ty">u16</span>, theme, |panel| {
+    <span class="tok-ty">ThemedUi</span>::new(panel, theme).title(<span class="tok-ty">Key</span>(<span class="tok-num">703</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;高级参数面板&quot;</span>))
+})?;
+
+anchored_popover(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">720</span>), <span class="tok-ty">AnchorSpec</span>::below(<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-num">4</span>), <span class="tok-num">220</span>, theme, |p| ...)?;
+<span class="tok-com">// 自定义关闭策略：anchored_popover_with_policy(..., OverlayPolicy::Modal, ...)</span>
+toast(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">730</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;已保存出厂校准&quot;</span>), theme)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> animations(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, bind: &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">FnMut</span>(<span class="tok-ty">Key</span>, &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">Animation</span>)) {
+    bind(<span class="tok-ty">Key</span>(<span class="tok-num">700</span>), &amp;<span class="tok-kw">mut</span> m.sheet);
+}
+
+<span class="tok-kw">let</span> ch = m.sheet.handle_action(<span class="tok-ty">Key</span>(<span class="tok-num">700</span>), <span class="tok-ty">Key</span>(<span class="tok-num">702</span>), ev, now);
+<span class="tok-kw">let</span> ch2 = m.sheet.handle_pointer(ev, now); <span class="tok-com">// 当 key == Key(702)</span></code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">if</span> ui.optional(model.confirm_presence.is_visible()) {
+    centered_confirm_dialog_with_presence(
+        ui.raw(),
+        [<span class="tok-ty">Key</span>(<span class="tok-num">740</span>), <span class="tok-ty">Key</span>(<span class="tok-num">741</span>), <span class="tok-ty">Key</span>(<span class="tok-num">742</span>), <span class="tok-ty">Key</span>(<span class="tok-num">743</span>)],
+        [<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;取消&quot;</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;重启&quot;</span>)],
+        &amp;model.confirm_presence,
+        theme,
+    )?;
+}
+<span class="tok-com">// 另提供：confirm_dialog / centered_confirm_dialog / NavigationDrawer / SwipeDismiss</span></code></pre></div></div></div>
+<h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>BottomSheet::&lt;DETENTS&gt;</code> / <code>SpringDetents</code></td><td>弹簧多停驻底部抽屉</td><td>绑定动画 clock，手柄支持 <code>LockY</code> 拖拽与 <code>Adjust</code></td></tr><tr data-filterable><td><code>NavigationDrawer</code> / <code>SwipeDismiss</code></td><td>断点侧栏与左滑消除卡片</td><td>宽于断点自动切换为固定侧栏</td></tr><tr data-filterable><td><code>anchored_popover</code> / <code>anchored_popover_with_policy</code> / <code>AnchorSpec</code></td><td>防裁切自动翻转浮窗</td><td>可配 <code>Modal</code> / <code>LightDismiss</code> / <code>Modeless</code> 策略</td></tr><tr data-filterable><td><code>centered_confirm_dialog_with_presence</code> / <code>OverlayPresence</code> / <code>confirm_dialog</code> / <code>centered_confirm_dialog</code> / <code>toast</code></td><td>居中确认框与无阻提示</td><td>单活模态防 <code>NestedModal</code> 冲突</td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../widgets/hmi.html"><small>← 上一篇</small><div>HMI 表单与树</div></a><a data-dir="next" style="text-align:right" href="../widgets/qrcode.html"><small>下一篇 →</small><div>QrCode 离线码</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

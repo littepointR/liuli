@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Slider &amp; Range 滑块 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link active" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">控件库 / 基础与选择 / Slider &amp; Range 滑块</div>
+      <h1 id="滑块与区间控制"><a class="anchor-link" href="#滑块与区间控制" title="复制小节链接">#</a>滑块与区间控制</h1>
+<div class="doc-lead"><p>覆盖连续滑块、物理刻度尺滑块、双端阈值范围滑块与冷暖色温控制条。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>分类</span><strong>基础交互</strong></div><div class="spec-pill"><span>节点</span><strong>1</strong></div><div class="spec-pill"><span>状态</span><strong>16位有符号整数 (零堆)</strong></div><div class="spec-pill"><span>单色</span><strong>空心外框与斜纹区间带</strong></div></div>
+<div class="pg-mount" data-playground="wg-slider"></div>
+<h2 id="视觉表现"><a class="anchor-link" href="#视觉表现" title="复制小节链接">#</a>视觉表现</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>四类连续轨道</strong><span class="card-badge">外观形态</span></div><div class="info-card-body"><p>连续滑块展示圆角主轨；刻度滑块经由绘制覆写叠加等分标尺；区间滑块严格维持下限不超过上限；色温条自动呈现暖橙至冷白过渡。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>1bpp 单色适配</strong><span class="card-badge">二值策略</span></div><div class="info-card-body"><p>黑白屏幕上未选轨道退化为一像素空心框，有效区间中段采用高对比实体白条配左右分型游标，色温条转为带高低极标的明暗对比带。</p></div></div></div>
+<h2 id="交互方式"><a class="anchor-link" href="#交互方式" title="复制小节链接">#</a>交互方式</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>横向锁轴拖拽</strong><span class="card-badge">触摸交互</span></div><div class="info-card-body"><p>首次横向滑动超过手势阈值即锁定水平轴拖拽，避免误触发外层竖直列表滚动；区间滑块自动吸附距离手指最近的低值或高值游标。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>旋钮增量与句柄切换</strong><span class="card-badge">键盘输入</span></div><div class="info-card-body"><p>通过增量动作直接按步长微调数值；按下激活可在区间滑块的下限与上限手柄之间切换，长按方向键四百毫秒后按八十毫秒连发步进。</p></div></div></div>
+<h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="事件响应">事件响应</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="绘制定制">绘制定制</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> ui = <span class="tok-ty">ThemedUi</span>::new(root, theme);
+ui.slider_range(<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-num">0</span>..=<span class="tok-num">100</span>, model.volume, <span class="tok-num">5</span>)?;
+range_slider(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">11</span>), model.temp_band, <span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>), theme)?;
+color_temp_slider(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">12</span>), model.kelvin, <span class="tok-num">2700</span>, <span class="tok-num">6500</span>, theme)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> on_action(m: &amp;<span class="tok-ty">Model</span>, ev: <span class="tok-ty">UiAction</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
+    <span class="tok-kw">match</span> (ev.key, ev.kind) {
+        (<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">SetValue</span>(v)) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Volume</span>(v)),
+        (<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">Adjust</span>(s))   =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Volume</span>(m.volume + s * <span class="tok-num">5</span>)),
+        (<span class="tok-ty">Key</span>(<span class="tok-num">12</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">SetValue</span>(k)) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Kelvin</span>(k)),
+        _ =&gt; <span class="tok-ty">None</span>, <span class="tok-com">// RangeSlider 可直接转发 ev 至 m.temp_band.on_action(ev)</span>
+    }
+}
+<span class="tok-kw">fn</span> on_pointer(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, ev: <span class="tok-ty">PointerEvent</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
+    <span class="tok-kw">if</span> key == <span class="tok-ty">Key</span>(<span class="tok-num">11</span>) {
+        <span class="tok-kw">let</span> <span class="tok-kw">mut</span> next = m.temp_band;
+        <span class="tok-kw">if</span> next.on_pointer(ev.size, ev) { <span class="tok-kw">return</span> <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">TempBand</span>(next)); }
+    }
+    <span class="tok-ty">None</span>
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_override(_m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, _: <span class="tok-ty">NodeKind</span>, p: &amp;<span class="tok-ty">StoredProps</span>, s: <span class="tok-ty">PaintState</span>, c: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;<span class="tok-ty">PaintOverride</span>, <span class="tok-ty">BuildError</span>&gt; {
+    <span class="tok-kw">if</span> k == <span class="tok-ty">Key</span>(<span class="tok-num">10</span>) { <span class="tok-kw">return</span> paint_ticked_slider(p, s, <span class="tok-num">6</span>, c); }
+    <span class="tok-ty">Ok</span>(<span class="tok-ty">PaintOverride</span>::<span class="tok-ty">Default</span>)
+}</code></pre></div></div></div>
+<h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>ThemedUi::slider_range</code> / <code>slider</code></td><td>标准闭区间连续滑块</td><td>上下限倒置或步长非正时返回 <code>BuildError::InvalidRange</code></td></tr><tr data-filterable><td><code>paint_ticked_slider</code></td><td>为标准滑块叠加分段刻度</td><td>在 <code>paint_override</code> 返回</td></tr><tr data-filterable><td><code>RangeSliderState</code> / <code>range_slider</code></td><td>双游标区间滑块与状态</td><td><code>.with_active_thumb</code> 切换当前编辑端，<code>paint_range_slider</code> 绘图</td></tr><tr data-filterable><td><code>color_temp_slider</code> / <code>paint_color_temp_slider</code></td><td>开尔文色温调节条</td><td>例如传入 <code>2700..=6500</code> 区间</td></tr><tr data-filterable><td><code>ActionKind::SetValue</code> / <code>Adjust</code></td><td>滑块绝对赋值与步进动作</td><td>横向拖拽与编码器增量共用一套协议</td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../widgets/switch-checkbox.html"><small>← 上一篇</small><div>Switch &amp; Check 选择</div></a><a data-dir="next" style="text-align:right" href="../widgets/arc-knob.html"><small>下一篇 →</small><div>ArcKnob 弧形旋钮</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

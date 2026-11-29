@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>图片、图层与 3D 变换 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link active" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">核心特性 / 图片、图层与 3D 变换</div>
+      <h1 id="图片图层与-3d-变换"><a class="anchor-link" href="#图片图层与-3d-变换" title="复制小节链接">#</a>图片、图层与 3D 变换</h1>
+<div class="doc-lead"><p>逐条带免整图解码流式位图结合按需分配的半透明毛玻璃层与 Y 轴 3D 投影，大幅节省片上内存并保持精确触摸点击。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>模块</span><strong>位图与图层合成</strong></div><div class="spec-pill"><span>特性门</span><strong>默认 L565 位图 (图层/毛玻璃可选)</strong></div><div class="spec-pill"><span>3D 旋转精度</span><strong>0..255</strong></div></div>
+<div class="pg-mount" data-playground="layer-tilt-lab"></div>
+<h2 id="工作原理"><a class="anchor-link" href="#工作原理" title="复制小节链接">#</a>工作原理</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>逐条带流式位图不占显存</strong><span class="card-badge">L565 流式解码</span></div><div class="info-card-body"><p>带有透明通道与行程压缩的图片直接编入只读区。画面绘制到某 8 行条带时仅就地解出相交的像素点阵，省去解压整张大图所需的大块静态缓冲。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>独立离屏层、模糊与 3D 投影</strong><span class="card-badge">高阶合成</span></div><div class="info-card-body"><p>启用增强图层能力后，弹窗与卡片可开启背景实时盒式模糊、多级透明度淡入淡出及绕纵轴三维倾斜投影；芯片具备图形引擎时可直接挂接硬件加速。</p></div></div></div>
+<div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>1. 图片压缩与按需挂载</h3><p>离线将源图转换为紧凑 16 位色加可选透明掩码的只读资源，并在声明卡片时标定是否采用独立图层或毛玻璃材质。</p></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>2. 缓存复用避免重复绘制</h3><p>在列表平移或滚动过程中，增强光栅器自动比对图层内容变更；纯位移图层直接搬移复用现有离屏像素，避免重复栅格化耗时。</p></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>3. 合成变换保持命中准确</h3><p>三维倾斜投影在输出合成阶段执行扫描行水平缩放映射，而底层点击触摸区域与焦点边界依然与操作逻辑紧密协同。</p></div></div></div>
+<h2 id="典型用法"><a class="anchor-link" href="#典型用法" title="复制小节链接">#</a>典型用法</h2>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="静态资产与旋转贴图">静态资产与旋转贴图</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="运行时透明、模糊与 Y 轴旋转">运行时透明、模糊与 Y 轴旋转</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">const</span> TAPE_LOGO: &amp;[<span class="tok-ty">u8</span>] = include_bytes!(<span class="tok-str">&quot;../assets/tape.l565&quot;</span>);
+
+<span class="tok-com">// turn: 0..=255 对应 0°..360°，alpha: 0..=15</span>
+canvas.bitmap(<span class="tok-ty">Rect</span>::new(<span class="tok-num">10</span>, <span class="tok-num">10</span>, <span class="tok-num">120</span>, <span class="tok-num">80</span>), &amp;<span class="tok-ty">Bitmap</span>::from_asset(TAPE_LOGO).unwrap(), turn, <span class="tok-num">15</span>)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> spec = <span class="tok-ty">SurfaceSpec</span>::CARD
+    .with_material(<span class="tok-ty">Material</span>::GLASS)
+    .with_compositor(<span class="tok-ty">Compositor</span>::isolated(alpha_0_to_15, <span class="tok-ty">Projection</span>(turn_0_to_255)));
+ui.card(K_SLEEVE, spec, |c| { ... })?;
+ui.decorate(K_SLEEVE, <span class="tok-ty">SurfaceStyle</span>::FLAT.with_glass(<span class="tok-kw">true</span>, <span class="tok-num">6</span>))?;
+ui.animate_layer(K_SLEEVE, opacity_0_to_15, turn_0_to_255)?;</code></pre></div></div></div>
+<h2 id="配置速查"><a class="anchor-link" href="#配置速查" title="复制小节链接">#</a>配置速查</h2>
+<div class="table-wrap"><table><thead><tr><th>类型与特性</th><th>用途说明</th><th>硬件与内存说明</th></tr></thead><tbody><tr data-filterable><td><code>Bitmap::from_asset</code> / <code>StoredBitmap</code> / <code>L565_*</code></td><td>只读区 L565 RLE + A4 透明通道位图</td><td>无整图内存拷贝，逐条带直接合成</td></tr><tr data-filterable><td><code>Compositor</code> / <code>Projection</code> / <code>animate_layer</code> / <code>set_layout_motion</code></td><td>0..255 Y 轴三维倾斜、离屏合成与透明渐变</td><td>需开启 <code>liuli/layers</code> 特性</td></tr><tr data-filterable><td><code>DrawAccel</code> / <code>present_with_accel</code></td><td>对接 STM32 DMA2D / 硬件混合加速接口</td><td>保持默认软件 <code>SoftAccel</code> 可零适配直接运行</td></tr><tr data-filterable><td><code>layer-pool</code> / <code>MemoryPlan</code></td><td>受控固定页内存池隔离离屏层缓冲</td><td><code>.data</code> 段依然严守 <code>0 B</code></td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../features/fonts-and-i18n.html"><small>← 上一篇</small><div>字体、塑形与多语言</div></a><a data-dir="next" style="text-align:right" href="../features/footprint.html"><small>下一篇 →</small><div>按需裁剪与容量预算</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#工作原理">工作原理</a><a class="toc-l2" href="#典型用法">典型用法</a><a class="toc-l2" href="#配置速查">配置速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

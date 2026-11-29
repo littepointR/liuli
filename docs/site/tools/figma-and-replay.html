@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>字体 Figma 与回放 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link active" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">工具与排障 / 字体 Figma 与回放</div>
+      <h1 id="字体figma-与回放测试"><a class="anchor-link" href="#字体figma-与回放测试" title="复制小节链接">#</a>字体、Figma 与回放测试</h1>
+<div class="doc-lead"><p>零外部运行依赖的离线工具箱：打包位图字库与图片、同步设计规范、运行实板轨迹像素回归。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>脚本目录</span><strong>tools</strong></div><div class="spec-pill"><span>外部依赖</span><strong>零网络零三方</strong></div><div class="spec-pill"><span>字库上限</span><strong>双槽共 32 KiB</strong></div></div>
+<h2 id="工作流程"><a class="anchor-link" href="#工作流程" title="复制小节链接">#</a>工作流程</h2>
+<div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>打包校验资产与多语言字典</h3><p>通过离线命令将矢量字体转为四阶抗锯齿位图、图片编码为透明游程格式，并校验本地多语言字典键完整性：</p>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="字体打包与验真">字体打包与验真</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="游程图片编码">游程图片编码</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="多语言静态生成">多语言静态生成</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell">cargo run -p liuli-fontpack <span class="tok-attr">--locked</span> -- pack
+cargo run -p liuli-fontpack <span class="tok-attr">--locked</span> -- verify <span class="tok-attr">--project</span> apps/alarms/assets/fonts.toml</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-sh">tools/bin/liuli-image logo.ppm apps/my-app/assets/logo.l565 <span class="tok-attr">--v2</span> <span class="tok-attr">--rle</span> <span class="tok-attr">--chroma-key</span> F81F</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell">python tools/liuli-i18n.py <span class="tok-attr">--input</span> design/locales/ <span class="tok-attr">--output</span> src/i18n_gen.rs <span class="tok-attr">--default-locale</span> en <span class="tok-attr">--check</span>
+python tools/liuli-i18n.py <span class="tok-attr">--self-test</span></code></pre></div></div></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>离线设计协同与热区门禁</h3><p>自动校检设计令牌对比度、转换布局原型、拦截小于三十二像素的触摸热区并在主机比对五六五量化像素差异：</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell"><span class="tok-com"># 1. W3C Tokens -&gt; Rust 常量（同步校检对比度）
+</span>python tools/liuli-figma.py tokens <span class="tok-attr">--input</span> tokens.json <span class="tok-attr">--output</span> src/tokens_gen.rs <span class="tok-attr">--strict</span>
+
+<span class="tok-com"># 2. Figma Auto-Layout JSON -&gt; ViewBuilder 视图代码
+</span>python tools/liuli-figma.py compile <span class="tok-attr">--input</span> screen.json <span class="tok-attr">--output</span> src/screen_view.rs <span class="tok-attr">--frame</span> MainScreen
+
+<span class="tok-com"># 3. 检查节点数上限与 &gt;= 32 px 触控热区
+</span>python tools/liuli-figma.py lint <span class="tok-attr">--input</span> screen.json <span class="tok-attr">--profile</span> default <span class="tok-attr">--min-touch</span> 32 <span class="tok-attr">--strict</span> <span class="tok-attr">--json</span>
+
+<span class="tok-com"># 4. 量化为 RGB565 后执行设计图与真机截屏像素比对
+</span>python tools/liuli-figma.py diff <span class="tok-attr">--expected</span> ref.png <span class="tok-attr">--actual</span> sim.png <span class="tok-attr">--rgb565-quantize</span> <span class="tok-attr">--max-mismatch-pct</span> 0.5 <span class="tok-attr">--diff-out</span> diff.png</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>实板触控录制与全仓回归</h3><p>从开发板串口抓包抽取确定性触摸与按键事件流，并在桌面仿真器与文档系统一键完成像素与接口防腐检查：</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell"><span class="tok-com"># 1. 从串口抓包抽取出确定性事件流
+</span>python tools/export-touch-trace.py <span class="tok-attr">--log</span> apps/alarms/tests/fixtures/s3-long-press.serial.gz <span class="tok-attr">--out</span> target/board.trace
+
+<span class="tok-com"># 2. 跑通桌面所有维度/多字号/实板轨迹的像素级回归
+</span>python tools/check-ui.py <span class="tok-attr">--screenshots</span> target/ui-shots</code></pre></div></div></div></div>
+<h2 id="规范与文档校验"><a class="anchor-link" href="#规范与文档校验" title="复制小节链接">#</a>规范与文档校验</h2>
+<ul><li>字节格式与协议：<a href="../../font-format.md">LF4 字体规范</a> · <a href="../../replay-format.md">Trace 语法</a> · <a href="../../figma-workflow.md">Figma 端到端指引</a></li><li>运行 <code>python tools/build-docs.py --check</code> 即可验证全手册模板一致性、内链及全部导出接口覆盖率。</li></ul>
+      <div class="pager"><a data-dir="prev" href="../porting/tick-sleep-signoff.html"><small>← 上一篇</small><div>时钟、休眠与真机验收</div></a><a data-dir="next" style="text-align:right" href="../tools/troubleshooting.html"><small>下一篇 →</small><div>占用基线与报错速查</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#工作流程">工作流程</a><a class="toc-l2" href="#规范与文档校验">规范与文档校验</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

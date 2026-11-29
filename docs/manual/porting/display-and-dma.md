@@ -1,0 +1,76 @@
+# 显示总线与双缓冲 DMA
+
+:::lead
+同步刷新接口、流式字节适配器与编译期所有权互斥的双缓冲乒乓队列协同在同一套渲染管线。
+:::
+
+:::specs
+分类: 显示适配 | 对齐: 32字节缓存行 | 安全模型: 三态显存所有权流转
+:::
+
+:::playground dma-band-visualizer
+
+## 接入步骤
+
+:::steps
+### 接入同步输出或标准适配器
+
+首次硬件调试只需实现矩形区域像素写入；遇到缺少硬件方向寄存器的竖横混排面板或第三方绘图库时，可零成本外包旋转或像素转换适配器：
+
+:::tabs
+@tab 同步接口直连
+```rust
+use liuli_render::DisplaySink;
+impl DisplaySink for MyLcd {
+    type Error = ();
+    fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), ()> {
+        self.set_window(rect.x, rect.y, rect.width, rect.height)?;
+        self.push_pixels(pixels)
+    }
+}
+```
+@tab 字节流与软件旋转
+```rust
+let mut sink = ByteWindowSink::new(&mut my_byte_bus, ByteOrder::BigEndian);
+let mut rot = RotatedDisplaySink::<_, { 320 * 8 }>::new(&mut sink, Rotation::Deg90);
+let mut eg = EgDisplaySink(my_eg_display);
+```
+:::
+
+### 开启双缓冲并发传输
+
+将两条八行条带缓冲交由协调器调度，外设发送当前缓冲的同时处理器并行列算下一条带；带有硬件数据缓存的架构需严格对齐三十字节边界并在送出前刷洗缓存：
+
+```rust
+use liuli_render::dma::{AlignedBand, DmaCacheOps, DmaCoordinator, DmaSink, NoCacheOps, TeGate, TeMode};
+
+static mut BAND_A: AlignedBand<{ 320 * 8 }> = AlignedBand::zeroed();
+static mut BAND_B: AlignedBand<{ 320 * 8 }> = AlignedBand::zeroed();
+
+let mut dma = DmaCoordinator::new(unsafe { &mut BAND_A.0 }, unsafe { &mut BAND_B.0 })
+    .with_wire_order(ByteOrder::BigEndian);
+
+let _ = engine.poll_dma(&mut dma_sink, &mut dma);
+```
+
+### 撕裂同步与总线异常重装
+
+当接入面板帧同步信号脉冲时，将边沿中断接入防撕裂门控以锁定传输起跑窗口；若发生硬件超时等传输故障，待通道停止后重新交回两条缓冲并标记整屏重建即可：
+
+```rust
+te_gate.on_te_edge();
+if err == PresentError::DmaFaulted {
+    dma.recover_from_fault(buf_a, buf_b);
+    engine.invalidate_screen();
+}
+```
+:::
+
+## 接口速查
+
+| 类型或接口 | 职责 | 说明 |
+|---|---|---|
+| `DmaCoordinator` / `DmaSink` | `FreeBand` → `ReadyBand` → `InFlightBand` 并发管理 | 保证处理器与总线不会同时写入同一条带 |
+| `AlignedBand` / `DmaCacheOps` / `NoCacheOps` | `32 B` 缓存行对齐与 `clean_dcache_range` | 无数据缓存微控制器可直接传入 `NoCacheOps` |
+| `TeGate` / `TeMode` | 硬件行场同步窗口控制 | 含 `Immediate` 与 `WaitForTe` 防撕裂门控 |
+| `DisplaySink` / `ByteWindowSink` / `EgDisplaySink` / `RotatedDisplaySink` | 同步刷屏、字节端序转换与软件旋转适配 | 无需分配全屏缓冲 |

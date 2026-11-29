@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="48" y1="36" x2="464" y2="484" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172824"/>
+      <stop offset="55%" stop-color="#0d1715"/>
+      <stop offset="100%" stop-color="#070d0c"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="120" y1="108" x2="290" y2="396" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2c6f5f"/>
+      <stop offset="100%" stop-color="#163c33"/>
+    </linearGradient>
+    <linearGradient id="celadon" x1="146" y1="156" x2="368" y2="368" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#96ece0" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#53bca7" stop-opacity="0.78"/>
+      <stop offset="100%" stop-color="#267364" stop-opacity="0.88"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="210" y1="220" x2="412" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffd99a"/>
+      <stop offset="50%" stop-color="#f3b66f"/>
+      <stop offset="100%" stop-color="#d68232"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="60" y1="60" x2="452" y2="452" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6bc4b0" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#2b4c45" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#f3b66f" stop-opacity="0.45"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#040807" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <!-- Outer Mineral Squircle -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)" stroke="url(#rim)" stroke-width="4"/>
+
+  <!-- Subtle Kiln Glaze Ambient Glow -->
+  <circle cx="176" cy="176" r="145" fill="#6bc4b0" fill-opacity="0.09"/>
+  <circle cx="342" cy="340" r="130" fill="#f3b66f" fill-opacity="0.10"/>
+
+  <!-- Base Retained Pillar (Vertical Spine of 'L') -->
+  <g filter="url(#softShadow)">
+    <path d="M128 112 C128 98.7 138.7 88 152 88 H212 C225.3 88 236 98.7 236 112 V312 C236 325.3 225.3 336 212 336 H152 C138.7 336 128 325.3 128 312 Z" fill="url(#jade)" stroke="#6bc4b0" stroke-opacity="0.38" stroke-width="2.5"/>
+  </g>
+
+  <!-- Translucent Celadon Floating Card Layer (Center Glaze Glass) -->
+  <g filter="url(#softShadow)">
+    <path d="M168 184 C168 170.7 178.7 160 192 160 H356 C369.3 160 380 170.7 380 184 V288 C380 301.3 369.3 312 356 312 H192 C178.7 312 168 301.3 168 288 Z" fill="url(#celadon)" stroke="#c5f6ee" stroke-opacity="0.65" stroke-width="2.5"/>
+    <!-- 8px Strip Precision Hairlines on Glass -->
+    <line x1="194" y1="200" x2="292" y2="200" stroke="#e9fffa" stroke-opacity="0.55" stroke-width="5" stroke-linecap="round"/>
+    <line x1="194" y1="226" x2="254" y2="226" stroke="#e9fffa" stroke-opacity="0.35" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Warm Amber Focal Facet (Completes Geometric 'L' + Tactile Rotary Highlight) -->
+  <g filter="url(#softShadow)">
+    <path d="M158 318 C158 302.5 170.5 290 186 290 H376 C391.5 290 404 302.5 404 318 V372 C404 391.9 387.9 408 368 408 H194 C174.1 408 158 391.9 158 372 Z" fill="url(#amber)" stroke="#ffeac4" stroke-opacity="0.72" stroke-width="2.5"/>
+    <!-- Specular Glaze Highlight + Micro Strip Accent -->
+    <path d="M190 314 H370" stroke="#fff3db" stroke-opacity="0.55" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="348" cy="356" r="18" fill="#172824" fill-opacity="0.92"/>
+    <circle cx="348" cy="356" r="7" fill="#ffe6bf"/>
+  </g>
+</svg>

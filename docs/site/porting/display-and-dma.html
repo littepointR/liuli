@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>显示总线与双缓冲 DMA · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link active" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">硬件移植 / 显示总线与双缓冲 DMA</div>
+      <h1 id="显示总线与双缓冲-dma"><a class="anchor-link" href="#显示总线与双缓冲-dma" title="复制小节链接">#</a>显示总线与双缓冲 DMA</h1>
+<div class="doc-lead"><p>同步刷新接口、流式字节适配器与编译期所有权互斥的双缓冲乒乓队列协同在同一套渲染管线。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>分类</span><strong>显示适配</strong></div><div class="spec-pill"><span>对齐</span><strong>32字节缓存行</strong></div><div class="spec-pill"><span>安全模型</span><strong>三态显存所有权流转</strong></div></div>
+<div class="pg-mount" data-playground="dma-band-visualizer"></div>
+<h2 id="接入步骤"><a class="anchor-link" href="#接入步骤" title="复制小节链接">#</a>接入步骤</h2>
+<div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>接入同步输出或标准适配器</h3><p>首次硬件调试只需实现矩形区域像素写入；遇到缺少硬件方向寄存器的竖横混排面板或第三方绘图库时，可零成本外包旋转或像素转换适配器：</p>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="同步接口直连">同步接口直连</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="字节流与软件旋转">字节流与软件旋转</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli_render::<span class="tok-ty">DisplaySink</span>;
+<span class="tok-kw">impl</span> <span class="tok-ty">DisplaySink</span> <span class="tok-kw">for</span> <span class="tok-ty">MyLcd</span> {
+    <span class="tok-kw">type</span> <span class="tok-ty">Error</span> = ();
+    <span class="tok-kw">fn</span> flush_rect(&amp;<span class="tok-kw">mut</span> <span class="tok-kw">self</span>, rect: <span class="tok-ty">Rect</span>, pixels: &amp;[<span class="tok-ty">u16</span>]) -&gt; <span class="tok-ty">Result</span>&lt;(), ()&gt; {
+        <span class="tok-kw">self</span>.set_window(rect.x, rect.y, rect.width, rect.height)?;
+        <span class="tok-kw">self</span>.push_pixels(pixels)
+    }
+}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> sink = <span class="tok-ty">ByteWindowSink</span>::new(&amp;<span class="tok-kw">mut</span> my_byte_bus, <span class="tok-ty">ByteOrder</span>::<span class="tok-ty">BigEndian</span>);
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> rot = <span class="tok-ty">RotatedDisplaySink</span>::&lt;_, { <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt;::new(&amp;<span class="tok-kw">mut</span> sink, <span class="tok-ty">Rotation</span>::<span class="tok-ty">Deg90</span>);
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> eg = <span class="tok-ty">EgDisplaySink</span>(my_eg_display);</code></pre></div></div></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>开启双缓冲并发传输</h3><p>将两条八行条带缓冲交由协调器调度，外设发送当前缓冲的同时处理器并行列算下一条带；带有硬件数据缓存的架构需严格对齐三十字节边界并在送出前刷洗缓存：</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli_render::dma::{<span class="tok-ty">AlignedBand</span>, <span class="tok-ty">DmaCacheOps</span>, <span class="tok-ty">DmaCoordinator</span>, <span class="tok-ty">DmaSink</span>, <span class="tok-ty">NoCacheOps</span>, <span class="tok-ty">TeGate</span>, <span class="tok-ty">TeMode</span>};
+
+<span class="tok-kw">static</span> <span class="tok-kw">mut</span> BAND_A: <span class="tok-ty">AlignedBand</span>&lt;{ <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt; = <span class="tok-ty">AlignedBand</span>::zeroed();
+<span class="tok-kw">static</span> <span class="tok-kw">mut</span> BAND_B: <span class="tok-ty">AlignedBand</span>&lt;{ <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt; = <span class="tok-ty">AlignedBand</span>::zeroed();
+
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> dma = <span class="tok-ty">DmaCoordinator</span>::new(<span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> BAND_A.<span class="tok-num">0</span> }, <span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> BAND_B.<span class="tok-num">0</span> })
+    .with_wire_order(<span class="tok-ty">ByteOrder</span>::<span class="tok-ty">BigEndian</span>);
+
+<span class="tok-kw">let</span> _ = engine.poll_dma(&amp;<span class="tok-kw">mut</span> dma_sink, &amp;<span class="tok-kw">mut</span> dma);</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>撕裂同步与总线异常重装</h3><p>当接入面板帧同步信号脉冲时，将边沿中断接入防撕裂门控以锁定传输起跑窗口；若发生硬件超时等传输故障，待通道停止后重新交回两条缓冲并标记整屏重建即可：</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust">te_gate.on_te_edge();
+<span class="tok-kw">if</span> err == <span class="tok-ty">PresentError</span>::<span class="tok-ty">DmaFaulted</span> {
+    dma.recover_from_fault(buf_a, buf_b);
+    engine.invalidate_screen();
+}</code></pre></div></div></div></div>
+<h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
+<div class="table-wrap"><table><thead><tr><th>类型或接口</th><th>职责</th><th>说明</th></tr></thead><tbody><tr data-filterable><td><code>DmaCoordinator</code> / <code>DmaSink</code></td><td><code>FreeBand</code> → <code>ReadyBand</code> → <code>InFlightBand</code> 并发管理</td><td>保证处理器与总线不会同时写入同一条带</td></tr><tr data-filterable><td><code>AlignedBand</code> / <code>DmaCacheOps</code> / <code>NoCacheOps</code></td><td><code>32 B</code> 缓存行对齐与 <code>clean_dcache_range</code></td><td>无数据缓存微控制器可直接传入 <code>NoCacheOps</code></td></tr><tr data-filterable><td><code>TeGate</code> / <code>TeMode</code></td><td>硬件行场同步窗口控制</td><td>含 <code>Immediate</code> 与 <code>WaitForTe</code> 防撕裂门控</td></tr><tr data-filterable><td><code>DisplaySink</code> / <code>ByteWindowSink</code> / <code>EgDisplaySink</code> / <code>RotatedDisplaySink</code></td><td>同步刷屏、字节端序转换与软件旋转适配</td><td>无需分配全屏缓冲</td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../widgets/qrcode.html"><small>← 上一篇</small><div>QrCode 离线码</div></a><a data-dir="next" style="text-align:right" href="../porting/builtin-drivers.html"><small>下一篇 →</small><div>内置面板与触控驱动</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#接入步骤">接入步骤</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

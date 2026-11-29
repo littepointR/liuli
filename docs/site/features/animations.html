@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>物理动效与转场 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link active" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">核心特性 / 物理动效与转场</div>
+      <h1 id="物理动效与转场"><a class="anchor-link" href="#物理动效与转场" title="复制小节链接">#</a>物理动效与转场</h1>
+<div class="doc-lead"><p>单一单调毫秒时钟统筹物理弹簧、16 种页面转场与浮层无阻塞退场，动效结束瞬间立即休眠零耗电。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>模块</span><strong>物理动效与页面转场</strong></div><div class="spec-pill"><span>特性门</span><strong>默认基础缓动 (图层/弹簧可选)</strong></div><div class="spec-pill"><span>默认周期</span><strong>16 ms</strong></div></div>
+<div class="pg-mount" data-playground="motion-transition-lab"></div>
+<h2 id="工作原理"><a class="anchor-link" href="#工作原理" title="复制小节链接">#</a>工作原理</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>分级动效节省算力</strong><span class="card-badge">零浪费调度</span></div><div class="info-card-body"><p>控件按压切换只更新属性，图表波形可跳过全树重算直接重绘局部光栅，而整页滑入或缩放则驱动独立图层变换；无需高刷的区域一概静止。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>浮层平滑退场不阻断点击</strong><span class="card-badge">流畅手感</span></div><div class="info-card-body"><p>弹出窗口在淡出消散的那一瞬间即主动交出遮罩拦截权，用户不必等动画完全播完即可立刻点击底层下一个控件，消除卡顿粘滞感。</p></div></div></div>
+<div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>1. 触发状态跃迁或页面切换</h3><p>界面改变时登记缓动时间曲线、初始目标值或选用 16 种物理转场之一，动画调度表开始向主循环通告下一次唤醒时刻。</p></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>2. 步进采样与按需脏区合并</h3><p>每次时钟推进按当前耗时查表计算定点比例，并将动画影响区域与原有脏矩形求并集，仅重绘运动覆盖带。</p></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>3. 完成注销回归深度休眠</h3><p>一旦曲线到达终点或节点被卸载移除，对应计时槽位即刻清零释放，引擎恢复纯事件待命唤醒，MCU 停止周期点亮。</p></div></div></div>
+<h2 id="典型用法"><a class="anchor-link" href="#典型用法" title="复制小节链接">#</a>典型用法</h2>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="页面转场动画播放">页面转场动画播放</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="局部直刷白名单跳过全树测量">局部直刷白名单跳过全树测量</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> style = theme.motion
+    .transition(<span class="tok-ty">TransitionRole</span>::<span class="tok-ty">Page</span>)
+    .unwrap_or(<span class="tok-ty">TransitionStyle</span>::new(<span class="tok-ty">TransitionKind</span>::<span class="tok-ty">SlideLeft</span>, <span class="tok-num">240</span>, <span class="tok-ty">Easing</span>::<span class="tok-ty">EaseOutCubic</span>));
+
+<span class="tok-kw">let</span> frame: <span class="tok-ty">TransitionFrame</span> = model.page_transition.frame();
+frame.apply(ui, K_PAGE_BODY)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">impl</span> <span class="tok-ty">App</span> <span class="tok-kw">for</span> <span class="tok-ty">ScopeApp</span> {
+    <span class="tok-kw">fn</span> animations(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, bind: &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">FnMut</span>(<span class="tok-ty">Key</span>, &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">Animation</span>)) {
+        bind(K_WAVE, &amp;<span class="tok-kw">mut</span> m.wave_anim);
+    }
+    <span class="tok-kw">fn</span> animation_paints_only(key: <span class="tok-ty">Key</span>) -&gt; <span class="tok-ty">bool</span> { key == K_WAVE }
+}</code></pre></div></div></div>
+<h2 id="配置速查"><a class="anchor-link" href="#配置速查" title="复制小节链接">#</a>配置速查</h2>
+<div class="table-wrap"><table><thead><tr><th>类型与配置</th><th>含义</th><th>适用说明</th></tr></thead><tbody><tr data-filterable><td><code>TransitionKind</code> (16 种) / <code>TransitionRole</code> / <code>PageTransition</code></td><td>Slide / Float / Zoom / Pop / Bounce / Shake / Flip 转场</td><td>页面切换与视图挂载</td></tr><tr data-filterable><td><code>SpringPhysics</code> / <code>SpringDetents</code> / <code>AnimatedSeries</code></td><td>阻尼弹簧、吸附挡位与多曲线平滑数值过渡</td><td>滚动滑行、抽屉与仪表</td></tr><tr data-filterable><td><code>OverlayPresence</code></td><td>管理弹窗打开/退场动画周期及半透明遮罩透明度</td><td>避免退场过程挡住下一次点击</td></tr><tr data-filterable><td><code>LIULI_MAX_ANIMATIONS=0</code> / <code>motion.reduced</code></td><td>全局编译裁剪掉动效状态机或运行时瞬切无动效</td><td>极低功耗 E-Ink 或极致尺寸</td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../features/monochrome.html"><small>← 上一篇</small><div>1bpp 单色降级</div></a><a data-dir="next" style="text-align:right" href="../features/fonts-and-i18n.html"><small>下一篇 →</small><div>字体、塑形与多语言</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#工作原理">工作原理</a><a class="toc-l2" href="#典型用法">典型用法</a><a class="toc-l2" href="#配置速查">配置速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

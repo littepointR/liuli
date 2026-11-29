@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MCU 裸机点亮 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link active" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">快速上手 / MCU 裸机点亮</div>
+      <h1 id="裸机芯片点亮与主循环"><a class="anchor-link" href="#裸机芯片点亮与主循环" title="复制小节链接">#</a>裸机芯片点亮与主循环</h1>
+<div class="doc-lead"><p>围绕静态全零放置、八行条带渐进输出与按需低功耗休眠构建可靠固件骨架。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>动态堆</span><strong>零分配</strong></div><div class="spec-pill"><span>初始化数据段</span><strong>零拷贝</strong></div><div class="spec-pill"><span>条带缓冲</span><strong>5120 字节</strong></div><div class="spec-pill"><span>适配架构</span><strong>Cortex-M / ESP32 / RISC-V</strong></div></div>
+<h2 id="接入步骤"><a class="anchor-link" href="#接入步骤" title="复制小节链接">#</a>接入步骤</h2>
+<div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>离线推导真实容量上限</h3><p>使用规划工具静态测量页面节点的实际峰值，自动生成编译期精准容器容量而非手工猜测宏定义：</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell">python tools/build-ui.py <span class="tok-attr">--app</span> apps/settings/Cargo.toml <span class="tok-attr">--plan-only</span> <span class="tok-attr">--offline</span></code></pre></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>静态零初值就位与原地构建</h3><p>把引擎核心存储和条带缓冲放到未初始化静置内存区，并借助未初始化就位构造规避启动时大结构体压垮调用栈：</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> core::mem::<span class="tok-ty">MaybeUninit</span>;
+<span class="tok-kw">use</span> liuli::prelude::*;
+<span class="tok-kw">use</span> liuli_render::dma::<span class="tok-ty">AlignedBand</span>;
+
+<span class="tok-kw">static</span> <span class="tok-kw">mut</span> UI_STORAGE: <span class="tok-ty">Storage</span> = <span class="tok-ty">Storage</span>::ZERO;
+<span class="tok-kw">static</span> <span class="tok-kw">mut</span> BAND_A: <span class="tok-ty">AlignedBand</span>&lt;{ <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt; = <span class="tok-ty">AlignedBand</span>::zeroed();
+<span class="tok-kw">static</span> <span class="tok-kw">mut</span> UI_ENGINE: <span class="tok-ty">MaybeUninit</span>&lt;<span class="tok-ty">Engine</span>&lt;<span class="tok-ty">MyApp</span>, <span class="tok-ty">FontSet</span>&lt;&#x27;<span class="tok-kw">static</span>&gt;&gt;&gt; = <span class="tok-ty">MaybeUninit</span>::uninit();
+
+<span class="tok-kw">let</span> engine = <span class="tok-ty">Engine</span>::new_in_place_with_fonts(
+    <span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> *core::ptr::addr_of_mut!(UI_STORAGE) },
+    <span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> UI_ENGINE },
+    <span class="tok-ty">MyModel</span>::default(),
+    app_fonts(),
+    <span class="tok-ty">Size</span>::new(<span class="tok-num">320</span>, <span class="tok-num">240</span>),
+    clock.now(),
+).expect(<span class="tok-str">&quot;scene fits in static capacity&quot;</span>);</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>挂接显示输出与按需休眠</h3><div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="同步低功耗主循环">同步低功耗主循环</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="显示输出接口实现">显示输出接口实现</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">loop</span> {
+    <span class="tok-kw">let</span> now = clock.now();
+    <span class="tok-kw">while</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>((t, sample)) = input_queue.pop_due(now) {
+        <span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Input</span>(ev) = sample {
+            <span class="tok-kw">let</span> _ = engine.handle_input(ev, <span class="tok-ty">InstantMs</span>(t <span class="tok-kw">as</span> <span class="tok-ty">u64</span>));
+        }
+    }
+    <span class="tok-kw">let</span> _ = engine.tick(now);
+    <span class="tok-kw">let</span> _ = engine.present(&amp;<span class="tok-kw">mut</span> display, &amp;<span class="tok-kw">mut</span> BAND_A.<span class="tok-num">0</span>);
+
+    <span class="tok-kw">match</span> engine.wakeup(clock.now()) {
+        <span class="tok-ty">NextWakeup</span>::<span class="tok-ty">Now</span> =&gt; {}
+        <span class="tok-ty">NextWakeup</span>::<span class="tok-ty">At</span>(t) =&gt; wait_for_interrupt_or_deadline(t),
+        <span class="tok-ty">NextWakeup</span>::<span class="tok-ty">OnEvent</span> =&gt; wait_for_interrupt_until_event(),
+    }
+}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli_render::<span class="tok-ty">DisplaySink</span>;
+<span class="tok-kw">impl</span> <span class="tok-ty">DisplaySink</span> <span class="tok-kw">for</span> <span class="tok-ty">MyDisplay</span> {
+    <span class="tok-kw">type</span> <span class="tok-ty">Error</span> = ();
+    <span class="tok-kw">fn</span> flush_rect(&amp;<span class="tok-kw">mut</span> <span class="tok-kw">self</span>, rect: <span class="tok-ty">Rect</span>, pixels: &amp;[<span class="tok-ty">u16</span>]) -&gt; <span class="tok-ty">Result</span>&lt;(), ()&gt; {
+        <span class="tok-kw">self</span>.set_addr_window(rect.x, rect.y, rect.width, rect.height)?;
+        <span class="tok-kw">self</span>.write_rgb565_pixels(pixels)
+    }
+}</code></pre></div></div></div></div></div></div>
+<h2 id="验收与排障"><a class="anchor-link" href="#验收与排障" title="复制小节链接">#</a>验收与排障</h2>
+<div class="table-wrap"><table><thead><tr><th>现象</th><th>原因</th><th>解决方法</th></tr></thead><tbody><tr data-filterable><td>镜像数据段过大</td><td>自定义全局静态变量初值非零</td><td>改为零值初始化 <code>Storage::ZERO</code> 等全零构造</td></tr><tr data-filterable><td>静置页面仍有周期刷屏信号</td><td>主循环固定延时而未依据唤醒状态休眠</td><td>当 <code>engine.wakeup()</code> 返回 <code>NextWakeup::OnEvent</code> 时彻底挂起等中断</td></tr><tr data-filterable><td>异步传输下调用输入接口阻塞</td><td>后台总线正读取渲染命令</td><td>改用 <code>try_dispatch</code> 与 <code>poll_dma</code>（详见 <a href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a>）</td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../getting-started/desktop.html"><small>← 上一篇</small><div>5 分钟桌面跑通</div></a><a data-dir="next" style="text-align:right" href="../features/transactions.html"><small>下一篇 →</small><div>帧事务与回滚</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#接入步骤">接入步骤</a><a class="toc-l2" href="#验收与排障">验收与排障</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

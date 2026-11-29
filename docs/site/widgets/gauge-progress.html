@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gauge &amp; Progress · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">ArcKnob 弧形旋钮</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link active" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">控件库 / 仪表、图表与表格 / Gauge &amp; Progress</div>
+      <h1 id="仪表盘与加载圈"><a class="anchor-link" href="#仪表盘与加载圈" title="复制小节链接">#</a>仪表盘与加载圈</h1>
+<div class="doc-lead"><p>全整数定点绘制两百七十度表盘、分段报警弧、进度条与跳过布局重建的高效加载动画圈。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>分类</span><strong>仪表与进度</strong></div><div class="spec-pill"><span>节点</span><strong>1</strong></div><div class="spec-pill"><span>状态</span><strong>整数或毫秒时间戳 (零堆)</strong></div><div class="spec-pill"><span>单色</span><strong>细线外框与分段对比</strong></div></div>
+<div class="pg-mount" data-playground="wg-gauge"></div>
+<h2 id="视觉表现"><a class="anchor-link" href="#视觉表现" title="复制小节链接">#</a>视觉表现</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>指针表盘与报警分级</strong><span class="card-badge">仪表外观</span></div><div class="info-card-body"><p>工业表盘以定点三角查表准确绘制刻度与轴针；分段弧支持定义警告与危险起点阈值；进度条自动沿圆角填充展示百分比。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>1bpp 清晰轮廓与空实段</strong><span class="card-badge">二值策略</span></div><div class="info-card-body"><p>单色屏舍去低对比灰弧底轨，降级为一像素细腻圆周外框配实体指针；分段弧通过加长弧节与实心间隔明确标识报警高段位。</p></div></div></div>
+<h2 id="交互方式"><a class="anchor-link" href="#交互方式" title="复制小节链接">#</a>交互方式</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>只读监控与平滑动效</strong><span class="card-badge">数值随动</span></div><div class="info-card-body"><p>仪表组专注实时遥测展示，需用户拨盘调参时请选用<a href="arc-knob.html">弧形旋钮</a>。挂接状态动画后读数跃变会自动丝滑扫针。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>零布局重绘加载圈</strong><span class="card-badge">性能优化</span></div><div class="info-card-body"><p>将加载圈键号纳入仅重绘过滤名单后，每帧转圈扫动直接复用上帧布局几何位置，彻底省去整棵控件树的重测量时间。</p></div></div></div>
+<h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="重绘优化">重绘优化</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="绘制回调">绘制回调</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> ui = <span class="tok-ty">ThemedUi</span>::new(root, theme);
+ui.gauge(<span class="tok-ty">Key</span>(<span class="tok-num">400</span>), <span class="tok-ty">GaugeSpec</span> {
+    min: <span class="tok-num">0</span>, max: <span class="tok-num">100</span>, value: model.load, ticks: <span class="tok-num">6</span>, diameter: <span class="tok-num">88</span>, label: <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;CPU&quot;</span>),
+})?;
+ui.progress_bar(<span class="tok-ty">Key</span>(<span class="tok-num">401</span>), model.load)?;
+ui.spinner(<span class="tok-ty">Key</span>(<span class="tok-num">402</span>), <span class="tok-num">28</span>, now)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// 让加载指示器旋转时跳过 Flexbox 重布局，并开启指针值平滑随动：</span>
+<span class="tok-kw">fn</span> animation_paints_only(k: <span class="tok-ty">Key</span>) -&gt; <span class="tok-ty">bool</span> { k == <span class="tok-ty">Key</span>(<span class="tok-num">402</span>) }</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(_m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, _ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+    <span class="tok-kw">match</span> k {
+        <span class="tok-ty">Key</span>(<span class="tok-num">400</span>) =&gt; paint_gauge(spec, props, canvas),
+        <span class="tok-ty">Key</span>(<span class="tok-num">405</span>) =&gt; paint_segmented_arc_gauge(<span class="tok-num">8</span>, <span class="tok-num">12</span>, <span class="tok-num">7</span>, <span class="tok-num">10</span>, theme.is_monochrome(), props, canvas),
+        <span class="tok-ty">Key</span>(<span class="tok-num">402</span>) =&gt; paint_spinner(now, props, canvas),
+        _ =&gt; <span class="tok-ty">Ok</span>(()),
+    }
+}</code></pre></div></div></div>
+<h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>GaugeSpec</code> / <code>gauge</code> / <code>paint_gauge</code></td><td><code>270°</code> 定点 <code>sin_cos_q12</code> 指针仪表</td><td><code>min</code>/<code>max</code>/<code>value</code>/<code>ticks</code>/<code>diameter</code>/<code>label</code></td></tr><tr data-filterable><td><code>paint_segmented_arc_gauge</code></td><td>分段告警阈值弧形仪表</td><td>设定 <code>warn_from</code> 与 <code>danger_from</code> 自动分段</td></tr><tr data-filterable><td><code>ThemedUi::progress_bar</code> / <code>progress_bar</code> / <code>progress_bar_styled</code></td><td><code>0..=100</code> 百分比进度条</td><td>可注入自定义前后景配色</td></tr><tr data-filterable><td><code>ThemedUi::spinner</code> / <code>spinner</code> / <code>paint_spinner</code></td><td>毫秒时间驱动加载圈</td><td>建议注册 <code>App::animation_paints_only</code> 配 <code>state_motion(MotionState::Value)</code></td></tr></tbody></table></div>
+      <div class="pager"><a data-dir="prev" href="../widgets/rich-text.html"><small>← 上一篇</small><div>RichText 富文本</div></a><a data-dir="next" style="text-align:right" href="../widgets/chart.html"><small>下一篇 →</small><div>Telemetry &amp; Charts</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>
