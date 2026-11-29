@@ -86,16 +86,38 @@ pub fn build(
                 } else {
                     en_name
                 };
+                let mono_swatch = model.display_profile != super::DisplayProfile::FullColor;
+                let swatch_bg = if mono_swatch {
+                    if active {
+                        theme.accent
+                    } else if model.display_profile == super::DisplayProfile::Grayscale {
+                        model.adapt_color(theme, seed_col)
+                    } else {
+                        theme.surface_alt
+                    }
+                } else {
+                    seed_col
+                };
+                let swatch_fg =
+                    if mono_swatch && model.display_profile != super::DisplayProfile::Grayscale {
+                        if active { theme.on_accent } else { theme.text }
+                    } else {
+                        rgb8(255, 255, 255)
+                    };
                 row.button(
                     Key(212 + i as u32),
                     NodeProps {
                         width: Length::Fill(1),
                         height: Length::Px(28),
                         padding: EdgeInsets::symmetric(2, 0),
-                        bg: Some(seed_col),
-                        fg: rgb8(255, 255, 255),
-                        border_color: if active { Some(theme.text) } else { None },
-                        border_width: if active { 2 } else { 0 },
+                        bg: Some(swatch_bg),
+                        fg: swatch_fg,
+                        border_color: if active || mono_swatch {
+                            Some(theme.text)
+                        } else {
+                            None
+                        },
+                        border_width: if active { 2 } else { u8::from(mono_swatch) },
                         radius: theme.shape.radius_md.min(12),
                         font: FontId::Small12,
                         text: TextRef::Static(label),
@@ -349,12 +371,47 @@ pub fn build(
                     },
                 )?;
                 #[cfg(feature = "enhanced")]
-                if !model.reveal_anim.running() && model.rendered_modal() == super::ModalKind::None
+                if !model.reveal_anim.running()
+                    && model.rendered_modal() == super::ModalKind::None
+                    && model.display_profile == super::DisplayProfile::FullColor
                 {
                     st.decorate(Key(268), fluent::acrylic_surface(variant))?;
                 }
             }
         }
+
+        // Display profile switcher (FullColor / Grayscale / Monochrome 1-bit Dark & Light)
+        st.row(
+            Key(281),
+            NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Content)
+                .gap(4),
+            |r| {
+                const PROFILES_ZH: [&str; 4] = ["实色", "淡色", "单深", "单浅"];
+                const PROFILES_EN: [&str; 4] = ["RGB", "Gray", "1b-D", "1b-L"];
+                for (i, &p) in super::DisplayProfile::ALL.iter().enumerate() {
+                    let active = model.display_profile == p;
+                    let bv = if active {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Secondary
+                    };
+                    let lbl = if zh { PROFILES_ZH[i] } else { PROFILES_EN[i] };
+                    r.button(
+                        Key(282 + i as u32),
+                        model
+                            .styled_button(bv, theme)
+                            .width(Length::Fill(1))
+                            .height(Length::Px(26))
+                            .padding(EdgeInsets::symmetric(2, 0))
+                            .font(FontId::Small12)
+                            .text(TextRef::Static(lbl)),
+                    )?;
+                }
+                Ok(())
+            },
+        )?;
 
         // Bottom Sheet launcher shared across all theme stages
         st.button(

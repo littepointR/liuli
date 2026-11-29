@@ -1,9 +1,96 @@
 use super::{DemoTheme, ShowcaseModel, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, ChartSeries, GaugeSpec, TextSpan, Theme, gauge, paint_bar_chart, paint_gauge,
-    paint_multi_line_chart, paint_rich_text, paint_spinner, rgb8, rich_text, spinner,
+    ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, GaugeSpec, RichTextOptions,
+    TextSpan, Theme, ThresholdBand, gauge, hit_test_rich_text, paint_bar_chart, paint_donut_chart,
+    paint_gauge, paint_rich_text_with, paint_spinner, paint_status_grid, paint_telemetry_chart,
+    paint_waveform, rgb8, spinner,
 };
+
+fn build_overview_spans<'a>(
+    zh: bool,
+    width: u32,
+    load_str: &'a str,
+    temp_str: &'a str,
+    on_accent: Rgb565,
+    fg: Rgb565,
+    accent: Rgb565,
+) -> [TextSpan<'a>; 6] {
+    let wide = width >= 560;
+    let compact = width < 380;
+    [
+        TextSpan::badge(if zh { "实时" } else { "LIVE" }, on_accent, accent),
+        TextSpan::new(if compact {
+            " "
+        } else if zh {
+            " 负载 "
+        } else {
+            " Load "
+        })
+        .with_color(fg)
+        .with_icon(IconKind::Gauge),
+        TextSpan::new(load_str).with_color(accent).with_bold(true),
+        TextSpan::new(if compact {
+            " "
+        } else if zh {
+            " 温度 "
+        } else {
+            " Temp "
+        })
+        .with_color(fg)
+        .with_icon(IconKind::Thermometer),
+        TextSpan::new(temp_str).with_color(rgb8(245, 158, 11)),
+        TextSpan::new(if wide {
+            if zh { " 切换图表" } else { " Chart" }
+        } else {
+            " [+]"
+        })
+        .with_color(accent)
+        .with_underline(true)
+        .with_link(1),
+    ]
+}
+
+pub fn rich_text_hit(model: &ShowcaseModel, ev: PointerEvent) -> Option<u16> {
+    let theme = model.theme();
+    let mut buf = super::StackBuf::<24>::new();
+    let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}%", model.load));
+    let mut tbuf = super::StackBuf::<24>::new();
+    let _ = core::fmt::Write::write_fmt(&mut tbuf, format_args!("{}C", model.temp));
+    let spans = build_overview_spans(
+        model.is_zh(),
+        model.viewport.width,
+        buf.as_str(),
+        tbuf.as_str(),
+        theme.on_accent,
+        theme.text,
+        theme.accent,
+    );
+    let opts = RichTextOptions::DEFAULT
+        .with_max_lines(2, true)
+        .with_mono(theme.is_monochrome());
+    let small = Lf4Font::from_bytes(super::SHOWCASE_SMALL_LF4).ok();
+    if let Some(small_f) = small {
+        let fonts = FontSet::new(model.body_font, small_f);
+        hit_test_rich_text(
+            Some(&fonts),
+            &spans,
+            model.body_font(),
+            ev.size.width,
+            opts,
+            ev.local,
+        )
+    } else {
+        hit_test_rich_text(
+            Some(&model.body_font),
+            &spans,
+            model.body_font(),
+            ev.size.width,
+            opts,
+            ev.local,
+        )
+    }
+}
 
 pub fn build(
     model: &ShowcaseModel,
@@ -44,14 +131,23 @@ pub fn build(
             .smooth_corners(model.theme_style == DemoTheme::Ios),
         |top| {
             spinner(top, Key(102), spin_sz, model.spinner_ms(), theme)?;
-            rich_text(
-                top,
+            top.custom(
                 Key(103),
-                Length::Fill(1),
-                if inline_spark { 34 } else { 30 },
-                theme,
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Px(36))
+                    .fg(theme.text)
+                    .bg(theme.colors.surface_raised)
+                    .accent(theme.accent)
+                    .font(model.body_font())
+                    .pointer_capture(PointerCaptureMode::LockX),
             )?;
-            top.set_custom_rev(Key(103), model.sample_rev)?;
+            let rev103 = model
+                .sample_rev
+                .wrapping_mul(31)
+                .wrapping_add(u32::from(model.overview_chart_mode) + 1)
+                .max(1);
+            top.set_custom_rev(Key(103), rev103)?;
             if inline_spark {
                 let spark_w = (w * 165 / 1000).clamp(90, 200);
                 top.sparkline(
@@ -235,11 +331,18 @@ pub fn build(
                     .height(chart_h)
                     .padding(EdgeInsets::all(6))
                     .bg(theme.colors.surface_raised)
+                    .fg(theme.text)
+                    .accent(theme.accent)
                     .border(theme.border, 1)
-                    .radius(theme.shape.radius_md.min(12)),
+                    .radius(theme.shape.radius_md.min(12))
+                    .pointer_capture(PointerCaptureMode::LockX),
             )?;
             let rev = model.overview_anim.revision();
-            charts.set_custom_rev(Key(120), rev)?;
+            let rev120 = rev
+                .wrapping_mul(31)
+                .wrapping_add(model.chart_cursor.map_or(0, |i| i as u32 + 1))
+                .max(1);
+            charts.set_custom_rev(Key(120), rev120)?;
             charts.custom(
                 Key(121),
                 NodeProps::new()
@@ -247,10 +350,17 @@ pub fn build(
                     .height(chart_h)
                     .padding(EdgeInsets::all(6))
                     .bg(theme.colors.surface_raised)
+                    .fg(theme.text)
+                    .accent(theme.accent)
                     .border(theme.border, 1)
-                    .radius(theme.shape.radius_md.min(12)),
+                    .radius(theme.shape.radius_md.min(12))
+                    .clickable(true),
             )?;
-            charts.set_custom_rev(Key(121), rev)?;
+            let rev121 = rev
+                .wrapping_mul(31)
+                .wrapping_add(u32::from(model.overview_chart_mode) + 1)
+                .max(1);
+            charts.set_custom_rev(Key(121), rev121)?;
             let _ = zh;
             Ok(())
         },
@@ -264,6 +374,8 @@ pub fn paint(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let zh = model.is_zh();
+    let theme = model.theme();
+    let mono = theme.is_monochrome();
     match key.0 {
         102 => paint_spinner(model.spinner_ms(), props, canvas),
         103 => {
@@ -271,13 +383,19 @@ pub fn paint(
             let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}%", model.load));
             let mut tbuf = super::StackBuf::<24>::new();
             let _ = core::fmt::Write::write_fmt(&mut tbuf, format_args!("{}C", model.temp));
-            let spans = [
-                TextSpan::new(if zh { "负载 " } else { "Load " }).with_color(props.fg),
-                TextSpan::new(buf.as_str()).with_color(props.accent),
-                TextSpan::new(if zh { "  温度 " } else { "  Temp " }).with_color(props.fg),
-                TextSpan::new(tbuf.as_str()).with_color(rgb8(245, 158, 11)),
-            ];
-            paint_rich_text(&spans, props, canvas)
+            let spans = build_overview_spans(
+                zh,
+                model.viewport.width,
+                buf.as_str(),
+                tbuf.as_str(),
+                theme.on_accent,
+                props.fg,
+                props.accent,
+            );
+            let opts = RichTextOptions::DEFAULT
+                .with_max_lines(2, true)
+                .with_mono(mono);
+            paint_rich_text_with(&spans, opts, props, canvas)
         }
         110 => paint_gauge(
             GaugeSpec {
@@ -311,24 +429,86 @@ pub fn paint(
             };
             let s1 = ChartSeries {
                 name: if zh { "温度" } else { "Temp" },
-                color: rgb8(245, 158, 11),
+                color: model.adapt_color(theme, rgb8(245, 158, 11)),
                 values: model.overview_anim.chart_b.values(),
             };
-            paint_multi_line_chart(&[s0, s1], 0, 100, props, canvas)
+            let mut axis = ChartAxisSpec::DEFAULT
+                .with_range(0, 100)
+                .with_x_labels(&["1", "4", "8"])
+                .with_mono(mono);
+            axis.y_ticks = 2;
+            paint_telemetry_chart(
+                &[s0, s1],
+                axis,
+                Some(
+                    ThresholdBand::new(model.adapt_color(theme, rgb8(239, 68, 68))).with_upper(80),
+                ),
+                ChartCursor {
+                    sample_index: model.chart_cursor,
+                },
+                props,
+                canvas,
+            )
         }
-        121 => {
-            let s0 = ChartSeries {
-                name: if zh { "实时" } else { "Avg" },
-                color: rgb8(64, 172, 255),
-                values: &model.overview_anim.chart_a.values()[..5],
-            };
-            let s1 = ChartSeries {
-                name: if zh { "最高" } else { "Peak" },
-                color: rgb8(64, 214, 164),
-                values: &model.overview_anim.chart_b.values()[..5],
-            };
-            paint_bar_chart(&[s0, s1], 0, 100, props, canvas)
-        }
+        121 => match model.overview_chart_mode % 4 {
+            0 => {
+                let s0 = ChartSeries {
+                    name: if zh { "实时" } else { "Avg" },
+                    color: if mono {
+                        props.accent
+                    } else {
+                        model.adapt_color(theme, rgb8(64, 172, 255))
+                    },
+                    values: &model.overview_anim.chart_a.values()[..5],
+                };
+                let s1 = ChartSeries {
+                    name: if zh { "最高" } else { "Peak" },
+                    color: if mono {
+                        props.fg
+                    } else {
+                        model.adapt_color(theme, rgb8(64, 214, 164))
+                    },
+                    values: &model.overview_anim.chart_b.values()[..5],
+                };
+                paint_bar_chart(&[s0, s1], 0, 100, props, canvas)
+            }
+            1 => {
+                let mut buf = super::StackBuf::<16>::new();
+                let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}%", model.load));
+                let idle = (100 - model.load).max(10) as u16;
+                let slices = [
+                    DonutSlice {
+                        label: if zh { "负载" } else { "Load" },
+                        value: model.load.max(1) as u16,
+                        color: props.accent,
+                    },
+                    DonutSlice {
+                        label: if zh { "温度" } else { "Temp" },
+                        value: model.temp.max(1) as u16,
+                        color: model.adapt_color(theme, rgb8(245, 158, 11)),
+                    },
+                    DonutSlice {
+                        label: "Idle",
+                        value: idle,
+                        color: model.adapt_color(theme, rgb8(64, 214, 164)),
+                    },
+                ];
+                paint_donut_chart(&slices, 58, buf.as_str(), mono, props, canvas)
+            }
+            2 => paint_waveform(&model.waveform, -100, 100, true, mono, props, canvas),
+            _ => paint_status_grid(
+                2,
+                6,
+                &[85, 22, 40, 62, 18, 92, 35, 10, 58, 72, 28, 45],
+                0,
+                100,
+                model.adapt_color(theme, rgb8(34, 197, 94)),
+                model.adapt_color(theme, rgb8(239, 68, 68)),
+                mono,
+                props,
+                canvas,
+            ),
+        },
         _ => Ok(()),
     }
 }

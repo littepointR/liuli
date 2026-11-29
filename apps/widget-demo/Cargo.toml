@@ -10,13 +10,14 @@ description = "Interactive UI feature gallery and Spool recorder example for des
 capacity-example = "widget-demo-capacity"
 
 [dependencies]
-liuli-menu-demo = { path = "../liuli-menu-demo", version = "=1.0.0" }
+liuli-menu-demo = { path = "../menu-demo", version = "=1.0.0" }
 liuli = { workspace = true, features = ["design-system"] }
-liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets", features = ["design-system", "menu-motion"] }
-liuli-themes = { version = "=1.0.0", path = "../../crates/liuli-themes", default-features = false }
-liuli-sim = { version = "=1.0.0", path = "../../host/liuli-sim", optional = true, default-features = false }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["design-system", "menu-motion"] }
+liuli-themes = { version = "=1.0.0", path = "../../crates/themes", default-features = false }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", optional = true, default-features = false }
 
 [features]
+layer-pool = ["liuli/layer-pool","liuli-sim?/layer-pool"]
 part-painters = ["liuli/part-painters"]
 desktop = ["dep:liuli-sim"]
 enhanced = ["liuli/enhanced", "liuli-widgets/flow-elevation", "liuli-themes/layers"]

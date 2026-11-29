@@ -383,84 +383,104 @@ fn glass_tint_only_and_press_depth_off_and_rounded_focus_match_reference() {
         }
     }
 
-    let mut storage = Storage::new();
-    let mut app = AppSession::<ConfigurableSurface>::new(
-        &mut storage,
-        Cfg {
-            tint_alpha: 8,
-            blur: 0,
-            press_depth: PressDepth::OFF,
-            rounded_focus: true,
-        },
-        fonts(),
-        Size::new(140, 100),
-        InstantMs(0),
-        true,
-    )
-    .unwrap();
-    // Zero-blur tint-only glass saves backdrop allocation while tinting underlying pixels.
-    assert!(app.engine().active_commands().cached_layer_bytes() > 0);
-    // Pixel (90, 42) is inside Key(4) tinted glass (0..100, 0..48) outside Key(5) (0..80, 0..32).
-    let tint_pixel = app.screen().pixel(90, 42);
-    assert_ne!(tint_pixel, app.screen().pixel(135, 95));
+    #[cfg(feature = "layer-pool")]
+    let backends = [false, true];
+    #[cfg(not(feature = "layer-pool"))]
+    let backends = [false];
+    for blocked in backends {
+        #[cfg(not(feature = "layer-pool"))]
+        let _ = blocked;
+        let mut storage = Storage::new();
+        #[cfg(feature = "layer-pool")]
+        if blocked {
+            use liuli::core::layer_memory::{BlockLayout, LayerMemory};
+            storage
+                .configure_layer_memory(
+                    LayerMemory::blocks(
+                        BlockLayout::from_byte_budgets(64, 64 * 1024, 16 * 1024).unwrap(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        let mut app = AppSession::<ConfigurableSurface>::new(
+            &mut storage,
+            Cfg {
+                tint_alpha: 8,
+                blur: 0,
+                press_depth: PressDepth::OFF,
+                rounded_focus: true,
+            },
+            fonts(),
+            Size::new(140, 100),
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        // Zero-blur tint-only glass saves backdrop allocation while tinting underlying pixels.
+        assert!(app.engine().active_commands().cached_layer_bytes() > 0);
+        // Pixel (90, 42) is inside Key(4) tinted glass (0..100, 0..48) outside Key(5) (0..80, 0..32).
+        let tint_pixel = app.screen().pixel(90, 42);
+        assert_ne!(tint_pixel, app.screen().pixel(135, 95));
 
-    // Turning PressDepth::OFF keeps shadow pixels (at (50, 52) below Key(4)) unchanged while Key(5) is pressed.
-    let id = PointerId(0);
-    let shadow_before = app.screen().pixel(50, 52);
-    app.step(
-        InstantMs(16),
-        Some(RawInput::PointerDown {
-            id,
-            pos: Point::new(10, 10),
-        }),
-        true,
-    )
-    .unwrap();
-    app.step(InstantMs(150), None, true).unwrap();
-    assert_eq!(shadow_before, app.screen().pixel(50, 52));
-    app.step(
-        InstantMs(166),
-        Some(RawInput::PointerUp {
-            id,
-            pos: Point::new(10, 10),
-        }),
-        true,
-    )
-    .unwrap();
+        // Turning PressDepth::OFF keeps shadow pixels (at (50, 52) below Key(4)) unchanged while Key(5) is pressed.
+        let id = PointerId(0);
+        let shadow_before = app.screen().pixel(50, 52);
+        app.step(
+            InstantMs(16),
+            Some(RawInput::PointerDown {
+                id,
+                pos: Point::new(10, 10),
+            }),
+            true,
+        )
+        .unwrap();
+        app.step(InstantMs(150), None, true).unwrap();
+        assert_eq!(shadow_before, app.screen().pixel(50, 52));
+        app.step(
+            InstantMs(166),
+            Some(RawInput::PointerUp {
+                id,
+                pos: Point::new(10, 10),
+            }),
+            true,
+        )
+        .unwrap();
 
-    // Rounded focus + blur + custom fast PressDepth all verify against reference fullscreen and shrink shadow.
-    app.message(
-        InstantMs(200),
-        Cfg {
-            tint_alpha: 7,
-            blur: 4,
-            press_depth: PressDepth::custom(60, 30, Easing::Linear),
-            rounded_focus: true,
-        },
-        true,
-    )
-    .unwrap();
-    let shadow_unpressed = app.screen().pixel(50, 52);
-    app.step(
-        InstantMs(216),
-        Some(RawInput::PointerDown {
-            id,
-            pos: Point::new(10, 10),
-        }),
-        true,
-    )
-    .unwrap();
-    app.step(InstantMs(260), None, true).unwrap();
-    assert_ne!(
-        shadow_unpressed,
-        app.screen().pixel(50, 52),
-        "custom PressDepth must shrink shadow when held"
-    );
-    assert_ne!(
-        app.screen().pixel(90, 42),
-        app.screen().pixel(135, 95),
-        "blurred + tinted glass must differ from raw root background"
-    );
+        // Rounded focus + blur + custom fast PressDepth all verify against reference fullscreen and shrink shadow.
+        app.message(
+            InstantMs(200),
+            Cfg {
+                tint_alpha: 7,
+                blur: 4,
+                press_depth: PressDepth::custom(60, 30, Easing::Linear),
+                rounded_focus: true,
+            },
+            true,
+        )
+        .unwrap();
+        let shadow_unpressed = app.screen().pixel(50, 52);
+        app.step(
+            InstantMs(216),
+            Some(RawInput::PointerDown {
+                id,
+                pos: Point::new(10, 10),
+            }),
+            true,
+        )
+        .unwrap();
+        app.step(InstantMs(260), None, true).unwrap();
+        assert_ne!(
+            shadow_unpressed,
+            app.screen().pixel(50, 52),
+            "custom PressDepth must shrink shadow when held"
+        );
+        assert_ne!(
+            app.screen().pixel(90, 42),
+            app.screen().pixel(135, 95),
+            "blurred + tinted glass must differ from raw root background"
+        );
+    }
 }
 
 #[cfg(feature = "enhanced")]

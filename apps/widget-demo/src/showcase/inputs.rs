@@ -1,9 +1,12 @@
 use super::{ShowcaseModel, i18n};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, InputMode, TabLayout, TabPage, Tabs, Theme, anchored_dropdown_with_presence,
-    multi_line_editor, paint_multi_line_editor, paint_roller, paint_soft_keyboard, paint_text_box,
-    roller, soft_keyboard, text_box_with_focus,
+    ButtonVariant, InputMode, SpinBoxSpec, TabLayout, TabPage, Tabs, Theme,
+    anchored_dropdown_with_presence, color_temp_slider, date_picker, ipv4_input, multi_line_editor,
+    paint_color_temp_slider, paint_date_picker, paint_ipv4_input, paint_multi_line_editor,
+    paint_range_slider, paint_roller, paint_soft_keyboard, paint_spin_box, paint_text_box,
+    paint_time_picker, paint_weekday_repeat, range_slider, roller, soft_keyboard, spin_box,
+    text_box_with_focus, time_picker, weekday_repeat,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -12,13 +15,14 @@ pub enum InputSub {
     #[default]
     Keyboard = 0,
     Pickers = 1,
+    Structured = 2,
 }
 
 impl InputSub {
-    pub const ALL: [Self; 2] = [Self::Keyboard, Self::Pickers];
+    pub const ALL: [Self; 3] = [Self::Keyboard, Self::Pickers, Self::Structured];
 }
 
-pub fn sub_pages(model: &ShowcaseModel) -> [TabPage<InputSub, ShowcaseModel>; 2] {
+pub fn sub_pages(model: &ShowcaseModel) -> [TabPage<InputSub, ShowcaseModel>; 3] {
     let c = i18n::copy(model.locale);
     [
         TabPage::new(
@@ -33,6 +37,12 @@ pub fn sub_pages(model: &ShowcaseModel) -> [TabPage<InputSub, ShowcaseModel>; 2]
             TextRef::Static(c.input_tabs[1]),
             build_pickers,
         ),
+        TabPage::new(
+            InputSub::Structured,
+            Key(703),
+            TextRef::Static(c.input_tabs[2]),
+            build_structured,
+        ),
     ]
 }
 
@@ -43,16 +53,7 @@ pub fn build(
 ) -> Result<(), BuildError> {
     let pages = sub_pages(model);
     let tabs = Tabs::new(&pages, model.input_sub)?;
-    tabs.header(
-        ui,
-        Key(700),
-        if model.viewport.width < 320 {
-            TabLayout::Wrap { max_rows: 1 }
-        } else {
-            TabLayout::Scroll
-        },
-        super::subtab_theme(theme),
-    )?;
+    tabs.header(ui, Key(700), TabLayout::Scroll, super::subtab_theme(theme))?;
     tabs.panel(
         ui,
         Key(705),
@@ -78,6 +79,7 @@ fn build_keyboard(
                 .width(Length::Fill(1))
                 .height(Length::Fill(1))
                 .gap(6)
+                .accent(theme.accent)
                 .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
             |inner| build_keyboard_inner(model, theme, inner),
         );
@@ -178,6 +180,7 @@ fn build_pickers(
                 .width(Length::Fill(1))
                 .height(Length::Fill(1))
                 .gap(6)
+                .accent(theme.accent)
                 .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
             |inner| build_pickers_inner(model, theme, inner),
         );
@@ -312,6 +315,91 @@ fn build_pickers_inner(
     )
 }
 
+fn build_structured(
+    model: &ShowcaseModel,
+    theme: Theme,
+    ui: &mut Children<'_, '_>,
+) -> Result<(), BuildError> {
+    if model.scrollable() || model.viewport.height < 420 {
+        return ui.scroll_y(
+            Key(770),
+            NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Fill(1))
+                .gap(6)
+                .accent(theme.accent)
+                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
+            |inner| build_structured_inner(model, theme, inner),
+        );
+    }
+    build_structured_inner(model, theme, ui)
+}
+
+fn build_structured_inner(
+    model: &ShowcaseModel,
+    theme: Theme,
+    ui: &mut Children<'_, '_>,
+) -> Result<(), BuildError> {
+    let picker_h = if model.viewport.height < 340 { 42 } else { 78 };
+    super::sections(
+        model,
+        ui,
+        Key(771),
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Content)
+            .gap(8),
+        |r| {
+            spin_box(r, Key(772), model.spin_box, Length::Fill(1), theme)?;
+            ipv4_input(r, Key(773), model.ipv4_input, Length::Fill(1), theme)
+        },
+    )?;
+
+    super::sections(
+        model,
+        ui,
+        Key(774),
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Content)
+            .gap(8),
+        |r| {
+            date_picker(
+                r,
+                Key(775),
+                model.date_picker,
+                Length::Fill(1),
+                picker_h,
+                theme,
+            )?;
+            time_picker(
+                r,
+                Key(776),
+                model.time_picker,
+                Length::Fill(1),
+                picker_h,
+                theme,
+            )
+        },
+    )?;
+
+    weekday_repeat(ui, Key(777), model.weekday_repeat, Length::Fill(1), theme)?;
+
+    super::sections(
+        model,
+        ui,
+        Key(778),
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Content)
+            .gap(8),
+        |r| {
+            range_slider(r, Key(779), model.range_slider, Length::Fill(1), theme)?;
+            color_temp_slider(r, Key(780), model.kelvin, 2700, 6500, theme)
+        },
+    )
+}
+
 pub fn paint(
     model: &ShowcaseModel,
     key: Key,
@@ -337,6 +425,25 @@ pub fn paint(
             canvas,
         ),
         240 => paint_multi_line_editor(&model.editor, props, canvas.state, canvas),
+        772 => paint_spin_box(
+            model.spin_box,
+            SpinBoxSpec::DEFAULT.with_suffix(" Hz"),
+            props,
+            canvas.state,
+            canvas,
+        ),
+        773 => paint_ipv4_input(model.ipv4_input, props, canvas.state, canvas),
+        775 => paint_date_picker(model.date_picker, props, canvas.state, canvas),
+        776 => paint_time_picker(model.time_picker, props, canvas.state, canvas),
+        777 => paint_weekday_repeat(
+            model.weekday_repeat,
+            Some(["M", "T", "W", "T", "F", "S", "S"]),
+            props,
+            canvas.state,
+            canvas,
+        ),
+        779 => paint_range_slider(model.range_slider, props, canvas.state, canvas),
+        780 => paint_color_temp_slider(props, canvas.state, canvas),
         #[cfg(feature = "enhanced")]
         745 => {
             if let Some(f) = &model.shaped {

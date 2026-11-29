@@ -10,11 +10,11 @@ capacity-example = "alarms-capacity"
 
 [dependencies]
 liuli.workspace = true
-liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets" }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets" }
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing"] }
-liuli-sim = { version = "=1.0.0", path = "../../host/liuli-sim", default-features = false }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false }
 
 [features]
 scene-planner = ["liuli/scene-planner"]

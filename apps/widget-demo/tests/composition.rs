@@ -172,7 +172,16 @@ impl App for Consumer {
                 },
             )?;
             if m.nested {
-                root.decorate(Key(1), SurfaceStyle::FLAT.with_composition(&OUTER))?
+                let mut style = SurfaceStyle::FLAT.with_composition(&OUTER);
+                if m.content {
+                    style = style.with_layer(
+                        Layer::OPAQUE
+                            .with_backdrop_radius(3)
+                            .with_noise(2)
+                            .with_scale_permille(925),
+                    );
+                }
+                root.decorate(Key(1), style)?
             }
             Ok(())
         })
@@ -518,4 +527,69 @@ fn open_paths_close_for_fill_and_preserve_their_stroke() {
         0
     );
     assert!(PreparedPath::<1>::prepare(&verbs, 8).is_err());
+}
+
+#[cfg(all(feature = "layer-pool", feature = "enhanced"))]
+#[test]
+fn shared_layer_budget_rolls_back_only_the_failed_candidate() {
+    use liuli::core::layer_memory::LayerMemory;
+    let model = Model {
+        offset: 4,
+        content: true,
+        nested: false,
+    };
+    // Measure one consumer through its public interface, then grant exactly two
+    // such generations. A larger outer group must fail after a partial build.
+    let demand = {
+        let mut storage = Storage::new();
+        let m = LayerMemory::contiguous(64 * 1024);
+        storage.configure_layer_memory(m.clone()).unwrap();
+        let _app = AppSession::<Consumer>::new(
+            &mut storage,
+            model,
+            showcase_fonts().unwrap(),
+            Size::new(56, 48),
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        m.stats().occupied_bytes
+    };
+    assert!(demand > 0);
+    use liuli::core::layer_memory::BlockLayout;
+    for memory in [
+        LayerMemory::contiguous(demand * 2),
+        LayerMemory::blocks(BlockLayout {
+            block_bytes: 128,
+            rgb_blocks: 24,
+            alpha_blocks: 6,
+        })
+        .unwrap(),
+    ] {
+        let mut model = model;
+        let mut storage = Storage::new();
+        storage.configure_layer_memory(memory.clone()).unwrap();
+        let mut app = AppSession::<Consumer>::new(
+            &mut storage,
+            model,
+            showcase_fonts().unwrap(),
+            Size::new(56, 48),
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        let occupied = memory.stats().occupied_bytes;
+        let before = app.screen().words().to_vec();
+        model.nested = true;
+        assert!(app.message(InstantMs(8), model, true).is_err());
+        assert!(app.engine().view_pending());
+        assert_eq!(memory.stats().occupied_bytes, occupied);
+        assert!(memory.stats().last_shortage.is_some());
+        assert_eq!(app.screen().words(), &before);
+        model.nested = false;
+        model.offset = 10;
+        app.recover(InstantMs(16), |m| *m = model).unwrap();
+        assert!(!app.engine().view_pending());
+        assert_ne!(app.screen().words(), &before);
+    }
 }

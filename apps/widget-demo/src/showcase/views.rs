@@ -3,8 +3,9 @@ use core::num::NonZeroU16;
 use liuli::prelude::*;
 use liuli_menu_demo::{PAGE, Values, with_menu};
 use liuli_widgets::{
-    ButtonVariant, TabLayout, TabPage, Tabs, Theme, data_table, paint_overscroll_glow, rgb8,
-    virtual_list_with_policy,
+    BannerKind, ButtonVariant, TabLayout, TabPage, Tabs, Theme, TreeNodeSpec, banner, data_table,
+    paint_overscroll_glow, paint_qr_code, paint_tree_row, paint_wizard_steps, qr_code, rgb8,
+    softkey_bar, tree_row, virtual_list_with_policy, wizard_steps,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -98,6 +99,7 @@ fn build_list_snap(
                 .width(Length::Fill(1))
                 .height(Length::Fill(1))
                 .gap(6)
+                .accent(theme.accent)
                 .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
             |inner| build_list_snap_inner(model, theme, inner),
         );
@@ -230,6 +232,7 @@ fn build_list_snap_inner(
                     .height(Length::Fill(1))
                     .padding(EdgeInsets::all(4))
                     .bg(theme.surface)
+                    .accent(theme.accent)
                     .border(theme.border, 1)
                     .radius(theme.shape.radius_md.min(10)),
                 |sx| {
@@ -242,13 +245,20 @@ fn build_list_snap_inner(
                         |cards| {
                             for (i, &(zh_lbl, en_lbl, col)) in i18n::SCROLL_CARDS.iter().enumerate()
                             {
+                                let mono_card =
+                                    model.display_profile != super::DisplayProfile::FullColor;
                                 cards.label(
                                     Key(452 + i as u32),
                                     NodeProps::new()
                                         .width(Length::Px(card_w.into()))
                                         .height(Length::Fill(1))
-                                        .bg(col)
-                                        .fg(rgb8(248, 250, 252))
+                                        .bg(model.adapt_color(theme, col))
+                                        .fg(if mono_card {
+                                            theme.text
+                                        } else {
+                                            rgb8(248, 250, 252)
+                                        })
+                                        .border(theme.border, u8::from(theme.is_monochrome()))
                                         .radius(6)
                                         .font(model.body_font())
                                         .text(TextRef::Static(if zh { zh_lbl } else { en_lbl }))
@@ -377,6 +387,7 @@ fn build_coord_scroll(
                     .height(Length::Fill(1))
                     .padding(EdgeInsets::all(4))
                     .gap(6)
+                    .accent(theme.accent)
                     .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
                 |list| {
                     for idx in 0..2usize {
@@ -458,13 +469,14 @@ fn build_table_flex(
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
-    if model.viewport.height < 380 {
+    if model.scrollable() || model.viewport.height < 420 {
         return ui.scroll_y(
             Key(559),
             NodeProps::new()
                 .width(Length::Fill(1))
                 .height(Length::Fill(1))
                 .gap(6)
+                .accent(theme.accent)
                 .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
             |inner| build_table_flex_inner(model, theme, inner),
         );
@@ -478,6 +490,59 @@ fn build_table_flex_inner(
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
     let zh = model.is_zh();
+    let hmi = ui.variant_with(model.hmi_stage, 2, |i| i == 1);
+    if hmi {
+        let steps: [&str; 3] = if zh {
+            ["采样", "诊断", "输出"]
+        } else {
+            ["Sample", "Diag", "QR"]
+        };
+        wizard_steps(ui, Key(591), &steps, model.wizard_step, 28, theme)?;
+        banner(
+            ui,
+            592,
+            BannerKind::Info,
+            TextRef::Static(if zh {
+                "实时诊断已启用"
+            } else {
+                "Diagnostics active"
+            }),
+            Some(TextRef::Static(if zh { "切换" } else { "Step" })),
+            theme,
+        )?;
+        let qr_side = if model.viewport.height < 320 { 68 } else { 84 };
+        ui.row(
+            Key(577),
+            NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Content)
+                .gap(8)
+                .align_cross(Align::Center),
+            |r| {
+                let node_lbl = if zh {
+                    "主节点 · 采样"
+                } else {
+                    "Node · Telemetry"
+                };
+                tree_row(
+                    r,
+                    Key(578),
+                    TreeNodeSpec::new(TextRef::Static(node_lbl), 0)
+                        .with_children(true, model.tree_expanded)
+                        .with_selected(true),
+                    theme,
+                )?;
+                qr_code(r, Key(579), &model.qr, qr_side, theme)
+            },
+        )?;
+        let softkeys: [&'static str; 3] = if zh {
+            ["左选", "启用", "切换表格"]
+        } else {
+            ["Prev", "Step", "Table"]
+        };
+        return softkey_bar(ui, 596, &softkeys, Some(model.wizard_step as usize), theme);
+    }
+
     let cols = if zh {
         &i18n::TABLE_COLS_ZH
     } else {
@@ -536,17 +601,24 @@ fn build_table_flex_inner(
             .border(theme.border, 1)
             .radius(theme.shape.radius_md.min(10)),
         |stage| {
-            for (i, col) in [theme.accent, rgb8(28, 138, 122), rgb8(178, 102, 46)]
-                .into_iter()
-                .enumerate()
-            {
+            let pad_cols = [
+                theme.accent,
+                model.adapt_color(theme, rgb8(28, 138, 122)),
+                model.adapt_color(theme, rgb8(178, 102, 46)),
+            ];
+            for (i, col) in pad_cols.into_iter().enumerate() {
                 stage.label(
                     Key(587 + i as u32),
                     NodeProps::new()
                         .width(Length::Px(pad_w))
                         .height(Length::Fill(1))
                         .bg(col)
-                        .fg(rgb8(255, 255, 255))
+                        .fg(if theme.is_monochrome() {
+                            if i == 0 { theme.on_accent } else { theme.text }
+                        } else {
+                            rgb8(255, 255, 255)
+                        })
+                        .border(theme.border, u8::from(theme.is_monochrome()))
                         .radius(6)
                         .font(FontId::Small12)
                         .text(TextRef::Static(["A", "B", "C"][i]))
@@ -556,6 +628,21 @@ fn build_table_flex_inner(
             }
             model.flex_pads.apply(stage)
         },
+    )?;
+
+    ui.button(
+        Key(590),
+        model
+            .styled_button(ButtonVariant::Outline, theme)
+            .width(Length::Fill(1))
+            .height(Length::Px(26))
+            .padding(EdgeInsets::symmetric(8, 0))
+            .font(FontId::Small12)
+            .text(TextRef::Static(if zh {
+                "诊断选单 · QR"
+            } else {
+                "HMI & QR"
+            })),
     )
 }
 
@@ -565,9 +652,35 @@ pub fn paint(
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
-    if key == Key(545) {
-        let (top_g, bot_g) = model.scroll_anim.glow.intensity();
-        return paint_overscroll_glow(canvas, canvas.size(), props.accent, top_g, bot_g);
+    match key.0 {
+        545 => {
+            let (top_g, bot_g) = model.scroll_anim.glow.intensity();
+            paint_overscroll_glow(canvas, canvas.size(), props.accent, top_g, bot_g)
+        }
+        591 => {
+            let steps: [&str; 3] = if model.is_zh() {
+                ["采样", "诊断", "输出"]
+            } else {
+                ["Sample", "Diag", "QR"]
+            };
+            paint_wizard_steps(&steps, model.wizard_step, 0, props, canvas)
+        }
+        578 => {
+            let lbl = if model.is_zh() {
+                "主节点 · 采样"
+            } else {
+                "Node · Telemetry"
+            };
+            paint_tree_row(
+                TreeNodeSpec::new(TextRef::Static(lbl), 0)
+                    .with_children(true, model.tree_expanded)
+                    .with_selected(true),
+                props,
+                canvas.state,
+                canvas,
+            )
+        }
+        579 => paint_qr_code(&model.qr, 2, props, canvas),
+        _ => Ok(()),
     }
-    Ok(())
 }

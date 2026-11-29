@@ -7,9 +7,9 @@ use liuli::prelude::*;
 use liuli_sim::preview::replay_trace;
 use liuli_sim::session::AppSession;
 use liuli_widget_demo::showcase::{
-    CurvePreset, DemoTheme, InputSub, ModalKind, MotionPreset, SHOWCASE_BODY_LF4,
-    SHOWCASE_SMALL_LF4, ShowcaseApp, ShowcaseModel, ShowcaseTab, ViewSub, i18n, showcase_fonts,
-    verify_locale_entries,
+    CurvePreset, DemoTheme, DisplayProfile, InputSub, ModalKind, MotionPreset, SHOWCASE_BODY_LF4,
+    SHOWCASE_SMALL_LF4, ShowcaseApp, ShowcaseModel, ShowcaseTab, ViewSub, i18n, overview,
+    showcase_fonts, verify_locale_entries,
 };
 use liuli_widgets::{TransitionFrame, TransitionKind, rgb8};
 
@@ -2087,4 +2087,391 @@ fn tabs_press_rounded_and_bottom_sheet_never_locks_navigation() {
     step_frames(&mut app, &mut now, 25);
     tap(&mut app, &mut now, 926);
     assert_eq!(app.engine().model().active_modal(), ModalKind::None);
+}
+
+fn is_neutral_gray_rgb565(px: u16) -> bool {
+    let r = ((px >> 11) & 0x1F) as i32;
+    let g5 = ((px >> 6) & 0x1F) as i32;
+    let b = (px & 0x1F) as i32;
+    (r - b).abs() <= 1 && (g5 - r).abs() <= 1
+}
+
+#[test]
+fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
+    for size in [Size::new(800, 480), Size::new(240, 536)] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        let mut now = 0u64;
+
+        let crop_rect = |app: &AppSession<'_, '_, ShowcaseApp>, r: Rect| -> Vec<u16> {
+            app.screen()
+                .words()
+                .chunks_exact(size.width as usize)
+                .skip(r.y.max(0) as usize)
+                .take(r.h as usize)
+                .flat_map(|row| {
+                    row[r.x.max(0) as usize..r.x.max(0) as usize + r.w as usize]
+                        .iter()
+                        .copied()
+                })
+                .collect()
+        };
+
+        let ensure_visible = |app: &mut AppSession<'_, '_, ShowcaseApp>,
+                              clock: &mut u64,
+                              scroller_key: u32,
+                              target_key: u32|
+         -> Rect {
+            for _ in 0..8 {
+                let target = app
+                    .engine()
+                    .active_tree()
+                    .node_by_key(Key(target_key))
+                    .unwrap_or_else(|| panic!("missing key {target_key}"));
+                let Some(scroller) = app.engine().active_tree().node_by_key(Key(scroller_key))
+                else {
+                    assert!(
+                        target.visible_rect.w > 0 && target.visible_rect.h > 0,
+                        "key {target_key} invisible without scroller {scroller_key}: {:?}",
+                        target.visible_rect
+                    );
+                    return target.visible_rect;
+                };
+                let sc = scroller.visible_rect;
+                let lr = target.layout_rect;
+                let vr = target.visible_rect;
+                let full_h = lr.h.min(sc.h);
+                if vr.w > 0 && vr.h >= full_h && vr.y >= sc.y && vr.bottom64() <= sc.bottom64() {
+                    return vr;
+                }
+
+                let lock_y_blocks: [Option<Rect>; 2] = [775u32, 776u32].map(|k| {
+                    app.engine()
+                        .active_tree()
+                        .node_by_key(Key(k))
+                        .map(|n| n.visible_rect)
+                        .filter(|r| r.w > 0 && r.h > 0)
+                });
+                let safe_y = |y: i32| -> bool {
+                    lock_y_blocks
+                        .iter()
+                        .flatten()
+                        .all(|r| y < r.y - 2 || y > r.bottom64() as i32 + 2)
+                };
+                let scroll_down_content = lr.bottom64() > sc.bottom64();
+                let mut drag_y = None;
+                if scroll_down_content {
+                    let top_bound = (sc.y + 100).min(sc.bottom64() as i32 - 20);
+                    let mut y = sc.bottom64() as i32 - 8;
+                    while y >= top_bound {
+                        if safe_y(y) {
+                            drag_y = Some(y);
+                            break;
+                        }
+                        y -= 8;
+                    }
+                } else {
+                    let bot_bound = (sc.bottom64() as i32 - 100).max(sc.y + 20);
+                    let mut y = sc.y + 8;
+                    while y <= bot_bound {
+                        if safe_y(y) {
+                            drag_y = Some(y);
+                            break;
+                        }
+                        y += 8;
+                    }
+                }
+                let from_y = drag_y.unwrap_or_else(|| sc.y + (sc.h as i32) / 2);
+                let drag_x = sc.x + (sc.w as i32) / 2;
+                let to_y = if scroll_down_content {
+                    (from_y - 120).max(sc.y + 4)
+                } else {
+                    (from_y + 120).min(sc.bottom64() as i32 - 4)
+                };
+                drag(
+                    app,
+                    clock,
+                    Point::new(drag_x, from_y),
+                    Point::new(drag_x, to_y),
+                    80,
+                );
+                *clock += 200;
+                app.step(InstantMs(*clock), None, true).unwrap();
+            }
+            let vr = app
+                .engine()
+                .active_tree()
+                .node_by_key(Key(target_key))
+                .unwrap()
+                .visible_rect;
+            assert!(
+                vr.w > 0 && vr.h > 0,
+                "key {target_key} stayed invisible after scrolling {scroller_key}: {vr:?}"
+            );
+            vr
+        };
+
+        // Pause background timer on Overview so pixel diffs reflect our exact interactions
+        let _ = ensure_visible(&mut app, &mut now, 100, 105);
+        tap(&mut app, &mut now, 105);
+        assert!(!app.engine().model().live_sample);
+
+        // 1. Overview telemetry cursor (Key 120), secondary chart cycler (Key 121), & rich text link (Key 103)
+        let r120 = ensure_visible(&mut app, &mut now, 100, 120);
+        let c120_before = crop_rect(&app, r120);
+        tap_pos(
+            &mut app,
+            &mut now,
+            Point::new(r120.x + r120.w as i32 - 10, r120.y + r120.h as i32 / 2),
+        );
+        assert_eq!(app.engine().model().chart_cursor, Some(7));
+        assert_ne!(crop_rect(&app, r120), c120_before);
+
+        drag(
+            &mut app,
+            &mut now,
+            Point::new(r120.x + r120.w as i32 - 10, r120.y + r120.h as i32 / 2),
+            Point::new(r120.x + 34, r120.y + r120.h as i32 / 2),
+            4,
+        );
+        assert!(app.engine().model().chart_cursor < Some(3));
+
+        let r121 = ensure_visible(&mut app, &mut now, 100, 121);
+        let mut mode_frames = Vec::new();
+        for expected in 1..=4u8 {
+            mode_frames.push(crop_rect(&app, r121));
+            tap(&mut app, &mut now, 121);
+            assert_eq!(app.engine().model().overview_chart_mode, expected % 4);
+        }
+        assert_ne!(mode_frames[0], mode_frames[1]);
+        assert_ne!(mode_frames[1], mode_frames[2]);
+        assert_ne!(mode_frames[2], mode_frames[3]);
+
+        // Probe real RichText link vs non-link hit region and deliver raw touch
+        let r103 = ensure_visible(&mut app, &mut now, 100, 103);
+        let non_link_pt = Point::new(r103.x + 8, r103.y + 8);
+        tap_pos(&mut app, &mut now, non_link_pt);
+        assert_eq!(app.engine().model().overview_chart_mode, 0);
+
+        let link_local = (0..r103.h as i32)
+            .step_by(4)
+            .flat_map(|ly| {
+                (0..r103.w as i32)
+                    .step_by(4)
+                    .map(move |lx| Point::new(lx, ly))
+            })
+            .find(|&pt| {
+                overview::rich_text_hit(
+                    app.engine().model(),
+                    PointerEvent {
+                        phase: PointerPhase::Down,
+                        local: pt,
+                        delta: Point::zero(),
+                        size: r103.size(),
+                    },
+                ) == Some(1)
+            })
+            .expect("Overview rich text link span must be reachable");
+        tap_pos(
+            &mut app,
+            &mut now,
+            Point::new(r103.x + link_local.x, r103.y + link_local.y),
+        );
+        assert_eq!(app.engine().model().overview_chart_mode, 1);
+
+        // 2. Inputs -> Structured sub-tab (SpinBox, IPv4, DatePicker, TimePicker, WeekdayRepeat, RangeSlider, ColorTemp)
+        switch_tab(&mut app, &mut now, 15);
+        tap(&mut app, &mut now, 703);
+        now += 220;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(app.engine().model().input_sub, InputSub::Structured);
+
+        let r772 = ensure_visible(&mut app, &mut now, 770, 772);
+        let spin_before = app.engine().model().spin_box.value;
+        tap_pos(
+            &mut app,
+            &mut now,
+            Point::new(r772.x + r772.w as i32 - 8, r772.y + r772.h as i32 / 2),
+        );
+        assert_eq!(app.engine().model().spin_box.value, spin_before + 1);
+        assert_eq!(app.engine().model().spin_box.cursor_digit, Some(0));
+
+        tap(&mut app, &mut now, 772);
+        assert_eq!(app.engine().model().spin_box.cursor_digit, Some(3));
+
+        let r773 = ensure_visible(&mut app, &mut now, 770, 773);
+        let oct_pt = Point::new(r773.x + (r773.w as i32 * 3) / 8, r773.y + 6);
+        tap_pos(&mut app, &mut now, oct_pt);
+        assert_eq!(app.engine().model().ipv4_input.active_octet, 1);
+        tap_pos(&mut app, &mut now, oct_pt);
+        assert_eq!(app.engine().model().ipv4_input.octets[1], 169);
+
+        let r775 = ensure_visible(&mut app, &mut now, 770, 775);
+        let date_m_pt = Point::new(r775.x + r775.w as i32 / 2, r775.y + r775.h as i32 * 4 / 5);
+        tap_pos(&mut app, &mut now, date_m_pt);
+        assert_eq!(app.engine().model().date_picker.active_field, 1);
+        assert_eq!(app.engine().model().date_picker.date.month, 12);
+
+        let r776 = ensure_visible(&mut app, &mut now, 770, 776);
+        let time_h_pt = Point::new(r776.x + r776.w as i32 / 6, r776.y + r776.h as i32 * 4 / 5);
+        tap_pos(&mut app, &mut now, time_h_pt);
+        assert_eq!(app.engine().model().time_picker.time.hour, 15);
+
+        let r777 = ensure_visible(&mut app, &mut now, 770, 777);
+        assert!(!app.engine().model().weekday_repeat.mask.has(6));
+        tap_pos(
+            &mut app,
+            &mut now,
+            Point::new(r777.x + r777.w as i32 - 8, r777.y + r777.h as i32 / 2),
+        );
+        assert!(app.engine().model().weekday_repeat.mask.has(6));
+
+        let r779 = ensure_visible(&mut app, &mut now, 770, 779);
+        let low_before = app.engine().model().range_slider.low;
+        drag(
+            &mut app,
+            &mut now,
+            Point::new(r779.x + 14, r779.y + r779.h as i32 / 2),
+            Point::new(r779.x + r779.w as i32 * 2 / 5, r779.y + r779.h as i32 / 2),
+            4,
+        );
+        assert!(app.engine().model().range_slider.low > low_before);
+        assert!(app.engine().model().range_slider.low <= app.engine().model().range_slider.high);
+
+        let r780 = ensure_visible(&mut app, &mut now, 770, 780);
+        tap_pos(
+            &mut app,
+            &mut now,
+            Point::new(r780.x + r780.w as i32 - 12, r780.y + r780.h as i32 / 2),
+        );
+        assert!(app.engine().model().kelvin > 4200);
+
+        // 3. Views -> TableFlex HMI & QR stage
+        switch_tab(&mut app, &mut now, 14);
+        tap(&mut app, &mut now, 404);
+        now += 220;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(app.engine().model().view_sub, ViewSub::TableFlex);
+
+        let _ = ensure_visible(&mut app, &mut now, 559, 590);
+        tap(&mut app, &mut now, 590);
+        assert!(app.engine().model().hmi_stage);
+        let qr_r = ensure_visible(&mut app, &mut now, 559, 579);
+        let qr_before = crop_rect(&app, qr_r);
+        assert!(
+            qr_before.iter().any(|&px| px != qr_before[0]),
+            "QR matrix must render dark modules inside quiet zone"
+        );
+
+        let _ = ensure_visible(&mut app, &mut now, 559, 595);
+        tap(&mut app, &mut now, 595);
+        assert_eq!(app.engine().model().wizard_step, 2);
+        let qr_r_after = ensure_visible(&mut app, &mut now, 559, 579);
+        assert_ne!(crop_rect(&app, qr_r_after), qr_before);
+
+        let tree_was = app.engine().model().tree_expanded;
+        let _ = ensure_visible(&mut app, &mut now, 559, 578);
+        tap(&mut app, &mut now, 578);
+        assert_ne!(app.engine().model().tree_expanded, tree_was);
+
+        let _ = ensure_visible(&mut app, &mut now, 559, 599);
+        tap(&mut app, &mut now, 599);
+        assert!(!app.engine().model().hmi_stage);
+
+        // 4. Themes -> DisplayProfile switching (Grayscale / Mono1BitDark / Mono1BitLight)
+        switch_tab(&mut app, &mut now, 12);
+        let _ = ensure_visible(&mut app, &mut now, 200, 283);
+        tap(&mut app, &mut now, 283);
+        now += 400;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(
+            app.engine().model().display_profile,
+            DisplayProfile::Grayscale
+        );
+
+        let _ = ensure_visible(&mut app, &mut now, 200, 284);
+        tap(&mut app, &mut now, 284);
+        now += 400;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(
+            app.engine().model().display_profile,
+            DisplayProfile::Mono1BitDark
+        );
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&px| is_neutral_gray_rgb565(px)),
+            "Mono1BitDark on Themes must contain zero chromatic pixels at {size:?}"
+        );
+
+        // Cross-check Mono1BitDark across Overview, Inputs/Structured, and Views HMI+QR
+        switch_tab(&mut app, &mut now, 11);
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&px| is_neutral_gray_rgb565(px)),
+            "Mono1BitDark on Overview must contain zero chromatic pixels at {size:?}"
+        );
+        switch_tab(&mut app, &mut now, 15);
+        tap(&mut app, &mut now, 703);
+        now += 220;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&px| is_neutral_gray_rgb565(px)),
+            "Mono1BitDark on Inputs/Structured must contain zero chromatic pixels at {size:?}"
+        );
+        switch_tab(&mut app, &mut now, 14);
+        tap(&mut app, &mut now, 404);
+        now += 220;
+        app.step(InstantMs(now), None, true).unwrap();
+        let _ = ensure_visible(&mut app, &mut now, 559, 590);
+        tap(&mut app, &mut now, 590);
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&px| is_neutral_gray_rgb565(px)),
+            "Mono1BitDark on HMI/QR must contain zero chromatic pixels at {size:?}"
+        );
+
+        switch_tab(&mut app, &mut now, 12);
+        let _ = ensure_visible(&mut app, &mut now, 200, 285);
+        tap(&mut app, &mut now, 285);
+        now += 400;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(
+            app.engine().model().display_profile,
+            DisplayProfile::Mono1BitLight
+        );
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&px| is_neutral_gray_rgb565(px)),
+            "Mono1BitLight on Themes must contain zero chromatic pixels at {size:?}"
+        );
+        assert_eq!(app.screen().pixel(1, 1), 0xFFFF);
+
+        let _ = ensure_visible(&mut app, &mut now, 200, 282);
+        tap(&mut app, &mut now, 282);
+        now += 400;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(
+            app.engine().model().display_profile,
+            DisplayProfile::FullColor
+        );
+    }
 }

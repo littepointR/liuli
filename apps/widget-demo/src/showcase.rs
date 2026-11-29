@@ -14,12 +14,14 @@ pub use views::ViewSub;
 
 use liuli::prelude::*;
 use liuli_widgets::{
-    AnimatedSeries, BottomSheet, ButtonVariant, CollapsingHeader, DropdownState, EffectsConfig,
-    FixedTextEditor, ImeEvent, ImeState, InputMode, MenuOutcome, MenuState, MultiLineState,
-    NavigationDrawer, OverlayPresence, OverscrollGlow, PageTransition, PullToRefresh, RollerState,
-    SwipeDismiss, TabLayout, TabPage, Tabs, Theme, TransitionFrame, TransitionKind,
-    anchored_dropdown_action, paint_ticked_slider, soft_keyboard_on_pointer, text_box_on_pointer,
-    with_ink_ripple,
+    AnimatedSeries, BottomSheet, ButtonVariant, CalendarDate, CollapsingHeader, ColorMode,
+    DatePickerState, DropdownState, EffectsConfig, FixedTextEditor, ImeEvent, ImeState, InputMode,
+    Ipv4InputState, MenuOutcome, MenuState, MultiLineState, NavigationDrawer, OverlayPresence,
+    OverscrollGlow, PageTransition, PullToRefresh, QrCode, QrEcc, RangeSliderState, RollerState,
+    SpinBoxState, SwipeDismiss, TabLayout, TabPage, Tabs, Theme, TimeOfDay, TimePickerState,
+    TransitionFrame, TransitionKind, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState,
+    anchored_dropdown_action, chart_index_from_x, paint_ticked_slider, soft_keyboard_on_pointer,
+    text_box_on_pointer, with_ink_ripple,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
@@ -121,6 +123,25 @@ impl DemoTheme {
             Self::Fluent => Self::Liuli,
         }
     }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+#[repr(u8)]
+pub enum DisplayProfile {
+    #[default]
+    FullColor = 0,
+    Grayscale = 1,
+    Mono1BitDark = 2,
+    Mono1BitLight = 3,
+}
+
+impl DisplayProfile {
+    pub const ALL: [Self; 4] = [
+        Self::FullColor,
+        Self::Grayscale,
+        Self::Mono1BitDark,
+        Self::Mono1BitLight,
+    ];
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -450,6 +471,7 @@ pub struct ShowcaseModel {
     pub locale: LocaleId,
     pub dark: bool,
     pub theme_style: DemoTheme,
+    pub display_profile: DisplayProfile,
     pub md3_seed_idx: usize,
     pub modal: ModalKind,
     pub closing_modal: ModalKind,
@@ -469,6 +491,9 @@ pub struct ShowcaseModel {
     pub chart_b: [i16; 8],
     pub spark_history: [i16; 12],
     pub overview_anim: OverviewAnim,
+    pub overview_chart_mode: u8,
+    pub chart_cursor: Option<usize>,
+    pub waveform: WaveformBuffer<24>,
 
     // Themes & Overlays
     pub theme_stage_hits: u16,
@@ -504,8 +529,12 @@ pub struct ShowcaseModel {
     pub justify: Justify,
     pub flex_pads: FlexPadsAnim,
     pub pending_flex_flip: bool,
+    pub hmi_stage: bool,
+    pub wizard_step: u8,
+    pub tree_expanded: bool,
+    pub qr: QrCode,
 
-    // Inputs (IME + Complex scripts + Pickers + MultiLine)
+    // Inputs (IME + Complex scripts + Pickers + MultiLine + Structured)
     pub text_editor: FixedTextEditor<128>,
     pub ime: ImeState,
     pub body_font: Lf4Font<'static>,
@@ -517,6 +546,13 @@ pub struct ShowcaseModel {
     pub dropdown_presence: OverlayPresence,
     pub roller: RollerState,
     pub editor: MultiLineState<160>,
+    pub spin_box: SpinBoxState,
+    pub ipv4_input: Ipv4InputState,
+    pub date_picker: DatePickerState,
+    pub time_picker: TimePickerState,
+    pub weekday_repeat: WeekdayRepeatState,
+    pub range_slider: RangeSliderState,
+    pub kelvin: i16,
 
     // Graphics & Motion
     pub gfx_angle: u8,
@@ -541,6 +577,11 @@ impl ShowcaseModel {
         let chart_a = [24, 38, 52, 46, 70, 64, 82, 62];
         let chart_b = [40, 44, 48, 56, 52, 60, 58, 44];
         let spark_history = [32, 38, 44, 52, 48, 60, 68, 64, 72, 66, 58, 62];
+        let mut waveform = WaveformBuffer::new();
+        let wf_init: [i16; 12] = [0, 26, 54, 76, 80, 58, 18, -28, -66, -78, -50, -16];
+        for &v in wf_init.iter().chain(wf_init.iter()) {
+            waveform.push(v);
+        }
         Self {
             tab: ShowcaseTab::Overview,
             view_sub: ViewSub::ListSnap,
@@ -549,6 +590,7 @@ impl ShowcaseModel {
             locale: LocaleId(1),
             dark: true,
             theme_style: DemoTheme::Liuli,
+            display_profile: DisplayProfile::FullColor,
             md3_seed_idx: 0,
             modal: ModalKind::None,
             closing_modal: ModalKind::None,
@@ -567,6 +609,9 @@ impl ShowcaseModel {
             chart_b,
             spark_history,
             overview_anim: OverviewAnim::new(chart_a, chart_b, spark_history),
+            overview_chart_mode: 0,
+            chart_cursor: Some(5),
+            waveform,
 
             theme_stage_hits: 0,
             theme_stage_checked: false,
@@ -599,6 +644,10 @@ impl ShowcaseModel {
             justify: Justify::SpaceEvenly,
             flex_pads: FlexPadsAnim::new(),
             pending_flex_flip: false,
+            hmi_stage: false,
+            wizard_step: 1,
+            tree_expanded: true,
+            qr: QrCode::encode_bytes(b"LIULI:S2", QrEcc::Low).expect("qr"),
 
             text_editor: FixedTextEditor::new(),
             ime: ImeState::new(InputMode::ZhPinyin),
@@ -611,6 +660,15 @@ impl ShowcaseModel {
             dropdown_presence: OverlayPresence::IDLE,
             roller: RollerState::new(2, true),
             editor: MultiLineState::from_text("琉璃 UI\n文本编辑"),
+            spin_box: SpinBoxState::new(245, 0, 1000, 5)
+                .with_decimals(1)
+                .with_digit_cursor(0),
+            ipv4_input: Ipv4InputState::new([192, 168, 1, 42]),
+            date_picker: DatePickerState::new(CalendarDate::new(2026, 11, 30)),
+            time_picker: TimePickerState::new(TimeOfDay::new(14, 30, 0), true, true),
+            weekday_repeat: WeekdayRepeatState::new(WeekdayRepeat::WEEKDAYS),
+            range_slider: RangeSliderState::new(20, 80, 0, 100, 5),
+            kelvin: 4200,
 
             gfx_angle: 0,
             gfx_scale: 85,
@@ -987,9 +1045,8 @@ impl ShowcaseModel {
         let t = match self.theme_style {
             DemoTheme::Liuli => {
                 let base = if self.dark { Theme::DARK } else { Theme::LIGHT };
-                return base
-                    .with_motion(self.motion)
-                    .with_effects(EffectsConfig::FLAT);
+                base.with_motion(self.motion)
+                    .with_effects(EffectsConfig::FLAT)
             }
             DemoTheme::Md1 => liuli_themes::md1::theme(variant, FontId::Body16),
             DemoTheme::Md2 => liuli_themes::md2::theme(variant, FontId::Body16),
@@ -1000,22 +1057,51 @@ impl ShowcaseModel {
             DemoTheme::Ios => liuli_themes::ios::theme(variant, FontId::Body16),
             DemoTheme::Fluent => liuli_themes::fluent::theme(variant, FontId::Body16),
         };
-        let state_ms = match self.motion_preset {
-            MotionPreset::Standard => t.motion.state_ms,
-            _ => self.motion.state_ms,
+        let t = if self.theme_style == DemoTheme::Liuli {
+            t
+        } else {
+            let state_ms = match self.motion_preset {
+                MotionPreset::Standard => t.motion.state_ms,
+                _ => self.motion.state_ms,
+            };
+            t.with_motion(liuli_widgets::Motion {
+                state_ms,
+                ..self.motion
+            })
         };
-        t.with_motion(liuli_widgets::Motion {
-            state_ms,
-            ..self.motion
-        })
+        match self.display_profile {
+            DisplayProfile::FullColor => t,
+            DisplayProfile::Grayscale => t.with_color_mode(ColorMode::Grayscale),
+            DisplayProfile::Mono1BitDark => {
+                let mut m = t;
+                m.is_dark = true;
+                m.with_color_mode(ColorMode::Monochrome1Bit)
+            }
+            DisplayProfile::Mono1BitLight => {
+                let mut m = t;
+                m.is_dark = false;
+                m.with_color_mode(ColorMode::Monochrome1Bit)
+            }
+        }
     }
 
     #[inline]
     pub(crate) fn accent_fg(&self, theme: Theme) -> Rgb565 {
-        if self.theme_style == DemoTheme::Liuli {
+        if self.display_profile != DisplayProfile::FullColor {
+            theme.on_accent
+        } else if self.theme_style == DemoTheme::Liuli {
             theme.background
         } else {
             theme.on_accent
+        }
+    }
+
+    #[inline]
+    pub(crate) fn adapt_color(&self, theme: Theme, col: Rgb565) -> Rgb565 {
+        match self.display_profile {
+            DisplayProfile::FullColor => col,
+            DisplayProfile::Grayscale => gray8_to_rgb565(rgb565_to_gray8(col)),
+            DisplayProfile::Mono1BitDark | DisplayProfile::Mono1BitLight => theme.surface_alt,
         }
     }
 
@@ -1055,7 +1141,21 @@ impl ShowcaseModel {
         let dur = self.scale_ms(220);
         let curve = Curve::Builtin(self.curve_easing());
         self.overview_anim.push_sample(load, temp, dur, curve, now);
+        self.waveform.decay_peak(3);
+        self.waveform.push(((load - 50) * 2).clamp(-100, 100));
         self.sample_rev = self.sample_rev.wrapping_add(1).max(1);
+    }
+
+    fn set_wizard_step(&mut self, step: u8) {
+        self.wizard_step = step % 3;
+        let payload: &[u8] = match self.wizard_step {
+            0 => b"LIULI:S1",
+            1 => b"LIULI:S2",
+            _ => b"LIULI:OK",
+        };
+        if let Some(q) = QrCode::encode_bytes(payload, QrEcc::Low) {
+            self.qr = q;
+        }
     }
 
     fn start_reveal(&mut self, now: InstantMs) {
@@ -1195,6 +1295,7 @@ fn page_body(
             NodeProps::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .gap(8)
+                .accent(theme.accent)
                 .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
             |body| build(model, theme, body),
         )
@@ -2068,13 +2169,18 @@ impl App for ShowcaseApp {
             return Some(ShowcaseMsg::Pointer(key, event));
         }
         let wants = match model.tab {
+            ShowcaseTab::Overview => matches!(key.0, 103 | 120),
             ShowcaseTab::Controls => key == Key(710),
             ShowcaseTab::Views => {
                 model.view_sub == ViewSub::CoordScroll && matches!(key.0, 531 | 534)
             }
-            ShowcaseTab::Inputs => {
-                model.input_sub == InputSub::Keyboard && matches!(key.0, 740 | 741)
-            }
+            ShowcaseTab::Inputs => match model.input_sub {
+                InputSub::Keyboard => matches!(key.0, 740 | 741),
+                InputSub::Pickers => false,
+                InputSub::Structured => {
+                    matches!(key.0, 772 | 773 | 775 | 776 | 777 | 779 | 780)
+                }
+            },
             _ => false,
         };
         wants.then_some(ShowcaseMsg::Pointer(key, event))
@@ -2132,6 +2238,35 @@ impl App for ShowcaseApp {
                     Change::View
                 }
                 ShowcaseMsg::Pointer(key, ev) => match key.0 {
+                    103 if ev.phase == PointerPhase::Up => {
+                        if overview::rich_text_hit(model, ev) == Some(1) {
+                            model.overview_chart_mode = (model.overview_chart_mode + 1) % 4;
+                            model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
+                            Change::View
+                        } else {
+                            Change::Unchanged
+                        }
+                    }
+                    120 if matches!(
+                        ev.phase,
+                        PointerPhase::Down | PointerPhase::Move | PointerPhase::Up
+                    ) =>
+                    {
+                        let plot = Rect::new(
+                            28,
+                            8,
+                            ev.size.width.saturating_sub(36),
+                            ev.size.height.saturating_sub(22),
+                        );
+                        let idx = chart_index_from_x(plot, model.chart_a.len(), ev.local.x);
+                        if idx != model.chart_cursor {
+                            model.chart_cursor = idx;
+                            model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
+                            Change::View
+                        } else {
+                            Change::Unchanged
+                        }
+                    }
                     710 if matches!(ev.phase, PointerPhase::Down | PointerPhase::Move) => {
                         model.set_level(liuli_widgets::arc_knob_from_pointer(ev, 0, 100, 5));
                         Change::View
@@ -2161,6 +2296,30 @@ impl App for ShowcaseApp {
                     531 | 534 => {
                         let idx = usize::from(key.0 == 534);
                         model.scroll_anim.swipes[idx].handle_pointer(ev, now).1
+                    }
+                    772 if model.spin_box.on_pointer(ev.size, ev, true) => Change::View,
+                    773 if model.ipv4_input.on_pointer(ev.size, ev) => Change::View,
+                    775 if model.date_picker.on_pointer(ev.size, ev) => Change::View,
+                    776 if model.time_picker.on_pointer(ev.size, ev) => Change::View,
+                    777 if model.weekday_repeat.on_pointer(ev.size, ev) => Change::View,
+                    779 if model.range_slider.on_pointer(ev.size, ev) => Change::View,
+                    780 if matches!(
+                        ev.phase,
+                        PointerPhase::Down | PointerPhase::Move | PointerPhase::Up
+                    ) && ev.size.width > 12 =>
+                    {
+                        let pad = 8i32;
+                        let track_w = (ev.size.width as i32 - pad * 2).max(1);
+                        let clamped = (ev.local.x - pad).clamp(0, track_w);
+                        let raw_k = 2700 + ((clamped * (6500 - 2700) + track_w / 2) / track_w);
+                        let snapped =
+                            (2700 + ((raw_k - 2700 + 50) / 100) * 100).clamp(2700, 6500) as i16;
+                        if snapped != model.kelvin {
+                            model.kelvin = snapped;
+                            Change::View
+                        } else {
+                            Change::Unchanged
+                        }
                     }
                     942 => {
                         let ch = model.bottom_sheet.handle_pointer(ev, now);
@@ -2360,6 +2519,11 @@ impl App for ShowcaseApp {
                                 model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
                                 Change::View
                             }
+                            121 if ev.kind == ActionKind::Activate => {
+                                model.overview_chart_mode = (model.overview_chart_mode + 1) % 4;
+                                model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
+                                Change::View
+                            }
                             _ => Change::Unchanged,
                         },
                         ShowcaseTab::Themes => match ev.key.0 {
@@ -2393,6 +2557,12 @@ impl App for ShowcaseApp {
                             }
                             263 => {
                                 model.theme_stage_checked = !model.theme_stage_checked;
+                                Change::View
+                            }
+                            282..=285 => {
+                                model.display_profile =
+                                    DisplayProfile::ALL[(ev.key.0 - 282) as usize];
+                                model.start_reveal(now);
                                 Change::View
                             }
                             280 => {
@@ -2559,6 +2729,22 @@ impl App for ShowcaseApp {
                                             Change::Unchanged
                                         }
                                     }
+                                    590 | 599 => {
+                                        model.hmi_stage = !model.hmi_stage;
+                                        Change::View
+                                    }
+                                    595 | 598 => {
+                                        model.set_wizard_step(model.wizard_step + 1);
+                                        Change::View
+                                    }
+                                    597 => {
+                                        model.set_wizard_step(model.wizard_step + 2);
+                                        Change::View
+                                    }
+                                    578 => {
+                                        model.tree_expanded = !model.tree_expanded;
+                                        Change::View
+                                    }
                                     _ => Change::Unchanged,
                                 },
                             }
@@ -2648,6 +2834,42 @@ impl App for ShowcaseApp {
                                         _ => Change::Unchanged,
                                     }
                                 }
+                                InputSub::Structured => match ev.key.0 {
+                                    772 if model.spin_box.on_action(ev) => Change::View,
+                                    773 if model.ipv4_input.on_action(ev) => Change::View,
+                                    775 if model.date_picker.on_action(ev) => Change::View,
+                                    776 if model.time_picker.on_action(ev) => Change::View,
+                                    777 if model.weekday_repeat.on_action(ev) => Change::View,
+                                    779 if model.range_slider.on_action(ev) => Change::View,
+                                    780 => match ev.kind {
+                                        ActionKind::Adjust(d) => {
+                                            let next = (model.kelvin + d.saturating_mul(100))
+                                                .clamp(2700, 6500);
+                                            if next != model.kelvin {
+                                                model.kelvin = next;
+                                                Change::View
+                                            } else {
+                                                Change::Unchanged
+                                            }
+                                        }
+                                        ActionKind::SwipeLeft | ActionKind::SwipeRight => {
+                                            let delta = if ev.kind == ActionKind::SwipeLeft {
+                                                -200
+                                            } else {
+                                                200
+                                            };
+                                            let next = (model.kelvin + delta).clamp(2700, 6500);
+                                            if next != model.kelvin {
+                                                model.kelvin = next;
+                                                Change::View
+                                            } else {
+                                                Change::Unchanged
+                                            }
+                                        }
+                                        _ => Change::Unchanged,
+                                    },
+                                    _ => Change::Unchanged,
+                                },
                             }
                         }
                         ShowcaseTab::Graphics => match ev.key.0 {
