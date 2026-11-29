@@ -6,6 +6,32 @@ use liuli_text::blend_rgb565_a4_u16;
 use crate::band::BandTarget;
 use crate::wire::{BufferTooSmall, encode_rgb565_row};
 
+/// Per-operation acceleration choice. Eligibility includes memory region, alignment
+/// and format. A required operation fails before the target is touched.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AccelerationPolicy {
+    Software,
+    #[default]
+    Auto,
+    Required,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccelerationUnavailable;
+impl AccelerationPolicy {
+    pub const fn select(
+        self,
+        eligible: bool,
+        worthwhile: bool,
+    ) -> Result<bool, AccelerationUnavailable> {
+        match self {
+            Self::Software => Ok(false),
+            Self::Auto => Ok(eligible && worthwhile),
+            Self::Required if eligible => Ok(true),
+            Self::Required => Err(AccelerationUnavailable),
+        }
+    }
+}
+
 /// Optional hardware 2D blit/fill/blend/PFC acceleration hook with pure-software fallbacks.
 ///
 /// SoC BSPs (for example STM32 DMA2D / Chrom-ART) can override one or more methods while
@@ -277,3 +303,20 @@ fn read_pixel_as_rgb565(
 pub struct SoftAccel;
 
 impl DrawAccel for SoftAccel {}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    #[test]
+    fn bulk_operation_eligibility_and_cost_are_independent() {
+        assert_eq!(AccelerationPolicy::Auto.select(false, true), Ok(false));
+        assert_eq!(AccelerationPolicy::Auto.select(true, false), Ok(false));
+        assert_eq!(AccelerationPolicy::Auto.select(true, true), Ok(true));
+        assert_eq!(AccelerationPolicy::Software.select(true, true), Ok(false));
+        assert_eq!(
+            AccelerationPolicy::Required.select(false, true),
+            Err(AccelerationUnavailable)
+        );
+        assert_eq!(AccelerationPolicy::Required.select(true, false), Ok(true));
+    }
+}

@@ -1,4 +1,5 @@
 //! Bounded pixel storage reserved while the command list is still a candidate.
+use crate::surface::{Plane, piece};
 use crate::{
     capacity::BuildError,
     effects::Layer,
@@ -6,16 +7,15 @@ use crate::{
     paint::{CommandList, PaintCmd, SceneResources},
     view::Key,
 };
-use alloc::vec::Vec;
 use core::cell::RefCell;
 
 pub const DEFAULT_LAYER_BYTES: usize = 512 * 1024;
 
 #[derive(Default)]
 pub struct GroupPixels {
-    pub color: Vec<u16>,
+    pub color: Plane<u16>,
     /// Packed 4-bit alpha (`0..=15`), 2 pixels per byte (low nibble even, high nibble odd).
-    pub alpha: Vec<u8>,
+    pub alpha: Plane<u8>,
     pub ready: bool,
     pub reused: bool,
 }
@@ -23,7 +23,7 @@ pub struct GroupPixels {
 pub use crate::composition::{get_a4, set_a4};
 
 pub struct Backdrop {
-    pub pixels: Vec<u16>,
+    pub pixels: Plane<u16>,
     pub clear: Option<Rgb565>,
     pub grade: (Option<(Rgb565, u8)>, u8, u8),
 }
@@ -58,27 +58,52 @@ pub struct LayerCache {
     pub start: usize,
     pub backdrop_end: usize,
     bytes: usize,
+    #[cfg(feature = "layer-pool")]
+    _reservation: Option<crate::layer_memory::Reservation>,
     pub group: RefCell<GroupPixels>,
     pub backdrop: RefCell<Backdrop>,
 }
 
-fn words(len: usize) -> Result<Vec<u16>, BuildError> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(len)
-        .map_err(|_| BuildError::LayerPixels)?;
-    v.resize(len, 0);
-    Ok(v)
-}
-
-fn bytes_buf(len: usize) -> Result<Vec<u8>, BuildError> {
-    let mut v = Vec::new();
-    v.try_reserve_exact(len)
-        .map_err(|_| BuildError::LayerPixels)?;
-    v.resize(len, 0);
-    Ok(v)
-}
-
 impl CommandList {
+    #[cfg(feature = "layer-pool")]
+    pub fn configure_pair(
+        lists: &mut [Self; 2],
+        memory: crate::layer_memory::LayerMemory,
+    ) -> Result<(), BuildError> {
+        if lists
+            .iter()
+            .any(|list| list.layers.as_ref().is_some_and(|v| !v.is_empty()))
+        {
+            return Err(BuildError::InvalidRange);
+        }
+        let bindings = memory.bind_pair([
+            lists[0].layer_memory.as_ref(),
+            lists[1].layer_memory.as_ref(),
+        ])?;
+        for list in lists.iter_mut() {
+            list.layers
+                .items()
+                .try_reserve_exact(crate::effects::MAX_EFFECTS)
+                .map_err(|_| BuildError::LayerPixels)?;
+        }
+        for (list, binding) in lists.iter_mut().zip(bindings) {
+            list.layer_memory = Some(binding);
+        }
+        Ok(())
+    }
+    #[cfg(feature = "layer-pool")]
+    pub fn configured_memory_stats(&self) -> Option<crate::layer_memory::LayerMemoryStats> {
+        self.layer_memory.as_ref().map(|m| m.stats())
+    }
+    #[cfg(feature = "layer-pool")]
+    pub fn rollback_layer_memory(&mut self) {
+        if self.layer_memory.is_some() {
+            if let Some(layers) = self.layers.as_mut() {
+                layers.clear();
+            }
+            self.used_layers = 0;
+        }
+    }
     pub(crate) fn begin_layer(
         &mut self,
         key: Key,
@@ -106,12 +131,22 @@ impl CommandList {
         let layers = self.layers.items();
         let slot = usize::from(self.used_layers);
         let used: usize = layers[..slot].iter().map(|l| l.bytes).sum();
-        if bytes
-            > self
-                .layer_budget
-                .unwrap_or(DEFAULT_LAYER_BYTES)
-                .saturating_sub(used) as u64
-        {
+        #[cfg(not(feature = "layer-pool"))]
+        let limit = self.layer_budget.unwrap_or(DEFAULT_LAYER_BYTES);
+        #[cfg(feature = "layer-pool")]
+        let limit = if let Some(memory) = &self.layer_memory {
+            let limit = self.layer_budget.unwrap_or(memory.budget_bytes());
+            memory.check(
+                key,
+                crate::layer_memory::LayerResource::PixelBudget,
+                usize::try_from(bytes).map_err(|_| BuildError::LayerPixels)?,
+                limit.saturating_sub(used),
+            )?;
+            limit
+        } else {
+            self.layer_budget.unwrap_or(DEFAULT_LAYER_BYTES)
+        };
+        if bytes > limit.saturating_sub(used) as u64 {
             return Err(BuildError::LayerPixels);
         }
         let start = self.count;
@@ -147,7 +182,26 @@ impl CommandList {
         } else {
             layers.truncate(slot);
             layers.try_reserve(1).map_err(|_| BuildError::LayerPixels)?;
+            let allocate_linear = || {
+                Ok::<_, BuildError>((
+                    Plane::linear(count)?,
+                    Plane::linear(count.div_ceil(2))?,
+                    Plane::linear(capture.area64() as usize)?,
+                ))
+            };
+            #[cfg(feature = "layer-pool")]
+            let ((color, alpha, pixels), reservation) = if let Some(memory) = &self.layer_memory {
+                let (c, a, b, r) =
+                    memory.allocate(key, count, count.div_ceil(2), capture.area64() as usize)?;
+                ((c, a, b), Some(r))
+            } else {
+                (allocate_linear()?, None)
+            };
+            #[cfg(not(feature = "layer-pool"))]
+            let (color, alpha, pixels) = allocate_linear()?;
             layers.push(LayerCache {
+                #[cfg(feature = "layer-pool")]
+                _reservation: reservation,
                 #[cfg(feature = "raster-profile")]
                 reuse: CacheReuse::Cold,
                 layout: rect,
@@ -164,13 +218,13 @@ impl CommandList {
                 backdrop_end,
                 bytes: bytes as usize,
                 group: RefCell::new(GroupPixels {
-                    color: words(count)?,
-                    alpha: bytes_buf(count.div_ceil(2))?,
+                    color,
+                    alpha,
                     ready: false,
                     reused: false,
                 }),
                 backdrop: RefCell::new(Backdrop {
-                    pixels: words(capture.area64() as usize)?,
+                    pixels,
                     clear: None,
                     grade: (None, 8, 0),
                 }),
@@ -321,12 +375,13 @@ impl GroupPixels {
                 + (to.x - new.x) as usize
                 + row * new.w as usize;
             let n = to.w as usize;
-            self.color[b..b + n].copy_from_slice(&source.color[a..a + n]);
+            self.color.copy_from_plane(b, &source.color, a, n);
             if (a | b | n) & 1 == 0 {
-                self.alpha[b / 2..(b + n) / 2].copy_from_slice(&source.alpha[a / 2..(a + n) / 2]);
+                self.alpha
+                    .copy_from_plane(b / 2, &source.alpha, a / 2, n / 2);
             } else {
                 for i in 0..n {
-                    set_a4(&mut self.alpha, b + i, get_a4(&source.alpha, a + i));
+                    self.alpha.set_coverage(b + i, source.alpha.coverage(a + i));
                 }
             }
         }
@@ -339,41 +394,56 @@ impl GroupPixels {
         kept: Rect,
         mut paint: impl FnMut(Rect, &mut [u16], &mut [u8]) -> Result<(), E>,
     ) -> Result<(), E> {
-        if kept.is_empty() {
-            return paint(source, &mut self.color, &mut self.alpha);
-        }
         let mut strip = |rect: Rect| -> Result<(), E> {
-            if rect.is_empty() {
-                return Ok(());
-            }
-            let rows = if rect.w == source.w { rect.h } else { 1 };
-            for dy in (0..rect.h).step_by(rows as usize) {
-                let r = Rect::new(rect.x, rect.y + dy as i32, rect.w, rows);
-                let start =
-                    (r.y - source.y) as usize * source.w as usize + (r.x - source.x) as usize;
+            let mut done = 0;
+            while done < rect.area64() as usize {
+                let x = done % rect.w as usize;
+                let y = done / rect.w as usize;
+                let start = (rect.y - source.y) as usize * source.w as usize
+                    + (rect.x - source.x) as usize
+                    + y * source.w as usize
+                    + x;
+                let odd = start & 1;
+                let available = self
+                    .color
+                    .span(start)
+                    .len()
+                    .min(self.alpha.span(start / 2).len().saturating_mul(2) - odd);
+                let available = if rect.w == source.w {
+                    available
+                } else {
+                    available.min(rect.w as usize - x)
+                };
+                let r = piece(rect, done, available);
                 let n = r.area64() as usize;
                 let end = start + n;
-                let head = (start & 1 != 0).then(|| get_a4(&self.alpha, start - 1));
-                let tail = (end & 1 != 0).then(|| get_a4(&self.alpha, end));
+                // The rasterizer packs its first pixel in the low nibble. Preserve
+                // neighboring pixels when a clipped run begins or ends mid-byte.
+                let head = (odd != 0).then(|| self.alpha.coverage(start - 1));
+                let tail = (end & 1 != 0).then(|| self.alpha.coverage(end));
                 let result = paint(
                     r,
-                    &mut self.color[start..end],
-                    &mut self.alpha[start / 2..][..n.div_ceil(2)],
+                    &mut self.color.span_mut(start)[..n],
+                    &mut self.alpha.span_mut(start / 2)[..n.div_ceil(2)],
                 );
                 if let Some(saved) = head {
                     for i in (start..end).rev() {
-                        let a = get_a4(&self.alpha, i - 1);
-                        set_a4(&mut self.alpha, i, a);
+                        let a = self.alpha.coverage(i - 1);
+                        self.alpha.set_coverage(i, a);
                     }
-                    set_a4(&mut self.alpha, start - 1, saved);
+                    self.alpha.set_coverage(start - 1, saved);
                 }
                 if let Some(saved) = tail {
-                    set_a4(&mut self.alpha, end, saved);
+                    self.alpha.set_coverage(end, saved);
                 }
                 result?;
+                done += n;
             }
             Ok(())
         };
+        if kept.is_empty() {
+            return strip(source);
+        }
         strip(Rect::new(
             source.x,
             source.y,
@@ -558,8 +628,8 @@ mod tests {
             Rect::new(13, 11, 4, 5),
         ] {
             let mut group = GroupPixels {
-                color: alloc::vec![1;35],
-                alpha: alloc::vec![0xaa;18],
+                color: alloc::vec![1;35].into(),
+                alpha: alloc::vec![0xaa;18].into(),
                 ..Default::default()
             };
             let mut painted = 0;
@@ -573,13 +643,14 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(painted + kept.area64(), source.area64());
-            for (i, &color) in group.color.iter().enumerate() {
+            for i in 0..group.color.len() {
+                let color = group.color[i];
                 let inside = kept.contains_point(crate::geometry::Point::new(
                     10 + (i % 7) as i32,
                     11 + (i / 7) as i32,
                 ));
                 assert_eq!(
-                    (color, get_a4(&group.alpha, i)),
+                    (color, group.alpha.coverage(i)),
                     if inside { (1, 10) } else { (2, 3) }
                 );
             }

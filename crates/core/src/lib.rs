@@ -21,6 +21,8 @@ pub mod focus;
 pub mod geometry;
 pub mod i18n;
 pub mod input;
+#[cfg(feature = "layer-pool")]
+pub mod layer_memory;
 #[cfg(feature = "layers")]
 pub mod layers;
 pub mod layout;
@@ -34,6 +36,8 @@ pub mod profile;
 pub mod reconcile;
 pub mod scene;
 pub mod style_source;
+#[cfg(feature = "layers")]
+pub mod surface;
 pub mod time;
 pub mod view;
 

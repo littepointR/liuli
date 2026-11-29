@@ -6,7 +6,7 @@ use embedded_graphics_core::geometry::{OriginDimensions, Size};
 use embedded_graphics_core::pixelcolor::{IntoStorage, Rgb565};
 use liuli::prelude::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/liuli-settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
 
 struct VecTarget {
     w: u32,

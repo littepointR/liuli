@@ -1640,19 +1640,24 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                                 capture.w,
                                 rows.len() as u32,
                             );
-                            let mut tile =
-                                BandTarget::new::<()>(&mut backdrop.pixels[offset..], rect)
-                                    .expect("reserved backdrop");
-                            replayed += render_range(
-                                &mut tile,
-                                cmds,
-                                resources,
-                                blend,
-                                accel,
-                                text_source,
-                                underlay.clone(),
-                                clear,
-                            )?;
+                            let mut written = 0;
+                            while written < rect.area64() as usize {
+                                let span = backdrop.pixels.span_mut(offset + written);
+                                let part = liuli_core::surface::piece(rect, written, span.len());
+                                let mut tile =
+                                    BandTarget::new::<()>(span, part).expect("reserved backdrop");
+                                replayed += render_range(
+                                    &mut tile,
+                                    cmds,
+                                    resources,
+                                    blend,
+                                    accel,
+                                    text_source,
+                                    underlay.clone(),
+                                    clear,
+                                )?;
+                                written += part.area64() as usize;
+                            }
                             offset += rows.len() * capture.w as usize;
                         }
                         let sat = cache.style.saturation_q3;
@@ -1665,11 +1670,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             cache.capture,
                             cache.style.backdrop_radius,
                             omitted,
-                            |pixels| {
+                            |base, pixels| {
                                 if (sat != 8 || noise > 0) && cap_w > 0 {
                                     for (idx, word) in pixels.iter_mut().enumerate() {
-                                        let lx = (idx % cap_w) as i32;
-                                        let ly = (idx / cap_w) as i32;
+                                        let lx = ((base + idx) % cap_w) as i32;
+                                        let ly = ((base + idx) / cap_w) as i32;
                                         *word = liuli_core::effects::apply_backdrop_grade(
                                             *word,
                                             sat,
@@ -1716,7 +1721,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                                 let i = (p.y - cache.source.y) as usize * cache.source.w as usize
                                     + (p.x - cache.source.x) as usize;
                                 liuli_core::composition::mul_a4(
-                                    liuli_core::layers::get_a4(&group.alpha, i),
+                                    group.alpha.coverage(i),
                                     c.coverage(rect, cache.radius, p),
                                 )
                             });
@@ -2411,6 +2416,68 @@ fn draw_icon_line(
     let _ = draw_eg(target, eff_clip, &l);
 }
 
+#[inline]
+fn draw_icon_segs(
+    target: &mut BandTarget<'_>,
+    rect: Rect,
+    eff_clip: Rect,
+    segs: &[[u8; 4]],
+    style: PrimitiveStyle<Rgb565>,
+) {
+    for &[x0, y0, x1, y1] in segs {
+        draw_icon_line(
+            target,
+            rect,
+            eff_clip,
+            i32::from(x0),
+            i32::from(y0),
+            i32::from(x1),
+            i32::from(y1),
+            style,
+        );
+    }
+}
+
+// Share coordinate scaling and clipped shape drawing across the icon catalog.
+#[inline(never)]
+fn draw_icon_box(
+    target: &mut BandTarget<'_>,
+    rect: Rect,
+    clip: Rect,
+    bounds: [i32; 4],
+    minimum: i32,
+    style: PrimitiveStyle<Rgb565>,
+) {
+    let [x, y, right, bottom] = bounds;
+    let origin = Point::new(icon_sx(rect, x), icon_sy(rect, y));
+    let size = Size::new(
+        (icon_sx(rect, right) - origin.x).max(minimum) as u32,
+        (icon_sy(rect, bottom) - origin.y).max(minimum) as u32,
+    );
+    let _ = draw_eg(
+        target,
+        clip,
+        &Rectangle::new(origin, size).into_styled(style),
+    );
+}
+#[inline(never)]
+fn draw_icon_circle(
+    target: &mut BandTarget<'_>,
+    rect: Rect,
+    clip: Rect,
+    origin: [i32; 2],
+    diameter: u32,
+    style: PrimitiveStyle<Rgb565>,
+) {
+    let point = Point::new(icon_sx(rect, origin[0]), icon_sy(rect, origin[1]));
+    let _ = draw_eg(
+        target,
+        clip,
+        &Circle::new(point, diameter).into_styled(style),
+    );
+}
+
+#[inline(never)]
 fn draw_icon(target: &mut BandTarget<'_>, rect: Rect, clip: Rect, kind: IconKind, color: Rgb565) {
     if rect.w < 3 || rect.h < 3 {
         return;
@@ -2425,16 +2492,76 @@ fn draw_icon(target: &mut BandTarget<'_>, rect: Rect, clip: Rect, kind: IconKind
     let thin = PrimitiveStyle::with_stroke(color, 1);
     let fill = PrimitiveStyle::with_fill(color);
 
+    const CHEVRON_R: [[u8; 4]; 2] = [[4, 3, 10, 7], [10, 7, 4, 11]];
+    const CHECK: [[u8; 4]; 2] = [[2, 7, 6, 11], [6, 11, 12, 3]];
+    const BELL: [[u8; 4]; 9] = [
+        [5, 2, 9, 2],
+        [4, 3, 4, 8],
+        [10, 3, 10, 8],
+        [4, 3, 5, 2],
+        [9, 2, 10, 3],
+        [4, 8, 2, 10],
+        [10, 8, 12, 10],
+        [2, 10, 12, 10],
+        [6, 12, 8, 12],
+    ];
+    const MOON: [[u8; 4]; 8] = [
+        [9, 2, 5, 3],
+        [5, 3, 3, 6],
+        [3, 6, 3, 8],
+        [3, 8, 5, 11],
+        [5, 11, 9, 12],
+        [9, 12, 7, 9],
+        [7, 9, 7, 5],
+        [7, 5, 9, 2],
+    ];
+    const RESET: [[u8; 4]; 8] = [
+        [7, 2, 11, 4],
+        [11, 4, 11, 9],
+        [11, 9, 7, 11],
+        [7, 11, 3, 9],
+        [3, 9, 3, 5],
+        [3, 5, 6, 2],
+        [3, 2, 3, 5],
+        [3, 5, 6, 5],
+    ];
+    const WAVEFORM: [[u8; 4]; 6] = [
+        [1, 7, 4, 7],
+        [4, 7, 5, 3],
+        [5, 3, 7, 11],
+        [7, 11, 9, 4],
+        [9, 4, 10, 7],
+        [10, 7, 13, 7],
+    ];
+    const PLUS: [[u8; 4]; 2] = [[2, 7, 12, 7], [7, 2, 7, 12]];
+    const MINUS: [[u8; 4]; 1] = [[2, 7, 12, 7]];
+    const CHEVRON_L: [[u8; 4]; 2] = [[10, 3, 4, 7], [4, 7, 10, 11]];
+    const CHEVRON_U: [[u8; 4]; 2] = [[3, 10, 7, 4], [7, 4, 11, 10]];
+    const CHEVRON_D: [[u8; 4]; 2] = [[3, 4, 7, 10], [7, 10, 11, 4]];
+    const CALENDAR: [[u8; 4]; 4] = [[2, 6, 12, 6], [4, 1, 4, 3], [10, 1, 10, 3], [5, 9, 9, 9]];
+    const CLOCK: [[u8; 4]; 2] = [[7, 7, 7, 4], [7, 7, 10, 7]];
+    const EDIT: [[u8; 4]; 5] = [
+        [3, 10, 10, 3],
+        [10, 3, 12, 5],
+        [12, 5, 5, 12],
+        [3, 10, 2, 12],
+        [2, 12, 5, 12],
+    ];
+    const LOCK: [[u8; 4]; 5] = [
+        [5, 6, 5, 3],
+        [5, 3, 7, 2],
+        [7, 2, 9, 3],
+        [9, 3, 9, 6],
+        [7, 8, 7, 10],
+    ];
+    const WIFI: [[u8; 4]; 4] = [[2, 5, 7, 2], [7, 2, 12, 5], [4, 8, 7, 6], [7, 6, 10, 8]];
+    const ERROR_X: [[u8; 4]; 2] = [[5, 5, 9, 9], [9, 5, 5, 9]];
+    const PAUSE: [[u8; 4]; 2] = [[4, 3, 4, 11], [10, 3, 10, 11]];
+
     match kind {
         IconKind::None | IconKind::Custom => {}
-        IconKind::ChevronRight => {
-            draw_icon_line(target, rect, eff_clip, 4, 3, 10, 7, stroke);
-            draw_icon_line(target, rect, eff_clip, 10, 7, 4, 11, stroke);
-        }
-        IconKind::Check => {
-            draw_icon_line(target, rect, eff_clip, 2, 7, 6, 11, stroke);
-            draw_icon_line(target, rect, eff_clip, 6, 11, 12, 3, stroke);
-        }
+        IconKind::ChevronRight => draw_icon_segs(target, rect, eff_clip, &CHEVRON_R, stroke),
+        IconKind::Check => draw_icon_segs(target, rect, eff_clip, &CHECK, stroke),
         IconKind::Warning => {
             let tri = Triangle::new(
                 Point::new(icon_sx(rect, 7), icon_sy(rect, 1)),
@@ -2454,86 +2581,93 @@ fn draw_icon(target: &mut BandTarget<'_>, rect: Rect, clip: Rect, kind: IconKind
             draw_icon_line(target, rect, eff_clip, 1, 4, 12, 4, thin);
             draw_icon_line(target, rect, eff_clip, 1, 9, 12, 9, thin);
             let d = sw(4).max(2);
-            let c1 =
-                Circle::new(Point::new(icon_sx(rect, 3), icon_sy(rect, 2)), d).into_styled(fill);
-            let c2 =
-                Circle::new(Point::new(icon_sx(rect, 7), icon_sy(rect, 7)), d).into_styled(fill);
-            let _ = draw_eg(target, eff_clip, &c1);
-            let _ = draw_eg(target, eff_clip, &c2);
+            draw_icon_circle(target, rect, eff_clip, [3, 2], d, fill);
+            draw_icon_circle(target, rect, eff_clip, [7, 7], d, fill);
         }
-        IconKind::Bell => {
-            draw_icon_line(target, rect, eff_clip, 5, 2, 9, 2, thin);
-            draw_icon_line(target, rect, eff_clip, 4, 3, 4, 8, thin);
-            draw_icon_line(target, rect, eff_clip, 10, 3, 10, 8, thin);
-            draw_icon_line(target, rect, eff_clip, 4, 3, 5, 2, thin);
-            draw_icon_line(target, rect, eff_clip, 9, 2, 10, 3, thin);
-            draw_icon_line(target, rect, eff_clip, 4, 8, 2, 10, thin);
-            draw_icon_line(target, rect, eff_clip, 10, 8, 12, 10, thin);
-            draw_icon_line(target, rect, eff_clip, 2, 10, 12, 10, thin);
-            draw_icon_line(target, rect, eff_clip, 6, 12, 8, 12, thin);
-        }
-        IconKind::Moon => {
-            draw_icon_line(target, rect, eff_clip, 9, 2, 5, 3, thin);
-            draw_icon_line(target, rect, eff_clip, 5, 3, 3, 6, thin);
-            draw_icon_line(target, rect, eff_clip, 3, 6, 3, 8, thin);
-            draw_icon_line(target, rect, eff_clip, 3, 8, 5, 11, thin);
-            draw_icon_line(target, rect, eff_clip, 5, 11, 9, 12, thin);
-            draw_icon_line(target, rect, eff_clip, 9, 12, 7, 9, thin);
-            draw_icon_line(target, rect, eff_clip, 7, 9, 7, 5, thin);
-            draw_icon_line(target, rect, eff_clip, 7, 5, 9, 2, thin);
-        }
+        IconKind::Bell => draw_icon_segs(target, rect, eff_clip, &BELL, thin),
+        IconKind::Moon => draw_icon_segs(target, rect, eff_clip, &MOON, thin),
         IconKind::Thermometer => {
             draw_icon_line(target, rect, eff_clip, 7, 2, 7, 9, stroke);
             let d = sw(5).max(3);
-            let bulb =
-                Circle::new(Point::new(icon_sx(rect, 5), icon_sy(rect, 8)), d).into_styled(fill);
-            let _ = draw_eg(target, eff_clip, &bulb);
+            draw_icon_circle(target, rect, eff_clip, [5, 8], d, fill);
             draw_icon_line(target, rect, eff_clip, 10, 3, 12, 3, thin);
             draw_icon_line(target, rect, eff_clip, 10, 6, 12, 6, thin);
         }
-        IconKind::Reset => {
-            draw_icon_line(target, rect, eff_clip, 7, 2, 11, 4, thin);
-            draw_icon_line(target, rect, eff_clip, 11, 4, 11, 9, thin);
-            draw_icon_line(target, rect, eff_clip, 11, 9, 7, 11, thin);
-            draw_icon_line(target, rect, eff_clip, 7, 11, 3, 9, thin);
-            draw_icon_line(target, rect, eff_clip, 3, 9, 3, 5, thin);
-            draw_icon_line(target, rect, eff_clip, 3, 5, 6, 2, thin);
-            draw_icon_line(target, rect, eff_clip, 3, 2, 3, 5, thin);
-            draw_icon_line(target, rect, eff_clip, 3, 5, 6, 5, thin);
-        }
+        IconKind::Reset => draw_icon_segs(target, rect, eff_clip, &RESET, thin),
         IconKind::Gauge => {
-            draw_icon_line(target, rect, eff_clip, 2, 10, 3, 6, thin);
-            draw_icon_line(target, rect, eff_clip, 3, 6, 7, 3, thin);
-            draw_icon_line(target, rect, eff_clip, 7, 3, 11, 6, thin);
-            draw_icon_line(target, rect, eff_clip, 11, 6, 12, 10, thin);
-            draw_icon_line(target, rect, eff_clip, 7, 10, 11, 5, thin);
+            const GAUGE_ARC: [[u8; 4]; 5] = [
+                [2, 10, 3, 6],
+                [3, 6, 7, 3],
+                [7, 3, 11, 6],
+                [11, 6, 12, 10],
+                [7, 10, 11, 5],
+            ];
+            draw_icon_segs(target, rect, eff_clip, &GAUGE_ARC, thin);
             let d = sw(3).max(2);
-            let hub =
-                Circle::new(Point::new(icon_sx(rect, 6), icon_sy(rect, 9)), d).into_styled(fill);
-            let _ = draw_eg(target, eff_clip, &hub);
+            draw_icon_circle(target, rect, eff_clip, [6, 9], d, fill);
         }
-        IconKind::Waveform => {
-            draw_icon_line(target, rect, eff_clip, 1, 7, 4, 7, thin);
-            draw_icon_line(target, rect, eff_clip, 4, 7, 5, 3, thin);
-            draw_icon_line(target, rect, eff_clip, 5, 3, 7, 11, thin);
-            draw_icon_line(target, rect, eff_clip, 7, 11, 9, 4, thin);
-            draw_icon_line(target, rect, eff_clip, 9, 4, 10, 7, thin);
-            draw_icon_line(target, rect, eff_clip, 10, 7, 13, 7, thin);
-        }
+        IconKind::Waveform => draw_icon_segs(target, rect, eff_clip, &WAVEFORM, thin),
         IconKind::Diagnostics => {
-            let box_rect = Rectangle::new(
-                Point::new(icon_sx(rect, 1), icon_sy(rect, 2)),
-                Size::new(
-                    (icon_sx(rect, 13) - icon_sx(rect, 1)).max(1) as u32,
-                    (icon_sy(rect, 12) - icon_sy(rect, 2)).max(1) as u32,
-                ),
-            )
-            .into_styled(thin);
-            let _ = draw_eg(target, eff_clip, &box_rect);
+            draw_icon_box(target, rect, eff_clip, [1, 2, 13, 12], 1, thin);
             draw_icon_line(target, rect, eff_clip, 4, 10, 4, 7, stroke);
             draw_icon_line(target, rect, eff_clip, 7, 10, 7, 4, stroke);
             draw_icon_line(target, rect, eff_clip, 10, 10, 10, 6, stroke);
         }
+        IconKind::Plus => draw_icon_segs(target, rect, eff_clip, &PLUS, stroke),
+        IconKind::Minus => draw_icon_segs(target, rect, eff_clip, &MINUS, stroke),
+        IconKind::ChevronLeft => draw_icon_segs(target, rect, eff_clip, &CHEVRON_L, stroke),
+        IconKind::ChevronUp => draw_icon_segs(target, rect, eff_clip, &CHEVRON_U, stroke),
+        IconKind::ChevronDown => draw_icon_segs(target, rect, eff_clip, &CHEVRON_D, stroke),
+        IconKind::Calendar => {
+            draw_icon_box(target, rect, eff_clip, [2, 3, 12, 12], 1, thin);
+            draw_icon_segs(target, rect, eff_clip, &CALENDAR, thin);
+        }
+        IconKind::Clock => {
+            draw_icon_circle(target, rect, eff_clip, [2, 2], sw(10).max(4), thin);
+            draw_icon_segs(target, rect, eff_clip, &CLOCK, thin);
+        }
+        IconKind::Edit => draw_icon_segs(target, rect, eff_clip, &EDIT, thin),
+        IconKind::Search => {
+            draw_icon_circle(target, rect, eff_clip, [2, 2], sw(7).max(3), thin);
+            draw_icon_line(target, rect, eff_clip, 8, 8, 12, 12, stroke);
+        }
+        IconKind::Lock => {
+            draw_icon_box(target, rect, eff_clip, [3, 6, 11, 12], 1, thin);
+            draw_icon_segs(target, rect, eff_clip, &LOCK, thin);
+        }
+        IconKind::Wifi => {
+            draw_icon_segs(target, rect, eff_clip, &WIFI, thin);
+            let d = sw(3).max(2);
+            draw_icon_circle(target, rect, eff_clip, [6, 10], d, fill);
+        }
+        IconKind::Battery => {
+            draw_icon_box(target, rect, eff_clip, [1, 4, 11, 11], 2, thin);
+            draw_icon_box(target, rect, eff_clip, [3, 6, 8, 9], 1, fill);
+            draw_icon_line(target, rect, eff_clip, 12, 6, 12, 9, stroke);
+        }
+        IconKind::Info => {
+            draw_icon_circle(target, rect, eff_clip, [1, 1], sw(12).max(4), thin);
+            let _ = draw_eg(
+                target,
+                eff_clip,
+                &Pixel(Point::new(icon_sx(rect, 7), icon_sy(rect, 4)), color),
+            );
+            draw_icon_line(target, rect, eff_clip, 7, 6, 7, 10, stroke);
+        }
+        IconKind::Error => {
+            draw_icon_circle(target, rect, eff_clip, [1, 1], sw(12).max(4), thin);
+            draw_icon_segs(target, rect, eff_clip, &ERROR_X, thin);
+        }
+        IconKind::Play => {
+            let tri = Triangle::new(
+                Point::new(icon_sx(rect, 3), icon_sy(rect, 2)),
+                Point::new(icon_sx(rect, 3), icon_sy(rect, 12)),
+                Point::new(icon_sx(rect, 12), icon_sy(rect, 7)),
+            )
+            .into_styled(fill);
+            let _ = draw_eg(target, eff_clip, &tri);
+        }
+        IconKind::Pause => draw_icon_segs(target, rect, eff_clip, &PAUSE, stroke),
     }
 }
 

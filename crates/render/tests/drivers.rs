@@ -2,8 +2,9 @@ use liuli_core::color::PixelFormat;
 use liuli_core::geometry::{Point, Rect, Rotation};
 use liuli_core::input::TouchPoint;
 use liuli_render::{
-    ByteOrder, ByteWindowSink, Cst816Decoder, DisplayCmdBus, DisplaySink, Ft3168Decoder, Gc9a01,
-    Gt911Decoder, Ili9341, Ili9488, PanelConfig, Rm67162, St7789, Xpt2046Calibrator,
+    ByteOrder, ByteWindowSink, Cst816Decoder, DisplayCmdBus, DisplaySink, EpdRefreshMode,
+    Ft3168Decoder, Gc9a01, Gt911Decoder, Ili9341, Ili9488, PanelConfig, Rm67162, Sh1106, Ssd1306,
+    Ssd1680, St7565, St7789, Xpt2046Calibrator,
 };
 
 #[derive(Default)]
@@ -177,4 +178,75 @@ fn touch_decoders_and_xpt2046_calibration_decode_accurately() {
     assert_eq!(cal3.map(300, 300), Point::new(20, 20));
     assert_eq!(cal3.map(3500, 350), Point::new(20, 300));
     assert_eq!(cal3.map(320, 3500), Point::new(220, 20));
+}
+
+#[test]
+fn monochrome_oled_cog_and_epd_drivers_emit_valid_sequences_and_dirty_spans() {
+    // 1. SSD1306 128x64: init, dirty column span diff, and RGB565 8px band conversion
+    let mut ssd = Ssd1306::new(MockCmdBus::default(), 128, 64);
+    ssd.init().unwrap();
+    let bus_cmds: Vec<u8> = ssd.bus().cmds.iter().map(|(c, _)| *c).collect();
+    assert!(bus_cmds.starts_with(&[0xAE, 0xD5, 0x80, 0xA8, 63]));
+    assert!(bus_cmds.contains(&0x8D) && bus_cmds.contains(&0xAF));
+
+    let prev = [[0u8; 128]; 8];
+    let mut next = [[0u8; 128]; 8];
+    next[2][10] = 0xAA;
+    next[2][19] = 0x55;
+    let sent = ssd.flush_pages_diff(&prev, &next).unwrap();
+    assert_eq!(sent, 10); // columns 10..=19
+    assert_eq!(ssd.bus().pixels.len(), 10);
+    assert!(ssd.bus().cmds.iter().any(|(c, _)| *c == 0xB2));
+
+    // RGB565 8px band directly packed into page 0 (128 cols)
+    let mut ssd_band = Ssd1306::new(MockCmdBus::default(), 128, 32);
+    let mut pixels = [0u16; 128 * 8];
+    pixels[0] = 0xFFFF; // (x=0, y=0) -> bit 0
+    pixels[3 * 128 + 5] = 0xFFFF; // (x=5, y=3) -> bit 3
+    let mut scratch = [0u8; 128];
+    ssd_band
+        .flush_rgb565_band(Rect::new(0, 0, 128, 8), &pixels, &mut scratch, 128)
+        .unwrap();
+    assert_eq!(ssd_band.bus().pixels.len(), 128);
+    assert_eq!(ssd_band.bus().pixels[0], 0x01);
+    assert_eq!(ssd_band.bus().pixels[5], 0x08);
+
+    // 2. SH1106 adds col_offset = 2 for 132-col GRAM
+    let mut sh = Sh1106::new(MockCmdBus::default(), 128, 64);
+    sh.init().unwrap();
+    let mut next_sh = [[0u8; 128]; 8];
+    next_sh[0][0] = 0xFF;
+    let sh_sent = sh.flush_pages_diff(&prev, &next_sh).unwrap();
+    assert_eq!(sh_sent, 1);
+    // Page 0 (0xB0), col_offset 2 => lower nibble 0x02, upper nibble 0x10
+    let tail: Vec<u8> = sh
+        .bus()
+        .cmds
+        .iter()
+        .rev()
+        .take(3)
+        .map(|(c, _)| *c)
+        .collect();
+    assert_eq!(tail, vec![0x10, 0x02, 0xB0]);
+
+    // 3. ST7565 COG LCD
+    let mut cog = St7565::new(MockCmdBus::default(), 128, 64).with_contrast(0x20);
+    cog.init().unwrap();
+    assert!(cog.bus().cmds.iter().any(|(c, _)| *c == 0xE2));
+    assert!(cog.bus().cmds.iter().any(|(c, _)| *c == 0xAF));
+    assert_eq!(cog.bus().delays, vec![5]);
+
+    // 4. SSD1680 E-Paper full + partial refresh
+    let mut epd = Ssd1680::new(MockCmdBus::default(), 128, 250);
+    epd.init().unwrap();
+    let bw = [0xAAu8; 16 * 8]; // 128px wide * 8 rows
+    epd.flush_bw_rect(Rect::new(0, 16, 128, 8), &bw, EpdRefreshMode::Partial)
+        .unwrap();
+    assert!(
+        epd.bus()
+            .cmds
+            .iter()
+            .any(|(c, d)| *c == 0x22 && d == &[0xFF])
+    );
+    assert_eq!(epd.bus().pixels.len(), bw.len());
 }

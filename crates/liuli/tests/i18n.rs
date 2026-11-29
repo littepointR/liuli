@@ -84,7 +84,7 @@ fn locale_resolution_fallback_plurals_and_template_rendering() {
     );
     assert_eq!(LocaleTable::resolve(LOCALES, zh, TextKey(42)), "");
 
-    let lf4 = include_bytes!("../../../apps/liuli-alarms/assets/body.lf4");
+    let lf4 = include_bytes!("../../../apps/alarms/assets/body.lf4");
     let fonts = FontSet::single(Lf4Font::from_bytes(lf4).unwrap());
     let mut storage = Storage::new();
     let model = I18nModel {

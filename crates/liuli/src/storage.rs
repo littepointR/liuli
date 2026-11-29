@@ -82,6 +82,42 @@ impl Storage {
         Self::ZERO
     }
 
+    /// Configure both frame generations before constructing the engine. All layer slots
+    /// are reserved here, including those needed while a candidate frame is built.
+    #[cfg(feature = "layer-pool")]
+    pub fn configure_layer_memory(
+        &mut self,
+        memory: liuli_core::layer_memory::LayerMemory,
+    ) -> Result<(), liuli_core::capacity::BuildError> {
+        CommandList::configure_pair(&mut self.cmds, memory)
+    }
+    /// Validate simultaneously reserved storage before exposing the engine. Board
+    /// reservations include scanout, DMA bands and application-owned working sets.
+    #[cfg(feature = "layer-pool")]
+    pub fn configure_memory(
+        &mut self,
+        plan: MemoryPlan,
+        memory: liuli_core::layer_memory::LayerMemory,
+    ) -> Result<MemoryFootprint, liuli_core::capacity::BuildError> {
+        let footprint = plan
+            .footprint(&memory)
+            .ok_or(liuli_core::capacity::BuildError::LayerPixels)?;
+        self.configure_layer_memory(memory)?;
+        Ok(footprint)
+    }
+    /// Reject an undersized plan before allocating the pixel banks. After setup,
+    /// validate actual container capacities as well as the predicted layout.
+    #[cfg(feature = "layer-pool")]
+    pub fn configure_blocks(
+        &mut self,
+        plan: MemoryPlan,
+        layout: liuli_core::layer_memory::BlockLayout,
+    ) -> Result<MemoryFootprint, liuli_core::capacity::BuildError> {
+        let (pixels, metadata) = layout.required_bytes()?;
+        plan.measure(pixels, metadata)
+            .ok_or(liuli_core::capacity::BuildError::LayerPixels)?;
+        self.configure_memory(plan, liuli_core::layer_memory::LayerMemory::blocks(layout)?)
+    }
     pub fn init_in_place(&mut self) {
         self.trees[0].reset();
         self.trees[1].reset();
@@ -198,3 +234,66 @@ const OPT_IN_FEATURE_BUDGET: usize = {
     };
     part_styles + surfaces + layout_extras + overlays + interactions + mode_props + layers
 };
+
+/// Accounted payload and explicit reservations; allocator headers, driver stacks
+/// and unrelated allocations are outside this scope.
+#[cfg(feature = "layer-pool")]
+#[derive(Clone, Copy, Debug)]
+pub struct MemoryPlan {
+    pub total_bytes: usize,
+    pub display_bytes: usize,
+    pub scratch_bytes: usize,
+    pub cache_bytes: usize,
+}
+#[cfg(feature = "layer-pool")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryFootprint {
+    pub storage_bytes: usize,
+    pub layer_slots_bytes: usize,
+    pub layer_pixel_bytes: usize,
+    pub layer_metadata_bytes: usize,
+    pub display_bytes: usize,
+    pub scratch_bytes: usize,
+    pub cache_bytes: usize,
+    pub total_bytes: usize,
+}
+#[cfg(feature = "layer-pool")]
+impl MemoryPlan {
+    pub fn footprint(
+        self,
+        memory: &liuli_core::layer_memory::LayerMemory,
+    ) -> Option<MemoryFootprint> {
+        let stats = memory.stats();
+        self.measure(stats.budget_bytes, stats.pool_metadata_bytes)
+    }
+    fn measure(
+        self,
+        layer_pixel_bytes: usize,
+        layer_metadata_bytes: usize,
+    ) -> Option<MemoryFootprint> {
+        let storage_bytes = size_of::<Storage>();
+        let layer_slots_bytes =
+            2 * liuli_core::effects::MAX_EFFECTS * size_of::<liuli_core::layers::LayerCache>();
+        let total = [
+            storage_bytes,
+            layer_slots_bytes,
+            layer_metadata_bytes,
+            layer_pixel_bytes,
+            self.display_bytes,
+            self.cache_bytes,
+            self.scratch_bytes,
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)?;
+        (total <= self.total_bytes).then_some(MemoryFootprint {
+            storage_bytes,
+            layer_slots_bytes,
+            layer_pixel_bytes,
+            layer_metadata_bytes,
+            display_bytes: self.display_bytes,
+            scratch_bytes: self.scratch_bytes,
+            cache_bytes: self.cache_bytes,
+            total_bytes: total,
+        })
+    }
+}

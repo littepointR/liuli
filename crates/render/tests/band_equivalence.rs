@@ -9,8 +9,8 @@ use liuli_core::view::{FontId, IconKind, TextAlign};
 use liuli_render::{BandTarget, render_band};
 use liuli_text::{FontSet, Lf4Font};
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/liuli-settings/assets/settings.lf4");
-const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/liuli-settings/assets/small12.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
 
 fn render_with_band_height(
     cmds: &CommandList,
@@ -328,11 +328,40 @@ fn sparkline_dual_font_align_and_all_icons_band_equivalent() {
         assert_eq!(got, ref_240, "Wave 3 scene mismatch at band height {bh}");
     }
 
-    // Verify 1pt sparkline actually drew a non-bg pixel and all 11 14x14 icons are pairwise distinct
-    // and never paint outside their declared bounds.
+    // Verify 1pt sparkline actually drew a non-bg pixel and all 27 non-None 14x14 icons
+    // are pairwise distinct, band-equivalent across heights [1, 3, 8, 17], and stay inside bounds.
+    let all_icons = [
+        IconKind::ChevronRight,
+        IconKind::Check,
+        IconKind::Warning,
+        IconKind::Sliders,
+        IconKind::Bell,
+        IconKind::Moon,
+        IconKind::Thermometer,
+        IconKind::Reset,
+        IconKind::Gauge,
+        IconKind::Waveform,
+        IconKind::Diagnostics,
+        IconKind::Plus,
+        IconKind::Minus,
+        IconKind::ChevronLeft,
+        IconKind::ChevronUp,
+        IconKind::ChevronDown,
+        IconKind::Calendar,
+        IconKind::Clock,
+        IconKind::Edit,
+        IconKind::Search,
+        IconKind::Lock,
+        IconKind::Wifi,
+        IconKind::Battery,
+        IconKind::Info,
+        IconKind::Error,
+        IconKind::Play,
+        IconKind::Pause,
+    ];
     let small_screen = Rect::new(0, 0, 20, 20);
     let mut icon_buffers: Vec<Vec<u16>> = Vec::new();
-    for &kind in &icons {
+    for &kind in &all_icons {
         let mut c = CommandList::new();
         c.screen = small_screen;
         c.root_bg = Rgb565::new(0, 0, 0);
@@ -345,6 +374,13 @@ fn sparkline_dual_font_align_and_all_icons_band_equivalent() {
         })
         .unwrap();
         let buf = render_with_band_height(&c, &SliceSceneResources::EMPTY, &fonts, 8);
+        for bh in [1u32, 3, 17] {
+            assert_eq!(
+                render_with_band_height(&c, &SliceSceneResources::EMPTY, &fonts, bh),
+                buf,
+                "icon {kind:?} mismatch at band height {bh}"
+            );
+        }
         let mut lit = 0usize;
         for y in 0..20i32 {
             for x in 0..20i32 {

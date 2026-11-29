@@ -541,3 +541,606 @@ impl Xpt2046Calibrator {
         Point::new(x, y)
     }
 }
+
+#[inline]
+fn diff_page_span<const W: usize>(old: &[u8; W], new: &[u8; W]) -> Option<(usize, usize)> {
+    let first = (0..W).find(|&i| old[i] != new[i])?;
+    let last = (first + 1..W).rfind(|&i| old[i] != new[i]).unwrap_or(first);
+    Some((first, last + 1))
+}
+
+#[inline]
+fn rgb565_word_is_on(word: u16, threshold: u8) -> bool {
+    let r5 = (word >> 11) & 0x1F;
+    let g6 = (word >> 5) & 0x3F;
+    let b5 = word & 0x1F;
+    let r = (r5 << 3) | (r5 >> 2);
+    let g = (g6 << 2) | (g6 >> 4);
+    let b = (b5 << 3) | (b5 >> 2);
+    let luma = (54 * u32::from(r) + 183 * u32::from(g) + 19 * u32::from(b) + 128) >> 8;
+    luma >= u32::from(threshold)
+}
+
+fn emit_mono_page_span<B: DisplayCmdBus>(
+    bus: &mut B,
+    page: u8,
+    col_with_offset: u8,
+    data: &[u8],
+) -> Result<(), B::Error> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    bus.write_command(0xB0 | (page & 0x0F), &[])?;
+    bus.write_command(col_with_offset & 0x0F, &[])?;
+    bus.write_command(0x10 | ((col_with_offset >> 4) & 0x0F), &[])?;
+    bus.write_pixels(data)
+}
+
+fn flush_rgb565_band_paged<B: DisplayCmdBus>(
+    bus: &mut B,
+    max_w: u16,
+    max_h: u16,
+    col_offset: u8,
+    rect: Rect,
+    pixels: &[u16],
+    page_buf: &mut [u8],
+    threshold: u8,
+) -> Result<(), B::Error> {
+    let vis = rect.intersect(Rect::new(0, 0, u32::from(max_w), u32::from(max_h)));
+    if vis.is_empty() {
+        return Ok(());
+    }
+    let cols = (vis.w as usize).min(page_buf.len());
+    if cols == 0 {
+        return Ok(());
+    }
+    let src_stride = rect.w as usize;
+    let skip_x = (vis.x - rect.x) as usize;
+    let skip_y = (vis.y - rect.y) as usize;
+    let start_page = (vis.y as usize) / 8;
+    let end_page = (vis.y as usize + vis.h as usize).div_ceil(8);
+    let start_col = (vis.x as u8).saturating_add(col_offset);
+
+    for page in start_page..end_page {
+        let py0 = page * 8;
+        let row_lo = (vis.y as usize).saturating_sub(py0);
+        let row_hi = (vis.y as usize + vis.h as usize).saturating_sub(py0).min(8);
+        let slice = &mut page_buf[..cols];
+        slice.fill(0);
+        for yy in row_lo..row_hi {
+            let gy = py0 + yy;
+            let ry = gy - (vis.y as usize) + skip_y;
+            let row_base = ry.saturating_mul(src_stride).saturating_add(skip_x);
+            let bit = 1u8 << yy;
+            for (dx, dst) in slice.iter_mut().enumerate() {
+                if let Some(&word) = pixels.get(row_base + dx)
+                    && rgb565_word_is_on(word, threshold)
+                {
+                    *dst |= bit;
+                }
+            }
+        }
+        emit_mono_page_span(bus, page as u8, start_col, slice)?;
+    }
+    Ok(())
+}
+
+/// Turnkey SSD1306 1-bit monochrome page-addressed OLED driver (`128x64` / `128x32`).
+pub struct Ssd1306<B> {
+    bus: B,
+    width: u16,
+    height: u16,
+    flip_h: bool,
+    flip_v: bool,
+    invert: bool,
+    contrast: u8,
+}
+
+impl<B> Ssd1306<B> {
+    #[inline]
+    pub const fn new(bus: B, width: u16, height: u16) -> Self {
+        Self {
+            bus,
+            width,
+            height,
+            flip_h: false,
+            flip_v: false,
+            invert: false,
+            contrast: 0xCF,
+        }
+    }
+
+    #[inline]
+    pub const fn with_flip(mut self, flip_h: bool, flip_v: bool) -> Self {
+        self.flip_h = flip_h;
+        self.flip_v = flip_v;
+        self
+    }
+
+    #[inline]
+    pub const fn with_invert(mut self, invert: bool) -> Self {
+        self.invert = invert;
+        self
+    }
+
+    #[inline]
+    pub const fn with_contrast(mut self, contrast: u8) -> Self {
+        self.contrast = contrast;
+        self
+    }
+
+    #[inline]
+    pub fn bus(&self) -> &B {
+        &self.bus
+    }
+
+    #[inline]
+    pub fn bus_mut(&mut self) -> &mut B {
+        &mut self.bus
+    }
+
+    #[inline]
+    pub fn into_bus(self) -> B {
+        self.bus
+    }
+}
+
+impl<B: DisplayCmdBus> Ssd1306<B> {
+    /// Initialize the SSD1306 in page-addressing mode (`0x20, 0x02`) with internal charge pump.
+    pub fn init(&mut self) -> Result<(), B::Error> {
+        let mux = self.height.saturating_sub(1).min(63) as u8;
+        let com_pins = if self.height <= 32 { 0x02 } else { 0x12 };
+        let seg_remap = if self.flip_h { 0xA0 } else { 0xA1 };
+        let com_scan = if self.flip_v { 0xC0 } else { 0xC8 };
+        let inv_cmd = if self.invert { 0xA7 } else { 0xA6 };
+        let cmds = [
+            0xAE,
+            0xD5,
+            0x80,
+            0xA8,
+            mux,
+            0xD3,
+            0x00,
+            0x40,
+            0x8D,
+            0x14,
+            0x20,
+            0x02,
+            seg_remap,
+            com_scan,
+            0xDA,
+            com_pins,
+            0x81,
+            self.contrast,
+            0xD9,
+            0xF1,
+            0xDB,
+            0x40,
+            0xA4,
+            inv_cmd,
+            0xAF,
+        ];
+        for c in cmds {
+            self.bus.write_command(c, &[])?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub fn set_contrast(&mut self, contrast: u8) -> Result<(), B::Error> {
+        self.contrast = contrast;
+        self.bus.write_command(0x81, &[])?;
+        self.bus.write_command(contrast, &[])
+    }
+
+    #[inline]
+    pub fn set_invert(&mut self, invert: bool) -> Result<(), B::Error> {
+        self.invert = invert;
+        self.bus
+            .write_command(if invert { 0xA7 } else { 0xA6 }, &[])
+    }
+
+    /// Flush every page of a column-major 1-bit framebuffer (`PAGES * W` bytes).
+    pub fn flush_pages<const W: usize, const P: usize>(
+        &mut self,
+        pages: &[[u8; W]; P],
+    ) -> Result<(), B::Error> {
+        for (page, row) in pages.iter().enumerate() {
+            let n = row.len().min(usize::from(self.width));
+            emit_mono_page_span(&mut self.bus, page as u8, 0, &row[..n])?;
+        }
+        Ok(())
+    }
+
+    /// Flush only dirty column ranges per page compared against `prev`.
+    pub fn flush_pages_diff<const W: usize, const P: usize>(
+        &mut self,
+        prev: &[[u8; W]; P],
+        next: &[[u8; W]; P],
+    ) -> Result<usize, B::Error> {
+        let mut bytes_sent = 0usize;
+        for (page, (old, new)) in prev.iter().zip(next.iter()).enumerate() {
+            if let Some((x0, x1)) = diff_page_span(old, new) {
+                let end = x1.min(usize::from(self.width));
+                if x0 < end {
+                    let span = &new[x0..end];
+                    emit_mono_page_span(&mut self.bus, page as u8, x0 as u8, span)?;
+                    bytes_sent += span.len();
+                }
+            }
+        }
+        Ok(bytes_sent)
+    }
+
+    /// Convert an RGB565 band rectangle (ideally `BAND_HEIGHT = 8`) directly to SSD1306 pages.
+    #[inline]
+    pub fn flush_rgb565_band(
+        &mut self,
+        rect: Rect,
+        pixels: &[u16],
+        page_buf: &mut [u8],
+        luma_threshold: u8,
+    ) -> Result<(), B::Error> {
+        flush_rgb565_band_paged(
+            &mut self.bus,
+            self.width,
+            self.height,
+            0,
+            rect,
+            pixels,
+            page_buf,
+            luma_threshold,
+        )
+    }
+
+    #[cfg(feature = "mono")]
+    #[inline]
+    pub fn flush_mono_frame<const W: usize, const P: usize>(
+        &mut self,
+        frame: &crate::mono::MonoFrame<W, P>,
+    ) -> Result<(), B::Error> {
+        self.flush_pages(&frame.0)
+    }
+
+    #[cfg(feature = "mono")]
+    #[inline]
+    pub fn flush_mono_diff<const W: usize, const P: usize>(
+        &mut self,
+        prev: &crate::mono::MonoFrame<W, P>,
+        next: &crate::mono::MonoFrame<W, P>,
+    ) -> Result<usize, B::Error> {
+        self.flush_pages_diff(&prev.0, &next.0)
+    }
+}
+
+/// Turnkey SH1106 1-bit OLED driver (`128x64` inside `132x64` RAM with configurable `col_offset = 2`).
+pub struct Sh1106<B> {
+    bus: B,
+    width: u16,
+    height: u16,
+    col_offset: u8,
+    contrast: u8,
+}
+
+impl<B> Sh1106<B> {
+    #[inline]
+    pub const fn new(bus: B, width: u16, height: u16) -> Self {
+        Self {
+            bus,
+            width,
+            height,
+            col_offset: 2,
+            contrast: 0x80,
+        }
+    }
+
+    #[inline]
+    pub const fn with_col_offset(mut self, col_offset: u8) -> Self {
+        self.col_offset = col_offset;
+        self
+    }
+
+    #[inline]
+    pub fn bus(&self) -> &B {
+        &self.bus
+    }
+
+    #[inline]
+    pub fn into_bus(self) -> B {
+        self.bus
+    }
+}
+
+impl<B: DisplayCmdBus> Sh1106<B> {
+    pub fn init(&mut self) -> Result<(), B::Error> {
+        let cmds = [
+            0xAE,
+            0x02,
+            0x10,
+            0x40,
+            0xB0,
+            0x81,
+            self.contrast,
+            0xA1,
+            0xA6,
+            0xA8,
+            self.height.saturating_sub(1).min(63) as u8,
+            0xAD,
+            0x8B,
+            0x32,
+            0xC8,
+            0xD3,
+            0x00,
+            0xD5,
+            0x80,
+            0xD9,
+            0x1F,
+            0xDA,
+            0x12,
+            0xDB,
+            0x40,
+            0xAF,
+        ];
+        for c in cmds {
+            self.bus.write_command(c, &[])?;
+        }
+        Ok(())
+    }
+
+    pub fn flush_pages_diff<const W: usize, const P: usize>(
+        &mut self,
+        prev: &[[u8; W]; P],
+        next: &[[u8; W]; P],
+    ) -> Result<usize, B::Error> {
+        let mut sent = 0usize;
+        for (page, (old, new)) in prev.iter().zip(next.iter()).enumerate() {
+            if let Some((x0, x1)) = diff_page_span(old, new) {
+                let end = x1.min(usize::from(self.width));
+                if x0 < end {
+                    let span = &new[x0..end];
+                    emit_mono_page_span(
+                        &mut self.bus,
+                        page as u8,
+                        (x0 as u8).saturating_add(self.col_offset),
+                        span,
+                    )?;
+                    sent += span.len();
+                }
+            }
+        }
+        Ok(sent)
+    }
+
+    #[inline]
+    pub fn flush_rgb565_band(
+        &mut self,
+        rect: Rect,
+        pixels: &[u16],
+        page_buf: &mut [u8],
+        luma_threshold: u8,
+    ) -> Result<(), B::Error> {
+        flush_rgb565_band_paged(
+            &mut self.bus,
+            self.width,
+            self.height,
+            self.col_offset,
+            rect,
+            pixels,
+            page_buf,
+            luma_threshold,
+        )
+    }
+}
+
+/// Turnkey ST7565 industrial COG FSTN monochrome LCD driver (`128x64`).
+pub struct St7565<B> {
+    bus: B,
+    width: u16,
+    height: u16,
+    contrast: u8,
+    col_offset: u8,
+}
+
+impl<B> St7565<B> {
+    #[inline]
+    pub const fn new(bus: B, width: u16, height: u16) -> Self {
+        Self {
+            bus,
+            width,
+            height,
+            contrast: 0x18,
+            col_offset: 0,
+        }
+    }
+
+    #[inline]
+    pub const fn with_contrast(mut self, contrast: u8) -> Self {
+        self.contrast = contrast & 0x3F;
+        self
+    }
+
+    #[inline]
+    pub const fn with_col_offset(mut self, col_offset: u8) -> Self {
+        self.col_offset = col_offset;
+        self
+    }
+
+    #[inline]
+    pub fn bus(&self) -> &B {
+        &self.bus
+    }
+
+    #[inline]
+    pub fn into_bus(self) -> B {
+        self.bus
+    }
+}
+
+impl<B: DisplayCmdBus> St7565<B> {
+    pub fn init(&mut self) -> Result<(), B::Error> {
+        let cmds = [
+            0xE2, // Soft reset
+            0xA2, // 1/9 bias
+            0xA0, // ADC normal
+            0xC8, // COM reverse
+            0x26, // Regulator resistor ratio
+            0x81, // Set electronic volume mode
+            self.contrast,
+            0x2C, // Power control: booster on
+            0x2E, // + regulator on
+            0x2F, // + follower on
+            0x40, // Display start line 0
+            0xAF, // Display ON
+        ];
+        for (i, &c) in cmds.iter().enumerate() {
+            self.bus.write_command(c, &[])?;
+            if i == 0 {
+                self.bus.delay_ms(5);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn flush_pages_diff<const W: usize, const P: usize>(
+        &mut self,
+        prev: &[[u8; W]; P],
+        next: &[[u8; W]; P],
+    ) -> Result<usize, B::Error> {
+        let mut sent = 0usize;
+        for (page, (old, new)) in prev.iter().zip(next.iter()).enumerate() {
+            if let Some((x0, x1)) = diff_page_span(old, new) {
+                let end = x1.min(usize::from(self.width));
+                if x0 < end {
+                    let span = &new[x0..end];
+                    emit_mono_page_span(
+                        &mut self.bus,
+                        page as u8,
+                        (x0 as u8).saturating_add(self.col_offset),
+                        span,
+                    )?;
+                    sent += span.len();
+                }
+            }
+        }
+        Ok(sent)
+    }
+
+    #[inline]
+    pub fn flush_rgb565_band(
+        &mut self,
+        rect: Rect,
+        pixels: &[u16],
+        page_buf: &mut [u8],
+        luma_threshold: u8,
+    ) -> Result<(), B::Error> {
+        flush_rgb565_band_paged(
+            &mut self.bus,
+            self.width,
+            self.height,
+            self.col_offset,
+            rect,
+            pixels,
+            page_buf,
+            luma_threshold,
+        )
+    }
+}
+
+/// E-Paper refresh waveform policy.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+#[repr(u8)]
+pub enum EpdRefreshMode {
+    #[default]
+    Full = 0,
+    Partial = 1,
+    Fast = 2,
+}
+
+/// Turnkey SSD1680 E-Paper controller driver supporting full and partial RAM updates.
+pub struct Ssd1680<B> {
+    bus: B,
+    width: u16,
+    height: u16,
+}
+
+impl<B> Ssd1680<B> {
+    #[inline]
+    pub const fn new(bus: B, width: u16, height: u16) -> Self {
+        Self { bus, width, height }
+    }
+
+    #[inline]
+    pub fn bus(&self) -> &B {
+        &self.bus
+    }
+
+    #[inline]
+    pub fn into_bus(self) -> B {
+        self.bus
+    }
+}
+
+impl<B: DisplayCmdBus> Ssd1680<B> {
+    pub fn init(&mut self) -> Result<(), B::Error> {
+        self.bus.write_command(0x12, &[])?; // SWRESET
+        self.bus.delay_ms(10);
+        let h_m1 = self.height.saturating_sub(1);
+        self.bus
+            .write_command(0x01, &[(h_m1 & 0xFF) as u8, (h_m1 >> 8) as u8, 0x00])?;
+        self.bus.write_command(0x11, &[0x03])?; // X inc, Y inc
+        self.bus.write_command(0x3C, &[0x05])?; // Border waveform
+        self.bus.write_command(0x18, &[0x80])?; // Internal temp sensor
+        self.set_ram_window(Rect::new(
+            0,
+            0,
+            u32::from(self.width),
+            u32::from(self.height),
+        ))
+    }
+
+    pub fn set_ram_window(&mut self, rect: Rect) -> Result<(), B::Error> {
+        if rect.is_empty() {
+            return Ok(());
+        }
+        let x_start_byte = (rect.x.max(0) as u16) / 8;
+        let x_end_byte = ((rect.x.max(0) as u32 + rect.w)
+            .saturating_sub(1)
+            .div_ceil(8)) as u16;
+        let x_end_byte = x_end_byte.max(x_start_byte);
+        let y0 = rect.y.max(0) as u16;
+        let y1 = y0.saturating_add(rect.h.saturating_sub(1).min(u32::from(u16::MAX)) as u16);
+        self.bus
+            .write_command(0x44, &[x_start_byte as u8, x_end_byte as u8])?;
+        self.bus.write_command(
+            0x45,
+            &[
+                (y0 & 0xFF) as u8,
+                (y0 >> 8) as u8,
+                (y1 & 0xFF) as u8,
+                (y1 >> 8) as u8,
+            ],
+        )?;
+        self.bus.write_command(0x4E, &[x_start_byte as u8])?;
+        self.bus
+            .write_command(0x4F, &[(y0 & 0xFF) as u8, (y0 >> 8) as u8])
+    }
+
+    /// Write packed `Mono1Msb` BW plane data into `rect` and trigger an EPD refresh sequence.
+    pub fn flush_bw_rect(
+        &mut self,
+        rect: Rect,
+        bw_bytes: &[u8],
+        mode: EpdRefreshMode,
+    ) -> Result<(), B::Error> {
+        self.set_ram_window(rect)?;
+        self.bus.write_command(0x24, &[])?;
+        self.bus.write_pixels(bw_bytes)?;
+        let seq = match mode {
+            EpdRefreshMode::Full => 0xF7,
+            EpdRefreshMode::Partial => 0xFF,
+            EpdRefreshMode::Fast => 0xC7,
+        };
+        self.bus.write_command(0x22, &[seq])?;
+        self.bus.write_command(0x20, &[])
+    }
+}

@@ -1167,7 +1167,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         focus_info: PaintFocusInfo,
         out: &mut CommandList,
     ) -> Result<(), BuildError> {
-        emit_commands_with_measurer(
+        let result = emit_commands_with_measurer(
             tree,
             anims,
             focus_info,
@@ -1178,7 +1178,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             |key, kind, props, state, canvas| {
                 A::paint_override(model, key, kind, props, state, canvas)
             },
-        )
+        );
+        #[cfg(feature = "layer-pool")]
+        if result.is_err() {
+            out.rollback_layer_memory();
+        }
+        result
     }
 
     fn reemit_commands_inner(&mut self) -> Result<(), BuildError> {
@@ -2217,7 +2222,7 @@ mod tests {
     use super::Engine;
     use crate::storage::Storage;
 
-    const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/liuli-settings/assets/settings.lf4");
+    const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
 
     #[derive(Clone, Copy)]
     struct RollModel {

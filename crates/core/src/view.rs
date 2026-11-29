@@ -589,6 +589,22 @@ pub enum IconKind {
     Diagnostics = 11,
     /// Reserves the standard icon slot for a part painter.
     Custom = 12,
+    Plus = 13,
+    Minus = 14,
+    ChevronLeft = 15,
+    ChevronUp = 16,
+    ChevronDown = 17,
+    Calendar = 18,
+    Clock = 19,
+    Edit = 20,
+    Search = 21,
+    Lock = 22,
+    Wifi = 23,
+    Battery = 24,
+    Info = 25,
+    Error = 26,
+    Play = 27,
+    Pause = 28,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]

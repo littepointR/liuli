@@ -604,6 +604,8 @@ pub struct CommandList {
     pub layers: ResourceList<crate::layers::LayerCache>,
     #[cfg(feature = "layers")]
     pub layer_budget: Option<usize>,
+    #[cfg(feature = "layer-pool")]
+    pub(crate) layer_memory: Option<crate::layer_memory::Binding>,
     #[cfg(feature = "layers")]
     pub(crate) used_layers: u8,
 
@@ -627,6 +629,8 @@ impl CommandList {
         layers: ResourceList::Empty,
         #[cfg(feature = "layers")]
         layer_budget: None,
+        #[cfg(feature = "layer-pool")]
+        layer_memory: None,
         #[cfg(feature = "layers")]
         used_layers: 0,
         cmds: [PaintCmd::EMPTY; MAX_COMMANDS],

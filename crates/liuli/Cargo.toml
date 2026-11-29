@@ -10,12 +10,13 @@ embedded-graphics-core.workspace = true
 liuli-core.workspace = true
 liuli-text.workspace = true
 liuli-render.workspace = true
-liuli-enhanced = { version = "=1.0.0", path = "../liuli-enhanced", optional = true, default-features = false }
+liuli-enhanced = { version = "=1.0.0", path = "../enhanced", optional = true, default-features = false }
 
 [dev-dependencies]
 liuli-core = { workspace = true, features = ["host-testing"] }
 
 [features]
+layer-pool = ["layers", "liuli-render/layer-pool"]
 sparse-repair = ["liuli-core/sparse-repair"]
 raster-profile = ["liuli-render/raster-profile"]
 scroll-copy = ["liuli-render/scroll-copy"]

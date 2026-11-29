@@ -10,6 +10,7 @@ license.workspace = true
 embedded-graphics-core.workspace = true
 
 [features]
+layer-pool = ["layers"]
 sparse-repair = []
 raster-profile = []
 scroll-copy = []

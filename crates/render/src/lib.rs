@@ -36,8 +36,8 @@ pub use dma::{
     TeGate, TeMode, TeWait,
 };
 pub use drivers::{
-    Cst816Decoder, DisplayCmdBus, Ft3168Decoder, Gc9a01, Gt911Decoder, Ili9341, Ili9488,
-    PanelConfig, Rm67162, St7789, Xpt2046Calibrator,
+    Cst816Decoder, DisplayCmdBus, EpdRefreshMode, Ft3168Decoder, Gc9a01, Gt911Decoder, Ili9341,
+    Ili9488, PanelConfig, Rm67162, Sh1106, Ssd1306, Ssd1680, St7565, St7789, Xpt2046Calibrator,
 };
 pub use pixel::{PixelArgb8888, PixelRgb565, SurfacePixel, TypedBandTarget};
 pub use raster::{draw_eg, render_band, render_band_with_accel, render_band_with_provider};
@@ -65,7 +65,7 @@ mod tests {
         render_band_with_accel,
     };
 
-    const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/liuli-alarms/assets/body.lf4");
+    const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/alarms/assets/body.lf4");
 
     #[derive(Default)]
     struct MockSink {
