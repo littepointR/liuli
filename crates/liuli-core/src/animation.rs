@@ -500,6 +500,25 @@ impl Presence {
         }
     }
 
+    pub fn set_timing(&mut self, enter_ms: u32, exit_ms: u32, curves: DualCurve, now: InstantMs) {
+        self.enter_ms = enter_ms;
+        self.exit_ms = exit_ms;
+        self.curves = curves;
+        match self.phase {
+            PresencePhase::Entering if enter_ms == 0 => {
+                self.phase = PresencePhase::Visible;
+                self.origin = 1000;
+                self.playback.cancel(now);
+            }
+            PresencePhase::Exiting if exit_ms == 0 => {
+                self.phase = PresencePhase::Hidden;
+                self.origin = 0;
+                self.playback.cancel(now);
+            }
+            _ => {}
+        }
+    }
+
     pub fn set_present(&mut self, present: bool, now: InstantMs) {
         let current = self.sample(self.playback.progress_at(now));
         match (present, self.phase) {
@@ -596,6 +615,17 @@ impl Animation for Presence {
     }
     fn cancel(&mut self, now: InstantMs) {
         self.playback.cancel(now);
+        match self.phase {
+            PresencePhase::Entering => {
+                self.phase = PresencePhase::Visible;
+                self.origin = 1000;
+            }
+            PresencePhase::Exiting => {
+                self.phase = PresencePhase::Hidden;
+                self.origin = 0;
+            }
+            PresencePhase::Hidden | PresencePhase::Visible => {}
+        }
     }
 }
 
@@ -675,6 +705,10 @@ impl<const N: usize> SpringDetents<N> {
     pub const fn with_config(mut self, config: SpringConfig) -> Self {
         self.config = config;
         self
+    }
+
+    pub fn set_config(&mut self, config: SpringConfig) {
+        self.config = config;
     }
 
     pub fn set_detents(&mut self, detents: [i32; N]) {
@@ -844,6 +878,42 @@ mod tests {
         assert_eq!(p.progress(), 160);
         p.advance(InstantMs(264));
         assert_eq!(p.phase(), PresencePhase::Visible);
+    }
+
+    #[test]
+    fn presence_cancel_and_zero_timing_settle_phase() {
+        let linear = DualCurve::uniform(Curve::Builtin(Easing::Linear));
+        let mut p = Presence::new(false, 180, 150, linear);
+        p.set_present(true, InstantMs(0));
+        assert_eq!(p.phase(), PresencePhase::Entering);
+        p.advance(InstantMs(90));
+        assert_eq!(p.progress(), 500);
+        p.cancel(InstantMs(90));
+        assert_eq!(p.phase(), PresencePhase::Visible);
+        assert_eq!(p.progress(), 1000);
+        assert!(p.is_mounted());
+        assert_eq!(p.next_wakeup(InstantMs(90)), NextWakeup::OnEvent);
+
+        p.set_present(false, InstantMs(100));
+        assert_eq!(p.phase(), PresencePhase::Exiting);
+        p.advance(InstantMs(175));
+        assert_eq!(p.progress(), 500);
+        assert!(p.is_mounted());
+        p.cancel(InstantMs(175));
+        assert_eq!(p.phase(), PresencePhase::Hidden);
+        assert_eq!(p.progress(), 0);
+        assert!(!p.is_mounted());
+        assert_eq!(p.next_wakeup(InstantMs(175)), NextWakeup::OnEvent);
+
+        p.set_present(true, InstantMs(200));
+        p.advance(InstantMs(400));
+        assert_eq!(p.phase(), PresencePhase::Visible);
+        p.set_present(false, InstantMs(400));
+        assert_eq!(p.phase(), PresencePhase::Exiting);
+        p.set_timing(0, 0, linear, InstantMs(416));
+        assert_eq!(p.phase(), PresencePhase::Hidden);
+        assert!(!p.is_mounted());
+        assert_eq!(p.next_wakeup(InstantMs(416)), NextWakeup::OnEvent);
     }
 
     #[test]

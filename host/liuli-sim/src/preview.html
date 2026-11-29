@@ -182,6 +182,7 @@
         perfHud.textContent =
           'FPS(est): ' + fps +
           ' | total: ' + p.total_us + ' us (step ' + p.step_us + ' + raster ' + p.raster_us + ')\n' +
+          (p.stage_names || []).map((name, i) => name + ' ' + p.stage_us[i] + ' us').join(' | ') + '\n' +
           'dirty: ' + dirtyPct + '% (' + p.dirty_pixels + ' px, ' + p.dirty_rect_count + ' rects)\n' +
           'tree: ' + p.node_count + ' nodes (' + p.measured_nodes + ' measured) | cmds: ' + p.command_count + ' | hist: ' + histLen;
       }).catch(() => {});

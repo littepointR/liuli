@@ -438,6 +438,9 @@ pub enum PollOutcome<'a, E> {
 /// let _ = sink.try_start(ready);
 /// ```
 pub trait DmaSink<'a> {
+    fn present_cost(&self) -> liuli_core::damage::PresentCost {
+        Default::default()
+    }
     type Error;
     fn try_start(&mut self, band: ReadyBand<'a>) -> StartOutcome<'a, Self::Error>;
     fn poll_complete(&mut self) -> PollOutcome<'a, Self::Error>;
@@ -560,6 +563,23 @@ impl<'a> DmaCoordinator<'a> {
         configured_band_h: u32,
         session_token: u32,
     ) -> Result<(), PresentError<E>> {
+        self.begin_frame_with_cost(
+            damage,
+            screen,
+            configured_band_h,
+            session_token,
+            Default::default(),
+        )
+    }
+
+    pub fn begin_frame_with_cost<E>(
+        &mut self,
+        damage: &DamageSet,
+        screen: Rect,
+        configured_band_h: u32,
+        session_token: u32,
+        cost: liuli_core::damage::PresentCost,
+    ) -> Result<(), PresentError<E>> {
         if self.faulted {
             return Err(PresentError::DmaFaulted);
         }
@@ -579,7 +599,16 @@ impl<'a> DmaCoordinator<'a> {
             return Err(PresentError::DmaBusy);
         }
 
-        let slice = damage.as_slice();
+        let capacity = self
+            .slots
+            .iter()
+            .flatten()
+            .map(|s| s.capacity_pixels())
+            .min()
+            .unwrap();
+        let mut plan = damage.clone();
+        plan.plan_for_present(screen, cost, configured_band_h, capacity);
+        let slice = plan.as_slice();
         self.rect_count = slice.len().min(MAX_DAMAGE);
         self.rects[..self.rect_count].copy_from_slice(&slice[..self.rect_count]);
         self.rect_idx = 0;

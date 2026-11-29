@@ -52,6 +52,92 @@ enum Pixels<'a> {
     },
 }
 
+// floor((2*x+1)*src/(2*dst)) equals floor((x*src+floor(src/2))/dst).
+// Advance the quotient and remainder without a division per destination pixel.
+fn scaled_columns(start: u32, len: usize, src: u16, dst: u32) -> impl Iterator<Item = usize> {
+    let src = u32::from(src);
+    let first = u64::from(start) * u64::from(src) + u64::from(src / 2);
+    let mut index = (first / u64::from(dst)) as usize;
+    let mut error = (first % u64::from(dst)) as u32;
+    let whole = (src / dst) as usize;
+    let step = src % dst;
+    let carry = dst - step;
+    (0..len).map(move |_| {
+        let sample = index;
+        index += whole;
+        if error >= carry {
+            error -= carry;
+            index += 1;
+        } else {
+            error += step;
+        }
+        sample
+    })
+}
+fn scaled_row(y: u32, src: u16, dst: u32) -> usize {
+    ((u64::from(y) * u64::from(src) + u64::from(src / 2)) / u64::from(dst)) as usize
+}
+
+/// A validated byte window for a single encoded row. Sequential lookups visit
+/// each packet once, including when the destination repeats or skips texels.
+struct RleRow<'a> {
+    remaining: &'a [u8],
+    packet: &'a [u8],
+    start: usize,
+    end: usize,
+    stride: usize,
+    repeat: bool,
+}
+impl<'a> RleRow<'a> {
+    fn new(offsets: &[u8], payload: &'a [u8], row: usize, alpha: bool) -> Option<Self> {
+        let offset =
+            |i: usize| Some(u32::from_le_bytes(offsets.get(i..i + 4)?.try_into().ok()?) as usize);
+        let start = offset(row * 4)?;
+        let end = if (row + 1) * 4 == offsets.len() {
+            payload.len()
+        } else {
+            offset((row + 1) * 4)?
+        };
+        Some(Self {
+            remaining: payload.get(start..end)?,
+            packet: &[],
+            start: 0,
+            end: 0,
+            stride: if alpha { 3 } else { 2 },
+            repeat: false,
+        })
+    }
+    fn at(&mut self, x: usize) -> Option<(u16, u8)> {
+        while x >= self.end {
+            let (&ctrl, rest) = self.remaining.split_first()?;
+            let count = usize::from(ctrl & 127) + 1;
+            self.repeat = ctrl & 128 != 0;
+            let bytes = if self.repeat {
+                self.stride
+            } else {
+                count * self.stride
+            };
+            (self.packet, self.remaining) = rest.split_at_checked(bytes)?;
+            self.start = self.end;
+            self.end += count;
+        }
+        let offset = if self.repeat {
+            0
+        } else {
+            (x - self.start) * self.stride
+        };
+        let rgb = u16::from_le_bytes([self.packet[offset], self.packet[offset + 1]]);
+        Some((
+            rgb,
+            if self.stride == 3 {
+                self.packet[offset + 2] & 15
+            } else {
+                15
+            },
+        ))
+    }
+}
+
 /// How a bitmap or surface maps into its destination rectangle.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
 #[repr(u8)]
@@ -559,62 +645,7 @@ impl<'a> BitmapView<'a> {
                 offsets,
                 payload,
                 has_alpha4,
-            } => {
-                let tbl_off = ry * 4;
-                let row_start = u32::from_le_bytes([
-                    *offsets.get(tbl_off)?,
-                    *offsets.get(tbl_off + 1)?,
-                    *offsets.get(tbl_off + 2)?,
-                    *offsets.get(tbl_off + 3)?,
-                ]) as usize;
-                let row_end = if (ry + 1) * 4 + 3 < offsets.len() {
-                    let next_off = (ry + 1) * 4;
-                    u32::from_le_bytes([
-                        *offsets.get(next_off)?,
-                        *offsets.get(next_off + 1)?,
-                        *offsets.get(next_off + 2)?,
-                        *offsets.get(next_off + 3)?,
-                    ]) as usize
-                } else {
-                    payload.len()
-                };
-                if row_start > row_end || row_end > payload.len() {
-                    return None;
-                }
-                let mut pos = row_start;
-                let mut col = 0usize;
-                let px_stride = if has_alpha4 { 3 } else { 2 };
-                loop {
-                    let ctrl = *payload.get(pos)?;
-                    pos += 1;
-                    let is_repeat = (ctrl & 0x80) != 0;
-                    let run = usize::from(ctrl & 0x7F) + 1;
-                    if rx < col + run {
-                        let px_pos = if is_repeat {
-                            pos
-                        } else {
-                            pos + (rx - col) * px_stride
-                        };
-                        let rgb =
-                            u16::from_le_bytes([*payload.get(px_pos)?, *payload.get(px_pos + 1)?]);
-                        let a = if has_alpha4 {
-                            (*payload.get(px_pos + 2)?) & 0x0F
-                        } else {
-                            15
-                        };
-                        break (rgb, a);
-                    }
-                    col += run;
-                    pos += if is_repeat {
-                        px_stride
-                    } else {
-                        run * px_stride
-                    };
-                    if pos > row_end {
-                        return None;
-                    }
-                }
-            }
+            } => RleRow::new(offsets, payload, ry, has_alpha4)?.at(rx)?,
         };
         if !matches!(self.pixels, Pixels::MaskA4(_)) && self.chroma_key == Some(raw) {
             alpha = 0;
@@ -644,6 +675,98 @@ impl<'a> BitmapView<'a> {
         let u_q8 = (rx * i64::from(self.width) * 256) / (2 * i64::from(w));
         let v_q8 = (ry * i64::from(self.height) * 256) / (2 * i64::from(h));
         Some((u_q8, v_q8))
+    }
+
+    /// Write a clipped, scaled RGB565 span directly when the source is opaque
+    /// and directly addressed. Returns false if the caller needs alpha or decoding.
+    pub fn write_scaled_opaque_row(&self, x: u32, y: u32, w: u32, h: u32, out: &mut [u16]) -> bool {
+        if self.chroma_key.is_some() || w == 0 || y >= h || x > w || out.len() > (w - x) as usize {
+            return false;
+        }
+        let sy = scaled_row(y, self.height, h);
+        #[cfg(feature = "surfaces")]
+        let base =
+            (sy + usize::from(self.crop_y)) * usize::from(self.stride) + usize::from(self.crop_x);
+        #[cfg(not(feature = "surfaces"))]
+        let base = sy * usize::from(self.width);
+        if let Pixels::Native(words) = self.pixels {
+            let row = &words[base..base + usize::from(self.width)];
+            if w == u32::from(self.width) {
+                out.copy_from_slice(&row[x as usize..x as usize + out.len()]);
+            } else {
+                for (dst, i) in
+                    out.iter_mut()
+                        .zip(scaled_columns(x, (w - x) as usize, self.width, w))
+                {
+                    *dst = row[i];
+                }
+            }
+        } else if let Pixels::LittleEndian(bytes) = self.pixels {
+            let row = bytes[2 * base..2 * (base + usize::from(self.width))]
+                .as_chunks::<2>()
+                .0;
+            if w == u32::from(self.width) {
+                for (dst, pixel) in out.iter_mut().zip(&row[x as usize..]) {
+                    *dst = u16::from_le_bytes(*pixel);
+                }
+            } else {
+                for (dst, i) in
+                    out.iter_mut()
+                        .zip(scaled_columns(x, (w - x) as usize, self.width, w))
+                {
+                    *dst = u16::from_le_bytes(row[i]);
+                }
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Visit the visible part of an unrotated, nearest-neighbor scaled row in
+    /// destination order. Coordinates are relative to the destination rectangle.
+    /// Clipped rows use the same texel centres as `sample_rgba`.
+    pub fn visit_scaled_row(
+        &self,
+        x: core::ops::Range<u32>,
+        y: u32,
+        w: u32,
+        h: u32,
+        mut visit: impl FnMut(Option<(u16, u8)>),
+    ) {
+        if w == 0 || y >= h || x.start >= w {
+            return;
+        }
+        let sy = scaled_row(y, self.height, h);
+        let xs = scaled_columns(
+            x.start,
+            x.end.min(w).saturating_sub(x.start) as usize,
+            self.width,
+            w,
+        );
+        if let Pixels::Rle {
+            offsets,
+            payload,
+            has_alpha4,
+        } = self.pixels
+        {
+            #[cfg(feature = "surfaces")]
+            let (crop_x, row) = (usize::from(self.crop_x), sy + usize::from(self.crop_y));
+            #[cfg(not(feature = "surfaces"))]
+            let (crop_x, row) = (0, sy);
+            let mut row = RleRow::new(offsets, payload, row, has_alpha4);
+            for sx in xs {
+                visit(
+                    row.as_mut()
+                        .and_then(|r| r.at(sx + crop_x))
+                        .map(|(rgb, a)| (rgb, if self.chroma_key == Some(rgb) { 0 } else { a })),
+                );
+            }
+        } else {
+            for sx in xs {
+                visit(self.pixel_rgba(sx, sy));
+            }
+        }
     }
 
     /// Sample nearest-neighbor `(rgb565, a4)` after a clockwise rotation about the centre.
@@ -727,6 +850,77 @@ pub(crate) fn sine(angle: u8) -> i16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipped_scaled_rows_match_individual_texel_centres() {
+        let native = [1u16, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        let mut asset = b"L565\x01\x00\x05\x00\x02\x00".to_vec();
+        for texel in native {
+            asset.extend_from_slice(&texel.to_le_bytes());
+        }
+        let encoded = b"L565\x02\x07\x05\x00\x02\x00\x01\x00\x00\x00\x00\x00\x0e\x00\x00\x00\x81\x01\x00\x0e\x02\x02\x00\x05\x03\x00\x07\x04\x00\x0f\x84\x05\x00\x0a";
+        for (src, opaque) in [
+            (BitmapView::new(5, 2, &native).unwrap(), true),
+            (BitmapView::from_asset(&asset).unwrap(), true),
+            (BitmapView::from_asset(encoded).unwrap(), false),
+        ] {
+            for view in [
+                Some(src),
+                src.cropped(ImageCrop {
+                    x: 1,
+                    y: 0,
+                    w: 3,
+                    h: 2,
+                }),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                for w in [1u32, 3, 5, 18, u32::MAX] {
+                    for x in [0, w / 2, w - 1] {
+                        let len = (w - x).min(10);
+                        for y in 0..5 {
+                            let mut i = x;
+                            let mut words = [0xdead; 10];
+                            assert_eq!(
+                                view.write_scaled_opaque_row(
+                                    x,
+                                    y,
+                                    w,
+                                    5,
+                                    &mut words[..len as usize]
+                                ),
+                                opaque
+                            );
+                            view.visit_scaled_row(x..x + len, y, w, 5, |p| {
+                                assert_eq!(p, view.sample_rgba(i, y, w, 5, 0));
+                                if opaque {
+                                    assert_eq!(p, Some((words[(i - x) as usize], 15)));
+                                }
+                                i += 1;
+                            });
+                            assert_eq!(i, x + len);
+                        }
+                    }
+                }
+            }
+        }
+        let rle = BitmapView::from_asset(encoded).unwrap();
+        assert_eq!(rle.pixel_rgba(1, 0), Some((1, 0)));
+        assert_eq!(rle.pixel_rgba(3, 0), Some((3, 7)));
+        assert_eq!(rle.pixel_rgba(4, 1), Some((5, 10)));
+        // A truncated literal must not consume the first bytes of the next row.
+        let mut bad = *encoded;
+        bad[16] = 13;
+        let view = BitmapView::from_asset(&bad).unwrap();
+        assert_eq!(view.pixel_rgba(2, 0), None);
+        let mut count = 0;
+        view.visit_scaled_row(2..5, 0, 5, 2, |p| {
+            assert!(p.is_none());
+            count += 1;
+        });
+        assert_eq!(count, 3);
+    }
+
     #[test]
     fn sampling_uses_pixel_centres_and_clips_after_rotation() {
         let image = Bitmap::new(2, 2, &[1, 2, 3, 4]).unwrap();

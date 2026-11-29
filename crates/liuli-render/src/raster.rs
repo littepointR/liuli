@@ -6,8 +6,7 @@ use embedded_graphics::draw_target::{DrawTarget, DrawTargetExt};
 use embedded_graphics::geometry::Size;
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::primitives::{
-    Circle, ContainsPoint, Line, Primitive, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle,
-    RoundedRectangle, StrokeAlignment, Triangle,
+    Circle, ContainsPoint, Line, Primitive, PrimitiveStyle, Rectangle, Triangle,
 };
 use liuli_core::geometry::{Point, Rect, rgb565_to_u16};
 use liuli_core::paint::{CommandList, PaintCmd, SceneResources};
@@ -37,6 +36,98 @@ where
     let mut translated = target.translated(offset);
     let mut clipped = translated.clipped(&eff_clip.to_eg());
     drawable.draw(&mut clipped)
+}
+
+/// Inset of the two equal corners at this distance from the nearest horizontal edge.
+/// Probe the same pixel-centre circle used by embedded-graphics for equal radii.
+fn corner_inset(radius: u32, edge_y: u32) -> u32 {
+    if edge_y >= radius {
+        return 0;
+    }
+    let circle = Circle::new(Point::zero(), radius * 2);
+    let (mut lo, mut hi) = (0, radius);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if circle.contains(Point::new(mid as i32, edge_y as i32)) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    lo
+}
+
+/// Emit only the visible rows. Inside strokes and fills share one silhouette,
+/// including when the band cuts through a corner or the target has an A4 plane.
+#[allow(clippy::too_many_arguments)]
+fn draw_round_rows(
+    target: &mut BandTarget<'_>,
+    rect: Rect,
+    clip: Rect,
+    radius: u8,
+    fill: Option<Rgb565>,
+    stroke: Option<Rgb565>,
+    width: u8,
+    alpha: u8,
+) {
+    let band = target.band_rect();
+    let area = rect.intersect(clip).intersect(band);
+    let stroke = stroke.filter(|_| width > 0).map(rgb565_to_u16);
+    let fill = fill.map(rgb565_to_u16);
+    if area.is_empty() || alpha == 0 || (stroke.is_none() && fill.is_none()) {
+        return;
+    }
+    let radius = u32::from(radius).min(rect.w / 2).min(rect.h / 2);
+    let border = if stroke.is_some() {
+        u32::from(width)
+    } else {
+        0
+    };
+    let left = (area.left64() - rect.left64()) as u32;
+    let right = left + area.w;
+    let top = (area.top64() - rect.top64()) as u32;
+    let mut offset = ((area.top64() - band.top64()) as usize * band.w as usize)
+        + (area.left64() - band.left64()) as usize;
+    for y in top..top + area.h {
+        let edge_y = y.min(rect.h - 1 - y);
+        let outer = corner_inset(radius, edge_y);
+        let mut span = |a: u32, b: u32, color: Option<u16>| {
+            let a = a.max(left);
+            let b = b.min(right);
+            if let Some(raw) = color
+                && b > a
+            {
+                let start = offset + (a - left) as usize;
+                let len = (b - a) as usize;
+                if alpha >= 15 {
+                    target.words_mut()[start..start + len].fill(raw);
+                    target.set_opaque_span(start, len);
+                } else {
+                    for i in start..start + len {
+                        target.blend_pixel_a4(i, raw, alpha);
+                    }
+                }
+            }
+        };
+        if edge_y < border {
+            span(outer, rect.w - outer, stroke);
+        } else if border == 0 || rect.w <= 2 * border {
+            // Match the existing styled scanline when its fill outline has zero width.
+            span(outer, rect.w - outer, fill);
+        } else {
+            let inner = border + corner_inset(radius.saturating_sub(border), edge_y - border);
+            span(outer, inner, stroke);
+            span(inner, rect.w - inner, fill);
+            span(rect.w - inner, rect.w - outer, stroke);
+        }
+        offset += band.w as usize;
+    }
+}
+
+fn draw_rect_stroke(target: &mut BandTarget<'_>, rect: Rect, clip: Rect, color: Rgb565, width: u8) {
+    // A straight stroke covers every pixel if its two vertical sides meet.
+    let fill = (width > 0 && rect.w <= 2 * u32::from(width)).then_some(color);
+    draw_round_rows(target, rect, clip, 0, fill, Some(color), width, 15);
 }
 
 pub fn render_band<'f, R>(
@@ -728,39 +819,331 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
         if next == range.end {
             break;
         }
-        let (rect, clip, end) = match cmds.cmds[next] {
-            PaintCmd::MaskGroup {
-                rect, clip, end, ..
-            } => (rect, clip, end),
-            #[cfg(feature = "surfaces")]
-            PaintCmd::RevealGroup {
-                rect, clip, end, ..
-            } => (rect, clip, end),
-            _ => unreachable!(),
+        let (rect, clip, end, mask_info, _reveal_info): (Rect, Rect, u16, _, Option<(Point, u16)>) =
+            match cmds.cmds[next] {
+                PaintCmd::MaskGroup {
+                    rect,
+                    clip,
+                    end,
+                    slot,
+                    composition,
+                    radius,
+                } => (rect, clip, end, Some((slot, composition, radius)), None),
+                #[cfg(feature = "surfaces")]
+                PaintCmd::RevealGroup {
+                    rect,
+                    clip,
+                    end,
+                    center,
+                    radius_px,
+                } => (rect, clip, end, None, Some((center, radius_px))),
+                _ => unreachable!(),
+            };
+        let band_rect = target.band_rect();
+        let area = rect.intersect(clip).intersect(band_rect);
+        let group_end = usize::from(end).clamp(next + 1, range.end);
+        let rect_contains = |outer: Rect, inner: Rect| -> bool {
+            !outer.is_empty()
+                && inner.x >= outer.x
+                && inner.y >= outer.y
+                && inner.right64() <= outer.right64()
+                && inner.bottom64() <= outer.bottom64()
         };
-        let area = rect.intersect(clip).intersect(target.band_rect());
-        for row in 0..area.h {
-            for column in (0..area.w).step_by(MASK_TILE) {
-                let tile = Rect::new(
-                    area.x.saturating_add_unsigned(column),
-                    area.y.saturating_add_unsigned(row),
-                    (area.w - column).min(MASK_TILE as u32),
-                    1,
-                );
-                replayed += paint_mask_tile(
+        let opaque_bg = if !area.is_empty()
+            && !target.has_alpha()
+            && next + 1 < group_end
+            && next_mask(cmds, next + 1, group_end) == group_end
+            && cmds.cmds[next + 1..group_end].iter().all(|c| {
+                !matches!(c, PaintCmd::Overlay { .. } | PaintCmd::Group { .. })
+                    && (matches!(c, PaintCmd::PathEdges { .. } | PaintCmd::Empty) || {
+                        let b = c.bounds().intersect(band_rect);
+                        b.is_empty() || rect_contains(area, b)
+                    })
+            }) {
+            match cmds.cmds[next + 1] {
+                PaintCmd::FillRect {
+                    rect: bg_r,
+                    clip: bg_c,
+                    ..
+                } if rect_contains(bg_r.intersect(bg_c), area) => Some((bg_r, 0u8)),
+                PaintCmd::FillRoundedRect {
+                    rect: bg_r,
+                    clip: bg_c,
+                    radius: cr,
+                    ..
+                } if rect_contains(bg_r.intersect(bg_c), area) => Some((bg_r, cr)),
+                #[cfg(feature = "surfaces")]
+                PaintCmd::SmoothRoundedRect {
+                    rect: bg_r,
+                    clip: bg_c,
+                    fill: Some(_),
+                    radii,
+                    border_width,
+                    ..
+                } if rect_contains(bg_r.intersect(bg_c), area) => Some((
+                    bg_r,
+                    radii[0]
+                        .max(radii[1])
+                        .max(radii[2])
+                        .max(radii[3])
+                        .max(border_width),
+                )),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let direct_mask = if let Some((slot, composition, radius)) = mask_info
+            && matches!(composition.mask, liuli_core::composition::Mask::Opaque)
+            && opaque_bg.is_some_and(|(_, cr)| cr == 0)
+        {
+            Some((
+                liuli_core::composition::body_outline(resources.geometry(slot), Some(composition)),
+                composition.clip_content,
+                radius,
+            ))
+        } else {
+            None
+        };
+        let row_direct = |y: i32| -> bool {
+            let Some((outline, clip_content, radius)) = direct_mask else {
+                return false;
+            };
+            if !clip_content {
+                return true;
+            }
+            if let liuli_core::composition::Outline::Path(path, rule) = outline {
+                liuli_core::path::row_is_opaque(
+                    liuli_core::path::EdgeIter::from_slice(path.edges),
+                    rect,
+                    y,
+                    area.x,
+                    area.x + area.w as i32 - 1,
+                    rule,
+                )
+            } else {
+                let (ob, r) = outline.bounds_and_radius(rect, radius);
+                area.x >= ob.x
+                    && area.right64() <= ob.right64()
+                    && y >= ob.y.saturating_add_unsigned(r)
+                    && i64::from(y) < ob.bottom64() - i64::from(r)
+            }
+        };
+        #[cfg(feature = "surfaces")]
+        let int_sqrt = |n: u64| -> u64 {
+            if n < 2 {
+                return n;
+            }
+            let mut x = 1u64 << ((64 - n.leading_zeros()).div_ceil(2));
+            loop {
+                let y = (x + n / x) >> 1;
+                if y >= x {
+                    return x;
+                }
+                x = y;
+            }
+        };
+        #[allow(clippy::too_many_arguments)]
+        fn paint_tiles<
+            R: SceneResources + ?Sized,
+            T: BandTextSource,
+            A: crate::accel::DrawAccel,
+        >(
+            target: &mut BandTarget<'_>,
+            cmds: &CommandList,
+            resources: &R,
+            blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
+            accel: &mut A,
+            text_source: &mut T,
+            root: usize,
+            x0: i32,
+            x1: i32,
+            y0: i32,
+            clear: Rgb565,
+        ) -> Result<u32, T::Error> {
+            let mut acc = 0;
+            let mut x = x0;
+            while x < x1 {
+                let tw = ((x1 - x) as u32).min(MASK_TILE as u32);
+                let tile = Rect::new(x, y0, tw, 1);
+                acc += paint_mask_tile(
                     target,
                     cmds,
                     resources,
                     blend,
                     accel,
                     text_source,
-                    next,
+                    root,
                     tile,
                     clear,
                 )?;
+                x += tw as i32;
             }
+            Ok(acc)
         }
-        cursor = usize::from(end).clamp(next + 1, range.end);
+        let mut row = 0;
+        while row < area.h {
+            let y0 = area.y.saturating_add_unsigned(row);
+            if row_direct(y0) {
+                let mut end_row = row + 1;
+                while end_row < area.h && row_direct(area.y.saturating_add_unsigned(end_row)) {
+                    end_row += 1;
+                }
+                let row_h = end_row - row;
+                let w_off = (y0 - band_rect.y) as usize * band_rect.w as usize;
+                let w_len = row_h as usize * band_rect.w as usize;
+                let mut sub_target = BandTarget::new::<()>(
+                    &mut target.words_mut()[w_off..w_off + w_len],
+                    Rect::new(band_rect.x, y0, band_rect.w, row_h),
+                )
+                .expect("band row slice");
+                sub_target.set_local_gradient_phase(true);
+                replayed += paint_flat(
+                    &mut sub_target,
+                    cmds,
+                    resources,
+                    blend,
+                    accel,
+                    text_source,
+                    next + 1..group_end,
+                    clear,
+                )?;
+                row = end_row;
+                continue;
+            }
+            let area_x0 = area.x;
+            let area_x1 = area.x.saturating_add_unsigned(area.w);
+            #[cfg(feature = "surfaces")]
+            if let Some((center, radius_px)) = _reveal_info {
+                if radius_px == 0 {
+                    row += 1;
+                    continue;
+                }
+                let r = u64::from(radius_px);
+                let dy = i64::from(y0).abs_diff(i64::from(center.y));
+                if dy > r + 1 {
+                    row += 1;
+                    continue;
+                }
+                let dy4m = (4 * dy).saturating_sub(1);
+                let limit4 = 16 * r * r;
+                if dy4m * dy4m > limit4 {
+                    row += 1;
+                    continue;
+                }
+                let dx_out = (((int_sqrt(limit4 - dy4m * dy4m) + 1) / 4) as i32).min(r as i32 + 1);
+                let act_x0 = area_x0.max(center.x.saturating_sub(dx_out));
+                let act_x1 = area_x1.min(center.x.saturating_add(dx_out + 1));
+                if act_x0 >= act_x1 {
+                    row += 1;
+                    continue;
+                }
+                let mut inner_span = None;
+                let r_sub1 = r.saturating_sub(1);
+                if dy <= r_sub1 {
+                    if let Some((bg_r, cr)) = opaque_bg {
+                        let dx_in = int_sqrt(r_sub1 * r_sub1 - dy * dy) as i32;
+                        let bg_x1 = (bg_r.right64() as i32).min(act_x1);
+                        let (op_x0, op_x1) = if cr == 0
+                            || (y0 >= bg_r.y.saturating_add(i32::from(cr))
+                                && i64::from(y0) < bg_r.bottom64() - i64::from(cr))
+                        {
+                            (bg_r.x, bg_x1)
+                        } else {
+                            let c = i32::from(cr).min((bg_r.w / 2) as i32);
+                            (bg_r.x.saturating_add(c), bg_x1.saturating_sub(c))
+                        };
+                        let in_x0 = act_x0.max(center.x.saturating_sub(dx_in)).max(op_x0);
+                        let in_x1 = act_x1.min(center.x.saturating_add(dx_in + 1)).min(op_x1);
+                        if in_x1 > in_x0 {
+                            inner_span = Some((in_x0, in_x1));
+                        }
+                    }
+                }
+                if let Some((in_x0, in_x1)) = inner_span {
+                    if act_x0 < in_x0 {
+                        replayed += paint_tiles(
+                            target,
+                            cmds,
+                            resources,
+                            blend,
+                            accel,
+                            text_source,
+                            next,
+                            act_x0,
+                            in_x0,
+                            y0,
+                            clear,
+                        )?;
+                    }
+                    let w_off = (y0 - band_rect.y) as usize * band_rect.w as usize
+                        + (in_x0 - band_rect.x) as usize;
+                    let span_w = (in_x1 - in_x0) as u32;
+                    let mut sub_target = BandTarget::new::<()>(
+                        &mut target.words_mut()[w_off..w_off + span_w as usize],
+                        Rect::new(in_x0, y0, span_w, 1),
+                    )
+                    .expect("reveal direct span");
+                    sub_target.set_local_gradient_phase(true);
+                    replayed += paint_flat(
+                        &mut sub_target,
+                        cmds,
+                        resources,
+                        blend,
+                        accel,
+                        text_source,
+                        next + 1..group_end,
+                        clear,
+                    )?;
+                    if in_x1 < act_x1 {
+                        replayed += paint_tiles(
+                            target,
+                            cmds,
+                            resources,
+                            blend,
+                            accel,
+                            text_source,
+                            next,
+                            in_x1,
+                            act_x1,
+                            y0,
+                            clear,
+                        )?;
+                    }
+                } else {
+                    replayed += paint_tiles(
+                        target,
+                        cmds,
+                        resources,
+                        blend,
+                        accel,
+                        text_source,
+                        next,
+                        act_x0,
+                        act_x1,
+                        y0,
+                        clear,
+                    )?;
+                }
+                row += 1;
+                continue;
+            }
+            replayed += paint_tiles(
+                target,
+                cmds,
+                resources,
+                blend,
+                accel,
+                text_source,
+                next,
+                area_x0,
+                area_x1,
+                y0,
+                clear,
+            )?;
+            row += 1;
+        }
+        cursor = group_end;
     }
     Ok(replayed)
 }
@@ -893,10 +1276,44 @@ fn paint_mask_tile<R: SceneResources + ?Sized, T: BandTextSource, A: crate::acce
         }
         let (parents, children) = frames.split_at_mut(depth);
         let src = &children[0];
+        #[cfg(feature = "raster-profile")]
+        let _span = cmds.profile.enter(
+            liuli_core::profile::RasterStage::Composite,
+            tile.intersect(clip).area64(),
+        );
         let composite = |dest: &mut BandTarget<'_>| {
+            let tw = tile.w as usize;
+            if src.alpha[..tw.div_ceil(2)].iter().all(|&b| b == 0) {
+                return;
+            }
             let band = dest.band_rect();
             let start = (tile.y - band.y) as usize * band.w as usize + (tile.x - band.x) as usize;
-            for i in 0..tile.w as usize {
+            let mut path_cov = [0u8; MASK_TILE];
+            let mut path_mask = false;
+            if let GroupMask::Composition {
+                slot, composition, ..
+            } = gmask
+                && composition.clip_content
+                && let liuli_core::composition::Outline::Path(path, rule) =
+                    liuli_core::composition::body_outline(
+                        resources.geometry(slot),
+                        Some(composition),
+                    )
+            {
+                liuli_core::path::coverage_span(
+                    liuli_core::path::EdgeIter::from_slice(path.edges),
+                    rect,
+                    Point::new(tile.x, tile.y),
+                    liuli_core::path::PathPaint::Fill(rule),
+                    &mut path_cov[..tw],
+                );
+                path_mask = true;
+            }
+            for i in 0..tw {
+                let src_a = liuli_core::composition::get_a4(&src.alpha, i);
+                if src_a == 0 {
+                    continue;
+                }
                 let p = Point::new(tile.x.saturating_add_unsigned(i as u32), tile.y);
                 if !clip.contains_point(p) {
                     continue;
@@ -906,24 +1323,30 @@ fn paint_mask_tile<R: SceneResources + ?Sized, T: BandTextSource, A: crate::acce
                         radius,
                         slot,
                         composition,
-                    } => composition.coverage_with(
-                        liuli_core::composition::body_outline(
-                            resources.geometry(slot),
-                            Some(composition),
-                        ),
-                        rect,
-                        radius,
-                        p,
-                    ),
+                    } => {
+                        if path_mask {
+                            liuli_core::composition::mul_a4(
+                                path_cov[i],
+                                composition.mask.coverage(rect, p),
+                            )
+                        } else {
+                            composition.coverage_with(
+                                liuli_core::composition::body_outline(
+                                    resources.geometry(slot),
+                                    Some(composition),
+                                ),
+                                rect,
+                                radius,
+                                p,
+                            )
+                        }
+                    }
                     #[cfg(feature = "surfaces")]
                     GroupMask::Reveal { center, radius_px } => {
                         liuli_core::composition::circular_reveal_coverage(center, radius_px, p)
                     }
                 };
-                let a = liuli_core::composition::mul_a4(
-                    mask_a,
-                    liuli_core::composition::get_a4(&src.alpha, i),
-                );
+                let a = liuli_core::composition::mul_a4(mask_a, src_a);
                 if a != 0 {
                     dest.blend_pixel_a4(start + i, src.words[i], a)
                 }
@@ -980,6 +1403,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
         }
         replayed += u32::from(liuli_core::capacity::METRICS);
 
+        #[cfg(feature = "raster-profile")]
+        let _span = cmds.profile.enter(
+            liuli_core::profile::RasterStage::for_command(cmd),
+            cmd.bounds().intersect(band_rect).area64(),
+        );
         match *cmd {
             PaintCmd::Empty | PaintCmd::PathEdges { .. } => {}
             PaintCmd::PathRing {
@@ -1078,7 +1506,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 target,
                 rect,
                 clip,
-                path.edges.iter(),
+                liuli_core::path::EdgeIter::from_slice(path.edges),
                 paint,
                 color,
                 alpha,
@@ -1090,17 +1518,15 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 color,
                 alpha,
                 ..
-            } => {
-                let edges = cmds.as_slice()[index + 1..cursor]
-                    .iter()
-                    .flat_map(|c| match c {
-                        PaintCmd::PathEdges { len, edges } => {
-                            &edges[..usize::from(*len).min(edges.len())]
-                        }
-                        _ => &[][..],
-                    });
-                crate::composition::draw_path(target, rect, clip, edges, paint, color, alpha)
-            }
+            } => crate::composition::draw_path(
+                target,
+                rect,
+                clip,
+                liuli_core::path::EdgeIter::from_cmds(&cmds.as_slice()[index + 1..cursor]),
+                paint,
+                color,
+                alpha,
+            ),
             PaintCmd::WideRoundShadow { .. }
             | PaintCmd::OutlineShadow { .. }
             | PaintCmd::Shadow { .. }
@@ -1112,23 +1538,26 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 clip,
                 shadow,
                 radius,
-            } => crate::composition::coverage_shadow(target, rect, clip, shadow, |p| {
-                liuli_core::composition::rounded_coverage(rect, radius, p)
-            }),
+            } => crate::composition::coverage_shadow_caster(
+                target,
+                rect,
+                clip,
+                shadow,
+                crate::composition::ShadowCaster::Rounded(radius),
+            ),
             PaintCmd::OutlineShadow {
                 rect,
                 clip,
                 path,
                 rule,
                 shadow,
-            } => crate::composition::coverage_shadow(target, rect, clip, shadow, |p| {
-                liuli_core::path::coverage(
-                    path.edges.iter(),
-                    rect,
-                    p,
-                    liuli_core::path::PathPaint::Fill(rule),
-                )
-            }),
+            } => crate::composition::coverage_shadow_caster(
+                target,
+                rect,
+                clip,
+                shadow,
+                crate::composition::ShadowCaster::Path(*path, rule),
+            ),
             PaintCmd::MaskGroup { .. } | PaintCmd::RevealGroup { .. } => {}
             PaintCmd::Shadow {
                 rect,
@@ -1156,36 +1585,50 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     let mut group = cache.group.borrow_mut();
                     if !group.ready {
                         let local = index + 1..cursor;
-                        let liuli_core::layers::GroupPixels { color, alpha, .. } = &mut *group;
-                        let mut tile = BandTarget::new_with_alpha::<()>(color, alpha, cache.source)
-                            .expect("reserved group");
-                        replayed += render_range(
-                            &mut tile,
-                            cmds,
-                            resources,
-                            blend,
-                            accel,
-                            text_source,
-                            local,
-                            Rgb565::new(0, 0, 0),
+                        group.paint_missing(
+                            cache.source,
+                            cache.retained,
+                            |rect, color, alpha| {
+                                let mut tile = BandTarget::new_with_alpha::<()>(color, alpha, rect)
+                                    .expect("reserved group");
+                                replayed += render_range(
+                                    &mut tile,
+                                    cmds,
+                                    resources,
+                                    blend,
+                                    accel,
+                                    text_source,
+                                    local.clone(),
+                                    Rgb565::new(0, 0, 0),
+                                )?;
+                                Ok(())
+                            },
                         )?;
                         group.ready = true;
                     }
-                    let expected_tint = (cache.style.tint_alpha > 0)
-                        .then_some((cache.style.tint_color, cache.style.tint_alpha));
+                    let expected_grade = (
+                        (cache.style.tint_alpha > 0)
+                            .then_some((cache.style.tint_color, cache.style.tint_alpha)),
+                        cache.style.saturation_q3,
+                        cache.style.noise_alpha,
+                    );
                     let mut backdrop = cache.backdrop.borrow_mut();
-                    if cache.style.backdrop_radius > 0
-                        && (backdrop.clear != Some(clear) || backdrop.tint != expected_tint)
+                    if cache.style.has_backdrop_filter()
+                        && (backdrop.clear != Some(clear) || backdrop.grade != expected_grade)
                     {
                         backdrop.clear = None;
-                        backdrop.tint = None;
+                        backdrop.grade = (None, 8, 0);
                         let underlay = range.start..cache.backdrop_end.max(range.start);
                         let capture = cache.capture;
-                        let omitted = crate::effects::redundant_rows(
-                            capture,
-                            cache.style.backdrop_radius,
-                            &cmds.as_slice()[underlay.clone()],
-                        );
+                        let omitted = if cache.style.noise_alpha > 0 {
+                            capture.h as usize..capture.h as usize
+                        } else {
+                            crate::effects::redundant_rows(
+                                capture,
+                                cache.style.backdrop_radius,
+                                &cmds.as_slice()[underlay.clone()],
+                            )
+                        };
                         let mut offset = 0;
                         for rows in [0..omitted.start, omitted.end..capture.h as usize] {
                             if rows.is_empty() {
@@ -1212,39 +1655,72 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             )?;
                             offset += rows.len() * capture.w as usize;
                         }
+                        let sat = cache.style.saturation_q3;
+                        let noise = cache.style.noise_alpha;
+                        let cap_x = capture.x;
+                        let cap_y = capture.y;
+                        let cap_w = capture.w as usize;
                         crate::effects::filter_backdrop(
                             &mut backdrop,
                             cache.capture,
                             cache.style.backdrop_radius,
                             omitted,
                             |pixels| {
-                                if let Some((color, alpha)) = expected_tint {
+                                if (sat != 8 || noise > 0) && cap_w > 0 {
+                                    for (idx, word) in pixels.iter_mut().enumerate() {
+                                        let lx = (idx % cap_w) as i32;
+                                        let ly = (idx / cap_w) as i32;
+                                        *word = liuli_core::effects::apply_backdrop_grade(
+                                            *word,
+                                            sat,
+                                            noise,
+                                            cap_x + lx,
+                                            cap_y + ly,
+                                        );
+                                    }
+                                }
+                                if let Some((color, alpha)) = expected_grade.0 {
                                     blend(pixels, color, alpha);
                                 }
                             },
                         );
                         backdrop.clear = Some(clear);
-                        backdrop.tint = expected_tint;
+                        backdrop.grade = expected_grade;
                     }
                     text_source.begin_band(band_rect);
                     if let (Some(s), Some(c)) = (cache.shadow, cache.composition) {
-                        crate::composition::coverage_shadow(target, rect, clip, s, |point| {
-                            let Some(p) = cache.style.projection.unproject(rect, point) else {
-                                return 0;
-                            };
-                            if c.shadow_source == liuli_core::composition::ShadowSource::Outline {
-                                return c.outline.coverage(rect, cache.radius, p);
-                            }
-                            if !cache.source.contains_point(p) {
-                                return 0;
-                            }
-                            let i = (p.y - cache.source.y) as usize * cache.source.w as usize
-                                + (p.x - cache.source.x) as usize;
-                            liuli_core::composition::mul_a4(
-                                liuli_core::layers::get_a4(&group.alpha, i),
-                                c.coverage(rect, cache.radius, p),
-                            )
-                        });
+                        if c.shadow_source == liuli_core::composition::ShadowSource::Outline
+                            && cache.style.projection.0 == 0
+                            && cache.style.scale_permille == 1000
+                            && let liuli_core::composition::Outline::Path(path, rule) = c.outline
+                        {
+                            crate::composition::coverage_shadow_caster(
+                                target,
+                                rect,
+                                clip,
+                                s,
+                                crate::composition::ShadowCaster::Path(*path, rule),
+                            );
+                        } else {
+                            crate::composition::coverage_shadow(target, rect, clip, s, |point| {
+                                let Some(p) = cache.style.unproject(rect, point) else {
+                                    return 0;
+                                };
+                                if c.shadow_source == liuli_core::composition::ShadowSource::Outline
+                                {
+                                    return c.outline.coverage(rect, cache.radius, p);
+                                }
+                                if !cache.source.contains_point(p) {
+                                    return 0;
+                                }
+                                let i = (p.y - cache.source.y) as usize * cache.source.w as usize
+                                    + (p.x - cache.source.x) as usize;
+                                liuli_core::composition::mul_a4(
+                                    liuli_core::layers::get_a4(&group.alpha, i),
+                                    c.coverage(rect, cache.radius, p),
+                                )
+                            });
+                        }
                     }
                     crate::effects::composite(target, rect, cache, &group, &backdrop);
                 }
@@ -1299,6 +1775,47 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     .intersect(clip)
                     .intersect(band_rect);
                 let stride = target.width() as usize;
+                if angle == 0 && !area.is_empty() {
+                    let sx = (area.left64() - draw_rect.left64()) as u32;
+                    let sy = (area.top64() - draw_rect.top64()) as u32;
+                    let x0 = (area.left64() - band_rect.left64()) as usize;
+                    let y0 = (area.top64() - band_rect.top64()) as usize;
+                    for dy in 0..area.h {
+                        let mut index = (y0 + dy as usize) * stride + x0;
+                        if alpha >= 15
+                            && src.write_scaled_opaque_row(
+                                sx,
+                                sy + dy,
+                                draw_rect.w,
+                                draw_rect.h,
+                                &mut target.words_mut()[index..index + area.w as usize],
+                            )
+                        {
+                            target.set_opaque_span(index, area.w as usize);
+                            continue;
+                        }
+                        src.visit_scaled_row(
+                            sx..sx + area.w,
+                            sy + dy,
+                            draw_rect.w,
+                            draw_rect.h,
+                            |sample| {
+                                if let Some((raw, coverage)) = sample {
+                                    let a = if alpha >= 15 {
+                                        coverage
+                                    } else {
+                                        ((u16::from(coverage) * u16::from(alpha) + 7) / 15) as u8
+                                    };
+                                    if a != 0 {
+                                        target.blend_pixel_a4(index, raw, a);
+                                    }
+                                }
+                                index += 1;
+                            },
+                        );
+                    }
+                    continue;
+                }
                 for py in 0..area.h {
                     for px in 0..area.w {
                         let x = area.x as i64 + i64::from(px);
@@ -1310,7 +1827,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             draw_rect.h,
                             angle,
                         ) {
-                            let eff_alpha = if !cfg!(feature = "surfaces") || alpha >= 15 {
+                            let eff_alpha = if alpha >= 15 {
                                 px_alpha
                             } else {
                                 ((u16::from(px_alpha) * u16::from(alpha) + 7) / 15) as u8
@@ -1414,15 +1931,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 color,
                 width,
             } => {
-                if width > 0 {
-                    let style = PrimitiveStyleBuilder::new()
-                        .stroke_color(color)
-                        .stroke_width(width as u32)
-                        .stroke_alignment(StrokeAlignment::Inside)
-                        .build();
-                    let shape = Rectangle::new(rect.top_left(), rect.size()).into_styled(style);
-                    let _ = draw_eg(target, clip, &shape);
-                }
+                draw_rect_stroke(target, rect, clip, color, width);
             }
             PaintCmd::StrokeRoundedRect {
                 rect,
@@ -1431,17 +1940,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 width,
                 radius,
             } => {
-                if width > 0 && !rect.is_empty() {
-                    let r = (radius as u32).min(rect.w / 2).min(rect.h / 2);
-                    let style = PrimitiveStyleBuilder::new()
-                        .stroke_color(color)
-                        .stroke_width(width as u32)
-                        .stroke_alignment(StrokeAlignment::Inside)
-                        .build();
-                    let shape = RoundedRectangle::with_equal_corners(rect.to_eg(), Size::new(r, r))
-                        .into_styled(style);
-                    let _ = draw_eg(target, clip, &shape);
-                }
+                draw_round_rows(target, rect, clip, radius, None, Some(color), width, 15);
             }
             PaintCmd::FillRoundedRect {
                 rect,
@@ -1451,43 +1950,25 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 border_color,
                 border_width,
             } => {
-                let r = (radius as u32).min(rect.w / 2).min(rect.h / 2);
-                let mut builder = PrimitiveStyleBuilder::new().fill_color(color);
-                if let Some(bc) = border_color
-                    && border_width > 0
-                {
-                    builder = builder
-                        .stroke_color(bc)
-                        .stroke_width(border_width as u32)
-                        .stroke_alignment(StrokeAlignment::Inside);
-                }
-                let style = builder.build();
-                let shape = RoundedRectangle::with_equal_corners(rect.to_eg(), Size::new(r, r))
-                    .into_styled(style);
-                let _ = draw_eg(target, clip, &shape);
+                draw_round_rows(
+                    target,
+                    rect,
+                    clip,
+                    radius,
+                    Some(color),
+                    border_color,
+                    border_width,
+                    15,
+                );
             }
             PaintCmd::RoundedOverlay {
                 rect,
                 clip,
                 color,
-                alpha,
                 radius,
+                alpha,
             } => {
-                let area = rect.intersect(clip).intersect(band_rect);
-                let r = u32::from(radius).min(rect.w / 2).min(rect.h / 2);
-                let shape = RoundedRectangle::with_equal_corners(rect.to_eg(), Size::new(r, r));
-                let raw = rgb565_to_u16(color);
-                for dy in 0..area.h {
-                    let y = area.y + dy as i32;
-                    for dx in 0..area.w {
-                        let x = area.x + dx as i32;
-                        if shape.contains(Point::new(x, y)) {
-                            let i = (y - band_rect.y) as usize * target.width() as usize
-                                + (x - band_rect.x) as usize;
-                            target.blend_pixel_a4(i, raw, alpha);
-                        }
-                    }
-                }
+                draw_round_rows(target, rect, clip, radius, Some(color), None, 0, alpha);
             }
             PaintCmd::Overlay {
                 rect,
@@ -1712,6 +2193,62 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     target, band_rect, rect, clip, start, end, direction, radius,
                 );
             }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RadialGradient {
+                inner_alpha,
+                outer_alpha,
+                corner_radius,
+                ring_width,
+                center_dx,
+                center_dy,
+                radius_px,
+                inner_color,
+                outer_color,
+                rect,
+                clip,
+            } => {
+                crate::vector::draw_radial_gradient(
+                    target,
+                    band_rect,
+                    rect,
+                    clip,
+                    center_dx,
+                    center_dy,
+                    radius_px,
+                    inner_color,
+                    outer_color,
+                    inner_alpha,
+                    outer_alpha,
+                    corner_radius,
+                    ring_width,
+                );
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::GradientBorder {
+                direction,
+                corner_radius,
+                border_width,
+                alpha,
+                start,
+                end,
+                rect,
+                clip,
+            } => {
+                crate::vector::draw_gradient_border(
+                    target,
+                    band_rect,
+                    rect,
+                    clip,
+                    start,
+                    end,
+                    direction,
+                    corner_radius,
+                    border_width,
+                    alpha,
+                );
+            }
+            #[cfg(not(feature = "surfaces"))]
+            PaintCmd::RadialGradient { .. } | PaintCmd::GradientBorder { .. } => {}
         }
     }
 
@@ -2299,6 +2836,126 @@ mod wide_glyph_tests {
             let expected = render(GlyphEncoding::Raw, &raw);
             assert!(expected.iter().any(|&v| v != 0x1082));
             assert_eq!(render(GlyphEncoding::Rle, &rle), expected, "{format:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod rounded_row_tests {
+    use super::*;
+    use embedded_graphics::pixelcolor::RgbColor;
+    use embedded_graphics::primitives::{PrimitiveStyleBuilder, RoundedRectangle, StrokeAlignment};
+
+    #[test]
+    fn translucent_corner_rows_preserve_pixels_and_coverage_outside_the_clip() {
+        let rect = Rect::new(-5, -4, 19, 17);
+        let clip = Rect::new(-3, -2, 12, 12);
+        let band = Rect::new(-2, -3, 13, 15);
+        let shape = RoundedRectangle::with_equal_corners(rect.to_eg(), Size::new(8, 8));
+        for alpha in [0, 1, 7, 14, 15] {
+            let (mut a, mut b) = ([0x7345; 195], [0x7345; 195]);
+            let (mut aa, mut bb) = ([0x51; 98], [0x51; 98]);
+            let mut reference = BandTarget::new_with_alpha::<()>(&mut a, &mut aa, band).unwrap();
+            let mut actual = BandTarget::new_with_alpha::<()>(&mut b, &mut bb, band).unwrap();
+            for row in 0..band.h {
+                for col in 0..band.w {
+                    let point = Point::new(band.x + col as i32, band.y + row as i32);
+                    if alpha > 0 && clip.contains_point(point) && shape.contains(point) {
+                        reference.blend_pixel_a4(
+                            (row * band.w + col) as usize,
+                            rgb565_to_u16(Rgb565::RED),
+                            alpha,
+                        );
+                    }
+                }
+            }
+            draw_round_rows(
+                &mut actual,
+                rect,
+                clip,
+                8,
+                Some(Rgb565::RED),
+                None,
+                0,
+                alpha,
+            );
+            assert_eq!((a, aa), (b, bb));
+        }
+    }
+
+    #[test]
+    fn straight_inside_strokes_match_rectangles_even_when_the_border_fills_the_width() {
+        let band = Rect::new(-2, 1, 11, 13);
+        for w in 1..=14 {
+            for width in [1u8, 2, 5, 12] {
+                let rect = Rect::new(-2, -2, w, 19);
+                let style = PrimitiveStyleBuilder::new()
+                    .stroke_alignment(StrokeAlignment::Inside)
+                    .stroke_color(Rgb565::BLUE)
+                    .stroke_width(width.into())
+                    .build();
+                let (mut a, mut b) = ([17; 143], [17; 143]);
+                draw_eg(
+                    &mut BandTarget::new::<()>(&mut a, band).unwrap(),
+                    band,
+                    &rect.to_eg().into_styled(style),
+                )
+                .unwrap();
+                draw_rect_stroke(
+                    &mut BandTarget::new::<()>(&mut b, band).unwrap(),
+                    rect,
+                    band,
+                    Rgb565::BLUE,
+                    width,
+                );
+                assert_eq!(a, b, "width {w}, stroke {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn clipped_rows_match_styled_pixels_and_layer_alpha() {
+        let band = Rect::new(-2, 1, 11, 13);
+        let clip = Rect::new(-1, -2, 9, 13);
+        for (w, h) in [(1, 10), (2, 15), (11, 13), (14, 12), (20, 19), (19, 20)] {
+            let rect = Rect::new(-4, -3, w, h);
+            for radius in [0u8, 1, 3, 9, 255] {
+                let r = u32::from(radius).min(w / 2).min(h / 2);
+                let shape = RoundedRectangle::with_equal_corners(rect.to_eg(), Size::new(r, r));
+                for width in [0u8, 1, 3, 6, 16] {
+                    for fill in [Some(Rgb565::RED), None] {
+                        let mut style = PrimitiveStyleBuilder::new()
+                            .stroke_alignment(StrokeAlignment::Inside)
+                            .stroke_color(Rgb565::BLUE)
+                            .stroke_width(width.into());
+                        if let Some(color) = fill {
+                            style = style.fill_color(color);
+                        }
+                        let (mut a, mut b) = ([17; 143], [17; 143]);
+                        let (mut aa, mut ba) = ([0x43; 72], [0x43; 72]);
+                        let mut reference =
+                            BandTarget::new_with_alpha::<()>(&mut a, &mut aa, band).unwrap();
+                        draw_eg(&mut reference, clip, &shape.into_styled(style.build())).unwrap();
+                        let mut actual =
+                            BandTarget::new_with_alpha::<()>(&mut b, &mut ba, band).unwrap();
+                        draw_round_rows(
+                            &mut actual,
+                            rect,
+                            clip,
+                            radius,
+                            fill,
+                            Some(Rgb565::BLUE),
+                            width,
+                            15,
+                        );
+                        assert_eq!(
+                            (a, aa),
+                            (b, ba),
+                            "size {w}x{h}, radius {radius}, width {width}, fill {fill:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ pub struct BandTarget<'a> {
     words: &'a mut [u16],
 
     alpha: Option<&'a mut [u8]>,
+    local_phase: bool,
     width: u32,
     height: u32,
     band_rect: Rect,
@@ -29,6 +30,7 @@ impl<'a> BandTarget<'a> {
             words: &mut words[..len],
 
             alpha: None,
+            local_phase: false,
             width: band_rect.w,
             height: band_rect.h,
             band_rect,
@@ -50,6 +52,7 @@ impl<'a> BandTarget<'a> {
         Ok(Self {
             words: &mut words[..len],
             alpha: Some(&mut alpha[..alpha_len]),
+            local_phase: true,
             width: band_rect.w,
             height: band_rect.h,
             band_rect,
@@ -59,6 +62,11 @@ impl<'a> BandTarget<'a> {
     #[inline(always)]
     pub const fn has_alpha(&self) -> bool {
         self.alpha.is_some()
+    }
+
+    #[inline(always)]
+    pub fn set_local_gradient_phase(&mut self, local: bool) {
+        self.local_phase = local;
     }
 
     #[inline]
@@ -130,6 +138,9 @@ impl<'a> BandTarget<'a> {
 }
 
 impl crate::vector::PixelSink for BandTarget<'_> {
+    fn local_gradient_phase(&self) -> bool {
+        self.local_phase
+    }
     #[inline(always)]
     fn put_opaque(&mut self, idx: usize, fg_raw: u16) {
         self.put_opaque(idx, fg_raw);

@@ -327,6 +327,12 @@ pub struct WidgetPartStyle {
     pub indicator_transition: IndicatorMotion,
     #[cfg(feature = "surfaces")]
     corner_radii: [u8; 4],
+    #[cfg(feature = "surfaces")]
+    morph_flags: u8,
+    #[cfg(feature = "surfaces")]
+    pressed_radii: [u8; 4],
+    #[cfg(feature = "surfaces")]
+    checked_radii: [u8; 4],
 }
 
 impl Default for IndicatorLayout {
@@ -395,6 +401,12 @@ impl WidgetPartStyle {
         indicator_transition: IndicatorMotion::Reveal,
         #[cfg(feature = "surfaces")]
         corner_radii: [0; 4],
+        #[cfg(feature = "surfaces")]
+        morph_flags: 0,
+        #[cfg(feature = "surfaces")]
+        pressed_radii: [0; 4],
+        #[cfg(feature = "surfaces")]
+        checked_radii: [0; 4],
     };
 
     #[inline]
@@ -419,6 +431,62 @@ impl WidgetPartStyle {
                 self.corner_radii[1],
                 self.corner_radii[2],
                 self.corner_radii[3],
+            ));
+        }
+        None
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[inline]
+    pub const fn with_pressed_radius(self, radius: u8) -> Self {
+        self.with_pressed_radii(crate::composition::CornerRadii::uniform(radius))
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[inline]
+    pub const fn with_pressed_radii(mut self, radii: crate::composition::CornerRadii) -> Self {
+        self.morph_flags |= 1;
+        self.pressed_radii = radii.to_array();
+        self
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[inline]
+    pub const fn with_checked_radius(self, radius: u8) -> Self {
+        self.with_checked_radii(crate::composition::CornerRadii::uniform(radius))
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[inline]
+    pub const fn with_checked_radii(mut self, radii: crate::composition::CornerRadii) -> Self {
+        self.morph_flags |= 2;
+        self.checked_radii = radii.to_array();
+        self
+    }
+
+    #[inline]
+    pub const fn pressed_radii(&self) -> Option<crate::composition::CornerRadii> {
+        #[cfg(feature = "surfaces")]
+        if (self.morph_flags & 1) != 0 {
+            return Some(crate::composition::CornerRadii::new(
+                self.pressed_radii[0],
+                self.pressed_radii[1],
+                self.pressed_radii[2],
+                self.pressed_radii[3],
+            ));
+        }
+        None
+    }
+
+    #[inline]
+    pub const fn checked_radii(&self) -> Option<crate::composition::CornerRadii> {
+        #[cfg(feature = "surfaces")]
+        if (self.morph_flags & 2) != 0 {
+            return Some(crate::composition::CornerRadii::new(
+                self.checked_radii[0],
+                self.checked_radii[1],
+                self.checked_radii[2],
+                self.checked_radii[3],
             ));
         }
         None
@@ -550,7 +618,14 @@ impl WidgetPartStyle {
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.present == 0
+        #[cfg(feature = "surfaces")]
+        {
+            self.present == 0 && self.morph_flags == 0
+        }
+        #[cfg(not(feature = "surfaces"))]
+        {
+            self.present == 0
+        }
     }
 
     pub const fn metrics(&self) -> PartMetrics {
@@ -1003,10 +1078,24 @@ impl WidgetPartStyle {
     /// Merge `over` fields onto `self` without allocations.
     pub const fn merge(mut self, over: Self) -> Self {
         let p = over.present;
-        if p == 0 {
+        #[cfg(feature = "surfaces")]
+        let morph = over.morph_flags;
+        #[cfg(not(feature = "surfaces"))]
+        let morph = 0u8;
+        if p == 0 && morph == 0 {
             return self;
         }
         self.present |= p;
+        #[cfg(feature = "surfaces")]
+        if morph != 0 {
+            if (morph & 1) != 0 {
+                self.pressed_radii = over.pressed_radii;
+            }
+            if (morph & 2) != 0 {
+                self.checked_radii = over.checked_radii;
+            }
+            self.morph_flags |= morph;
+        }
         #[cfg(feature = "part-painters")]
         if p & (1 << 28) != 0 {
             self.painter = over.painter;
@@ -1375,6 +1464,12 @@ pub struct LayoutExtra {
     pub hit_slop: u8,
     #[cfg(feature = "interactions")]
     pub paint_overflow: u8,
+    #[cfg(feature = "interactions")]
+    pub proximity_radius: u8,
+    #[cfg(feature = "interactions")]
+    pub edge_pan_edges: u8,
+    #[cfg(feature = "interactions")]
+    pub edge_pan_width: u8,
     #[cfg(feature = "layout-plus")]
     pub aspect: AspectRatio,
     #[cfg(feature = "layout-plus")]
@@ -1420,6 +1515,12 @@ impl LayoutExtra {
         hit_slop: 0,
         #[cfg(feature = "interactions")]
         paint_overflow: 0,
+        #[cfg(feature = "interactions")]
+        proximity_radius: 0,
+        #[cfg(feature = "interactions")]
+        edge_pan_edges: 0,
+        #[cfg(feature = "interactions")]
+        edge_pan_width: 0,
         #[cfg(feature = "layout-plus")]
         aspect: AspectRatio::ZERO,
         #[cfg(feature = "layout-plus")]
@@ -1438,7 +1539,12 @@ impl LayoutExtra {
             return false;
         }
         #[cfg(feature = "interactions")]
-        if self.hit_slop != 0 || self.paint_overflow != 0 {
+        if self.hit_slop != 0
+            || self.paint_overflow != 0
+            || self.proximity_radius != 0
+            || self.edge_pan_edges != 0
+            || self.edge_pan_width != 0
+        {
             return false;
         }
         #[cfg(feature = "layout-plus")]
@@ -1487,6 +1593,12 @@ struct PackedLayoutExtra {
     hit_slop: u8,
     #[cfg(feature = "interactions")]
     paint_overflow: u8,
+    #[cfg(feature = "interactions")]
+    proximity_radius: u8,
+    #[cfg(feature = "interactions")]
+    edge_pan_edges: u8,
+    #[cfg(feature = "interactions")]
+    edge_pan_width: u8,
     #[cfg(feature = "layout-plus")]
     aspect: [u16; 2],
     #[cfg(feature = "layout-plus")]
@@ -1531,6 +1643,12 @@ impl PackedLayoutExtra {
             hit_slop: v.hit_slop,
             #[cfg(feature = "interactions")]
             paint_overflow: v.paint_overflow,
+            #[cfg(feature = "interactions")]
+            proximity_radius: v.proximity_radius,
+            #[cfg(feature = "interactions")]
+            edge_pan_edges: v.edge_pan_edges,
+            #[cfg(feature = "interactions")]
+            edge_pan_width: v.edge_pan_width,
             #[cfg(feature = "layout-plus")]
             aspect: [v.aspect.num, v.aspect.den],
             #[cfg(feature = "layout-plus")]
@@ -1585,6 +1703,12 @@ impl PackedLayoutExtra {
             hit_slop: self.hit_slop,
             #[cfg(feature = "interactions")]
             paint_overflow: self.paint_overflow,
+            #[cfg(feature = "interactions")]
+            proximity_radius: self.proximity_radius,
+            #[cfg(feature = "interactions")]
+            edge_pan_edges: self.edge_pan_edges,
+            #[cfg(feature = "interactions")]
+            edge_pan_width: self.edge_pan_width,
             #[cfg(feature = "layout-plus")]
             aspect: AspectRatio::new(self.aspect[0], self.aspect[1]),
             #[cfg(feature = "layout-plus")]
@@ -1765,6 +1889,56 @@ impl LayoutExtras {
             .iter()
             .position(|&k| k == key)
             .map_or(0, |i| self.items[i].paint_overflow)
+    }
+
+    #[cfg(feature = "interactions")]
+    pub fn set_proximity_hover(&mut self, key: Key, radius_px: u8) -> Result<(), BuildError> {
+        self.upsert(key, |e| {
+            e.proximity_radius = radius_px;
+        })
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn proximity_hover(&self, key: Key) -> u8 {
+        let used = usize::from(self.len.first().copied().unwrap_or(0));
+        if used == 0 {
+            return 0;
+        }
+        self.keys[..used]
+            .iter()
+            .position(|&k| k == key)
+            .map_or(0, |i| self.items[i].proximity_radius)
+    }
+
+    #[cfg(feature = "interactions")]
+    pub fn set_edge_pan(
+        &mut self,
+        key: Key,
+        edges: crate::input::EdgeMask,
+        width_px: u8,
+    ) -> Result<(), BuildError> {
+        self.upsert(key, |e| {
+            e.edge_pan_edges = edges.0;
+            e.edge_pan_width = width_px;
+        })
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn edge_pan(&self, key: Key) -> Option<(crate::input::EdgeMask, u8)> {
+        let used = usize::from(self.len.first().copied().unwrap_or(0));
+        if used == 0 {
+            return None;
+        }
+        let i = self.keys[..used].iter().position(|&k| k == key)?;
+        let item = &self.items[i];
+        let mask = crate::input::EdgeMask(item.edge_pan_edges);
+        if mask.is_empty() || item.edge_pan_width == 0 {
+            None
+        } else {
+            Some((mask, item.edge_pan_width))
+        }
     }
 
     #[cfg(feature = "layout-plus")]

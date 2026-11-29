@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(any(
+    test,
     feature = "owned-images",
     feature = "inspector",
     all(feature = "scene-planner", not(target_os = "none"))
@@ -28,6 +29,8 @@ pub mod paint;
 pub mod part_style;
 pub mod path;
 pub mod path_ring;
+#[cfg(feature = "raster-profile")]
+pub mod profile;
 pub mod reconcile;
 pub mod scene;
 pub mod style_source;
@@ -153,12 +156,12 @@ mod tests {
         assert!(!dmg.is_full_screen());
         assert_eq!(dmg.as_slice(), &[Rect::new(0, 32, 320, 184)]);
 
-        // Multiple disjoint rects totaling >= 60% collapse to full screen
+        // Disjoint windows retain their geometry until submission.
         dmg.clear();
         dmg.add(Rect::new(0, 0, 320, 80), screen);
         dmg.add(Rect::new(0, 120, 320, 80), screen);
-        assert!(dmg.is_full_screen());
-        assert_eq!(dmg.as_slice(), &[screen]);
+        dmg.plan_for_present(screen, Default::default(), 8, 320 * 8);
+        assert_eq!(dmg.as_slice().len(), 2);
     }
 
     #[test]
@@ -2405,5 +2408,422 @@ mod tests {
         }
         assert_eq!(phys.velocity_q8, 0);
         assert!(!phys.is_active());
+    }
+
+    #[test]
+    fn tab_press_uses_indicator_pill_bounds_and_radius() {
+        use alloc::vec::Vec;
+        use embedded_graphics_core::pixelcolor::RgbColor;
+
+        use crate::focus::dispatch_input_ext;
+        use crate::geometry::Rgb565;
+        use crate::paint::{CommandList, PaintCmd, PaintFocusInfo, emit_commands};
+        use crate::part_style::{
+            IndicatorLayout, IndicatorMotion, IndicatorShape, IndicatorSpan, WidgetPartStyle,
+        };
+        use crate::view::{PressFeedback, TabLayout, TextRef};
+
+        let screen = Rect::new(0, 0, 200, 60);
+        let mut t = RetainedTree::new();
+        let mut draft = ViewDraft::new();
+        let mut anims = AnimPool::new();
+        let mut dmg = DamageSet::new();
+        let mut cmds = CommandList::new();
+        let mut focus = FocusState::new();
+        let mut pointer = PointerState::new();
+
+        let part = WidgetPartStyle::new()
+            .with_indicator_layout(IndicatorLayout {
+                shape: IndicatorShape::Fill,
+                span: IndicatorSpan::Control,
+                thickness: 0,
+                edge_offset: 3,
+            })
+            .with_indicator_inset(4)
+            .with_indicator_radius(12)
+            .with_indicator_motion(IndicatorMotion::Slide)
+            .with_track_size(0);
+
+        {
+            let mut vb = ViewBuilder::new(&mut draft);
+            vb.root(
+                Key(1),
+                NodeProps {
+                    width: Length::Px(200),
+                    height: Length::Px(60),
+                    ..NodeProps::new()
+                },
+                |ui| {
+                    ui.tab_bar(
+                        Key(2),
+                        TabLayout::Columns(2),
+                        NodeProps {
+                            width: Length::Px(200),
+                            height: Length::Px(40),
+                            ..NodeProps::new()
+                        },
+                        |bar| {
+                            bar.leaf(
+                                Key(10),
+                                NodeKind::Tab,
+                                NodeProps {
+                                    width: Length::Px(90),
+                                    height: Length::Px(36),
+                                    text: TextRef::Static("One"),
+                                    checked: true,
+                                    clickable: true,
+                                    accent: Rgb565::new(0, 20, 31),
+                                    fg: Rgb565::WHITE,
+                                    parts: part,
+                                    ..NodeProps::new()
+                                },
+                            )?;
+                            bar.leaf(
+                                Key(11),
+                                NodeKind::Tab,
+                                NodeProps {
+                                    width: Length::Px(90),
+                                    height: Length::Px(36),
+                                    text: TextRef::Static("Two"),
+                                    checked: false,
+                                    clickable: true,
+                                    accent: Rgb565::new(0, 20, 31),
+                                    fg: Rgb565::WHITE,
+                                    press_feedback: PressFeedback::AccentTint(4),
+                                    parts: part,
+                                    ..NodeProps::new()
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            .unwrap();
+            vb.finish().unwrap();
+        }
+        reconcile_into(
+            &draft,
+            &RetainedTree::new(),
+            &mut t,
+            screen,
+            &FixedMeasurer,
+            &mut anims,
+            None,
+            None,
+            InstantMs(0),
+            &mut dmg,
+        )
+        .unwrap();
+
+        let tab2_rect = t.nodes[t.find_slot_by_key(Key(11)).unwrap() as usize].layout_rect;
+        let tab2_center = Point::new(
+            tab2_rect.x + tab2_rect.w as i32 / 2,
+            tab2_rect.y + tab2_rect.h as i32 / 2,
+        );
+        let (consumed, _, _) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: tab2_center,
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(consumed);
+        emit_commands(&t, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
+
+        let expected_pill = tab2_rect.inset(4, 3, 4, 3);
+        let pressed_pills: Vec<_> = cmds
+            .as_slice()
+            .iter()
+            .filter_map(|cmd| match *cmd {
+                PaintCmd::FillRoundedRect {
+                    rect,
+                    radius,
+                    color,
+                    ..
+                } if rect == expected_pill => Some((rect, radius, color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            pressed_pills.len(),
+            1,
+            "pressed tab should draw a single inset FillRoundedRect matching IndicatorShape::Fill"
+        );
+        assert_eq!(pressed_pills[0].1, 12);
+        assert!(
+            !cmds
+                .as_slice()
+                .iter()
+                .any(|cmd| matches!(*cmd, PaintCmd::FillRect { rect, .. } if rect == tab2_rect)),
+            "pressed fill tab must not emit a sharp outer FillRect"
+        );
+    }
+
+    #[test]
+    fn standalone_lock_y_handle_distinguishes_tap_from_drag() {
+        use crate::focus::dispatch_input_ext;
+        use crate::input::{PointerCaptureMode, PointerPhase, UiAction};
+
+        let screen = Rect::new(0, 0, 240, 240);
+        let mut draft = ViewDraft::new();
+        let mut anims = AnimPool::new();
+        let mut dmg = DamageSet::new();
+        {
+            let mut vb = ViewBuilder::new(&mut draft);
+            vb.root(
+                Key(1),
+                NodeProps {
+                    width: Length::Px(240),
+                    height: Length::Px(240),
+                    ..NodeProps::new()
+                },
+                |ui| {
+                    ui.button(
+                        Key(10),
+                        NodeProps {
+                            width: Length::Px(60),
+                            height: Length::Px(20),
+                            clickable: true,
+                            focusable: true,
+                            pointer_capture: PointerCaptureMode::LockY,
+                            ..NodeProps::new()
+                        },
+                    )
+                },
+            )
+            .unwrap();
+            vb.finish().unwrap();
+        }
+        let mut t = reconcile_fresh(&draft, screen);
+        anims.advance(InstantMs(0), |_| {});
+        let mut focus = FocusState::new();
+        let mut pointer = PointerState::new();
+
+        // Tap with 2px vertical jitter (< DRAG_THRESHOLD_PX): activates without pointer events.
+        let (_, act, pev) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: Point::new(20, 10),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(act.is_none() && pev.is_none());
+        let (_, act, pev) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerMove {
+                id: PointerId(1),
+                pos: Point::new(20, 12),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(act.is_none() && pev.is_none());
+        let (_, act, pev) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: Point::new(20, 12),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(pev.is_none());
+        assert_eq!(
+            act,
+            Some(UiAction {
+                key: Key(10),
+                kind: ActionKind::Activate
+            })
+        );
+
+        // Vertical drag >= threshold promotes to CustomPointer with preserved delta and no Activate.
+        let (_, _, pev) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: Point::new(20, 10),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(pev.is_none());
+        let (_, act, pev) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerMove {
+                id: PointerId(1),
+                pos: Point::new(20, 22),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(act.is_none());
+        let down = pev.expect("crossing vertical threshold must emit PointerPhase::Down");
+        assert_eq!(down.0, Key(10));
+        assert_eq!(down.1.phase, PointerPhase::Down);
+        assert_eq!(down.1.delta, Point::new(0, 12));
+
+        let (_, act, pev) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: Point::new(20, 30),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(act.is_none(), "drag release must not emit Activate");
+        let up = pev.expect("drag release must emit PointerPhase::Up");
+        assert_eq!(up.0, Key(10));
+        assert_eq!(up.1.phase, PointerPhase::Up);
+        assert_eq!(up.1.delta, Point::new(0, 20));
+    }
+
+    #[cfg(feature = "overlays")]
+    #[test]
+    fn light_dismiss_panel_interior_absorbs_click_while_scrim_dismisses() {
+        use embedded_graphics_core::pixelcolor::RgbColor;
+
+        use crate::focus::{CaptureKind, dispatch_input_ext};
+        use crate::geometry::Rgb565;
+        use crate::input::UiAction;
+        use crate::view::{Align, Justify, OverlayPolicy, TextRef};
+
+        let screen = Rect::new(0, 0, 240, 240);
+        let mut draft = ViewDraft::new();
+        let mut dmg = DamageSet::new();
+        {
+            let mut vb = ViewBuilder::new(&mut draft);
+            vb.root(
+                Key(1),
+                NodeProps {
+                    width: Length::Fill(1),
+                    height: Length::Fill(1),
+                    ..NodeProps::new()
+                },
+                |ui| {
+                    ui.overlay(
+                        Key(99),
+                        OverlayPolicy::LightDismiss,
+                        NodeProps {
+                            width: Length::Fill(1),
+                            height: Length::Fill(1),
+                            justify: Justify::End,
+                            align_cross: Align::Stretch,
+                            overlay_color: Rgb565::BLACK,
+                            overlay_alpha: 6,
+                            ..NodeProps::new()
+                        },
+                        |ov| {
+                            ov.column(
+                                Key(100),
+                                NodeProps {
+                                    width: Length::Fill(1),
+                                    height: Length::Px(100),
+                                    bg: Some(Rgb565::WHITE),
+                                    ..NodeProps::new()
+                                },
+                                |panel| {
+                                    panel.label(
+                                        Key(101),
+                                        NodeProps {
+                                            width: Length::Fill(1),
+                                            height: Length::Px(30),
+                                            text: TextRef::Static("Sheet heading"),
+                                            fg: Rgb565::BLACK,
+                                            ..NodeProps::new()
+                                        },
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            .unwrap();
+            vb.finish().unwrap();
+        }
+        let mut t = reconcile_fresh(&draft, screen);
+        let mut focus = FocusState::new();
+        let mut pointer = PointerState::new();
+
+        // Tap inert Label inside filled modal panel -> absorbed, NO ScrimDismiss.
+        let (c1, a1, _) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: Point::new(60, 150),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(c1 && a1.is_none());
+        assert_eq!(pointer.capture, CaptureKind::None);
+        let (c2, a2, _) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: Point::new(60, 150),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(!c2 && a2.is_none());
+        assert_eq!(pointer.capture, CaptureKind::None);
+        assert!(pointer.active_id().is_none());
+
+        // Tap on the dimmed backdrop above the panel -> ScrimDismiss fires ActionKind::Dismiss.
+        let (c3, a3, _) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: Point::new(60, 30),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(c3 && a3.is_none());
+        let (c4, a4, _) = dispatch_input_ext(
+            &mut t,
+            &mut focus,
+            &mut pointer,
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: Point::new(60, 30),
+            },
+            screen,
+            &mut dmg,
+        );
+        assert!(c4);
+        assert_eq!(
+            a4,
+            Some(UiAction {
+                key: Key(99),
+                kind: ActionKind::Dismiss
+            })
+        );
     }
 }

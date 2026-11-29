@@ -2,7 +2,7 @@
 use crate::{
     bitmap::Bitmap,
     geometry::{Point, Rect},
-    path::{FillRule, Path, PathPaint, coverage},
+    path::{EdgeIter, FillRule, Path, PathPaint, coverage},
 };
 
 /// Independent per-corner radii in logical pixels `[top_left, top_right, bottom_right, bottom_left]`.
@@ -133,7 +133,12 @@ impl Outline {
             return 0;
         }
         match self {
-            Self::Path(path, rule) => coverage(path.edges.iter(), rect, p, PathPaint::Fill(rule)),
+            Self::Path(path, rule) => coverage(
+                EdgeIter::from_slice(path.edges),
+                rect,
+                p,
+                PathPaint::Fill(rule),
+            ),
             #[cfg(feature = "surfaces")]
             Self::SmoothSurface => {
                 smooth_rounded_coverage(rect, CornerRadii::uniform(radius), true, p)
@@ -496,6 +501,132 @@ pub fn set_a4(alpha: &mut [u8], i: usize, a: u8) {
 
 pub const fn mul_a4(a: u8, b: u8) -> u8 {
     ((a as u16 * b as u16 + 7) / 15) as u8
+}
+
+#[inline]
+const fn isqrt_u32_local(n: u32) -> u32 {
+    if n < 2 {
+        return n;
+    }
+    let mut x = 1u32 << (32 - n.leading_zeros()).div_ceil(2);
+    loop {
+        let next = (x + n / x) / 2;
+        if next >= x {
+            return x;
+        }
+        x = next;
+    }
+}
+
+/// Evaluate a deterministic radial gradient fill or border ring pixel (`surfaces` feature).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn eval_radial_gradient_pixel(
+    rect: Rect,
+    center_dx: i16,
+    center_dy: i16,
+    radius_px: u16,
+    inner_color: crate::geometry::Rgb565,
+    outer_color: crate::geometry::Rgb565,
+    inner_alpha: u8,
+    outer_alpha: u8,
+    corner_radius: u8,
+    ring_width: u8,
+    phase: Point,
+    p: Point,
+) -> Option<(u16, u8)> {
+    let cov_shape = if ring_width > 0 {
+        round_corners_band(
+            rect,
+            CornerRadii::uniform(corner_radius),
+            false,
+            ring_width,
+            p,
+        )
+    } else if corner_radius > 0 {
+        smooth_rounded_coverage(rect, CornerRadii::uniform(corner_radius), false, p)
+    } else if rect.contains_point(p) {
+        15
+    } else {
+        0
+    };
+    if cov_shape == 0 {
+        return None;
+    }
+    let dx = i64::from(p.x) - (i64::from(rect.x) + i64::from(center_dx));
+    let dy = i64::from(p.y) - (i64::from(rect.y) + i64::from(center_dy));
+    let d2 = (dx * dx + dy * dy).clamp(0, i64::from(u32::MAX)) as u32;
+    let d = isqrt_u32_local(d2);
+    let r = u32::from(radius_px.max(1));
+    let t = ((d * 256) / r).min(256);
+    let a = ((i32::from(inner_alpha.min(15)) * (256 - t as i32)
+        + i32::from(outer_alpha.min(15)) * t as i32
+        + 128)
+        >> 8)
+        .clamp(0, 15) as u8;
+    let eff_a = mul_a4(cov_shape, a);
+    if eff_a == 0 {
+        return None;
+    }
+    let raw = crate::dither::rgb565_lerp_dithered(
+        crate::geometry::rgb565_to_u16(inner_color),
+        crate::geometry::rgb565_to_u16(outer_color),
+        t,
+        p.x.wrapping_sub(phase.x),
+        p.y.wrapping_sub(phase.y),
+    );
+    Some((raw, eff_a))
+}
+
+/// Evaluate a deterministic linear-gradient rounded border pixel (`surfaces` feature).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn eval_gradient_border_pixel(
+    rect: Rect,
+    start: crate::geometry::Rgb565,
+    end: crate::geometry::Rgb565,
+    direction: u8,
+    corner_radius: u8,
+    border_width: u8,
+    alpha: u8,
+    phase: Point,
+    p: Point,
+) -> Option<(u16, u8)> {
+    if border_width == 0 || alpha == 0 {
+        return None;
+    }
+    let cov = round_corners_band(
+        rect,
+        CornerRadii::uniform(corner_radius),
+        false,
+        border_width,
+        p,
+    );
+    let eff_a = mul_a4(cov, alpha.min(15));
+    if eff_a == 0 {
+        return None;
+    }
+    let dw = (rect.w as i32 - 1).max(1);
+    let dh = (rect.h as i32 - 1).max(1);
+    let lx = p.x - rect.x;
+    let ly = p.y - rect.y;
+    let t = match direction {
+        crate::paint::GRADIENT_VERTICAL => ((ly * 256) / dh).clamp(0, 256) as u32,
+        crate::paint::GRADIENT_DIAGONAL => {
+            let tx = ((lx * 256) / dw).clamp(0, 256) as u32;
+            let ty = ((ly * 256) / dh).clamp(0, 256) as u32;
+            (tx + ty) / 2
+        }
+        _ => ((lx * 256) / dw).clamp(0, 256) as u32,
+    };
+    let raw = crate::dither::rgb565_lerp_dithered(
+        crate::geometry::rgb565_to_u16(start),
+        crate::geometry::rgb565_to_u16(end),
+        t,
+        p.x.wrapping_sub(phase.x),
+        p.y.wrapping_sub(phase.y),
+    );
+    Some((raw, eff_a))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -179,7 +179,20 @@ pub struct FrameMetrics {
     pub measured_nodes: u32,
     pub bands: u32,
     pub pixels_sent: u32,
+    #[cfg(feature = "scroll-copy")]
+    pub pixels_copied: u32,
     pub commands_replayed: u32,
+}
+
+impl FrameMetrics {
+    pub const ZERO: Self = Self {
+        measured_nodes: 0,
+        bands: 0,
+        pixels_sent: 0,
+        commands_replayed: 0,
+        #[cfg(feature = "scroll-copy")]
+        pixels_copied: 0,
+    };
 }
 
 /// Internal counters disappear from presenters which do not collect frame metrics.

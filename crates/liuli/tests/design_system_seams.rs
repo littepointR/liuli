@@ -1353,3 +1353,588 @@ fn baseline_aspect_sticky_hero_presence_nested_scroll_and_spring() {
     assert!(!sp.is_settling());
     assert!(matches!(sp.active_detent(), 1 | 2));
 }
+
+// ---------------------------------------------------------------------------
+// 5. Scaled layers + backdrop material + radial/gradient border + corner morph
+//    + proximity hover + left-edge pan preemption
+// ---------------------------------------------------------------------------
+
+static SEAM5_EDGE_PAN_PHASES: AtomicU16 = AtomicU16::new(0);
+static SEAM5_PROX_LEFT_SEEN: AtomicBool = AtomicBool::new(false);
+static SEAM5_PROX_RIGHT_SEEN: AtomicBool = AtomicBool::new(false);
+
+fn seam5_proximity_painter(
+    part: PaintPart,
+    _props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role == WidgetPart::Foreground
+        && let Some(ho) = canvas.hover_origin()
+    {
+        if ho.x > part.bounds.w as i32 {
+            SEAM5_PROX_LEFT_SEEN.store(true, Ordering::Relaxed);
+        }
+        if ho.x < 0 {
+            SEAM5_PROX_RIGHT_SEEN.store(true, Ordering::Relaxed);
+        }
+        canvas.radial_border(part.bounds, ho, 40, Rgb565::new(31, 63, 31), 12, 0, 1)?;
+    }
+    Ok(PaintOverride::Default)
+}
+
+fn seam5_gradient_painter(
+    part: PaintPart,
+    _props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role == WidgetPart::Foreground {
+        canvas.radial_gradient(
+            part.bounds,
+            Point::new(15, 15),
+            18,
+            Rgb565::new(31, 63, 31),
+            15,
+            Rgb565::new(0, 0, 31),
+            0,
+            4,
+        )?;
+        canvas.gradient_border(
+            part.bounds,
+            Rgb565::new(31, 63, 31),
+            Rgb565::new(4, 8, 4),
+            GRADIENT_VERTICAL,
+            4,
+            1,
+            15,
+        )?;
+    }
+    Ok(PaintOverride::Default)
+}
+
+static SEAM5_PROX_PAINTER: PartPainter = PartPainter(seam5_proximity_painter);
+static SEAM5_GRAD_PAINTER: PartPainter = PartPainter(seam5_gradient_painter);
+
+#[derive(Clone, Copy)]
+struct Seam5Model {
+    inner_taps: u16,
+    scaled_taps: u16,
+    morph_checked: bool,
+    pan_last_dx: i32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Seam5Msg {
+    Action(UiAction),
+    Pointer(PointerEvent),
+}
+
+struct Seam5App;
+
+impl App for Seam5App {
+    type Model = Seam5Model;
+    type Msg = Seam5Msg;
+
+    fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
+        match msg {
+            Self::Msg::Action(a) => match (a.key.0, a.kind) {
+                (11, ActionKind::Activate) => {
+                    model.scaled_taps += 1;
+                    Change::Unchanged
+                }
+                (21, ActionKind::Activate) => {
+                    model.morph_checked = !model.morph_checked;
+                    Change::View
+                }
+                (71, ActionKind::Activate) => {
+                    model.inner_taps += 1;
+                    Change::Unchanged
+                }
+                _ => Change::Unchanged,
+            },
+            Self::Msg::Pointer(ev) => {
+                let bit = match ev.phase {
+                    PointerPhase::Down => 1,
+                    PointerPhase::Move => 2,
+                    PointerPhase::Up => 4,
+                    PointerPhase::Cancel => 8,
+                };
+                SEAM5_EDGE_PAN_PHASES.fetch_or(bit, Ordering::Relaxed);
+                model.pan_last_dx = ev.delta.x;
+                Change::Unchanged
+            }
+        }
+    }
+
+    fn on_action(_model: &Self::Model, event: UiAction) -> Option<Self::Msg> {
+        Some(Self::Msg::Action(event))
+    }
+
+    fn on_pointer(_model: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
+        if key == Key(70) {
+            Some(Self::Msg::Pointer(ev))
+        } else {
+            None
+        }
+    }
+
+    fn view(model: &Self::Model) -> impl Scene {
+        let morph_checked = model.morph_checked;
+        layout(
+            Key(1),
+            NodeProps {
+                width: Length::Fill(1),
+                height: Length::Fill(1),
+                bg: Some(Rgb565::new(2, 4, 2)),
+                ..NodeProps::new()
+            },
+            move |root| {
+                root.column(
+                    Key(2),
+                    NodeProps {
+                        width: Length::Fill(1),
+                        height: Length::Fill(1),
+                        gap: 6,
+                        ..NodeProps::new()
+                    },
+                    move |c| {
+                        // Edge-pan container wrapping an inner clickable button (top-left)
+                        c.row(
+                            Key(70),
+                            NodeProps {
+                                width: Length::Px(240),
+                                height: Length::Px(44),
+                                gap: 8,
+                                ..NodeProps::new()
+                            }
+                            .pointer_capture(PointerCaptureMode::LockX),
+                            |p| {
+                                p.button(
+                                    Key(71),
+                                    NodeProps {
+                                        width: Length::Px(100),
+                                        height: Length::Px(36),
+                                        text: TextRef::Static("Inner"),
+                                        bg: Some(Rgb565::new(4, 10, 12)),
+                                        fg: Rgb565::new(31, 63, 31),
+                                        clickable: true,
+                                        focusable: true,
+                                        ..NodeProps::new()
+                                    },
+                                )?;
+                                // Radial gradient + gradient border test widget
+                                p.row(
+                                    Key(50),
+                                    NodeProps {
+                                        width: Length::Px(50),
+                                        height: Length::Px(36),
+                                        bg: Some(Rgb565::new(4, 8, 4)),
+                                        ..NodeProps::new()
+                                    },
+                                    |_| Ok(()),
+                                )?;
+                                p.style_parts(
+                                    Key(50),
+                                    WidgetPartStyle::new().with_painter(Some(&SEAM5_GRAD_PAINTER)),
+                                )
+                            },
+                        )?;
+                        c.set_edge_pan(Key(70), EdgeMask::LEFT, 24)?;
+
+                        // Corner-morphing checkable button
+                        c.button(
+                            Key(21),
+                            NodeProps {
+                                width: Length::Px(80),
+                                height: Length::Px(40),
+                                radius: 20,
+                                text: TextRef::Static("Morph"),
+                                bg: Some(Rgb565::new(6, 20, 28)),
+                                fg: Rgb565::new(31, 63, 31),
+                                checked: morph_checked,
+                                clickable: true,
+                                focusable: true,
+                                ..NodeProps::new()
+                            }
+                            .state_motion_channels(
+                                StateMotionMask::PRESSED.union(StateMotionMask::CHECKED),
+                                160,
+                                Easing::Linear,
+                            ),
+                        )?;
+                        c.style_parts(
+                            Key(21),
+                            WidgetPartStyle::new()
+                                .with_pressed_radius(6)
+                                .with_checked_radius(4),
+                        )?;
+
+                        // Proximity hover sibling row
+                        c.row(
+                            Key(60),
+                            NodeProps {
+                                width: Length::Px(200),
+                                height: Length::Px(40),
+                                gap: 16,
+                                ..NodeProps::new()
+                            },
+                            |row| {
+                                row.button(
+                                    Key(61),
+                                    NodeProps {
+                                        width: Length::Px(60),
+                                        height: Length::Px(36),
+                                        text: TextRef::Static("L"),
+                                        bg: Some(Rgb565::new(4, 8, 10)),
+                                        fg: Rgb565::new(31, 63, 31),
+                                        clickable: true,
+                                        focusable: true,
+                                        ..NodeProps::new()
+                                    },
+                                )?;
+                                row.style_parts(
+                                    Key(61),
+                                    WidgetPartStyle::new().with_painter(Some(&SEAM5_PROX_PAINTER)),
+                                )?;
+                                row.set_proximity_hover(Key(61), 40)?;
+
+                                row.button(
+                                    Key(62),
+                                    NodeProps {
+                                        width: Length::Px(60),
+                                        height: Length::Px(36),
+                                        text: TextRef::Static("R"),
+                                        bg: Some(Rgb565::new(4, 8, 10)),
+                                        fg: Rgb565::new(31, 63, 31),
+                                        clickable: true,
+                                        focusable: true,
+                                        ..NodeProps::new()
+                                    },
+                                )?;
+                                row.style_parts(
+                                    Key(62),
+                                    WidgetPartStyle::new().with_painter(Some(&SEAM5_PROX_PAINTER)),
+                                )?;
+                                row.set_proximity_hover(Key(62), 40)
+                            },
+                        )?;
+
+                        // Scaled hit-testing container (`layers` feature)
+                        c.row(
+                            Key(10),
+                            NodeProps {
+                                width: Length::Px(100),
+                                height: Length::Px(40),
+                                bg: Some(Rgb565::new(8, 12, 16)),
+                                ..NodeProps::new()
+                            },
+                            |p| {
+                                p.button(
+                                    Key(11),
+                                    NodeProps {
+                                        width: Length::Px(100),
+                                        height: Length::Px(40),
+                                        text: TextRef::Static("Scaled"),
+                                        bg: Some(Rgb565::new(8, 16, 20)),
+                                        fg: Rgb565::new(31, 63, 31),
+                                        clickable: true,
+                                        focusable: true,
+                                        ..NodeProps::new()
+                                    },
+                                )
+                            },
+                        )?;
+                        #[cfg(feature = "layers")]
+                        c.animate_layer_transform(Key(10), 15, 0, 500)?;
+                        #[cfg(feature = "layers")]
+                        c.stack(
+                            Key(80),
+                            NodeProps {
+                                width: Length::Px(80),
+                                height: Length::Px(14),
+                                ..NodeProps::new()
+                            },
+                            |st| {
+                                use liuli::prelude::LayerBlend;
+                                st.row(
+                                    Key(81),
+                                    NodeProps {
+                                        width: Length::Px(80),
+                                        height: Length::Px(14),
+                                        bg: Some(Rgb565::new(20, 40, 6)),
+                                        ..NodeProps::new()
+                                    },
+                                    |_| Ok(()),
+                                )?;
+                                st.row(
+                                    Key(82),
+                                    NodeProps {
+                                        width: Length::Px(80),
+                                        height: Length::Px(14),
+                                        ..NodeProps::new()
+                                    },
+                                    |_| Ok(()),
+                                )?;
+                                st.decorate(
+                                    Key(82),
+                                    SurfaceStyle {
+                                        layer: Some(Layer {
+                                            opacity: 15,
+                                            backdrop_radius: 16,
+                                            tint_color: Rgb565::new(10, 20, 31),
+                                            tint_alpha: 6,
+                                            saturation_q3: 14,
+                                            noise_alpha: 2,
+                                            blend_mode: LayerBlend::PlusLighter,
+                                            ..Layer::OPAQUE
+                                        }),
+                                        ..SurfaceStyle::FLAT
+                                    },
+                                )
+                            },
+                        )?;
+                        Ok(())
+                    },
+                )
+            },
+        )
+    }
+}
+
+#[test]
+fn six_new_engine_seams_radial_morph_proximity_edge_pan_and_scaled_layer() {
+    SEAM5_EDGE_PAN_PHASES.store(0, Ordering::Relaxed);
+    SEAM5_PROX_LEFT_SEEN.store(false, Ordering::Relaxed);
+    SEAM5_PROX_RIGHT_SEEN.store(false, Ordering::Relaxed);
+
+    let font = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+    let mut storage = Storage::new();
+    let mut engine = Engine::<Seam5App>::new_in_place(
+        &mut storage,
+        Seam5Model {
+            inner_taps: 0,
+            scaled_taps: 0,
+            morph_checked: false,
+            pan_last_dx: 0,
+        },
+        font,
+        Rect::new(0, 0, 240, 200),
+        InstantMs(0),
+    )
+    .unwrap();
+
+    let mut target = VecTarget::new(240, 200);
+    let mut scratch = [0u16; 240 * 8];
+    engine.present_sync(&mut target, &mut scratch).unwrap();
+
+    // 1. GradientBorder + RadialGradient rendered on Key(50)
+    let r50 = engine
+        .active_tree()
+        .node_by_key(Key(50))
+        .unwrap()
+        .layout_rect;
+    let top_mid = target.fb[(r50.y as usize) * 240 + (r50.x as usize + r50.w as usize / 2)];
+    let bot_mid = target.fb
+        [((r50.y + r50.h as i32 - 1) as usize) * 240 + (r50.x as usize + r50.w as usize / 2)];
+    assert_ne!(
+        top_mid, bot_mid,
+        "vertical gradient border should differ top vs bottom"
+    );
+
+    // 2. Corner morphing: resting rounded(20) corner pixel at (r21.x + 1, r21.y + 1) matches outer bg,
+    //    then once toggled checked (with 4px radius), that pixel is filled by button bg!
+    let r21 = engine
+        .active_tree()
+        .node_by_key(Key(21))
+        .unwrap()
+        .layout_rect;
+    let c21_before = target.fb[((r21.y + 1) as usize) * 240 + (r21.x + 1) as usize];
+    assert_eq!(c21_before, Rgb565::new(2, 4, 2).into_storage());
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: rect_center(r21),
+            },
+            InstantMs(10),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: rect_center(r21),
+            },
+            InstantMs(20),
+            false,
+        )
+        .unwrap();
+    assert!(engine.model().morph_checked);
+    engine.try_advance(InstantMs(300), false).unwrap();
+    engine.present_sync(&mut target, &mut scratch).unwrap();
+    let c21_after = target.fb[((r21.y + 1) as usize) * 240 + (r21.x + 1) as usize];
+    assert_eq!(c21_after, Rgb565::new(6, 20, 28).into_storage());
+
+    // 3. Proximity hover in gap between Key(61) and Key(62) wakes both sibling painters
+    let r61 = engine
+        .active_tree()
+        .node_by_key(Key(61))
+        .unwrap()
+        .layout_rect;
+    let r62 = engine
+        .active_tree()
+        .node_by_key(Key(62))
+        .unwrap()
+        .layout_rect;
+    let gap_mid = Point::new((r61.x + r61.w as i32 + r62.x) / 2, r61.y + 18);
+    engine
+        .dispatch(
+            RawInput::PointerHover {
+                id: PointerId(2),
+                pos: gap_mid,
+            },
+            InstantMs(310),
+            false,
+        )
+        .unwrap();
+    engine.present_sync(&mut target, &mut scratch).unwrap();
+    assert!(SEAM5_PROX_LEFT_SEEN.load(Ordering::Relaxed));
+    assert!(SEAM5_PROX_RIGHT_SEEN.load(Ordering::Relaxed));
+
+    // 4. Edge-pan preemption vs inner button tap on Key(70) / Key(71)
+    let r71 = engine
+        .active_tree()
+        .node_by_key(Key(71))
+        .unwrap()
+        .layout_rect;
+    let edge_pt = Point::new(r71.x + 8, r71.y + 18);
+    // Quick tap activates inner button Key(71) without waking edge-pan Key(70)
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(3),
+                pos: edge_pt,
+            },
+            InstantMs(320),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(3),
+                pos: edge_pt,
+            },
+            InstantMs(330),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().inner_taps, 1);
+    assert_eq!(SEAM5_EDGE_PAN_PHASES.load(Ordering::Relaxed), 0);
+
+    // Rightward drag from left edge past drag threshold preempts Key(71) and drives Key(70)
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(4),
+                pos: edge_pt,
+            },
+            InstantMs(340),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(4),
+                pos: Point::new(edge_pt.x + 40, edge_pt.y),
+            },
+            InstantMs(350),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(4),
+                pos: Point::new(edge_pt.x + 56, edge_pt.y),
+            },
+            InstantMs(360),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().inner_taps, 1);
+    assert_eq!(SEAM5_EDGE_PAN_PHASES.load(Ordering::Relaxed) & 0b101, 0b101);
+    assert!(engine.model().pan_last_dx >= 50);
+
+    // 5. Scaled layer hit-testing unprojection (`layers` feature): 50% scaled Key(10)/(11)
+    #[cfg(feature = "layers")]
+    {
+        let r11 = engine
+            .active_tree()
+            .node_by_key(Key(11))
+            .unwrap()
+            .layout_rect;
+        // Outer edge (r11.x + 4) is outside the 50% scaled box centered at r11 center!
+        let outer_edge = Point::new(r11.x + 4, r11.y + 20);
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(5),
+                    pos: outer_edge,
+                },
+                InstantMs(370),
+                false,
+            )
+            .unwrap();
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(5),
+                    pos: outer_edge,
+                },
+                InstantMs(380),
+                false,
+            )
+            .unwrap();
+        assert_eq!(engine.model().scaled_taps, 0);
+
+        let scaled_center = rect_center(r11);
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(6),
+                    pos: scaled_center,
+                },
+                InstantMs(390),
+                false,
+            )
+            .unwrap();
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(6),
+                    pos: scaled_center,
+                },
+                InstantMs(400),
+                false,
+            )
+            .unwrap();
+        assert_eq!(engine.model().scaled_taps, 1);
+
+        // Backdrop grading (r=16, saturation_q3=14, noise_alpha=2, PlusLighter) modified pixels vs base stripe
+        let r82 = engine
+            .active_tree()
+            .node_by_key(Key(82))
+            .unwrap()
+            .layout_rect;
+        let base_raw = Rgb565::new(20, 40, 6).into_storage();
+        let p0 = target.fb[(r82.y as usize) * 240 + (r82.x as usize + 10)];
+        let p1 = target.fb[(r82.y as usize + 5) * 240 + (r82.x as usize + 23)];
+        assert_ne!(p0, base_raw);
+        assert_ne!(
+            p0, p1,
+            "noise_alpha + PlusLighter backdrop should vary spatially"
+        );
+    }
+}

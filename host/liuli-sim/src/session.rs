@@ -1,6 +1,5 @@
 use crate::screen::{MemoryScreen, render_reference_fullscreen};
 use liuli::prelude::*;
-use liuli::render::BandIter;
 use std::collections::VecDeque;
 
 #[derive(Default)]
@@ -43,6 +42,10 @@ pub struct FrameProfile {
     pub now_ms: u64,
     pub step_us: u32,
     pub raster_us: u32,
+    pub sink_us: u32,
+    pub copied_pixels: u32,
+    pub stage_us: [u64; liuli::core::profile::RasterStage::COUNT],
+    pub stage_pixel_visits: [u64; liuli::core::profile::RasterStage::COUNT],
     pub total_us: u32,
     pub dirty_rect_count: u16,
     pub dirty_pixels: u32,
@@ -56,11 +59,15 @@ pub struct FrameProfile {
 impl FrameProfile {
     pub fn to_json(&self) -> String {
         format!(
-            "{{\"frame_id\":{},\"now_ms\":{},\"step_us\":{},\"raster_us\":{},\"total_us\":{},\"dirty_rect_count\":{},\"dirty_pixels\":{},\"dirty_pct_x10\":{},\"command_count\":{},\"node_count\":{},\"measured_nodes\":{},\"fps_x10\":{}}}",
+            "{{\"frame_id\":{},\"now_ms\":{},\"step_us\":{},\"raster_us\":{},\"sink_us\":{},\"copied_pixels\":{},\"stage_names\":[\"flat\",\"text\",\"path\",\"composite\",\"gradient\",\"shadow\"],\"stage_us\":{:?},\"stage_pixel_visits\":{:?},\"total_us\":{},\"dirty_rect_count\":{},\"dirty_pixels\":{},\"dirty_pct_x10\":{},\"command_count\":{},\"node_count\":{},\"measured_nodes\":{},\"fps_x10\":{}}}",
             self.frame_id,
             self.now_ms,
             self.step_us,
             self.raster_us,
+            self.sink_us,
+            self.copied_pixels,
+            self.stage_us,
+            self.stage_pixel_visits,
             self.total_us,
             self.dirty_rect_count,
             self.dirty_pixels,
@@ -98,6 +105,7 @@ pub struct FrameSnapshot {
 pub struct AppSession<'s, 'f, A: App> {
     engine: Engine<'s, 'f, A>,
     screen: MemoryScreen,
+    scroll_history: Option<(ScrollHistory, PresentCost)>,
     scratch: Vec<u16>,
     completed_frame_id: u64,
     oldest_retained_frame: u64,
@@ -198,6 +206,7 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
 
         let mut session = Self {
             engine,
+            scroll_history: None,
             screen: MemoryScreen::new(size.width, size.height),
             scratch: vec![0; size.width as usize * DEFAULT_BAND_HEIGHT],
             completed_frame_id: 0,
@@ -242,6 +251,28 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
     /// Pass inputs through `step` to keep frame recordings in sync.
     pub fn engine_mut(&mut self) -> &mut Engine<'s, 'f, A> {
         &mut self.engine
+    }
+    /// Emulate a display that can copy its committed framebuffer into the next frame.
+    pub fn enable_framebuffer_copy(&mut self) {
+        // Model an inexpensive in-memory blit for copy-path pixel regression.
+        self.enable_framebuffer_copy_with_cost(
+            PresentCost::default(),
+            ScrollCopyCost {
+                redraw_pixel: 8,
+                blend_pixel: 0,
+                copy_pixel: 1,
+                copy_row: 0,
+                copy_setup: 0,
+            },
+        );
+    }
+    /// Replay using a particular display backend's relative cost profile.
+    pub fn enable_framebuffer_copy_with_cost(
+        &mut self,
+        present: PresentCost,
+        cost: ScrollCopyCost,
+    ) {
+        self.scroll_history = Some((ScrollHistory::new(cost), present));
     }
     pub fn screen(&self) -> &MemoryScreen {
         &self.screen
@@ -354,28 +385,39 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
         Ok(&self.snapshot)
     }
     fn present_and_record(&mut self, now: InstantMs, verify_ref: bool) -> Result<(), String> {
-        let pre_damage: Vec<Rect> = self.engine.damage().as_slice().to_vec();
-        let band_rects: Vec<Rect> = if pre_damage.is_empty() {
-            Vec::new()
-        } else {
-            BandIter::new::<()>(
-                &pre_damage,
-                self.engine.screen(),
-                self.engine.band_height(),
-                self.scratch.len(),
-            )
-            .map_err(|e| format!("BandIter error: {e:?}"))?
-            .collect()
-        };
-
-        let before = (!pre_damage.is_empty()).then(|| self.screen.words().to_owned());
+        let invalidated = self.engine.damage().as_slice().to_vec();
+        let cost = liuli::prelude::PresentCost::default();
+        let mut band_rects = Vec::new();
+        let before = (!invalidated.is_empty()).then(|| self.screen.words().to_owned());
         let mut fonts = FontTraffic::default();
         let raster_t0 = std::time::Instant::now();
+        self.engine.active_commands().profile.begin(profile_clock);
+        let mut sink = SessionSink {
+            screen: &mut self.screen,
+            previous: before.as_deref().unwrap_or_default(),
+            history: self.scroll_history.as_mut(),
+            bands: &mut band_rects,
+            sink_us: 0,
+        };
         let status = self
             .engine
-            .present_sync_with_pixels(&mut self.screen, &mut self.scratch, |_| Ok(()), &mut fonts)
+            .present_with_pixels(&mut sink, &mut self.scratch, &mut fonts)
             .map_err(|err| format!("present failed: {err:?}"))?;
+        let sink_us = sink.sink_us.min(u64::from(u32::MAX)) as u32;
+        let raster = self.engine.active_commands().profile.finish();
         let raster_us = raster_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        let mut pre_damage: Vec<Rect> = Vec::new();
+        for &band in &band_rects {
+            if let Some(last) = pre_damage.last_mut()
+                && last.x == band.x
+                && last.w == band.w
+                && last.bottom64() == band.top64()
+            {
+                *last = last.union(band);
+            } else {
+                pre_damage.push(band);
+            }
+        }
         let metrics = self.engine.last_metrics();
         if status == PresentStatus::Presented {
             if verify_ref {
@@ -386,7 +428,8 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
                 );
                 if let Some((x, y, got, exp)) = self.screen.diff_first_mismatch(&ref_scr) {
                     return Err(format!(
-                        "band/incremental render diverged from full-screen reference at ({x},{y}): got 0x{got:04X}, expected 0x{exp:04X}"
+                        "band/incremental render diverged from full-screen reference at ({x},{y}): got 0x{got:04X}, expected 0x{exp:04X}; trigger={} time={} windows={pre_damage:?}",
+                        self.trigger, now.0
                     ));
                 }
             }
@@ -433,9 +476,22 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
                 pre_damage
             );
             report.push_str(&format!(
-                "\nlayer_pixel_bytes={} reused_groups={}",
+                "\ninvalidated={:?} planned_windows={:?} estimated_pixel_cost={}",
+                invalidated,
+                pre_damage,
+                cost.estimate(&pre_damage, self.engine.band_height(), self.scratch.len())
+            ));
+            report.push_str(&format!(
+                "\nlayer_cache_cold_size_unready_no_overlap_changed_partial_full={:?}",
+                self.engine.active_commands().cache_reuse_counts()
+            ));
+            report.push_str(&format!("\nraster_output_pixels={} copied_pixels={} raster_visits_flat_text_path_composite_gradient_shadow={:?} raster_us_flat_text_path_composite_gradient_shadow={:?} submitted_bands={:?}",
+                metrics.pixels_sent,metrics.pixels_copied,raster.pixel_visits,raster.microseconds,band_rects));
+            report.push_str(&format!(
+                "\nlayer_pixel_bytes={} reused_groups={} retained_layer_pixels={}",
                 self.engine.active_commands().cached_layer_bytes(),
-                self.engine.active_commands().reused_groups()
+                self.engine.active_commands().reused_groups(),
+                self.engine.active_commands().retained_layer_pixels()
             ));
             report.push_str(&format!("\ninline_font_requests={} requested_bitmap_bytes={} cross_band={} external_read_bytes=0",fonts.requests,fonts.bytes,fonts.cross_band));
             self.png_history
@@ -467,6 +523,10 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
             now_ms: now.0,
             step_us,
             raster_us,
+            sink_us,
+            copied_pixels: metrics.pixels_copied,
+            stage_us: raster.microseconds,
+            stage_pixel_visits: raster.pixel_visits,
             total_us,
             dirty_rect_count: pre_damage.len().min(usize::from(u16::MAX)) as u16,
             dirty_pixels,
@@ -544,4 +604,57 @@ pub(crate) fn rects_to_json(rects: &[Rect]) -> String {
     }
     out.push(']');
     out
+}
+
+fn profile_clock() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_micros() as u64
+}
+struct SessionSink<'a> {
+    screen: &'a mut MemoryScreen,
+    previous: &'a [u16],
+    sink_us: u64,
+    history: Option<&'a mut (ScrollHistory, PresentCost)>,
+    bands: &'a mut Vec<Rect>,
+}
+impl liuli::prelude::DisplaySink for SessionSink<'_> {
+    type Error = core::convert::Infallible;
+    fn present_cost(&self) -> PresentCost {
+        self.history
+            .as_ref()
+            .map_or_else(PresentCost::default, |h| h.1)
+    }
+    fn scroll_history(&mut self) -> Option<&mut ScrollHistory> {
+        self.history.as_deref_mut().map(|h| &mut h.0)
+    }
+    fn copy_from_committed(&mut self, from: Rect, to: Rect) -> Result<bool, Self::Error> {
+        let start = profile_clock();
+        let stride = self.screen.width() as usize;
+        for y in 0..to.h as usize {
+            let src = (from.y as usize + y) * stride + from.x as usize;
+            let dst = (to.y as usize + y) * stride + to.x as usize;
+            self.screen.words_mut()[dst..dst + to.w as usize]
+                .copy_from_slice(&self.previous[src..src + from.w as usize]);
+        }
+        self.sink_us += profile_clock() - start;
+        Ok(true)
+    }
+    fn flush_rect(&mut self, r: Rect, words: &[u16]) -> Result<(), Self::Error> {
+        self.bands.push(r);
+        let start = profile_clock();
+        let stride = self.screen.width() as usize;
+        for (y, row) in words
+            .chunks_exact(r.w as usize)
+            .take(r.h as usize)
+            .enumerate()
+        {
+            let dst = (r.y as usize + y) * stride + r.x as usize;
+            self.screen.words_mut()[dst..dst + row.len()].copy_from_slice(row);
+        }
+        self.sink_us += profile_clock() - start;
+        Ok(())
+    }
 }

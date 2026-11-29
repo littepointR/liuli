@@ -20,6 +20,25 @@ const MAX_STAGE_WORDS: usize = 32;
 pub trait DisplaySink {
     type Error;
 
+    fn present_cost(&self) -> liuli_core::damage::PresentCost {
+        Default::default()
+    }
+
+    /// A sink that retains the last completed frame can supply a calibrated
+    /// [`ScrollHistory`](crate::scroll_copy::ScrollHistory). Clear the history if pixels
+    /// change while it is detached, including frames committed by another producer.
+    #[cfg(feature = "scroll-copy")]
+    fn scroll_history(&mut self) -> Option<&mut crate::scroll_copy::ScrollHistory> {
+        None
+    }
+
+    /// Read the immutable last completed frame into the pending one. A declining sink
+    /// returns false before modifying pixels. The two rectangles always have equal size.
+    #[cfg(feature = "scroll-copy")]
+    fn copy_from_committed(&mut self, _from: Rect, _to: Rect) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+
     /// Writes a contiguous row-major RGB565 band (`pixels.len() >= rect.w * rect.h`) at `rect`.
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error>;
 
@@ -31,7 +50,18 @@ pub trait DisplaySink {
 
 impl<S: DisplaySink + ?Sized> DisplaySink for &mut S {
     type Error = S::Error;
+    #[cfg(feature = "scroll-copy")]
+    fn scroll_history(&mut self) -> Option<&mut crate::scroll_copy::ScrollHistory> {
+        (**self).scroll_history()
+    }
+    #[cfg(feature = "scroll-copy")]
+    fn copy_from_committed(&mut self, from: Rect, to: Rect) -> Result<bool, Self::Error> {
+        (**self).copy_from_committed(from, to)
+    }
 
+    fn present_cost(&self) -> liuli_core::damage::PresentCost {
+        (**self).present_cost()
+    }
     #[inline]
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
         (**self).flush_rect(rect, pixels)
@@ -462,6 +492,9 @@ impl<S, const MAX_PIXELS: usize> RotatedDisplaySink<S, MAX_PIXELS> {
 
 impl<S: DisplaySink, const MAX_PIXELS: usize> DisplaySink for RotatedDisplaySink<S, MAX_PIXELS> {
     type Error = S::Error;
+    fn present_cost(&self) -> liuli_core::damage::PresentCost {
+        self.inner.present_cost()
+    }
 
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
         if self.rotation == Rotation::Deg0 {

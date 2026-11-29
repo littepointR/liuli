@@ -23,7 +23,7 @@ pub enum CaptureKind {
     } = 2,
     ScrollCandidate {
         candidate: NodeId,
-        scroll: NodeId,
+        scroll: Option<NodeId>,
         start_pos: Point,
         start_offset: i32,
         slider_candidate: bool,
@@ -38,6 +38,33 @@ pub enum CaptureKind {
         start_pos: Point,
     } = 5,
     ScrimDismiss(NodeId) = 6,
+    #[cfg(feature = "interactions")]
+    EdgePanCandidate {
+        pan: NodeId,
+        candidate: Option<NodeId>,
+        scroll: Option<NodeId>,
+        start_pos: Point,
+        start_offset: i32,
+        edges: u8,
+        slider_candidate: bool,
+    } = 7,
+}
+
+impl CaptureKind {
+    /// Human/replay tag name for the current pointer capture state.
+    pub const fn kind_name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Button(_) => "button",
+            Self::Slider { .. } => "slider",
+            Self::ScrollCandidate { .. } => "candidate",
+            Self::Scrolling { .. } => "scrolling",
+            Self::CustomPointer { .. } => "custom_pointer",
+            Self::ScrimDismiss(_) => "scrim_dismiss",
+            #[cfg(feature = "interactions")]
+            Self::EdgePanCandidate { .. } => "edge_pan_candidate",
+        }
+    }
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -53,6 +80,12 @@ pub struct PointerState {
     press_local_y: i16,
     #[cfg(feature = "interactions")]
     hovered_key: Key,
+    #[cfg(feature = "interactions")]
+    hover_x: i16,
+    #[cfg(feature = "interactions")]
+    hover_y: i16,
+    #[cfg(feature = "interactions")]
+    has_hover_pos: bool,
 }
 
 impl PointerState {
@@ -68,6 +101,12 @@ impl PointerState {
         press_local_y: 0,
         #[cfg(feature = "interactions")]
         hovered_key: Key(0),
+        #[cfg(feature = "interactions")]
+        hover_x: 0,
+        #[cfg(feature = "interactions")]
+        hover_y: 0,
+        #[cfg(feature = "interactions")]
+        has_hover_pos: false,
     };
 
     pub const fn new() -> Self {
@@ -89,6 +128,33 @@ impl PointerState {
     #[inline]
     pub fn set_hovered_slot(&mut self, tree: &RetainedTree, slot: Option<u16>) {
         self.hovered_key = slot.map_or(Key(0), |s| tree.nodes[s as usize].key);
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub const fn hover_pos(&self) -> Option<Point> {
+        if self.has_hover_pos {
+            Some(Point::new(self.hover_x as i32, self.hover_y as i32))
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn set_hover_pos(&mut self, pos: Option<Point>) {
+        match pos {
+            Some(p) => {
+                self.hover_x = p.x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                self.hover_y = p.y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                self.has_hover_pos = true;
+            }
+            None => {
+                self.hover_x = 0;
+                self.hover_y = 0;
+                self.has_hover_pos = false;
+            }
+        }
     }
 
     #[cfg(feature = "interactions")]
@@ -141,9 +207,15 @@ impl PointerState {
     }
 
     pub fn clear(&mut self, tree: &mut RetainedTree, damage: &mut DamageSet, screen: Rect) {
-        if let CaptureKind::Button(id)
-        | CaptureKind::ScrollCandidate { candidate: id, .. }
-        | CaptureKind::CustomPointer { id, .. } = self.capture
+        let pressed_id = match self.capture {
+            CaptureKind::Button(id)
+            | CaptureKind::ScrollCandidate { candidate: id, .. }
+            | CaptureKind::CustomPointer { id, .. } => Some(id),
+            #[cfg(feature = "interactions")]
+            CaptureKind::EdgePanCandidate { candidate, .. } => candidate,
+            _ => None,
+        };
+        if let Some(id) = pressed_id
             && tree.is_id_valid(id)
             && tree.nodes[id.slot() as usize].pressed
         {
@@ -157,6 +229,10 @@ impl PointerState {
                 damage.add(tree.nodes[h as usize].visible_rect, screen);
             }
             self.hovered_key = Key(0);
+            if let Some(op) = self.hover_pos() {
+                damage_proximity_nodes(tree, op, damage, screen);
+            }
+            self.set_hover_pos(None);
             self.clear_press_origin();
         }
         self.set_active_id(None);
@@ -172,6 +248,8 @@ impl PointerState {
             | CaptureKind::CustomPointer { id, .. }
             | CaptureKind::ScrimDismiss(id) => Some(id),
             CaptureKind::ScrollCandidate { candidate, .. } => Some(candidate),
+            #[cfg(feature = "interactions")]
+            CaptureKind::EdgePanCandidate { candidate, pan, .. } => candidate.or(Some(pan)),
         }
     }
 
@@ -1130,8 +1208,7 @@ pub fn dispatch_input_with_scroll(
                 if is_modal_scope {
                     pointer.set_active_id(Some(id));
                     pointer.capture = if crate::node::HAS_OVERLAY_POOL
-                        && tree.nodes[hit_scope as usize].props.overlay_policy()
-                            == crate::view::OverlayPolicy::LightDismiss
+                        && hits_light_dismiss_backdrop(tree, hit_scope, pos)
                     {
                         CaptureKind::ScrimDismiss(tree.nodes[hit_scope as usize].id(hit_scope))
                     } else {
@@ -1162,8 +1239,7 @@ pub fn dispatch_input_with_scroll(
 
             if hit_kind == NodeKind::Modal {
                 pointer.capture = if crate::node::HAS_OVERLAY_POOL
-                    && tree.nodes[hit_slot as usize].props.overlay_policy()
-                        == crate::view::OverlayPolicy::LightDismiss
+                    && hits_light_dismiss_backdrop(tree, hit_slot, pos)
                 {
                     CaptureKind::ScrimDismiss(hit_id)
                 } else {
@@ -1178,11 +1254,41 @@ pub fn dispatch_input_with_scroll(
                     damage.add(tree.nodes[h as usize].visible_rect, screen);
                     pointer.set_hovered_slot(tree, None);
                 }
+                if let Some(op) = pointer.hover_pos() {
+                    damage_proximity_nodes(tree, op, damage, screen);
+                    pointer.set_hover_pos(None);
+                }
                 let lp = tree.local_point(hit_slot, pos).unwrap_or(pos);
                 let r = tree.nodes[hit_slot as usize].layout_rect;
                 let lx = (lp.x - r.x).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                 let ly = (lp.y - r.y).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                 pointer.set_press_origin(tree.nodes[hit_slot as usize].key, lx, ly);
+            }
+
+            #[cfg(feature = "interactions")]
+            if hit_cap != PointerCaptureMode::Free
+                && let Some((pan_slot, matched_edges)) =
+                    find_edge_pan_ancestor(tree, hit_slot, hit_scope, pos)
+                && pan_slot != hit_slot
+            {
+                let is_slider = hit_kind == NodeKind::Slider;
+                if is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
+                    tree.nodes[hit_slot as usize].pressed = true;
+                    damage.add(tree.nodes[hit_slot as usize].visible_rect, screen);
+                }
+                if tree.nodes[hit_slot as usize].props.focusable() {
+                    focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
+                }
+                pointer.capture = CaptureKind::EdgePanCandidate {
+                    pan: tree.nodes[pan_slot as usize].id(pan_slot),
+                    candidate: Some(hit_id),
+                    scroll: scroll_anc.map(|s| tree.nodes[s as usize].id(s)),
+                    start_pos: pos,
+                    start_offset: scroll_anc.map_or(0, |s| tree.nodes[s as usize].scroll_y),
+                    edges: matched_edges.0,
+                    slider_candidate: is_slider,
+                };
+                return (true, None, None);
             }
 
             if let Some(scroll_slot) = scroll_anc {
@@ -1210,10 +1316,29 @@ pub fn dispatch_input_with_scroll(
                 }
                 pointer.capture = CaptureKind::ScrollCandidate {
                     candidate: hit_id,
-                    scroll: scroll_id,
+                    scroll: Some(scroll_id),
                     start_pos: pos,
                     start_offset: tree.nodes[scroll_slot as usize].scroll_y,
                     slider_candidate: is_slider,
+                };
+                (true, None, None)
+            } else if matches!(
+                hit_cap,
+                PointerCaptureMode::LockX | PointerCaptureMode::LockY
+            ) && (tree.nodes[hit_slot as usize].props.clickable()
+                || tree.nodes[hit_slot as usize].props.swipeable())
+            {
+                if tree.nodes[hit_slot as usize].props.focusable() {
+                    focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
+                }
+                tree.nodes[hit_slot as usize].pressed = true;
+                damage.add(tree.nodes[hit_slot as usize].visible_rect, screen);
+                pointer.capture = CaptureKind::ScrollCandidate {
+                    candidate: hit_id,
+                    scroll: None,
+                    start_pos: pos,
+                    start_offset: 0,
+                    slider_candidate: hit_kind == NodeKind::Slider,
                 };
                 (true, None, None)
             } else if hit_cap != PointerCaptureMode::None {
@@ -1300,9 +1425,16 @@ pub fn dispatch_input_with_scroll(
                         pointer.clear(tree, damage, screen);
                         return (false, None, None);
                     };
-                    let Some(scroll_slot) = capture_id_in_scope(tree, scroll, scope_root) else {
-                        pointer.clear(tree, damage, screen);
-                        return (false, None, None);
+                    let scroll_slot = match scroll {
+                        Some(scroll_id) => {
+                            let Some(slot) = capture_id_in_scope(tree, scroll_id, scope_root)
+                            else {
+                                pointer.clear(tree, damage, screen);
+                                return (false, None, None);
+                            };
+                            Some(slot)
+                        }
+                        None => None,
                     };
 
                     let dx = pos.x.saturating_sub(start_pos.x);
@@ -1362,7 +1494,8 @@ pub fn dispatch_input_with_scroll(
 
                     let horizontal = adx > ady;
                     let axis_delta = if horizontal { dx } else { dy };
-                    if adx.max(ady) >= DRAG_THRESHOLD_PX
+                    if let Some(scroll_slot) = scroll_slot
+                        && adx.max(ady) >= DRAG_THRESHOLD_PX
                         && let Some(owner) =
                             scroll_for_drag(tree, scroll_slot, scope_root, horizontal, axis_delta)
                     {
@@ -1428,6 +1561,153 @@ pub fn dispatch_input_with_scroll(
                         },
                     );
                     apply_scroll_drag(tree, scroll_slot, offset, screen, damage);
+                    (true, None, None)
+                }
+                #[cfg(feature = "interactions")]
+                CaptureKind::EdgePanCandidate {
+                    pan,
+                    candidate,
+                    scroll,
+                    start_pos,
+                    start_offset,
+                    edges,
+                    slider_candidate,
+                } => {
+                    use crate::input::EdgeMask;
+                    let Some(pan_slot) = capture_id_in_scope(tree, pan, scope_root) else {
+                        pointer.clear(tree, damage, screen);
+                        return (false, None, None);
+                    };
+                    let dx = pos.x.saturating_sub(start_pos.x);
+                    let dy = pos.y.saturating_sub(start_pos.y);
+                    let adx = dx.saturating_abs();
+                    let ady = dy.saturating_abs();
+                    let horiz_in = ((edges & EdgeMask::LEFT.0 != 0 && dx >= DRAG_THRESHOLD_PX)
+                        || (edges & EdgeMask::RIGHT.0 != 0 && dx <= -DRAG_THRESHOLD_PX))
+                        && adx > ady;
+                    let vert_in = ((edges & EdgeMask::TOP.0 != 0 && dy >= DRAG_THRESHOLD_PX)
+                        || (edges & EdgeMask::BOTTOM.0 != 0 && dy <= -DRAG_THRESHOLD_PX))
+                        && ady >= adx;
+                    if horiz_in || vert_in {
+                        if let Some(cid) = candidate {
+                            release_pressed_if_valid(tree, cid, damage, screen);
+                        }
+                        tree.nodes[pan_slot as usize].pressed = true;
+                        damage.add(tree.nodes[pan_slot as usize].visible_rect, screen);
+                        pointer.capture = CaptureKind::CustomPointer { id: pan, start_pos };
+                        let pev =
+                            build_pointer_event(tree, pan_slot, PointerPhase::Down, pos, start_pos);
+                        return (true, None, Some(pev));
+                    }
+                    let cslot =
+                        candidate.and_then(|cid| capture_id_in_scope(tree, cid, scope_root));
+                    if adx.max(ady) >= DRAG_THRESHOLD_PX {
+                        if let Some(cid) = candidate
+                            && let Some(cs) = cslot
+                        {
+                            if tree.nodes[cs as usize].props.swipeable()
+                                && adx >= DRAG_THRESHOLD_PX
+                                && adx > ady
+                            {
+                                release_pressed_if_valid(tree, cid, damage, screen);
+                                pointer.capture = CaptureKind::None;
+                                return (
+                                    true,
+                                    Some(UiAction {
+                                        key: tree.nodes[cs as usize].key,
+                                        kind: if dx < 0 {
+                                            ActionKind::SwipeLeft
+                                        } else {
+                                            ActionKind::SwipeRight
+                                        },
+                                    }),
+                                    None,
+                                );
+                            }
+                            let cap_mode = tree.nodes[cs as usize].props.pointer_capture();
+                            let want_lock = match cap_mode {
+                                PointerCaptureMode::LockX => adx >= DRAG_THRESHOLD_PX && adx > ady,
+                                PointerCaptureMode::LockY => ady >= DRAG_THRESHOLD_PX && ady >= adx,
+                                _ => false,
+                            };
+                            if want_lock {
+                                pointer.capture = CaptureKind::CustomPointer { id: cid, start_pos };
+                                let pev = build_pointer_event(
+                                    tree,
+                                    cs,
+                                    PointerPhase::Down,
+                                    pos,
+                                    start_pos,
+                                );
+                                return (true, None, Some(pev));
+                            }
+                            if slider_candidate && adx >= DRAG_THRESHOLD_PX && adx > ady {
+                                if tree.nodes[cs as usize].pressed {
+                                    tree.nodes[cs as usize].pressed = false;
+                                    damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                                }
+                                pointer.capture = CaptureKind::Slider { id: cid };
+                                let (_, action) =
+                                    update_slider_from_pos(tree, cs, pos, damage, screen);
+                                return (true, action, None);
+                            }
+                        }
+                        let horizontal = adx > ady;
+                        let axis_delta = if horizontal { dx } else { dy };
+                        if let Some(sid) = scroll
+                            && let Some(sslot) = capture_id_in_scope(tree, sid, scope_root)
+                            && let Some(owner) =
+                                scroll_for_drag(tree, sslot, scope_root, horizontal, axis_delta)
+                        {
+                            if let Some(cs) = cslot
+                                && tree.nodes[cs as usize].pressed
+                            {
+                                tree.nodes[cs as usize].pressed = false;
+                                damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                            }
+                            let node = &tree.nodes[owner as usize];
+                            let s_off = if owner == sslot {
+                                start_offset
+                            } else {
+                                node.scroll_y
+                            };
+                            pointer.capture = CaptureKind::Scrolling {
+                                scroll: node.id(owner),
+                                start_pos,
+                                start_offset: s_off,
+                            };
+                            let offset = scroll_input(
+                                node.id(owner),
+                                node,
+                                ScrollGesture {
+                                    phase: ScrollPhase::Begin,
+                                    offset: s_off.saturating_sub(axis_delta),
+                                },
+                            );
+                            apply_scroll_drag(tree, owner, offset, screen, damage);
+                            return (true, None, None);
+                        }
+                        if let Some(cid) = candidate
+                            && let Some(cs) = cslot
+                        {
+                            pointer.capture = CaptureKind::Button(cid);
+                            let inside = pointer_hits_slot(tree, cs, pos);
+                            if tree.nodes[cs as usize].pressed != inside {
+                                tree.nodes[cs as usize].pressed = inside;
+                                damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                            }
+                        }
+                        return (true, None, None);
+                    }
+                    if let Some(cs) = cslot
+                        && is_interactive_leaf_or_row(&tree.nodes[cs as usize])
+                    {
+                        let inside = pointer_hits_slot(tree, cs, pos);
+                        if tree.nodes[cs as usize].pressed != inside {
+                            tree.nodes[cs as usize].pressed = inside;
+                            damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                        }
+                    }
                     (true, None, None)
                 }
             }
@@ -1505,8 +1785,7 @@ pub fn dispatch_input_with_scroll(
                 CaptureKind::ScrimDismiss(modal_id) => {
                     if crate::node::HAS_OVERLAY_POOL
                         && tree.is_id_valid(modal_id)
-                        && hit_test_in_scope(tree, modal_id.slot(), pos)
-                            .is_none_or(|s| s == modal_id.slot())
+                        && hits_light_dismiss_backdrop(tree, modal_id.slot(), pos)
                     {
                         let key = tree.nodes[modal_id.slot() as usize].key;
                         (
@@ -1545,6 +1824,53 @@ pub fn dispatch_input_with_scroll(
                         (true, None, None)
                     } else {
                         (false, None, None)
+                    }
+                }
+                #[cfg(feature = "interactions")]
+                CaptureKind::EdgePanCandidate { candidate, .. } => {
+                    if let Some(cand_id) = candidate {
+                        if let Some(candidate_slot) = capture_id_in_scope(tree, cand_id, scope_root)
+                        {
+                            if tree.nodes[candidate_slot as usize].kind == NodeKind::Slider {
+                                let (_, action) = update_slider_from_pos(
+                                    tree,
+                                    candidate_slot,
+                                    pos,
+                                    damage,
+                                    screen,
+                                );
+                                (true, action, None)
+                            } else if !tree.nodes[candidate_slot as usize].props.clickable()
+                                && tree.nodes[candidate_slot as usize].props.pointer_capture()
+                                    != PointerCaptureMode::None
+                            {
+                                tree.nodes[candidate_slot as usize].pressed = false;
+                                damage
+                                    .add(tree.nodes[candidate_slot as usize].visible_rect, screen);
+                                let pev = build_pointer_event(
+                                    tree,
+                                    candidate_slot,
+                                    PointerPhase::Up,
+                                    pos,
+                                    pos,
+                                );
+                                (true, None, Some(pev))
+                            } else {
+                                let (c, a) = activate_if_hit_on_up(
+                                    tree,
+                                    candidate_slot,
+                                    pos,
+                                    damage,
+                                    screen,
+                                );
+                                (c, a, None)
+                            }
+                        } else {
+                            release_pressed_if_valid(tree, cand_id, damage, screen);
+                            (false, None, None)
+                        }
+                    } else {
+                        (true, None, None)
                     }
                 }
             }
@@ -1590,6 +1916,15 @@ pub fn dispatch_input_with_scroll(
                 if pointer.active_id().is_some() {
                     return (false, None, None);
                 }
+                let mut changed = false;
+                let old_pos = pointer.hover_pos();
+                if old_pos != Some(pos) {
+                    if let Some(op) = old_pos {
+                        changed |= damage_proximity_nodes(tree, op, damage, screen);
+                    }
+                    changed |= damage_proximity_nodes(tree, pos, damage, screen);
+                    pointer.set_hover_pos(Some(pos));
+                }
                 let hit = if crate::node::HAS_OVERLAY_POOL {
                     if let Some((_, hit_slot)) =
                         hit_unblocked_modeless_overlays(tree, scope_root, pos)
@@ -1612,9 +1947,9 @@ pub fn dispatch_input_with_scroll(
                         damage.add(tree.nodes[new as usize].visible_rect, screen);
                     }
                     pointer.set_hovered_slot(tree, new_hover);
-                    return (true, None, None);
+                    changed = true;
                 }
-                (false, None, None)
+                (changed, None, None)
             }
             #[cfg(not(feature = "interactions"))]
             {
@@ -1623,6 +1958,100 @@ pub fn dispatch_input_with_scroll(
             }
         }
     }
+}
+
+#[cfg(feature = "interactions")]
+fn damage_proximity_nodes(
+    tree: &RetainedTree,
+    pos: Point,
+    damage: &mut DamageSet,
+    screen: Rect,
+) -> bool {
+    if tree.layout_extras.is_empty() {
+        return false;
+    }
+    let modal_slot = tree.modal.get_u16();
+    let root_slot = tree.root.get_u16();
+    let mut any = false;
+    for (slot, n) in tree.nodes.iter().enumerate() {
+        if !n.occupied || !n.props.visible() || n.visible_rect.is_empty() {
+            continue;
+        }
+        let r = tree.layout_extras.proximity_hover(n.key);
+        if r == 0 {
+            continue;
+        }
+        let s16 = slot as u16;
+        let in_scope = if let Some(ms) = modal_slot {
+            tree.is_descendant_of(s16, ms) || is_in_unblocked_modeless_overlay(tree, s16, ms)
+        } else if let Some(rs) = root_slot {
+            tree.is_descendant_of(s16, rs)
+        } else {
+            false
+        };
+        if !in_scope {
+            continue;
+        }
+        if let Some(lp) = tree.local_point(s16, pos)
+            && n.layout_rect.expand(u32::from(r)).contains_point(lp)
+        {
+            damage.add(n.visible_rect, screen);
+            any = true;
+        }
+    }
+    any
+}
+
+#[cfg(feature = "interactions")]
+fn find_edge_pan_ancestor(
+    tree: &RetainedTree,
+    start_slot: u16,
+    scope_root: u16,
+    global_pos: Point,
+) -> Option<(u16, crate::input::EdgeMask)> {
+    use crate::input::EdgeMask;
+    if tree.layout_extras.is_empty() {
+        return None;
+    }
+    let mut best = None;
+    let mut cur_opt = Some(start_slot);
+    while let Some(cur) = cur_opt {
+        let node = &tree.nodes[cur as usize];
+        if node.props.pointer_capture() != PointerCaptureMode::None
+            && let Some((edges, width_px)) = tree.layout_extras.edge_pan(node.key)
+            && let Some(lp) = tree.local_point(cur, global_pos)
+        {
+            let r = node.layout_rect;
+            let w = i32::from(width_px);
+            if r.contains_point(lp) {
+                let mut matched = EdgeMask::NONE;
+                if edges.contains(EdgeMask::LEFT) && lp.x < r.x.saturating_add(w) {
+                    matched = matched.union(EdgeMask::LEFT);
+                }
+                if edges.contains(EdgeMask::RIGHT)
+                    && lp.x >= r.x.saturating_add(r.w as i32).saturating_sub(w)
+                {
+                    matched = matched.union(EdgeMask::RIGHT);
+                }
+                if edges.contains(EdgeMask::TOP) && lp.y < r.y.saturating_add(w) {
+                    matched = matched.union(EdgeMask::TOP);
+                }
+                if edges.contains(EdgeMask::BOTTOM)
+                    && lp.y >= r.y.saturating_add(r.h as i32).saturating_sub(w)
+                {
+                    matched = matched.union(EdgeMask::BOTTOM);
+                }
+                if !matched.is_empty() {
+                    best = Some((cur, matched));
+                }
+            }
+        }
+        if cur == scope_root {
+            break;
+        }
+        cur_opt = node.parent.get_u16();
+    }
+    best
 }
 
 fn is_in_unblocked_modeless_overlay(tree: &RetainedTree, slot: u16, scope_root: u16) -> bool {
@@ -2104,6 +2533,93 @@ fn min_child_z_focus(tree: &RetainedTree, parent_kind: NodeKind, first_child: Sl
         link = cn.next_sibling;
     }
     best
+}
+
+fn modal_child_blocks_backdrop(n: &crate::node::RetainedNode) -> bool {
+    let has_text = match n.props.text() {
+        crate::view::TextRef::Dynamic(r) => r.len > 0,
+        crate::view::TextRef::Static(s) => !s.is_empty(),
+    };
+    is_interactive_leaf_or_row(n)
+        || n.kind.is_scroll_view()
+        || n.props.bg().is_some()
+        || n.props.border_width > 0
+        || has_text
+        || n.props.icon != crate::view::IconKind::None
+        || matches!(
+            n.kind,
+            NodeKind::ProgressBar | NodeKind::Sparkline | NodeKind::Custom
+        )
+}
+
+fn hits_light_dismiss_backdrop(tree: &RetainedTree, modal_slot: u16, pos: Point) -> bool {
+    if (modal_slot as usize) >= MAX_NODES {
+        return false;
+    }
+    let modal = &tree.nodes[modal_slot as usize];
+    if !modal.occupied
+        || !modal.props.visible()
+        || !modal.props.enabled()
+        || modal.kind != NodeKind::Modal
+        || modal.props.overlay_policy() != crate::view::OverlayPolicy::LightDismiss
+    {
+        return false;
+    }
+
+    let mut stack = [WalkCursor::EMPTY; MAX_DEPTH + 2];
+    let mut sp = 0usize;
+    stack[sp] = WalkCursor::enter(modal_slot);
+    sp += 1;
+
+    while sp > 0 {
+        let top = sp - 1;
+        let slot = stack[top].slot as usize;
+        let n = &tree.nodes[slot];
+
+        if !stack[top].entered {
+            let skip = !n.occupied
+                || !n.props.visible()
+                || (n.kind == NodeKind::Modal && slot as u16 != modal_slot);
+            if skip {
+                sp -= 1;
+                continue;
+            }
+            let is_modal_card =
+                slot as u16 == modal_slot && (n.props.bg().is_some() || n.props.border_width > 0);
+            if (slot as u16 != modal_slot && modal_child_blocks_backdrop(n)) || is_modal_card {
+                let hit_box = n.layout_rect.intersect(n.clip_rect);
+                if tree
+                    .hit_point(slot as u16, pos)
+                    .is_some_and(|p| hit_box.contains_point(p))
+                {
+                    return false;
+                }
+            }
+            stack[top].entered = true;
+            stack[top].next_child = n.first_child;
+        } else {
+            let mut next_link = stack[top].next_child;
+            let mut found = None;
+            while let Some(ch) = next_link.get() {
+                let cn = &tree.nodes[ch];
+                if cn.occupied && cn.props.visible() && cn.kind != NodeKind::Modal {
+                    found = Some((ch, cn.next_sibling));
+                    break;
+                }
+                next_link = cn.next_sibling;
+            }
+            let Some((ch, after)) = found else {
+                sp -= 1;
+                continue;
+            };
+            stack[top].next_child = after;
+            if sp < stack.len() {
+                stack[sp] = WalkCursor::enter(ch as u16);
+                sp += 1;
+            }
+        }
+    }
+    true
 }
 
 pub fn hit_test_in_scope(tree: &RetainedTree, scope_root: u16, pos: Point) -> Option<u16> {

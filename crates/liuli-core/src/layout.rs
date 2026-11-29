@@ -1756,7 +1756,7 @@ fn stack_child_origin(
     parent_align: Align,
     child_align: StackAlign,
 ) -> (i32, i32) {
-    if is_modal {
+    if is_modal && child_align == StackAlign::TopStart {
         return (
             content.x + ((content.w.saturating_sub(cw)) / 2) as i32,
             content.y + ((content.h.saturating_sub(ch)) / 2) as i32,
@@ -2489,13 +2489,20 @@ fn arrange_iterative(
                     };
                     let cw = outer_w.saturating_sub(m.horizontal());
                     let ch_h = outer_h.saturating_sub(m.vertical());
+                    let child_align = if cn.props.stack_align() != StackAlign::TopStart {
+                        cn.props.stack_align()
+                    } else if frame.is_modal {
+                        tree.nodes[slot as usize].props.stack_align()
+                    } else {
+                        StackAlign::TopStart
+                    };
                     let (cx, cy) = stack_child_origin(
                         content,
                         outer_w,
                         outer_h,
                         frame.is_modal,
                         align_cross,
-                        cn.props.stack_align(),
+                        child_align,
                     );
                     Rect::new(
                         cx.saturating_add(i32::from(m.left)),

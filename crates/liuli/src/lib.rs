@@ -22,6 +22,8 @@ pub mod prelude {
     pub use embedded_graphics_core::primitives::Rectangle;
     pub use liuli_core::scene::{Scene, layout, scene};
     pub use liuli_core::view::LayoutContext;
+    #[cfg(feature = "scroll-copy")]
+    pub use liuli_render::scroll_copy::{ScrollCopyCost, ScrollHistory};
 
     pub use liuli_core::animation::{
         Animation, CubicBezier, Curve, DualCurve, HeroTransition, Keyframe, Keyframes, Playback,
@@ -51,12 +53,14 @@ pub mod prelude {
         CornerRadii, FocusPart, FocusTarget, HitArea, Mask, Outline, PartBounds, ShadowSource,
         SurfaceComposition, WidgetGeometry,
     };
-    pub use liuli_core::damage::DamageSet;
+    pub use liuli_core::damage::{DamageSet, PresentCost, RepairCost};
     pub use liuli_core::dither::{
         DitherMode, bayer_4x4, gray8_to_gray4_dithered, gray8_to_mono1_dithered,
         rgb565_lerp_dithered, rgb888_to_rgb565_dithered,
     };
-    pub use liuli_core::effects::{Layer, PressDepth, Projection, Shadow, SurfaceStyle};
+    pub use liuli_core::effects::{
+        Layer, LayerBlend, PressDepth, Projection, Shadow, SurfaceStyle,
+    };
     pub use liuli_core::focus::ScrollPhase;
     pub use liuli_core::geometry::{Rect, Rotation, rgb565_to_u16, u16_to_rgb565};
     pub use liuli_core::i18n::{
@@ -65,8 +69,8 @@ pub mod prelude {
     };
     pub use liuli_core::input::TextInput;
     pub use liuli_core::input::{
-        ActionKind, GesturePhase, HoldKey, NavDir, PointerCaptureMode, PointerEvent, PointerId,
-        PointerPhase, RawInput, TouchPoint, TouchTracker, TransformGesture, UiAction,
+        ActionKind, EdgeMask, GesturePhase, HoldKey, NavDir, PointerCaptureMode, PointerEvent,
+        PointerId, PointerPhase, RawInput, TouchPoint, TouchTracker, TransformGesture, UiAction,
     };
     pub use liuli_core::paint::{
         GRADIENT_DIAGONAL, GRADIENT_HORIZONTAL, GRADIENT_VERTICAL, PaintOverride, PaintState,

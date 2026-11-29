@@ -6,6 +6,10 @@ use liuli_text::blend_rgb565_a4_u16;
 
 /// Target pixel + optional alpha buffer sink for band and full-screen rasterizers.
 pub trait PixelSink {
+    /// Isolated RGB+A4 surfaces retain their own gradient dithering phase during composition.
+    fn local_gradient_phase(&self) -> bool {
+        false
+    }
     fn put_opaque(&mut self, idx: usize, fg_raw: u16);
     fn blend_a4(&mut self, idx: usize, fg_raw: u16, cov: u8);
 }
@@ -146,7 +150,7 @@ pub fn atan2_deg_q4(dy: i32, dx: i32) -> i32 {
 }
 
 #[inline(always)]
-fn emit_px<S: PixelSink>(sink: &mut S, idx: usize, fg: u16, cov: u8) {
+fn emit_px<S: PixelSink + ?Sized>(sink: &mut S, idx: usize, fg: u16, cov: u8) {
     if cov == 0 {
         return;
     }
@@ -581,6 +585,11 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
     let dh = (rect.h as i32 - 1).max(1);
     let stride = buf_rect.w as usize;
 
+    let phase = if sink.local_gradient_phase() {
+        rect.top_left()
+    } else {
+        Point::zero()
+    };
     for py in 0..eff.h {
         let y = eff.y + py as i32;
         let ly = y - rect.y;
@@ -592,10 +601,10 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
         };
         let row_phases = (direction == GRADIENT_VERTICAL).then(|| {
             [
-                rgb565_lerp_dithered(s_raw, e_raw, ty, 0, y),
-                rgb565_lerp_dithered(s_raw, e_raw, ty, 1, y),
-                rgb565_lerp_dithered(s_raw, e_raw, ty, 2, y),
-                rgb565_lerp_dithered(s_raw, e_raw, ty, 3, y),
+                rgb565_lerp_dithered(s_raw, e_raw, ty, 0, y.wrapping_sub(phase.y)),
+                rgb565_lerp_dithered(s_raw, e_raw, ty, 1, y.wrapping_sub(phase.y)),
+                rgb565_lerp_dithered(s_raw, e_raw, ty, 2, y.wrapping_sub(phase.y)),
+                rgb565_lerp_dithered(s_raw, e_raw, ty, 3, y.wrapping_sub(phase.y)),
             ]
         });
 
@@ -629,7 +638,7 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
                 }
             }
             let raw = match row_phases {
-                Some(phases) => phases[(x & 3) as usize],
+                Some(phases) => phases[(x.wrapping_sub(phase.x) & 3) as usize],
                 None => {
                     let tx = ((lx * 256) / dw).clamp(0, 256) as u32;
                     let t = if direction == GRADIENT_DIAGONAL {
@@ -637,7 +646,13 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
                     } else {
                         tx
                     };
-                    rgb565_lerp_dithered(s_raw, e_raw, t, x, y)
+                    rgb565_lerp_dithered(
+                        s_raw,
+                        e_raw,
+                        t,
+                        x.wrapping_sub(phase.x),
+                        y.wrapping_sub(phase.y),
+                    )
                 }
             };
             let idx = dst_row + (x - buf_rect.x) as usize;
@@ -738,6 +753,106 @@ pub fn draw_smooth_rounded_rect<S: PixelSink>(
                 }
             }
             gx += 1;
+        }
+    }
+}
+
+/// Rasterize `PaintCmd::RadialGradient` into `sink` using `liuli-core` exact evaluators.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub fn draw_radial_gradient<S: PixelSink + ?Sized>(
+    sink: &mut S,
+    buf_rect: Rect,
+    rect: Rect,
+    clip: Rect,
+    center_dx: i16,
+    center_dy: i16,
+    radius_px: u16,
+    inner_color: Rgb565,
+    outer_color: Rgb565,
+    inner_alpha: u8,
+    outer_alpha: u8,
+    corner_radius: u8,
+    ring_width: u8,
+) {
+    let eff = rect.intersect(clip).intersect(buf_rect);
+    if eff.is_empty() {
+        return;
+    }
+    let phase = if sink.local_gradient_phase() {
+        rect.top_left()
+    } else {
+        Point::zero()
+    };
+    let stride = buf_rect.w as usize;
+    for py in 0..eff.h {
+        let y = eff.y + py as i32;
+        let dst_row = (y - buf_rect.y) as usize * stride;
+        for px in 0..eff.w {
+            let x = eff.x + px as i32;
+            if let Some((raw, a)) = liuli_core::composition::eval_radial_gradient_pixel(
+                rect,
+                center_dx,
+                center_dy,
+                radius_px,
+                inner_color,
+                outer_color,
+                inner_alpha,
+                outer_alpha,
+                corner_radius,
+                ring_width,
+                phase,
+                Point::new(x, y),
+            ) {
+                emit_px(sink, dst_row + (x - buf_rect.x) as usize, raw, a);
+            }
+        }
+    }
+}
+
+/// Rasterize `PaintCmd::GradientBorder` into `sink` using `liuli-core` exact evaluators.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub fn draw_gradient_border<S: PixelSink + ?Sized>(
+    sink: &mut S,
+    buf_rect: Rect,
+    rect: Rect,
+    clip: Rect,
+    start: Rgb565,
+    end: Rgb565,
+    direction: u8,
+    corner_radius: u8,
+    border_width: u8,
+    alpha: u8,
+) {
+    let eff = rect.intersect(clip).intersect(buf_rect);
+    if eff.is_empty() {
+        return;
+    }
+    let phase = if sink.local_gradient_phase() {
+        rect.top_left()
+    } else {
+        Point::zero()
+    };
+    let stride = buf_rect.w as usize;
+    for py in 0..eff.h {
+        let y = eff.y + py as i32;
+        let dst_row = (y - buf_rect.y) as usize * stride;
+        for px in 0..eff.w {
+            let x = eff.x + px as i32;
+            if let Some((raw, a)) = liuli_core::composition::eval_gradient_border_pixel(
+                rect,
+                start,
+                end,
+                direction,
+                corner_radius,
+                border_width,
+                alpha,
+                phase,
+                Point::new(x, y),
+            ) {
+                emit_px(sink, dst_row + (x - buf_rect.x) as usize, raw, a);
+            }
         }
     }
 }

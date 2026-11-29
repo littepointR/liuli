@@ -340,8 +340,109 @@ impl Projection {
     }
 }
 
+/// Blending mode applied when compositing an isolated [`Layer`] over its backdrop.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayerBlend {
+    #[default]
+    Normal = 1,
+    PlusLighter = 2,
+    Multiply = 3,
+}
+
+/// Apply integer saturation (`saturation_q3`, where `8` = `1.0x`, `0..=24`) and deterministic
+/// spatial micro-grain (`noise_alpha` in `0..=15`) to an RGB565 word at screen pixel `(gx, gy)`.
+#[inline]
+pub fn apply_backdrop_grade(raw: u16, saturation_q3: u8, noise_alpha: u8, gx: i32, gy: i32) -> u16 {
+    if saturation_q3 == 8 && noise_alpha == 0 {
+        return raw;
+    }
+    let r5 = i32::from(raw >> 11);
+    let mut g6 = i32::from((raw >> 5) & 0x3F);
+    let b5 = i32::from(raw & 0x1F);
+    let mut r6 = (r5 << 1) | (r5 >> 4);
+    let mut b6 = (b5 << 1) | (b5 >> 4);
+
+    if saturation_q3 != 8 {
+        let sat = i32::from(saturation_q3.min(24));
+        let y6 = (r6 * 19 + g6 * 38 + b6 * 7 + 32) >> 6;
+        r6 = (y6 + (((r6 - y6) * sat + if r6 >= y6 { 4 } else { -4 }) >> 3)).clamp(0, 63);
+        g6 = (y6 + (((g6 - y6) * sat + if g6 >= y6 { 4 } else { -4 }) >> 3)).clamp(0, 63);
+        b6 = (y6 + (((b6 - y6) * sat + if b6 >= y6 { 4 } else { -4 }) >> 3)).clamp(0, 63);
+    }
+
+    if noise_alpha > 0 {
+        let mut h = (gx as u32).wrapping_mul(0x9E37_79B1) ^ (gy as u32).wrapping_mul(0x85EB_CA6B);
+        h ^= h >> 13;
+        h = h.wrapping_mul(0xC2B2_AE35);
+        h ^= h >> 16;
+        let signed = ((h & 31) as i32) - 16; // -16..=15
+        let na = i32::from(noise_alpha.min(15));
+        let delta6 = (signed * na) / 24;
+        r6 = (r6 + delta6).clamp(0, 63);
+        g6 = (g6 + delta6).clamp(0, 63);
+        b6 = (b6 + delta6).clamp(0, 63);
+    }
+
+    let rr = (r6 >> 1).clamp(0, 31) as u16;
+    let rg = g6.clamp(0, 63) as u16;
+    let rb = (b6 >> 1).clamp(0, 31) as u16;
+    (rr << 11) | (rg << 5) | rb
+}
+
+/// Blend an RGB565 foreground pixel over a background pixel with 4-bit alpha (`0..=15`) using `mode`.
+#[inline]
+pub fn blend_layer_mode_u16(fg_raw: u16, bg_raw: u16, alpha_a4: u8, mode: LayerBlend) -> u16 {
+    let a = alpha_a4.min(15);
+    if a == 0 {
+        return bg_raw;
+    }
+    let fr = u32::from(fg_raw >> 11);
+    let fg_g = u32::from((fg_raw >> 5) & 0x3F);
+    let fb = u32::from(fg_raw & 0x1F);
+    let br = u32::from(bg_raw >> 11);
+    let bg_g = u32::from((bg_raw >> 5) & 0x3F);
+    let bb = u32::from(bg_raw & 0x1F);
+    let a32 = u32::from(a);
+
+    match mode {
+        LayerBlend::Normal => {
+            if a == 15 {
+                return fg_raw;
+            }
+            let inv = 15 - a32;
+            let r = ((fr * a32 + br * inv + 7) * 4370) >> 16;
+            let g = ((fg_g * a32 + bg_g * inv + 7) * 4370) >> 16;
+            let b = ((fb * a32 + bb * inv + 7) * 4370) >> 16;
+            ((r << 11) | (g << 5) | b) as u16
+        }
+        LayerBlend::PlusLighter => {
+            let dr = ((fr * a32 + 7) * 4370) >> 16;
+            let dg = ((fg_g * a32 + 7) * 4370) >> 16;
+            let db = ((fb * a32 + 7) * 4370) >> 16;
+            let r = (br + dr).min(31);
+            let g = (bg_g + dg).min(63);
+            let b = (bb + db).min(31);
+            ((r << 11) | (g << 5) | b) as u16
+        }
+        LayerBlend::Multiply => {
+            let mr = (br * fr + 15) / 31;
+            let mg = (bg_g * fg_g + 31) / 63;
+            let mb = (bb * fb + 15) / 31;
+            if a == 15 {
+                return ((mr << 11) | (mg << 5) | mb) as u16;
+            }
+            let inv = 15 - a32;
+            let r = ((mr * a32 + br * inv + 7) * 4370) >> 16;
+            let g = ((mg * a32 + bg_g * inv + 7) * 4370) >> 16;
+            let b = ((mb * a32 + bb * inv + 7) * 4370) >> 16;
+            ((r << 11) | (g << 5) | b) as u16
+        }
+    }
+}
+
 /// Isolate the decorated node and all its descendants as one transparent surface.
-/// Backdrop radius is in logical pixels (0..=8). Its input includes preceding siblings.
+/// Backdrop radius is in logical pixels (0..=24). Its input includes preceding siblings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layer {
     pub opacity: u8,
@@ -349,6 +450,10 @@ pub struct Layer {
     pub backdrop_radius: u8,
     pub tint_color: Rgb565,
     pub tint_alpha: u8,
+    pub scale_permille: u16,
+    pub saturation_q3: u8,
+    pub noise_alpha: u8,
+    pub blend_mode: LayerBlend,
 }
 impl Layer {
     pub const OPAQUE: Self = Self {
@@ -357,6 +462,10 @@ impl Layer {
         backdrop_radius: 0,
         tint_color: Rgb565::new(0, 0, 0),
         tint_alpha: 0,
+        scale_permille: 1000,
+        saturation_q3: 8,
+        noise_alpha: 0,
+        blend_mode: LayerBlend::Normal,
     };
 
     #[inline]
@@ -382,6 +491,81 @@ impl Layer {
         self.tint_color = tint_color;
         self.tint_alpha = tint_alpha;
         self
+    }
+
+    #[inline]
+    pub const fn with_scale_permille(mut self, scale_permille: u16) -> Self {
+        self.scale_permille = scale_permille;
+        self
+    }
+
+    #[inline]
+    pub const fn with_saturation_q3(mut self, saturation_q3: u8) -> Self {
+        self.saturation_q3 = saturation_q3;
+        self
+    }
+
+    #[inline]
+    pub const fn with_noise(mut self, noise_alpha: u8) -> Self {
+        self.noise_alpha = noise_alpha;
+        self
+    }
+
+    #[inline]
+    pub const fn with_blend_mode(mut self, blend_mode: LayerBlend) -> Self {
+        self.blend_mode = blend_mode;
+        self
+    }
+
+    #[inline]
+    pub const fn has_backdrop_filter(self) -> bool {
+        self.backdrop_radius > 0 || self.saturation_q3 != 8 || self.noise_alpha > 0
+    }
+
+    /// Screen bounding box covered by this layer after 2D scaling around `rect`'s center.
+    #[inline]
+    pub fn output_bounds(self, rect: Rect) -> Rect {
+        if self.scale_permille == 1000 || rect.is_empty() {
+            return rect;
+        }
+        let s = u64::from(self.scale_permille);
+        let sw = ((u64::from(rect.w) * s + 500) / 1000).max(1) as u32;
+        let sh = ((u64::from(rect.h) * s + 500) / 1000).max(1) as u32;
+        let sx = rect
+            .x
+            .saturating_add(((rect.w as i64 - sw as i64) / 2) as i32);
+        let sy = rect
+            .y
+            .saturating_add(((rect.h as i64 - sh as i64) / 2) as i32);
+        Rect::new(sx, sy, sw, sh)
+    }
+
+    /// Map a screen coordinate back into `rect`'s unscaled, unprojected layout coordinate space.
+    #[inline]
+    pub fn unproject(self, rect: Rect, screen_pt: Point) -> Option<Point> {
+        let p = if self.scale_permille == 1000 {
+            screen_pt
+        } else {
+            let out = self.output_bounds(rect);
+            if !out.contains_point(screen_pt) {
+                return None;
+            }
+            let dx = i64::from(screen_pt.x) - i64::from(out.x);
+            let dy = i64::from(screen_pt.y) - i64::from(out.y);
+            let px = rect.x + (((dx * 2 + 1) * i64::from(rect.w)) / (2 * i64::from(out.w))) as i32;
+            let py = rect.y + (((dy * 2 + 1) * i64::from(rect.h)) / (2 * i64::from(out.h))) as i32;
+            let mapped = Point::new(px, py);
+            if !rect.contains_point(mapped) {
+                return None;
+            }
+            mapped
+        };
+        self.projection.unproject(rect, p)
+    }
+}
+impl Default for Layer {
+    fn default() -> Self {
+        Self::OPAQUE
     }
 }
 
@@ -508,9 +692,14 @@ impl Effects {
             || amb_bad
             || (!style.press_depth.is_lift() && style.press_depth.scale() > 30)
             || (style.press_depth.is_lift() && style.press_depth.scale() > 24)
-            || style
-                .layer()
-                .is_some_and(|s| s.opacity > 15 || s.backdrop_radius > 8 || s.tint_alpha > 15)
+            || style.layer().is_some_and(|s| {
+                s.opacity > 15
+                    || s.backdrop_radius > 24
+                    || s.tint_alpha > 15
+                    || !(250..=2000).contains(&s.scale_permille)
+                    || s.saturation_q3 > 24
+                    || s.noise_alpha > 15
+            })
         {
             return Err(BuildError::InvalidRange);
         }
@@ -558,22 +747,26 @@ impl Effects {
         Ok(())
     }
     #[cfg(feature = "layers")]
-    pub(crate) fn animate_layer(
+    pub(crate) fn animate_layer_transform(
         &mut self,
         key: Key,
         opacity: u8,
         turn: u8,
+        scale_permille: u16,
     ) -> Result<(), BuildError> {
-        if opacity > 15 {
+        if opacity > 15 || !(250..=2000).contains(&scale_permille) {
             return Err(BuildError::InvalidRange);
         }
-        if opacity == 15 && turn == 0 {
+        if opacity == 15 && turn == 0 && scale_permille == 1000 {
             return Ok(());
         }
         let mut style = self.get(key);
         let mut layer = style.layer.unwrap_or(Layer::OPAQUE);
         layer.opacity = ((u16::from(layer.opacity) * u16::from(opacity) + 7) / 15) as u8;
         layer.projection.0 = layer.projection.0.wrapping_add(turn);
+        layer.scale_permille =
+            (((u32::from(layer.scale_permille) * u32::from(scale_permille) + 500) / 1000) as u16)
+                .clamp(250, 2000);
         style.layer = Some(layer);
         if let Some(entry) = self.items[..usize::from(self.len.first().copied().unwrap_or(0))]
             .iter_mut()
@@ -607,7 +800,11 @@ impl RetainedTree {
                     continue;
                 }
                 let rect = node.layout_rect;
-                let mut output = rect;
+                let mut output = if let Some(layer) = style.layer() {
+                    rect.union(layer.output_bounds(rect))
+                } else {
+                    rect
+                };
                 if let Some(shadow) = style.shadow {
                     let eff = if cfg!(feature = "surfaces")
                         && style.press_depth.is_enabled()
@@ -738,7 +935,7 @@ impl RetainedTree {
                 if layer.opacity == 0 || !n.clip_rect.contains_point(p) {
                     return None;
                 }
-                p = layer.projection.unproject(n.layout_rect, p)?;
+                p = layer.unproject(n.layout_rect, p)?;
             }
             let outline_hit = match n.props.geometry.map(|g| g.hit) {
                 Some(HitArea::Bounds) => false,

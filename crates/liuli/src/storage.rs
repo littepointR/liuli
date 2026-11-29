@@ -126,7 +126,7 @@ const _: () = {
     // Three effect tables and two command lists also retain layer metadata when enabled.
     // The basic-profile limit is shared with checks/audit-firmware.ps1.
     let layer_metadata = if liuli_core::effects::SurfaceStyle::has_layers_support() {
-        256
+        384
     } else {
         0
     };
@@ -191,5 +191,10 @@ const OPT_IN_FEATURE_BUDGET: usize = {
     } else {
         0
     };
-    part_styles + surfaces + layout_extras + overlays + interactions + mode_props
+    let layers = if cfg!(feature = "layers") {
+        liuli_core::effects::MAX_EFFECTS * 3 * 8 + 128
+    } else {
+        0
+    };
+    part_styles + surfaces + layout_extras + overlays + interactions + mode_props + layers
 };

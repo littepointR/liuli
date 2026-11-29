@@ -70,6 +70,9 @@ impl MemoryScreen {
 }
 
 impl liuli::render::vector::PixelSink for MemoryScreen {
+    fn local_gradient_phase(&self) -> bool {
+        self.alpha.is_some()
+    }
     #[inline(always)]
     fn put_opaque(&mut self, idx: usize, fg_raw: u16) {
         MemoryScreen::put_opaque(self, idx, fg_raw);
@@ -660,71 +663,6 @@ fn reference_shadow(
         }
     }
 }
-// Shift global commands into the reference image. A content-shadow caster can
-// extend past the screen or outside a parent's scroll viewport.
-fn reference_command(mut cmd: PaintCmd, origin: Rect) -> PaintCmd {
-    if origin.x == 0 && origin.y == 0 {
-        return cmd;
-    }
-    let dx = origin.x.saturating_neg();
-    let dy = origin.y.saturating_neg();
-    let point = |p: &mut Point| {
-        p.x = p.x.saturating_add(dx);
-        p.y = p.y.saturating_add(dy);
-    };
-    let clip = match &mut cmd {
-        PaintCmd::Empty | PaintCmd::PathEdges { .. } => return cmd,
-        PaintCmd::Text { pos, clip, .. }
-        | PaintCmd::InlineText { pos, clip, .. }
-        | PaintCmd::SubText { pos, clip, .. } => {
-            point(pos);
-            clip
-        }
-        PaintCmd::Circle { center, clip, .. } | PaintCmd::Arc { center, clip, .. } => {
-            point(center);
-            clip
-        }
-        PaintCmd::Line { p0, p1, clip, .. } => {
-            point(p0);
-            point(p1);
-            clip
-        }
-        PaintCmd::RevealGroup {
-            center, rect, clip, ..
-        } => {
-            point(center);
-            *rect = rect.translate(dx, dy);
-            clip
-        }
-        PaintCmd::Bitmap { rect, clip, .. }
-        | PaintCmd::Surface { rect, clip, .. }
-        | PaintCmd::Group { rect, clip, .. }
-        | PaintCmd::Shadow { rect, clip, .. }
-        | PaintCmd::FillRect { rect, clip, .. }
-        | PaintCmd::StrokeRect { rect, clip, .. }
-        | PaintCmd::FillRoundedRect { rect, clip, .. }
-        | PaintCmd::StrokeRoundedRect { rect, clip, .. }
-        | PaintCmd::RoundedOverlay { rect, clip, .. }
-        | PaintCmd::Overlay { rect, clip, .. }
-        | PaintCmd::Icon { rect, clip, .. }
-        | PaintCmd::Sparkline { rect, clip, .. }
-        | PaintCmd::GradientRect { rect, clip, .. }
-        | PaintCmd::AlphaMask { rect, clip, .. }
-        | PaintCmd::MaskGroup { rect, clip, .. }
-        | PaintCmd::WideRoundShadow { rect, clip, .. }
-        | PaintCmd::OutlineShadow { rect, clip, .. }
-        | PaintCmd::StaticPath { rect, clip, .. }
-        | PaintCmd::PathRing { rect, clip, .. }
-        | PaintCmd::WideRound { rect, clip, .. }
-        | PaintCmd::SmoothRoundedRect { rect, clip, .. }
-        | PaintCmd::PathRun { rect, clip, .. } => {
-            *rect = rect.translate(dx, dy);
-            clip
-        }
-    };
-    *clip = clip.translate(dx, dy);
-    cmd
-}
 fn reference_range_with_source<S: SimTextSource>(
     cmds: &CommandList,
     resources: &impl SceneResources,
@@ -746,7 +684,7 @@ fn reference_range_with_source<S: SimTextSource>(
     let mut cursor = range.start;
     while cursor < range.end {
         let group_cmd_idx = cursor;
-        let cmd = &reference_command(cmds.as_slice()[cursor], viewport);
+        let cmd = &cmds.as_slice()[cursor].relative_to(viewport.top_left(), None);
         cursor += 1;
         match *cmd {
             PaintCmd::Empty | PaintCmd::PathEdges { .. } => {}
@@ -1069,7 +1007,8 @@ fn reference_range_with_source<S: SimTextSource>(
                     group_viewport,
                 )?;
                 let backdrop_end = cmds.group_backdrop_end(index).unwrap_or(group_cmd_idx);
-                let mut blurred = (style.backdrop_radius > 0)
+                let mut blurred = style
+                    .has_backdrop_filter()
                     .then(|| -> Result<MemoryScreen, S::Error> {
                         let bg_raw = reference_range_with_source(
                             cmds,
@@ -1080,7 +1019,26 @@ fn reference_range_with_source<S: SimTextSource>(
                             false,
                             viewport,
                         )?;
-                        Ok(reference_blur(&bg_raw, style.backdrop_radius))
+                        let mut b = if style.backdrop_radius > 0 {
+                            reference_blur(&bg_raw, style.backdrop_radius)
+                        } else {
+                            bg_raw
+                        };
+                        if style.saturation_q3 != 8 || style.noise_alpha > 0 {
+                            let bw = b.w as usize;
+                            for (idx, word) in b.pixels.iter_mut().enumerate() {
+                                let gx = viewport.x + (idx % bw) as i32;
+                                let gy = viewport.y + (idx / bw) as i32;
+                                *word = liuli::core::effects::apply_backdrop_grade(
+                                    *word,
+                                    style.saturation_q3,
+                                    style.noise_alpha,
+                                    gx,
+                                    gy,
+                                );
+                            }
+                        }
+                        Ok(b)
                     })
                     .transpose()?;
                 let rgb = liuli::core::geometry::u16_to_rgb565;
@@ -1108,7 +1066,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     .unwrap_or((rect, None, None));
                 if let (Some(c), Some(s)) = (composition, shadow) {
                     reference_shadow(&mut screen, rect, clip, s, |q| {
-                        let Some(p) = style.projection.unproject(rect, q) else {
+                        let Some(p) = style.unproject(rect, q) else {
                             return 0;
                         };
                         if c.shadow_source == liuli::prelude::ShadowSource::Outline {
@@ -1123,12 +1081,15 @@ fn reference_range_with_source<S: SimTextSource>(
                         )
                     })
                 }
-                let area = rect.intersect(clip).intersect(full);
+                let area = style.output_bounds(rect).intersect(clip).intersect(full);
                 let radius = u32::from(radius).min(rect.w / 2).min(rect.h / 2);
                 let radius_thresh = i64::from(rounded_rect_threshold(radius));
+                let non_normal_blend =
+                    !matches!(style.blend_mode, liuli::core::effects::LayerBlend::Normal);
+                let preserve_alpha = with_alpha || (composition.is_some() && !non_normal_blend);
                 for y in area.y..area.bottom64() as i32 {
                     for x in area.x..area.right64() as i32 {
-                        let Some(p) = style.projection.unproject(rect, Point::new(x, y)) else {
+                        let Some(p) = style.unproject(rect, Point::new(x, y)) else {
                             continue;
                         };
                         if !source.contains_point(p) {
@@ -1138,19 +1099,25 @@ fn reference_range_with_source<S: SimTextSource>(
                         let g_idx = group_index(p);
                         let original = screen.pixels[i];
                         let a = group_alpha[g_idx];
-                        if composition.is_some() || with_alpha {
-                            let inside = composition
-                                .filter(|c| c.outline != liuli::prelude::Outline::Surface)
-                                .map_or_else(
-                                    || corner_distance_2x(rect, radius, p) < radius_thresh,
-                                    |c| c.outline.coverage(rect, radius as u8, p) >= 8,
-                                );
-                            let (rgb, alpha) = if inside && blurred.is_some() {
+                        let inside = composition
+                            .filter(|c| c.outline != liuli::prelude::Outline::Surface)
+                            .map_or_else(
+                                || corner_distance_2x(rect, radius, p) < radius_thresh,
+                                |c| c.outline.coverage(rect, radius as u8, p) >= 8,
+                            );
+                        let mask = composition.map_or(15, |c| c.coverage(rect, radius as u8, p));
+                        let amount = liuli::core::composition::mul_a4(style.opacity, mask);
+                        if amount == 0 {
+                            continue;
+                        }
+                        if preserve_alpha {
+                            let (rgb_px, alpha) = if inside && blurred.is_some() {
                                 (
-                                    blend_rgb565_a4_u16(
+                                    liuli::core::effects::blend_layer_mode_u16(
                                         group.pixels[g_idx],
                                         blurred.as_ref().unwrap().pixels[i],
                                         a,
+                                        style.blend_mode,
                                     ),
                                     15,
                                 )
@@ -1164,42 +1131,43 @@ fn reference_range_with_source<S: SimTextSource>(
                             } else {
                                 (group.pixels[g_idx], a)
                             };
-                            let amount = liuli::core::composition::mul_a4(
-                                style.opacity,
-                                composition.map_or(15, |c| c.coverage(rect, radius as u8, p)),
-                            );
                             screen.blend_pixel_a4(
                                 i,
-                                rgb,
+                                rgb_px,
                                 liuli::core::composition::mul_a4(alpha, amount),
                             );
                             continue;
                         }
-                        let color = if a == 15 {
-                            group.pixels[g_idx]
-                        } else {
-                            let inside = corner_distance_2x(rect, radius, p) < radius_thresh;
-                            let bg = if inside {
-                                if let Some(ref b) = blurred {
-                                    b.pixels[i]
-                                } else if style.tint_alpha > 0 {
-                                    blend_rgb565_a4(
-                                        style.tint_color,
-                                        rgb(original),
-                                        style.tint_alpha,
-                                    )
+                        if a == 0 && (!inside || (blurred.is_none() && style.tint_alpha == 0)) {
+                            continue;
+                        }
+                        let bg = if inside {
+                            if let Some(ref b) = blurred {
+                                b.pixels[i]
+                            } else if style.tint_alpha > 0 {
+                                blend_rgb565_a4(style.tint_color, rgb(original), style.tint_alpha)
                                     .into_storage()
-                                } else {
-                                    original
-                                }
                             } else {
                                 original
-                            };
-                            blend_rgb565_a4_u16(group.pixels[g_idx], bg, a)
+                            }
+                        } else {
+                            original
                         };
-                        screen.pixels[i] =
-                            blend_rgb565_a4(rgb(color), rgb(original), style.opacity)
-                                .into_storage();
+                        let color = if a == 0 {
+                            bg
+                        } else {
+                            liuli::core::effects::blend_layer_mode_u16(
+                                group.pixels[g_idx],
+                                bg,
+                                a,
+                                style.blend_mode,
+                            )
+                        };
+                        screen.pixels[i] = if amount == 15 {
+                            color
+                        } else {
+                            blend_rgb565_a4_u16(color, original, amount)
+                        };
                     }
                 }
             }
@@ -1772,6 +1740,58 @@ fn reference_range_with_source<S: SimTextSource>(
                     end,
                     direction,
                     radius,
+                );
+            }
+            PaintCmd::RadialGradient {
+                inner_alpha,
+                outer_alpha,
+                corner_radius,
+                ring_width,
+                center_dx,
+                center_dy,
+                radius_px,
+                inner_color,
+                outer_color,
+                rect,
+                clip,
+            } => {
+                liuli::render::vector::draw_radial_gradient(
+                    &mut screen,
+                    full,
+                    rect,
+                    clip,
+                    center_dx,
+                    center_dy,
+                    radius_px,
+                    inner_color,
+                    outer_color,
+                    inner_alpha,
+                    outer_alpha,
+                    corner_radius,
+                    ring_width,
+                );
+            }
+            PaintCmd::GradientBorder {
+                direction,
+                corner_radius,
+                border_width,
+                alpha,
+                start,
+                end,
+                rect,
+                clip,
+            } => {
+                liuli::render::vector::draw_gradient_border(
+                    &mut screen,
+                    full,
+                    rect,
+                    clip,
+                    start,
+                    end,
+                    direction,
+                    corner_radius,
+                    border_width,
+                    alpha,
                 );
             }
         }

@@ -43,6 +43,37 @@ impl PointerCaptureMode {
     }
 }
 
+/// Cardinal edge bitmask for container edge-pan preemption (`LEFT`, `RIGHT`, `TOP`, `BOTTOM`).
+#[repr(transparent)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+pub struct EdgeMask(pub u8);
+
+impl EdgeMask {
+    pub const NONE: Self = Self(0);
+    pub const LEFT: Self = Self(1 << 0);
+    pub const RIGHT: Self = Self(1 << 1);
+    pub const TOP: Self = Self(1 << 2);
+    pub const BOTTOM: Self = Self(1 << 3);
+    pub const HORIZONTAL: Self = Self(Self::LEFT.0 | Self::RIGHT.0);
+    pub const VERTICAL: Self = Self(Self::TOP.0 | Self::BOTTOM.0);
+    pub const ALL: Self = Self(Self::HORIZONTAL.0 | Self::VERTICAL.0);
+
+    #[inline]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    #[inline]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        (self.0 & Self::ALL.0) == 0
+    }
+}
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum NavDir {
     Prev,
@@ -80,6 +111,95 @@ pub enum RawInput {
     PointerHover { id: PointerId, pos: Point },
 }
 
+/// A timestamped contact transition, clock advance, or recovery barrier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TouchSample {
+    Input(RawInput),
+    Tick,
+    CancelContacts,
+}
+
+/// Fixed-capacity producer/consumer queue for a wrapping millisecond hardware clock.
+/// Synchronization belongs to the platform. Finish each controller snapshot so a
+/// full queue can discard the remainder of that gesture until all fingers lift.
+pub struct TouchQueue<const N: usize> {
+    samples: [Option<(u32, TouchSample)>; N],
+    head: usize,
+    len: usize,
+    suppressed: bool,
+}
+
+impl<const N: usize> Default for TouchQueue<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl<const N: usize> TouchQueue<N> {
+    pub const fn new() -> Self {
+        const {
+            assert!(N > 0);
+        }
+        Self {
+            samples: [None; N],
+            head: 0,
+            len: 0,
+            suppressed: false,
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    pub fn push(&mut self, ms: u32, mut event: TouchSample) {
+        if self.suppressed {
+            return;
+        }
+        if self.len == N {
+            self.len = 0;
+            self.suppressed = true;
+            event = TouchSample::CancelContacts;
+        }
+        self.samples[(self.head + self.len) % N] = Some((ms, event));
+        self.len += 1;
+    }
+    pub fn finish_snapshot(&mut self, all_released: bool) {
+        if all_released {
+            self.suppressed = false;
+        }
+    }
+    /// Drain only samples captured at or before this render cutoff. Like a
+    /// wrapping hardware deadline, both times must be within half a u32 period.
+    pub fn pop_due(&mut self, cutoff: u32) -> Option<(u32, TouchSample)> {
+        if self.is_empty() {
+            return None;
+        }
+        let (ms, event) = self.samples[self.head]?;
+        if (cutoff.wrapping_sub(ms) as i32) < 0 {
+            return None;
+        }
+        self.head = (self.head + 1) % N;
+        self.len -= 1;
+        Some((ms, event))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn touch_queue_wraparound_and_overflow_do_not_release_a_partial_gesture() {
+    let mut q = TouchQueue::<2>::new();
+    q.push(u32::MAX, TouchSample::Tick);
+    q.push(0, TouchSample::Tick);
+    assert_eq!(q.pop_due(u32::MAX), Some((u32::MAX, TouchSample::Tick)));
+    assert_eq!(q.pop_due(u32::MAX), None);
+    q.push(1, TouchSample::Tick);
+    q.push(2, TouchSample::Tick);
+    q.finish_snapshot(false);
+    q.push(3, TouchSample::Tick);
+    assert_eq!(q.pop_due(3), Some((2, TouchSample::CancelContacts)));
+    assert!(q.is_empty());
+    q.finish_snapshot(true);
+    q.push(4, TouchSample::Tick);
+    assert_eq!(q.pop_due(4), Some((4, TouchSample::Tick)));
+}
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum ActionKind {
     Activate,

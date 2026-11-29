@@ -10,6 +10,9 @@ license.workspace = true
 embedded-graphics-core.workspace = true
 
 [features]
+sparse-repair = []
+raster-profile = []
+scroll-copy = []
 controlled-scroll=[]
 host-testing=[]
 scene-planner=[]

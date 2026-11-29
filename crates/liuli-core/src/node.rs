@@ -174,6 +174,36 @@ impl RetainedNode {
         }
     }
 
+    /// Resolve current normalized progress (`0..=1000`) for `state` across both multi-channel and single-channel bindings.
+    pub(crate) fn state_progress_for(
+        &self,
+        state: crate::view::MotionState,
+        focused: bool,
+        anims: &crate::time::AnimPool,
+    ) -> i32 {
+        use crate::time::{ANIM_SCALE, AnimProp};
+        #[cfg(feature = "interactions")]
+        {
+            use crate::view::MotionState;
+            let prop = match state {
+                MotionState::None => return 0,
+                MotionState::Pressed => AnimProp::StatePressed,
+                MotionState::Checked => AnimProp::StateChecked,
+                MotionState::Focused => AnimProp::StateFocused,
+                MotionState::Value => AnimProp::StateValue,
+            };
+            if let Some(v) = anims.cached_value(self.key, prop) {
+                return v.clamp(0, ANIM_SCALE);
+            }
+        }
+        if self.motion.state() == state
+            && let Some(v) = anims.cached_value(self.key, AnimProp::Style)
+        {
+            return v.clamp(0, ANIM_SCALE);
+        }
+        self.state_channel_target(focused, state)
+    }
+
     pub(crate) fn reset_style_target(&mut self) {
         self.style_target = 0;
     }
@@ -432,6 +462,15 @@ impl RetainedTree {
                 continue;
             };
             if caster.props.visible() {
+                if let Some(layer) = style.layer()
+                    && layer.scale_permille != 1000
+                {
+                    output = output.union(
+                        layer
+                            .output_bounds(caster.layout_rect)
+                            .intersect(caster.clip_rect),
+                    );
+                }
                 let eff_shadow = if style.press_depth.is_enabled() && style.press_depth.is_lift() {
                     shadow.apply_press_depth(15, style.press_depth)
                 } else {
@@ -508,8 +547,16 @@ impl RetainedTree {
                 // Once a drag wins, the slider must track the finger and losing buttons must release immediately.
                 let direct = match (capture, n.motion.state()) {
                     (CaptureKind::Slider { id }, MotionState::Value) => id == n.id(i as u16),
+                    #[cfg(feature = "interactions")]
+                    (CaptureKind::CustomPointer { id, .. }, MotionState::Value) => {
+                        id == n.id(i as u16)
+                    }
                     (CaptureKind::Scrolling { scroll, .. }, MotionState::Pressed) => {
                         self.is_descendant_of(i as u16, scroll.slot())
+                    }
+                    #[cfg(feature = "interactions")]
+                    (CaptureKind::CustomPointer { id, .. }, MotionState::Pressed) => {
+                        i as u16 != id.slot() && self.is_descendant_of(i as u16, id.slot())
                     }
                     _ => false,
                 };
@@ -541,9 +588,28 @@ impl RetainedTree {
                     use crate::view::StateMotionMask;
                     let focused_i = focused == Some(i as u16);
                     let damage = self.style_bounds(i);
-                    let slider_direct =
-                        matches!(capture, CaptureKind::Slider { id } if id == n.id(i as u16));
-                    let scroll_direct = matches!(capture, CaptureKind::Scrolling { scroll, .. } if self.is_descendant_of(i as u16, scroll.slot()));
+                    let slider_direct = matches!(capture, CaptureKind::Slider { id } if id == n.id(i as u16))
+                        || {
+                            #[cfg(feature = "interactions")]
+                            {
+                                matches!(capture, CaptureKind::CustomPointer { id, .. } if id == n.id(i as u16))
+                            }
+                            #[cfg(not(feature = "interactions"))]
+                            {
+                                false
+                            }
+                        };
+                    let scroll_direct = matches!(capture, CaptureKind::Scrolling { scroll, .. } if self.is_descendant_of(i as u16, scroll.slot()))
+                        || {
+                            #[cfg(feature = "interactions")]
+                            {
+                                matches!(capture, CaptureKind::CustomPointer { id, .. } if i as u16 != id.slot() && self.is_descendant_of(i as u16, id.slot()))
+                            }
+                            #[cfg(not(feature = "interactions"))]
+                            {
+                                false
+                            }
+                        };
                     for (flag, state, prop, shift) in [
                         (
                             StateMotionMask::PRESSED,

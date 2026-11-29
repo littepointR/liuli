@@ -398,7 +398,8 @@ pub fn reconcile_into(
             old_extra.paint_overflow,
             new_extra.paint_overflow,
             old_extra.paint_overflow != new_extra.paint_overflow
-                || old_extra.hit_slop != new_extra.hit_slop,
+                || old_extra.hit_slop != new_extra.hit_slop
+                || old_extra.proximity_radius != new_extra.proximity_radius,
         );
         #[cfg(not(feature = "interactions"))]
         let (old_overflow, new_overflow, overflow_or_slop_changed) = (0u8, 0u8, false);

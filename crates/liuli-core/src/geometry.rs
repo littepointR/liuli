@@ -193,6 +193,20 @@ impl Rect {
         Self::from_bounds64(l, t, r, b)
     }
 
+    /// Disjoint pieces of this rectangle outside the excluded rectangle.
+    pub fn excluding(self, excluded: Self) -> [Self; 4] {
+        let i = self.intersect(excluded);
+        if i.is_empty() {
+            return [self, Self::ZERO, Self::ZERO, Self::ZERO];
+        }
+        [
+            Self::from_bounds64(self.left64(), self.top64(), self.right64(), i.top64()),
+            Self::from_bounds64(self.left64(), i.bottom64(), self.right64(), self.bottom64()),
+            Self::from_bounds64(self.left64(), i.top64(), i.left64(), i.bottom64()),
+            Self::from_bounds64(i.right64(), i.top64(), self.right64(), i.bottom64()),
+        ]
+    }
+
     fn from_bounds64(l: i64, t: i64, r: i64, b: i64) -> Self {
         let l_clamped = l.clamp(i32::MIN as i64, i32::MAX as i64);
         let t_clamped = t.clamp(i32::MIN as i64, i32::MAX as i64);

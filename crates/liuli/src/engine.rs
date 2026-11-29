@@ -6,20 +6,26 @@ use liuli_core::capacity::{
 };
 use liuli_core::damage::DamageSet;
 use liuli_core::focus::{
-    CaptureKind, FocusState, PointerState, RepeatSource, RepeatState, adjust_slider_by_steps_pub,
-    dispatch_input_with_scroll, is_interactive_leaf_or_row, is_valid_repeat_target,
-    pointer_hits_id_in_scope,
+    CaptureKind, FocusState, PointerState, RepeatSource, RepeatState, dispatch_input_with_scroll,
+    is_valid_repeat_target,
+};
+#[cfg(liuli_repeat)]
+use liuli_core::focus::{
+    adjust_slider_by_steps_pub, is_interactive_leaf_or_row, pointer_hits_id_in_scope,
 };
 use liuli_core::geometry::Rect;
-use liuli_core::input::{ActionKind, HoldKey, RawInput, UiAction};
+use liuli_core::input::RawInput;
+#[cfg(any(liuli_repeat, feature = "overlays"))]
+use liuli_core::input::UiAction;
+#[cfg(liuli_repeat)]
+use liuli_core::input::{ActionKind, HoldKey};
 use liuli_core::layout::{ensure_visible, relayout_scroll_subtree};
 use liuli_core::node::{NodeId, RetainedTree};
 use liuli_core::paint::{CommandList, PaintFocusInfo, emit_commands_with_measurer};
 use liuli_core::reconcile::reconcile_into;
-use liuli_core::time::{
-    AnimProp, Easing, InstantMs, MAX_REPEAT_STEPS_PER_ADVANCE, NextWakeup, REPEAT_DELAY_MS,
-    REPEAT_PERIOD_MS,
-};
+use liuli_core::time::{AnimProp, Easing, InstantMs, NextWakeup};
+#[cfg(liuli_repeat)]
+use liuli_core::time::{MAX_REPEAT_STEPS_PER_ADVANCE, REPEAT_DELAY_MS, REPEAT_PERIOD_MS};
 use liuli_core::view::{App, Change, Key, NodeKind, ViewBuilder};
 use liuli_render::DisplaySink;
 #[cfg(liuli_dma)]
@@ -434,6 +440,17 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         self.storage.clock.advance_to(now)?;
         self.fonts = fonts;
+        #[cfg(feature = "layers")]
+        if let Some(layers) = self.storage.cmds[self.storage.active_cmd_idx as usize]
+            .layers
+            .as_mut()
+        {
+            for layer in layers {
+                layer.group.get_mut().ready = false;
+                layer.retained = Rect::ZERO;
+                layer.backdrop.get_mut().clear = None;
+            }
+        }
         let active_t_idx = self.storage.active_tree_idx as usize;
         self.storage.trees[active_t_idx].invalidate_text_measurements();
         for node in &mut self.storage.trees[active_t_idx].nodes {
@@ -555,12 +572,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         #[cfg(not(liuli_metrics))]
         {
-            FrameMetrics {
-                measured_nodes: 0,
-                bands: 0,
-                pixels_sent: 0,
-                commands_replayed: 0,
-            }
+            FrameMetrics::ZERO
         }
     }
 
@@ -1129,6 +1141,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 ring_visible: focus.ring_visible,
                 editing: focus.editing,
                 hovered_slot: pointer.hovered_slot(tree),
+                hover_pos: pointer.hover_pos(),
                 press_origin_slot,
                 press_origin_local,
             }
@@ -1456,6 +1469,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         CaptureKind::Button(id)
                         | CaptureKind::ScrollCandidate { candidate: id, .. }
                         | CaptureKind::CustomPointer { id, .. } => Some(id),
+                        #[cfg(feature = "interactions")]
+                        CaptureKind::EdgePanCandidate {
+                            candidate: Some(id),
+                            ..
+                        } => Some(id),
                         _ => None,
                     };
                     if let Some(tid) = target_id
@@ -2150,11 +2168,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             if !self.storage.damage.is_empty() {
                 let token = self.next_dma_session;
                 self.next_dma_session = self.next_dma_session.wrapping_add(1).max(1);
-                dma.begin_frame_with_session(
+                dma.begin_frame_with_cost(
                     &self.storage.damage,
                     self.screen,
                     self.band_height,
                     token,
+                    sink.present_cost(),
                 )?;
                 self.active_dma = Some(ActiveDma {
                     session_token: token,

@@ -2,7 +2,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-use liuli::core::focus::CaptureKind;
 use liuli::prelude::*;
 use liuli_settings::{PageId, keys, terminal_keys as tk};
 
@@ -470,15 +469,7 @@ fn check_expectation(
             }
         }
         "capture" => {
-            let actual = match session.pointer().capture {
-                CaptureKind::None => "none",
-                CaptureKind::Button(_) => "button",
-                CaptureKind::Slider { .. } => "slider",
-                CaptureKind::ScrollCandidate { .. } => "candidate",
-                CaptureKind::Scrolling { .. } => "scrolling",
-                CaptureKind::CustomPointer { .. } => "custom_pointer",
-                CaptureKind::ScrimDismiss(_) => "scrim_dismiss",
-            };
+            let actual = session.pointer().capture.kind_name();
             if actual != expected {
                 return Err(format!(
                     "line {line_no} (t={time_ms} ms, op=expect): expect capture '{expected}', got '{actual}'"

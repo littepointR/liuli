@@ -6,6 +6,8 @@ version.workspace = true
 license.workspace = true
 
 [features]
+raster-profile = ["liuli-core/raster-profile"]
+scroll-copy = ["liuli-core/scroll-copy"]
 mono = []
 layers=["liuli-core/layers"]
 surfaces=["liuli-core/surfaces"]

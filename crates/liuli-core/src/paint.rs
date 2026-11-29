@@ -253,6 +253,29 @@ pub enum PaintCmd {
         pos: Point,
         clip: Rect,
     } = 29,
+    RadialGradient {
+        inner_alpha: u8,
+        outer_alpha: u8,
+        corner_radius: u8,
+        ring_width: u8,
+        center_dx: i16,
+        center_dy: i16,
+        radius_px: u16,
+        inner_color: Rgb565,
+        outer_color: Rgb565,
+        rect: Rect,
+        clip: Rect,
+    } = 31,
+    GradientBorder {
+        direction: u8,
+        corner_radius: u8,
+        border_width: u8,
+        alpha: u8,
+        start: Rgb565,
+        end: Rgb565,
+        rect: Rect,
+        clip: Rect,
+    } = 32,
 }
 
 /// Safely slice a UTF-8 string by approximate byte offset and length on valid char boundaries.
@@ -376,6 +399,74 @@ impl PaintCmd {
         })
     }
 
+    /// Express geometry relative to an origin, optionally restricting the global clip first.
+    pub fn relative_to(mut self, origin: Point, region: Option<Rect>) -> Self {
+        if origin.x == 0 && origin.y == 0 && region.is_none() {
+            return self;
+        }
+        let dx = origin.x.saturating_neg();
+        let dy = origin.y.saturating_neg();
+        let point = |p: &mut Point| {
+            p.x = p.x.saturating_add(dx);
+            p.y = p.y.saturating_add(dy);
+        };
+        let clip = match &mut self {
+            PaintCmd::Empty | PaintCmd::PathEdges { .. } => return self,
+            PaintCmd::Text { pos, clip, .. }
+            | PaintCmd::InlineText { pos, clip, .. }
+            | PaintCmd::SubText { pos, clip, .. } => {
+                point(pos);
+                clip
+            }
+            PaintCmd::Circle { center, clip, .. } | PaintCmd::Arc { center, clip, .. } => {
+                point(center);
+                clip
+            }
+            PaintCmd::Line { p0, p1, clip, .. } => {
+                point(p0);
+                point(p1);
+                clip
+            }
+            PaintCmd::RevealGroup {
+                center, rect, clip, ..
+            } => {
+                point(center);
+                *rect = rect.translate(dx, dy);
+                clip
+            }
+            PaintCmd::Bitmap { rect, clip, .. }
+            | PaintCmd::Surface { rect, clip, .. }
+            | PaintCmd::Group { rect, clip, .. }
+            | PaintCmd::Shadow { rect, clip, .. }
+            | PaintCmd::FillRect { rect, clip, .. }
+            | PaintCmd::StrokeRect { rect, clip, .. }
+            | PaintCmd::FillRoundedRect { rect, clip, .. }
+            | PaintCmd::StrokeRoundedRect { rect, clip, .. }
+            | PaintCmd::RoundedOverlay { rect, clip, .. }
+            | PaintCmd::Overlay { rect, clip, .. }
+            | PaintCmd::Icon { rect, clip, .. }
+            | PaintCmd::Sparkline { rect, clip, .. }
+            | PaintCmd::GradientRect { rect, clip, .. }
+            | PaintCmd::AlphaMask { rect, clip, .. }
+            | PaintCmd::MaskGroup { rect, clip, .. }
+            | PaintCmd::WideRoundShadow { rect, clip, .. }
+            | PaintCmd::OutlineShadow { rect, clip, .. }
+            | PaintCmd::StaticPath { rect, clip, .. }
+            | PaintCmd::PathRing { rect, clip, .. }
+            | PaintCmd::WideRound { rect, clip, .. }
+            | PaintCmd::SmoothRoundedRect { rect, clip, .. }
+            | PaintCmd::RadialGradient { rect, clip, .. }
+            | PaintCmd::GradientBorder { rect, clip, .. }
+            | PaintCmd::PathRun { rect, clip, .. } => {
+                *rect = rect.translate(dx, dy);
+                clip
+            }
+        };
+        *clip = region
+            .map_or(*clip, |r| clip.intersect(r))
+            .translate(dx, dy);
+        self
+    }
     pub fn bounds(&self) -> Rect {
         match *self {
             Self::Empty | Self::PathEdges { .. } => Rect::ZERO,
@@ -409,6 +500,8 @@ impl PaintCmd {
             | Self::Icon { rect, clip, .. }
             | Self::Sparkline { rect, clip, .. }
             | Self::GradientRect { rect, clip, .. }
+            | Self::RadialGradient { rect, clip, .. }
+            | Self::GradientBorder { rect, clip, .. }
             | Self::AlphaMask { rect, clip, .. } => rect.intersect(clip),
             Self::Text { clip, .. }
             | Self::InlineText { clip, .. }
@@ -503,6 +596,8 @@ impl<T> ResourceList<T> {
     }
 }
 pub struct CommandList {
+    #[cfg(feature = "raster-profile")]
+    pub profile: crate::profile::RasterProfile,
     has_masks: [bool; (crate::capacity::MASKS && crate::capacity::MAX_EFFECTS > 0) as usize],
     pub effect_error_key: Option<crate::view::Key>,
     #[cfg(feature = "layers")]
@@ -522,6 +617,8 @@ pub struct CommandList {
 
 impl CommandList {
     pub const ZERO: Self = Self {
+        #[cfg(feature = "raster-profile")]
+        profile: crate::profile::RasterProfile::new(),
         has_masks: [false; (crate::capacity::MASKS && crate::capacity::MAX_EFFECTS > 0) as usize],
         effect_error_key: None,
         #[cfg(feature = "owned-images")]
@@ -569,6 +666,19 @@ impl CommandList {
             _ => None,
         }
     }
+    /// Counts in CacheReuse order, restricted to layers emitted by this command list.
+    #[cfg(feature = "raster-profile")]
+    pub fn cache_reuse_counts(&self) -> [u32; 7] {
+        #[allow(unused_mut)]
+        let mut counts = [0; 7];
+        #[cfg(feature = "layers")]
+        if let Some(layers) = self.layers.as_ref() {
+            for l in &layers[..usize::from(self.used_layers)] {
+                counts[l.reuse as usize] += 1;
+            }
+        }
+        counts
+    }
     /// Number of isolated subtrees that reused an earlier frame's pixel cache.
     pub fn reused_groups(&self) -> usize {
         #[cfg(feature = "layers")]
@@ -577,6 +687,7 @@ impl CommandList {
                 .as_ref()
                 .into_iter()
                 .flatten()
+                .take(usize::from(self.used_layers))
                 .filter(|l| l.group.borrow().reused)
                 .count()
         }
@@ -589,6 +700,23 @@ impl CommandList {
         #[cfg(feature = "layers")]
         {
             self.layer_bytes()
+        }
+        #[cfg(not(feature = "layers"))]
+        {
+            0
+        }
+    }
+    /// Area of source pixels retained from the previous frame, including partial layers.
+    pub fn retained_layer_pixels(&self) -> u64 {
+        #[cfg(feature = "layers")]
+        {
+            self.layers
+                .as_ref()
+                .into_iter()
+                .flatten()
+                .take(usize::from(self.used_layers))
+                .map(|l| l.retained.area64())
+                .sum()
         }
         #[cfg(not(feature = "layers"))]
         {
@@ -674,7 +802,9 @@ impl CommandList {
             {
                 return Err(BuildError::UnsupportedEffect);
             }
-            PaintCmd::SmoothRoundedRect { .. } => {
+            PaintCmd::SmoothRoundedRect { .. }
+            | PaintCmd::RadialGradient { .. }
+            | PaintCmd::GradientBorder { .. } => {
                 if !cfg!(feature = "surfaces") {
                     return Err(BuildError::UnsupportedEffect);
                 }
@@ -706,6 +836,9 @@ impl Default for CommandList {
 }
 
 pub trait SceneResources {
+    /// Visible scroll viewports and their content offsets in logical screen coordinates.
+    #[cfg(feature = "scroll-copy")]
+    fn visit_scrolls(&self, _visit: &mut dyn FnMut(Key, Rect, Point)) {}
     fn geometry(&self, _slot: u16) -> Option<&'static crate::composition::WidgetGeometry> {
         None
     }
@@ -714,6 +847,20 @@ pub trait SceneResources {
 }
 
 impl SceneResources for RetainedTree {
+    #[cfg(feature = "scroll-copy")]
+    fn visit_scrolls(&self, visit: &mut dyn FnMut(Key, Rect, Point)) {
+        for n in &self.nodes {
+            if !n.occupied || n.visible_rect.is_empty() {
+                continue;
+            }
+            let offset = match n.kind {
+                NodeKind::ScrollY => Point::new(0, n.scroll_y),
+                NodeKind::ScrollX | NodeKind::TabBar => Point::new(n.scroll_y, 0),
+                _ => continue,
+            };
+            visit(n.key, n.layout_rect.intersect(n.clip_rect), offset);
+        }
+    }
     fn geometry(&self, slot: u16) -> Option<&'static crate::composition::WidgetGeometry> {
         self.nodes
             .get(usize::from(slot))
@@ -767,6 +914,8 @@ pub struct PaintFocusInfo {
     #[cfg(feature = "interactions")]
     pub hovered_slot: Option<u16>,
     #[cfg(feature = "interactions")]
+    pub hover_pos: Option<Point>,
+    #[cfg(feature = "interactions")]
     pub press_origin_slot: Option<u16>,
     #[cfg(feature = "interactions")]
     pub press_origin_local: Point,
@@ -779,6 +928,8 @@ impl PaintFocusInfo {
         editing: false,
         #[cfg(feature = "interactions")]
         hovered_slot: None,
+        #[cfg(feature = "interactions")]
+        hover_pos: None,
         #[cfg(feature = "interactions")]
         press_origin_slot: None,
         #[cfg(feature = "interactions")]
@@ -887,6 +1038,9 @@ pub struct PaintState {
     /// Widget-local press point if available (retained across release for exit ripple effects).
     #[cfg(feature = "interactions")]
     pub press_origin: Option<Point>,
+    /// Widget-local cursor hover point (`interactions` feature), populated for all nodes including proximity siblings.
+    #[cfg(feature = "interactions")]
+    pub hover_origin: Option<Point>,
     /// Current normalized state transition, or the legacy custom channel when unbound.
     pub anim_progress: i32,
 }
@@ -900,6 +1054,19 @@ impl PaintState {
             return p;
         }
         Point::new((size.width / 2) as i32, (size.height / 2) as i32)
+    }
+
+    /// Widget-local hover point relative to the node's layout bounds, if a pointer hover position is active.
+    #[inline]
+    pub const fn hover_origin(&self) -> Option<Point> {
+        #[cfg(feature = "interactions")]
+        {
+            self.hover_origin
+        }
+        #[cfg(not(feature = "interactions"))]
+        {
+            None
+        }
     }
 }
 
@@ -1355,6 +1522,118 @@ impl WidgetCanvas<'_> {
                 end,
                 direction,
                 radius,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Fill a rounded or sharp rectangle with a smooth radial gradient (`surfaces` feature).
+    /// `center` and `rect` are both in widget-local coordinates.
+    #[cfg(feature = "surfaces")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn radial_gradient(
+        &mut self,
+        rect: Rect,
+        center: Point,
+        radius_px: u16,
+        inner_color: Rgb565,
+        inner_alpha: u8,
+        outer_color: Rgb565,
+        outer_alpha: u8,
+        corner_radius: u8,
+    ) -> Result<(), BuildError> {
+        if inner_alpha == 0 && outer_alpha == 0 {
+            return Ok(());
+        }
+        let clip = self.current_clip();
+        let g = self.to_global(rect);
+        if !g.intersect(clip).is_empty() {
+            self.commands.push(PaintCmd::RadialGradient {
+                inner_alpha: inner_alpha.min(15),
+                outer_alpha: outer_alpha.min(15),
+                corner_radius,
+                ring_width: 0,
+                center_dx: (center.x - rect.x).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                    as i16,
+                center_dy: (center.y - rect.y).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                    as i16,
+                radius_px: radius_px.max(1),
+                inner_color,
+                outer_color,
+                rect: g,
+                clip,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Stroke a rounded border illuminated by a radial spotlight around `center` (`surfaces` feature).
+    /// `center` and `rect` are both in widget-local coordinates.
+    #[cfg(feature = "surfaces")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn radial_border(
+        &mut self,
+        rect: Rect,
+        center: Point,
+        radius_px: u16,
+        color: Rgb565,
+        max_alpha: u8,
+        corner_radius: u8,
+        border_width: u8,
+    ) -> Result<(), BuildError> {
+        if border_width == 0 || max_alpha == 0 {
+            return Ok(());
+        }
+        let clip = self.current_clip();
+        let g = self.to_global(rect);
+        if !g.intersect(clip).is_empty() {
+            self.commands.push(PaintCmd::RadialGradient {
+                inner_alpha: max_alpha.min(15),
+                outer_alpha: 0,
+                corner_radius,
+                ring_width: border_width,
+                center_dx: (center.x - rect.x).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                    as i16,
+                center_dy: (center.y - rect.y).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                    as i16,
+                radius_px: radius_px.max(1),
+                inner_color: color,
+                outer_color: color,
+                rect: g,
+                clip,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Stroke a rounded border whose stroke color follows a linear gradient (`surfaces` feature).
+    #[cfg(feature = "surfaces")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn gradient_border(
+        &mut self,
+        rect: Rect,
+        start: Rgb565,
+        end: Rgb565,
+        direction: u8,
+        corner_radius: u8,
+        border_width: u8,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        if border_width == 0 || alpha == 0 {
+            return Ok(());
+        }
+        let clip = self.current_clip();
+        let g = self.to_global(rect);
+        if !g.intersect(clip).is_empty() {
+            self.commands.push(PaintCmd::GradientBorder {
+                direction,
+                corner_radius,
+                border_width,
+                alpha: alpha.min(15),
+                start,
+                end,
+                rect: g,
+                clip,
             })?;
         }
         Ok(())
@@ -1887,25 +2166,17 @@ impl WidgetCanvas<'_> {
         res
     }
 
-    /// Current progress (`0..=1000`) for one `StateMotionMask` channel on this node.
+    /// Current progress (`0..=1000`) for one state channel on this node.
     pub fn state_progress(&self, state: crate::view::MotionState) -> i32 {
-        use crate::view::MotionState;
-        let prop = match state {
-            MotionState::None => return 0,
-            MotionState::Pressed => AnimProp::StatePressed,
-            MotionState::Checked => AnimProp::StateChecked,
-            MotionState::Focused => AnimProp::StateFocused,
-            MotionState::Value => AnimProp::StateValue,
-        };
         self.ctx
-            .anims
-            .cached_value(self.ctx.node.key, prop)
-            .unwrap_or_else(|| {
-                self.ctx
-                    .node
-                    .state_channel_target(self.state.focused, state)
-            })
-            .clamp(0, ANIM_SCALE)
+            .node
+            .state_progress_for(state, self.state.focused, self.ctx.anims)
+    }
+
+    /// Widget-local cursor hover point relative to this node's layout origin (`interactions` feature).
+    #[inline]
+    pub const fn hover_origin(&self) -> Option<Point> {
+        self.state.hover_origin()
     }
 }
 
@@ -2026,16 +2297,23 @@ pub fn emit_commands_with_measurer(
             && shadow.bounds(rect).intersects(clip)
         {
             // Capture the halo on the far side of a scrolling ancestor before clipping the output.
-            Some(if effect.layer().is_some_and(|l| l.projection.0 != 0) {
-                rect
-            } else {
-                rect.intersect(
-                    clip.union(
-                        clip.translate(-i32::from(shadow.x), -i32::from(shadow.y))
-                            .expand(u32::from(shadow.blur)),
-                    ),
-                )
-            })
+            Some(
+                if effect
+                    .layer()
+                    .is_some_and(|l| l.projection.0 != 0 || l.scale_permille != 1000)
+                {
+                    rect
+                } else {
+                    rect.intersect(
+                        clip.union(
+                            clip.translate(-i32::from(shadow.x), -i32::from(shadow.y))
+                                .expand(u32::from(shadow.blur)),
+                        ),
+                    )
+                },
+            )
+        } else if effect.layer().is_some_and(|l| l.scale_permille != 1000) {
+            Some(rect)
         } else {
             caster_clips[top].map(|_| clip)
         };
@@ -2052,6 +2330,45 @@ pub fn emit_commands_with_measurer(
         };
         if frame.stage == 0 {
             let visible = rect.intersects(node.clip_rect) && !node.visible_rect.is_empty();
+            let part = tree.part_styles.get(usize::from(frame.slot));
+            let is_focused = focus.focused_slot == Some(frame.slot);
+            let (_, base_radius) = outline.bounds_and_radius(rect, node.props.radius);
+            let (_, morphed_radii) = resolve_node_radii(
+                node,
+                part,
+                outline,
+                base_radius,
+                anims,
+                is_focused && focus.ring_visible,
+            );
+            #[cfg(feature = "surfaces")]
+            let has_morph = part.checked_radii().is_some() || part.pressed_radii().is_some();
+            #[cfg(not(feature = "surfaces"))]
+            let has_morph = false;
+            let morphed_radius = if has_morph {
+                morphed_radii.map_or(node.props.radius, |mr| {
+                    mr.top_left
+                        .max(mr.top_right)
+                        .max(mr.bottom_right)
+                        .max(mr.bottom_left)
+                })
+            } else {
+                node.props.radius
+            };
+            #[cfg(feature = "surfaces")]
+            let eff_outline = if has_morph
+                && !matches!(outline, crate::composition::Outline::Path(..))
+                && let Some(mr) = morphed_radii
+            {
+                crate::composition::Outline::Corners(mr)
+            } else {
+                outline
+            };
+            #[cfg(not(feature = "surfaces"))]
+            let eff_outline = {
+                let _ = morphed_radii;
+                outline
+            };
 
             #[cfg(feature = "layers")]
             let backdrop_end = out.count;
@@ -2068,9 +2385,9 @@ pub fn emit_commands_with_measurer(
                 let (ambient, projection) = scale_shadow_with_layer(ambient, effect.layer());
                 push_shadow_cmd(
                     out,
-                    outline,
+                    eff_outline,
                     rect,
-                    node.props.radius,
+                    morphed_radius,
                     clip,
                     ambient,
                     projection,
@@ -2090,9 +2407,9 @@ pub fn emit_commands_with_measurer(
                     } else {
                         push_shadow_cmd(
                             out,
-                            outline,
+                            eff_outline,
                             rect,
-                            node.props.radius,
+                            morphed_radius,
                             clip,
                             shadow,
                             projection,
@@ -2109,33 +2426,52 @@ pub fn emit_commands_with_measurer(
                         .is_some_and(|c| !matches!(c.mask, crate::composition::Mask::Opaque));
                 if visible && isolated {
                     let layer = effect.layer.unwrap_or(crate::effects::Layer::OPAQUE);
+                    let layer_source = if layer.scale_permille != 1000 {
+                        rect
+                    } else {
+                        rect.intersect(node.clip_rect)
+                    };
                     out.effect_error_key = Some(node.key);
-                    let start = out.begin_layer(
+                    let reservation = out.begin_layer(
                         node.key,
                         rect,
                         clip,
-                        rect.intersect(node.clip_rect),
+                        layer_source,
                         layer,
-                        node.props.radius,
+                        morphed_radius,
                         backdrop_end,
-                    )?;
-                    let cache = &mut out.layers.as_mut().unwrap()[usize::from(out.used_layers) - 1];
-                    cache.composition = effect
-                        .composition
-                        .copied()
-                        .or_else(|| {
-                            node.props
-                                .geometry
-                                .map(|_| crate::composition::SurfaceComposition::DEFAULT)
-                        })
-                        .map(|c| crate::composition::SurfaceComposition { outline, ..c });
-                    cache.shadow = composite_shadow;
-                    if let Some(shadow) = composite_shadow
-                        && let PaintCmd::Group { rect: bounds, .. } = &mut out.cmds[start]
-                    {
-                        *bounds = rect.union(shadow.bounds(rect))
+                    );
+                    // A mask alone can also be composed in bounded RGB+A4 tiles.
+                    let tile_mask = layer == crate::effects::Layer::OPAQUE
+                        && composite_shadow.is_none()
+                        && effect.composition.is_some_and(|c| c.masks_content());
+                    if let Some(start) = match reservation {
+                        Ok(start) => Some(start),
+                        Err(BuildError::LayerPixels) if tile_mask => None,
+                        Err(error) => return Err(error),
+                    } {
+                        let cache =
+                            &mut out.layers.as_mut().unwrap()[usize::from(out.used_layers) - 1];
+                        cache.composition = effect
+                            .composition
+                            .copied()
+                            .or_else(|| {
+                                node.props
+                                    .geometry
+                                    .map(|_| crate::composition::SurfaceComposition::DEFAULT)
+                            })
+                            .map(|c| crate::composition::SurfaceComposition {
+                                outline: eff_outline,
+                                ..c
+                            });
+                        cache.shadow = composite_shadow;
+                        if let Some(shadow) = composite_shadow
+                            && let PaintCmd::Group { rect: bounds, .. } = &mut out.cmds[start]
+                        {
+                            *bounds = (*bounds).union(shadow.bounds(rect))
+                        }
+                        group_at[top] = (start + 1) as u16;
                     }
-                    group_at[top] = (start + 1) as u16;
                     out.effect_error_key = None;
                 }
             }
@@ -2166,14 +2502,12 @@ pub fn emit_commands_with_measurer(
                     rect,
                     clip,
                     composition,
-                    radius: node.props.radius,
+                    radius: morphed_radius,
                     end: 0,
                 })?;
             }
             let _ = composite_shadow;
             if visible || node.kind == NodeKind::Modal {
-                let part = tree.part_styles.get(usize::from(frame.slot));
-                let is_focused = focus.focused_slot == Some(frame.slot);
                 let anim_progress = if node.motion.state() != crate::view::MotionState::None {
                     anims
                         .cached_value(node.key, AnimProp::Style)
@@ -2195,6 +2529,8 @@ pub fn emit_commands_with_measurer(
                 } else {
                     None
                 };
+                #[cfg(feature = "interactions")]
+                let hover_origin = node_hover_origin(tree, focus, frame.slot, node, rect);
                 let state = PaintState {
                     pressed: node.pressed,
                     focused: is_focused && focus.ring_visible,
@@ -2205,6 +2541,8 @@ pub fn emit_commands_with_measurer(
                     hovered: is_hovered,
                     #[cfg(feature = "interactions")]
                     press_origin,
+                    #[cfg(feature = "interactions")]
+                    hover_origin,
                     anim_progress,
                 };
                 let root_bg = out.root_bg;
@@ -2442,6 +2780,8 @@ pub fn emit_commands_with_measurer(
                     } else {
                         None
                     };
+                    #[cfg(feature = "interactions")]
+                    let hover_origin = node_hover_origin(tree, focus, frame.slot, node, rect);
                     let fg_ctx = BuiltinPaintCtx {
                         composition: effect.composition,
                         tree,
@@ -2465,6 +2805,8 @@ pub fn emit_commands_with_measurer(
                             hovered: is_hovered,
                             #[cfg(feature = "interactions")]
                             press_origin,
+                            #[cfg(feature = "interactions")]
+                            hover_origin,
                             anim_progress: anims
                                 .cached_value(node.key, AnimProp::Style)
                                 .unwrap_or(0),
@@ -3556,23 +3898,131 @@ fn emit_box_fill(
     {
         return Ok(());
     }
-    emit_surface(ctx.node, ctx.composition, ctx.part, bg, out)
+    emit_surface(
+        ctx.node,
+        ctx.composition,
+        ctx.part,
+        bg,
+        ctx.anims,
+        ctx.state.focused,
+        out,
+    )
 }
-fn emit_surface(
+#[cfg(feature = "surfaces")]
+fn lerp_corner_radii(
+    a: crate::composition::CornerRadii,
+    b: crate::composition::CornerRadii,
+    t: i32,
+) -> crate::composition::CornerRadii {
+    let t = t.clamp(0, ANIM_SCALE);
+    let lerp = |x: u8, y: u8| -> u8 {
+        let xi = i32::from(x);
+        let yi = i32::from(y);
+        (xi + ((yi - xi) * t + ANIM_SCALE / 2) / ANIM_SCALE).clamp(0, 255) as u8
+    };
+    crate::composition::CornerRadii {
+        top_left: lerp(a.top_left, b.top_left),
+        top_right: lerp(a.top_right, b.top_right),
+        bottom_right: lerp(a.bottom_right, b.bottom_right),
+        bottom_left: lerp(a.bottom_left, b.bottom_left),
+    }
+}
+#[cfg(feature = "interactions")]
+#[inline]
+fn node_hover_origin(
+    tree: &RetainedTree,
+    focus: PaintFocusInfo,
+    slot: u16,
+    node: &RetainedNode,
+    rect: Rect,
+) -> Option<Point> {
+    let prox_r = tree.layout_extras.proximity_hover(node.key);
+    if prox_r == 0 {
+        return None;
+    }
+    focus
+        .hover_pos
+        .and_then(|gp| tree.local_point(slot, gp))
+        .filter(|&lp| {
+            node.layout_rect
+                .expand(u32::from(prox_r))
+                .contains_point(lp)
+        })
+        .map(|lp| Point::new(lp.x - rect.x, lp.y - rect.y))
+}
+fn resolve_node_radii(
+    node: &RetainedNode,
+    part: &WidgetPartStyle,
+    outline: crate::composition::Outline,
+    base_radius: u32,
+    anims: &AnimPool,
+    is_focused_ring: bool,
+) -> (u32, Option<crate::composition::CornerRadii>) {
+    #[cfg(not(feature = "surfaces"))]
+    {
+        let _ = (node, part, outline, anims, is_focused_ring);
+        (base_radius, None)
+    }
+    #[cfg(feature = "surfaces")]
+    {
+        let base_explicit = part.corner_radii().or(match outline {
+            crate::composition::Outline::Corners(r) => Some(r),
+            _ => None,
+        });
+        if part.checked_radii().is_none() && part.pressed_radii().is_none() {
+            return (base_radius, base_explicit);
+        }
+        let max_r = (node.layout_rect.w.min(node.layout_rect.h) / 2).min(255) as u8;
+        let base_u8 = base_radius.min(u32::from(max_r)) as u8;
+        let mut cur = base_explicit.unwrap_or(crate::composition::CornerRadii::uniform(base_u8));
+        if let Some(cr) = part.checked_radii() {
+            let t =
+                node.state_progress_for(crate::view::MotionState::Checked, is_focused_ring, anims);
+            if t > 0 {
+                cur = lerp_corner_radii(cur, cr, t);
+            }
+        }
+        if let Some(pr) = part.pressed_radii() {
+            let t =
+                node.state_progress_for(crate::view::MotionState::Pressed, is_focused_ring, anims);
+            if t > 0 {
+                cur = lerp_corner_radii(cur, pr, t);
+            }
+        }
+        let uniform = cur.top_left == cur.top_right
+            && cur.top_right == cur.bottom_right
+            && cur.bottom_right == cur.bottom_left;
+        if uniform && base_explicit.is_none() && !node.props.smooth_corners() {
+            (u32::from(cur.top_left), None)
+        } else {
+            let max_corner = cur
+                .top_left
+                .max(cur.top_right)
+                .max(cur.bottom_right)
+                .max(cur.bottom_left);
+            (u32::from(max_corner), Some(cur))
+        }
+    }
+}
+pub(super) fn emit_surface(
     node: &RetainedNode,
     composition: Option<&crate::composition::SurfaceComposition>,
     part: &WidgetPartStyle,
     bg: Option<Rgb565>,
+    anims: &AnimPool,
+    is_focused_ring: bool,
     out: &mut CommandList,
 ) -> Result<(), BuildError> {
-    let _ = part;
     let rect = node.layout_rect;
     let clip = node.clip_rect;
     if !rect.intersects(clip) {
         return Ok(());
     }
     let outline = crate::composition::body_outline(node.props.geometry, composition);
-    let (rect, radius) = outline.bounds_and_radius(rect, node.props.radius);
+    let (rect, base_radius) = outline.bounds_and_radius(rect, node.props.radius);
+    #[cfg_attr(not(feature = "surfaces"), allow(unused_variables))]
+    let (radius, explicit_radii) =
+        resolve_node_radii(node, part, outline, base_radius, anims, is_focused_ring);
     if let crate::composition::Outline::Path(path, rule) = outline {
         if let Some(color) = bg {
             if composition.is_some_and(|c| c.clip_content) {
@@ -3597,10 +4047,6 @@ fn emit_surface(
     }
     #[cfg(feature = "surfaces")]
     {
-        let explicit_radii = part.corner_radii().or(match outline {
-            crate::composition::Outline::Corners(r) => Some(r),
-            _ => None,
-        });
         let is_smooth = node.props.smooth_corners()
             || matches!(
                 outline,

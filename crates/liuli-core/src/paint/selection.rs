@@ -80,7 +80,17 @@ pub(super) fn paint_sliding_indicator(
         if part.indicator_transition != IndicatorMotion::Slide {
             continue;
         }
-        tab_surface(n, tree.effects.get(n.key).composition, part, root_bg, out)?;
+        let content_bounds = control_content(n, part, tree.text_cache(i)).bounds;
+        tab_surface(
+            n,
+            tree.effects.get(n.key).composition,
+            part,
+            content_bounds,
+            root_bg,
+            anims,
+            ctx.focus.focused_slot == Some(i as u16) && ctx.focus.ring_visible,
+            out,
+        )?;
         let p = selection_progress(n, anims);
         if p == 0 && !n.props.checked() {
             continue;
@@ -97,7 +107,7 @@ pub(super) fn paint_sliding_indicator(
         }
         let rect = part.indicator_layout().bounds(
             n.layout_rect,
-            control_content(n, part, tree.text_cache(i)).bounds,
+            content_bounds,
             part.indicator_inset().unwrap_or(0),
         );
         let weight = i64::from(p);
@@ -204,11 +214,15 @@ pub(super) fn paint_selection(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tab_surface(
     node: &RetainedNode,
     composition: Option<&crate::composition::SurfaceComposition>,
     part: &WidgetPartStyle,
+    content_bounds: Rect,
     root_bg: Rgb565,
+    anims: &AnimPool,
+    is_focused_ring: bool,
     out: &mut CommandList,
 ) -> Result<(), BuildError> {
     let rect = node.layout_rect;
@@ -216,13 +230,33 @@ fn tab_surface(
     if clip.is_empty() {
         return Ok(());
     }
-    super::emit_surface(
-        node,
-        composition,
-        part,
-        resolve_state_bg(node, part, root_bg),
-        out,
-    )?;
+    let state_bg = resolve_state_bg(node, part, root_bg);
+    if part.indicator_layout().shape == crate::part_style::IndicatorShape::Fill
+        && part.corner_radii().is_none()
+        && node.props.geometry.is_none()
+        && composition.is_none()
+    {
+        super::emit_surface(node, None, part, None, anims, is_focused_ring, out)?;
+        if let Some(bg_color) = state_bg {
+            let fill_rect = part.indicator_layout().bounds(
+                rect,
+                content_bounds,
+                part.indicator_inset().unwrap_or(0),
+            );
+            let fill_radius = part.indicator_radius().unwrap_or(node.props.radius);
+            emit_indicator(out, fill_rect, clip, bg_color, fill_radius, 15)?;
+        }
+    } else {
+        super::emit_surface(
+            node,
+            composition,
+            part,
+            state_bg,
+            anims,
+            is_focused_ring,
+            out,
+        )?;
+    }
     let divider = u32::from(part.track_thickness().unwrap_or(1)).min(rect.h);
     if divider > 0 {
         out.push(PaintCmd::FillRect {
@@ -251,7 +285,16 @@ pub(super) fn paint_tab(ctx: BuiltinPaintCtx<'_>, out: &mut CommandList) -> Resu
         || ctx.part.indicator_transition != IndicatorMotion::Slide
         || !ctx.in_tab_bar
     {
-        tab_surface(node, ctx.composition, ctx.part, ctx.root_bg, out)?;
+        tab_surface(
+            node,
+            ctx.composition,
+            ctx.part,
+            content.bounds,
+            ctx.root_bg,
+            ctx.anims,
+            ctx.state.focused,
+            out,
+        )?;
         paint_selection(
             out,
             ctx,

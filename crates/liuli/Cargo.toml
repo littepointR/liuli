@@ -16,6 +16,9 @@ liuli-enhanced = { version = "=1.0.0", path = "../liuli-enhanced", optional = tr
 liuli-core = { workspace = true, features = ["host-testing"] }
 
 [features]
+sparse-repair = ["liuli-core/sparse-repair"]
+raster-profile = ["liuli-render/raster-profile"]
+scroll-copy = ["liuli-render/scroll-copy"]
 mono = ["liuli-render/mono"]
 controlled-scroll = ["liuli-core/controlled-scroll"]
 misc-fixed = ["liuli-text/misc-fixed"]

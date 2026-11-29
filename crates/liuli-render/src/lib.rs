@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-#[cfg(all(test, feature = "layers"))]
+#[cfg(any(feature = "scroll-copy", all(test, feature = "layers")))]
 extern crate alloc;
 
 pub mod accel;
@@ -16,6 +16,8 @@ mod effects;
 pub mod mono;
 pub mod pixel;
 pub mod raster;
+#[cfg(feature = "scroll-copy")]
+pub mod scroll_copy;
 pub mod spi;
 pub mod sync;
 pub mod vector;

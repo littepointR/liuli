@@ -200,7 +200,7 @@ fn distance2_2x(rect: Rect, r: u32, x: i32, y: i32) -> i32 {
 #[derive(Clone, Copy)]
 enum FalloffRecip {
     None,
-    /// Q32 reciprocal exact for `denom in 2..=16_384` (widening 32×32->64 multiply).
+    /// Q32 reciprocal exact for `denom in 2..=16_384` (widening 32脳32->64 multiply).
     Q32(u32),
     /// Q46 reciprocal exact for `denom in 16_385..=1_040_400`.
     Q46(u64),
@@ -472,8 +472,8 @@ mod layers {
 
     const BLUR_TILE_W: usize = 16;
 
-    /// Q20 ceiling reciprocals for `divisor = 2 * r + 1`, `r in 0..=8`.
-    const BLUR_RECIP: [u32; 9] = [
+    /// Q20 ceiling reciprocals for `divisor = 2 * r + 1`, `r in 0..=24`.
+    const BLUR_RECIP: [u32; 25] = [
         1 << 20,
         (1u32 << 20).div_ceil(3),
         (1u32 << 20).div_ceil(5),
@@ -483,6 +483,22 @@ mod layers {
         (1u32 << 20).div_ceil(13),
         (1u32 << 20).div_ceil(15),
         (1u32 << 20).div_ceil(17),
+        (1u32 << 20).div_ceil(19),
+        (1u32 << 20).div_ceil(21),
+        (1u32 << 20).div_ceil(23),
+        (1u32 << 20).div_ceil(25),
+        (1u32 << 20).div_ceil(27),
+        (1u32 << 20).div_ceil(29),
+        (1u32 << 20).div_ceil(31),
+        (1u32 << 20).div_ceil(33),
+        (1u32 << 20).div_ceil(35),
+        (1u32 << 20).div_ceil(37),
+        (1u32 << 20).div_ceil(39),
+        (1u32 << 20).div_ceil(41),
+        (1u32 << 20).div_ceil(43),
+        (1u32 << 20).div_ceil(45),
+        (1u32 << 20).div_ceil(47),
+        (1u32 << 20).div_ceil(49),
     ];
 
     #[inline(always)]
@@ -580,8 +596,8 @@ mod layers {
         let recip = BLUR_RECIP[r];
         let half = r as i32; // `(2 * r + 1) / 2 == r`
 
-        // Horizontal in-place pass with a 16-entry ring saving the trailing `r <= 8` inputs.
-        let mut h_ring = [0u16; 16];
+        // Horizontal in-place pass with a 32-entry ring saving the trailing `r <= 24` inputs.
+        let mut h_ring = [0u16; 32];
         for row_idx in 0..h {
             let base = row_idx * w;
             let row = &mut pixels[base..base + w];
@@ -593,13 +609,13 @@ mod layers {
                 sb += cb;
             }
             for p in 0..w {
-                h_ring[p & 15] = row[p];
+                h_ring[p & 31] = row[p];
                 row[p] = blur_pack(sr, sg, sb, half, recip);
                 if p + 1 < w {
                     let a_raw = if p < r {
                         h_ring[0]
                     } else {
-                        h_ring[(p - r) & 15]
+                        h_ring[(p - r) & 31]
                     };
                     let b_raw = row[(p + 1 + r).min(w - 1)];
                     let (ar, ag, ab) = unpack(a_raw);
@@ -614,8 +630,8 @@ mod layers {
         if h == 1 {
             return;
         }
-        // Vertical in-place pass: 16-column tiles swept row-major with a 16-row stack ring.
-        let mut v_ring = [[0u16; BLUR_TILE_W]; 16];
+        // Vertical in-place pass: 16-column tiles swept row-major with a 32-row stack ring.
+        let mut v_ring = [[0u16; BLUR_TILE_W]; 32];
         for col_start in (0..w).step_by(BLUR_TILE_W) {
             let len = (w - col_start).min(BLUR_TILE_W);
             let mut sr = [0i32; BLUR_TILE_W];
@@ -633,7 +649,7 @@ mod layers {
             }
             for y in 0..h {
                 let off = y * w + col_start;
-                v_ring[y & 15][..len].copy_from_slice(&pixels[off..off + len]);
+                v_ring[y & 31][..len].copy_from_slice(&pixels[off..off + len]);
                 let dst_row = &mut pixels[off..off + len];
                 for lx in 0..len {
                     dst_row[lx] = blur_pack(sr[lx], sg[lx], sb[lx], half, recip);
@@ -642,7 +658,7 @@ mod layers {
                     let a_row = if y < r {
                         &v_ring[0][..len]
                     } else {
-                        &v_ring[(y - r) & 15][..len]
+                        &v_ring[(y - r) & 31][..len]
                     };
                     let by = (y + 1 + r).min(h - 1) * w + col_start;
                     let b_row = &pixels[by..by + len];
@@ -741,21 +757,133 @@ mod layers {
         }
         let radius = u32::from(cache.radius).min(rect.w / 2).min(rect.h / 2);
         let card_box = RoundedBox::new(rect, radius);
-        let has_backdrop = cache.style.backdrop_radius > 0;
+        let has_backdrop = cache.style.has_backdrop_filter();
         let tint_blend = BlendA4Pre::new(cache.style.tint_color, cache.style.tint_alpha);
         let band_w = band.w as usize;
         let src_w = cache.source.w as usize;
         let cap_w = cache.capture.w as usize;
-        if cache.composition.is_some() || target.has_alpha() {
-            // Preserve destination alpha when the parent is itself an isolated group.
+        let non_normal_blend = !matches!(
+            cache.style.blend_mode,
+            liuli_core::effects::LayerBlend::Normal
+        );
+        let scaled_2d = cache.style.scale_permille != 1000;
+        if let Some(composition) = cache.composition
+            && cache.style.projection.0 == 0
+            && !scaled_2d
+            && !non_normal_blend
+            && !has_backdrop
+            && cache.style.tint_alpha == 0
+            && matches!(
+                composition.mask,
+                liuli_core::composition::Mask::Opaque
+                    | liuli_core::composition::Mask::FadeBottom(_)
+            )
+        {
+            // Identity mapping and a row-constant mask: evaluate the fade once per
+            // scanline. Keep exact outline coverage at corners and for custom paths.
+            let area = area.intersect(cache.source).intersect(rect);
+            let (outline, r) = composition.outline.bounds_and_radius(rect, cache.radius);
+            let path_fill =
+                if let liuli_core::composition::Outline::Path(path, rule) = composition.outline {
+                    composition.clip_content.then_some((path, rule))
+                } else {
+                    None
+                };
+            let simple = path_fill.is_none()
+                && !matches!(
+                    composition.outline,
+                    liuli_core::composition::Outline::Path(..)
+                );
+            for y in area.y..area.bottom64() as i32 {
+                let row_mask = composition
+                    .mask
+                    .coverage(rect, liuli_core::geometry::Point::new(area.x, y));
+                if row_mask == 0 {
+                    continue;
+                }
+                let middle = y >= outline.y.saturating_add_unsigned(r)
+                    && i64::from(y) < outline.bottom64() - i64::from(r);
+                let src =
+                    (y - cache.source.y) as usize * src_w + (area.x - cache.source.x) as usize;
+                let dst = (y - band.y) as usize * band_w + (area.x - band.x) as usize;
+                // The centre of a rectangular or rounded outline has constant
+                // coverage. Clip once per row and composite contiguous alpha runs.
+                let full = if !composition.clip_content {
+                    0..area.w as usize
+                } else if simple
+                    && i64::from(y) >= outline.top64()
+                    && i64::from(y) < outline.bottom64()
+                {
+                    let inset = if middle { 0 } else { i64::from(r) };
+                    let start =
+                        (outline.left64() + inset - area.left64()).clamp(0, area.w.into()) as usize;
+                    let end = (outline.right64() - inset - area.left64()).clamp(0, area.w.into())
+                        as usize;
+                    start..end.max(start)
+                } else {
+                    0..0
+                };
+                if !full.is_empty() {
+                    composite_alpha_span(
+                        target,
+                        dst + full.start,
+                        group,
+                        src + full.start,
+                        full.len(),
+                        liuli_core::composition::mul_a4(row_mask, opacity),
+                    );
+                }
+                let mut path_span = [0u8; 32];
+                let mut cached_tile = usize::MAX;
+                for col in (0..full.start).chain(full.end..area.w as usize) {
+                    let a = get_a4(&group.alpha, src + col);
+                    if a == 0 {
+                        continue;
+                    }
+                    let x = area.x + col as i32;
+                    let point = liuli_core::geometry::Point::new(x, y);
+                    let mask = if let Some((path, rule)) = path_fill {
+                        let tile = col >> 5;
+                        if tile != cached_tile {
+                            cached_tile = tile;
+                            let base_col = tile << 5;
+                            let len = (area.w as usize - base_col).min(32);
+                            liuli_core::path::coverage_span(
+                                liuli_core::path::EdgeIter::from_slice(path.edges),
+                                rect,
+                                liuli_core::geometry::Point::new(area.x + base_col as i32, y),
+                                liuli_core::path::PathPaint::Fill(rule),
+                                &mut path_span[..len],
+                            );
+                        }
+                        liuli_core::composition::mul_a4(path_span[col & 31], row_mask)
+                    } else {
+                        liuli_core::composition::mul_a4(
+                            composition.outline.coverage(rect, cache.radius, point),
+                            row_mask,
+                        )
+                    };
+                    let alpha = liuli_core::composition::mul_a4(
+                        a,
+                        liuli_core::composition::mul_a4(mask, opacity),
+                    );
+                    if alpha == 15 {
+                        target.put_opaque(dst + col, group.color[src + col]);
+                    } else if alpha > 0 {
+                        target.blend_pixel_a4(dst + col, group.color[src + col], alpha);
+                    }
+                }
+            }
+            return;
+        }
+        if cache.composition.is_some() || target.has_alpha() || scaled_2d || non_normal_blend {
+            // General compositor path: preserves target alpha when nested and supports 2D scale + blend modes.
+            let preserve_alpha =
+                target.has_alpha() || (cache.composition.is_some() && !non_normal_blend);
             for y in area.y..area.bottom64() as i32 {
                 for x in area.x..area.right64() as i32 {
                     let dst = liuli_core::geometry::Point::new(x, y);
-                    let p = if cache.style.projection.0 == 0 {
-                        dst
-                    } else if let Some(p) = cache.style.projection.unproject(rect, dst) {
-                        p
-                    } else {
+                    let Some(p) = cache.style.unproject(rect, dst) else {
                         continue;
                     };
                     if !cache.source.contains_point(p) {
@@ -778,24 +906,68 @@ mod layers {
                             || card_box.contains(p.x, p.y),
                             |c| c.outline.coverage(rect, cache.radius, p) >= 8,
                         );
-                    let (rgb, alpha) = if inside && has_backdrop {
+                    let bd_word = if inside && has_backdrop && cache.capture.contains_point(dst) {
                         let bd =
                             (y - cache.capture.y) as usize * cap_w + (x - cache.capture.x) as usize;
-                        (blend_a4_u16(group.color[i], backdrop.pixels[bd], a), 15)
-                    } else if inside && cache.style.tint_alpha > 0 {
-                        liuli_text::blend_over_rgb565_a4(
-                            rgb565_to_u16(cache.style.tint_color),
-                            cache.style.tint_alpha,
-                            group.color[i],
-                            a,
-                        )
+                        Some(backdrop.pixels[bd])
                     } else {
-                        (group.color[i], a)
+                        None
                     };
                     let out = (y - band.y) as usize * band_w + (x - band.x) as usize;
-                    let alpha = liuli_core::composition::mul_a4(alpha, amount);
-                    if alpha > 0 {
-                        target.blend_pixel_a4(out, rgb, alpha)
+                    if preserve_alpha {
+                        let (rgb, alpha) = if let Some(bd_px) = bd_word {
+                            (
+                                liuli_core::effects::blend_layer_mode_u16(
+                                    group.color[i],
+                                    bd_px,
+                                    a,
+                                    cache.style.blend_mode,
+                                ),
+                                15,
+                            )
+                        } else if inside && cache.style.tint_alpha > 0 {
+                            liuli_text::blend_over_rgb565_a4(
+                                rgb565_to_u16(cache.style.tint_color),
+                                cache.style.tint_alpha,
+                                group.color[i],
+                                a,
+                            )
+                        } else {
+                            (group.color[i], a)
+                        };
+                        let eff_a = liuli_core::composition::mul_a4(alpha, amount);
+                        if eff_a > 0 {
+                            target.blend_pixel_a4(out, rgb, eff_a);
+                        }
+                    } else {
+                        let words = target.words_mut();
+                        let original = words[out];
+                        let has_bg_fx = inside && (has_backdrop || cache.style.tint_alpha > 0);
+                        if a == 0 && !has_bg_fx {
+                            continue;
+                        }
+                        let bg = if let Some(bd_px) = bd_word {
+                            bd_px
+                        } else if inside && cache.style.tint_alpha > 0 {
+                            tint_blend.blend(original)
+                        } else {
+                            original
+                        };
+                        let mixed = if a == 0 {
+                            bg
+                        } else {
+                            liuli_core::effects::blend_layer_mode_u16(
+                                group.color[i],
+                                bg,
+                                a,
+                                cache.style.blend_mode,
+                            )
+                        };
+                        words[out] = if amount == 15 {
+                            mixed
+                        } else {
+                            blend_a4_u16(mixed, original, amount)
+                        };
                     }
                 }
             }
@@ -963,6 +1135,43 @@ mod layers {
         }
     }
 
+    fn composite_alpha_span(
+        target: &mut BandTarget<'_>,
+        dst: usize,
+        group: &GroupPixels,
+        src: usize,
+        len: usize,
+        opacity: u8,
+    ) {
+        let mut x = 0;
+        while x < len {
+            let i = src + x;
+            if i.is_multiple_of(2) && x + 8 <= len {
+                let mask = &group.alpha[i / 2..i / 2 + 4];
+                if mask == [0; 4] || (opacity == 15 && mask == [0xff; 4]) {
+                    let mut end = x + 8;
+                    while end + 8 <= len
+                        && group.alpha[(src + end) / 2..(src + end) / 2 + 4] == *mask
+                    {
+                        end += 8;
+                    }
+                    if mask[0] != 0 {
+                        target.words_mut()[dst + x..dst + end]
+                            .copy_from_slice(&group.color[i..src + end]);
+                        target.set_opaque_span(dst + x, end - x);
+                    }
+                    x = end;
+                    continue;
+                }
+            }
+            let alpha = liuli_core::composition::mul_a4(get_a4(&group.alpha, i), opacity);
+            if alpha != 0 {
+                target.blend_pixel_a4(dst + x, group.color[i], alpha);
+            }
+            x += 1;
+        }
+    }
+
     fn composite_glass_span(group: &GroupPixels, start: usize, bg: &[u16], dst: &mut [u16]) {
         let mut x = 0;
         while x < dst.len() {
@@ -989,6 +1198,45 @@ mod layers {
             }
             dst[x] = blend_rgb565_a4_u16(group.color[i], bg[x], get_a4(&group.alpha, i));
             x += 1;
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn uniform_mask_spans_preserve_color_and_packed_destination_alpha() {
+        let mut group = GroupPixels {
+            color: (0..65).map(|i| (i * 719) as u16).collect(),
+            alpha: alloc::vec![0;33],
+            ..Default::default()
+        };
+        for i in 16..65 {
+            liuli_core::layers::set_a4(
+                &mut group.alpha,
+                i,
+                if i < 40 { 15 } else { (i % 16) as u8 },
+            );
+        }
+        let band = Rect::new(0, 0, 68, 1);
+        for start in [0, 1, 6, 17, 41] {
+            for opacity in [0, 1, 8, 15] {
+                for dst in [1, 2] {
+                    let (mut a, mut b) = ([0x7345; 68], [0x7345; 68]);
+                    let (mut aa, mut bb) = ([0x51; 34], [0x51; 34]);
+                    let mut reference =
+                        BandTarget::new_with_alpha::<()>(&mut a, &mut aa, band).unwrap();
+                    let mut actual =
+                        BandTarget::new_with_alpha::<()>(&mut b, &mut bb, band).unwrap();
+                    composite_alpha_span(&mut actual, dst, &group, start, 65 - start, opacity);
+                    for i in start..65 {
+                        let alpha =
+                            liuli_core::composition::mul_a4(get_a4(&group.alpha, i), opacity);
+                        if alpha > 0 {
+                            reference.blend_pixel_a4(dst + i - start, group.color[i], alpha);
+                        }
+                    }
+                    assert_eq!((a, aa), (b, bb));
+                }
+            }
         }
     }
 
@@ -1152,7 +1400,7 @@ mod tests {
             out
         }
 
-        for r in 0..=8u8 {
+        for r in (0..=8u8).chain([16u8, 24u8]) {
             for w in [1usize, 2, 7, 16, 17, 65, 200] {
                 for h in [1usize, 5, 17, 64] {
                     let mut init = Vec::with_capacity(w * h);
@@ -1168,7 +1416,7 @@ mod tests {
                     let mut backdrop = Backdrop {
                         pixels: init,
                         clear: None,
-                        tint: None,
+                        grade: (None, 8, 0),
                     };
                     filter_backdrop(
                         &mut backdrop,
@@ -1202,7 +1450,7 @@ mod tests {
                 let mut backdrop = Backdrop {
                     pixels: input,
                     clear: None,
-                    tint: None,
+                    grade: (None, 8, 0),
                 };
                 let rect = Rect::new(7, 30, w as u32, h as u32);
                 let cmd = liuli_core::paint::PaintCmd::FillRect {

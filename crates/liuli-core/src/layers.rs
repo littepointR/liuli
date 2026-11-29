@@ -25,10 +25,25 @@ pub use crate::composition::{get_a4, set_a4};
 pub struct Backdrop {
     pub pixels: Vec<u16>,
     pub clear: Option<Rgb565>,
-    pub tint: Option<(Rgb565, u8)>,
+    pub grade: (Option<(Rgb565, u8)>, u8, u8),
+}
+
+#[cfg(feature = "raster-profile")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum CacheReuse {
+    Cold,
+    SizeChanged,
+    SourceUnready,
+    NoOverlap,
+    ContentChanged,
+    Partial,
+    Full,
 }
 
 pub struct LayerCache {
+    #[cfg(feature = "raster-profile")]
+    pub reuse: CacheReuse,
     pub layout: Rect,
     pub composition: Option<crate::composition::SurfaceComposition>,
     pub shadow: Option<crate::effects::Shadow>,
@@ -36,6 +51,8 @@ pub struct LayerCache {
     pub style: Layer,
     pub radius: u8,
     pub source: Rect,
+    /// Pixels inherited from the preceding frame, expressed at the new screen position.
+    pub retained: Rect,
     pub output: Rect,
     pub capture: Rect,
     pub start: usize,
@@ -72,8 +89,9 @@ impl CommandList {
         radius: u8,
         backdrop_end: usize,
     ) -> Result<usize, BuildError> {
-        let output = rect.intersect(clip);
-        let capture = if style.backdrop_radius > 0 {
+        let out_rect = style.output_bounds(rect);
+        let output = out_rect.intersect(clip);
+        let capture = if style.has_backdrop_filter() {
             output
                 .expand(style.backdrop_radius.into())
                 .intersect(self.screen)
@@ -114,17 +132,24 @@ impl CommandList {
             existing.style = style;
             existing.radius = radius;
             existing.source = source;
+            existing.retained = Rect::ZERO;
+            #[cfg(feature = "raster-profile")]
+            {
+                existing.reuse = CacheReuse::Cold;
+            }
             existing.capture = capture;
             existing.start = start;
             existing.backdrop_end = backdrop_end;
             existing.group.get_mut().ready = false;
             existing.group.get_mut().reused = false;
             existing.backdrop.get_mut().clear = None;
-            existing.backdrop.get_mut().tint = None;
+            existing.backdrop.get_mut().grade = (None, 8, 0);
         } else {
             layers.truncate(slot);
             layers.try_reserve(1).map_err(|_| BuildError::LayerPixels)?;
             layers.push(LayerCache {
+                #[cfg(feature = "raster-profile")]
+                reuse: CacheReuse::Cold,
                 layout: rect,
                 output,
                 shadow: None,
@@ -133,6 +158,7 @@ impl CommandList {
                 style,
                 radius,
                 source,
+                retained: Rect::ZERO,
                 capture,
                 start,
                 backdrop_end,
@@ -146,13 +172,13 @@ impl CommandList {
                 backdrop: RefCell::new(Backdrop {
                     pixels: words(capture.area64() as usize)?,
                     clear: None,
-                    tint: None,
+                    grade: (None, 8, 0),
                 }),
             });
         }
         self.used_layers += 1;
         self.push(PaintCmd::Group {
-            rect,
+            rect: out_rect.union(rect),
             clip,
             index,
             end: 0,
@@ -203,7 +229,7 @@ fn backdrop_matches(
                     return false;
                 }
                 match l {
-                    PaintCmd::Text { text, .. } => {
+                    PaintCmd::Text { text, .. } | PaintCmd::SubText { text, .. } => {
                         if old.text(text) != new.text(text) {
                             return false;
                         }
@@ -226,6 +252,155 @@ fn backdrop_matches(
     }
 }
 
+/// Compare the pixels that both source windows contain. Commands outside this window
+/// can appear or disappear as children enter a scroll viewport.
+fn same_content(
+    left: &[PaintCmd],
+    right: &[PaintCmd],
+    old: &impl SceneResources,
+    new: &impl SceneResources,
+    src: Rect,
+    dst: Rect,
+) -> bool {
+    let translated = src.top_left() != dst.top_left();
+    let supported = |c: &PaintCmd| match c {
+        // These commands own a range or refer to frame-local image storage.
+        PaintCmd::Group { .. }
+        | PaintCmd::MaskGroup { .. }
+        | PaintCmd::RevealGroup { .. }
+        | PaintCmd::Surface { .. }
+        | PaintCmd::PathRun { .. }
+        | PaintCmd::PathEdges { .. } => false,
+        PaintCmd::Shadow { shadow, .. }
+        | PaintCmd::WideRoundShadow { shadow, .. }
+        | PaintCmd::OutlineShadow { shadow, .. } => !translated || !shadow.dither(),
+        _ => true,
+    };
+    if !left.iter().chain(right).all(supported) {
+        return false;
+    }
+    let mut a = left.iter().filter(|c| c.bounds().intersects(src));
+    let mut b = right.iter().filter(|c| c.bounds().intersects(dst));
+    loop {
+        let (l, r) = match (a.next(), b.next()) {
+            (Some(l), Some(r)) => (l, r),
+            (None, None) => return true,
+            _ => return false,
+        };
+        let mut l = l.relative_to(src.top_left(), Some(src));
+        let mut r = r.relative_to(dst.top_left(), Some(dst));
+        match (&mut l, &mut r) {
+            (PaintCmd::Text { text: a, .. }, PaintCmd::Text { text: b, .. })
+            | (PaintCmd::SubText { text: a, .. }, PaintCmd::SubText { text: b, .. }) => {
+                if old.text(*a) != new.text(*b) {
+                    return false;
+                }
+                *a = *b;
+            }
+            (PaintCmd::Sparkline { series: a, .. }, PaintCmd::Sparkline { series: b, .. }) => {
+                if old.sparkline(*a) != new.sparkline(*b) {
+                    return false;
+                }
+                *a = *b;
+            }
+            _ => {}
+        }
+        if l != r {
+            return false;
+        }
+    }
+}
+
+impl GroupPixels {
+    fn copy_overlap(&mut self, source: &Self, old: Rect, from: Rect, new: Rect, to: Rect) {
+        for row in 0..to.h as usize {
+            let a = (from.y - old.y) as usize * old.w as usize
+                + (from.x - old.x) as usize
+                + row * old.w as usize;
+            let b = (to.y - new.y) as usize * new.w as usize
+                + (to.x - new.x) as usize
+                + row * new.w as usize;
+            let n = to.w as usize;
+            self.color[b..b + n].copy_from_slice(&source.color[a..a + n]);
+            if (a | b | n) & 1 == 0 {
+                self.alpha[b / 2..(b + n) / 2].copy_from_slice(&source.alpha[a / 2..(a + n) / 2]);
+            } else {
+                for i in 0..n {
+                    set_a4(&mut self.alpha, b + i, get_a4(&source.alpha, a + i));
+                }
+            }
+        }
+    }
+
+    /// Hand each missing strip to the regular contiguous RGB565/A4 rasterizer.
+    pub fn paint_missing<E>(
+        &mut self,
+        source: Rect,
+        kept: Rect,
+        mut paint: impl FnMut(Rect, &mut [u16], &mut [u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if kept.is_empty() {
+            return paint(source, &mut self.color, &mut self.alpha);
+        }
+        let mut strip = |rect: Rect| -> Result<(), E> {
+            if rect.is_empty() {
+                return Ok(());
+            }
+            let rows = if rect.w == source.w { rect.h } else { 1 };
+            for dy in (0..rect.h).step_by(rows as usize) {
+                let r = Rect::new(rect.x, rect.y + dy as i32, rect.w, rows);
+                let start =
+                    (r.y - source.y) as usize * source.w as usize + (r.x - source.x) as usize;
+                let n = r.area64() as usize;
+                let end = start + n;
+                let head = (start & 1 != 0).then(|| get_a4(&self.alpha, start - 1));
+                let tail = (end & 1 != 0).then(|| get_a4(&self.alpha, end));
+                let result = paint(
+                    r,
+                    &mut self.color[start..end],
+                    &mut self.alpha[start / 2..][..n.div_ceil(2)],
+                );
+                if let Some(saved) = head {
+                    for i in (start..end).rev() {
+                        let a = get_a4(&self.alpha, i - 1);
+                        set_a4(&mut self.alpha, i, a);
+                    }
+                    set_a4(&mut self.alpha, start - 1, saved);
+                }
+                if let Some(saved) = tail {
+                    set_a4(&mut self.alpha, end, saved);
+                }
+                result?;
+            }
+            Ok(())
+        };
+        strip(Rect::new(
+            source.x,
+            source.y,
+            source.w,
+            (kept.y - source.y) as u32,
+        ))?;
+        strip(Rect::new(
+            source.x,
+            kept.y,
+            (kept.x - source.x) as u32,
+            kept.h,
+        ))?;
+        strip(Rect::new(
+            kept.right64() as i32,
+            kept.y,
+            (source.right64() - kept.right64()) as u32,
+            kept.h,
+        ))?;
+        strip(Rect::new(
+            source.x,
+            kept.bottom64() as i32,
+            source.w,
+            (source.bottom64() - kept.bottom64()) as u32,
+        ))
+    }
+}
+
 /// An unchanged subtree can reuse its rasterization when only its plane or opacity changes,
 /// and reuse its blurred backdrop when preceding commands intersecting `capture` (excluding
 /// own shadow) and tint settings are unchanged.
@@ -242,24 +417,34 @@ pub fn reuse_groups(
     } else {
         (&mut b[0], &mut a[0])
     };
-    let (Some(before), Some(after)) = (prev.layers.as_ref(), next.layers.as_ref()) else {
+    let (Some(before), Some(after)) = (prev.layers.as_ref(), next.layers.as_mut()) else {
         return;
     };
-    for dst in after {
-        let Some(src) = before
+    for dst in &mut after[..usize::from(next.used_layers)] {
+        let Some(src) = before[..usize::from(prev.used_layers)]
             .iter()
-            .find(|s| s.key == dst.key && s.source == dst.source)
+            .find(|s| s.key == dst.key)
         else {
             continue;
         };
-        let expected_tint =
-            (dst.style.tint_alpha > 0).then_some((dst.style.tint_color, dst.style.tint_alpha));
-        if dst.style.backdrop_radius > 0
+        if src.layout.size() != dst.layout.size() {
+            #[cfg(feature = "raster-profile")]
+            {
+                dst.reuse = CacheReuse::SizeChanged;
+            }
+            continue;
+        }
+        let expected_grade = (
+            (dst.style.tint_alpha > 0).then_some((dst.style.tint_color, dst.style.tint_alpha)),
+            dst.style.saturation_q3,
+            dst.style.noise_alpha,
+        );
+        if dst.style.has_backdrop_filter()
             && src.style.backdrop_radius == dst.style.backdrop_radius
             && src.capture == dst.capture
             && prev.root_bg == next.root_bg
             && src.backdrop.borrow().clear == Some(prev.root_bg)
-            && src.backdrop.borrow().tint == expected_tint
+            && src.backdrop.borrow().grade == expected_grade
             && backdrop_matches(
                 &prev.cmds[..src.backdrop_end],
                 &next.cmds[..dst.backdrop_end],
@@ -274,6 +459,10 @@ pub fn reuse_groups(
             );
         }
         if !src.group.borrow().ready {
+            #[cfg(feature = "raster-profile")]
+            {
+                dst.reuse = CacheReuse::SourceUnready;
+            }
             continue;
         }
         let (PaintCmd::Group { end: e1, .. }, PaintCmd::Group { end: e2, .. }) =
@@ -283,19 +472,58 @@ pub fn reuse_groups(
         };
         let left = &prev.cmds[src.start + 1..usize::from(e1)];
         let right = &next.cmds[dst.start + 1..usize::from(e2)];
-        if left == right
+        let src_local = src
+            .source
+            .translate(src.layout.x.saturating_neg(), src.layout.y.saturating_neg());
+        let dst_local = dst
+            .source
+            .translate(dst.layout.x.saturating_neg(), dst.layout.y.saturating_neg());
+        let overlap = src_local.intersect(dst_local);
+        if overlap.is_empty() {
+            #[cfg(feature = "raster-profile")]
+            {
+                dst.reuse = CacheReuse::NoOverlap;
+            }
+            continue;
+        }
+        let from = overlap.translate(src.layout.x, src.layout.y);
+        let to = overlap.translate(dst.layout.x, dst.layout.y);
+        let exact = from == to
+            && left == right
             && left.iter().all(|c| match *c {
-                PaintCmd::Text { text, .. } => old.text(text) == new.text(text),
+                PaintCmd::Text { text, .. } | PaintCmd::SubText { text, .. } => {
+                    old.text(text) == new.text(text)
+                }
                 PaintCmd::Sparkline { series, .. } => {
                     old.sparkline(series) == new.sparkline(series)
                 }
                 PaintCmd::MaskGroup { slot, .. } => old.geometry(slot) == new.geometry(slot),
                 PaintCmd::Group { .. } | PaintCmd::Surface { .. } => false,
                 _ => true,
-            })
+            });
+        if !exact && !same_content(left, right, old, new, from, to) {
+            #[cfg(feature = "raster-profile")]
+            {
+                dst.reuse = CacheReuse::ContentChanged;
+            }
+            continue;
+        }
+        dst.retained = to;
+        let group = dst.group.get_mut();
+        if from == src.source && to == dst.source {
+            core::mem::swap(&mut *src.group.borrow_mut(), group);
+        } else {
+            group.copy_overlap(&src.group.borrow(), src.source, from, dst.source, to);
+        }
+        group.ready = to == dst.source;
+        group.reused = group.ready;
+        #[cfg(feature = "raster-profile")]
         {
-            core::mem::swap(&mut *src.group.borrow_mut(), &mut *dst.group.borrow_mut());
-            dst.group.borrow_mut().reused = true;
+            dst.reuse = if group.ready {
+                CacheReuse::Full
+            } else {
+                CacheReuse::Partial
+            };
         }
     }
 }
@@ -322,6 +550,43 @@ mod tests {
     }
 
     #[test]
+    fn repainting_exposed_edges_preserves_the_neighbouring_alpha_nibble() {
+        let source = Rect::new(10, 11, 7, 5);
+        for kept in [
+            Rect::new(11, 12, 3, 3),
+            Rect::new(10, 12, 7, 3),
+            Rect::new(13, 11, 4, 5),
+        ] {
+            let mut group = GroupPixels {
+                color: alloc::vec![1;35],
+                alpha: alloc::vec![0xaa;18],
+                ..Default::default()
+            };
+            let mut painted = 0;
+            group
+                .paint_missing(source, kept, |r, color, alpha| {
+                    assert!(!r.intersects(kept));
+                    painted += r.area64();
+                    color.fill(2);
+                    alpha.fill(0x33);
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            assert_eq!(painted + kept.area64(), source.area64());
+            for (i, &color) in group.color.iter().enumerate() {
+                let inside = kept.contains_point(crate::geometry::Point::new(
+                    10 + (i % 7) as i32,
+                    11 + (i / 7) as i32,
+                ));
+                assert_eq!(
+                    (color, get_a4(&group.alpha, i)),
+                    if inside { (1, 10) } else { (2, 3) }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn reuse_backdrop_survives_own_shadow_and_text_change_and_checks_tint() {
         let mut lists = [CommandList::new(), CommandList::new()];
         let rect = Rect::new(20, 20, 80, 60);
@@ -331,7 +596,7 @@ mod tests {
             opacity: 15,
             tint_color: bg,
             tint_alpha: 6,
-            projection: Default::default(),
+            ..Layer::OPAQUE
         };
 
         for (i, list) in lists.iter_mut().enumerate() {
@@ -399,7 +664,7 @@ mod tests {
             layers[0].group.borrow_mut().ready = true;
             let mut bd = layers[0].backdrop.borrow_mut();
             bd.clear = Some(bg);
-            bd.tint = Some((bg, 6));
+            bd.grade = (Some((bg, 6)), 8, 0);
             bd.pixels[0] = 0x1234;
         }
 
@@ -417,7 +682,10 @@ mod tests {
             let next_layers = lists[1].layers.as_ref().unwrap();
             assert!(!next_layers[0].group.borrow().ready);
             assert_eq!(next_layers[0].backdrop.borrow().clear, Some(bg));
-            assert_eq!(next_layers[0].backdrop.borrow().tint, Some((bg, 6)));
+            assert_eq!(
+                next_layers[0].backdrop.borrow().grade,
+                (Some((bg, 6)), 8, 0)
+            );
             assert_eq!(next_layers[0].backdrop.borrow().pixels[0], 0x1234);
         }
 

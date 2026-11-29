@@ -154,6 +154,7 @@ where
     let target_bb = Rect::from_eg(target.bounding_box());
     let mut metrics = FrameCounters::default();
 
+    damage.plan_for_present(screen, Default::default(), configured_band_h, scratch.len());
     let bands = BandIter::new(damage.as_slice(), screen, configured_band_h, scratch.len())?;
 
     for band_rect in bands {
@@ -233,6 +234,7 @@ where
     let target_bb = Rect::from_eg(target.bounding_box());
     let mut metrics = FrameCounters::default();
 
+    damage.plan_for_present(screen, Default::default(), configured_band_h, scratch.len());
     let bands = BandIter::new(damage.as_slice(), screen, configured_band_h, scratch.len())?;
 
     for band_rect in bands {
@@ -358,43 +360,22 @@ where
     if damage.is_empty() {
         return Ok((PresentStatus::Idle, FrameMetrics::default()));
     }
-    if scratch.len() < screen.w as usize {
-        return Err(PresentError::BufferTooSmall.into());
-    }
-
     fonts.begin_frame();
-    let mut metrics = FrameCounters::default();
-    let bands = BandIter::new(damage.as_slice(), screen, configured_band_h, scratch.len())?;
-
-    for band_rect in bands {
-        let mut band_target = BandTarget::new(scratch, band_rect)?;
-        metrics.replayed(
+    present_sink_frame(
+        sink,
+        scratch,
+        cmds,
+        resources,
+        screen,
+        configured_band_h,
+        damage,
+        |target| {
             crate::raster::render_band_with_provider_accel(
-                &mut band_target,
-                cmds,
-                resources,
-                fonts,
-                blend,
-                accel,
+                target, cmds, resources, fonts, blend, accel,
             )
-            .map_err(FrameError::Font)?,
-        );
-
-        if let Err(err) = sink.flush_rect(band_rect, band_target.words()) {
-            damage.mark_full_screen(screen);
-            return Err(PresentError::Target(err).into());
-        }
-
-        metrics.sent(band_rect.w.saturating_mul(band_rect.h));
-    }
-
-    if let Err(err) = sink.finish_frame() {
-        damage.mark_full_screen(screen);
-        return Err(PresentError::Target(err).into());
-    }
-
-    damage.clear();
-    Ok((PresentStatus::Presented, metrics.snapshot()))
+            .map_err(FrameError::Font)
+        },
+    )
 }
 
 /// Presents damaged bands of a [`FontSet`] into a [`DisplaySink`] using a custom [`GlyphPixels`] source.
@@ -418,38 +399,111 @@ where
     if damage.is_empty() {
         return Ok((PresentStatus::Idle, FrameMetrics::default()));
     }
-    if scratch.len() < screen.w as usize {
-        return Err(PresentError::BufferTooSmall.into());
-    }
-
-    let mut metrics = FrameCounters::default();
-    let bands = BandIter::new(damage.as_slice(), screen, configured_band_h, scratch.len())?;
-
-    for band_rect in bands {
-        let mut band_target = BandTarget::new(scratch, band_rect)?;
-        metrics.replayed(
-            render_band_with_pixels(&mut band_target, cmds, resources, fonts, blend, glyphs)
-                .map_err(|err| match err {
+    present_sink_frame(
+        sink,
+        scratch,
+        cmds,
+        resources,
+        screen,
+        configured_band_h,
+        damage,
+        |target| {
+            render_band_with_pixels(target, cmds, resources, fonts, blend, glyphs).map_err(|err| {
+                match err {
                     crate::raster::GlyphReadError::Source(e) => FrameError::Font(e),
                     crate::raster::GlyphReadError::Short { needed, actual } => {
                         FrameError::ShortGlyph { needed, actual }
                     }
-                })?,
-        );
+                }
+            })
+        },
+    )
+}
 
-        if let Err(err) = sink.flush_rect(band_rect, band_target.words()) {
-            damage.mark_full_screen(screen);
-            return Err(PresentError::Target(err).into());
+// Advance the retained baseline only after successful scanout. A font, transfer, copy or
+// swap failure may have changed the pending buffer; a retry must overwrite the full frame.
+fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
+    sink: &mut S,
+    scratch: &mut [u16],
+    _cmds: &CommandList,
+    _resources: &R,
+    screen: Rect,
+    band_h: u32,
+    damage: &mut DamageSet,
+    mut render: impl FnMut(&mut BandTarget<'_>) -> Result<u32, FrameError<S::Error, F>>,
+) -> Result<(PresentStatus, FrameMetrics), FrameError<S::Error, F>> {
+    if scratch.len() < screen.w as usize {
+        return Err(PresentError::BufferTooSmall.into());
+    }
+    #[cfg(feature = "scroll-copy")]
+    let mut copied = 0;
+    let present = sink.present_cost();
+    #[cfg(not(feature = "scroll-copy"))]
+    damage.plan_for_present(screen, present, band_h, scratch.len());
+    #[cfg(feature = "scroll-copy")]
+    let submission = crate::scroll_copy::Submission {
+        screen,
+        present,
+        band_height: band_h,
+        buffer_words: scratch.len(),
+    };
+    #[cfg(feature = "scroll-copy")]
+    if let Some((from, to, redraw)) =
+        submission.choose(sink.scroll_history(), _cmds, _resources, damage)
+    {
+        match sink.copy_from_committed(from, to) {
+            Ok(true) => {
+                copied = to.area64().min(u64::from(u32::MAX)) as u32;
+                *damage = redraw;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                if let Some(h) = sink.scroll_history() {
+                    h.clear();
+                }
+                damage.mark_full_screen(screen);
+                return Err(PresentError::Target(e).into());
+            }
         }
-
-        metrics.sent(band_rect.w.saturating_mul(band_rect.h));
     }
-
-    if let Err(err) = sink.finish_frame() {
-        damage.mark_full_screen(screen);
-        return Err(PresentError::Target(err).into());
+    let result = (|| {
+        let mut metrics = FrameCounters::default();
+        for rect in BandIter::new(damage.as_slice(), screen, band_h, scratch.len())? {
+            let mut band = BandTarget::new(scratch, rect)?;
+            metrics.replayed(render(&mut band)?);
+            sink.flush_rect(rect, band.words())
+                .map_err(PresentError::Target)?;
+            metrics.sent(rect.w.saturating_mul(rect.h));
+        }
+        sink.finish_frame().map_err(PresentError::Target)?;
+        Ok((PresentStatus::Presented, metrics.snapshot()))
+    })();
+    match result {
+        Ok((status, metrics)) => {
+            #[cfg(feature = "scroll-copy")]
+            let metrics = {
+                if let Some(h) = sink.scroll_history() {
+                    h.commit(_cmds, _resources);
+                }
+                FrameMetrics {
+                    pixels_copied: if liuli_core::capacity::METRICS {
+                        copied
+                    } else {
+                        0
+                    },
+                    ..metrics
+                }
+            };
+            damage.clear();
+            Ok((status, metrics))
+        }
+        Err(e) => {
+            #[cfg(feature = "scroll-copy")]
+            if let Some(h) = sink.scroll_history() {
+                h.clear();
+            }
+            damage.mark_full_screen(screen);
+            Err(e)
+        }
     }
-
-    damage.clear();
-    Ok((PresentStatus::Presented, metrics.snapshot()))
 }

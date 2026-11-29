@@ -2541,10 +2541,16 @@ impl<'a, 'b> Children<'a, 'b> {
             .map_err(|err| self.builder.fail(err))
     }
 
-    /// Compose opacity and a Y-axis turn with the node's declared surface.
-    pub fn animate_layer(&mut self, key: Key, opacity: u8, turn: u8) -> Result<(), BuildError> {
+    /// Compose opacity, a Y-axis turn, and a 2D permille scale with the node's declared surface.
+    pub fn animate_layer_transform(
+        &mut self,
+        key: Key,
+        opacity: u8,
+        turn: u8,
+        scale_permille: u16,
+    ) -> Result<(), BuildError> {
         self.ensure_key(key)?;
-        if opacity > 15 {
+        if opacity > 15 || !(250..=2000).contains(&scale_permille) {
             return Err(self.builder.fail(BuildError::InvalidRange));
         }
         #[cfg(feature = "layers")]
@@ -2552,7 +2558,7 @@ impl<'a, 'b> Children<'a, 'b> {
             self.builder
                 .draft
                 .effects
-                .animate_layer(key, opacity, turn)
+                .animate_layer_transform(key, opacity, turn, scale_permille)
                 .map_err(|err| self.builder.fail(err))
         }
         #[cfg(not(feature = "layers"))]
@@ -2560,6 +2566,11 @@ impl<'a, 'b> Children<'a, 'b> {
             let _ = turn;
             Ok(())
         }
+    }
+
+    /// Compose opacity and a Y-axis turn with the node's declared surface.
+    pub fn animate_layer(&mut self, key: Key, opacity: u8, turn: u8) -> Result<(), BuildError> {
+        self.animate_layer_transform(key, opacity, turn, 1000)
     }
 
     /// Set a clean invalidation revision token for custom/overridden widgets.
@@ -2672,6 +2683,35 @@ impl<'a, 'b> Children<'a, 'b> {
             .draft
             .layout_extras
             .set_paint_overflow(key, overflow_px)
+            .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Register a node for pointer-proximity hover illumination (`interactions` feature).
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn set_proximity_hover(&mut self, key: Key, radius_px: u8) -> Result<(), BuildError> {
+        self.ensure_key(key)?;
+        self.builder
+            .draft
+            .layout_extras
+            .set_proximity_hover(key, radius_px)
+            .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Enable container edge-pan preemption along `edges` within `width_px` (`interactions` feature).
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn set_edge_pan(
+        &mut self,
+        key: Key,
+        edges: crate::input::EdgeMask,
+        width_px: u8,
+    ) -> Result<(), BuildError> {
+        self.ensure_key(key)?;
+        self.builder
+            .draft
+            .layout_extras
+            .set_edge_pan(key, edges, width_px)
             .map_err(|err| self.builder.fail(err))
     }
 
