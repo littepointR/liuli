@@ -349,6 +349,147 @@ fn graphics_card_scrolls_through_the_viewport_with_per_frame_pixel_checks() {
     );
 }
 
+#[cfg(feature = "enhanced")]
+#[test]
+fn graphics_drag_reuses_card_pixels_and_keeps_footer_damage_separate() {
+    use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel};
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    for event in include_str!("fixtures/h743-composition.trace")
+        .lines()
+        .skip(1)
+    {
+        liuli_sim::preview::replay_trace(&mut app, &format!("liuli-trace 1\n{event}")).unwrap();
+        if event.starts_with("950 ") || event.starts_with("995 ") {
+            let layers = app.engine().active_commands().layers.as_ref().unwrap();
+            let card = layers.iter().find(|l| l.key == Key(8802)).unwrap();
+            let previous_rows = if event.starts_with("950 ") { 74 } else { 116 };
+            assert_eq!(card.retained.size(), Size::new(196, previous_rows));
+        }
+        if event.starts_with("995 ") {
+            assert_eq!(app.last_profile().dirty_pixels, 784 * 390);
+        }
+        if event.starts_with("1100 ") {
+            let layers = app.engine().active_commands().layers.as_ref().unwrap();
+            let card = layers.iter().find(|l| l.key == Key(8802)).unwrap();
+            assert!(
+                card.group.borrow().reused,
+                "a fully visible card only translated"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "enhanced")]
+#[test]
+fn framebuffer_scroll_chooses_by_backend_cost_and_matches_full_render_on_every_event() {
+    use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel};
+    let size = Size::new(800, 480);
+    let replay = |profile| {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        if let Some(profile) = profile {
+            app.enable_framebuffer_copy_with_cost(
+                PresentCost {
+                    repair: liuli::prelude::RepairCost::BoundingBox,
+                    ..Default::default()
+                },
+                profile,
+            );
+        } else {
+            app.enable_framebuffer_copy();
+        }
+        let mut moves = Vec::new();
+        for event in include_str!("fixtures/h743-composition.trace")
+            .lines()
+            .skip(1)
+        {
+            liuli_sim::preview::replay_trace(&mut app, &format!("liuli-trace 1\n{event}")).unwrap();
+            if event.contains("kind=move") {
+                let m = app.engine().last_metrics();
+                moves.push((m.pixels_copied, m.pixels_sent));
+            }
+        }
+        moves
+    };
+
+    let fast = replay(None);
+    assert_eq!(fast.len(), 3);
+    assert!(fast[1].0 >= 200_000 && fast[1].1 < 140_000, "{fast:?}");
+    assert!(fast.iter().filter(|(copied, _)| *copied > 0).count() >= 2);
+
+    // Replay the same input with the calibrated 800-pixel-stride SDRAM profile.
+    let sdram = replay(Some(ScrollCopyCost {
+        redraw_pixel: 60,
+        blend_pixel: 10,
+        copy_pixel: 65,
+        copy_row: 4000,
+        copy_setup: 0,
+    }));
+    assert_eq!(sdram.len(), 3);
+    assert!(sdram.iter().all(|(copied, _)| *copied == 0), "{sdram:?}");
+}
+
+#[cfg(feature = "enhanced")]
+#[test]
+fn portrait_mask_scroll_matches_with_and_without_pixel_cache() {
+    use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel};
+    let size = Size::new(240, 536);
+    let frames = |budget| {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        app.engine_mut().set_layer_budget(budget).unwrap();
+        let mut output = Vec::new();
+        for event in include_str!("fixtures/portrait-composition.trace")
+            .lines()
+            .skip(1)
+        {
+            liuli_sim::preview::replay_trace(&mut app, &format!("liuli-trace 1\n{event}")).unwrap();
+            if event.contains("kind=move") {
+                let cmds = app.engine().active_commands();
+                let card = app.engine().active_tree().node_by_key(Key(8802)).unwrap();
+                assert!(card.visible_rect.h > 0);
+                if budget == 0 {
+                    assert_eq!(cmds.cached_layer_bytes(), 0);
+                    assert!(cmds.has_mask_groups());
+                }
+                output.push(app.screen().words().to_vec());
+            }
+        }
+        output
+    };
+    let cached = frames(1024 * 1024);
+    let tiled = frames(0);
+    for (i, (a, b)) in cached.iter().zip(&tiled).enumerate() {
+        assert!(a == b, "cache and tile output diverged on move {i}");
+    }
+}
+
 #[test]
 fn open_paths_close_for_fill_and_preserve_their_stroke() {
     let verbs = [

@@ -172,6 +172,8 @@ fn h743_scrolls_glass_card_out_and_back_without_changing_its_pixels() {
     )
     .unwrap();
     app.engine_mut().set_layer_budget(1024 * 1024).unwrap();
+    app.enable_framebuffer_copy();
+    let mut copied = 0u64;
     let mut by_position = std::collections::BTreeMap::<i32, Vec<u16>>::new();
     let mut heights = Vec::new();
     for event in include_str!("fixtures/h743-depth-scroll.trace")
@@ -180,6 +182,7 @@ fn h743_scrolls_glass_card_out_and_back_without_changing_its_pixels() {
     {
         replay_trace(&mut app, &format!("liuli-trace 1\n{event}")).unwrap();
         if event.contains("kind=move") {
+            copied += u64::from(app.engine().last_metrics().pixels_copied);
             assert_eq!(app.engine().model().page, Page::Depth);
             let card = app.engine().active_tree().node_by_key(Key(303)).unwrap();
             heights.push(card.visible_rect.h);
@@ -201,6 +204,7 @@ fn h743_scrolls_glass_card_out_and_back_without_changing_its_pixels() {
             }
         }
     }
+    assert!(copied > 0, "glass replay must exercise framebuffer copies");
     assert!(heights.contains(&0) && heights.iter().any(|&h| h > 0 && h < 108));
     assert_eq!(heights.last(), Some(&108));
     assert!(heights[..15].is_sorted_by(|a, b| a >= b) && heights[15..].is_sorted());

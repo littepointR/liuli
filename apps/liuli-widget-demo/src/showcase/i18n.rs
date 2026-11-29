@@ -1,0 +1,415 @@
+use liuli::prelude::{IconKind, Justify, LocaleId, Rgb565};
+use liuli_widgets::{StaticPinyinDict, TableColumn, rgb8};
+
+pub const EN_ENTRIES: &[&str] = &[
+    "Overview",
+    "Themes",
+    "Controls",
+    "Views",
+    "Inputs",
+    "Graphics",
+    "Dark",
+    "Light",
+    "ZH / EN",
+    "Pause",
+    "Live",
+    "+Step",
+    "Load",
+    "Temp",
+    "Telemetry",
+    "Channel",
+    "Reveal",
+    "Sheet",
+    "Reset Badge",
+    "Restored",
+    "Auto",
+    "Low",
+    "High",
+    "Contrast",
+    "List & Cards",
+    "Menu",
+    "Coordinated",
+    "Table & Flex",
+    "Keyboard",
+    "Pickers",
+    "Restore",
+    "Rotate",
+    "Glass",
+    "Solid",
+    "Scale",
+    "Reset",
+    "Standard",
+    "Snappy",
+    "Reduced",
+    "Replay",
+];
+
+pub const ZH_ENTRIES: &[&str] = &[
+    "仪表",
+    "色盘",
+    "控件",
+    "布局",
+    "输入",
+    "图形",
+    "深色",
+    "浅色",
+    "中/EN",
+    "暂停",
+    "开启",
+    "+采样",
+    "负载",
+    "温度",
+    "实时采样",
+    "数值图表",
+    "淡入动效",
+    "上滑选单",
+    "恢复预设",
+    "已恢复默认",
+    "自动",
+    "低值",
+    "高值",
+    "高亮状态",
+    "滑动列表",
+    "选单",
+    "动态列表",
+    "表格排布",
+    "拼音输入",
+    "滚轮编辑",
+    "恢复色块",
+    "旋转",
+    "透明",
+    "实色",
+    "缩放",
+    "恢复",
+    "默认",
+    "高动态",
+    "低动效",
+    "演示",
+    "琉璃演示",
+    "切换色盘",
+    "启用",
+    "中断",
+    "滑动切换预设高度",
+    "停用",
+    "中值",
+    "最高",
+    "主选单",
+    "禁用",
+    "自动调节",
+    "预设限值",
+    "滑动采样",
+    "实时采样中...",
+    "输入文本...",
+    "删除",
+    "切换样本",
+    "+ 文本",
+    "+ 新行",
+    "自设 480ms",
+    "默认时效",
+    "色样 A",
+    "色样 B",
+    "色样 C",
+    "色样 D",
+    "图形输出",
+    "深浅色盘",
+    "实时滑动",
+    "数据表格",
+    "中文排布",
+    "旋钮调节",
+    "实时数据采样记录",
+    "深色浅色自动切换",
+    "网格排布 · 图形演示",
+    "旋钮刻度滑块调节",
+    "实时文本编辑记录",
+    "预设",
+    "状态",
+    "布局网格",
+    "图形透明",
+    "色盘动效",
+    "已选",
+    "左排",
+    "中点",
+    "格点",
+    "排布",
+    "动态调色",
+    "文本排布",
+    "最近操作",
+    "左滑删除记录 A",
+    "左滑删除记录 B",
+    "选择预设 · 切换深浅色调",
+    "图形淡出",
+    "琉璃默认 · 明亮色盘 · 实时操作",
+    "切块按钮",
+    "动态按钮",
+    "选择色样",
+    "近点高亮",
+    "明亮色块",
+    "透明状态",
+    "高亮色块",
+];
+
+#[inline]
+pub fn verify_locale_entries() -> [&'static [&'static str]; 2] {
+    [EN_ENTRIES, ZH_ENTRIES]
+}
+
+#[derive(Clone, Copy)]
+pub struct CopyText {
+    pub tabs: [&'static str; 6],
+    pub dark_label: &'static str,
+    pub light_label: &'static str,
+    pub lang_label: &'static str,
+    pub live_on: &'static str,
+    pub live_off: &'static str,
+    pub step_btn: &'static str,
+    pub load_title: &'static str,
+    pub temp_title: &'static str,
+    pub reveal_btn: &'static str,
+    pub bottom_sheet_btn: &'static str,
+    pub theme_picker_title: &'static str,
+    pub close_btn: &'static str,
+    pub confirm_yes: &'static str,
+    pub confirm_no: &'static str,
+    pub sheet_title: &'static str,
+    pub sheet_hint: &'static str,
+    pub sheet_detents: [&'static str; 3],
+    pub drawer_title: &'static str,
+    pub icon_btn: &'static str,
+    pub disabled_btn: &'static str,
+    pub badge_btn: &'static str,
+    pub toast_reset: &'static str,
+    pub segments: [&'static str; 3],
+    pub high_contrast: &'static str,
+    pub radio_labels: [&'static str; 2],
+    pub views_tabs: [&'static str; 4],
+    pub input_tabs: [&'static str; 2],
+    pub restore_cards: &'static str,
+    pub pull_idle: &'static str,
+    pub pull_active: &'static str,
+    pub ime_placeholder: &'static str,
+    pub ime_clear: &'static str,
+    pub script_next: &'static str,
+    pub editor_actions: [&'static str; 3],
+    pub motion_names: [&'static str; 3],
+    pub motion_local_slow: &'static str,
+    pub motion_local_inherit: &'static str,
+    pub rotate_btn: &'static str,
+    pub zoom_btn: &'static str,
+    pub replay_btn: &'static str,
+}
+
+pub const ZH_COPY: CopyText = CopyText {
+    tabs: ["仪表", "色盘", "控件", "布局", "输入", "图形"],
+    dark_label: "深色",
+    light_label: "浅色",
+    lang_label: "中/EN",
+    live_on: "暂停",
+    live_off: "开启",
+    step_btn: "+采样",
+    load_title: "负载",
+    temp_title: "温度",
+    reveal_btn: "淡入动效",
+    bottom_sheet_btn: "上滑选单",
+    theme_picker_title: "切换色盘",
+    close_btn: "启用",
+    confirm_yes: "恢复预设",
+    confirm_no: "中断",
+    sheet_title: "上滑选单",
+    sheet_hint: "滑动切换预设高度",
+    sheet_detents: ["停用", "中值", "最高"],
+    drawer_title: "主选单",
+    icon_btn: "图形",
+    disabled_btn: "禁用",
+    badge_btn: "恢复预设",
+    toast_reset: "已恢复默认",
+    segments: ["自动", "低值", "高值"],
+    high_contrast: "高亮状态",
+    radio_labels: ["自动调节", "预设限值"],
+    views_tabs: ["滑动列表", "选单", "动态列表", "表格排布"],
+    input_tabs: ["拼音输入", "滚轮编辑"],
+    restore_cards: "恢复色块",
+    pull_idle: "滑动采样",
+    pull_active: "实时采样中...",
+    ime_placeholder: "输入文本...",
+    ime_clear: "删除",
+    script_next: "切换样本",
+    editor_actions: ["+ 文本", "+ 新行", "恢复"],
+    motion_names: ["默认", "高动态", "低动效"],
+    motion_local_slow: "自设 480ms",
+    motion_local_inherit: "默认时效",
+    rotate_btn: "旋转",
+    zoom_btn: "缩放",
+    replay_btn: "演示",
+};
+
+pub const EN_COPY: CopyText = CopyText {
+    tabs: [
+        "Overview", "Themes", "Controls", "Views", "Inputs", "Graphics",
+    ],
+    dark_label: "Dark",
+    light_label: "Light",
+    lang_label: "中/EN",
+    live_on: "Pause",
+    live_off: "Live",
+    step_btn: "+Step",
+    load_title: "Load",
+    temp_title: "Temp",
+    reveal_btn: "Reveal",
+    bottom_sheet_btn: "Bottom Sheet",
+    theme_picker_title: "Select Theme",
+    close_btn: "Done",
+    confirm_yes: "Reset",
+    confirm_no: "Cancel",
+    sheet_title: "Bottom Sheet",
+    sheet_hint: "Drag handle or tap a detent",
+    sheet_detents: ["Close", "Half", "Full"],
+    drawer_title: "Navigation",
+    icon_btn: "Icon",
+    disabled_btn: "Disabled",
+    badge_btn: "Reset Alert",
+    toast_reset: "Preset restored",
+    segments: ["Auto", "Low", "High"],
+    high_contrast: "Contrast",
+    radio_labels: ["Auto Tune", "Fixed Limit"],
+    views_tabs: ["List & Snap", "Menu", "Coordinated", "Table & Flex"],
+    input_tabs: ["Keyboard", "Pickers"],
+    restore_cards: "Restore",
+    pull_idle: "Pull to refresh",
+    pull_active: "Sampling...",
+    ime_placeholder: "Type here...",
+    ime_clear: "Clear",
+    script_next: "Next Script",
+    editor_actions: ["+ Text", "+ Line", "Reset"],
+    motion_names: ["Standard", "Snappy", "Reduced"],
+    motion_local_slow: "Local 480ms",
+    motion_local_inherit: "Inherit",
+    rotate_btn: "Rotate",
+    zoom_btn: "Scale",
+    replay_btn: "Replay",
+};
+
+#[inline]
+pub const fn copy(locale: LocaleId) -> &'static CopyText {
+    if locale.0 == 1 { &ZH_COPY } else { &EN_COPY }
+}
+
+pub const THEME_ZH_NAMES: [&str; 6] = ["琉璃", "MD1", "MD2", "MD3", "iOS", "Fluent"];
+pub const THEME_EN_NAMES: [&str; 6] = ["Liuli", "MD1", "MD2", "MD3", "iOS", "Fluent"];
+pub const SEED_ZH_NAMES: [&str; 4] = ["色样 A", "色样 B", "色样 C", "色样 D"];
+
+pub const DICT: StaticPinyinDict = StaticPinyinDict::new(&[
+    ("zhong", "中"),
+    ("wen", "文"),
+    ("zhong'wen", "中文"),
+    ("liu'li", "琉璃"),
+    ("shu'ru", "输入"),
+    ("dong'xiao", "动效"),
+    ("tu'biao", "图表"),
+    ("kong'jian", "控件"),
+    ("yu'she", "预设"),
+    ("yan'shi", "演示"),
+]);
+
+pub const SCROLL_CARDS: [(&str, &str, Rgb565); 6] = [
+    ("图形输出", "Compositor", rgb8(36, 98, 178)),
+    ("深浅色盘", "Themes", rgb8(28, 128, 120)),
+    ("实时滑动", "Inertia", rgb8(116, 76, 176)),
+    ("数据表格", "Vectors", rgb8(168, 92, 40)),
+    ("中文排布", "Typography", rgb8(48, 126, 74)),
+    ("旋钮调节", "Gestures", rgb8(146, 54, 96)),
+];
+
+pub const FEED_TITLES_ZH: [&str; 5] = [
+    "实时数据采样记录",
+    "深色浅色自动切换",
+    "网格排布 · 图形演示",
+    "旋钮刻度滑块调节",
+    "实时文本编辑记录",
+];
+
+pub const FEED_TITLES_EN: [&str; 5] = [
+    "Layer cache hit ratio",
+    "Partial band dirty region",
+    "Grid & vector raster",
+    "Spring damping dynamics",
+    "Live text telemetry",
+];
+
+pub const BAUD_OPTIONS: [&str; 4] = ["60 Hz", "90 Hz", "120 Hz", "144 Hz"];
+pub const REFRESH_MODES: [&str; 5] = ["16 ms", "24 ms", "32 ms", "60 ms", "120 ms"];
+
+pub const TABLE_COLS_ZH: [TableColumn; 3] = [
+    TableColumn::new(
+        "控件",
+        liuli::prelude::Length::Fill(2),
+        liuli::prelude::TextAlign::Start,
+    ),
+    TableColumn::new(
+        "预设",
+        liuli::prelude::Length::Fill(1),
+        liuli::prelude::TextAlign::Center,
+    ),
+    TableColumn::new(
+        "状态",
+        liuli::prelude::Length::Fill(1),
+        liuli::prelude::TextAlign::End,
+    ),
+];
+
+pub const TABLE_COLS_EN: [TableColumn; 3] = [
+    TableColumn::new(
+        "Module",
+        liuli::prelude::Length::Fill(2),
+        liuli::prelude::TextAlign::Start,
+    ),
+    TableColumn::new(
+        "Mode",
+        liuli::prelude::Length::Fill(1),
+        liuli::prelude::TextAlign::Center,
+    ),
+    TableColumn::new(
+        "State",
+        liuli::prelude::Length::Fill(1),
+        liuli::prelude::TextAlign::End,
+    ),
+];
+
+pub const TABLE_ROWS_ZH: [&[&str]; 2] =
+    [&["布局网格", "自动", "启用"], &["图形透明", "实时", "开启"]];
+
+pub const TABLE_ROWS_EN: [&[&str]; 2] = [
+    &["Compositor", "Auto", "Active"],
+    &["Vector", "Live", "Open"],
+];
+
+pub const JUSTIFY_CHOICES: [(Justify, &str, &str); 4] = [
+    (Justify::Start, "左排", "Start"),
+    (Justify::Center, "中点", "Center"),
+    (Justify::End, "格点", "End"),
+    (Justify::SpaceEvenly, "排布", "Even"),
+];
+
+pub const DEMO_ICONS: [IconKind; 8] = [
+    IconKind::Sliders,
+    IconKind::Gauge,
+    IconKind::Waveform,
+    IconKind::Check,
+    IconKind::Bell,
+    IconKind::Moon,
+    IconKind::Thermometer,
+    IconKind::Reset,
+];
+
+pub const VLIST_LABELS_ZH: [&str; 4] = ["图形输出", "动态调色", "实时采样", "文本排布"];
+
+pub const VLIST_LABELS_EN: [&str; 4] = [
+    "Display channel",
+    "Dynamic palette",
+    "Live sampling",
+    "Text shaping",
+];
+
+pub const MOTION_SPEED_ZH: [&str; 4] = ["默认", "高动态", "时效+", "低动效"];
+pub const MOTION_SPEED_EN: [&str; 4] = ["Std", "Snappy", "Slow", "Off"];
+pub const CURVE_NAMES: [&str; 4] = ["Cubic", "Back", "Bounce", "Linear"];
+pub const PAGE_TRANS_NAMES: [&str; 6] = ["Slide", "SlideUp", "ZoomIn", "Pop", "Bounce", "Pulse"];

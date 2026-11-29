@@ -1,20 +1,34 @@
 use core::fmt::{self, Write};
 
-pub mod samples;
-pub use samples::{SamplePage, Samples};
+pub mod controls;
+pub mod graphics;
+pub mod i18n;
+pub mod inputs;
+pub mod overview;
+pub mod themes;
+pub mod views;
+
+pub use i18n::verify_locale_entries;
+pub use inputs::InputSub;
+pub use views::ViewSub;
 
 use liuli::prelude::*;
-use liuli_widgets::tokens::rgb8;
 use liuli_widgets::{
-    ChartSeries, DropdownState, GaugeSpec, MultiLineState, PageTransition, RollerState, TabLayout,
-    TabPage, TableColumn, Tabs, TextSpan, Theme, TransitionKind, checkbox, data_table, dropdown,
-    gauge, multi_line_editor, paint_bar_chart, paint_checkbox, paint_gauge, paint_multi_line_chart,
-    paint_multi_line_editor, paint_radio, paint_rich_text, paint_roller, paint_spinner, radio,
-    rich_text, roller, spinner,
+    AnimatedSeries, BottomSheet, ButtonVariant, CollapsingHeader, DropdownState, EffectsConfig,
+    FixedTextEditor, ImeEvent, ImeState, InputMode, MenuOutcome, MenuState, MultiLineState,
+    NavigationDrawer, OverlayPresence, OverscrollGlow, PageTransition, PullToRefresh, RollerState,
+    SwipeDismiss, TabLayout, TabPage, Tabs, Theme, TransitionFrame, TransitionKind,
+    anchored_dropdown_action, paint_ticked_slider, soft_keyboard_on_pointer, text_box_on_pointer,
+    with_ink_ripple,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
 pub const SHOWCASE_SMALL_LF4: &[u8] = include_bytes!("../assets/showcase_small.lf4");
+
+const SPINNER_PERIOD_MS: u64 = 32;
+const SAMPLE_PERIOD_MS: u64 = 320;
+const PULL_REFRESH_DONE_MS: u64 = 640;
+const TOAST_DURATION_MS: u64 = 1400;
 
 pub fn showcase_fonts() -> Result<FontSet<'static>, liuli::text::FontError> {
     let body = Lf4Font::from_bytes(SHOWCASE_BODY_LF4)?;
@@ -23,186 +37,393 @@ pub fn showcase_fonts() -> Result<FontSet<'static>, liuli::text::FontError> {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+#[repr(u8)]
 pub enum ShowcaseTab {
     #[default]
     Overview = 0,
-    Forms = 1,
-    Charts = 2,
-    Layout = 3,
-    Motion = 4,
-    Widgets = 5,
+    Themes = 1,
+    Controls = 2,
+    Views = 3,
+    Inputs = 4,
+    Graphics = 5,
 }
 
 impl ShowcaseTab {
+    pub const ALL: [Self; 6] = [
+        Self::Overview,
+        Self::Themes,
+        Self::Controls,
+        Self::Views,
+        Self::Inputs,
+        Self::Graphics,
+    ];
+
     pub const fn index(self) -> u8 {
         self as u8
     }
 
+    pub const fn key(self) -> Key {
+        Key(11 + self as u32)
+    }
+
     pub const fn from_index(idx: u8) -> Self {
         match idx {
-            1 => Self::Forms,
-            2 => Self::Charts,
-            3 => Self::Layout,
-            4 => Self::Motion,
-            5 => Self::Widgets,
+            1 => Self::Themes,
+            2 => Self::Controls,
+            3 => Self::Views,
+            4 => Self::Inputs,
+            5 => Self::Graphics,
             _ => Self::Overview,
         }
     }
 }
 
-pub mod i18n_keys {
-    use liuli::prelude::TextKey;
-
-    pub const TITLE: TextKey = TextKey(0);
-    pub const TAB_OVERVIEW: TextKey = TextKey(1);
-    pub const TAB_FORMS: TextKey = TextKey(2);
-    pub const TAB_CHARTS: TextKey = TextKey(3);
-    pub const TAB_LAYOUT: TextKey = TextKey(4);
-    pub const BTN_LANG: TextKey = TextKey(5);
-    pub const BTN_THEME: TextKey = TextKey(6);
-    pub const CHK_LIVE: TextKey = TextKey(7);
-    pub const CHK_BRIGHT: TextKey = TextKey(8);
-    pub const CHK_DIAG: TextKey = TextKey(9);
-    pub const RAD_SLIDE_L: TextKey = TextKey(10);
-    pub const RAD_SLIDE_U: TextKey = TextKey(11);
-    pub const RAD_FADE: TextKey = TextKey(12);
-    pub const BTN_PAUSE_LIVE: TextKey = TextKey(13);
-    pub const BTN_RESUME_LIVE: TextKey = TextKey(14);
-    pub const BTN_TRANS_CYCLE: TextKey = TextKey(15);
-    pub const BTN_ADD_TEXT: TextKey = TextKey(16);
-    pub const BTN_ADD_LINE: TextKey = TextKey(17);
-    pub const BTN_DEL: TextKey = TextKey(18);
-    pub const BTN_RESET: TextKey = TextKey(19);
-    pub const STATUS_FMT: TextKey = TextKey(20);
-    pub const BTN_TRANS_SLIDE_L: TextKey = TextKey(21);
-    pub const BTN_TRANS_SLIDE_U: TextKey = TextKey(22);
-    pub const BTN_TRANS_FADE: TextKey = TextKey(23);
-    pub const TAB_MOTION: TextKey = TextKey(24);
-    pub const TAB_WIDGETS: TextKey = TextKey(25);
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+#[repr(u8)]
+pub enum DemoTheme {
+    #[default]
+    Liuli = 0,
+    Md1 = 1,
+    Md2 = 2,
+    Md3 = 3,
+    Ios = 4,
+    Fluent = 5,
 }
 
-pub const EN_ENTRIES: &[&str] = &[
-    "Widget Demo",
-    "Overview",
-    "Forms",
-    "Charts",
-    "Layout",
-    "EN / ZH",
-    "Theme",
-    "Live Sample",
-    "Brightness",
-    "Diagnostics",
-    "Trans: SlideLeft",
-    "Trans: SlideUp",
-    "Trans: Fade",
-    "Pause Live",
-    "Start Live",
-    "Next Transition",
-    "+ Text",
-    "+ Line",
-    "Del",
-    "Reset",
-    "Load: {0}% | Temp: {1}C | MaxNodes: {2}",
-    "Trans: SlideL",
-    "Trans: SlideU",
-    "Trans: Fade",
-    "Motion",
-    "Widgets",
-];
+impl DemoTheme {
+    pub const ALL: [Self; 6] = [
+        Self::Liuli,
+        Self::Md1,
+        Self::Md2,
+        Self::Md3,
+        Self::Ios,
+        Self::Fluent,
+    ];
 
-pub const ZH_ENTRIES: &[&str] = &[
-    "琉璃 UI 演示",
-    "主仪表盘",
-    "表单输入",
-    "数据图表",
-    "网格布局",
-    "中文 / EN",
-    "深色/浅色",
-    "实时采样",
-    "自动亮度",
-    "诊断日志",
-    "左滑切换",
-    "上滑切换",
-    "淡入淡出",
-    "暂停采样",
-    "开启采样",
-    "切换动效",
-    "+ 文本",
-    "+ 新行",
-    "删除",
-    "恢复默认",
-    "负载: {0}% | 温度: {1}°C | 节点上限: {2}",
-    "动效: 左滑",
-    "动效: 上滑",
-    "动效: 淡入",
-    "动效",
-    "控件",
-];
+    pub const fn short_name(self) -> &'static str {
+        match self {
+            Self::Liuli => "Liuli",
+            Self::Md1 => "MD1",
+            Self::Md2 => "MD2",
+            Self::Md3 => "MD3",
+            Self::Ios => "iOS",
+            Self::Fluent => "Fluent",
+        }
+    }
 
-pub const LOCALES: [LocaleTable; 2] = [
-    LocaleTable::new("en", EN_ENTRIES),
-    LocaleTable::new("zh", ZH_ENTRIES),
-];
-
-pub fn verify_locale_entries() -> [&'static [&'static str]; 2] {
-    [EN_ENTRIES, ZH_ENTRIES]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Liuli => Self::Md1,
+            Self::Md1 => Self::Md2,
+            Self::Md2 => Self::Md3,
+            Self::Md3 => Self::Ios,
+            Self::Ios => Self::Fluent,
+            Self::Fluent => Self::Liuli,
+        }
+    }
 }
 
-const DRIVER_OPTIONS: &[&str] = &["ST7789 SPI", "ILI9341 8080", "GC9A01 Round", "RM67162 QSPI"];
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+#[repr(u8)]
+pub enum ModalKind {
+    #[default]
+    None = 0,
+    ThemePicker = 1,
+    Confirm = 2,
+    BottomSheet = 3,
+    NavDrawer = 4,
+}
 
-const CLK_OPTIONS: &[&str] = &[
-    "16 MHz", "33 MHz", "60 MHz", "120 MHz", "200 MHz", "400 MHz",
+impl ModalKind {
+    const fn from_idx(i: usize) -> Self {
+        match i {
+            1 => Self::ThemePicker,
+            2 => Self::Confirm,
+            3 => Self::BottomSheet,
+            4 => Self::NavDrawer,
+            _ => Self::None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+#[repr(u8)]
+pub enum MotionPreset {
+    #[default]
+    Standard = 0,
+    Snappy = 1,
+    Slow = 2,
+    Reduced = 3,
+}
+
+impl MotionPreset {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Standard => Self::Snappy,
+            Self::Snappy => Self::Slow,
+            Self::Slow => Self::Reduced,
+            Self::Reduced => Self::Standard,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+#[repr(u8)]
+pub enum CurvePreset {
+    #[default]
+    Cubic = 0,
+    Back = 1,
+    Bounce = 2,
+    Linear = 3,
+}
+
+impl CurvePreset {
+    pub const ALL: [Self; 4] = [Self::Cubic, Self::Back, Self::Bounce, Self::Linear];
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Cubic => Self::Back,
+            Self::Back => Self::Bounce,
+            Self::Bounce => Self::Linear,
+            Self::Linear => Self::Cubic,
+        }
+    }
+
+    pub const fn easing(self) -> Easing {
+        match self {
+            Self::Cubic => Easing::EaseOutCubic,
+            Self::Back => Easing::EaseOutBack,
+            Self::Bounce => Easing::EaseOutBounce,
+            Self::Linear => Easing::Linear,
+        }
+    }
+}
+
+const PAGE_TRANS_KINDS: [TransitionKind; 6] = [
+    TransitionKind::SlideLeft,
+    TransitionKind::SlideUp,
+    TransitionKind::ZoomIn,
+    TransitionKind::Pop,
+    TransitionKind::Bounce,
+    TransitionKind::Pulse,
 ];
 
-const TABLE_COLS: [TableColumn; 4] = [
-    TableColumn::new("Module", Length::Fill(2), TextAlign::Start),
-    TableColumn::new("Profile", Length::Fill(1), TextAlign::Center),
-    TableColumn::new("Limit", Length::Fill(1), TextAlign::End),
-    TableColumn::new("State", Length::Fill(1), TextAlign::Center),
-];
+fn subpage_rise_frame(p: i16) -> TransitionFrame {
+    let mut f = TransitionFrame::IDENTITY;
+    f.layout.y = ((1000 - i32::from(p)) * 30 / 1000).clamp(-120, 120) as i16;
+    f
+}
 
-const TABLE_ROWS: [&[&str]; 3] = [
-    &["RetainedTree", "cap-128", "128 nodes", "OK"],
-    &["DrawAccel", "SoftAccel", "RGB565 A4", "Active"],
-    &["TouchDriver", "GT911 I2C", "5 pts", "Ready"],
-];
+fn vlist_jump_down_frame(p: i16) -> TransitionFrame {
+    let mut f = TransitionFrame::IDENTITY;
+    f.layout.y = ((1000 - i32::from(p)) * 36 / 1000).clamp(-120, 120) as i16;
+    f
+}
 
-const GRID_TILES: [&str; 8] = [
-    "M1 Capacity",
-    "M2 Grid",
-    "M3 L565",
-    "M4 Forms",
-    "M5 Localization",
-    "M6 Drivers",
-    "M7 Figma",
-    "M8 Simulator",
-];
+fn vlist_jump_up_frame(p: i16) -> TransitionFrame {
+    let mut f = TransitionFrame::IDENTITY;
+    f.layout.y = ((i32::from(p) - 1000) * 36 / 1000).clamp(-120, 120) as i16;
+    f
+}
 
-const SCROLL_CARDS: [(&str, Rgb565); 6] = [
-    ("01 L565 RLE", rgb8(36, 98, 178)),
-    ("02 Gradient", rgb8(28, 128, 120)),
-    ("03 ScrollX", rgb8(116, 76, 176)),
-    ("04 DataTable", rgb8(168, 92, 40)),
-    ("05 Locale", rgb8(48, 126, 74)),
-    ("06 Drivers", rgb8(146, 54, 96)),
-];
+#[derive(Clone, Copy, Debug)]
+pub struct OverviewAnim {
+    pub chart_a: AnimatedSeries<8>,
+    pub chart_b: AnimatedSeries<8>,
+    pub spark: AnimatedSeries<12>,
+}
 
-const CARD_GAP: u16 = 8;
+impl OverviewAnim {
+    pub fn new(chart_a: [i16; 8], chart_b: [i16; 8], spark: [i16; 12]) -> Self {
+        Self {
+            chart_a: AnimatedSeries::new(chart_a),
+            chart_b: AnimatedSeries::new(chart_b),
+            spark: AnimatedSeries::new(spark),
+        }
+    }
 
-struct StackBuf<const N: usize> {
+    pub fn push_sample(
+        &mut self,
+        load: i16,
+        temp: i16,
+        duration_ms: u32,
+        curve: Curve,
+        now: InstantMs,
+    ) {
+        self.chart_a.push_sample(load, duration_ms, curve, now);
+        self.chart_b.push_sample(temp, duration_ms, curve, now);
+        self.spark.push_sample(load, duration_ms, curve, now);
+    }
+
+    pub fn set_load_last(&mut self, load: i16, duration_ms: u32, curve: Curve, now: InstantMs) {
+        self.chart_a.set_last(load, duration_ms, curve, now);
+        self.spark.set_last(load, duration_ms, curve, now);
+    }
+
+    #[inline]
+    pub fn revision(&self) -> u32 {
+        self.chart_a
+            .revision()
+            .wrapping_mul(31)
+            .wrapping_add(self.chart_b.revision())
+            .max(1)
+    }
+}
+
+impl Animation for OverviewAnim {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let mut changed = self.chart_a.advance(now);
+        changed |= self.chart_b.advance(now);
+        changed |= self.spark.advance(now);
+        changed
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.chart_a
+            .next_wakeup(now)
+            .earlier(self.chart_b.next_wakeup(now))
+            .earlier(self.spark.next_wakeup(now))
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        self.chart_a.cancel(now);
+        self.chart_b.cancel(now);
+        self.spark.cancel(now);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FlexPadsAnim {
+    pub pads: [HeroTransition; 3],
+    pub curr: [Rect; 3],
+    pub parent: Rect,
+}
+
+impl FlexPadsAnim {
+    pub const fn new() -> Self {
+        let h = HeroTransition::new(DualCurve::new(
+            Curve::Builtin(Easing::EaseOutCubic),
+            Curve::Builtin(Easing::EaseOutCubic),
+        ));
+        Self {
+            pads: [h; 3],
+            curr: [Rect::ZERO; 3],
+            parent: Rect::ZERO,
+        }
+    }
+
+    pub fn set_easing(&mut self, easing: Easing) {
+        let dc = DualCurve::uniform(Curve::Builtin(easing));
+        for p in &mut self.pads {
+            if !p.active() {
+                *p = HeroTransition::new(dc);
+            }
+        }
+    }
+
+    pub fn start_capture(&mut self, parent: Rect, layout: &LayoutContext<'_>, duration_ms: u32) {
+        self.parent = parent;
+        for i in 0..3 {
+            let key = Key(587 + i as u32);
+            if let Some(r) = layout.current_rect(key) {
+                self.curr[i] = r;
+            }
+            self.pads[i].capture_from_layout(key, layout, duration_ms, true);
+        }
+    }
+
+    pub fn apply(&self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
+        if self.parent.is_empty() {
+            return Ok(());
+        }
+        for i in 0..3 {
+            if self.pads[i].active() && !self.curr[i].is_empty() {
+                self.pads[i].apply(ui, Key(587 + i as u32), self.curr[i], self.parent)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Animation for FlexPadsAnim {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let mut changed = false;
+        for p in &mut self.pads {
+            changed |= p.advance(now);
+        }
+        changed
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.pads[0]
+            .next_wakeup(now)
+            .earlier(self.pads[1].next_wakeup(now))
+            .earlier(self.pads[2].next_wakeup(now))
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        for p in &mut self.pads {
+            p.cancel(now);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollDemoAnim {
+    pub pull: PullToRefresh,
+    pub glow: OverscrollGlow,
+    pub swipes: [SwipeDismiss; 2],
+}
+
+impl ScrollDemoAnim {
+    pub const fn new() -> Self {
+        Self {
+            pull: PullToRefresh::new(40, 72),
+            glow: OverscrollGlow::new(),
+            swipes: [SwipeDismiss::new(64, 150), SwipeDismiss::new(64, 150)],
+        }
+    }
+}
+
+impl Animation for ScrollDemoAnim {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let mut changed = self.pull.advance(now);
+        changed |= self.glow.advance(now);
+        changed |= self.swipes[0].advance(now);
+        changed |= self.swipes[1].advance(now);
+        changed
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.pull
+            .next_wakeup(now)
+            .earlier(self.glow.next_wakeup(now))
+            .earlier(self.swipes[0].next_wakeup(now))
+            .earlier(self.swipes[1].next_wakeup(now))
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        self.pull.cancel(now);
+        self.glow.cancel(now);
+        self.swipes[0].cancel(now);
+        self.swipes[1].cancel(now);
+    }
+}
+
+pub(crate) struct StackBuf<const N: usize> {
     bytes: [u8; N],
     len: usize,
 }
 
 impl<const N: usize> StackBuf<N> {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             bytes: [0; N],
             len: 0,
         }
     }
 
-    fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
     }
 }
@@ -223,170 +444,693 @@ impl<const N: usize> Write for StackBuf<N> {
 #[derive(Clone)]
 pub struct ShowcaseModel {
     pub tab: ShowcaseTab,
-    pub compact: bool,
-    pub samples: Samples,
-    pub motion: liuli_widgets::Motion,
-    pub local_slow: bool,
-    pub indicator_on: bool,
-    pub level: i16,
+    pub view_sub: ViewSub,
+    pub input_sub: InputSub,
+    pub viewport: Size,
     pub locale: LocaleId,
     pub dark: bool,
+    pub theme_style: DemoTheme,
+    pub md3_seed_idx: usize,
+    pub modal: ModalKind,
+    pub closing_modal: ModalKind,
     pub now: InstantMs,
-    pub transition: PageTransition,
-    pub trans_kind: TransitionKind,
-    pub preview: PageTransition,
-    pub preset_index: usize,
+    pub last_spinner_ms: InstantMs,
+    pub last_sample_ms: InstantMs,
+    pub toast_until: Option<InstantMs>,
+    pub refresh_until: Option<InstantMs>,
+
+    // Overview telemetry
     pub live_sample: bool,
     pub load: i16,
     pub temp: i16,
-    pub chk_bright: bool,
-    pub chk_diag: bool,
-    pub dropdown: DropdownState,
-    pub roller: RollerState,
-    pub editor: MultiLineState<160>,
+    pub sample_phase: u16,
+    pub sample_rev: u32,
     pub chart_a: [i16; 8],
     pub chart_b: [i16; 8],
+    pub spark_history: [i16; 12],
+    pub overview_anim: OverviewAnim,
+
+    // Themes & Overlays
+    pub theme_stage_hits: u16,
+    pub theme_stage_checked: bool,
+    pub reveal_anim: Playback,
+    pub modal_presence: OverlayPresence,
+    pub toast_presence: OverlayPresence,
+    pub bottom_sheet: BottomSheet<3>,
+    pub nav_drawer: NavigationDrawer,
+
+    // Controls
+    pub last_button: Option<usize>,
+    pub button_hits: u16,
+    pub icon_idx: usize,
+    pub badge_count: u16,
+    pub level: i16,
+    pub choice_key: Key,
+    pub high_contrast: bool,
+    pub radio_idx: u8,
+
+    // Views (Virtual List + Strip + Menu + Coord Scroll + Table/Flex)
+    pub vlist_offset: i32,
+    pub vlist_selected: u32,
+    pub vlist_jump: PageTransition,
+    pub strip_physics: ScrollPhysics,
+    pub coord_scroll_y: i32,
+    pub menu: MenuState<3>,
+    pub menu_inverse: bool,
+    pub collapsing: CollapsingHeader,
+    pub scroll_anim: ScrollDemoAnim,
+    pub refresh_count: u16,
     pub selected_row: Option<usize>,
     pub justify: Justify,
-    pub grid_selected: usize,
-    pub scroll_physics: ScrollPhysics,
-    pub sample_phase: u16,
-    pub chart_rev: u32,
-    pub banner_rev: u32,
-    pub rich_rev: u32,
+    pub flex_pads: FlexPadsAnim,
+    pub pending_flex_flip: bool,
+
+    // Inputs (IME + Complex scripts + Pickers + MultiLine)
+    pub text_editor: FixedTextEditor<128>,
+    pub ime: ImeState,
+    pub body_font: Lf4Font<'static>,
+    #[cfg(feature = "enhanced")]
+    pub script: usize,
+    #[cfg(feature = "enhanced")]
+    pub shaped: Option<alloc::sync::Arc<liuli::enhanced::field::TextField<'static>>>,
+    pub dropdown: DropdownState,
+    pub dropdown_presence: OverlayPresence,
+    pub roller: RollerState,
+    pub editor: MultiLineState<160>,
+
+    // Graphics & Motion
+    pub gfx_angle: u8,
+    pub gfx_scale: i16,
+    pub gfx_glass: bool,
+    pub gfx_pan: Point,
+    pub gfx_origin: (u8, i16, Point),
+    pub motion: liuli_widgets::Motion,
+    pub motion_preset: MotionPreset,
+    pub curve_preset: CurvePreset,
+    pub page_anim_idx: usize,
+    pub local_slow: bool,
+    pub indicator_on: bool,
+    pub preset_index: usize,
+    pub preview: PageTransition,
+    pub transition: PageTransition,
+    pub sub_transition: PageTransition,
 }
 
 impl ShowcaseModel {
     pub fn new() -> Self {
+        let chart_a = [24, 38, 52, 46, 70, 64, 82, 62];
+        let chart_b = [40, 44, 48, 56, 52, 60, 58, 44];
+        let spark_history = [32, 38, 44, 52, 48, 60, 68, 64, 72, 66, 58, 62];
         Self {
             tab: ShowcaseTab::Overview,
-            compact: false,
-            samples: Samples::new(),
-            motion: liuli_widgets::Motion::STANDARD,
-            local_slow: true,
-            indicator_on: false,
-            level: 35,
+            view_sub: ViewSub::ListSnap,
+            input_sub: InputSub::Keyboard,
+            viewport: Size::new(800, 480),
             locale: LocaleId(1),
             dark: true,
+            theme_style: DemoTheme::Liuli,
+            md3_seed_idx: 0,
+            modal: ModalKind::None,
+            closing_modal: ModalKind::None,
             now: InstantMs(0),
-            transition: PageTransition::IDLE,
-            trans_kind: TransitionKind::SlideLeft,
-            preview: PageTransition::IDLE.with_easing(Easing::Linear),
-            preset_index: 0,
+            last_spinner_ms: InstantMs(0),
+            last_sample_ms: InstantMs(0),
+            toast_until: None,
+            refresh_until: None,
+
             live_sample: true,
             load: 62,
             temp: 44,
-            chk_bright: true,
-            chk_diag: false,
-            dropdown: DropdownState::new(0),
-            roller: RollerState::new(2, true),
-            editor: MultiLineState::from_text("liuli v1 SDK\nM4 MultiLine"),
-            chart_a: [24, 38, 52, 46, 70, 64, 82, 62],
-            chart_b: [40, 44, 48, 56, 52, 60, 58, 44],
-            selected_row: Some(0),
-            justify: Justify::SpaceBetween,
-            grid_selected: 0,
-            scroll_physics: ScrollPhysics::ZERO,
             sample_phase: 0,
-            chart_rev: 1,
-            banner_rev: 1,
-            rich_rev: 1,
+            sample_rev: 1,
+            chart_a,
+            chart_b,
+            spark_history,
+            overview_anim: OverviewAnim::new(chart_a, chart_b, spark_history),
+
+            theme_stage_hits: 0,
+            theme_stage_checked: false,
+            reveal_anim: Playback::IDLE,
+            modal_presence: OverlayPresence::IDLE,
+            toast_presence: OverlayPresence::IDLE,
+            bottom_sheet: BottomSheet::new([0, 172, 276], OverlayPolicy::LightDismiss),
+            nav_drawer: NavigationDrawer::new(260, 1024),
+
+            last_button: Some(0),
+            button_hits: 0,
+            icon_idx: 0,
+            badge_count: 3,
+            level: 35,
+            choice_key: Key(326),
+            high_contrast: false,
+            radio_idx: 0,
+
+            vlist_offset: 0,
+            vlist_selected: 0,
+            vlist_jump: PageTransition::IDLE,
+            strip_physics: ScrollPhysics::ZERO,
+            coord_scroll_y: 0,
+            menu: MenuState::default(),
+            menu_inverse: false,
+            collapsing: CollapsingHeader::new(34, 68),
+            scroll_anim: ScrollDemoAnim::new(),
+            refresh_count: 0,
+            selected_row: Some(0),
+            justify: Justify::SpaceEvenly,
+            flex_pads: FlexPadsAnim::new(),
+            pending_flex_flip: false,
+
+            text_editor: FixedTextEditor::new(),
+            ime: ImeState::new(InputMode::ZhPinyin),
+            body_font: Lf4Font::from_bytes(SHOWCASE_BODY_LF4).expect("showcase body font"),
+            #[cfg(feature = "enhanced")]
+            script: 0,
+            #[cfg(feature = "enhanced")]
+            shaped: None,
+            dropdown: DropdownState::new(0),
+            dropdown_presence: OverlayPresence::IDLE,
+            roller: RollerState::new(2, true),
+            editor: MultiLineState::from_text("琉璃 UI\n文本编辑"),
+
+            gfx_angle: 0,
+            gfx_scale: 85,
+            gfx_glass: false,
+            gfx_pan: Point::zero(),
+            gfx_origin: (0, 85, Point::zero()),
+            motion: liuli_widgets::Motion::STANDARD,
+            motion_preset: MotionPreset::Standard,
+            curve_preset: CurvePreset::Cubic,
+            page_anim_idx: 0,
+            local_slow: true,
+            indicator_on: false,
+            preset_index: 0,
+            preview: PageTransition::IDLE.with_easing(Easing::Linear),
+            transition: PageTransition::IDLE,
+            sub_transition: PageTransition::IDLE,
         }
     }
 
     pub fn for_size(size: Size) -> Self {
-        Self {
-            compact: size.width < 600,
-            ..Self::new()
+        let mut m = Self::new();
+        m.sync_viewport(size);
+        m
+    }
+
+    pub fn sync_viewport(&mut self, size: Size) {
+        self.viewport = size;
+        if !self.bottom_sheet.is_visible() {
+            let max_h = (size.height as i32 * 58 / 100).clamp(138, 276);
+            let mid_h = (size.height as i32 * 36 / 100).clamp(108, 172).min(max_h);
+            self.bottom_sheet = BottomSheet::new([0, mid_h, max_h], OverlayPolicy::LightDismiss);
+            self.bottom_sheet.spring.set_config(self.spring_config());
         }
+    }
+
+    #[inline]
+    pub const fn is_narrow(&self) -> bool {
+        self.viewport.width < 520
+    }
+
+    #[inline]
+    pub const fn scrollable(&self) -> bool {
+        self.viewport.width < 520 || self.viewport.height < 420
+    }
+
+    #[inline]
+    pub const fn show_status_bar(&self) -> bool {
+        !self.is_narrow() && self.viewport.height >= 400
+    }
+
+    #[inline]
+    pub const fn pad(&self) -> u16 {
+        if self.viewport.width < 400 || self.viewport.height < 360 {
+            6
+        } else {
+            8
+        }
+    }
+
+    #[inline]
+    pub const fn gap(&self) -> u16 {
+        if self.viewport.width < 400 || self.viewport.height < 360 {
+            5
+        } else {
+            8
+        }
+    }
+
+    #[inline]
+    pub const fn body_font(&self) -> FontId {
+        if self.viewport.width < 480 {
+            FontId::Small12
+        } else {
+            FontId::Body16
+        }
+    }
+
+    #[inline]
+    pub const fn tab_height(&self) -> u32 {
+        if self.viewport.height < 400 || self.viewport.width < 480 {
+            26
+        } else {
+            32
+        }
+    }
+
+    #[inline]
+    pub const fn util_height(&self) -> u32 {
+        if self.viewport.height < 400 || self.viewport.width < 480 {
+            26
+        } else {
+            30
+        }
+    }
+
+    #[inline]
+    pub const fn content_width(&self) -> u32 {
+        self.viewport.width.saturating_sub(self.pad() as u32 * 2)
+    }
+
+    #[inline]
+    pub const fn content_height(&self) -> u32 {
+        let topbar_h = if self.viewport.width < 440 {
+            if self.viewport.height < 360 {
+                self.tab_height() + self.util_height() + 4
+            } else {
+                self.tab_height() * 2 + self.util_height() + 8
+            }
+        } else if self.viewport.height < 400 {
+            30
+        } else {
+            36
+        };
+        let status_h = if self.show_status_bar() { 32 } else { 0 };
+        self.viewport
+            .height
+            .saturating_sub(topbar_h + status_h + self.pad() as u32 * 2 + 12)
     }
 
     pub const fn page_index(&self) -> u8 {
         self.tab.index()
     }
 
-    fn tr(&self, key: TextKey) -> &'static str {
-        LocaleTable::resolve(&LOCALES, self.locale, key)
+    #[inline]
+    pub const fn variant(&self) -> liuli_themes::ThemeVariant {
+        if self.dark {
+            liuli_themes::ThemeVariant::Dark
+        } else {
+            liuli_themes::ThemeVariant::Light
+        }
     }
 
-    fn card_height(&self) -> Length {
-        if self.compact {
+    #[inline]
+    pub const fn is_zh(&self) -> bool {
+        self.locale.0 == 1
+    }
+
+    #[inline]
+    pub(crate) fn card_height(&self) -> Length {
+        if self.scrollable() {
             Length::Content
         } else {
             Length::Fill(1)
         }
     }
 
-    fn theme(&self) -> Theme {
-        (if self.dark { Theme::DARK } else { Theme::LIGHT }).with_motion(self.motion)
+    #[inline]
+    pub const fn effective_reduced(&self) -> bool {
+        matches!(self.motion_preset, MotionPreset::Reduced) || self.motion.reduced
     }
 
-    fn bump_telemetry_rev(&mut self) {
-        self.chart_rev = self.chart_rev.wrapping_add(1).max(1);
-        self.banner_rev = self.banner_rev.wrapping_add(1).max(1);
+    #[inline]
+    pub const fn curve_easing(&self) -> Easing {
+        self.curve_preset.easing()
     }
 
-    fn push_sample(&mut self) {
-        self.sample_phase = self.sample_phase.wrapping_add(1);
-        let wave_a = ((self.sample_phase.wrapping_mul(17) % 72) + 18) as i16;
-        let wave_b = ((self.sample_phase.wrapping_mul(11).wrapping_add(29) % 58) + 24) as i16;
-        self.load = wave_a;
-        self.temp = wave_b;
-        for i in 0..7 {
-            self.chart_a[i] = self.chart_a[i + 1];
-            self.chart_b[i] = self.chart_b[i + 1];
+    #[inline]
+    pub fn scale_ms(&self, base_ms: u32) -> u32 {
+        if self.effective_reduced() {
+            return 0;
         }
-        self.chart_a[7] = wave_a;
-        self.chart_b[7] = wave_b;
-        self.bump_telemetry_rev();
-    }
-
-    fn load_gauge(&self) -> GaugeSpec {
-        GaugeSpec {
-            min: 0,
-            max: 100,
-            value: self.load,
-            ticks: 9,
-            diameter: 140,
-            label: TextRef::Static("LOAD %"),
+        match self.motion_preset {
+            MotionPreset::Standard => base_ms,
+            MotionPreset::Snappy => (base_ms / 2).max(16),
+            MotionPreset::Slow => (base_ms * 9 / 5).max(16),
+            MotionPreset::Reduced => 0,
         }
     }
 
-    fn temp_gauge(&self) -> GaugeSpec {
-        GaugeSpec {
-            min: 0,
-            max: 120,
-            value: self.temp,
-            ticks: 7,
-            diameter: 140,
-            label: TextRef::Static("TEMP C"),
+    #[inline]
+    pub const fn spring_config(&self) -> SpringConfig {
+        match self.motion_preset {
+            MotionPreset::Snappy => SpringConfig {
+                stiffness: 360,
+                damping: 38,
+                ..SpringConfig::DEFAULT
+            },
+            MotionPreset::Slow => SpringConfig {
+                stiffness: 95,
+                damping: 18,
+                ..SpringConfig::DEFAULT
+            },
+            MotionPreset::Standard | MotionPreset::Reduced => SpringConfig::DEFAULT,
         }
     }
 
-    fn play_page(&mut self, now: InstantMs) {
-        self.transition.play_styled(
-            self.motion,
-            liuli_widgets::TransitionRole::Page,
-            Some(self.motion.page.with_kind(self.trans_kind)),
-            now,
-        );
-    }
-
-    fn switch_tab(&mut self, tab: ShowcaseTab, now: InstantMs) {
-        if self.tab != tab {
-            self.samples.leave();
-            self.tab = tab;
-            if tab == ShowcaseTab::Layout {
-                self.preview = PageTransition::IDLE.with_easing(Easing::Linear);
+    #[inline]
+    pub fn active_modal(&self) -> ModalKind {
+        match self.modal {
+            ModalKind::BottomSheet if !self.bottom_sheet.open => ModalKind::None,
+            ModalKind::NavDrawer if !self.nav_drawer.open => ModalKind::None,
+            ModalKind::ThemePicker | ModalKind::Confirm if !self.modal_presence.is_open() => {
+                ModalKind::None
             }
-            self.dropdown.open = false;
-            self.play_page(now);
+            other => other,
         }
+    }
+
+    pub fn sync_modal_state(&mut self) {
+        let active = self.active_modal();
+        if self.modal != active {
+            self.closing_modal = self.modal;
+            self.modal = active;
+        }
+    }
+
+    #[inline]
+    pub fn rendered_modal(&self) -> ModalKind {
+        let active = self.active_modal();
+        if active != ModalKind::None {
+            return active;
+        }
+        let closing = if self.closing_modal != ModalKind::None {
+            self.closing_modal
+        } else {
+            self.modal
+        };
+        match closing {
+            ModalKind::ThemePicker | ModalKind::Confirm if self.modal_presence.is_mounted() => {
+                closing
+            }
+            ModalKind::BottomSheet if self.bottom_sheet.is_visible() => ModalKind::BottomSheet,
+            ModalKind::NavDrawer if self.nav_drawer.is_visible() => ModalKind::NavDrawer,
+            _ => ModalKind::None,
+        }
+    }
+
+    fn sync_presence_timings(&mut self, now: InstantMs) {
+        let easing = self.curve_easing();
+        self.modal_presence
+            .set_timing(self.scale_ms(180), self.scale_ms(150), easing, now);
+        self.dropdown_presence
+            .set_timing(self.scale_ms(160), self.scale_ms(130), easing, now);
+        self.toast_presence
+            .set_timing(self.scale_ms(180), self.scale_ms(150), easing, now);
+        let cfg = self.spring_config();
+        self.bottom_sheet.spring.set_config(cfg);
+        self.nav_drawer.slide.set_config(cfg);
+    }
+
+    pub fn apply_motion_settings(&mut self, now: InstantMs) {
+        let easing = self.curve_easing();
+        let curve = Curve::Builtin(easing);
+        self.motion = match self.motion_preset {
+            MotionPreset::Standard => liuli_widgets::Motion::STANDARD.with_state_easing(easing),
+            MotionPreset::Snappy => liuli_widgets::Motion::SNAPPY.with_state_easing(easing),
+            MotionPreset::Slow => liuli_widgets::Motion {
+                state_ms: (liuli_widgets::Motion::STANDARD.state_ms * 9 / 5).max(16),
+                press_depth_ms: liuli_widgets::Motion::STANDARD.press_depth_ms * 9 / 5,
+                flip_ms: liuli_widgets::Motion::STANDARD.flip_ms * 9 / 5,
+                page: liuli_widgets::TransitionStyle::new(
+                    TransitionKind::SlideLeft,
+                    liuli_widgets::Motion::STANDARD.page.duration_ms * 9 / 5,
+                    easing,
+                ),
+                ..liuli_widgets::Motion::STANDARD
+            }
+            .with_state_easing(easing),
+            MotionPreset::Reduced => liuli_widgets::Motion::REDUCED,
+        };
+        self.transition = self.transition.with_curve(curve);
+        self.sub_transition = self.sub_transition.with_curve(curve);
+        self.vlist_jump = self.vlist_jump.with_curve(curve);
+        self.sync_presence_timings(now);
+        self.flex_pads.set_easing(easing);
+        if self.effective_reduced() {
+            self.transition.apply_motion(self.motion, now);
+            self.sub_transition.apply_motion(self.motion, now);
+            self.vlist_jump.apply_motion(self.motion, now);
+            self.modal_presence.cancel(now);
+            self.dropdown_presence.cancel(now);
+            self.toast_presence.cancel(now);
+            self.bottom_sheet.cancel(now);
+            self.nav_drawer.cancel(now);
+            self.preview.apply_motion(self.motion, now);
+            self.reveal_anim.finish(now);
+            self.overview_anim.cancel(now);
+            self.flex_pads.cancel(now);
+        }
+    }
+
+    fn cancel_other_modals(&mut self, next: ModalKind, now: InstantMs) {
+        if self.closing_modal != next
+            && matches!(
+                self.closing_modal,
+                ModalKind::ThemePicker | ModalKind::Confirm
+            )
+        {
+            self.modal_presence.cancel(now);
+        }
+        if next != ModalKind::BottomSheet {
+            self.bottom_sheet.cancel(now);
+        }
+        if next != ModalKind::NavDrawer {
+            self.nav_drawer.cancel(now);
+        }
+    }
+
+    fn open_modal(&mut self, kind: ModalKind, now: InstantMs) {
+        self.cancel_other_modals(kind, now);
+        self.sync_presence_timings(now);
+        self.modal = kind;
+        self.closing_modal = kind;
+        self.modal_presence.set_open(true, now);
+    }
+
+    fn close_modal(&mut self, now: InstantMs) {
+        if self.modal != ModalKind::None {
+            self.closing_modal = self.modal;
+            self.modal = ModalKind::None;
+        }
+        self.sync_presence_timings(now);
+        self.modal_presence.set_open(false, now);
+    }
+
+    fn open_bottom_sheet(&mut self, detent: usize, now: InstantMs) {
+        self.cancel_other_modals(ModalKind::BottomSheet, now);
+        self.sync_presence_timings(now);
+        self.modal = ModalKind::BottomSheet;
+        self.closing_modal = ModalKind::BottomSheet;
+        self.bottom_sheet.open_detent(detent, now);
+        if self.effective_reduced() {
+            self.bottom_sheet.cancel(now);
+        }
+    }
+
+    fn close_bottom_sheet(&mut self, now: InstantMs) {
+        self.closing_modal = ModalKind::BottomSheet;
+        self.modal = ModalKind::None;
+        self.bottom_sheet.close(now);
+        if self.effective_reduced() {
+            self.bottom_sheet.cancel(now);
+        }
+    }
+
+    fn open_nav_drawer(&mut self, now: InstantMs) {
+        self.cancel_other_modals(ModalKind::NavDrawer, now);
+        self.sync_presence_timings(now);
+        self.nav_drawer.selected = self.tab.index() as usize;
+        self.modal = ModalKind::NavDrawer;
+        self.closing_modal = ModalKind::NavDrawer;
+        self.nav_drawer.set_open(true, now);
+        if self.effective_reduced() {
+            self.nav_drawer.cancel(now);
+        }
+    }
+
+    fn close_nav_drawer(&mut self, now: InstantMs) {
+        self.closing_modal = ModalKind::NavDrawer;
+        self.modal = ModalKind::None;
+        self.nav_drawer.set_open(false, now);
+        if self.effective_reduced() {
+            self.nav_drawer.cancel(now);
+        }
+    }
+
+    fn show_toast(&mut self, now: InstantMs) {
+        self.toast_until = Some(now.saturating_add(TOAST_DURATION_MS));
+        self.sync_presence_timings(now);
+        self.toast_presence.set_open(true, now);
+    }
+
+    #[inline]
+    pub(crate) fn spinner_ms(&self) -> InstantMs {
+        if self.effective_reduced() {
+            InstantMs(0)
+        } else {
+            self.last_spinner_ms
+        }
+    }
+
+    pub fn theme(&self) -> Theme {
+        let variant = self.variant();
+        let t = match self.theme_style {
+            DemoTheme::Liuli => {
+                let base = if self.dark { Theme::DARK } else { Theme::LIGHT };
+                return base
+                    .with_motion(self.motion)
+                    .with_effects(EffectsConfig::FLAT);
+            }
+            DemoTheme::Md1 => liuli_themes::md1::theme(variant, FontId::Body16),
+            DemoTheme::Md2 => liuli_themes::md2::theme(variant, FontId::Body16),
+            DemoTheme::Md3 => {
+                let seed = liuli_themes::md3::SEED_PRESETS[self.md3_seed_idx % 4].1;
+                liuli_themes::md3::theme(seed, variant, FontId::Body16)
+            }
+            DemoTheme::Ios => liuli_themes::ios::theme(variant, FontId::Body16),
+            DemoTheme::Fluent => liuli_themes::fluent::theme(variant, FontId::Body16),
+        };
+        let state_ms = match self.motion_preset {
+            MotionPreset::Standard => t.motion.state_ms,
+            _ => self.motion.state_ms,
+        };
+        t.with_motion(liuli_widgets::Motion {
+            state_ms,
+            ..self.motion
+        })
+    }
+
+    #[inline]
+    pub(crate) fn accent_fg(&self, theme: Theme) -> Rgb565 {
+        if self.theme_style == DemoTheme::Liuli {
+            theme.background
+        } else {
+            theme.on_accent
+        }
+    }
+
+    pub(crate) fn styled_button(&self, variant: ButtonVariant, theme: Theme) -> NodeProps {
+        let base = theme.button(variant);
+        match self.theme_style {
+            DemoTheme::Md1 | DemoTheme::Md2 | DemoTheme::Md3 => {
+                let ink = if matches!(variant, ButtonVariant::Primary | ButtonVariant::Danger) {
+                    theme.on_accent
+                } else {
+                    theme.accent
+                };
+                with_ink_ripple(base, ink, 220)
+            }
+            _ => base,
+        }
+    }
+
+    fn set_level(&mut self, value: i16) {
+        self.level = value.clamp(0, 100);
+    }
+
+    fn push_sample(&mut self, now: InstantMs) {
+        self.sample_phase = self.sample_phase.wrapping_add(1);
+        let wave = [0, 4, 9, 13, 15, 12, 6, -2, -9, -14, -10, -4];
+        let delta = wave[(self.sample_phase as usize) % wave.len()];
+        let load = (56 + delta).clamp(15, 96);
+        let temp = (42 + delta / 2 + i16::from((self.sample_phase & 3) == 0)).clamp(28, 82);
+        self.load = load;
+        self.temp = temp;
+        self.chart_a.rotate_left(1);
+        self.chart_a[7] = load;
+        self.chart_b.rotate_left(1);
+        self.chart_b[7] = temp;
+        self.spark_history.rotate_left(1);
+        self.spark_history[11] = load;
+        let dur = self.scale_ms(220);
+        let curve = Curve::Builtin(self.curve_easing());
+        self.overview_anim.push_sample(load, temp, dur, curve, now);
+        self.sample_rev = self.sample_rev.wrapping_add(1).max(1);
+    }
+
+    fn start_reveal(&mut self, now: InstantMs) {
+        if !self.effective_reduced() && self.tab == ShowcaseTab::Themes {
+            self.reveal_anim.play(now, Timing::once(self.scale_ms(320)));
+        }
+    }
+
+    #[cfg(feature = "enhanced")]
+    fn ensure_script(&mut self, theme: Theme) {
+        if self.shaped.is_none() {
+            self.refresh_script(theme);
+        }
+    }
+
+    #[cfg(feature = "enhanced")]
+    fn refresh_script(&mut self, theme: Theme) {
+        let text = ["Pier A / سلام कि", "سلام", "कि / A"][self.script];
+        self.shaped = Some(alloc::sync::Arc::new(crate::pages::shaped_field(
+            theme, text,
+        )));
+    }
+
+    pub(crate) fn image_rev(&self) -> u32 {
+        u32::from(self.gfx_angle)
+            | ((self.gfx_scale as u32 - 30) << 8)
+            | (((self.gfx_pan.x + 60) as u32) << 19)
+            | (((self.gfx_pan.y + 30) as u32) << 26)
+    }
+
+    fn leave_tab(&mut self, now: InstantMs) {
+        if self.active_modal() == ModalKind::Confirm {
+            self.close_modal(now);
+        }
+        self.dropdown.open = false;
+        self.dropdown_presence.cancel(now);
+        if self.toast_until.take().is_some() {
+            self.toast_presence.set_open(false, now);
+        }
+        self.text_editor.apply_ime(self.ime.clear_composing());
+        if self.bottom_sheet.open {
+            self.close_bottom_sheet(now);
+        }
+    }
+
+    fn select_tab(&mut self, tab: ShowcaseTab, now: InstantMs) -> Change {
+        if self.tab == tab {
+            return Change::Unchanged;
+        }
+        if self.tab == ShowcaseTab::Overview {
+            self.overview_anim.cancel(now);
+        }
+        self.leave_tab(now);
+        let kind = match self.page_anim_idx % PAGE_TRANS_KINDS.len() {
+            0 => {
+                if tab.index() >= self.tab.index() {
+                    TransitionKind::SlideLeft
+                } else {
+                    TransitionKind::SlideRight
+                }
+            }
+            i => PAGE_TRANS_KINDS[i],
+        };
+        self.tab = tab;
+        self.last_spinner_ms = now;
+        self.last_sample_ms = now;
+        self.transition.start(kind, now, self.scale_ms(180));
+        #[cfg(feature = "enhanced")]
+        if tab == ShowcaseTab::Inputs {
+            let t = self.theme();
+            self.ensure_script(t);
+        }
+        Change::View
     }
 }
-
-const ANIM_PERIOD_MS: u64 = 32;
-const SAMPLE_PERIOD_MS: u64 = 320;
 
 impl Default for ShowcaseModel {
     fn default() -> Self {
@@ -394,574 +1138,36 @@ impl Default for ShowcaseModel {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
 pub enum ShowcaseMsg {
-    SelectTab(ShowcaseTab),
-    SampleAction(UiAction),
-    SamplePointer(Key, PointerEvent),
-    ImageGesture(TransformGesture),
+    Action(UiAction),
+    Pointer(Key, PointerEvent),
+    Transform(TransformGesture),
     ListOffset(i32),
     MenuOffset(Key, i32),
-    SetMotion(liuli_widgets::Motion),
-    ToggleLocal,
-    ToggleIndicator,
-    SetLevel(i16),
-    ToggleLocale,
-    ToggleTheme,
-    LoadDelta(i16),
-    ToggleLive,
-    CycleTransition,
-    Preview(i8),
-    ToggleBright,
-    ToggleDiag,
-    SetTransKind(TransitionKind),
-    DropdownAction(Key),
-    RollerStep(i32),
-    EditorAppendText,
-    EditorNewLine,
-    EditorBackspace,
-    EditorReset,
     EditorText(bool),
-    PushSample,
-    SelectRow(usize),
-    SetJustify(Justify),
-    SelectGrid(usize),
-    StepScroll(i32),
+    ImeText(bool),
 }
 
 pub struct ShowcaseApp;
 
-impl App for ShowcaseApp {
-    type Model = ShowcaseModel;
-    type Msg = ShowcaseMsg;
-    const ADAPTIVE_LAYOUT: bool = true;
-    fn resolve_layout(m: &mut ShowcaseModel, cx: &mut LayoutContext<'_>) -> bool {
-        m.tab == ShowcaseTab::Widgets
-            && m.samples.page == SamplePage::Menu
-            && m.samples.menu_layout(m.theme(), cx)
-    }
-    fn layout_committed(m: &mut ShowcaseModel) {
-        m.samples.menu.layout_committed();
-    }
-    fn local_back(m: &ShowcaseModel, focus: Option<Key>) -> Option<ShowcaseMsg> {
-        if m.tab == ShowcaseTab::Widgets && m.samples.page == SamplePage::Menu {
-            return m.samples.menu_back(focus).map(ShowcaseMsg::SampleAction);
-        }
-        None
-    }
-
-    fn animations(model: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
-        bind(Key(50), &mut model.transition);
-        bind(Key(475), &mut model.preview);
-        model.samples.menu.bind_animation(samples::MENU, bind);
-    }
-
-    fn scroll_controller(model: &mut Self::Model, key: Key) -> Option<&mut ScrollPhysics> {
-        (key == Key(450)).then_some(&mut model.scroll_physics)
-    }
-
-    fn update(model: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
-        match msg {
-            ShowcaseMsg::SampleAction(action) => {
-                let theme = model.theme();
-                model.samples.action(action, now, theme)
-            }
-            ShowcaseMsg::SamplePointer(key, event) => model.samples.pointer(key, event),
-            ShowcaseMsg::ImageGesture(gesture) => model.samples.transform(gesture),
-            ShowcaseMsg::ListOffset(y) => {
-                model.samples.offset = y;
-                Change::View
-            }
-            ShowcaseMsg::MenuOffset(k, y) => model.samples.menu_scroll(k, y),
-            ShowcaseMsg::SetMotion(motion) => {
-                model.motion = motion;
-                model.transition.apply_motion(motion, now);
-                model.preview.apply_motion(motion, now);
-                if motion.reduced {
-                    Animation::cancel(&mut model.scroll_physics, now);
-                }
-                Change::View
-            }
-            ShowcaseMsg::SetLevel(level) => {
-                model.level = level.clamp(0, 100);
-                Change::View
-            }
-            ShowcaseMsg::ToggleLocal => {
-                model.local_slow = !model.local_slow;
-                Change::View
-            }
-            ShowcaseMsg::ToggleIndicator => {
-                model.indicator_on = !model.indicator_on;
-                Change::View
-            }
-            ShowcaseMsg::SelectTab(tab) => {
-                model.switch_tab(tab, now);
-                Change::View
-            }
-            ShowcaseMsg::ToggleLocale => {
-                model.locale = if model.locale.0 == 0 {
-                    LocaleId(1)
-                } else {
-                    LocaleId(0)
-                };
-                model.banner_rev = model.banner_rev.wrapping_add(1).max(1);
-                model.rich_rev = model.rich_rev.wrapping_add(1).max(1);
-                Change::View
-            }
-            ShowcaseMsg::ToggleTheme => {
-                model.dark = !model.dark;
-                #[cfg(feature = "enhanced")]
-                if model.samples.page == SamplePage::Keyboard {
-                    model.samples.refresh_script(model.theme());
-                }
-                model.banner_rev = model.banner_rev.wrapping_add(1).max(1);
-                model.chart_rev = model.chart_rev.wrapping_add(1).max(1);
-                model.rich_rev = model.rich_rev.wrapping_add(1).max(1);
-                Change::View
-            }
-            ShowcaseMsg::LoadDelta(delta) => {
-                model.load = (model.load + delta).clamp(0, 100);
-                model.banner_rev = model.banner_rev.wrapping_add(1).max(1);
-                Change::View
-            }
-            ShowcaseMsg::ToggleLive => {
-                model.live_sample = !model.live_sample;
-                model.banner_rev = model.banner_rev.wrapping_add(1).max(1);
-                Change::View
-            }
-            ShowcaseMsg::Preview(delta) => {
-                let count = TransitionKind::ALL.len() as isize;
-                model.preset_index =
-                    (model.preset_index as isize + isize::from(delta)).rem_euclid(count) as usize;
-                model.preview.play_styled(
-                    model.motion,
-                    liuli_widgets::TransitionRole::Entrance,
-                    Some(
-                        model
-                            .motion
-                            .entrance
-                            .with_kind(TransitionKind::ALL[model.preset_index]),
-                    ),
-                    now,
-                );
-                Change::View
-            }
-            ShowcaseMsg::CycleTransition => {
-                model.trans_kind = match model.trans_kind {
-                    TransitionKind::SlideLeft => TransitionKind::SlideUp,
-                    TransitionKind::SlideUp => TransitionKind::Fade,
-                    _ => TransitionKind::SlideLeft,
-                };
-                model.play_page(now);
-                Change::View
-            }
-            ShowcaseMsg::ToggleBright => {
-                model.chk_bright = !model.chk_bright;
-                Change::View
-            }
-            ShowcaseMsg::ToggleDiag => {
-                model.chk_diag = !model.chk_diag;
-                Change::View
-            }
-            ShowcaseMsg::SetTransKind(kind) => {
-                model.trans_kind = kind;
-                Change::View
-            }
-            ShowcaseMsg::DropdownAction(key) => {
-                if model
-                    .dropdown
-                    .handle_action(key, Key(221), 223, DRIVER_OPTIONS.len())
-                {
-                    Change::View
-                } else {
-                    Change::Unchanged
-                }
-            }
-            ShowcaseMsg::RollerStep(delta) => {
-                if model.roller.step(delta, CLK_OPTIONS.len()) {
-                    Change::View
-                } else {
-                    Change::Unchanged
-                }
-            }
-            ShowcaseMsg::EditorAppendText => {
-                let _ = model.editor.insert_str(" OK");
-                Change::View
-            }
-            ShowcaseMsg::EditorNewLine => {
-                let _ = model.editor.insert_newline();
-                let _ = model.editor.insert_str("STM32H7");
-                Change::View
-            }
-            ShowcaseMsg::EditorBackspace => {
-                model.editor.backspace();
-                Change::View
-            }
-            ShowcaseMsg::EditorReset => {
-                model.editor = MultiLineState::from_text("liuli v1 SDK\nM4 MultiLine");
-                Change::View
-            }
-            ShowcaseMsg::EditorText(changed) => {
-                if changed {
-                    Change::View
-                } else {
-                    Change::Unchanged
-                }
-            }
-            ShowcaseMsg::PushSample => {
-                model.push_sample();
-                Change::View
-            }
-            ShowcaseMsg::SelectRow(row) => {
-                model.selected_row = Some(row);
-                Change::View
-            }
-            ShowcaseMsg::SetJustify(j) => {
-                model.justify = j;
-                Change::View
-            }
-            ShowcaseMsg::SelectGrid(idx) => {
-                model.grid_selected = idx;
-                Change::View
-            }
-            ShowcaseMsg::StepScroll(direction) => {
-                model
-                    .scroll_physics
-                    .scroll_by_stop(direction, now, !model.motion.reduced);
-                Change::View
-            }
-        }
-    }
-
-    fn accepts_text(model: &Self::Model, key: Key) -> bool {
-        (model.tab == ShowcaseTab::Forms && key == Key(240))
-            || (model.tab == ShowcaseTab::Widgets && model.samples.accepts_text(key))
-    }
-
-    fn update_text(
-        model: &mut Self::Model,
-        key: Key,
-        input: TextInput<'_>,
-        now: InstantMs,
-    ) -> Option<Change> {
-        if model.tab == ShowcaseTab::Widgets {
-            return model.samples.text(key, input);
-        }
-        if key != Key(240) {
-            return None;
-        }
-        let changed = model.editor.apply_text(input);
-        Some(Self::update(model, ShowcaseMsg::EditorText(changed), now))
-    }
-
-    fn on_action(model: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
-        let k = ev.key.0;
-        if let Some(tab) = Tabs::new(&page_declarations(model), model.tab)
-            .ok()?
-            .selection(ev)
-        {
-            return Some(ShowcaseMsg::SelectTab(tab));
-        }
-        if model.tab == ShowcaseTab::Widgets && (k >= 700 || ev.kind == ActionKind::Dismiss) {
-            return Some(ShowcaseMsg::SampleAction(ev));
-        }
-        match k {
-            601 => Some(ShowcaseMsg::SetMotion(liuli_widgets::Motion::STANDARD)),
-            602 => Some(ShowcaseMsg::SetMotion(liuli_widgets::Motion::SNAPPY)),
-            603 => Some(ShowcaseMsg::SetMotion(liuli_widgets::Motion::REDUCED)),
-            604 => Some(ShowcaseMsg::ToggleLocal),
-            605 | 606 => Some(ShowcaseMsg::ToggleIndicator),
-            610 => match ev.kind {
-                ActionKind::SetValue(v) => Some(ShowcaseMsg::SetLevel(v)),
-                ActionKind::Adjust(d) => Some(ShowcaseMsg::SetLevel(
-                    model.level.saturating_add(d.saturating_mul(5)),
-                )),
-                _ => None,
-            },
-            612 => Some(ShowcaseMsg::SetLevel(if model.level < 50 {
-                85
-            } else {
-                15
-            })),
-            16 => Some(ShowcaseMsg::ToggleLocale),
-            17 => Some(ShowcaseMsg::ToggleTheme),
-            111 => Some(ShowcaseMsg::LoadDelta(-8)),
-            112 => Some(ShowcaseMsg::LoadDelta(8)),
-            121 => Some(ShowcaseMsg::ToggleLive),
-            132 => Some(ShowcaseMsg::CycleTransition),
-            201 => Some(ShowcaseMsg::ToggleLive),
-            202 => Some(ShowcaseMsg::ToggleBright),
-            203 => Some(ShowcaseMsg::ToggleDiag),
-            211 => Some(ShowcaseMsg::SetTransKind(TransitionKind::SlideLeft)),
-            212 => Some(ShowcaseMsg::SetTransKind(TransitionKind::SlideUp)),
-            213 => Some(ShowcaseMsg::SetTransKind(TransitionKind::Fade)),
-            221 | 223..=226 => Some(ShowcaseMsg::DropdownAction(ev.key)),
-            230 => match ev.kind {
-                ActionKind::Adjust(s) => Some(ShowcaseMsg::RollerStep(i32::from(s))),
-                ActionKind::Activate => Some(ShowcaseMsg::RollerStep(1)),
-                _ => None,
-            },
-            231 => Some(ShowcaseMsg::RollerStep(-1)),
-            232 => Some(ShowcaseMsg::RollerStep(1)),
-            241 => Some(ShowcaseMsg::EditorAppendText),
-            242 => Some(ShowcaseMsg::EditorNewLine),
-            245 => Some(ShowcaseMsg::EditorBackspace),
-            246 => Some(ShowcaseMsg::EditorReset),
-            310 => Some(ShowcaseMsg::PushSample),
-            311 => Some(ShowcaseMsg::ToggleLive),
-            401 => Some(ShowcaseMsg::SetJustify(Justify::Start)),
-            402 => Some(ShowcaseMsg::SetJustify(Justify::Center)),
-            403 => Some(ShowcaseMsg::SetJustify(Justify::End)),
-            404 => Some(ShowcaseMsg::SetJustify(Justify::SpaceBetween)),
-            405 => Some(ShowcaseMsg::SetJustify(Justify::SpaceAround)),
-            406 => Some(ShowcaseMsg::SetJustify(Justify::SpaceEvenly)),
-            421..=428 => Some(ShowcaseMsg::SelectGrid((k - 421) as usize)),
-            471 => Some(ShowcaseMsg::Preview(-1)),
-            472 => Some(ShowcaseMsg::Preview(0)),
-            473 => Some(ShowcaseMsg::Preview(1)),
-            448 => Some(ShowcaseMsg::StepScroll(-1)),
-            449 => Some(ShowcaseMsg::StepScroll(1)),
-            _ if model.tab == ShowcaseTab::Charts && k >= 420 && (k - 420).is_multiple_of(16) => {
-                let row = ((k - 420) / 16) as usize;
-                (row < TABLE_ROWS.len()).then_some(ShowcaseMsg::SelectRow(row))
-            }
-            _ => None,
-        }
-    }
-
-    fn on_scroll(model: &Self::Model, key: Key, offset: i32) -> Option<Self::Msg> {
-        if model.tab == ShowcaseTab::Widgets
-            && model.samples.page == SamplePage::Menu
-            && key.0 >= samples::MENU.0
-        {
-            return Some(ShowcaseMsg::MenuOffset(key, offset));
-        }
-        (model.tab == ShowcaseTab::Widgets && key == samples::LIST)
-            .then_some(ShowcaseMsg::ListOffset(offset))
-    }
-    fn on_pointer(model: &Self::Model, key: Key, event: PointerEvent) -> Option<Self::Msg> {
-        (model.tab == ShowcaseTab::Widgets && samples::captures(key))
-            .then_some(ShowcaseMsg::SamplePointer(key, event))
-    }
-    fn accepts_transform(model: &Self::Model, key: Key) -> bool {
-        model.tab == ShowcaseTab::Widgets && key == samples::IMAGE
-    }
-    fn on_transform(_: &Self::Model, key: Key, gesture: TransformGesture) -> Option<Self::Msg> {
-        (key == samples::IMAGE).then_some(ShowcaseMsg::ImageGesture(gesture))
-    }
-    fn paint_override(
-        _: &Self::Model,
-        key: Key,
-        _: NodeKind,
-        props: &StoredProps,
-        state: PaintState,
-        canvas: &mut WidgetCanvas<'_>,
-    ) -> Result<PaintOverride, BuildError> {
-        if key == samples::TICKS {
-            liuli_widgets::paint_ticked_slider(props, state, 5, canvas)
-        } else {
-            Ok(PaintOverride::Default)
-        }
-    }
-    fn next_deadline(model: &Self::Model, now: InstantMs) -> Option<InstantMs> {
-        let period = if model.motion.reduced {
-            SAMPLE_PERIOD_MS
-        } else {
-            ANIM_PERIOD_MS
-        };
-        model
-            .live_sample
-            .then(|| InstantMs((now.0 / period).saturating_add(1).saturating_mul(period)))
-            .into_iter()
-            .chain(model.samples.toast_until)
-            .min()
-    }
-
-    fn on_timer(model: &mut Self::Model, now: InstantMs) -> Change {
-        let prev_now = model.now;
-        let mut dirty = model.samples.expire(now);
-        if model.live_sample {
-            let sample_due = (now.0 / SAMPLE_PERIOD_MS) != (prev_now.0 / SAMPLE_PERIOD_MS);
-            let anim_due = (now.0 / ANIM_PERIOD_MS) != (prev_now.0 / ANIM_PERIOD_MS);
-            if sample_due {
-                model.push_sample();
-                dirty = true;
-            } else if anim_due && !model.motion.reduced {
-                dirty = true;
-            }
-        }
-        if dirty {
-            model.now = now;
-            Change::View
-        } else {
-            Change::Unchanged
-        }
-    }
-
-    fn view(model: &Self::Model) -> impl Scene {
-        let theme = model.theme();
-        let root_props = NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Fill(1))
-            .padding(EdgeInsets::all(10))
-            .bg(theme.background);
-
-        layout(Key(1), root_props, move |ui| {
-            ui.column(
-                Key(2),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1))
-                    .gap(8),
-                |col| {
-                    let pages = page_declarations(model);
-                    let tabs = Tabs::new(&pages, model.tab)?;
-                    build_topbar(&tabs, model, theme, col)?;
-                    build_content(&tabs, model, theme, col)?;
-                    if !model.compact {
-                        build_footer(model, theme, col)?;
-                    }
-                    Ok(())
-                },
-            )?;
-            if ui.optional(model.tab == ShowcaseTab::Widgets && model.samples.confirm) {
-                liuli_widgets::centered_confirm_dialog(
-                    ui,
-                    [Key(760), Key(761), Key(762), Key(763)],
-                    [TextRef::Static("Reset"), TextRef::Static("Cancel")],
-                    theme,
-                )?;
-            }
-            Ok(())
-        })
-    }
-
-    fn paint_model(
-        model: &Self::Model,
-        key: Key,
-        props: &StoredProps,
-        canvas: &mut WidgetCanvas<'_>,
-    ) -> Result<(), BuildError> {
-        if model.tab == ShowcaseTab::Widgets && key.0 >= 700 {
-            return model.samples.paint(key, props, canvas, model.theme());
-        }
-        match key.0 {
-            131 => paint_spinner(
-                if model.motion.reduced {
-                    InstantMs(0)
-                } else {
-                    model.now
-                },
-                props,
-                canvas,
-            ),
-            606 => paint_meter(props, canvas),
-            100 => paint_gradient_banner(model, props, canvas),
-            110 => paint_gauge(model.load_gauge(), props, canvas),
-            120 => paint_gauge(model.temp_gauge(), props, canvas),
-            130 => paint_gradient_swatch(canvas),
-            140 => paint_summary_rich_text(model, props, canvas),
-            201..=203 => paint_checkbox(props, canvas.state, canvas),
-            211..=213 => paint_radio(props, canvas.state, canvas),
-            230 => paint_roller(CLK_OPTIONS, model.roller, props, canvas.state, canvas),
-            240 => paint_multi_line_editor(&model.editor, props, canvas.state, canvas),
-            301 => {
-                let s0 = ChartSeries {
-                    name: "Load",
-                    color: rgb8(64, 172, 255),
-                    values: &model.chart_a[..5],
-                };
-                let s1 = ChartSeries {
-                    name: "Temp",
-                    color: rgb8(255, 168, 54),
-                    values: &model.chart_b[..5],
-                };
-                paint_bar_chart(&[s0, s1], 0, 100, props, canvas)
-            }
-            302 => {
-                let s0 = ChartSeries {
-                    name: "Load",
-                    color: rgb8(64, 214, 164),
-                    values: &model.chart_a,
-                };
-                let s1 = ChartSeries {
-                    name: "Temp",
-                    color: rgb8(255, 108, 136),
-                    values: &model.chart_b,
-                };
-                paint_multi_line_chart(&[s0, s1], 0, 100, props, canvas)
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
-fn small_btn(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    label: &'static str,
-    width: Length,
-    bg: Rgb565,
-    fg: Rgb565,
-    theme: Theme,
-) -> Result<(), BuildError> {
-    ui.button(
-        key,
-        theme
-            .button(liuli_widgets::ButtonVariant::Surface)
-            .padding(EdgeInsets::ZERO)
-            .width(width)
-            .height(Length::Px(32))
-            .bg(bg)
-            .fg(fg)
-            .border(theme.border, 1)
-            .radius(6)
-            .font(FontId::Body16)
-            .text(TextRef::Static(label))
-            .focusable(true)
-            .clickable(true),
-    )
-}
-
-fn page_declarations(m: &ShowcaseModel) -> [TabPage<ShowcaseTab, ShowcaseModel>; 6] {
-    [
-        TabPage::new(
-            ShowcaseTab::Overview,
-            Key(11),
-            TextRef::Static(m.tr(i18n_keys::TAB_OVERVIEW)),
-            |m, t, ui| page_body(m, t, ui, Key(150), build_tab_overview),
-        ),
-        TabPage::new(
-            ShowcaseTab::Forms,
-            Key(12),
-            TextRef::Static(m.tr(i18n_keys::TAB_FORMS)),
-            |m, t, ui| page_body(m, t, ui, Key(228), build_tab_forms),
-        ),
-        TabPage::new(
-            ShowcaseTab::Charts,
-            Key(13),
-            TextRef::Static(m.tr(i18n_keys::TAB_CHARTS)),
-            |m, t, ui| page_body(m, t, ui, Key(315), build_tab_charts),
-        ),
-        TabPage::new(
-            ShowcaseTab::Layout,
-            Key(14),
-            TextRef::Static(m.tr(i18n_keys::TAB_LAYOUT)),
-            |m, t, ui| page_body(m, t, ui, Key(460), build_tab_layout),
-        ),
-        TabPage::new(
-            ShowcaseTab::Motion,
-            Key(19),
-            TextRef::Static(m.tr(i18n_keys::TAB_MOTION)),
-            motion_page,
-        ),
-        TabPage::new(
-            ShowcaseTab::Widgets,
-            Key(23),
-            TextRef::Static(m.tr(i18n_keys::TAB_WIDGETS)),
-            |m, t, ui| m.samples.view(t, ui, m.locale),
-        ),
-    ]
+pub(crate) fn subtab_theme(theme: Theme) -> Theme {
+    tab_theme(theme, 28).map_parts(|parts| {
+        parts.with_tab(
+            parts
+                .tab
+                .with_indicator_layout(IndicatorLayout {
+                    shape: IndicatorShape::Fill,
+                    edge_offset: 2,
+                    ..IndicatorLayout::UNDERLINE
+                })
+                .with_indicator_color(theme.surface_alt)
+                .with_checked_fg(theme.accent)
+                .with_indicator_inset(2)
+                .with_indicator_radius(6)
+                .with_track_size(0)
+                .with_indicator_motion(IndicatorMotion::Slide),
+        )
+    })
 }
 
 fn tab_theme(theme: Theme, height: u16) -> Theme {
@@ -969,77 +1175,13 @@ fn tab_theme(theme: Theme, height: u16) -> Theme {
         .map_density(|d| liuli_widgets::Density {
             control_height: height,
             spacing: 4,
-            pad_x: 2,
+            pad_x: 4,
             pad_y: 2,
             ..d
         })
         .with_radius(6)
 }
 
-fn build_topbar(
-    tabs: &Tabs<'_, ShowcaseTab, ShowcaseModel>,
-    model: &ShowcaseModel,
-    theme: Theme,
-    ui: &mut Children<'_, '_>,
-) -> Result<(), BuildError> {
-    let t = tab_theme(theme, 34).map_parts(|parts| {
-        parts.with_tab(
-            parts
-                .tab
-                .with_indicator_layout(IndicatorLayout {
-                    span: IndicatorSpan::Content,
-                    thickness: 3,
-                    edge_offset: 2,
-                    ..IndicatorLayout::UNDERLINE
-                })
-                .with_indicator_radius(2)
-                .with_indicator_motion(IndicatorMotion::Slide),
-        )
-    });
-    tabs.header_with(
-        ui,
-        Key(10),
-        TabLayout::Wrap { max_rows: 2 },
-        t,
-        |bar| {
-            bar.label(
-                Key(15),
-                NodeProps::new()
-                    .font(FontId::Small12)
-                    .fg(t.text_muted)
-                    .text(TextRef::Static(model.tr(i18n_keys::TITLE))),
-            )
-        },
-        |bar| {
-            for (key, label) in [(16, i18n_keys::BTN_LANG), (17, i18n_keys::BTN_THEME)] {
-                bar.button(
-                    Key(key),
-                    t.secondary_button()
-                        .width(Length::Content)
-                        .font(FontId::Small12)
-                        .text(TextRef::Static(model.tr(label))),
-                )?;
-            }
-            Ok(())
-        },
-    )
-}
-
-fn build_content(
-    tabs: &Tabs<'_, ShowcaseTab, ShowcaseModel>,
-    model: &ShowcaseModel,
-    theme: Theme,
-    ui: &mut Children<'_, '_>,
-) -> Result<(), BuildError> {
-    let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
-    ui.stack(Key(49), fill, |vp| {
-        tabs.panel(vp, Key(50), fill.gap(8), model, theme)?;
-        model.transition.frame().apply(vp, Key(50))
-    })
-}
-
-// Both panel sizes mount the same page. Only the direction of the sections and
-// the space available for reading them change on the handheld.
 fn page_body(
     model: &ShowcaseModel,
     theme: Theme,
@@ -1047,7 +1189,7 @@ fn page_body(
     scroll_key: Key,
     build: fn(&ShowcaseModel, Theme, &mut Children<'_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
-    if model.compact {
+    if model.scrollable() {
         ui.scroll_y(
             scroll_key,
             NodeProps::new()
@@ -1061,1048 +1203,1684 @@ fn page_body(
     }
 }
 
-fn sections(
+fn page_declarations(model: &ShowcaseModel) -> [TabPage<ShowcaseTab, ShowcaseModel>; 6] {
+    let c = i18n::copy(model.locale);
+    [
+        TabPage::new(
+            ShowcaseTab::Overview,
+            Key(11),
+            TextRef::Static(c.tabs[0]),
+            |m, t, ui| page_body(m, t, ui, Key(100), overview::build),
+        ),
+        TabPage::new(
+            ShowcaseTab::Themes,
+            Key(12),
+            TextRef::Static(c.tabs[1]),
+            |m, t, ui| page_body(m, t, ui, Key(200), themes::build),
+        ),
+        TabPage::new(
+            ShowcaseTab::Controls,
+            Key(13),
+            TextRef::Static(c.tabs[2]),
+            |m, t, ui| page_body(m, t, ui, Key(299), controls::build),
+        ),
+        TabPage::new(
+            ShowcaseTab::Views,
+            Key(14),
+            TextRef::Static(c.tabs[3]),
+            views::build,
+        ),
+        TabPage::new(
+            ShowcaseTab::Inputs,
+            Key(15),
+            TextRef::Static(c.tabs[4]),
+            inputs::build,
+        ),
+        TabPage::new(
+            ShowcaseTab::Graphics,
+            Key(16),
+            TextRef::Static(c.tabs[5]),
+            graphics::build,
+        ),
+    ]
+}
+
+pub(crate) fn menu_theme(t: Theme, inverted: bool) -> Theme {
+    let t = if inverted {
+        t.with_colors(if t.is_dark {
+            Theme::LIGHT.colors
+        } else {
+            Theme::DARK.colors
+        })
+    } else {
+        t
+    };
+    #[cfg(feature = "enhanced")]
+    let t = t.with_motion(liuli_widgets::Motion {
+        page: liuli_widgets::TransitionStyle::new(
+            TransitionKind::FloatUp,
+            260,
+            Easing::EaseOutCubic,
+        ),
+        ..t.motion
+    });
+    t
+}
+
+pub(crate) fn sections(
     model: &ShowcaseModel,
     ui: &mut Children<'_, '_>,
     key: Key,
     props: NodeProps,
     build: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
-    if model.compact {
+    if model.is_narrow() {
         ui.column(key, props.height(Length::Content), build)
     } else {
         ui.row(key, props, build)
     }
 }
 
-fn build_tab_overview(
+fn nav_drawer_items(model: &ShowcaseModel) -> [(Key, TextRef, IconKind); 6] {
+    let c = i18n::copy(model.locale);
+    [
+        (Key(952), TextRef::Static(c.tabs[0]), IconKind::Gauge),
+        (Key(953), TextRef::Static(c.tabs[1]), IconKind::Waveform),
+        (Key(954), TextRef::Static(c.tabs[2]), IconKind::Sliders),
+        (Key(955), TextRef::Static(c.tabs[3]), IconKind::ChevronRight),
+        (Key(956), TextRef::Static(c.tabs[4]), IconKind::Bell),
+        (Key(957), TextRef::Static(c.tabs[5]), IconKind::Diagnostics),
+    ]
+}
+
+fn build_utility_buttons(
     model: &ShowcaseModel,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
-    ui.custom(
-        Key(100),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(56))
-            .fg(theme.text)
-            .accent(theme.accent)
-            .font(FontId::Body16),
-    )?;
-    ui.set_custom_rev(Key(100), model.banner_rev)?;
+    let c = i18n::copy(model.locale);
+    let narrow = model.viewport.width < 440;
+    let h = model.util_height();
 
-    sections(
-        model,
-        ui,
-        Key(105),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(220))
-            .gap(12)
-            .justify(Justify::SpaceEvenly),
-        |cards| {
-            cards.column(
-                Key(106),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(model.card_height())
-                    .padding(EdgeInsets::all(8))
-                    .gap(6)
-                    .align_cross(Align::Center)
-                    .bg(theme.surface)
-                    .border(theme.border, 1)
-                    .radius(8),
-                |c| {
-                    gauge(c, Key(110), model.load_gauge(), theme)?;
-                    c.row(
-                        Key(113),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .justify(Justify::SpaceEvenly),
-                        |r| {
-                            small_btn(
-                                r,
-                                Key(111),
-                                "-8%",
-                                Length::Px(80),
-                                theme.surface_alt,
-                                theme.text,
-                                theme,
-                            )?;
-                            small_btn(
-                                r,
-                                Key(112),
-                                "+8%",
-                                Length::Px(80),
-                                theme.accent,
-                                theme.background,
-                                theme,
-                            )
-                        },
-                    )
-                },
-            )?;
-
-            cards.column(
-                Key(107),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(model.card_height())
-                    .padding(EdgeInsets::all(8))
-                    .gap(6)
-                    .align_cross(Align::Center)
-                    .bg(theme.surface)
-                    .border(theme.border, 1)
-                    .radius(8),
-                |c| {
-                    gauge(c, Key(120), model.temp_gauge(), theme)?;
-                    let lbl = if model.live_sample {
-                        model.tr(i18n_keys::BTN_PAUSE_LIVE)
-                    } else {
-                        model.tr(i18n_keys::BTN_RESUME_LIVE)
-                    };
-                    small_btn(
-                        c,
-                        Key(121),
-                        lbl,
-                        Length::Px(132),
-                        theme.surface_alt,
-                        theme.accent,
-                        theme,
-                    )
-                },
-            )?;
-
-            cards.column(
-                Key(108),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(model.card_height())
-                    .padding(EdgeInsets::all(8))
-                    .gap(8)
-                    .align_cross(Align::Center)
-                    .bg(theme.surface)
-                    .border(theme.border, 1)
-                    .radius(8),
-                |c| {
-                    c.custom(
-                        Key(130),
-                        NodeProps::new()
-                            .width(Length::Px(196))
-                            .height(Length::Px(74)),
-                    )?;
-                    spinner(c, Key(131), 54, model.now, theme)?;
-                    let trans_lbl = match model.trans_kind {
-                        TransitionKind::SlideUp => model.tr(i18n_keys::BTN_TRANS_SLIDE_U),
-                        TransitionKind::Fade => model.tr(i18n_keys::BTN_TRANS_FADE),
-                        _ => model.tr(i18n_keys::BTN_TRANS_SLIDE_L),
-                    };
-                    small_btn(
-                        c,
-                        Key(132),
-                        trans_lbl,
-                        Length::Px(156),
-                        theme.surface_alt,
-                        theme.text,
-                        theme,
-                    )
-                },
-            )
-        },
-    )?;
-
-    ui.column(
-        Key(139),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(model.card_height())
-            .padding(EdgeInsets::symmetric(12, 8))
-            .bg(theme.surface)
-            .border(theme.border, 1)
-            .radius(8),
-        |box_ui| {
-            rich_text(
-                box_ui,
-                Key(140),
-                Length::Fill(1),
-                if model.compact { 108 } else { 54 },
-                theme,
-            )?;
-            box_ui.set_custom_rev(Key(140), model.rich_rev)
-        },
-    )
-}
-
-fn build_tab_forms(
-    model: &ShowcaseModel,
-    theme: Theme,
-    ui: &mut Children<'_, '_>,
-) -> Result<(), BuildError> {
-    let chk_theme = Theme {
-        control_height: 28,
-        ..theme
-    };
-    sections(
-        model,
-        ui,
-        Key(200),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Fill(1))
-            .gap(12),
-        |cols| {
-            cols.column(
-                Key(205),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(model.card_height())
-                    .padding(EdgeInsets::all(8))
-                    .gap(4)
-                    .bg(theme.surface)
-                    .border(theme.border, 1)
-                    .radius(8),
-                |left| {
-                    checkbox(
-                        left,
-                        Key(201),
-                        TextRef::Static(model.tr(i18n_keys::CHK_LIVE)),
-                        model.live_sample,
-                        chk_theme,
-                    )?;
-                    checkbox(
-                        left,
-                        Key(202),
-                        TextRef::Static(model.tr(i18n_keys::CHK_BRIGHT)),
-                        model.chk_bright,
-                        chk_theme,
-                    )?;
-                    checkbox(
-                        left,
-                        Key(203),
-                        TextRef::Static(model.tr(i18n_keys::CHK_DIAG)),
-                        model.chk_diag,
-                        chk_theme,
-                    )?;
-                    radio(
-                        left,
-                        Key(211),
-                        TextRef::Static(model.tr(i18n_keys::RAD_SLIDE_L)),
-                        model.trans_kind == TransitionKind::SlideLeft,
-                        chk_theme,
-                    )?;
-                    radio(
-                        left,
-                        Key(212),
-                        TextRef::Static(model.tr(i18n_keys::RAD_SLIDE_U)),
-                        model.trans_kind == TransitionKind::SlideUp,
-                        chk_theme,
-                    )?;
-                    radio(
-                        left,
-                        Key(213),
-                        TextRef::Static(model.tr(i18n_keys::RAD_FADE)),
-                        model.trans_kind == TransitionKind::Fade,
-                        chk_theme,
-                    )?;
-                    dropdown(
-                        left,
-                        Key(220),
-                        Key(221),
-                        Key(222),
-                        223,
-                        DRIVER_OPTIONS,
-                        model.dropdown,
-                        chk_theme,
-                    )
-                },
-            )?;
-
-            cols.column(
-                Key(229),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(model.card_height())
-                    .padding(EdgeInsets::all(10))
-                    .gap(8)
-                    .bg(theme.surface)
-                    .border(theme.border, 1)
-                    .radius(8),
-                |right| {
-                    right.row(
-                        Key(233),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Px(112))
-                            .gap(10)
-                            .align_cross(Align::Center),
-                        |r| {
-                            roller(
-                                r,
-                                Key(230),
-                                Length::Fill(1),
-                                108,
-                                CLK_OPTIONS,
-                                model.roller,
-                                theme,
-                            )?;
-                            r.column(
-                                Key(234),
-                                NodeProps::new()
-                                    .width(Length::Px(96))
-                                    .height(Length::Content)
-                                    .gap(8),
-                                |btns| {
-                                    small_btn(
-                                        btns,
-                                        Key(231),
-                                        "Prev",
-                                        Length::Fill(1),
-                                        theme.surface_alt,
-                                        theme.text,
-                                        theme,
-                                    )?;
-                                    small_btn(
-                                        btns,
-                                        Key(232),
-                                        "Next",
-                                        Length::Fill(1),
-                                        theme.accent,
-                                        theme.background,
-                                        theme,
-                                    )
-                                },
-                            )
-                        },
-                    )?;
-                    multi_line_editor(right, Key(240), Length::Fill(1), 124, &model.editor, theme)?;
-                    let buttons = |tb: &mut Children<'_, '_>| {
-                        small_btn(
-                            tb,
-                            Key(241),
-                            model.tr(i18n_keys::BTN_ADD_TEXT),
-                            Length::Fill(1),
-                            theme.accent,
-                            theme.background,
-                            theme,
-                        )?;
-                        small_btn(
-                            tb,
-                            Key(242),
-                            model.tr(i18n_keys::BTN_ADD_LINE),
-                            Length::Fill(1),
-                            theme.surface_alt,
-                            theme.text,
-                            theme,
-                        )?;
-                        small_btn(
-                            tb,
-                            Key(245),
-                            model.tr(i18n_keys::BTN_DEL),
-                            Length::Fill(1),
-                            theme.surface_alt,
-                            theme.text,
-                            theme,
-                        )?;
-                        small_btn(
-                            tb,
-                            Key(246),
-                            model.tr(i18n_keys::BTN_RESET),
-                            Length::Fill(1),
-                            theme.surface_alt,
-                            theme.accent,
-                            theme,
-                        )
-                    };
-                    let props = NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(8)
-                        .justify(Justify::SpaceBetween);
-                    if model.compact {
-                        right.grid(Key(247), 2, props, buttons)
-                    } else {
-                        right.row(Key(247), props, buttons)
-                    }
-                },
-            )
-        },
-    )
-}
-
-fn build_tab_charts(
-    model: &ShowcaseModel,
-    theme: Theme,
-    ui: &mut Children<'_, '_>,
-) -> Result<(), BuildError> {
-    sections(
-        model,
-        ui,
-        Key(300),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(156))
-            .gap(12),
-        |r| {
-            r.custom(
-                Key(301),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(if model.compact {
-                        Length::Px(112)
-                    } else {
-                        Length::Fill(1)
-                    })
-                    .bg(theme.surface)
-                    .border(theme.border, 1),
-            )?;
-            r.set_custom_rev(Key(301), model.chart_rev)?;
-            r.custom(
-                Key(302),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(if model.compact {
-                        Length::Px(112)
-                    } else {
-                        Length::Fill(1)
-                    })
-                    .bg(theme.surface)
-                    .border(theme.border, 1),
-            )?;
-            r.set_custom_rev(Key(302), model.chart_rev)
-        },
-    )?;
-
-    sections(
-        model,
-        ui,
-        Key(309),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(36))
-            .gap(10)
-            .justify(Justify::SpaceBetween)
-            .align_cross(Align::Center),
-        |bar| {
-            small_btn(
-                bar,
-                Key(310),
-                "Sample +1",
-                if model.compact {
-                    Length::Fill(1)
-                } else {
-                    Length::Px(130)
-                },
-                theme.accent,
-                theme.background,
-                theme,
-            )?;
-            let live_lbl = if model.live_sample {
-                model.tr(i18n_keys::BTN_PAUSE_LIVE)
-            } else {
-                model.tr(i18n_keys::BTN_RESUME_LIVE)
-            };
-            small_btn(
-                bar,
-                Key(311),
-                live_lbl,
-                if model.compact {
-                    Length::Fill(1)
-                } else {
-                    Length::Px(130)
-                },
-                theme.surface_alt,
-                theme.text,
-                theme,
-            )?;
-            bar.label(
-                Key(312),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .fg(theme.text)
-                    .font(FontId::Body16)
-                    .text(TextRef::Static(if model.compact {
-                        "Charts + DataTable"
-                    } else {
-                        "BarChart + MultiLineChart + DataTable"
-                    })),
-            )
-        },
-    )?;
-
-    let table = |ui: &mut Children<'_, '_>| {
-        data_table(
-            ui,
-            320,
-            &TABLE_COLS,
-            &TABLE_ROWS,
-            model.selected_row,
-            28,
-            theme,
-        )
-    };
-    if model.compact {
-        ui.scroll_x(
-            Key(316),
-            NodeProps::new()
-                .size(Length::Fill(1), Length::Content)
-                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
-            |track| {
-                track.column(
-                    Key(317),
-                    NodeProps::new()
-                        .width(Length::Px(500))
-                        .height(Length::Content),
-                    table,
-                )
-            },
-        )
-    } else {
-        table(ui)
-    }
-}
-
-fn build_tab_layout(
-    model: &ShowcaseModel,
-    theme: Theme,
-    ui: &mut Children<'_, '_>,
-) -> Result<(), BuildError> {
-    let modes = [
-        (401, Justify::Start, "Start"),
-        (402, Justify::Center, "Center"),
-        (403, Justify::End, "End"),
-        (404, Justify::SpaceBetween, "Between"),
-        (405, Justify::SpaceAround, "Around"),
-        (406, Justify::SpaceEvenly, "Evenly"),
-    ];
-
-    let mode_buttons = |r: &mut Children<'_, '_>| {
-        for (k, mode, label) in modes {
-            let sel = model.justify == mode;
-            small_btn(
-                r,
-                Key(k),
-                label,
-                Length::Fill(1),
-                if sel { theme.accent } else { theme.surface_alt },
-                if sel { theme.background } else { theme.text },
-                theme,
-            )?;
-        }
-        Ok(())
-    };
-    let bar = NodeProps::new()
-        .width(Length::Fill(1))
-        .height(Length::Content)
-        .gap(6)
-        .justify(Justify::SpaceBetween);
-    if model.compact {
-        ui.grid(Key(400), 3, bar, mode_buttons)?;
-    } else {
-        ui.row(Key(400), bar, mode_buttons)?;
-    }
-
-    ui.row(
-        Key(410),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(48))
-            .padding(EdgeInsets::symmetric(10, 6))
-            .gap(4)
-            .justify(model.justify)
-            .align_cross(Align::Center)
-            .bg(theme.surface)
-            .border(theme.border, 1)
-            .radius(8),
-        |r| {
-            let colors = [
-                rgb8(42, 138, 224),
-                rgb8(38, 162, 120),
-                rgb8(216, 132, 40),
-                rgb8(168, 72, 184),
-            ];
-            for (i, c) in colors.into_iter().enumerate() {
-                r.label(
-                    Key(411 + i as u32),
-                    NodeProps::new()
-                        .width(Length::Px(if model.compact { 32 } else { 94 }))
-                        .height(Length::Px(32))
-                        .bg(c)
-                        .fg(rgb8(250, 252, 255))
-                        .radius(6)
-                        .font(FontId::Body16)
-                        .text(TextRef::Static(["P1", "P2", "P3", "P4"][i]))
-                        .text_align(TextAlign::Center),
-                )?;
-            }
-            Ok(())
-        },
-    )?;
-
-    ui.grid(
-        Key(420),
-        if model.compact { 2 } else { 4 },
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Content)
-            .gap(8),
-        |g| {
-            for (i, &name) in GRID_TILES.iter().enumerate() {
-                let sel = model.grid_selected == i;
-                g.button(
-                    Key(421 + i as u32),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Px(46))
-                        .padding(EdgeInsets::symmetric(if model.compact { 2 } else { 8 }, 4))
-                        .bg(if sel { theme.accent } else { theme.surface })
-                        .fg(if sel { theme.background } else { theme.text })
-                        .border(theme.border, 1)
-                        .radius(8)
-                        .font(if model.compact {
-                            FontId::Small12
-                        } else {
-                            FontId::Body16
-                        })
-                        .text(TextRef::Static(name))
-                        .focusable(true)
-                        .clickable(true),
-                )?;
-            }
-            Ok(())
-        },
-    )?;
-
-    scroll_strip(model, theme, ui)?;
-    gallery(model, theme, ui)
-}
-
-fn scroll_strip(
-    model: &ShowcaseModel,
-    theme: Theme,
-    ui: &mut Children<'_, '_>,
-) -> Result<(), BuildError> {
-    let (card_width, arrow_width, gap) = if model.compact {
-        (120u16, 40, 4)
-    } else {
-        (150, 52, 8)
-    };
-    ui.row(
-        Key(447),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(74))
-            .gap(gap)
-            .align_cross(Align::Center),
-        |strip| {
-            small_btn(
-                strip,
-                Key(448),
-                "<<",
-                Length::Px(arrow_width),
-                theme.surface_alt,
-                theme.text,
-                theme,
-            )?;
-            strip.scroll_x(
-                Key(450),
-                NodeProps::new()
-                    .scroll_policy(theme.scroll_policy(ScrollPolicy::snap(card_width + CARD_GAP)))
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1))
-                    .padding(EdgeInsets::all(4))
-                    .bg(theme.surface)
-                    .border(theme.border, 1)
-                    .radius(8),
-                |sx| {
-                    sx.row(
-                        Key(451),
-                        NodeProps::new()
-                            .width(Length::Content)
-                            .height(Length::Fill(1))
-                            .gap(CARD_GAP),
-                        |cards| {
-                            for (i, &(label, col)) in SCROLL_CARDS.iter().enumerate() {
-                                cards.label(
-                                    Key(452 + i as u32),
-                                    NodeProps::new()
-                                        .width(Length::Px(card_width.into()))
-                                        .height(Length::Fill(1))
-                                        .bg(col)
-                                        .fg(rgb8(248, 250, 252))
-                                        .radius(6)
-                                        .font(FontId::Body16)
-                                        .text(TextRef::Static(label))
-                                        .text_align(TextAlign::Center),
-                                )?;
-                            }
-                            Ok(())
-                        },
-                    )
-                },
-            )?;
-            small_btn(
-                strip,
-                Key(449),
-                ">>",
-                Length::Px(arrow_width),
-                theme.accent,
-                theme.background,
-                theme,
-            )
-        },
-    )
-}
-
-fn gallery(
-    model: &ShowcaseModel,
-    theme: Theme,
-    ui: &mut Children<'_, '_>,
-) -> Result<(), BuildError> {
-    if model.compact {
-        ui.row(Key(470), row_props(32), |r| {
-            for (k, s) in [(471, "<"), (472, "Replay"), (473, ">")] {
-                small_btn(
-                    r,
-                    Key(k),
-                    s,
-                    Length::Fill(1),
-                    theme.surface_alt,
-                    theme.text,
-                    theme,
-                )?;
-            }
-            Ok(())
-        })?;
-        return stage(model, theme, ui);
-    }
-    ui.row(
-        Key(470),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(62))
-            .align_cross(Align::Center)
-            .gap(8),
-        |row| {
-            small_btn(
-                row,
-                Key(471),
-                "<",
-                Length::Px(52),
-                theme.surface_alt,
-                theme.text,
-                theme,
-            )?;
-            small_btn(
-                row,
-                Key(472),
-                "Replay",
-                Length::Px(92),
-                theme.accent,
-                theme.background,
-                theme,
-            )?;
-            small_btn(
-                row,
-                Key(473),
-                ">",
-                Length::Px(52),
-                theme.surface_alt,
-                theme.text,
-                theme,
-            )?;
-            stage(model, theme, row)
-        },
-    )
-}
-
-fn stage(model: &ShowcaseModel, theme: Theme, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
-    ui.stack(
-        Key(474),
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(62))
-            .bg(theme.surface)
-            .radius(8),
-        |stage| {
-            stage.label(
-                Key(475),
-                NodeProps {
-                    width: Length::Px(148),
-                    height: Length::Px(36),
-                    stack_align: StackAlign::Center,
-                    text_align: TextAlign::Center,
-                    text: TextRef::Static(TransitionKind::ALL[model.preset_index].name()),
-                    ..NodeProps::new()
-                        .bg(theme.accent)
-                        .fg(theme.background)
-                        .radius(8)
-                },
-            )?;
-            model.preview.frame().apply(stage, Key(475))
-        },
-    )
-}
-
-fn row_props(height: u32) -> NodeProps {
-    NodeProps::new()
-        .size(Length::Fill(1), Length::Px(height))
-        .gap(4)
-        .align_cross(Align::Center)
-}
-
-fn motion_page(
-    model: &ShowcaseModel,
-    theme: Theme,
-    ui: &mut Children<'_, '_>,
-) -> Result<(), BuildError> {
-    use liuli_widgets::{Motion, Style, ThemedUi};
-    ui.row(Key(600), row_props(32), |r| {
-        for (k, label, m) in [
-            (601, "Standard", Motion::STANDARD),
-            (602, "Snappy", Motion::SNAPPY),
-            (603, "Reduced", Motion::REDUCED),
-        ] {
-            let active = model.motion == m;
-            small_btn(
-                r,
-                Key(k),
-                label,
-                Length::Fill(1),
-                if active {
-                    theme.accent
-                } else {
-                    theme.surface_alt
-                },
-                if active { theme.background } else { theme.text },
-                theme,
-            )?;
-        }
-        Ok(())
-    })?;
-    small_btn(
-        ui,
-        Key(604),
-        if model.local_slow && model.motion.reduced {
-            "Local 480 ms / Reduced"
-        } else if model.local_slow {
-            "Local timing: 480 ms"
-        } else {
-            "Local timing: inherit"
-        },
-        Length::Fill(1),
-        theme.surface,
-        theme.text,
-        theme,
-    )?;
-    ui.label(
-        Key(607),
-        NodeProps::new()
-            .fg(theme.text)
-            .text(TextRef::Static("Switch and custom meter")),
-    )?;
-    ui.row(Key(608), row_props(48), |r| {
-        let mut scope = ThemedUi::new(r, theme);
-        scope.toggle(Key(605), model.indicator_on)?;
-        let motion = model.local_slow.then_some(
-            theme
-                .motion
-                .with_state_ms(480)
-                .with_state_easing(Easing::Linear),
-        );
-        scope.with_style(
-            Style {
-                motion,
-                ..Style::default()
-            },
-            |local| {
-                let t = local.theme();
-                local.raw().custom(
-                    Key(606),
-                    t.control()
-                        .size(Length::Fill(1), Length::Px(36))
-                        .checked(model.indicator_on)
-                        .clickable(true)
-                        .focusable(true)
-                        .state_motion(t.motion.state(MotionState::Checked, None)),
-                )
-            },
-        )
-    })?;
-    gallery(model, theme, ui)?;
-    let summary = ui.text_fmt(format_args!("Level {}%", model.level))?;
-    ui.label(Key(609), NodeProps::new().fg(theme.text).text(summary))?;
-    ui.row(Key(613), row_props(38), |r| {
-        let mut controls = ThemedUi::new(r, theme);
-        controls.slider_range(Key(610), 0, 100, 5, model.level)?;
-        // The raised button exposes the same press timing to the surface and control painters.
-        let raised = theme.with_effect_tier(liuli_widgets::EffectTier::Depth);
-        let props = raised
-            .button(liuli_widgets::ButtonVariant::Primary)
-            .size(Length::Px(88), Length::Px(32))
+    ui.button(
+        Key(6),
+        model
+            .styled_button(ButtonVariant::Surface, theme)
+            .width(Length::Px(32))
+            .height(Length::Px(h))
             .padding(EdgeInsets::ZERO)
-            .text(TextRef::Static("Step"));
-        controls.raw().button(Key(612), props)?;
-        controls
-            .raw()
-            .decorate(Key(612), raised.elevation(liuli_widgets::Elevation::Raised))
-    })?;
-    ThemedUi::new(ui, theme).progress_bar(Key(611), model.level)
-}
-
-/// An application-defined control uses the same retained progress as the SDK switch.
-fn paint_meter(props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    let sz = canvas.size();
-    let w = sz.width.saturating_sub(8);
-    let y = sz.height.saturating_sub(12) as i32 / 2;
-    canvas.rounded_rect(
-        Rect::new(4, y, w, 12),
-        props.bg().unwrap_or(props.fg),
-        6,
-        Some(props.fg),
-        1,
+            .icon(IconKind::Sliders),
     )?;
-    let fill = (u64::from(w.saturating_sub(4)) * canvas.state.anim_progress.clamp(0, 1000) as u64
-        / 1000) as u32;
-    if fill > 0 {
-        canvas.rounded_rect(Rect::new(6, y + 2, fill, 8), props.accent, 4, None, 0)?;
+    ui.button(
+        Key(7),
+        model
+            .styled_button(ButtonVariant::Secondary, theme)
+            .width(if narrow {
+                Length::Fill(1)
+            } else {
+                Length::Content
+            })
+            .height(Length::Px(h))
+            .padding(EdgeInsets::symmetric(6, 0))
+            .font(FontId::Small12)
+            .text(TextRef::Static(if model.dark {
+                c.dark_label
+            } else {
+                c.light_label
+            })),
+    )?;
+    ui.button(
+        Key(8),
+        model
+            .styled_button(ButtonVariant::Secondary, theme)
+            .width(if narrow {
+                Length::Fill(1)
+            } else {
+                Length::Content
+            })
+            .height(Length::Px(h))
+            .padding(EdgeInsets::symmetric(6, 0))
+            .font(FontId::Small12)
+            .text(TextRef::Static(c.lang_label)),
+    )?;
+    let theme_lbl = if model.is_zh() && model.theme_style == DemoTheme::Liuli {
+        i18n::THEME_ZH_NAMES[0]
+    } else {
+        model.theme_style.short_name()
+    };
+    ui.button(
+        Key(9),
+        model
+            .styled_button(ButtonVariant::Primary, theme)
+            .width(if narrow {
+                Length::Fill(1)
+            } else {
+                Length::Content
+            })
+            .height(Length::Px(h))
+            .padding(EdgeInsets::symmetric(8, 0))
+            .font(FontId::Small12)
+            .text(TextRef::Static(theme_lbl)),
+    )?;
+    if model.theme_style == DemoTheme::Fluent && model.rendered_modal() == ModalKind::None {
+        ui.set_proximity_hover(Key(7), 72)?;
+        ui.set_proximity_hover(Key(8), 72)?;
+        ui.set_proximity_hover(Key(9), 72)?;
     }
     Ok(())
 }
 
-fn build_footer(
+fn build_topbar(
+    tabs: &Tabs<'_, ShowcaseTab, ShowcaseModel>,
     model: &ShowcaseModel,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
+    let mut t = tab_theme(theme, model.tab_height() as u16).map_parts(|parts| {
+        if model.theme_style == DemoTheme::Ios {
+            parts.with_tab(
+                parts
+                    .tab
+                    .with_indicator_layout(IndicatorLayout {
+                        shape: IndicatorShape::Fill,
+                        edge_offset: 2,
+                        ..IndicatorLayout::UNDERLINE
+                    })
+                    .with_indicator_color(theme.surface_alt)
+                    .with_checked_fg(theme.accent)
+                    .with_indicator_inset(2)
+                    .with_indicator_radius(7)
+                    .with_track_size(0)
+                    .with_indicator_motion(IndicatorMotion::Fade),
+            )
+        } else {
+            parts.with_tab(
+                parts
+                    .tab
+                    .with_indicator_layout(IndicatorLayout {
+                        span: IndicatorSpan::Content,
+                        thickness: 3,
+                        edge_offset: 2,
+                        ..IndicatorLayout::UNDERLINE
+                    })
+                    .with_indicator_radius(2)
+                    .with_indicator_motion(IndicatorMotion::Slide),
+            )
+        }
+    });
+    if model.viewport.width < 520 || model.viewport.height < 400 {
+        t.typography.body = FontId::Small12;
+        t.font = FontId::Small12;
+    }
+
+    if model.viewport.width < 440 {
+        let tab_layout = if model.viewport.height < 360 {
+            TabLayout::Scroll
+        } else {
+            TabLayout::Wrap { max_rows: 2 }
+        };
+        ui.column(
+            Key(3),
+            NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Content)
+                .gap(4),
+            |bar| {
+                // Keep Key(11) first in tree order (`startup_focus` regression invariant).
+                tabs.header(bar, Key(10), tab_layout, t)?;
+                bar.row(
+                    Key(4),
+                    NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Content)
+                        .gap(4)
+                        .align_cross(Align::Center),
+                    |utils| build_utility_buttons(model, theme, utils),
+                )
+            },
+        )
+    } else {
+        ui.row(
+            Key(3),
+            NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Px(if model.viewport.height < 400 {
+                    30
+                } else {
+                    36
+                }))
+                .gap(6)
+                .align_cross(Align::Center),
+            |bar| {
+                // Keep TabBar(Key(10)) first so Key(11) is initial focus target!
+                tabs.header(bar, Key(10), TabLayout::Scroll, t)?;
+                build_utility_buttons(model, theme, bar)
+            },
+        )?;
+        #[cfg(feature = "enhanced")]
+        if model.theme_style == DemoTheme::Ios && model.rendered_modal() == ModalKind::None {
+            ui.decorate(
+                Key(3),
+                liuli_themes::ios::vibrant_bar_surface(model.variant()),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn build_status_bar(
+    model: &ShowcaseModel,
+    theme: Theme,
+    ui: &mut Children<'_, '_>,
+) -> Result<(), BuildError> {
+    let zh = model.is_zh();
+    let mode = match (zh, model.dark) {
+        (true, true) => "深色",
+        (true, false) => "浅色",
+        (false, true) => "Dark",
+        (false, false) => "Light",
+    };
+    let theme_name = if zh && model.theme_style == DemoTheme::Liuli {
+        i18n::THEME_ZH_NAMES[0]
+    } else {
+        model.theme_style.short_name()
+    };
+    let left_text = ui.text_fmt(format_args!(
+        "{} · {} ({}) · {}x{}",
+        if zh { "琉璃演示" } else { "Liuli UI" },
+        theme_name,
+        mode,
+        model.viewport.width,
+        model.viewport.height
+    ))?;
     ui.row(
         Key(20),
         NodeProps::new()
             .width(Length::Fill(1))
-            .height(Length::Px(32))
+            .height(Length::Px(26))
             .padding(EdgeInsets::symmetric(10, 0))
             .justify(Justify::SpaceBetween)
             .align_cross(Align::Center)
             .bg(theme.surface)
             .border(theme.border, 1)
-            .radius(6),
-        |ft| {
-            let mut status = StackBuf::<80>::new();
-            let _ = format_template(
-                &mut status,
-                model.tr(i18n_keys::STATUS_FMT),
-                &[&model.load, &model.temp, &MAX_NODES],
-            );
-            let status_ref = ft.text_fmt(format_args!("{}", status.as_str()))?;
-            ft.label(
+            .radius(theme.shape.radius_sm.min(6)),
+        |row| {
+            row.label(
                 Key(21),
                 NodeProps::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text)
-                    .font(FontId::Body16)
-                    .text(status_ref),
-            )?;
-            ft.label(
-                Key(22),
-                NodeProps::new()
-                    .width(Length::Px(190))
-                    .height(Length::Content)
-                    .fg(theme.accent)
                     .font(FontId::Small12)
-                    .text(TextRef::Static("FK743M2 800x480 | GT911")),
+                    .text(left_text),
             )
         },
     )
 }
 
-fn paint_gradient_banner(
+fn build_theme_picker_modal(
     model: &ShowcaseModel,
-    props: &StoredProps,
-    canvas: &mut WidgetCanvas<'_>,
+    theme: Theme,
+    ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
-    let sz = canvas.size();
-    let (c0, c1) = if model.dark {
-        (rgb8(24, 72, 148), rgb8(18, 128, 118))
+    let zh = model.is_zh();
+    let c = i18n::copy(model.locale);
+    let card_w = (model.viewport.width * 7 / 10).clamp(216, 440);
+    let cols = if model.viewport.width < 340 { 2 } else { 3 };
+    ui.overlay(
+        Key(900),
+        model.modal_presence.policy(OverlayPolicy::LightDismiss),
+        NodeProps {
+            width: Length::Fill(1),
+            height: Length::Fill(1),
+            enabled: model.modal_presence.is_open(),
+            overlay_color: theme.overlay,
+            overlay_alpha: model
+                .modal_presence
+                .scrim_alpha(theme.interaction.modal_scrim_alpha),
+            ..NodeProps::new()
+        },
+        |ov| {
+            ov.column(
+                Key(901),
+                NodeProps {
+                    width: Length::Px(card_w),
+                    height: Length::Content,
+                    padding: EdgeInsets::all(12),
+                    gap: 8,
+                    align_cross: Align::Stretch,
+                    bg: Some(theme.colors.surface_floating),
+                    border_color: Some(theme.border),
+                    border_width: theme.shape.border_width.max(1),
+                    radius: theme.shape.radius_lg.max(8),
+                    smooth_corners: model.theme_style == DemoTheme::Ios,
+                    ..NodeProps::new()
+                },
+                |col| {
+                    col.grid(
+                        Key(905),
+                        cols,
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(6),
+                        |grid| {
+                            for (i, &style) in DemoTheme::ALL.iter().enumerate() {
+                                let active = model.theme_style == style;
+                                let label = if zh {
+                                    i18n::THEME_ZH_NAMES[i]
+                                } else {
+                                    i18n::THEME_EN_NAMES[i]
+                                };
+                                grid.button(
+                                    Key(910 + i as u32),
+                                    model
+                                        .styled_button(
+                                            if active {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Secondary
+                                            },
+                                            theme,
+                                        )
+                                        .width(Length::Fill(1))
+                                        .height(Length::Px(32))
+                                        .padding(EdgeInsets::ZERO)
+                                        .font(FontId::Small12)
+                                        .text(TextRef::Static(label)),
+                                )?;
+                            }
+                            Ok(())
+                        },
+                    )?;
+                    col.grid(
+                        Key(907),
+                        2,
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(6),
+                        |grid| {
+                            grid.button(
+                                Key(925),
+                                model
+                                    .styled_button(ButtonVariant::Secondary, theme)
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(28))
+                                    .padding(EdgeInsets::ZERO)
+                                    .font(FontId::Small12)
+                                    .text(TextRef::Static(if model.dark {
+                                        c.light_label
+                                    } else {
+                                        c.dark_label
+                                    })),
+                            )?;
+                            let speeds = if zh {
+                                &i18n::MOTION_SPEED_ZH
+                            } else {
+                                &i18n::MOTION_SPEED_EN
+                            };
+                            let spd_lbl = grid.text_fmt(format_args!(
+                                "{}{}",
+                                if zh { "动效:" } else { "Speed:" },
+                                speeds[model.motion_preset as usize]
+                            ))?;
+                            grid.button(
+                                Key(920),
+                                model
+                                    .styled_button(ButtonVariant::Secondary, theme)
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(28))
+                                    .padding(EdgeInsets::ZERO)
+                                    .font(FontId::Small12)
+                                    .text(spd_lbl),
+                            )?;
+                            let crv_lbl = grid.text_fmt(format_args!(
+                                "{}{}",
+                                if zh { "态:" } else { "Curve:" },
+                                i18n::CURVE_NAMES[model.curve_preset as usize]
+                            ))?;
+                            grid.button(
+                                Key(921),
+                                model
+                                    .styled_button(ButtonVariant::Secondary, theme)
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(28))
+                                    .padding(EdgeInsets::ZERO)
+                                    .font(FontId::Small12)
+                                    .text(crv_lbl),
+                            )?;
+                            grid.button(
+                                Key(926),
+                                model
+                                    .styled_button(ButtonVariant::Primary, theme)
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(28))
+                                    .padding(EdgeInsets::ZERO)
+                                    .font(FontId::Small12)
+                                    .text(TextRef::Static(c.close_btn)),
+                            )
+                        },
+                    )
+                },
+            )?;
+            model.modal_presence.apply_dialog(ov, Key(901))
+        },
+    )
+}
+
+fn build_bottom_sheet_modal(
+    model: &ShowcaseModel,
+    theme: Theme,
+    ui: &mut Children<'_, '_>,
+) -> Result<(), BuildError> {
+    let c = i18n::copy(model.locale);
+    let vw = model.viewport.width.clamp(180, u16::MAX as u32) as u16;
+    model
+        .bottom_sheet
+        .view(ui, [Key(940), Key(941), Key(942)], vw, theme, |panel| {
+            panel.label(
+                Key(943),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .fg(theme.text)
+                    .font(FontId::Body16)
+                    .text_align(TextAlign::Center)
+                    .text(TextRef::Static(c.sheet_title)),
+            )?;
+            panel.label(
+                Key(944),
+                theme
+                    .caption()
+                    .text_align(TextAlign::Center)
+                    .text(TextRef::Static(c.sheet_hint)),
+            )?;
+            panel.row(
+                Key(945),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .gap(8),
+                |r| {
+                    for (i, &lbl) in c.sheet_detents.iter().enumerate() {
+                        let active = model.bottom_sheet.spring.active_detent() == i;
+                        r.button(
+                            Key(946 + i as u32),
+                            model
+                                .styled_button(
+                                    if active {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Secondary
+                                    },
+                                    theme,
+                                )
+                                .width(Length::Fill(1))
+                                .height(Length::Px(32))
+                                .padding(EdgeInsets::ZERO)
+                                .font(FontId::Small12)
+                                .text(TextRef::Static(lbl)),
+                        )?;
+                    }
+                    Ok(())
+                },
+            )
+        })
+}
+
+fn build_nav_drawer_modal(
+    model: &ShowcaseModel,
+    theme: Theme,
+    ui: &mut Children<'_, '_>,
+) -> Result<(), BuildError> {
+    let items = nav_drawer_items(model);
+    let c = i18n::copy(model.locale);
+    let panel_w = (model.viewport.width * 3 / 4).clamp(180, 260);
+    let drawer_max = i32::from(model.nav_drawer.drawer_w.max(1));
+    let slide_val = model.nav_drawer.slide.value().clamp(0, drawer_max);
+    let open_px = (slide_val * panel_w as i32 / drawer_max).clamp(0, panel_w as i32);
+    let dx = (open_px - panel_w as i32) as i16;
+    let policy = if model.nav_drawer.open {
+        OverlayPolicy::LightDismiss
     } else {
-        (rgb8(54, 124, 224), rgb8(32, 168, 148))
+        OverlayPolicy::Modeless
     };
-    canvas.gradient_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        c0,
-        c1,
-        GRADIENT_HORIZONTAL,
-        10,
-    )?;
-
-    let mut line = StackBuf::<96>::new();
-    if model.compact {
-        let _ = write!(line, "Load {}%  Temp {} C", model.load, model.temp);
-    } else {
-        let _ = format_template(
-            &mut line,
-            model.tr(i18n_keys::STATUS_FMT),
-            &[&model.load, &model.temp, &MAX_NODES],
-        );
-    }
-    let _ = props;
-    canvas.text(
-        Rect::new(14, 16, sz.width.saturating_sub(28), 24),
-        line.as_str(),
-        rgb8(248, 252, 255),
-        FontId::Body16,
-        TextAlign::Start,
+    let max_a = i32::from(theme.interaction.modal_scrim_alpha);
+    let overlay_alpha = ((max_a * slide_val + drawer_max / 2) / drawer_max).clamp(0, 15) as u8;
+    ui.overlay(
+        Key(950),
+        policy,
+        NodeProps {
+            width: Length::Fill(1),
+            height: Length::Fill(1),
+            enabled: model.nav_drawer.open,
+            stack_align: StackAlign::CenterStart,
+            overlay_color: theme.overlay,
+            overlay_alpha,
+            ..NodeProps::new()
+        },
+        |ov| {
+            ov.column(
+                Key(951),
+                NodeProps {
+                    width: Length::Px(panel_w),
+                    height: Length::Fill(1),
+                    padding: EdgeInsets::all(10),
+                    gap: 6,
+                    bg: Some(theme.colors.surface_floating),
+                    border_color: Some(theme.colors.border_strong),
+                    border_width: theme.shape.border_width.max(1),
+                    align_cross: Align::Stretch,
+                    ..NodeProps::new()
+                },
+                |drawer| {
+                    drawer.label(
+                        Key(959),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .fg(theme.accent)
+                            .font(FontId::Body16)
+                            .text(TextRef::Static(c.drawer_title)),
+                    )?;
+                    for (i, &(k, label, icon)) in items.iter().enumerate() {
+                        let sel = i == model.tab.index() as usize;
+                        drawer.button(
+                            k,
+                            model
+                                .styled_button(
+                                    if sel {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Surface
+                                    },
+                                    theme,
+                                )
+                                .height(Length::Px(32))
+                                .padding(EdgeInsets::symmetric(8, 0))
+                                .font(FontId::Small12)
+                                .icon(icon)
+                                .text_align(TextAlign::Start)
+                                .text(label)
+                                .checked(sel),
+                        )?;
+                    }
+                    drawer.button(
+                        Key(958),
+                        model
+                            .styled_button(ButtonVariant::Outline, theme)
+                            .height(Length::Px(30))
+                            .padding(EdgeInsets::ZERO)
+                            .font(FontId::Small12)
+                            .text(TextRef::Static(c.close_btn)),
+                    )
+                },
+            )?;
+            if dx != 0 {
+                ov.set_offset(Key(951), dx, 0)?;
+            }
+            Ok(())
+        },
     )
 }
 
-fn paint_gradient_swatch(canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    let sz = canvas.size();
-    let half = (sz.width.saturating_sub(8)) / 2;
-    if half == 0 {
-        return Ok(());
-    }
-    canvas.gradient_rect(
-        Rect::new(0, 0, half, sz.height),
-        rgb8(220, 72, 116),
-        rgb8(64, 120, 240),
-        GRADIENT_DIAGONAL,
-        8,
-    )?;
-    canvas.gradient_rect(
-        Rect::new((half + 8) as i32, 0, half, sz.height),
-        rgb8(42, 184, 128),
-        rgb8(24, 72, 128),
-        GRADIENT_VERTICAL,
-        8,
-    )?;
-    canvas.text(
-        Rect::new(4, 24, half.saturating_sub(8), 20),
-        "DIAG",
-        rgb8(255, 255, 255),
-        FontId::Small12,
-        TextAlign::Center,
-    )?;
-    canvas.text(
-        Rect::new((half + 12) as i32, 24, half.saturating_sub(8), 20),
-        "VERT",
-        rgb8(255, 255, 255),
-        FontId::Small12,
-        TextAlign::Center,
-    )
-}
+impl App for ShowcaseApp {
+    type Model = ShowcaseModel;
+    type Msg = ShowcaseMsg;
 
-fn paint_summary_rich_text(
-    model: &ShowcaseModel,
-    props: &StoredProps,
-    canvas: &mut WidgetCanvas<'_>,
-) -> Result<(), BuildError> {
-    let spans = [
-        TextSpan::new("SDK Showcase: ").with_color(props.accent),
-        TextSpan::new("Component UI ").with_underline(true),
-        TextSpan::new("| Justify/Grid/ScrollX | GradientRect | LocaleTable("),
-        TextSpan::new(if model.locale.0 == 0 { "EN" } else { "ZH" }).with_color(rgb8(64, 214, 152)),
-        TextSpan::new(") | Drivers(ST7789/GT911)"),
-    ];
-    paint_rich_text(&spans, props, canvas)
+    const ADAPTIVE_LAYOUT: bool = true;
+    const NESTED_SCROLL: bool = true;
+
+    fn resolve_layout(model: &mut Self::Model, layout: &mut LayoutContext<'_>) -> bool {
+        if let Some(root) = layout.current_rect(Key(1))
+            && !root.is_empty()
+            && root.size() != model.viewport
+        {
+            model.sync_viewport(root.size());
+            return true;
+        }
+        if core::mem::take(&mut model.pending_flex_flip) && !model.effective_reduced() {
+            let dur = model.scale_ms(220);
+            if let Some(parent) = layout.current_rect(Key(586)) {
+                model.flex_pads.start_capture(parent, layout, dur);
+                return true;
+            }
+        }
+        if model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::Menu {
+            let val = model.level.clamp(0, 100) as u8;
+            let theme = menu_theme(model.theme(), model.menu_inverse);
+            liuli_menu_demo::with_menu(model.is_zh(), val, model.menu_inverse, |m| {
+                m.resolve_layout(&mut model.menu, theme, layout)
+            })
+        } else {
+            false
+        }
+    }
+
+    fn local_back(model: &Self::Model, focus: Option<Key>) -> Option<Self::Msg> {
+        if model.active_modal() != ModalKind::None {
+            return None;
+        }
+        if model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::Menu {
+            let val = model.level.clamp(0, 100) as u8;
+            return liuli_menu_demo::with_menu(false, val, model.menu_inverse, |m| {
+                m.can_back(&model.menu, focus)
+                    .then_some(ShowcaseMsg::Action(UiAction {
+                        key: m.back_key(),
+                        kind: ActionKind::Dismiss,
+                    }))
+            });
+        }
+        None
+    }
+
+    fn page_id(model: &Self::Model) -> u8 {
+        model.tab.index()
+    }
+
+    fn page_restore(model: &Self::Model, page: u8) -> PageRestore {
+        if ShowcaseTab::from_index(page) == ShowcaseTab::Views
+            && model.view_sub == ViewSub::ListSnap
+        {
+            PageRestore {
+                scroll_key: Some(Key(720)),
+                scroll_y: model.vlist_offset,
+                focus_key: Some(Key(2000 + model.vlist_selected)),
+            }
+        } else {
+            PageRestore::default()
+        }
+    }
+
+    fn animations(model: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+        bind(Key(50), &mut model.transition);
+        bind(Key(475), &mut model.preview);
+        bind(Key(940), &mut model.bottom_sheet);
+        bind(Key(950), &mut model.nav_drawer);
+        bind(Key(530), &mut model.scroll_anim);
+        bind(Key(260), &mut model.reveal_anim);
+        bind(Key(101), &mut model.overview_anim);
+        let sub_key = match model.tab {
+            ShowcaseTab::Inputs => Key(705),
+            _ => Key(405),
+        };
+        bind(sub_key, &mut model.sub_transition);
+        bind(Key(720), &mut model.vlist_jump);
+        bind(Key(586), &mut model.flex_pads);
+        let modal_key = match model.rendered_modal() {
+            ModalKind::Confirm => Key(931),
+            _ => Key(901),
+        };
+        bind(modal_key, &mut model.modal_presence);
+        bind(Key(751), &mut model.dropdown_presence);
+        bind(Key(51), &mut model.toast_presence);
+    }
+
+    fn scroll_controller(model: &mut Self::Model, key: Key) -> Option<&mut ScrollPhysics> {
+        (model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::ListSnap && key == Key(450))
+            .then_some(&mut model.strip_physics)
+    }
+
+    fn on_pre_scroll(
+        model: &mut Self::Model,
+        scroll_key: Key,
+        delta: i32,
+        _phase: ScrollPhase,
+        _now: InstantMs,
+    ) -> (i32, Change) {
+        if model.tab == ShowcaseTab::Views
+            && model.view_sub == ViewSub::CoordScroll
+            && scroll_key == Key(530)
+        {
+            model.collapsing.on_pre_scroll(delta, model.coord_scroll_y)
+        } else {
+            (0, Change::Unchanged)
+        }
+    }
+
+    fn on_scroll_update(model: &mut Self::Model, update: ScrollUpdate, _now: InstantMs) -> Change {
+        if model.tab == ShowcaseTab::Views
+            && model.view_sub == ViewSub::CoordScroll
+            && update.key == Key(530)
+        {
+            model.coord_scroll_y = update.offset;
+        }
+        Change::Unchanged
+    }
+
+    fn on_overscroll(
+        model: &mut Self::Model,
+        scroll_key: Key,
+        unconsumed_delta: i32,
+        at_end: bool,
+        phase: ScrollPhase,
+        now: InstantMs,
+    ) -> Change {
+        if model.tab == ShowcaseTab::Views
+            && model.view_sub == ViewSub::CoordScroll
+            && scroll_key == Key(530)
+        {
+            let (triggered, ch_pull) =
+                model
+                    .scroll_anim
+                    .pull
+                    .on_overscroll(unconsumed_delta, at_end, phase, now);
+            if triggered {
+                model.refresh_until = Some(now.saturating_add(PULL_REFRESH_DONE_MS));
+            }
+            let ch_glow =
+                model
+                    .scroll_anim
+                    .glow
+                    .on_overscroll(unconsumed_delta, at_end, phase, now);
+            if matches!(ch_pull, Change::View) || matches!(ch_glow, Change::View) {
+                Change::View
+            } else {
+                Change::Unchanged
+            }
+        } else {
+            Change::Unchanged
+        }
+    }
+
+    fn accepts_text(model: &Self::Model, key: Key) -> bool {
+        model.tab == ShowcaseTab::Inputs
+            && ((model.input_sub == InputSub::Keyboard && key == Key(740))
+                || (model.input_sub == InputSub::Pickers && key == Key(240)))
+    }
+
+    fn update_text(
+        model: &mut Self::Model,
+        key: Key,
+        input: TextInput<'_>,
+        now: InstantMs,
+    ) -> Option<Change> {
+        if model.tab != ShowcaseTab::Inputs {
+            return None;
+        }
+        if model.input_sub == InputSub::Keyboard && key == Key(740) {
+            let changed = model.text_editor.apply(input);
+            return Some(Self::update(model, ShowcaseMsg::ImeText(changed), now));
+        }
+        if model.input_sub == InputSub::Pickers && key == Key(240) {
+            let changed = model.editor.apply_text(input);
+            return Some(Self::update(model, ShowcaseMsg::EditorText(changed), now));
+        }
+        None
+    }
+
+    fn on_action(model: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
+        let k = ev.key.0;
+        let modal = model.active_modal();
+        if modal != ModalKind::None {
+            if modal == ModalKind::ThemePicker && (900..=926).contains(&k)
+                || ev.kind == ActionKind::Dismiss
+            {
+                return Some(ShowcaseMsg::Action(ev));
+            }
+            if modal == ModalKind::Confirm
+                && ((930..=933).contains(&k) || ev.kind == ActionKind::Dismiss)
+            {
+                return Some(ShowcaseMsg::Action(ev));
+            }
+            if modal == ModalKind::BottomSheet
+                && ((940..=949).contains(&k) || ev.kind == ActionKind::Dismiss)
+            {
+                return Some(ShowcaseMsg::Action(ev));
+            }
+            if modal == ModalKind::NavDrawer
+                && ((950..=959).contains(&k) || ev.kind == ActionKind::Dismiss)
+            {
+                return Some(ShowcaseMsg::Action(ev));
+            }
+            return None;
+        }
+        if model.tab == ShowcaseTab::Inputs
+            && model.input_sub == InputSub::Pickers
+            && model.dropdown.open
+            && (ev.key == Key(751)
+                || k == 750
+                || (755..759).contains(&k)
+                || ev.kind == ActionKind::Dismiss)
+        {
+            return Some(ShowcaseMsg::Action(ev));
+        }
+        Some(ShowcaseMsg::Action(ev))
+    }
+
+    fn on_scroll(model: &Self::Model, key: Key, offset: i32) -> Option<Self::Msg> {
+        if model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::ListSnap && key == Key(720)
+        {
+            return Some(ShowcaseMsg::ListOffset(offset));
+        }
+        if model.tab == ShowcaseTab::Views
+            && model.view_sub == ViewSub::Menu
+            && key.0 >= liuli_menu_demo::MENU.0
+        {
+            return Some(ShowcaseMsg::MenuOffset(key, offset));
+        }
+        None
+    }
+
+    fn on_pointer(model: &Self::Model, key: Key, event: PointerEvent) -> Option<Self::Msg> {
+        if model.active_modal() == ModalKind::BottomSheet && key == Key(942) {
+            return Some(ShowcaseMsg::Pointer(key, event));
+        }
+        let wants = match model.tab {
+            ShowcaseTab::Controls => key == Key(710),
+            ShowcaseTab::Views => {
+                model.view_sub == ViewSub::CoordScroll && matches!(key.0, 531 | 534)
+            }
+            ShowcaseTab::Inputs => {
+                model.input_sub == InputSub::Keyboard && matches!(key.0, 740 | 741)
+            }
+            _ => false,
+        };
+        wants.then_some(ShowcaseMsg::Pointer(key, event))
+    }
+
+    fn accepts_transform(model: &Self::Model, key: Key) -> bool {
+        model.tab == ShowcaseTab::Graphics && key == graphics::IMAGE
+    }
+
+    fn on_transform(_: &Self::Model, key: Key, gesture: TransformGesture) -> Option<Self::Msg> {
+        (key == graphics::IMAGE).then_some(ShowcaseMsg::Transform(gesture))
+    }
+
+    fn update(model: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
+        fn update_inner(model: &mut ShowcaseModel, msg: ShowcaseMsg, now: InstantMs) -> Change {
+            match msg {
+                ShowcaseMsg::ListOffset(y) => {
+                    model.vlist_offset = y;
+                    Change::View
+                }
+                ShowcaseMsg::MenuOffset(key, y) => {
+                    let val = model.level.clamp(0, 100) as u8;
+                    liuli_menu_demo::with_menu(model.is_zh(), val, model.menu_inverse, |m| {
+                        m.scroll(&mut model.menu, key, y)
+                    })
+                }
+                ShowcaseMsg::EditorText(changed) | ShowcaseMsg::ImeText(changed) => {
+                    if changed {
+                        Change::View
+                    } else {
+                        Change::Unchanged
+                    }
+                }
+                ShowcaseMsg::Transform(g) => {
+                    match g.phase {
+                        GesturePhase::Begin => {
+                            model.gfx_origin = (model.gfx_angle, model.gfx_scale, model.gfx_pan);
+                        }
+                        GesturePhase::Update => {
+                            model.gfx_angle = model.gfx_origin.0.wrapping_add(
+                                (g.radians * (128.0 / core::f32::consts::PI)) as i16 as u8,
+                            );
+                            model.gfx_scale =
+                                (f32::from(model.gfx_origin.1) * g.scale).clamp(40.0, 125.0) as i16;
+                            model.gfx_pan = Point::new(
+                                (model.gfx_origin.2.x + g.translation.x).clamp(-50, 50),
+                                (model.gfx_origin.2.y + g.translation.y).clamp(-25, 25),
+                            );
+                        }
+                        GesturePhase::Cancel => {
+                            (model.gfx_angle, model.gfx_scale, model.gfx_pan) = model.gfx_origin;
+                        }
+                        GesturePhase::End => return Change::Unchanged,
+                    }
+                    Change::View
+                }
+                ShowcaseMsg::Pointer(key, ev) => match key.0 {
+                    710 if matches!(ev.phase, PointerPhase::Down | PointerPhase::Move) => {
+                        model.set_level(liuli_widgets::arc_knob_from_pointer(ev, 0, 100, 5));
+                        Change::View
+                    }
+                    740 if text_box_on_pointer(
+                        &mut model.text_editor,
+                        ev,
+                        Some(&model.body_font),
+                    ) =>
+                    {
+                        Change::View
+                    }
+                    741 => {
+                        let rev = model.ime.revision();
+                        let e = soft_keyboard_on_pointer(&mut model.ime, &i18n::DICT, ev);
+                        let done = matches!(e, ImeEvent::Done);
+                        let ch = model.text_editor.apply_ime(e);
+                        if done {
+                            model.text_editor.apply_ime(model.ime.clear_composing());
+                        }
+                        if ch || done || rev != model.ime.revision() {
+                            Change::View
+                        } else {
+                            Change::Unchanged
+                        }
+                    }
+                    531 | 534 => {
+                        let idx = usize::from(key.0 == 534);
+                        model.scroll_anim.swipes[idx].handle_pointer(ev, now).1
+                    }
+                    942 => {
+                        let ch = model.bottom_sheet.handle_pointer(ev, now);
+                        if !model.bottom_sheet.open && model.modal == ModalKind::BottomSheet {
+                            model.closing_modal = ModalKind::BottomSheet;
+                            model.modal = ModalKind::None;
+                            if model.effective_reduced() {
+                                model.bottom_sheet.cancel(now);
+                            }
+                        }
+                        ch
+                    }
+                    _ => Change::Unchanged,
+                },
+                ShowcaseMsg::Action(ev) => {
+                    // Modal intercept first
+                    match model.active_modal() {
+                        ModalKind::ThemePicker => match ev.key.0 {
+                            910..=915 => {
+                                model.theme_style = DemoTheme::ALL[(ev.key.0 - 910) as usize];
+                                model.start_reveal(now);
+                                return Change::View;
+                            }
+                            920 => {
+                                model.motion_preset = model.motion_preset.next();
+                                model.apply_motion_settings(now);
+                                return Change::View;
+                            }
+                            921 => {
+                                model.curve_preset = model.curve_preset.next();
+                                model.apply_motion_settings(now);
+                                return Change::View;
+                            }
+                            925 => {
+                                model.dark = !model.dark;
+                                model.start_reveal(now);
+                                return Change::View;
+                            }
+                            900 | 926 => {
+                                model.close_modal(now);
+                                return Change::View;
+                            }
+                            _ if ev.kind == ActionKind::Dismiss => {
+                                model.close_modal(now);
+                                return Change::View;
+                            }
+                            _ => return Change::Unchanged,
+                        },
+                        ModalKind::Confirm => match ev.key.0 {
+                            932 => {
+                                model.close_modal(now);
+                                model.badge_count = 0;
+                                model.show_toast(now);
+                                return Change::View;
+                            }
+                            930 | 933 => {
+                                model.close_modal(now);
+                                return Change::View;
+                            }
+                            _ if ev.kind == ActionKind::Dismiss => {
+                                model.close_modal(now);
+                                return Change::View;
+                            }
+                            _ => return Change::Unchanged,
+                        },
+                        ModalKind::BottomSheet => {
+                            if let Change::View =
+                                model
+                                    .bottom_sheet
+                                    .handle_action(Key(940), Key(942), ev, now)
+                            {
+                                if !model.bottom_sheet.open {
+                                    model.closing_modal = ModalKind::BottomSheet;
+                                    model.modal = ModalKind::None;
+                                    if model.effective_reduced() {
+                                        model.bottom_sheet.cancel(now);
+                                    }
+                                } else if model.effective_reduced() {
+                                    model.bottom_sheet.cancel(now);
+                                }
+                                return Change::View;
+                            }
+                            match ev.key.0 {
+                                946 => {
+                                    model.close_bottom_sheet(now);
+                                    return Change::View;
+                                }
+                                947 | 948 => {
+                                    let idx = (ev.key.0 - 946) as usize;
+                                    model.bottom_sheet.open_detent(idx, now);
+                                    if model.effective_reduced() {
+                                        model.bottom_sheet.cancel(now);
+                                    }
+                                    return Change::View;
+                                }
+                                _ => return Change::Unchanged,
+                            }
+                        }
+                        ModalKind::NavDrawer => {
+                            let items = nav_drawer_items(model);
+                            if ev.key.0 == 958 || ev.key.0 == 950 || ev.kind == ActionKind::Dismiss
+                            {
+                                model.close_nav_drawer(now);
+                                return Change::View;
+                            }
+                            if (952..=957).contains(&ev.key.0) {
+                                let idx = (ev.key.0 - 952) as u8;
+                                model.nav_drawer.selected = idx as usize;
+                                model.close_nav_drawer(now);
+                                model.select_tab(ShowcaseTab::from_index(idx), now);
+                                return Change::View;
+                            }
+                            let ch = model.nav_drawer.handle_action(Key(950), &items, ev, now);
+                            if matches!(ch, Change::View) {
+                                if !model.nav_drawer.open {
+                                    model.closing_modal = ModalKind::NavDrawer;
+                                    model.modal = ModalKind::None;
+                                }
+                                if model.effective_reduced() {
+                                    model.nav_drawer.cancel(now);
+                                }
+                            }
+                            return ch;
+                        }
+                        ModalKind::None => {}
+                    }
+
+                    // Top-level Tabs
+                    if let Some(tab) = Tabs::new(&page_declarations(model), model.tab)
+                        .ok()
+                        .and_then(|tabs| tabs.selection(ev))
+                    {
+                        return model.select_tab(tab, now);
+                    }
+
+                    // Shell Utilities
+                    match ev.key.0 {
+                        6 => {
+                            model.open_nav_drawer(now);
+                            return Change::View;
+                        }
+                        7 => {
+                            model.dark = !model.dark;
+                            model.start_reveal(now);
+                            return Change::View;
+                        }
+                        8 => {
+                            model.locale = LocaleId(u8::from(model.locale.0 == 0));
+                            return Change::View;
+                        }
+                        9 => {
+                            if ev.kind == ActionKind::LongPress {
+                                model.theme_style = model.theme_style.next();
+                                model.start_reveal(now);
+                            } else {
+                                model.open_modal(ModalKind::ThemePicker, now);
+                            }
+                            return Change::View;
+                        }
+                        _ => {}
+                    }
+
+                    // Tab-specific actions
+                    match model.tab {
+                        ShowcaseTab::Overview => match ev.key.0 {
+                            105 => {
+                                model.live_sample = !model.live_sample;
+                                model.last_spinner_ms = now;
+                                model.last_sample_ms = now;
+                                Change::View
+                            }
+                            106 => {
+                                model.push_sample(now);
+                                Change::View
+                            }
+                            111 => {
+                                model.load = (model.load - 8).clamp(5, 98);
+                                model.chart_a[7] = model.load;
+                                model.spark_history[11] = model.load;
+                                let dur = model.scale_ms(200);
+                                let curve = Curve::Builtin(model.curve_easing());
+                                model
+                                    .overview_anim
+                                    .set_load_last(model.load, dur, curve, now);
+                                model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
+                                Change::View
+                            }
+                            112 => {
+                                model.load = (model.load + 8).clamp(5, 98);
+                                model.chart_a[7] = model.load;
+                                model.spark_history[11] = model.load;
+                                let dur = model.scale_ms(200);
+                                let curve = Curve::Builtin(model.curve_easing());
+                                model
+                                    .overview_anim
+                                    .set_load_last(model.load, dur, curve, now);
+                                model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
+                                Change::View
+                            }
+                            _ => Change::Unchanged,
+                        },
+                        ShowcaseTab::Themes => match ev.key.0 {
+                            201..=206 => {
+                                model.theme_style = DemoTheme::ALL[(ev.key.0 - 201) as usize];
+                                model.start_reveal(now);
+                                Change::View
+                            }
+                            210 => {
+                                model.dark = !model.dark;
+                                model.start_reveal(now);
+                                Change::View
+                            }
+                            211 => {
+                                if !model.effective_reduced() {
+                                    model
+                                        .reveal_anim
+                                        .play(now, Timing::once(model.scale_ms(320)));
+                                }
+                                Change::View
+                            }
+                            212..=215 => {
+                                model.theme_style = DemoTheme::Md3;
+                                model.md3_seed_idx = (ev.key.0 - 212) as usize;
+                                model.start_reveal(now);
+                                Change::View
+                            }
+                            262 => {
+                                model.theme_stage_hits = model.theme_stage_hits.wrapping_add(1);
+                                Change::View
+                            }
+                            263 => {
+                                model.theme_stage_checked = !model.theme_stage_checked;
+                                Change::View
+                            }
+                            280 => {
+                                model.open_bottom_sheet(1, now);
+                                Change::View
+                            }
+                            _ => Change::Unchanged,
+                        },
+                        ShowcaseTab::Controls => match (ev.key.0, ev.kind) {
+                            (304..=309, ActionKind::Activate) => {
+                                model.last_button = Some((ev.key.0 - 304) as usize);
+                                model.button_hits = model.button_hits.wrapping_add(1);
+                                Change::View
+                            }
+                            (312, ActionKind::Activate) => {
+                                model.icon_idx = (model.icon_idx + 1) % i18n::DEMO_ICONS.len();
+                                Change::View
+                            }
+                            (316, ActionKind::Activate) => {
+                                model.open_modal(ModalKind::Confirm, now);
+                                Change::View
+                            }
+                            (710 | 712 | 713, ActionKind::SetValue(v)) => {
+                                model.set_level(v);
+                                Change::View
+                            }
+                            (710 | 712 | 713, ActionKind::Adjust(d)) => {
+                                model.set_level(model.level.saturating_add(d.saturating_mul(5)));
+                                Change::View
+                            }
+                            (326..=328, ActionKind::Activate) => {
+                                model.choice_key = ev.key;
+                                model.set_level(match ev.key.0 {
+                                    326 => 50,
+                                    327 => 20,
+                                    _ => 85,
+                                });
+                                Change::View
+                            }
+                            (330 | 331, ActionKind::Activate | ActionKind::Toggle) => {
+                                model.high_contrast = !model.high_contrast;
+                                Change::View
+                            }
+                            (332 | 333, ActionKind::Activate) => {
+                                model.radio_idx = u8::from(ev.key.0 == 333);
+                                Change::View
+                            }
+                            _ => Change::Unchanged,
+                        },
+                        ShowcaseTab::Views => {
+                            if let Some(sub) = Tabs::new(&views::sub_pages(model), model.view_sub)
+                                .ok()
+                                .and_then(|t| t.selection(ev))
+                                && sub != model.view_sub
+                            {
+                                model.view_sub = sub;
+                                model.sub_transition.play_custom(
+                                    subpage_rise_frame,
+                                    now,
+                                    Timing::once(model.scale_ms(160)),
+                                );
+                                return Change::View;
+                            }
+                            match model.view_sub {
+                                ViewSub::ListSnap => match ev.key.0 {
+                                    411 => {
+                                        let dur = model.scale_ms(180);
+                                        if model.vlist_selected < 250 {
+                                            model.vlist_selected = 499;
+                                            model.vlist_offset = 499 * 28;
+                                            model.vlist_jump.play_custom(
+                                                vlist_jump_down_frame,
+                                                now,
+                                                Timing::once(dur),
+                                            );
+                                        } else {
+                                            model.vlist_selected = 0;
+                                            model.vlist_offset = 0;
+                                            model.vlist_jump.play_custom(
+                                                vlist_jump_up_frame,
+                                                now,
+                                                Timing::once(dur),
+                                            );
+                                        }
+                                        Change::View
+                                    }
+                                    448 => {
+                                        model.strip_physics.scroll_by_stop(
+                                            -1,
+                                            now,
+                                            !model.effective_reduced(),
+                                        );
+                                        Change::View
+                                    }
+                                    449 => {
+                                        model.strip_physics.scroll_by_stop(
+                                            1,
+                                            now,
+                                            !model.effective_reduced(),
+                                        );
+                                        Change::View
+                                    }
+                                    2000..=2999 => {
+                                        model.vlist_selected = ev.key.0 - 2000;
+                                        Change::View
+                                    }
+                                    _ => Change::Unchanged,
+                                },
+                                ViewSub::Menu => {
+                                    let val = model.level.clamp(0, 100) as u8;
+                                    let t = menu_theme(model.theme(), model.menu_inverse);
+                                    let res = liuli_menu_demo::with_menu(
+                                        model.is_zh(),
+                                        val,
+                                        model.menu_inverse,
+                                        |m| m.handle(&mut model.menu, ev, t, now),
+                                    );
+                                    match res {
+                                        MenuOutcome::Action(liuli_menu_demo::Setting::Level(v)) => {
+                                            model.set_level(i16::from(v));
+                                            Change::View
+                                        }
+                                        MenuOutcome::Action(liuli_menu_demo::Setting::Invert(
+                                            inv,
+                                        )) => {
+                                            model.menu_inverse = inv;
+                                            Change::View
+                                        }
+                                        MenuOutcome::Navigated => Change::View,
+                                        _ => Change::Unchanged,
+                                    }
+                                }
+                                ViewSub::CoordScroll => {
+                                    if ev.key == Key(523) && ev.kind == ActionKind::Activate {
+                                        model.collapsing.set_collapsed(false);
+                                        model.scroll_anim.swipes[0].reset(now);
+                                        model.scroll_anim.swipes[1].reset(now);
+                                        return Change::View;
+                                    }
+                                    if matches!(ev.key.0, 531 | 534) {
+                                        let idx = usize::from(ev.key.0 == 534);
+                                        return model.scroll_anim.swipes[idx]
+                                            .handle_action(ev.key, ev, now)
+                                            .1;
+                                    }
+                                    Change::Unchanged
+                                }
+                                ViewSub::TableFlex => match ev.key.0 {
+                                    581..=584 => {
+                                        let next =
+                                            i18n::JUSTIFY_CHOICES[(ev.key.0 - 581) as usize].0;
+                                        if next != model.justify {
+                                            model.justify = next;
+                                            model.pending_flex_flip = !model.effective_reduced();
+                                        }
+                                        Change::View
+                                    }
+                                    k if k >= 660 && (k - 660).is_multiple_of(16) => {
+                                        let row = ((k - 660) / 16) as usize;
+                                        if row < i18n::TABLE_ROWS_ZH.len() {
+                                            model.selected_row = Some(row);
+                                            Change::View
+                                        } else {
+                                            Change::Unchanged
+                                        }
+                                    }
+                                    _ => Change::Unchanged,
+                                },
+                            }
+                        }
+                        ShowcaseTab::Inputs => {
+                            if let Some(sub) = Tabs::new(&inputs::sub_pages(model), model.input_sub)
+                                .ok()
+                                .and_then(|t| t.selection(ev))
+                                && sub != model.input_sub
+                            {
+                                model.dropdown.open = false;
+                                model.dropdown_presence.cancel(now);
+                                model.input_sub = sub;
+                                model.sub_transition.play_custom(
+                                    subpage_rise_frame,
+                                    now,
+                                    Timing::once(model.scale_ms(160)),
+                                );
+                                return Change::View;
+                            }
+                            match model.input_sub {
+                                InputSub::Keyboard => match ev.key.0 {
+                                    742 => {
+                                        let e = model.ime.toggle_zh_en();
+                                        let _ = model.text_editor.apply_ime(e);
+                                        Change::View
+                                    }
+                                    743 => {
+                                        model.text_editor.clear();
+                                        let _ = model
+                                            .text_editor
+                                            .apply_ime(model.ime.clear_composing());
+                                        Change::View
+                                    }
+                                    #[cfg(feature = "enhanced")]
+                                    744 => {
+                                        model.script = (model.script + 1) % 3;
+                                        let t = model.theme();
+                                        model.refresh_script(t);
+                                        Change::View
+                                    }
+                                    _ => Change::Unchanged,
+                                },
+                                InputSub::Pickers => {
+                                    let (ch, _) = anchored_dropdown_action(
+                                        &mut model.dropdown,
+                                        ev,
+                                        Key(750),
+                                        Key(751),
+                                        755,
+                                        i18n::BAUD_OPTIONS.len(),
+                                    );
+                                    if matches!(ch, Change::View) {
+                                        model.sync_presence_timings(now);
+                                        model.dropdown_presence.set_open(model.dropdown.open, now);
+                                        return Change::View;
+                                    }
+                                    match ev.key.0 {
+                                        760 if model
+                                            .roller
+                                            .handle_action(ev.kind, i18n::REFRESH_MODES.len()) =>
+                                        {
+                                            Change::View
+                                        }
+                                        761 => {
+                                            model.roller.step(-1, i18n::REFRESH_MODES.len());
+                                            Change::View
+                                        }
+                                        762 => {
+                                            model.roller.step(1, i18n::REFRESH_MODES.len());
+                                            Change::View
+                                        }
+                                        241 => {
+                                            let _ = model.editor.insert_str(" OK");
+                                            Change::View
+                                        }
+                                        242 => {
+                                            let _ = model.editor.insert_newline();
+                                            let _ = model.editor.insert_str("Liuli");
+                                            Change::View
+                                        }
+                                        246 => {
+                                            model.editor =
+                                                MultiLineState::from_text("琉璃 UI\n文本编辑");
+                                            Change::View
+                                        }
+                                        _ => Change::Unchanged,
+                                    }
+                                }
+                            }
+                        }
+                        ShowcaseTab::Graphics => match ev.key.0 {
+                            734 => {
+                                model.gfx_angle = model.gfx_angle.wrapping_add(16);
+                                Change::View
+                            }
+                            735 => {
+                                model.gfx_glass = !model.gfx_glass;
+                                Change::View
+                            }
+                            601 => {
+                                model.motion_preset =
+                                    if model.motion_preset == MotionPreset::Standard {
+                                        MotionPreset::Slow
+                                    } else {
+                                        MotionPreset::Standard
+                                    };
+                                model.apply_motion_settings(now);
+                                Change::View
+                            }
+                            602 => {
+                                model.motion_preset = MotionPreset::Snappy;
+                                model.apply_motion_settings(now);
+                                Change::View
+                            }
+                            607 => {
+                                model.motion_preset = MotionPreset::Slow;
+                                model.apply_motion_settings(now);
+                                Change::View
+                            }
+                            603 => {
+                                model.motion_preset = MotionPreset::Reduced;
+                                model.apply_motion_settings(now);
+                                Change::View
+                            }
+                            611 => {
+                                model.curve_preset = model.curve_preset.next();
+                                model.apply_motion_settings(now);
+                                Change::View
+                            }
+                            612..=614 => {
+                                model.curve_preset = CurvePreset::ALL[(ev.key.0 - 611) as usize];
+                                model.apply_motion_settings(now);
+                                Change::View
+                            }
+                            615 => {
+                                model.page_anim_idx =
+                                    (model.page_anim_idx + 1) % i18n::PAGE_TRANS_NAMES.len();
+                                Change::View
+                            }
+                            604 => {
+                                model.local_slow = !model.local_slow;
+                                Change::View
+                            }
+                            605 | 606 => {
+                                model.indicator_on = !model.indicator_on;
+                                Change::View
+                            }
+                            471 | 472 | 473 => {
+                                let len = TransitionKind::ALL.len();
+                                if ev.key.0 == 471 {
+                                    model.preset_index = (model.preset_index + len - 1) % len;
+                                } else if ev.key.0 == 473 {
+                                    model.preset_index = (model.preset_index + 1) % len;
+                                }
+                                model.preview.start(
+                                    TransitionKind::ALL[model.preset_index],
+                                    now,
+                                    model.scale_ms(520),
+                                );
+                                Change::View
+                            }
+                            _ => Change::Unchanged,
+                        },
+                    }
+                }
+            }
+        }
+        let ch = update_inner(model, msg, now);
+        model.sync_modal_state();
+        ch
+    }
+
+    fn next_deadline(model: &Self::Model, _now: InstantMs) -> Option<InstantMs> {
+        let live_overview = model.live_sample
+            && model.tab == ShowcaseTab::Overview
+            && model.rendered_modal() == ModalKind::None;
+        let sample_at =
+            live_overview.then(|| model.last_sample_ms.saturating_add(SAMPLE_PERIOD_MS));
+        let spinner_at = (live_overview && !model.effective_reduced())
+            .then(|| model.last_spinner_ms.saturating_add(SPINNER_PERIOD_MS));
+        [
+            spinner_at,
+            sample_at,
+            model.toast_until,
+            model.refresh_until,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    fn on_timer(model: &mut Self::Model, now: InstantMs) -> Change {
+        let mut dirty = false;
+        if let Some(until) = model.toast_until.filter(|&u| u <= now) {
+            model.toast_until = None;
+            model.sync_presence_timings(until);
+            model.toast_presence.set_open(false, until);
+            dirty = true;
+        }
+        if model.refresh_until.is_some_and(|until| until <= now) {
+            model.refresh_until = None;
+            model.scroll_anim.pull.finish_refresh(now);
+            model.refresh_count = model.refresh_count.wrapping_add(1);
+            dirty = true;
+        }
+        let live_overview = model.live_sample
+            && model.tab == ShowcaseTab::Overview
+            && model.rendered_modal() == ModalKind::None;
+        if live_overview {
+            let sample_due = now >= model.last_sample_ms.saturating_add(SAMPLE_PERIOD_MS);
+            let spinner_due = !model.effective_reduced()
+                && now >= model.last_spinner_ms.saturating_add(SPINNER_PERIOD_MS);
+            if sample_due {
+                model.push_sample(now);
+                model.last_sample_ms = now;
+                model.last_spinner_ms = now;
+                dirty = true;
+            } else if spinner_due {
+                model.last_spinner_ms = now;
+                dirty = true;
+            }
+        }
+        model.sync_modal_state();
+        if dirty {
+            model.now = now;
+            Change::View
+        } else {
+            Change::Unchanged
+        }
+    }
+
+    fn view(model: &Self::Model) -> impl Scene {
+        let theme = model.theme();
+        let root_props = NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Fill(1))
+            .padding(EdgeInsets::all(model.pad()))
+            .bg(theme.background);
+
+        layout(Key(1), root_props, move |ui| {
+            ui.column(
+                Key(2),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1))
+                    .gap(6),
+                |col| {
+                    let pages = page_declarations(model);
+                    let tabs = Tabs::new(&pages, model.tab)?;
+                    build_topbar(&tabs, model, theme, col)?;
+                    let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
+                    col.stack(Key(49), fill, |vp| {
+                        tabs.panel(vp, Key(50), fill.gap(6), model, theme)?;
+                        model.transition.frame().apply(vp, Key(50))
+                    })?;
+                    if model.show_status_bar() {
+                        build_status_bar(model, theme, col)?;
+                    }
+                    Ok(())
+                },
+            )?;
+
+            if ui.optional(model.toast_until.is_some() || model.toast_presence.is_mounted()) {
+                liuli_widgets::toast(
+                    ui,
+                    Key(51),
+                    TextRef::Static(i18n::copy(model.locale).toast_reset),
+                    theme,
+                )?;
+                model.toast_presence.apply_toast(ui, Key(51))?;
+            }
+
+            let c = i18n::copy(model.locale);
+            match ui.variant_with(model.rendered_modal(), 5, ModalKind::from_idx) {
+                ModalKind::None => Ok(()),
+                ModalKind::ThemePicker => build_theme_picker_modal(model, theme, ui),
+                ModalKind::Confirm => liuli_widgets::centered_confirm_dialog_with_presence(
+                    ui,
+                    [Key(930), Key(931), Key(932), Key(933)],
+                    [
+                        TextRef::Static(c.confirm_yes),
+                        TextRef::Static(c.confirm_no),
+                    ],
+                    &model.modal_presence,
+                    theme,
+                ),
+                ModalKind::BottomSheet => build_bottom_sheet_modal(model, theme, ui),
+                ModalKind::NavDrawer => build_nav_drawer_modal(model, theme, ui),
+            }
+        })
+    }
+
+    fn paint_model(
+        model: &Self::Model,
+        key: Key,
+        props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        let theme = model.theme();
+        match model.tab {
+            ShowcaseTab::Overview => overview::paint(model, key, props, canvas),
+            ShowcaseTab::Controls => controls::paint(key, props, canvas),
+            ShowcaseTab::Views => views::paint(model, key, props, canvas),
+            ShowcaseTab::Inputs => inputs::paint(model, key, props, canvas, theme),
+            ShowcaseTab::Graphics => graphics::paint(model, key, props, canvas, theme),
+            ShowcaseTab::Themes => Ok(()),
+        }
+    }
+
+    fn paint_override(
+        _: &Self::Model,
+        key: Key,
+        _: NodeKind,
+        props: &StoredProps,
+        state: PaintState,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<PaintOverride, BuildError> {
+        if key == Key(712) {
+            paint_ticked_slider(props, state, 5, canvas)
+        } else {
+            Ok(PaintOverride::Default)
+        }
+    }
 }

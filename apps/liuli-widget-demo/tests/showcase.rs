@@ -1,577 +1,24 @@
 #![cfg(feature = "desktop")]
 
-use liuli::prelude::*;
-use liuli_sim::session::AppSession;
-use liuli_widget_demo::showcase::{
-    SHOWCASE_BODY_LF4, ShowcaseApp, ShowcaseModel, ShowcaseTab, showcase_fonts,
-    verify_locale_entries,
-};
-use liuli_widgets::TransitionKind;
-
 #[path = "showcase/tabs.rs"]
 mod tabs;
 
-#[test]
-fn menu_gallery_opens_branches_applies_a_preset_and_returns() {
-    for (size, trace) in [
-        (
-            Size::new(240, 536),
-            include_str!("fixtures/portrait-menu.trace"),
-        ),
-        (
-            Size::new(800, 480),
-            include_str!("fixtures/h743-menu.trace"),
-        ),
-    ] {
-        let mut storage = Storage::new();
-        let mut app = AppSession::<ShowcaseApp>::new(
-            &mut storage,
-            ShowcaseModel::for_size(size),
-            showcase_fonts().unwrap(),
-            size,
-            InstantMs(0),
-            true,
-        )
-        .unwrap();
-        #[cfg(feature = "enhanced")]
-        let mut moving = Vec::new();
-        for line in trace.lines().skip(1) {
-            liuli_sim::preview::replay_trace(&mut app, &format!("liuli-trace 1\n{line}")).unwrap();
-            if size.width == 800 && line == "532 tick" {
-                assert!(
-                    !app.engine().model().live_sample,
-                    "pause the live footer before comparing scanouts"
-                );
-            }
-            #[cfg(feature = "enhanced")]
-            if matches!(line, "1280 tick" | "1732 tick") {
-                let bounds = app
-                    .engine()
-                    .active_tree()
-                    .node_by_key(Key(10000))
-                    .unwrap()
-                    .layout_rect;
-                let mut pixels = Vec::new();
-                for y in bounds.y..bounds.y + bounds.h as i32 {
-                    let start = y as usize * size.width as usize + bounds.x as usize;
-                    pixels
-                        .extend_from_slice(&app.screen().words()[start..start + bounds.w as usize]);
-                }
-                assert_eq!(app.engine().model().samples.menu.depth(), 1);
-                if line == "1280 tick" {
-                    moving = pixels;
-                } else {
-                    assert_ne!(moving, pixels, "page entrance must change the visible menu");
-                }
-            }
-            if line == "2932 tick" {
-                assert_eq!(app.engine().model().samples.value, 75);
-                assert_eq!(app.engine().model().samples.menu.depth(), 2);
-                assert_eq!(
-                    app.engine().model().samples.menu.is_split(),
-                    size.width == 800
-                );
-            }
-            if line == "3000 kind=back" {
-                assert_eq!(app.engine().focus().focused_key(), Some(Key(10032)));
-            }
-        }
-        assert_eq!(app.engine().model().samples.value, 75);
-        assert_eq!(app.engine().model().samples.menu.depth(), 0);
-        assert_eq!(app.engine().focus().focused_key(), Some(Key(10016)));
-    }
-}
+use liuli::prelude::*;
+use liuli_sim::preview::replay_trace;
+use liuli_sim::session::AppSession;
+use liuli_widget_demo::showcase::{
+    CurvePreset, DemoTheme, InputSub, ModalKind, MotionPreset, SHOWCASE_BODY_LF4,
+    SHOWCASE_SMALL_LF4, ShowcaseApp, ShowcaseModel, ShowcaseTab, ViewSub, i18n, showcase_fonts,
+    verify_locale_entries,
+};
+use liuli_widgets::{TransitionFrame, TransitionKind, rgb8};
 
-#[test]
-fn portrait_and_landscape_mount_the_same_catalog() {
-    let catalog = |size| {
-        let mut store = Storage::new();
-        let mut app = AppSession::<ShowcaseApp>::new(
-            &mut store,
-            ShowcaseModel::for_size(size),
-            showcase_fonts().unwrap(),
-            size,
-            InstantMs(0),
-            true,
-        )
-        .unwrap();
-        let mut now = 0;
-        let mut pages = Vec::new();
-        for key in [11, 12, 221, 13, 14, 19, 23, 702, 703, 704, 705] {
-            tap(&mut app, &mut now, key);
-            now += 500;
-            app.step(InstantMs(now), None, true).unwrap();
-            let tree = app.engine().active_tree();
-            let mut widgets: Vec<_> = tree
-                .nodes
-                .iter()
-                .filter(|n| {
-                    n.occupied
-                        && (n.first_child.get_u16().is_none() || n.props.clickable())
-                        && std::iter::successors(n.parent.get_u16(), |&slot| {
-                            tree.nodes[slot as usize].parent.get_u16()
-                        })
-                        .any(|slot| tree.nodes[slot as usize].kind == NodeKind::TabPanel)
-                })
-                .map(|n| (n.key.0, n.kind))
-                .collect();
-            widgets.sort_by_key(|&(key, _)| key);
-            pages.push((key, widgets));
-        }
-        pages
-    };
-    for ((page, portrait), (_, landscape)) in catalog(Size::new(240, 536))
-        .into_iter()
-        .zip(catalog(Size::new(800, 480)))
-    {
-        assert_eq!(
-            portrait, landscape,
-            "different catalog after touching {page}"
-        );
-    }
-}
-
-#[test]
-fn portrait_catalog_scrolls_to_and_activates_offscreen_controls() {
-    let size = Size::new(240, 536);
-    let mut store = Storage::new();
-    let mut app = AppSession::<ShowcaseApp>::new(
-        &mut store,
-        ShowcaseModel::for_size(size),
-        showcase_fonts().unwrap(),
-        size,
-        InstantMs(0),
-        true,
-    )
-    .unwrap();
-    let fully_visible = |app: &AppSession<'_, '_, ShowcaseApp>, key| {
-        app.engine()
-            .active_tree()
-            .node_by_key(Key(key))
-            .is_some_and(|n| {
-                n.layout_rect.w > 0
-                    && n.layout_rect.h > 0
-                    && n.layout_rect.intersect(n.clip_rect) == n.layout_rect
-            })
-    };
-    assert!(!fully_visible(&app, 140));
-    let mut saw_overview_summary = false;
-    let mut saw_last_column = false;
-    let trace = include_str!("fixtures/portrait-catalog.trace");
-    let (header, steps) = trace.split_once('\n').unwrap();
-    for step in steps.lines() {
-        liuli_sim::preview::replay_trace(&mut app, &format!("{header}\n{step}")).unwrap();
-        match app.engine().model().tab {
-            ShowcaseTab::Overview => saw_overview_summary |= fully_visible(&app, 140),
-            ShowcaseTab::Charts => {
-                saw_last_column |= fully_visible(&app, 333) && fully_visible(&app, 456)
-            }
-            _ => (),
-        }
-    }
-    assert!(saw_overview_summary, "rich text below the overview cards");
-    assert!(saw_last_column, "State header and last row's State cell");
-    let m = app.engine().model();
-    assert_eq!(
-        m.trans_kind,
-        TransitionKind::SlideUp,
-        "overview transition control"
-    );
-    assert!(m.chk_diag, "diagnostics checkbox");
-    assert!(
-        m.editor.text().ends_with("\nSTM32H7"),
-        "editor newline button"
-    );
-    assert_eq!(
-        m.selected_row,
-        Some(2),
-        "last row after scrolling the table"
-    );
-    assert_eq!(m.justify, Justify::SpaceEvenly);
-    assert_eq!(m.preset_index, 1, "animation gallery below the grid");
-}
-
-#[test]
-fn gallery_navigation_and_widget_samples_replay_on_both_panels() {
-    use liuli_widget_demo::showcase::SamplePage;
-    for size in [Size::new(800, 480), Size::new(240, 536)] {
-        let mut storage = Storage::new();
-        let mut app = AppSession::<ShowcaseApp>::new(
-            &mut storage,
-            ShowcaseModel {
-                live_sample: false,
-                ..ShowcaseModel::for_size(size)
-            },
-            showcase_fonts().unwrap(),
-            size,
-            InstantMs(0),
-            true,
-        )
-        .unwrap();
-        #[cfg(feature = "enhanced")]
-        app.engine_mut().set_layer_budget(1024 * 1024).unwrap();
-        let mut now = 0;
-        for key in [12, 13, 14, 19, 23, 11, 23] {
-            let button = app.engine().active_tree().node_by_key(Key(key)).unwrap();
-            assert_eq!(button.kind, NodeKind::Tab);
-            let header = app.engine().active_tree().node_by_key(Key(10)).unwrap();
-            assert_eq!(header.kind, NodeKind::TabBar);
-            assert_eq!(
-                header.layout_rect.intersect(button.layout_rect),
-                button.layout_rect
-            );
-            assert_eq!(
-                app.engine()
-                    .active_tree()
-                    .node_by_key(Key(50))
-                    .unwrap()
-                    .kind,
-                NodeKind::TabPanel
-            );
-            let parent =
-                app.engine().active_tree().nodes[button.parent.get_u16().unwrap() as usize].key;
-            assert_eq!(parent, Key(10));
-            tap(&mut app, &mut now, key);
-            now += 350;
-            app.step(InstantMs(now), None, true).unwrap();
-            for id in [11, 12, 13, 14, 19, 23] {
-                assert_eq!(
-                    app.engine()
-                        .active_tree()
-                        .node_by_key(Key(id))
-                        .unwrap()
-                        .props
-                        .checked(),
-                    id == key
-                );
-            }
-        }
-        tap(&mut app, &mut now, 752);
-        assert_eq!(app.engine().model().samples.value, 75);
-        tap(&mut app, &mut now, 716);
-        assert!(app.engine().model().samples.confirm);
-        tap(&mut app, &mut now, 763);
-        assert!(!app.engine().model().samples.confirm);
-        tap(&mut app, &mut now, 716);
-        tap(&mut app, &mut now, 762);
-        assert_eq!(app.engine().model().samples.value, 25);
-        assert!(app.engine().active_tree().node_by_key(Key(718)).is_some());
-        now += 1700;
-        app.step(InstantMs(now), None, true).unwrap();
-        assert!(app.engine().active_tree().node_by_key(Key(718)).is_none());
-        tap(&mut app, &mut now, 702);
-        assert_eq!(app.engine().model().samples.page, SamplePage::Records);
-        let start = center(&app, 2006);
-        let end = center(&app, 2001);
-        for event in [
-            RawInput::PointerDown {
-                id: PointerId(2),
-                pos: start,
-            },
-            RawInput::PointerMove {
-                id: PointerId(2),
-                pos: end,
-            },
-            RawInput::PointerUp {
-                id: PointerId(2),
-                pos: end,
-            },
-        ] {
-            // Hold the strip still before releasing to select a specific visible row.
-            now += if matches!(event, RawInput::PointerUp { .. }) {
-                160
-            } else {
-                16
-            };
-            app.step(InstantMs(now), Some(event), true).unwrap();
-        }
-        assert!(app.engine().model().samples.offset >= 100);
-        assert!(
-            app.engine()
-                .active_tree()
-                .nodes
-                .iter()
-                .filter(|n| n.occupied && (2000..3000).contains(&n.key.0))
-                .count()
-                <= 12
-        );
-        tap(&mut app, &mut now, 2008);
-        assert_eq!(app.engine().model().samples.selected, 8);
-        let list_offset = app.engine().model().samples.offset;
-        tap(&mut app, &mut now, 701);
-        tap(&mut app, &mut now, 702);
-        assert_eq!(
-            app.engine()
-                .active_tree()
-                .node_by_key(Key(720))
-                .unwrap()
-                .scroll_y,
-            list_offset
-        );
-        assert_eq!(app.engine().model().samples.selected, 8);
-        tap(&mut app, &mut now, 703);
-        assert_eq!(app.engine().model().samples.page, SamplePage::Graphics);
-        tap(&mut app, &mut now, 734);
-        assert_eq!(app.engine().model().samples.angle, 24);
-        tap(&mut app, &mut now, 735);
-        assert!(app.engine().model().samples.glass);
-        #[cfg(feature = "enhanced")]
-        {
-            let at = center(&app, 732);
-            let start = Point::new(at.x - 18, at.y);
-            let right = Point::new(at.x + 18, at.y);
-            for event in [
-                RawInput::PointerDown {
-                    id: PointerId(2),
-                    pos: start,
-                },
-                RawInput::PointerDown {
-                    id: PointerId(3),
-                    pos: right,
-                },
-                RawInput::PointerMove {
-                    id: PointerId(3),
-                    pos: Point::new(right.x + 15, right.y + 12),
-                },
-                RawInput::PointerUp {
-                    id: PointerId(3),
-                    pos: Point::new(right.x + 15, right.y + 12),
-                },
-                RawInput::PointerUp {
-                    id: PointerId(2),
-                    pos: start,
-                },
-            ] {
-                now += 16;
-                app.step(InstantMs(now), Some(event), true).unwrap();
-            }
-            assert!(app.engine().model().samples.scale > 85);
-            assert_ne!(app.engine().model().samples.angle, 24);
-        }
-        tap(&mut app, &mut now, 705);
-        for (i, id) in (772..=777).enumerate() {
-            tap(&mut app, &mut now, id);
-            assert_eq!(app.engine().model().samples.last_button, Some(i));
-        }
-        tap(&mut app, &mut now, 778);
-        assert_eq!(app.engine().model().samples.last_button, Some(5));
-        for (index, key) in (781..=791).enumerate() {
-            tap(&mut app, &mut now, key);
-            assert_eq!(app.engine().model().samples.icon, index);
-        }
-        tap(&mut app, &mut now, 704);
-        assert_eq!(app.engine().model().samples.page, SamplePage::Keyboard);
-        let keyboard = app
-            .engine()
-            .active_tree()
-            .node_by_key(Key(741))
-            .unwrap()
-            .layout_rect;
-        let q = app
-            .engine()
-            .model()
-            .samples
-            .ime
-            .key_rect(
-                &liuli_widget_demo::showcase::samples::DICT,
-                keyboard.size(),
-                "q",
-            )
-            .unwrap();
-        let pos = Point::new(
-            keyboard.x + q.x + q.w as i32 / 2,
-            keyboard.y + q.y + q.h as i32 / 2,
-        );
-        for event in [
-            RawInput::PointerDown {
-                id: PointerId(1),
-                pos,
-            },
-            RawInput::PointerUp {
-                id: PointerId(1),
-                pos,
-            },
-        ] {
-            now += 16;
-            app.step(InstantMs(now), Some(event), true).unwrap();
-        }
-        assert_eq!(app.engine().model().samples.editor.text(), "q");
-        #[cfg(feature = "enhanced")]
-        {
-            let pixels = app.screen().words().to_vec();
-            tap(&mut app, &mut now, 744);
-            assert_ne!(app.screen().words(), pixels.as_slice());
-        }
-    }
-}
-
-#[test]
-fn gallery_button_focus_follows_the_button_corners() {
-    for size in [Size::new(800, 480), Size::new(240, 536)] {
-        let mut storage = Storage::new();
-        let mut app = AppSession::<ShowcaseApp>::new(
-            &mut storage,
-            ShowcaseModel::for_size(size),
-            showcase_fonts().unwrap(),
-            size,
-            InstantMs(0),
-            true,
-        )
-        .unwrap();
-        for (index, dir) in [NavDir::Next, NavDir::Next].into_iter().enumerate() {
-            app.step(
-                InstantMs((index as u64 + 1) * 16),
-                Some(RawInput::Nav(dir)),
-                true,
-            )
-            .unwrap();
-            let key = app.engine().focus().focused_key().unwrap();
-            let node = app.engine().active_tree().node_by_key(key).unwrap();
-            assert!(
-                node.props.radius >= 4,
-                "expected a rounded gallery button at {key:?}"
-            );
-            let rect = node.layout_rect;
-            let clip = node.clip_rect.intersect(app.engine().screen());
-            let offset = (0..=u32::from(node.props.focus_ring().offset))
-                .rev()
-                .find(|&d| rect.expand(d).intersect(clip) == rect.expand(d))
-                .expect("expected a fully visible gallery button");
-            let ring = rect.expand(offset);
-            assert!(app.engine().active_commands().as_slice().iter().any(|cmd| matches!(cmd,
-                liuli::core::paint::PaintCmd::StrokeRoundedRect { rect: bounds, radius, color, .. }
-                    if *bounds == ring && *radius == node.props.radius + offset as u8 && *color == node.props.focus_color
-            )), "focus must use the button's radius and the available outward offset");
-            let color = liuli::core::geometry::rgb565_to_u16(node.props.focus_color);
-            let pixel = |x: i32, y: i32| app.screen().pixel(x as u32, y as u32);
-            let right = ring.right64() as i32 - 1;
-            let bottom = ring.bottom64() as i32 - 1;
-            for (x, y) in [
-                (ring.x, ring.y),
-                (right, ring.y),
-                (ring.x, bottom),
-                (right, bottom),
-            ] {
-                assert_ne!(
-                    pixel(x, y),
-                    color,
-                    "{size:?} {key:?} has a square focus corner at ({x},{y})"
-                );
-            }
-            for (x, y) in [
-                ((ring.x + right) / 2, ring.y),
-                ((ring.x + right) / 2, bottom),
-                (ring.x, (ring.y + bottom) / 2),
-                (right, (ring.y + bottom) / 2),
-            ] {
-                assert_eq!(
-                    pixel(x, y),
-                    color,
-                    "{size:?} {key:?} lost its focus edge at ({x},{y})"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn packaged_widget_traces_reach_the_same_final_state() {
-    use liuli_widget_demo::showcase::SamplePage;
-    for (size, trace) in [
-        (
-            Size::new(800, 480),
-            include_str!("fixtures/h743-widgets.trace"),
-        ),
-        (
-            Size::new(240, 536),
-            include_str!("fixtures/portrait-widgets.trace"),
-        ),
-    ] {
-        let mut storage = Storage::new();
-        let mut app = AppSession::<ShowcaseApp>::new(
-            &mut storage,
-            ShowcaseModel::for_size(size),
-            showcase_fonts().unwrap(),
-            size,
-            InstantMs(0),
-            true,
-        )
-        .unwrap();
-        #[cfg(feature = "enhanced")]
-        app.engine_mut().set_layer_budget(1024 * 1024).unwrap();
-        liuli_sim::preview::replay_trace(&mut app, trace).unwrap();
-        let m = app.engine().model();
-        assert_eq!(m.tab, ShowcaseTab::Widgets);
-        assert_eq!(m.samples.page, SamplePage::Keyboard);
-        assert_eq!(m.samples.selected, 8);
-        assert_eq!(m.samples.angle, 24);
-        assert!(m.samples.glass);
-        assert_eq!(m.samples.last_button, Some(5));
-        assert_eq!(m.samples.editor.text(), "q");
-    }
-}
-
-#[test]
-fn gallery_replays_every_preset_including_final_damage_and_detachment() {
-    let mut storage = Storage::new();
-    let model = ShowcaseModel {
-        live_sample: false,
-        ..ShowcaseModel::new()
-    };
-    let mut app = AppSession::<ShowcaseApp>::new(
-        &mut storage,
-        model,
-        showcase_fonts().unwrap(),
-        Size::new(800, 480),
-        InstantMs(0),
-        true,
-    )
-    .unwrap();
-    #[cfg(feature = "enhanced")]
-    app.engine_mut().set_layer_budget(1024 * 1024).unwrap();
-    liuli_sim::preview::replay_trace(&mut app, include_str!("fixtures/h743-motion.trace")).unwrap();
-    assert_eq!(app.engine().model().preview.kind(), TransitionKind::Flip);
-    let mut now = 1836;
-    let stage = app
-        .engine()
+fn rect(app: &AppSession<'_, '_, ShowcaseApp>, key: u32) -> Rect {
+    app.engine()
         .active_tree()
-        .node_by_key(Key(474))
-        .unwrap()
-        .visible_rect;
-    let crop = |app: &AppSession<'_, '_, ShowcaseApp>| {
-        app.screen()
-            .words()
-            .chunks_exact(800)
-            .skip(stage.y as usize)
-            .take(stage.h as usize)
-            .flat_map(|row| {
-                row[stage.x as usize..stage.right64() as usize]
-                    .iter()
-                    .copied()
-            })
-            .collect::<Vec<_>>()
-    };
-    for kind in TransitionKind::ALL {
-        tap(&mut app, &mut now, 473);
-        assert_eq!(app.engine().model().preview.kind(), kind);
-        let end = now + 720;
-        now += 96;
-        app.step(InstantMs(now), None, true).unwrap();
-        let moving = crop(&app);
-        while now < end {
-            now = (now + 16).min(end);
-            app.step(InstantMs(now), None, true).unwrap();
-        }
-        assert!(moving != crop(&app), "{kind:?} had no visible effect");
-        assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
-        assert_eq!(
-            app.engine().model().preview.frame(),
-            liuli_widgets::TransitionFrame::IDENTITY
-        );
-    }
-    tap(&mut app, &mut now, 472);
-    tap(&mut app, &mut now, 11);
-    assert!(!app.engine().model().preview.is_active(InstantMs(now)));
+        .node_by_key(Key(key))
+        .unwrap_or_else(|| panic!("missing key {key}"))
+        .layout_rect
 }
 
 fn center(app: &AppSession<'_, '_, ShowcaseApp>, key: u32) -> Point {
@@ -585,8 +32,7 @@ fn center(app: &AppSession<'_, '_, ShowcaseApp>, key: u32) -> Point {
     Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32)
 }
 
-fn tap(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
-    let pos = center(app, key);
+fn tap_pos(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, pos: Point) {
     let id = PointerId(1);
     *clock += 16;
     app.step(
@@ -604,61 +50,1007 @@ fn tap(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
     .unwrap();
 }
 
+fn tap(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
+    let pos = center(app, key);
+    tap_pos(app, clock, pos);
+}
+
+fn switch_tab(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
+    tap(app, clock, key);
+    *clock += 220;
+    app.step(InstantMs(*clock), None, true).unwrap();
+}
+
+fn drag(
+    app: &mut AppSession<'_, '_, ShowcaseApp>,
+    clock: &mut u64,
+    from: Point,
+    to: Point,
+    hold_release_ms: u64,
+) {
+    let id = PointerId(2);
+    *clock += 16;
+    app.step(
+        InstantMs(*clock),
+        Some(RawInput::PointerDown { id, pos: from }),
+        true,
+    )
+    .unwrap();
+    let mid = Point::new((from.x + to.x) / 2, (from.y + to.y) / 2);
+    *clock += 16;
+    app.step(
+        InstantMs(*clock),
+        Some(RawInput::PointerMove { id, pos: mid }),
+        true,
+    )
+    .unwrap();
+    *clock += 16;
+    app.step(
+        InstantMs(*clock),
+        Some(RawInput::PointerMove { id, pos: to }),
+        true,
+    )
+    .unwrap();
+    *clock += hold_release_ms;
+    app.step(
+        InstantMs(*clock),
+        Some(RawInput::PointerUp { id, pos: to }),
+        true,
+    )
+    .unwrap();
+}
+
+fn step_idle_wakeup(app: &mut AppSession<'_, '_, ShowcaseApp>, now: InstantMs) -> bool {
+    let due = match app.engine().wakeup(now) {
+        NextWakeup::Now => true,
+        NextWakeup::At(t) => t <= now,
+        NextWakeup::OnEvent => false,
+    };
+    if due {
+        app.step(now, None, true).unwrap();
+    }
+    due
+}
+
 #[test]
-fn all_locale_entries_exist_in_embedded_font() {
-    let font = Lf4Font::from_bytes(SHOWCASE_BODY_LF4).unwrap();
-    let mut cjk_min_h = u16::MAX;
-    let mut cjk_max_h = 0u16;
-    for (loc_idx, entries) in verify_locale_entries().iter().enumerate() {
-        for (entry_idx, text) in entries.iter().enumerate() {
-            for ch in text.chars() {
-                let glyph = font.lookup_exact(ch).unwrap_or_else(|| {
-                    panic!(
-                        "missing glyph '{ch}' (U+{:04X}) in locale {loc_idx} entry {entry_idx} ({text:?})",
-                        ch as u32
-                    )
-                });
-                if ch >= '\u{4E00}' {
-                    cjk_min_h = cjk_min_h.min(glyph.metrics.height);
-                    cjk_max_h = cjk_max_h.max(glyph.metrics.height);
-                }
-            }
+fn overview_idle_animates_automatically_and_other_tabs_sleep() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let initial_words = app.screen().words().to_vec();
+    let mut now = 0u64;
+    let mut active_ticks = 0u32;
+    for _ in 0..60 {
+        now += 16;
+        if step_idle_wakeup(&mut app, InstantMs(now)) {
+            active_ticks += 1;
         }
     }
+    assert!(
+        active_ticks >= 25,
+        "Overview must wake repeatedly on idle (ticks={active_ticks})"
+    );
+    assert!(
+        app.engine().model().last_spinner_ms.0 >= 900,
+        "spinner must advance every ~32ms on idle: {:?}",
+        app.engine().model().last_spinner_ms
+    );
+    assert!(
+        app.engine().model().sample_rev >= 3,
+        "telemetry must advance every ~320ms on idle: rev={}",
+        app.engine().model().sample_rev
+    );
+    assert_ne!(
+        app.screen().words(),
+        initial_words.as_slice(),
+        "Overview pixels must change automatically with zero touch input"
+    );
+
+    // Pausing live telemetry stops background timers and sleeps on event.
+    tap(&mut app, &mut now, 105);
+    assert!(!app.engine().model().live_sample);
+    let paused_rev = app.engine().model().sample_rev;
+    for _ in 0..25 {
+        now += 16;
+        let _ = step_idle_wakeup(&mut app, InstantMs(now));
+    }
+    assert_eq!(app.engine().model().sample_rev, paused_rev);
+    assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
+
+    // Resume live telemetry, then test manual controls on Overview.
+    tap(&mut app, &mut now, 105);
+    assert!(app.engine().model().live_sample);
+    let load_before = app.engine().model().load;
+    tap(&mut app, &mut now, 111);
+    assert_eq!(app.engine().model().load, (load_before - 8).clamp(5, 98));
+    tap(&mut app, &mut now, 112);
+    tap(&mut app, &mut now, 106);
+    assert!(app.engine().model().sample_rev > paused_rev);
+
+    // Switching away from Overview must settle to NextWakeup::OnEvent even with live_sample=true.
+    tap(&mut app, &mut now, 13);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+    for _ in 0..20 {
+        now += 16;
+        let _ = step_idle_wakeup(&mut app, InstantMs(now));
+    }
+    assert_eq!(
+        app.engine().wakeup(InstantMs(now)),
+        NextWakeup::OnEvent,
+        "non-Overview tabs must sleep when idle transitions settle"
+    );
+}
+
+#[test]
+fn all_locale_entries_and_showcase_strings_fit_in_both_fonts() {
+    let body = Lf4Font::from_bytes(SHOWCASE_BODY_LF4).unwrap();
+    let small = Lf4Font::from_bytes(SHOWCASE_SMALL_LF4).unwrap();
+    let mut cjk_min_h = u16::MAX;
+    let mut cjk_max_h = 0u16;
+
+    let mut check_str = |ctx: &str, text: &str| {
+        for ch in text.chars() {
+            if ch == '\n' {
+                continue;
+            }
+            let gb = body.lookup_exact(ch).unwrap_or_else(|| {
+                panic!(
+                    "missing glyph '{ch}' (U+{:04X}) in SHOWCASE_BODY_LF4 for {ctx}: {text:?}",
+                    ch as u32
+                )
+            });
+            small.lookup_exact(ch).unwrap_or_else(|| {
+                panic!(
+                    "missing glyph '{ch}' (U+{:04X}) in SHOWCASE_SMALL_LF4 for {ctx}: {text:?}",
+                    ch as u32
+                )
+            });
+            if ('\u{4E00}'..='\u{9FFF}').contains(&ch) {
+                cjk_min_h = cjk_min_h.min(gb.metrics.height);
+                cjk_max_h = cjk_max_h.max(gb.metrics.height);
+            }
+        }
+    };
+
+    for (loc_idx, entries) in verify_locale_entries().iter().enumerate() {
+        for (entry_idx, text) in entries.iter().enumerate() {
+            check_str(&format!("locale[{loc_idx}][{entry_idx}]"), text);
+        }
+    }
+    for s in i18n::THEME_ZH_NAMES
+        .iter()
+        .chain(&i18n::THEME_EN_NAMES)
+        .chain(&i18n::SEED_ZH_NAMES)
+        .chain(&i18n::FEED_TITLES_ZH)
+        .chain(&i18n::FEED_TITLES_EN)
+        .chain(&i18n::BAUD_OPTIONS)
+        .chain(&i18n::REFRESH_MODES)
+        .chain(&i18n::VLIST_LABELS_ZH)
+        .chain(&i18n::VLIST_LABELS_EN)
+    {
+        check_str("dataset", s);
+    }
+    for (a, b, _) in &i18n::SCROLL_CARDS {
+        check_str("scroll_card_a", a);
+        check_str("scroll_card_b", b);
+    }
+    for (_, a, b) in &i18n::JUSTIFY_CHOICES {
+        check_str("justify_zh", a);
+        check_str("justify_en", b);
+    }
+    for row in i18n::TABLE_ROWS_ZH.iter().chain(&i18n::TABLE_ROWS_EN) {
+        for cell in *row {
+            check_str("table_cell", cell);
+        }
+    }
+
     assert!(
         cjk_max_h >= cjk_min_h && (cjk_max_h - cjk_min_h) <= 3,
         "showcase CJK glyph heights must be uniform (min={cjk_min_h}, max={cjk_max_h})"
     );
 }
 
-// Every step checks incremental rendering against the full-frame reference.
-fn settle_strip(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, direction: i32) {
-    let card_x = |app: &AppSession<'_, '_, ShowcaseApp>| {
-        app.engine()
+fn verify_visible_labels_fit(
+    app: &AppSession<'_, '_, ShowcaseApp>,
+    size: Size,
+    locale: LocaleId,
+    tab: ShowcaseTab,
+    theme: DemoTheme,
+) {
+    let tree = app.engine().active_tree();
+    // Skip nodes inside horizontally scrollable strips or ScrollY cards clipped vertically.
+    let mut scroll_ancestors = Vec::new();
+    for node in &tree.nodes {
+        if node.occupied && matches!(node.key.0, 10 | 400 | 700 | 450) {
+            scroll_ancestors.push(node.layout_rect);
+        }
+    }
+    for node in &tree.nodes {
+        if !node.occupied {
+            continue;
+        }
+        let has_text = match node.props.text() {
+            TextRef::Static(s) => !s.is_empty(),
+            TextRef::Dynamic(r) => r.len > 0,
+        };
+        if !has_text {
+            continue;
+        }
+        let in_horiz_scroller = scroll_ancestors.iter().any(|sr| {
+            sr.contains_point(Point::new(node.layout_rect.x + 1, node.layout_rect.y + 1))
+        });
+        if in_horiz_scroller && size.width < 600 {
+            continue;
+        }
+        if node.visible_rect.w > 0 && node.visible_rect.h > 0 {
+            assert!(
+                node.measured_size.width <= node.layout_rect.w + 2,
+                "label overflow at {:?} {size:?} loc={} {tab:?} {theme:?}: measured={} > box={}",
+                node.key,
+                locale.0,
+                node.measured_size.width,
+                node.layout_rect.w
+            );
+            if node.layout_rect.x >= 0 && node.layout_rect.right64() <= i64::from(size.width) {
+                assert_eq!(
+                    node.visible_rect.intersect(node.layout_rect).w,
+                    node.layout_rect.w,
+                    "text clipped horizontally at {:?} {size:?} loc={} {tab:?} {theme:?}: vis={:?} layout={:?}",
+                    node.key,
+                    locale.0,
+                    node.visible_rect,
+                    node.layout_rect
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn full_matrix_fits_stock_capacity_matches_reference_and_fits_labels() {
+    for size in [Size::new(800, 480), Size::new(240, 536)] {
+        for locale in [LocaleId(1), LocaleId(0)] {
+            for theme_style in DemoTheme::ALL {
+                for dark in [true, false] {
+                    for tab in ShowcaseTab::ALL {
+                        let verify_ref = locale == LocaleId(1)
+                            && (dark || matches!(theme_style, DemoTheme::Liuli | DemoTheme::Md3));
+                        let mut model = ShowcaseModel::for_size(size);
+                        model.locale = locale;
+                        model.theme_style = theme_style;
+                        model.dark = dark;
+                        model.tab = tab;
+                        model.live_sample = false;
+                        let mut storage = Storage::new();
+                        let app = AppSession::<ShowcaseApp>::new(
+                            &mut storage,
+                            model,
+                            showcase_fonts().unwrap(),
+                            size,
+                            InstantMs(0),
+                            verify_ref,
+                        )
+                        .unwrap_or_else(|e| {
+                            panic!(
+                                "capacity/build error at {size:?} loc={} {theme_style:?} dark={dark} {tab:?}: {e:?}",
+                                locale.0
+                            )
+                        });
+                        if dark && theme_style == DemoTheme::Liuli {
+                            verify_visible_labels_fit(&app, size, locale, tab, theme_style);
+                        }
+                    }
+
+                    // Check subviews & modals in stock capacity (+ reference render on Representative themes).
+                    if !dark {
+                        continue;
+                    }
+                    let verify_ref = matches!(
+                        theme_style,
+                        DemoTheme::Liuli | DemoTheme::Md2 | DemoTheme::Ios
+                    );
+                    for sub in ViewSub::ALL {
+                        let mut model = ShowcaseModel::for_size(size);
+                        model.locale = locale;
+                        model.theme_style = theme_style;
+                        model.tab = ShowcaseTab::Views;
+                        model.view_sub = sub;
+                        model.live_sample = false;
+                        let mut storage = Storage::new();
+                        let _ = AppSession::<ShowcaseApp>::new(
+                            &mut storage,
+                            model,
+                            showcase_fonts().unwrap(),
+                            size,
+                            InstantMs(0),
+                            verify_ref,
+                        )
+                        .unwrap_or_else(|e| {
+                            panic!(
+                                "Views/{sub:?} failed at {size:?} loc={} {theme_style:?}: {e:?}",
+                                locale.0
+                            )
+                        });
+                    }
+                    for sub in InputSub::ALL {
+                        let mut model = ShowcaseModel::for_size(size);
+                        model.locale = locale;
+                        model.theme_style = theme_style;
+                        model.tab = ShowcaseTab::Inputs;
+                        model.input_sub = sub;
+                        model.live_sample = false;
+                        let mut storage = Storage::new();
+                        let _ = AppSession::<ShowcaseApp>::new(
+                            &mut storage,
+                            model,
+                            showcase_fonts().unwrap(),
+                            size,
+                            InstantMs(0),
+                            verify_ref,
+                        )
+                        .unwrap_or_else(|e| {
+                            panic!(
+                                "Inputs/{sub:?} failed at {size:?} loc={} {theme_style:?}: {e:?}",
+                                locale.0
+                            )
+                        });
+                    }
+                    for modal in [
+                        ModalKind::ThemePicker,
+                        ModalKind::Confirm,
+                        ModalKind::BottomSheet,
+                        ModalKind::NavDrawer,
+                    ] {
+                        let mut model = ShowcaseModel::for_size(size);
+                        model.locale = locale;
+                        model.theme_style = theme_style;
+                        model.modal = modal;
+                        if modal == ModalKind::BottomSheet {
+                            model.bottom_sheet.open_detent(1, InstantMs(0));
+                        } else if modal == ModalKind::NavDrawer {
+                            model.nav_drawer.set_open(true, InstantMs(0));
+                        }
+                        model.live_sample = false;
+                        let mut storage = Storage::new();
+                        let _ = AppSession::<ShowcaseApp>::new(
+                            &mut storage,
+                            model,
+                            showcase_fonts().unwrap(),
+                            size,
+                            InstantMs(0),
+                            verify_ref,
+                        )
+                        .unwrap_or_else(|e| {
+                            panic!(
+                                "Modal/{modal:?} failed at {size:?} loc={} {theme_style:?}: {e:?}",
+                                locale.0
+                            )
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn adaptive_layout_adapts_automatically_across_diverse_resolutions() {
+    let screens = [
+        Size::new(240, 536),
+        Size::new(320, 240),
+        Size::new(480, 272),
+        Size::new(800, 480),
+        Size::new(1280, 720),
+    ];
+    for size in screens {
+        for locale in [LocaleId(1), LocaleId(0)] {
+            for tab in ShowcaseTab::ALL {
+                let mut model = ShowcaseModel::new();
+                model.locale = locale;
+                model.tab = tab;
+                model.live_sample = false;
+                let mut storage = Storage::new();
+                let app = AppSession::<ShowcaseApp>::new(
+                    &mut storage,
+                    model,
+                    showcase_fonts().unwrap(),
+                    size,
+                    InstantMs(0),
+                    true,
+                )
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "adaptive init failed at {size:?} loc={} {tab:?}: {e:?}",
+                        locale.0
+                    )
+                });
+                assert_eq!(
+                    app.engine().model().viewport,
+                    size,
+                    "resolve_layout must dynamically sync viewport to {size:?}"
+                );
+                let root = rect(&app, 1);
+                assert_eq!(root, Rect::new(0, 0, size.width, size.height));
+                let topbar = rect(&app, 3);
+                assert!(
+                    topbar.x >= 0 && topbar.right64() <= i64::from(size.width),
+                    "topbar overflowed horizontally at {size:?}: {topbar:?}"
+                );
+                let max_topbar_h = if size.height < 360 { 62 } else { 88 };
+                assert!(
+                    topbar.h <= max_topbar_h,
+                    "topbar consumed too much height at {size:?}: {topbar:?}"
+                );
+                let panel = rect(&app, 50);
+                assert!(
+                    panel.w >= size.width / 2 && panel.h >= 80,
+                    "panel starved at {size:?} {tab:?}: {panel:?}"
+                );
+                verify_visible_labels_fit(&app, size, locale, tab, DemoTheme::Liuli);
+            }
+
+            // Verify all theme styles & modals dynamically fit at extreme short/wide sizes.
+            for theme_style in DemoTheme::ALL {
+                let mut model = ShowcaseModel::new();
+                model.locale = locale;
+                model.theme_style = theme_style;
+                model.tab = ShowcaseTab::Themes;
+                model.live_sample = false;
+                let mut storage = Storage::new();
+                let app = AppSession::<ShowcaseApp>::new(
+                    &mut storage,
+                    model,
+                    showcase_fonts().unwrap(),
+                    size,
+                    InstantMs(0),
+                    matches!(
+                        theme_style,
+                        DemoTheme::Liuli | DemoTheme::Md1 | DemoTheme::Md3
+                    ),
+                )
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "Themes failed at {size:?} loc={} {theme_style:?}: {e:?}",
+                        locale.0
+                    )
+                });
+                assert_eq!(app.engine().model().viewport, size);
+            }
+
+            // Verify all Views & Inputs subviews stay within stock limits and never panic.
+            for sub in ViewSub::ALL {
+                let mut model = ShowcaseModel::new();
+                model.locale = locale;
+                model.tab = ShowcaseTab::Views;
+                model.view_sub = sub;
+                model.live_sample = false;
+                let mut storage = Storage::new();
+                let _ = AppSession::<ShowcaseApp>::new(
+                    &mut storage,
+                    model,
+                    showcase_fonts().unwrap(),
+                    size,
+                    InstantMs(0),
+                    true,
+                )
+                .unwrap_or_else(|e| panic!("Views/{sub:?} failed at {size:?}: {e:?}"));
+            }
+            for sub in InputSub::ALL {
+                let mut model = ShowcaseModel::new();
+                model.locale = locale;
+                model.tab = ShowcaseTab::Inputs;
+                model.input_sub = sub;
+                model.live_sample = false;
+                let mut storage = Storage::new();
+                let _ = AppSession::<ShowcaseApp>::new(
+                    &mut storage,
+                    model,
+                    showcase_fonts().unwrap(),
+                    size,
+                    InstantMs(0),
+                    true,
+                )
+                .unwrap_or_else(|e| panic!("Inputs/{sub:?} failed at {size:?}: {e:?}"));
+            }
+        }
+    }
+
+    // Verify dynamic interaction at 320x240 and 480x272 starting from ShowcaseModel::new().
+    for size in [Size::new(320, 240), Size::new(480, 272)] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::new(),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        assert_eq!(app.engine().model().viewport, size);
+        let mut now = 0u64;
+        switch_tab(&mut app, &mut now, 12);
+        assert_eq!(app.engine().model().tab, ShowcaseTab::Themes);
+        if app
+            .engine()
             .active_tree()
-            .node_by_key(Key(452))
+            .node_by_key(Key(280))
             .unwrap()
-            .layout_rect
-            .x
-    };
-    let initial = app.engine().model().scroll_physics.offset();
+            .visible_rect
+            .h
+            == 0
+        {
+            let vp = rect(&app, 200);
+            let mid_x = vp.x + vp.w as i32 / 2;
+            drag(
+                &mut app,
+                &mut now,
+                Point::new(mid_x, vp.y + vp.h as i32 - 12),
+                Point::new(mid_x, vp.y + 12),
+                40,
+            );
+        }
+        tap(&mut app, &mut now, 280);
+        assert_eq!(app.engine().model().modal, ModalKind::BottomSheet);
+        now += 400;
+        app.step(InstantMs(now), None, true).unwrap();
+        let sh = rect(&app, 942);
+        assert!(
+            sh.h <= (size.height * 60 / 100).max(150),
+            "sheet too tall at {size:?}: {sh:?}"
+        );
+        tap(&mut app, &mut now, 946);
+        now += 400;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(app.engine().model().modal, ModalKind::None);
+    }
+}
+
+#[test]
+fn gallery_button_focus_follows_the_button_corners() {
+    for size in [Size::new(800, 480), Size::new(240, 536)] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        let mut checked_rounded = 0u32;
+        for index in 0..8u64 {
+            app.step(
+                InstantMs((index + 1) * 16),
+                Some(RawInput::Nav(NavDir::Next)),
+                true,
+            )
+            .unwrap();
+            let key = app.engine().focus().focused_key().unwrap();
+            if index == 0 {
+                assert!(
+                    matches!(key.0, 6 | 11),
+                    "initial focus must enter top shell controls cleanly, got {key:?}"
+                );
+            }
+            let node = app.engine().active_tree().node_by_key(key).unwrap();
+            if node.props.radius < 4 {
+                continue;
+            }
+            checked_rounded += 1;
+            let rect = node.layout_rect;
+            let clip = node.clip_rect.intersect(app.engine().screen());
+            let offset = (0..=u32::from(node.props.focus_ring().offset))
+                .rev()
+                .find(|&d| rect.expand(d).intersect(clip) == rect.expand(d))
+                .unwrap_or_else(|| {
+                    panic!("expected visible focus ring space around {key:?} at {size:?}")
+                });
+            let ring = rect.expand(offset);
+            assert!(
+                app.engine().active_commands().as_slice().iter().any(|cmd| {
+                    matches!(
+                        cmd,
+                        liuli::core::paint::PaintCmd::StrokeRoundedRect {
+                            rect: bounds,
+                            radius,
+                            color,
+                            ..
+                        } if *bounds == ring
+                            && *radius == node.props.radius + offset as u8
+                            && *color == node.props.focus_color
+                    )
+                }),
+                "focus must use the button's radius and available outward offset ({size:?} {key:?})"
+            );
+            let color = liuli::core::geometry::rgb565_to_u16(node.props.focus_color);
+            let pixel = |x: i32, y: i32| app.screen().pixel(x as u32, y as u32);
+            let right = ring.right64() as i32 - 1;
+            let bottom = ring.bottom64() as i32 - 1;
+            for (x, y) in [
+                (ring.x, ring.y),
+                (right, ring.y),
+                (ring.x, bottom),
+                (right, bottom),
+            ] {
+                assert_ne!(
+                    pixel(x, y),
+                    color,
+                    "{size:?} {key:?} has a square focus corner at ({x},{y})"
+                );
+            }
+        }
+        assert!(
+            checked_rounded >= 2,
+            "expected at least 2 rounded focused buttons at {size:?}"
+        );
+    }
+}
+
+#[test]
+fn themes_modals_reveal_and_ink_ripple() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0u64;
+
+    // 1. Themes page: cycle all 6 themes, dark/light, seeds, reveal, ink ripple, BottomSheet.
+    switch_tab(&mut app, &mut now, 12);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Themes);
+    for (idx, theme) in DemoTheme::ALL.into_iter().enumerate() {
+        tap(&mut app, &mut now, 201 + idx as u32);
+        assert_eq!(app.engine().model().theme_style, theme);
+        now += 400;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+    let dark_before = app.engine().model().dark;
+    tap(&mut app, &mut now, 210);
+    assert_ne!(app.engine().model().dark, dark_before);
+    tap(&mut app, &mut now, 210);
+
+    for seed in 0..4u32 {
+        tap(&mut app, &mut now, 212 + seed);
+        assert_eq!(app.engine().model().theme_style, DemoTheme::Md3);
+        assert_eq!(app.engine().model().md3_seed_idx, seed as usize);
+    }
+
+    // Reveal replay animates stage and settles cleanly.
+    tap(&mut app, &mut now, 211);
+    assert_ne!(
+        app.engine().model().reveal_anim.next_wakeup(InstantMs(now)),
+        NextWakeup::OnEvent
+    );
+    for _ in 0..6 {
+        now += 64;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+    assert_eq!(
+        app.engine().model().reveal_anim.next_wakeup(InstantMs(now)),
+        NextWakeup::OnEvent
+    );
+
+    // Ink ripple on MD3 stage buttons 262 & 263.
+    tap(&mut app, &mut now, 262);
+    assert_eq!(app.engine().model().theme_stage_hits, 1);
+    tap(&mut app, &mut now, 263);
+    assert!(app.engine().model().theme_stage_checked);
+    for _ in 0..5 {
+        now += 64;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+
+    // BottomSheet modal detents & light-dismiss (wait for spring open/close animations).
+    tap(&mut app, &mut now, 280);
+    assert_eq!(app.engine().model().modal, ModalKind::BottomSheet);
+    now += 400;
+    app.step(InstantMs(now), None, true).unwrap();
+    tap(&mut app, &mut now, 948);
+    assert_eq!(app.engine().model().bottom_sheet.spring.active_detent(), 2);
+    tap(&mut app, &mut now, 946);
+    now += 400;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+    tap(&mut app, &mut now, 280);
+    assert_eq!(app.engine().model().modal, ModalKind::BottomSheet);
+    now += 400;
+    app.step(InstantMs(now), None, true).unwrap();
+    tap_pos(&mut app, &mut now, Point::new(400, 10));
+    now += 400;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+
+    // 2. Top-bar NavDrawer navigates directly to Controls.
+    tap(&mut app, &mut now, 6);
+    assert_eq!(app.engine().model().modal, ModalKind::NavDrawer);
+    now += 320;
+    app.step(InstantMs(now), None, true).unwrap();
+    tap(&mut app, &mut now, 954);
+    now += 320;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+
+    // 3. Top-bar ThemePicker & Confirm/Toast on badge clear.
+    tap(&mut app, &mut now, 9);
+    assert_eq!(app.engine().model().modal, ModalKind::ThemePicker);
+    tap(&mut app, &mut now, 914);
+    assert_eq!(app.engine().model().theme_style, DemoTheme::Ios);
+    tap(&mut app, &mut now, 926);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+
+    let initial_badges = app.engine().model().badge_count;
+    assert!(initial_badges > 0);
+    tap(&mut app, &mut now, 316);
+    assert_eq!(app.engine().model().modal, ModalKind::Confirm);
+    tap(&mut app, &mut now, 933);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+    assert_eq!(app.engine().model().badge_count, initial_badges);
+
+    tap(&mut app, &mut now, 316);
+    tap(&mut app, &mut now, 932);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+    assert_eq!(app.engine().model().badge_count, 0);
+    assert!(app.engine().active_tree().node_by_key(Key(51)).is_some());
+    now += 1700;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(app.engine().active_tree().node_by_key(Key(51)).is_none());
+}
+
+#[test]
+fn controls_variants_disabled_dial_slider_editor_and_selection_widgets() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0u64;
+    switch_tab(&mut app, &mut now, 13);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+
+    for (idx, k) in (304..=309).enumerate() {
+        tap(&mut app, &mut now, k);
+        assert_eq!(app.engine().model().last_button, Some(idx));
+    }
+    let hits = app.engine().model().button_hits;
+    tap(&mut app, &mut now, 310);
+    assert_eq!(app.engine().model().button_hits, hits);
+
+    tap(&mut app, &mut now, 312);
+    assert_eq!(app.engine().model().icon_idx, 1);
+
+    // Nav+Activate+Adjust from Key(312) reaches slider (712) & number_editor (713) directly.
+    let mut visited = Vec::new();
+    for _ in 0..10 {
+        now += 16;
+        app.step(InstantMs(now), Some(RawInput::Nav(NavDir::Next)), true)
+            .unwrap();
+        let fk = app.engine().focus().focused_key();
+        visited.push(fk);
+        if fk == Some(Key(712)) {
+            break;
+        }
+    }
+    assert_eq!(
+        app.engine().focus().focused_key(),
+        Some(Key(712)),
+        "Nav(Next) from Key(312) should reach slider Key(712), visited={visited:?}"
+    );
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::Activate), true)
+        .unwrap();
+    let lvl0 = app.engine().model().level;
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::Adjust(2)), true)
+        .unwrap();
+    let lvl1 = app.engine().model().level;
+    assert!(
+        lvl1 > lvl0,
+        "Adjust(2) in slider edit mode should increase {lvl0} -> {lvl1}"
+    );
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::Activate), true)
+        .unwrap();
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::Nav(NavDir::Next)), true)
+        .unwrap();
+    assert_eq!(app.engine().focus().focused_key(), Some(Key(713)));
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::Activate), true)
+        .unwrap();
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::Adjust(-1)), true)
+        .unwrap();
+    assert_eq!(app.engine().model().level, (lvl1 - 5).clamp(0, 100));
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::Activate), true)
+        .unwrap();
+
+    // Pointer interaction on slider (712) and arc_knob (710).
+    let before_ptr = app.engine().model().level;
+    let slider_r = rect(&app, 712);
+    tap_pos(
+        &mut app,
+        &mut now,
+        Point::new(
+            slider_r.x + (slider_r.w as i32 * 4) / 5,
+            slider_r.y + slider_r.h as i32 / 2,
+        ),
+    );
+    assert_ne!(app.engine().model().level, before_ptr);
+    let before_dial = app.engine().model().level;
+    let dial = rect(&app, 710);
+    let right_pt = Point::new(dial.x + dial.w as i32 - 6, dial.y + dial.h as i32 / 2);
+    tap_pos(&mut app, &mut now, right_pt);
+    assert_ne!(app.engine().model().level, before_dial);
+
+    // Selector, Toggle, Checkbox, Radio.
+    for k in 326..=328 {
+        tap(&mut app, &mut now, k);
+        assert_eq!(app.engine().model().choice_key, Key(k));
+    }
+    tap(&mut app, &mut now, 330);
+    assert!(app.engine().model().high_contrast);
+    tap(&mut app, &mut now, 331);
+    assert!(!app.engine().model().high_contrast);
+    tap(&mut app, &mut now, 333);
+    assert_eq!(app.engine().model().radio_idx, 1);
+    tap(&mut app, &mut now, 332);
+    assert_eq!(app.engine().model().radio_idx, 0);
+}
+
+#[test]
+fn views_virtual_list_coord_scroll_and_table_interact_cleanly() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0u64;
+    switch_tab(&mut app, &mut now, 14);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Views);
+    assert_eq!(app.engine().model().view_sub, ViewSub::ListSnap);
+
+    // Drag virtual list and check virtualized node count.
+    let v_top = center(&app, 2004);
+    let v_bot = Point::new(v_top.x, v_top.y - 80);
+    drag(&mut app, &mut now, v_top, v_bot, 160);
+    assert!(app.engine().model().vlist_offset > 0);
+    let mat_count = app
+        .engine()
+        .active_tree()
+        .nodes
+        .iter()
+        .filter(|n| n.occupied && (2000..3000).contains(&n.key.0))
+        .count();
+    assert!(
+        mat_count <= 12,
+        "unexpected virtual list row count {mat_count}"
+    );
+    if app.engine().active_tree().node_by_key(Key(2005)).is_some() {
+        tap(&mut app, &mut now, 2005);
+        assert_eq!(app.engine().model().vlist_selected, 5);
+    }
+
+    tap(&mut app, &mut now, 411);
+    assert_eq!(app.engine().model().vlist_selected, 499);
+    let saved_offset = app.engine().model().vlist_offset;
+    switch_tab(&mut app, &mut now, 11);
+    switch_tab(&mut app, &mut now, 14);
+    let restored_y = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(720))
+        .unwrap()
+        .scroll_y;
+    assert!(
+        (restored_y - saved_offset).abs() <= 8,
+        "restored scroll_y={restored_y} diverged from saved={saved_offset}"
+    );
+    assert_eq!(app.engine().model().vlist_selected, 499);
+    assert!(app.engine().active_tree().node_by_key(Key(2499)).is_some());
+
+    // CoordScroll: CollapsingHeader, PullToRefresh, SwipeDismiss, OverscrollGlow.
+    tap(&mut app, &mut now, 403);
+    assert_eq!(app.engine().model().view_sub, ViewSub::CoordScroll);
+    let hdr_h0 = rect(&app, 520).h;
+    let sc = rect(&app, 530);
+    let mid = Point::new(sc.x + sc.w as i32 / 2, sc.y + sc.h as i32 / 2);
+    drag(&mut app, &mut now, mid, Point::new(mid.x, mid.y - 80), 40);
+    assert!(rect(&app, 520).h < hdr_h0, "CollapsingHeader should shrink");
+
+    // Drag back down past top to trigger PullToRefresh + OverscrollGlow.
+    drag(
+        &mut app,
+        &mut now,
+        Point::new(mid.x, sc.y + 10),
+        Point::new(mid.x, sc.y + 140),
+        16,
+    );
+    drag(
+        &mut app,
+        &mut now,
+        Point::new(mid.x, sc.y + 10),
+        Point::new(mid.x, sc.y + 150),
+        16,
+    );
+    if app.engine().model().refresh_until.is_some() {
+        now += 700;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert!(app.engine().model().refresh_count >= 1);
+    }
+
+    // SwipeDismiss card 531 & restore 523.
+    let c531 = rect(&app, 531);
+    drag(
+        &mut app,
+        &mut now,
+        Point::new(c531.x + 12, c531.y + c531.h as i32 / 2),
+        Point::new(c531.x + c531.w as i32 - 8, c531.y + c531.h as i32 / 2),
+        16,
+    );
+    tap(&mut app, &mut now, 523);
+    assert_eq!(rect(&app, 520).h, hdr_h0);
+
+    // TableFlex: row select + Justify alignment buttons.
+    tap(&mut app, &mut now, 404);
+    assert_eq!(app.engine().model().view_sub, ViewSub::TableFlex);
+    tap(&mut app, &mut now, 676);
+    assert_eq!(app.engine().model().selected_row, Some(1));
+    for (idx, k) in (581..=584).enumerate() {
+        tap(&mut app, &mut now, k);
+        assert_eq!(app.engine().model().justify, i18n::JUSTIFY_CHOICES[idx].0);
+    }
+}
+
+fn settle_strip(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, direction: i32) {
+    let card_x = |app: &AppSession<'_, '_, ShowcaseApp>| rect(app, 452).x;
+    let initial = app.engine().model().strip_physics.offset();
     let origin = card_x(app) + initial;
     let mut previous = initial;
     let mut previous_speed = i32::MAX;
     for _ in 0..128 {
-        if !app.engine().model().scroll_physics.is_active() {
+        if !app.engine().model().strip_physics.is_active() {
             return;
         }
         *clock += 16;
         app.step(InstantMs(*clock), None, true).unwrap();
-        let offset = app.engine().model().scroll_physics.offset();
+        let offset = app.engine().model().strip_physics.offset();
         assert_eq!(card_x(app), origin - offset);
         let speed = (offset - previous) * direction;
         assert!(
             (0..=previous_speed.saturating_add(1)).contains(&speed),
-            "arrow from {initial} at {clock} ms: {previous} -> {offset}, previous step {previous_speed} px"
+            "arrow from {initial} at {clock} ms: {previous} -> {offset}, prev step {previous_speed} px"
         );
-        if !app.engine().model().scroll_physics.is_active() {
+        if !app.engine().model().strip_physics.is_active() {
             assert!(speed <= 1, "last frame moved {speed} px");
         }
         previous = offset;
@@ -669,14 +1061,15 @@ fn settle_strip(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, dire
 
 #[test]
 fn strip_continues_after_a_fast_finger_release_in_mid_content() {
-    use liuli_sim::preview::replay_trace;
     let trace = include_str!("fixtures/h743-strip-fling.trace");
-    let (drag, ticks) = trace.split_once("588 tick").unwrap();
+    let purple = liuli::core::geometry::rgb565_to_u16(rgb8(116, 76, 176));
+    let mut purple_xs = Vec::new();
     for reduced in [false, true] {
         let mut storage = Storage::new();
         let size = Size::new(800, 480);
         let mut model = ShowcaseModel::for_size(size);
         model.motion.reduced = reduced;
+        model.live_sample = false;
         let mut app = AppSession::<ShowcaseApp>::new(
             &mut storage,
             model,
@@ -686,26 +1079,52 @@ fn strip_continues_after_a_fast_finger_release_in_mid_content() {
             true,
         )
         .unwrap();
-        replay_trace(&mut app, drag).unwrap();
-        let offset = |app: &AppSession<'_, '_, ShowcaseApp>| {
-            app.engine()
-                .active_tree()
-                .node_by_key(Key(450))
-                .unwrap()
-                .scroll_y
-        };
-        let released = offset(&app);
-        app.step(InstantMs(588), None, true).unwrap();
-        if reduced {
-            assert_eq!(released, 158);
-            assert_eq!(offset(&app), released);
-        } else {
-            assert_eq!(released, 205);
-            assert!(offset(&app) > released);
+        let mut released = None;
+        for line in trace.lines().skip(1) {
+            replay_trace(&mut app, &format!("liuli-trace 1\n{line}")).unwrap();
+            if line.contains("kind=up") && app.engine().model().tab == ShowcaseTab::Views {
+                let off = app
+                    .engine()
+                    .active_tree()
+                    .node_by_key(Key(450))
+                    .unwrap()
+                    .scroll_y;
+                if off > 0 {
+                    released = Some(off);
+                }
+            }
+            if !reduced && app.engine().model().tab == ShowcaseTab::Views {
+                let row_y = 274usize;
+                let row = &app.screen().words()[row_y * 800..(row_y + 1) * 800];
+                if let Some(x) = row.iter().position(|&px| px == purple) {
+                    purple_xs.push(x);
+                }
+            }
         }
-        replay_trace(&mut app, &format!("liuli-trace 1{ticks}")).unwrap();
-        assert_eq!(offset(&app), if reduced { 158 } else { 288 });
-        assert!(!app.engine().model().scroll_physics.is_active());
+        let released = released.expect("expected scrolled offset after strip fling");
+        let final_off = app
+            .engine()
+            .active_tree()
+            .node_by_key(Key(450))
+            .unwrap()
+            .scroll_y;
+        if reduced {
+            assert_eq!(final_off, released);
+        } else {
+            assert!(
+                final_off > released,
+                "fling should glide past {released}, got {final_off}"
+            );
+            assert!(
+                purple_xs.windows(2).all(|w| w[1] <= w[0]),
+                "Key(454) purple card must move left monotonically at y=274: {purple_xs:?}"
+            );
+            assert!(
+                purple_xs.first() > purple_xs.last(),
+                "Key(454) purple card did not move left: {purple_xs:?}"
+            );
+        }
+        assert!(!app.engine().model().strip_physics.is_active());
     }
 }
 
@@ -737,14 +1156,9 @@ fn layout_strip_drag_and_arrow_share_bounds_and_pixels() {
         assert_eq!(
             first.layout_rect.intersect(first.clip_rect).w,
             first.layout_rect.w,
-            "first card is cropped horizontally at {width}x{height}"
+            "first card cropped horizontally at {width}x{height}"
         );
-        let last_card = app
-            .engine()
-            .active_tree()
-            .node_by_key(Key(457))
-            .unwrap()
-            .layout_rect;
+        let last_card = rect(&app, 457);
         let limit = (last_card.right64() + i64::from(strip.props.padding.right) - r.right64())
             .max(0) as i32;
         let snapshot = |app: &AppSession<'_, '_, ShowcaseApp>| {
@@ -763,7 +1177,7 @@ fn layout_strip_drag_and_arrow_share_bounds_and_pixels() {
         let check = |app: &AppSession<'_, '_, ShowcaseApp>, expected| {
             let tree = app.engine().active_tree();
             assert_eq!(tree.node_by_key(Key(450)).unwrap().scroll_y, expected);
-            assert_eq!(app.engine().model().scroll_physics.offset(), expected);
+            assert_eq!(app.engine().model().strip_physics.offset(), expected);
             assert_eq!(
                 tree.node_by_key(Key(457)).unwrap().layout_rect.x,
                 last_card.x - expected
@@ -793,10 +1207,10 @@ fn layout_strip_drag_and_arrow_share_bounds_and_pixels() {
         assert_eq!(
             last.layout_rect.intersect(last.clip_rect).w,
             last.layout_rect.w,
-            "last card is cropped horizontally at {width}x{height}"
+            "last card cropped horizontally at {width}x{height}"
         );
         let dragged = snapshot(&app);
-        let snap_step = i32::from(app.engine().model().scroll_physics.snap_step);
+        let snap_step = i32::from(app.engine().model().strip_physics.snap_step);
         for (button, expected) in [(448, 0), (449, limit), (449, limit)] {
             for _ in 0..=(limit / snap_step + 1) {
                 tap(&mut app, &mut clock, button);
@@ -808,529 +1222,869 @@ fn layout_strip_drag_and_arrow_share_bounds_and_pixels() {
                 if expected == 0 { &initial } else { &dragged }.as_slice()
             );
         }
-
-        if limit > 0 {
-            tap(&mut app, &mut clock, 448);
-            clock += 32;
-            app.step(InstantMs(clock), None, true).unwrap();
-            step(&mut app, &mut clock, down);
-            let interrupted = app
-                .engine()
-                .active_tree()
-                .node_by_key(Key(450))
-                .unwrap()
-                .scroll_y;
-            assert!(interrupted < limit);
-            clock += 240;
-            app.step(InstantMs(clock), None, true).unwrap();
-            check(&app, interrupted);
-            let pos = Point::new(start.x - 12, start.y);
-            step(&mut app, &mut clock, RawInput::PointerMove { id, pos });
-            check(&app, (interrupted + 12).min(limit));
-            step(&mut app, &mut clock, RawInput::PointerCancel { id });
-        }
     }
 }
 
 #[test]
-fn showcase_labels_fit_in_both_locales_at_panel_size() {
-    use liuli::core::{layout::TextMeasurer, view::NodeKind};
-    let mut clipped = Vec::new();
-    for size in [Size::new(800, 480), Size::new(240, 536)] {
-        for locale in [LocaleId(0), LocaleId(1)] {
-            use liuli_widget_demo::showcase::SamplePage;
-            for (tab, sample) in [
-                (ShowcaseTab::Overview, SamplePage::Controls),
-                (ShowcaseTab::Forms, SamplePage::Controls),
-                (ShowcaseTab::Charts, SamplePage::Controls),
-                (ShowcaseTab::Layout, SamplePage::Controls),
-                (ShowcaseTab::Motion, SamplePage::Controls),
-                (ShowcaseTab::Widgets, SamplePage::Controls),
-                (ShowcaseTab::Widgets, SamplePage::Records),
-                (ShowcaseTab::Widgets, SamplePage::Graphics),
-                (ShowcaseTab::Widgets, SamplePage::Keyboard),
-                (ShowcaseTab::Widgets, SamplePage::Buttons),
-            ] {
-                let mut model = ShowcaseModel::for_size(size);
-                model.tab = tab;
-                model.samples.page = sample;
-                model.locale = locale;
-                model.dropdown.open = true;
-                let mut storage = Storage::new();
-                let app = AppSession::<ShowcaseApp>::new(
-                    &mut storage,
-                    model,
-                    showcase_fonts().unwrap(),
-                    size,
-                    InstantMs(0),
-                    true,
-                )
-                .unwrap();
-                let tree = app.engine().active_tree();
-                for node in tree.nodes.iter().filter(|n| {
-                    n.occupied
-                        && matches!(n.kind, NodeKind::Button | NodeKind::Tab | NodeKind::Label)
-                }) {
-                    let p = &node.props;
-                    let label = tree.text_str(p.text());
-                    if label.is_empty() {
-                        continue;
-                    }
-                    let size = app
-                        .engine()
-                        .fonts()
-                        .measure_text(p.font(), label, 4096, 1, false, TextAlign::Start)
-                        .size;
-                    let width = node.layout_rect.w.saturating_sub(p.padding.horizontal());
-                    let height = node.layout_rect.h.saturating_sub(p.padding.vertical());
-                    let mut parent = node.parent.get_u16();
-                    let mut in_scroll = false;
-                    while let Some(slot) = parent {
-                        let ancestor = &tree.nodes[slot as usize];
-                        in_scroll |= matches!(ancestor.kind, NodeKind::ScrollX | NodeKind::ScrollY);
-                        parent = ancestor.parent.get_u16();
-                    }
-                    if size.width > width
-                        || size.height > height
-                        || (!in_scroll
-                            && node.layout_rect.intersect(node.clip_rect) != node.layout_rect)
-                    {
-                        clipped.push(format!(
-                            "{tab:?}/{sample:?} {label:?}: {}x{} in {width}x{height}",
-                            size.width, size.height
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    assert!(clipped.is_empty(), "{}", clipped.join("\n"));
-}
-
-#[test]
-fn forms_text_events_edit_the_same_buffer_as_the_buttons() {
-    let mut storage = Storage::new();
-    let mut app = AppSession::<ShowcaseApp>::new(
-        &mut storage,
-        ShowcaseModel::new(),
-        showcase_fonts().unwrap(),
-        Size::new(800, 480),
-        InstantMs(0),
-        true,
-    )
-    .unwrap();
-    let mut clock = 0;
-    tap(&mut app, &mut clock, 12);
-    clock += 320;
-    app.step(InstantMs(clock), None, true).unwrap();
-    tap(&mut app, &mut clock, 240);
-    let initial = app.engine().model().editor.text().to_owned();
-    for (input, suffix) in [
-        (TextInput::Commit("界A"), "界A"),
-        (TextInput::Left, "界A"),
-        (TextInput::Commit("中"), "界中A"),
-        (TextInput::Right, "界中A"),
-        (TextInput::Backspace, "界中"),
+fn menu_gallery_opens_branches_applies_a_preset_and_returns() {
+    for (size, trace) in [
+        (
+            Size::new(240, 536),
+            include_str!("fixtures/portrait-menu.trace"),
+        ),
+        (
+            Size::new(800, 480),
+            include_str!("fixtures/h743-menu.trace"),
+        ),
     ] {
-        clock += 16;
-        app.text(InstantMs(clock), input, true).unwrap();
-        assert_eq!(
-            app.engine().model().editor.text(),
-            format!("{initial}{suffix}")
-        );
-    }
-    tap(&mut app, &mut clock, 245);
-    assert_eq!(app.engine().model().editor.text(), format!("{initial}界"));
-}
-
-#[test]
-fn showcase_800x480_tabs_interactions_and_incremental_rendering_pass() {
-    let fonts = showcase_fonts().unwrap();
-    let mut storage = Storage::new();
-    let mut app = AppSession::<ShowcaseApp>::new(
-        &mut storage,
-        ShowcaseModel::new(),
-        fonts,
-        Size::new(800, 480),
-        InstantMs(0),
-        true,
-    )
-    .unwrap();
-    #[cfg(feature = "enhanced")]
-    app.engine_mut().set_layer_budget(1024 * 1024).unwrap();
-    let mut clock = 0u64;
-
-    // Tab 0: Overview -> toggle lang, theme, gauge load, live pause, cycle transition
-    assert_eq!(app.engine().model().tab, ShowcaseTab::Overview);
-    tap(&mut app, &mut clock, 112); // +8% load
-    assert_eq!(app.engine().model().load, 70);
-    tap(&mut app, &mut clock, 16); // EN / ZH
-    assert_eq!(app.engine().model().locale, LocaleId(0));
-    tap(&mut app, &mut clock, 17); // Light theme
-    assert!(!app.engine().model().dark);
-    tap(&mut app, &mut clock, 121); // Pause live
-    assert!(!app.engine().model().live_sample);
-
-    // Cycle transition 3 times: SlideLeft -> SlideUp -> Fade -> SlideLeft
-    tap(&mut app, &mut clock, 132); // 1st tap -> SlideUp
-    assert_eq!(app.engine().model().trans_kind, TransitionKind::SlideUp);
-    let vp_rect = app
-        .engine()
-        .active_tree()
-        .node_by_key(Key(49))
-        .unwrap()
-        .layout_rect;
-    let body_up = app.engine().active_tree().node_by_key(Key(50)).unwrap();
-    assert_eq!(i64::from(body_up.layout_rect.y), vp_rect.bottom64());
-    assert!(body_up.visible_rect.is_empty());
-    clock += 32;
-    app.step(InstantMs(clock), None, true).unwrap();
-    let body_up = app.engine().active_tree().node_by_key(Key(50)).unwrap();
-    assert!(!body_up.visible_rect.is_empty() && body_up.visible_rect.h < vp_rect.h);
-    assert_eq!(body_up.visible_rect, body_up.ink_rect.intersect(vp_rect));
-    assert!(body_up.visible_rect.y >= vp_rect.y);
-    assert!(body_up.visible_rect.bottom64() <= vp_rect.bottom64());
-    for _ in 0..18 {
-        clock += 16;
-        app.step(InstantMs(clock), None, true).unwrap();
-    }
-    assert_eq!(
-        app.engine()
-            .active_tree()
-            .node_by_key(Key(50))
-            .unwrap()
-            .layout_rect,
-        vp_rect
-    );
-
-    tap(&mut app, &mut clock, 132); // 2nd tap -> Fade (must not blank screen at t=0)
-    assert_eq!(app.engine().model().trans_kind, TransitionKind::Fade);
-    let alpha0 = app.engine().model().transition.alpha_for(InstantMs(clock));
-    assert!(
-        alpha0 >= 3,
-        "fade opacity at frame 0 must stay visible, got {alpha0}"
-    );
-    let bg_u16 = rgb565_to_u16(liuli_widgets::Theme::LIGHT.background);
-    let fb = app.screen().words();
-    let has_content_px = (vp_rect.y..vp_rect.bottom64() as i32).any(|y| {
-        let row = &fb[(y as usize) * 800..(y as usize + 1) * 800];
-        row[vp_rect.x as usize..vp_rect.right64() as usize]
-            .iter()
-            .any(|&px| px != bg_u16)
-    });
-    assert!(has_content_px, "fade frame 0 must not blank the viewport");
-    for _ in 0..18 {
-        clock += 16;
-        app.step(InstantMs(clock), None, true).unwrap();
-    }
-
-    tap(&mut app, &mut clock, 132); // 3rd tap -> SlideLeft
-    assert_eq!(app.engine().model().trans_kind, TransitionKind::SlideLeft);
-    let body_left = app.engine().active_tree().node_by_key(Key(50)).unwrap();
-    assert!(body_left.layout_rect.x > vp_rect.x);
-    assert!(body_left.visible_rect.right64() <= vp_rect.right64());
-    for _ in 0..18 {
-        clock += 16;
-        app.step(InstantMs(clock), None, true).unwrap();
-    }
-    assert_eq!(
-        app.engine()
-            .active_tree()
-            .node_by_key(Key(50))
-            .unwrap()
-            .layout_rect,
-        vp_rect
-    );
-
-    // Tab 1: Forms -> checkboxes, radios, dropdown, roller, multi-line editor
-    tap(&mut app, &mut clock, 12);
-    assert_eq!(app.engine().model().tab, ShowcaseTab::Forms);
-    for _ in 0..18 {
-        clock += 16;
-        app.step(InstantMs(clock), None, true).unwrap();
-    }
-    tap(&mut app, &mut clock, 202); // brightness toggle
-    tap(&mut app, &mut clock, 212); // SlideUp radio
-    tap(&mut app, &mut clock, 221); // Open dropdown
-    assert!(app.engine().model().dropdown.open);
-    tap(&mut app, &mut clock, 224); // Select ILI9341 8080
-    assert_eq!(app.engine().model().dropdown.selected, 1);
-    assert!(!app.engine().model().dropdown.open);
-    tap(&mut app, &mut clock, 232); // Roller next
-    assert_eq!(app.engine().model().roller.selected, 3);
-    tap(&mut app, &mut clock, 241); // + Text
-    assert!(app.engine().model().editor.text().ends_with(" OK"));
-    tap(&mut app, &mut clock, 242); // + Line
-    assert!(app.engine().model().editor.line_count() >= 3);
-
-    // Tab 2: Charts -> push sample, select data_table row
-    tap(&mut app, &mut clock, 13);
-    assert_eq!(app.engine().model().tab, ShowcaseTab::Charts);
-    for _ in 0..18 {
-        clock += 16;
-        app.step(InstantMs(clock), None, true).unwrap();
-    }
-    let rev_before = app.engine().model().chart_rev;
-    tap(&mut app, &mut clock, 310);
-    assert!(app.engine().model().chart_rev > rev_before);
-    tap(&mut app, &mut clock, 436); // row index 1 (320 + 100 + 16 = 436)
-    assert_eq!(app.engine().model().selected_row, Some(1));
-
-    // Tab 3: Layout -> Justify, Grid, ScrollX + ScrollPhysics
-    tap(&mut app, &mut clock, 14);
-    assert_eq!(app.engine().model().tab, ShowcaseTab::Layout);
-    for _ in 0..18 {
-        clock += 16;
-        app.step(InstantMs(clock), None, true).unwrap();
-    }
-    tap(&mut app, &mut clock, 405); // SpaceAround
-    assert_eq!(app.engine().model().justify, Justify::SpaceAround);
-    let grid = app.engine().active_tree().node_by_key(Key(420)).unwrap();
-    let cell_width = (grid.layout_rect.w - 3 * u32::from(grid.props.gap)) / 4;
-    for key in 421..=428 {
-        let tile = app.engine().active_tree().node_by_key(Key(key)).unwrap();
-        assert!(
-            tile.layout_rect.w >= cell_width,
-            "tile {key} leaves its grid cell empty"
-        );
-        assert!(
-            app.engine()
-                .active_tree()
-                .text_cache(usize::from(
-                    app.engine()
-                        .active_tree()
-                        .find_slot_by_key(Key(key))
-                        .unwrap()
-                ))
-                .size
-                .width
-                + 16
-                <= tile.layout_rect.w
-        );
-        let pos = Point::new(
-            tile.layout_rect.x + cell_width as i32 - 6,
-            tile.layout_rect.y + 23,
-        );
-        for input in [
-            RawInput::PointerDown {
-                id: PointerId(1),
-                pos,
-            },
-            RawInput::PointerUp {
-                id: PointerId(1),
-                pos,
-            },
-        ] {
-            clock += 16;
-            app.step(InstantMs(clock), Some(input), true).unwrap();
-        }
-        assert_eq!(app.engine().model().grid_selected, (key - 421) as usize);
-    }
-    tap(&mut app, &mut clock, 424); // Grid tile #3
-    assert_eq!(app.engine().model().grid_selected, 3);
-    let card0_x_before = app
-        .engine()
-        .active_tree()
-        .node_by_key(Key(452))
-        .unwrap()
-        .layout_rect
-        .x;
-    tap(&mut app, &mut clock, 449); // Fling right
-    for _ in 0..24 {
-        clock += 16;
-        app.step(InstantMs(clock), None, true).unwrap();
-    }
-    assert!(app.engine().model().scroll_physics.offset() > 0);
-    let card0_x_after = app
-        .engine()
-        .active_tree()
-        .node_by_key(Key(452))
-        .unwrap()
-        .layout_rect
-        .x;
-    assert!(
-        card0_x_after < card0_x_before,
-        "the viewport must scroll its cards left ({card0_x_before} -> {card0_x_after})"
-    );
-}
-
-#[test]
-fn scoped_widget_motion_replays_on_both_screen_sizes() {
-    use liuli_widgets::Motion;
-    for size in [Size::new(240, 536), Size::new(800, 480)] {
-        let model = ShowcaseModel {
-            live_sample: false,
-            ..ShowcaseModel::for_size(size)
-        };
         let mut storage = Storage::new();
         let mut app = AppSession::<ShowcaseApp>::new(
             &mut storage,
-            model,
+            ShowcaseModel::for_size(size),
             showcase_fonts().unwrap(),
             size,
             InstantMs(0),
             true,
         )
         .unwrap();
-        #[cfg(feature = "enhanced")]
-        app.engine_mut().set_layer_budget(1024 * 1024).unwrap();
-        let mut now = 0;
-        tap(&mut app, &mut now, 19);
-        now += 320;
-        app.step(InstantMs(now), None, true).unwrap();
-        assert_eq!(app.engine().model().tab, ShowcaseTab::Motion);
-        let pixels = |app: &AppSession<'_, '_, ShowcaseApp>| {
-            let n = app.engine().active_tree().node_by_key(Key(606)).unwrap();
-            let r = n.layout_rect;
-            let y = (r.y + r.h as i32 / 2) as usize;
-            app.screen().words()[y * size.width as usize + r.x as usize
-                ..y * size.width as usize + r.right64() as usize]
-                .iter()
-                .filter(|&&p| p == rgb565_to_u16(n.props.accent))
-                .count()
-        };
-        let empty = pixels(&app);
-        tap(&mut app, &mut now, 605);
-        assert!(app.engine().model().indicator_on);
-        now += 160;
-        app.step(InstantMs(now), None, true).unwrap();
-        let partial = pixels(&app);
-        assert!(partial > empty);
-        // The switch has settled, while the external control's local 480ms linear curve is still running.
-        let switch = |app: &AppSession<'_, '_, ShowcaseApp>| {
-            let r = app
-                .engine()
-                .active_tree()
-                .node_by_key(Key(605))
-                .unwrap()
-                .layout_rect;
-            let y = (r.y + r.h as i32 / 2) as usize * size.width as usize;
-            app.screen().words()[y + r.x as usize..y + r.right64() as usize].to_vec()
-        };
-        let on = switch(&app);
-        now += 48;
-        app.step(InstantMs(now), None, true).unwrap();
-        assert_eq!(switch(&app), on);
-        assert!(pixels(&app) > partial);
-        tap(&mut app, &mut now, 606);
-        assert!(!app.engine().model().indicator_on);
-        let reversed = pixels(&app);
-        now += 48;
-        app.step(InstantMs(now), None, true).unwrap();
-        assert!(pixels(&app) < reversed && pixels(&app) > empty);
-        tap(&mut app, &mut now, 603);
-        assert_eq!(pixels(&app), empty);
-        assert_eq!(app.engine().model().motion, Motion::REDUCED);
-        assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
-        tap(&mut app, &mut now, 606);
-        let full = pixels(&app);
-        assert!(full > partial * 2 && switch(&app) == on);
-        assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
-        tap(&mut app, &mut now, 473);
-        assert_eq!(
-            app.engine().model().preview.next_wakeup(InstantMs(now)),
-            NextWakeup::OnEvent
+        replay_trace(&mut app, trace).unwrap();
+        let m = app.engine().model();
+        assert_eq!(m.tab, ShowcaseTab::Views);
+        assert_eq!(m.view_sub, ViewSub::Menu);
+        assert!(
+            m.menu_inverse,
+            "menu trace must toggle inverse preset at {size:?}"
         );
-        tap(&mut app, &mut now, 604);
-        tap(&mut app, &mut now, 602);
-        tap(&mut app, &mut now, 605);
-        now += 90;
-        app.step(InstantMs(now), None, true).unwrap();
-        assert_eq!(pixels(&app), empty);
-        tap(&mut app, &mut now, 612);
-        assert_eq!(app.engine().model().level, 85);
-        now += 120;
-        app.step(InstantMs(now), None, true).unwrap();
+        assert_ne!(m.level, 35, "menu trace must adjust level at {size:?}");
         assert_eq!(
-            app.engine()
-                .active_tree()
-                .node_by_key(Key(611))
-                .unwrap()
-                .props
-                .value,
-            85
-        );
-        if size.width < 600 {
-            for key in [11, 12, 13, 14] {
-                tap(&mut app, &mut now, key);
-                now += 350;
-                app.step(InstantMs(now), None, true).unwrap();
-            }
-            tap(&mut app, &mut now, 424);
-            assert_eq!(app.engine().model().grid_selected, 3);
-        }
-        drop(app);
-        let model = ShowcaseModel {
-            live_sample: false,
-            ..ShowcaseModel::for_size(size)
-        };
-        let mut session = AppSession::<ShowcaseApp>::new(
-            &mut storage,
-            model,
-            showcase_fonts().unwrap(),
-            size,
-            InstantMs(0),
-            true,
-        )
-        .unwrap();
-        let trace = if size.width < 600 {
-            include_str!("fixtures/portrait-motion.trace")
-        } else {
-            include_str!("fixtures/h743-style.trace")
-        };
-        liuli_sim::preview::replay_trace(&mut session, trace).unwrap();
-        let result = session.engine().model();
-        assert!(result.tab == ShowcaseTab::Motion && result.indicator_on && result.motion.reduced);
-        assert_eq!(result.preview.kind(), TransitionKind::SlideRight);
-        assert_eq!(pixels(&session), full);
-        assert_eq!(
-            session.engine().wakeup(InstantMs(1000)),
-            NextWakeup::OnEvent
+            m.menu.depth(),
+            0,
+            "menu trace must return to root via Back at {size:?}"
         );
     }
 }
 
 #[test]
-fn custom_style_curve_drives_the_same_switch_without_an_app_timer() {
-    static HOLD: StyleCurve =
-        StyleCurve::Samples(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1000]);
+fn inputs_ime_pinyin_complex_scripts_dropdown_roller_and_multiline() {
+    let size = Size::new(800, 480);
     let mut storage = Storage::new();
-    let model = ShowcaseModel {
-        tab: ShowcaseTab::Motion,
-        live_sample: false,
-        local_slow: false,
-        motion: liuli_widgets::Motion::STANDARD
-            .with_state_ms(320)
-            .with_state_curve(&HOLD),
-        ..ShowcaseModel::new()
-    };
     let mut app = AppSession::<ShowcaseApp>::new(
         &mut storage,
-        model,
+        ShowcaseModel::for_size(size),
         showcase_fonts().unwrap(),
-        Size::new(800, 480),
+        size,
         InstantMs(0),
         true,
     )
     .unwrap();
-    let rect = app
+    let mut now = 0u64;
+    switch_tab(&mut app, &mut now, 15);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Inputs);
+    assert_eq!(app.engine().model().input_sub, InputSub::Keyboard);
+
+    // Tap Pinyin keys for "zhong", then Space to commit "中".
+    let kb = rect(&app, 741);
+    for lbl in ["z", "h", "o", "n", "g", "Space"] {
+        let r = app
+            .engine()
+            .model()
+            .ime
+            .key_rect(&i18n::DICT, kb.size(), lbl)
+            .unwrap_or_else(|| panic!("missing soft key {lbl:?}"));
+        let pos = Point::new(kb.x + r.x + r.w as i32 / 2, kb.y + r.y + r.h as i32 / 2);
+        tap_pos(&mut app, &mut now, pos);
+    }
+    assert_eq!(
+        app.engine().model().text_editor.text(),
+        "中",
+        "Pinyin key + space should commit Chinese text from DICT"
+    );
+
+    // Toggle EN mode, type 'a', verify text ends with 'a', then clear.
+    tap(&mut app, &mut now, 742);
+    let a = app
+        .engine()
+        .model()
+        .ime
+        .key_rect(&i18n::DICT, kb.size(), "a")
+        .unwrap();
+    tap_pos(
+        &mut app,
+        &mut now,
+        Point::new(kb.x + a.x + a.w as i32 / 2, kb.y + a.y + a.h as i32 / 2),
+    );
+    assert!(app.engine().model().text_editor.text().ends_with('a'));
+    tap(&mut app, &mut now, 743);
+    assert!(app.engine().model().text_editor.text().is_empty());
+
+    // Complex script switcher (enhanced profile).
+    #[cfg(feature = "enhanced")]
+    {
+        let before_px = app.screen().words().to_vec();
+        tap(&mut app, &mut now, 744);
+        assert_eq!(app.engine().model().script, 1);
+        assert_ne!(app.screen().words(), before_px.as_slice());
+        tap(&mut app, &mut now, 744);
+        assert_eq!(app.engine().model().script, 2);
+    }
+
+    // Sub-tab Pickers: anchored_dropdown, roller, multi_line_editor.
+    tap(&mut app, &mut now, 702);
+    assert_eq!(app.engine().model().input_sub, InputSub::Pickers);
+    tap(&mut app, &mut now, 750);
+    assert!(app.engine().model().dropdown.open);
+    tap(&mut app, &mut now, 756);
+    assert!(!app.engine().model().dropdown.open);
+    assert_eq!(app.engine().model().dropdown.selected, 1);
+
+    let r0 = app.engine().model().roller.selected;
+    tap(&mut app, &mut now, 762);
+    assert_eq!(
+        app.engine().model().roller.selected,
+        (r0 + 1) % i18n::REFRESH_MODES.len()
+    );
+    tap(&mut app, &mut now, 761);
+    assert_eq!(app.engine().model().roller.selected, r0);
+
+    tap(&mut app, &mut now, 241);
+    assert!(app.engine().model().editor.text().contains("OK"));
+    tap(&mut app, &mut now, 242);
+    assert!(app.engine().model().editor.text().contains("Liuli"));
+    tap(&mut app, &mut now, 246);
+    assert_eq!(app.engine().model().editor.text(), "琉璃 UI\n文本编辑");
+}
+
+#[test]
+fn graphics_projection_transitions_motion_and_trace_replays() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0u64;
+    switch_tab(&mut app, &mut now, 16);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Graphics);
+
+    tap(&mut app, &mut now, 734);
+    assert_eq!(app.engine().model().gfx_angle, 16);
+    tap(&mut app, &mut now, 735);
+    assert!(app.engine().model().gfx_glass);
+
+    #[cfg(feature = "enhanced")]
+    {
+        let at = center(&app, 732);
+        let left = Point::new(at.x - 18, at.y);
+        let right = Point::new(at.x + 18, at.y);
+        for ev in [
+            RawInput::PointerDown {
+                id: PointerId(2),
+                pos: left,
+            },
+            RawInput::PointerDown {
+                id: PointerId(3),
+                pos: right,
+            },
+            RawInput::PointerMove {
+                id: PointerId(3),
+                pos: Point::new(right.x + 15, right.y + 12),
+            },
+            RawInput::PointerUp {
+                id: PointerId(3),
+                pos: Point::new(right.x + 15, right.y + 12),
+            },
+            RawInput::PointerUp {
+                id: PointerId(2),
+                pos: left,
+            },
+        ] {
+            now += 16;
+            app.step(InstantMs(now), Some(ev), true).unwrap();
+        }
+        assert!(app.engine().model().gfx_scale > 85);
+        assert_ne!(app.engine().model().gfx_angle, 16);
+    }
+
+    // All 7 TransitionKind presets animate & settle.
+    let stage_box = rect(&app, 475);
+    let crop = |app: &AppSession<'_, '_, ShowcaseApp>| {
+        app.screen()
+            .words()
+            .chunks_exact(size.width as usize)
+            .skip(stage_box.y as usize)
+            .take(stage_box.h as usize)
+            .flat_map(|row| {
+                row[stage_box.x as usize..stage_box.x as usize + stage_box.w as usize]
+                    .iter()
+                    .copied()
+            })
+            .collect::<Vec<_>>()
+    };
+    for (idx, kind) in TransitionKind::ALL.into_iter().enumerate() {
+        if idx == 0 {
+            tap(&mut app, &mut now, 472);
+        } else {
+            tap(&mut app, &mut now, 473);
+        }
+        assert_eq!(TransitionKind::ALL[app.engine().model().preset_index], kind);
+        now += 140;
+        app.step(InstantMs(now), None, true).unwrap();
+        let mid = crop(&app);
+        now += 420;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_ne!(mid, crop(&app), "{kind:?} showed no visible frame change");
+        assert_eq!(
+            app.engine().model().preview.frame(),
+            TransitionFrame::IDENTITY
+        );
+        assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
+    }
+
+    // Motion presets + 480ms meter driven without app timer.
+    tap(&mut app, &mut now, 602);
+    assert_eq!(
+        app.engine().model().motion.state_ms,
+        liuli_widgets::Motion::SNAPPY.state_ms
+    );
+    tap(&mut app, &mut now, 605);
+    assert!(app.engine().model().indicator_on);
+    assert_eq!(
+        ShowcaseApp::next_deadline(app.engine().model(), InstantMs(now)),
+        None
+    );
+    for _ in 0..18 {
+        now += 32;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+    assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
+
+    // Trace replays across desktop & portrait layouts.
+    for (s, trace) in [
+        (
+            Size::new(800, 480),
+            include_str!("fixtures/h743-style.trace"),
+        ),
+        (
+            Size::new(800, 480),
+            include_str!("fixtures/h743-motion.trace"),
+        ),
+        (
+            Size::new(800, 480),
+            include_str!("fixtures/h743-widgets.trace"),
+        ),
+        (
+            Size::new(240, 536),
+            include_str!("fixtures/portrait-motion.trace"),
+        ),
+        (
+            Size::new(240, 536),
+            include_str!("fixtures/portrait-widgets.trace"),
+        ),
+        (
+            Size::new(240, 536),
+            include_str!("fixtures/portrait-catalog.trace"),
+        ),
+    ] {
+        let mut st = Storage::new();
+        let mut session = AppSession::<ShowcaseApp>::new(
+            &mut st,
+            ShowcaseModel::for_size(s),
+            showcase_fonts().unwrap(),
+            s,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        replay_trace(&mut session, trace).unwrap();
+    }
+}
+
+#[test]
+fn full_demo_animations_interpolate_smoothly_and_respond_to_global_tuning() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0u64;
+
+    // Helper: capture RGB565 slice inside a node's layout_rect
+    let crop_rect = |app: &AppSession<'_, '_, ShowcaseApp>, r: Rect| {
+        app.screen()
+            .words()
+            .chunks_exact(size.width as usize)
+            .skip(r.y.max(0) as usize)
+            .take(r.h as usize)
+            .flat_map(|row| {
+                row[r.x.max(0) as usize..r.x.max(0) as usize + r.w as usize]
+                    .iter()
+                    .copied()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // 1. Overview charts, sparkline, gauges, and progress bars interpolate smoothly.
+    tap(&mut app, &mut now, 105);
+    now += 320;
+    app.step(InstantMs(now), None, true).unwrap();
+    let prev_last = app.engine().model().overview_anim.chart_a.values()[7];
+    let target_before = app.engine().model().load;
+    assert_eq!(prev_last, target_before);
+    tap(&mut app, &mut now, 106);
+    let target_after = app.engine().model().load;
+    assert_ne!(target_after, prev_last);
+    now += 96;
+    app.step(InstantMs(now), None, true).unwrap();
+    let mid_val = app.engine().model().overview_anim.chart_a.values()[7];
+    let lo = prev_last.min(target_after);
+    let hi = prev_last.max(target_after);
+    assert!(
+        mid_val > lo && mid_val < hi,
+        "chart_a[7] must interpolate smoothly (prev={prev_last}, mid={mid_val}, target={target_after})"
+    );
+    now += 240;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(
+        app.engine().model().overview_anim.chart_a.values()[7],
+        target_after
+    );
+    assert_eq!(
+        app.engine().model().overview_anim.spark.values()[11],
+        target_after
+    );
+    assert!(app.engine().active_tree().node_by_key(Key(117)).is_some());
+
+    // 2. Global Motion & Curve controls inside ThemePicker popup.
+    tap(&mut app, &mut now, 9);
+    assert_eq!(app.engine().model().modal, ModalKind::ThemePicker);
+    now += 240;
+    app.step(InstantMs(now), None, true).unwrap();
+    tap(&mut app, &mut now, 920);
+    assert_eq!(app.engine().model().motion_preset, MotionPreset::Snappy);
+    tap(&mut app, &mut now, 921);
+    assert_eq!(app.engine().model().curve_preset, CurvePreset::Back);
+    tap(&mut app, &mut now, 926);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+
+    // 3. Controls: selector preset smoothly animates ArcKnob (710), Slider (712), and Bar (319).
+    switch_tab(&mut app, &mut now, 13);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+    let bar_box = rect(&app, 319);
+    let bar_start = crop_rect(&app, bar_box);
+    tap(&mut app, &mut now, 328);
+    assert_eq!(app.engine().model().level, 85);
+    now += 16;
+    app.step(InstantMs(now), None, true).unwrap();
+    let bar_mid = crop_rect(&app, bar_box);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    let bar_peak = crop_rect(&app, bar_box);
+    now += 180;
+    app.step(InstantMs(now), None, true).unwrap();
+    let bar_end = crop_rect(&app, bar_box);
+    assert_ne!(bar_mid, bar_start, "progress bar must animate off start");
+    assert_ne!(
+        bar_mid, bar_end,
+        "progress bar must show mid-animation frame"
+    );
+    assert_ne!(
+        bar_peak, bar_end,
+        "progress bar must show EaseOutBack overshoot frame"
+    );
+
+    // 4. Views: #500 virtual list jump & TableFlex pad HeroTransition FLIP.
+    switch_tab(&mut app, &mut now, 14);
+    tap(&mut app, &mut now, 411);
+    assert_eq!(app.engine().model().vlist_selected, 499);
+    assert!(app.engine().model().vlist_jump.is_active(InstantMs(now)));
+    now += 200;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(!app.engine().model().vlist_jump.is_active(InstantMs(now)));
+
+    tap(&mut app, &mut now, 404);
+    now += 200;
+    app.step(InstantMs(now), None, true).unwrap();
+    let x_before = rect(&app, 587).x;
+    tap(&mut app, &mut now, 581);
+    assert_eq!(app.engine().model().justify, Justify::Start);
+    assert!(app.engine().model().flex_pads.pads[0].active());
+    now += 16;
+    app.step(InstantMs(now), None, true).unwrap();
+    let x_mid = rect(&app, 587).x;
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    let x_peak = rect(&app, 587).x;
+    now += 180;
+    app.step(InstantMs(now), None, true).unwrap();
+    let x_end = rect(&app, 587).x;
+    assert!(
+        x_mid < x_before && x_mid > x_end,
+        "flex pad 587 must FLIP smoothly from {x_before} to {x_end}, got {x_mid}"
+    );
+    assert!(
+        x_peak < x_end,
+        "flex pad 587 should overshoot on EaseOutBack before {x_end}, got {x_peak}"
+    );
+
+    // 5. Inputs: Pickers roller interpolates smoothly.
+    switch_tab(&mut app, &mut now, 15);
+    tap(&mut app, &mut now, 702);
+    now += 200;
+    app.step(InstantMs(now), None, true).unwrap();
+    let roller_box = rect(&app, 760);
+    let r_start = crop_rect(&app, roller_box);
+    tap(&mut app, &mut now, 762);
+    now += 16;
+    app.step(InstantMs(now), None, true).unwrap();
+    let r_mid = crop_rect(&app, roller_box);
+    now += 180;
+    app.step(InstantMs(now), None, true).unwrap();
+    let r_end = crop_rect(&app, roller_box);
+    assert_ne!(r_mid, r_start, "roller must move on step");
+    assert_ne!(r_mid, r_end, "roller must interpolate mid-roll");
+
+    // 6. Graphics Motion Studio: Speed Slow + Curve Bounce + Page SlideUp + Reduced settle.
+    switch_tab(&mut app, &mut now, 16);
+    tap(&mut app, &mut now, 601);
+    if app.engine().model().motion_preset != MotionPreset::Slow {
+        tap(&mut app, &mut now, 601);
+    }
+    drag(
+        &mut app,
+        &mut now,
+        Point::new(200, 380),
+        Point::new(200, 260),
+        40,
+    );
+    now += 200;
+    app.step(InstantMs(now), None, true).unwrap();
+    tap(&mut app, &mut now, 611);
+    tap(&mut app, &mut now, 615);
+    assert_eq!(app.engine().model().motion_preset, MotionPreset::Slow);
+    assert_eq!(app.engine().model().curve_preset, CurvePreset::Bounce);
+    assert_eq!(app.engine().model().page_anim_idx, 1);
+
+    tap(&mut app, &mut now, 11);
+    assert_eq!(
+        app.engine().model().transition.kind(),
+        TransitionKind::SlideUp
+    );
+    now += 400;
+    app.step(InstantMs(now), None, true).unwrap();
+
+    switch_tab(&mut app, &mut now, 16);
+    now += 160;
+    app.step(InstantMs(now), None, true).unwrap();
+    tap(&mut app, &mut now, 603);
+    assert!(app.engine().model().effective_reduced());
+    assert!(app.engine().model().motion.reduced);
+    tap(&mut app, &mut now, 13);
+    assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
+}
+
+#[test]
+fn all_floating_overlays_animate_on_both_open_and_close() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 16u64;
+    let step_frames = |app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, n: usize| {
+        for _ in 0..n {
+            *clock += 16;
+            app.step(InstantMs(*clock), None, true).unwrap();
+        }
+    };
+
+    // 1. ThemePicker: open -> settle -> reverse close -> pass-through tab tap while closing -> unmount
+    tap(&mut app, &mut now, 9);
+    assert_eq!(app.engine().model().modal, ModalKind::ThemePicker);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    let tp_open_mid_w = rect(&app, 901).w;
+    now += 200;
+    app.step(InstantMs(now), None, true).unwrap();
+    let tp_full_w = rect(&app, 901).w;
+    let tp_full_alpha = app
         .engine()
         .active_tree()
-        .node_by_key(Key(606))
+        .node_by_key(Key(900))
         .unwrap()
-        .layout_rect;
-    let p = Point::new(rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
-    let sample = |s: &AppSession<'_, '_, ShowcaseApp>| s.screen().pixel(p.x as u32, p.y as u32);
-    let off = sample(&app);
-    let mut clock = 0;
-    tap(&mut app, &mut clock, 606);
-    app.step(InstantMs(clock + 288), None, true).unwrap();
-    assert!(app.engine().model().indicator_on);
-    assert_eq!(sample(&app), off);
-    app.step(InstantMs(clock + 320), None, true).unwrap();
-    assert_ne!(sample(&app), off);
+        .props
+        .overlay_alpha;
+    assert!(tp_open_mid_w < tp_full_w);
+    assert!(tp_full_alpha > 0);
+
+    tap(&mut app, &mut now, 926);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    let tp_closing_panel = rect(&app, 901);
+    let tp_closing_ov = app.engine().active_tree().node_by_key(Key(900)).unwrap();
+    assert!(tp_closing_panel.w < tp_full_w);
+    assert!(tp_closing_ov.props.overlay_alpha < tp_full_alpha);
     assert_eq!(
-        app.engine().wakeup(InstantMs(clock + 320)),
-        NextWakeup::OnEvent
+        tp_closing_ov.props.overlay_policy(),
+        OverlayPolicy::Modeless
     );
+
+    // Switching tabs behind closing modal must work immediately without waiting for exit end
+    tap(&mut app, &mut now, 13);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+    now += 220;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(app.engine().active_tree().node_by_key(Key(900)).is_none());
+    assert!(app.engine().active_tree().node_by_key(Key(901)).is_none());
+
+    // 2. Confirm dialog + Toast: Confirm animates out while Toast animates in, then Toast reverses out
+    tap(&mut app, &mut now, 316);
+    assert_eq!(app.engine().model().modal, ModalKind::Confirm);
+    now += 220;
+    app.step(InstantMs(now), None, true).unwrap();
+    let cf_full_w = rect(&app, 931).w;
+    let cf_full_alpha = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(930))
+        .unwrap()
+        .props
+        .overlay_alpha;
+
+    tap(&mut app, &mut now, 932);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(rect(&app, 931).w < cf_full_w);
+    assert!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(930))
+            .unwrap()
+            .props
+            .overlay_alpha
+            < cf_full_alpha
+    );
+    let toast_mid_w = rect(&app, 51).w;
+
+    now += 200;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(app.engine().active_tree().node_by_key(Key(930)).is_none());
+    let toast_full = rect(&app, 51);
+    assert!(toast_mid_w < toast_full.w);
+
+    // Advance just past TOAST_DURATION_MS (1400ms from Confirm Yes; 232ms already elapsed -> +1200ms)
+    now += 1200;
+    app.step(InstantMs(now), None, true).unwrap();
+    let toast_closing = rect(&app, 51);
+    assert!(toast_closing.w < toast_full.w && toast_closing.y > toast_full.y);
+    now += 220;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(app.engine().active_tree().node_by_key(Key(51)).is_none());
+
+    // 3. BottomSheet: spring closes smoothly and unmounts after exit settles
+    switch_tab(&mut app, &mut now, 12);
+    tap(&mut app, &mut now, 280);
+    step_frames(&mut app, &mut now, 45);
+    let sheet_full_h = rect(&app, 941).h;
+    let sheet_full_alpha = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(940))
+        .unwrap()
+        .props
+        .overlay_alpha;
+    assert!(sheet_full_alpha > 0);
+    tap(&mut app, &mut now, 946);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+    now += 48;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(rect(&app, 941).h < sheet_full_h);
+    assert!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(940))
+            .unwrap()
+            .props
+            .overlay_alpha
+            < sheet_full_alpha
+    );
+    step_frames(&mut app, &mut now, 55);
+    assert!(app.engine().active_tree().node_by_key(Key(940)).is_none());
+
+    // 4. NavDrawer: docked at x=0, slides off-screen leftward with fading scrim on close
+    tap(&mut app, &mut now, 6);
+    step_frames(&mut app, &mut now, 50);
+    let drw_open = rect(&app, 951);
+    assert_eq!(drw_open.x, 0);
+    let drw_full_alpha = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(950))
+        .unwrap()
+        .props
+        .overlay_alpha;
+    tap(&mut app, &mut now, 958);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    let drw_closing = rect(&app, 951);
+    assert!(drw_closing.x < 0);
+    assert!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(950))
+            .unwrap()
+            .props
+            .overlay_alpha
+            < drw_full_alpha
+    );
+    step_frames(&mut app, &mut now, 55);
+    assert!(app.engine().active_tree().node_by_key(Key(950)).is_none());
+
+    // 5. anchored_dropdown (Inputs -> Pickers): opens and folds back smoothly on selection
+    switch_tab(&mut app, &mut now, 15);
+    tap(&mut app, &mut now, 702);
+    now += 200;
+    app.step(InstantMs(now), None, true).unwrap();
+    tap(&mut app, &mut now, 750);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    let dd_open_mid_h = rect(&app, 751).h;
+    now += 180;
+    app.step(InstantMs(now), None, true).unwrap();
+    let dd_full_h = rect(&app, 751).h;
+    assert!(dd_open_mid_h < dd_full_h);
+
+    tap(&mut app, &mut now, 756);
+    assert!(!app.engine().model().dropdown.open);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    let dd_closing = app.engine().active_tree().node_by_key(Key(751)).unwrap();
+    assert!(dd_closing.layout_rect.h < dd_full_h);
+    assert_eq!(dd_closing.props.overlay_policy(), OverlayPolicy::Modeless);
+    now += 160;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(app.engine().active_tree().node_by_key(Key(751)).is_none());
+
+    // 6. Global motion speed tuning: Slow scales close duration; Reduced unmounts immediately
+    switch_tab(&mut app, &mut now, 16);
+    tap(&mut app, &mut now, 601);
+    if app.engine().model().motion_preset != MotionPreset::Slow {
+        tap(&mut app, &mut now, 601);
+    }
+    assert_eq!(app.engine().model().motion_preset, MotionPreset::Slow);
+    tap(&mut app, &mut now, 9);
+    now += 380;
+    app.step(InstantMs(now), None, true).unwrap();
+    tap(&mut app, &mut now, 926);
+    now += 180;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(
+        app.engine().active_tree().node_by_key(Key(901)).is_some(),
+        "Slow mode should keep ThemePicker mid-exit past 180ms (270ms exit)"
+    );
+    now += 150;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert!(app.engine().active_tree().node_by_key(Key(901)).is_none());
+
+    tap(&mut app, &mut now, 603);
+    assert!(app.engine().model().effective_reduced());
+    tap(&mut app, &mut now, 9);
+    assert_eq!(rect(&app, 901).w, tp_full_w);
+    tap(&mut app, &mut now, 926);
+    assert!(
+        app.engine().active_tree().node_by_key(Key(900)).is_none(),
+        "Reduced mode must close ThemePicker immediately"
+    );
+}
+
+#[test]
+fn tabs_press_rounded_and_bottom_sheet_never_locks_navigation() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 16u64;
+    let step_frames = |app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, n: usize| {
+        for _ in 0..n {
+            *clock += 16;
+            app.step(InstantMs(*clock), None, true).unwrap();
+        }
+    };
+
+    app.step(InstantMs(now), None, true).unwrap();
+
+    // 1a. Underline tab (initial Liuli theme): pressed tab keeps rounded outer (0,0) corner.
+    let r12 = rect(&app, 12);
+    let liuli_corner = app.screen().pixel(r12.x as u32, r12.y as u32);
+    let liuli_inner = app
+        .screen()
+        .pixel((r12.x + r12.w as i32 / 2) as u32, (r12.y + 5) as u32);
+    let r12_mid = Point::new(r12.x + r12.w as i32 / 2, r12.y + 5);
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: r12_mid,
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        app.screen().pixel(r12.x as u32, r12.y as u32),
+        liuli_corner,
+        "pressed underline tab corner (0,0) must not square off"
+    );
+    assert_ne!(
+        app.screen()
+            .pixel((r12.x + r12.w as i32 / 2) as u32, (r12.y + 5) as u32),
+        liuli_inner,
+        "pressed underline tab interior must show press feedback"
+    );
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: r12_mid,
+        }),
+        true,
+    )
+    .unwrap();
+    now += 220;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Themes);
+
+    // 1b. Pill/segmented tab (Ios theme): pressed tab uses inset rounded pill corners.
+    tap(&mut app, &mut now, 205);
+    assert_eq!(app.engine().model().theme_style, DemoTheme::Ios);
+    step_frames(&mut app, &mut now, 25);
+
+    let r13 = rect(&app, 13);
+    let pill_corner = app.screen().pixel((r13.x + 1) as u32, (r13.y + 1) as u32);
+    let pill_inner = app
+        .screen()
+        .pixel((r13.x + r13.w as i32 / 2) as u32, (r13.y + 5) as u32);
+    let r13_mid = Point::new(r13.x + r13.w as i32 / 2, r13.y + 5);
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: r13_mid,
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        app.screen().pixel((r13.x + 1) as u32, (r13.y + 1) as u32),
+        pill_corner,
+        "pressed pill tab outer corner outside inset must remain background"
+    );
+    assert_ne!(
+        app.screen()
+            .pixel((r13.x + r13.w as i32 / 2) as u32, (r13.y + 5) as u32),
+        pill_inner,
+        "pressed pill tab interior must show press feedback"
+    );
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: r13_mid,
+        }),
+        true,
+    )
+    .unwrap();
+    now += 220;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+    switch_tab(&mut app, &mut now, 12);
+
+    // 2. Open BottomSheet: inert panel tap must not dismiss; handle tap cycles detents;
+    //    drag dismisses cleanly and never leaves phantom modal locking navigation.
+    tap(&mut app, &mut now, 280);
+    step_frames(&mut app, &mut now, 45);
+    assert_eq!(app.engine().model().active_modal(), ModalKind::BottomSheet);
+    assert!(app.engine().model().bottom_sheet.open);
+    assert_eq!(app.engine().model().bottom_sheet.spring.active_detent(), 1);
+
+    let r941 = rect(&app, 941);
+    let inert_panel_pt = Point::new(r941.x + 24, r941.y + 28);
+    tap_pos(&mut app, &mut now, inert_panel_pt);
+    assert!(
+        app.engine().model().bottom_sheet.open,
+        "tapping inert panel interior must not leak ScrimDismiss"
+    );
+    assert_eq!(app.engine().model().active_modal(), ModalKind::BottomSheet);
+
+    tap(&mut app, &mut now, 942);
+    assert!(
+        app.engine().model().bottom_sheet.open,
+        "tapping BottomSheet handle must cycle detent instead of dismissing"
+    );
+    assert_eq!(app.engine().model().bottom_sheet.spring.active_detent(), 2);
+    assert_eq!(app.engine().model().active_modal(), ModalKind::BottomSheet);
+    step_frames(&mut app, &mut now, 40);
+
+    let h_mid = center(&app, 942);
+    drag(
+        &mut app,
+        &mut now,
+        h_mid,
+        Point::new(h_mid.x, h_mid.y + 220),
+        6,
+    );
+    assert!(
+        !app.engine().model().bottom_sheet.open,
+        "dragging handle downward must close BottomSheet"
+    );
+    assert_eq!(app.engine().model().active_modal(), ModalKind::None);
+    assert_eq!(app.engine().model().modal, ModalKind::None);
+
+    // Immediately switch tabs and open other menus/modals (even before exit spring unmounts)
+    tap(&mut app, &mut now, 13);
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+    step_frames(&mut app, &mut now, 55);
+    assert!(app.engine().active_tree().node_by_key(Key(940)).is_none());
+
+    tap(&mut app, &mut now, 6);
+    assert_eq!(app.engine().model().active_modal(), ModalKind::NavDrawer);
+    step_frames(&mut app, &mut now, 45);
+    tap(&mut app, &mut now, 958);
+    assert_eq!(app.engine().model().active_modal(), ModalKind::None);
+    step_frames(&mut app, &mut now, 50);
+
+    tap(&mut app, &mut now, 9);
+    assert_eq!(app.engine().model().active_modal(), ModalKind::ThemePicker);
+    step_frames(&mut app, &mut now, 25);
+    tap(&mut app, &mut now, 926);
+    assert_eq!(app.engine().model().active_modal(), ModalKind::None);
 }

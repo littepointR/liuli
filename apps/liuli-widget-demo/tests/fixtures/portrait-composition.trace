@@ -1,0 +1,13 @@
+liuli-trace 1
+10 kind=down&v=1&x=215&y=19
+50 kind=up&v=1&x=215&y=19
+400 tick
+900 kind=down&v=1&x=120&y=500
+950 kind=move&v=1&x=120&y=370
+1000 kind=move&v=1&x=120&y=330
+1050 kind=move&v=1&x=120&y=290
+1100 kind=move&v=1&x=120&y=250
+1150 kind=move&v=1&x=120&y=270
+1200 kind=move&v=1&x=120&y=285
+1360 kind=up&v=1&x=120&y=285
+1600 tick

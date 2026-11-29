@@ -515,6 +515,7 @@ fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut headless = false;
     let mut showcase = true;
+    let mut framebuffer_copy = false;
     let mut directory = None;
     let mut replay = None;
     let mut scanout = None;
@@ -526,6 +527,7 @@ fn main() -> Result<(), String> {
             "--headless" => headless = true,
             "--showcase" => showcase = true,
             "--studio" => showcase = false,
+            "--framebuffer-copy" => framebuffer_copy = true,
             "--size" => {
                 size = Some(match args.next().as_deref() {
                     Some("800x480") => Size::new(800, 480),
@@ -558,7 +560,7 @@ fn main() -> Result<(), String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "liuli-widget-demo [--showcase|--studio] [--port PORT] [--headless] [--size 240x536|800x480] [--screenshots DIR] [--panel-frames DIR] [--replay TRACE [--scanout FILE]]"
+                    "liuli-widget-demo [--showcase|--studio] [--framebuffer-copy] [--port PORT] [--headless] [--size 240x536|800x480] [--screenshots DIR] [--panel-frames DIR] [--replay TRACE [--scanout FILE]]"
                 );
                 return Ok(());
             }
@@ -580,6 +582,9 @@ fn main() -> Result<(), String> {
             InstantMs(0),
             true,
         )?;
+        if framebuffer_copy {
+            app.enable_framebuffer_copy();
+        }
         #[cfg(feature = "enhanced")]
         app.engine_mut()
             .set_layer_budget(1024 * 1024)
@@ -619,6 +624,9 @@ fn main() -> Result<(), String> {
         InstantMs(0),
         true,
     )?;
+    if framebuffer_copy {
+        app.enable_framebuffer_copy();
+    }
     #[cfg(feature = "enhanced")]
     if size.width == 800 {
         app.engine_mut()
