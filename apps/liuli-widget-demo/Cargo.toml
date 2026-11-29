@@ -11,14 +11,15 @@ capacity-example = "widget-demo-capacity"
 
 [dependencies]
 liuli-menu-demo = { path = "../liuli-menu-demo", version = "=1.0.0" }
-liuli.workspace = true
-liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets", features = ["menu-motion"] }
+liuli = { workspace = true, features = ["design-system"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets", features = ["design-system", "menu-motion"] }
+liuli-themes = { version = "=1.0.0", path = "../../crates/liuli-themes", default-features = false }
 liuli-sim = { version = "=1.0.0", path = "../../host/liuli-sim", optional = true, default-features = false }
 
 [features]
 part-painters = ["liuli/part-painters"]
 desktop = ["dep:liuli-sim"]
-enhanced = ["liuli/enhanced", "liuli-widgets/flow-elevation"]
+enhanced = ["liuli/enhanced", "liuli-widgets/flow-elevation", "liuli-themes/layers"]
 design-system = ["liuli/design-system", "liuli-widgets/design-system"]
 
 [[bin]]

@@ -35,8 +35,9 @@ pub use controls::{
     arc_knob, arc_knob_from_pointer, badge_button, paint_arc_knob, paint_ticked_slider,
 };
 pub use data::{
-    ChartSeries, GaugeSpec, TableColumn, TextSpan, data_table, gauge, paint_bar_chart, paint_gauge,
-    paint_multi_line_chart, paint_rich_text, paint_spinner, rich_text, spinner,
+    AnimatedSeries, ChartSeries, GaugeSpec, TableColumn, TextSpan, data_table, gauge,
+    paint_bar_chart, paint_gauge, paint_multi_line_chart, paint_rich_text, paint_spinner,
+    rich_text, spinner,
 };
 pub use ime::{
     DEFAULT_PINYIN_DICT, FixedTextEditor, ImeDict, ImeEvent, ImeState, InputMode, StaticPinyinDict,
@@ -51,7 +52,8 @@ pub use inputs::{
 };
 #[cfg(feature = "design-system")]
 pub use overlays::{
-    BottomSheet, NavigationDrawer, anchored_dropdown, anchored_dropdown_action, anchored_popover,
+    BottomSheet, NavigationDrawer, anchored_dropdown, anchored_dropdown_action,
+    anchored_dropdown_with_presence, anchored_popover, anchored_popover_with_policy,
 };
 #[cfg(feature = "design-system")]
 pub use physics::SwipeDismiss;
@@ -68,7 +70,8 @@ pub use tokens::{
     contrast_ratio_x10, rgb8,
 };
 pub use transition::{
-    PageTransition, TransitionFrame, TransitionKind, TransitionRole, TransitionStyle,
+    OverlayPresence, PageTransition, TransitionFrame, TransitionKind, TransitionRole,
+    TransitionStyle,
 };
 pub use ui::ThemedUi;
 
@@ -460,11 +463,11 @@ pub fn confirmation(
         confirmation_actions(keys, labels, theme),
     )
 }
-/// Centered modal confirmation dialog covering the viewport with a backdrop scrim.
-pub fn centered_confirm_dialog(
+fn centered_confirm_dialog_inner(
     ui: &mut Children<'_, '_>,
     keys: [Key; 4],
     labels: [TextRef; 2],
+    presence: Option<&OverlayPresence>,
     theme: Theme,
 ) -> Result<(), BuildError> {
     let panel = theme.resolve_surface(
@@ -478,13 +481,20 @@ pub fn centered_confirm_dialog(
             ..NodeProps::new()
         },
     );
-    ui.modal(
+    let policy = presence.map_or(OverlayPolicy::Modal, |p| p.policy(OverlayPolicy::Modal));
+    let enabled = presence.is_none_or(OverlayPresence::is_open);
+    let overlay_alpha = presence.map_or(theme.interaction.modal_scrim_alpha, |p| {
+        p.scrim_alpha(theme.interaction.modal_scrim_alpha)
+    });
+    ui.overlay(
         keys[0],
+        policy,
         NodeProps {
             width: Length::Fill(1),
             height: Length::Fill(1),
+            enabled,
             overlay_color: theme.overlay,
-            overlay_alpha: theme.interaction.modal_scrim_alpha,
+            overlay_alpha,
             ..NodeProps::new()
         },
         |modal| {
@@ -507,9 +517,31 @@ pub fn centered_confirm_dialog(
             if panel.effect.shadow.is_some() || panel.effect.layer().is_some() {
                 modal.decorate(keys[1], panel.effect)?;
             }
+            if let Some(p) = presence {
+                p.apply_dialog(modal, keys[1])?;
+            }
             Ok(())
         },
     )
+}
+/// Centered modal confirmation dialog covering the viewport with a backdrop scrim.
+pub fn centered_confirm_dialog(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 4],
+    labels: [TextRef; 2],
+    theme: Theme,
+) -> Result<(), BuildError> {
+    centered_confirm_dialog_inner(ui, keys, labels, None, theme)
+}
+/// Centered modal confirmation dialog driven by [`OverlayPresence`] for smooth enter/exit transitions.
+pub fn centered_confirm_dialog_with_presence(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 4],
+    labels: [TextRef; 2],
+    presence: &OverlayPresence,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    centered_confirm_dialog_inner(ui, keys, labels, Some(presence), theme)
 }
 fn confirmation_actions(
     keys: [Key; 4],
@@ -754,19 +786,7 @@ mod tests {
             canvas: &mut WidgetCanvas<'_>,
         ) -> Result<(), BuildError> {
             if key == Key(10) {
-                return paint_arc_knob(
-                    props,
-                    PaintState {
-                        pressed: canvas.pressed,
-                        focused: false,
-                        editing: false,
-                        checked: props.checked(),
-                        enabled: props.enabled(),
-                        anim_progress: 0,
-                        ..PaintState::default()
-                    },
-                    canvas,
-                );
+                return paint_arc_knob(props, canvas.state, canvas);
             }
             Ok(())
         }
@@ -1622,6 +1642,7 @@ mod tests {
                     checked: stored.checked(),
                     focused: key == Key(8),
                     enabled: true,
+                    anim_progress: canvas.state.anim_progress,
                     ..PaintState::default()
                 };
                 match key.0 {
@@ -1697,5 +1718,457 @@ mod tests {
         assert!(ml.move_vertical(false));
         let r2 = ml.revision();
         assert_ne!(r2, r1);
+    }
+
+    #[test]
+    fn animated_series_and_value_widgets_interpolate_smoothly() {
+        let curve = Curve::Builtin(Easing::Linear);
+        let mut s = AnimatedSeries::new([0, 100, 50]);
+        assert_eq!(s.values(), &[0, 100, 50]);
+        let r0 = s.revision();
+        s.push_sample(80, 200, curve, InstantMs(0));
+        assert!(s.advance(InstantMs(100)));
+        assert_eq!(s.values(), &[50, 75, 65]);
+        assert!(s.revision() > r0);
+
+        // Mid-flight retarget starts from current interpolated values.
+        s.set_last(0, 100, curve, InstantMs(100));
+        assert!(s.advance(InstantMs(150)));
+        assert_eq!(s.values()[2], 33);
+        assert!(s.advance(InstantMs(200)));
+        assert_eq!(s.values(), &[100, 50, 0]);
+        assert_eq!(s.next_wakeup(InstantMs(200)), NextWakeup::OnEvent);
+
+        // Zero duration snaps immediately.
+        s.set_last(90, 0, curve, InstantMs(210));
+        assert_eq!(s.values()[2], 90);
+        assert_eq!(s.next_wakeup(InstantMs(210)), NextWakeup::OnEvent);
+
+        // Gauge, ArcKnob, TickedSlider, and Roller attach MotionState::Value and animate smoothly via Engine.
+        #[derive(Clone, Copy)]
+        struct ValueAnimModel {
+            val: i16,
+            sel: usize,
+        }
+        struct ValueAnimApp;
+        impl App for ValueAnimApp {
+            type Model = ValueAnimModel;
+            type Msg = ();
+            fn on_action(_: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
+                (ev.key == Key(9) && ev.kind == ActionKind::Activate).then_some(())
+            }
+            fn update(m: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
+                m.val = 90;
+                m.sel = 3;
+                Change::View
+            }
+            fn view(m: &Self::Model) -> impl Scene {
+                let v = m.val;
+                let sel = m.sel;
+                layout(
+                    Key(1),
+                    NodeProps::new()
+                        .bg(Theme::DARK.background)
+                        .size(Length::Fill(1), Length::Fill(1)),
+                    move |root| {
+                        root.column(
+                            Key(10),
+                            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                            |col| {
+                                col.button(
+                                    Key(9),
+                                    Theme::DARK.primary_button().text(TextRef::Static("Go")),
+                                )?;
+                                gauge(
+                                    col,
+                                    Key(2),
+                                    GaugeSpec {
+                                        min: 0,
+                                        max: 100,
+                                        value: v,
+                                        ticks: 5,
+                                        diameter: 60,
+                                        label: TextRef::Static("L"),
+                                    },
+                                    Theme::DARK,
+                                )?;
+                                arc_knob(
+                                    col,
+                                    Key(3),
+                                    60,
+                                    0..=100,
+                                    v,
+                                    5,
+                                    TextRef::Static("K"),
+                                    Theme::DARK,
+                                )?;
+                                col.slider(
+                                    Key(4),
+                                    NodeProps {
+                                        paint_mode: PaintMode::Override,
+                                        ..Theme::DARK.slider(v)
+                                    },
+                                )?;
+                                roller(
+                                    col,
+                                    Key(5),
+                                    Length::Px(100),
+                                    90,
+                                    &["A", "B", "C", "D"],
+                                    RollerState::new(sel, true),
+                                    Theme::DARK,
+                                )
+                            },
+                        )
+                    },
+                )
+            }
+            fn paint_model(
+                m: &Self::Model,
+                key: Key,
+                props: &StoredProps,
+                canvas: &mut WidgetCanvas<'_>,
+            ) -> Result<(), BuildError> {
+                match key.0 {
+                    2 => paint_gauge(
+                        GaugeSpec {
+                            min: 0,
+                            max: 100,
+                            value: m.val,
+                            ticks: 5,
+                            diameter: 60,
+                            label: TextRef::Static("L"),
+                        },
+                        props,
+                        canvas,
+                    ),
+                    3 => paint_arc_knob(props, canvas.state, canvas),
+                    5 => paint_roller(
+                        &["A", "B", "C", "D"],
+                        RollerState::new(m.sel, true),
+                        props,
+                        canvas.state,
+                        canvas,
+                    ),
+                    _ => Ok(()),
+                }
+            }
+            fn paint_override(
+                _: &Self::Model,
+                key: Key,
+                _: NodeKind,
+                props: &StoredProps,
+                state: PaintState,
+                canvas: &mut WidgetCanvas<'_>,
+            ) -> Result<PaintOverride, BuildError> {
+                if key == Key(4) {
+                    return paint_ticked_slider(props, state, 5, canvas);
+                }
+                Ok(PaintOverride::Default)
+            }
+        }
+
+        let font = Lf4Font::from_bytes(TEST_LF4).unwrap();
+        let screen_rect = Rect::new(0, 0, 140, 320);
+        let mut storage = Storage::new();
+        let mut engine = Engine::<ValueAnimApp>::new_in_place(
+            &mut storage,
+            ValueAnimModel { val: 10, sel: 0 },
+            font,
+            screen_rect,
+            InstantMs(0),
+        )
+        .unwrap();
+        for key in [Key(2), Key(3), Key(4), Key(5)] {
+            assert!(
+                engine
+                    .active_tree()
+                    .node_by_key(key)
+                    .unwrap()
+                    .props
+                    .has_state_motion()
+            );
+        }
+        let mut mem0 = MemoryScreen::new(140, 320);
+        let mut mem_mid = MemoryScreen::new(140, 320);
+        let mut mem_end = MemoryScreen::new(140, 320);
+        let mut scratch = [0u16; 140 * 8];
+        engine.present_sync(&mut mem0, &mut scratch).unwrap();
+        let btn = engine
+            .active_tree()
+            .node_by_key(Key(9))
+            .unwrap()
+            .layout_rect;
+        let click = Point::new(btn.x + 10, btn.y + 10);
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(1),
+                    pos: click,
+                },
+                InstantMs(16),
+                false,
+            )
+            .unwrap();
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(1),
+                    pos: click,
+                },
+                InstantMs(32),
+                false,
+            )
+            .unwrap();
+        assert_eq!(engine.model().val, 90);
+        engine.tick(InstantMs(96)).unwrap();
+        engine.present_sync(&mut mem_mid, &mut scratch).unwrap();
+        engine.tick(InstantMs(260)).unwrap();
+        engine.present_sync(&mut mem_end, &mut scratch).unwrap();
+        assert_ne!(mem0.words(), mem_mid.words());
+        assert_ne!(mem_mid.words(), mem_end.words());
+    }
+
+    #[test]
+    fn confirm_dialog_with_presence_animates_exit_and_unblocks_background_while_closing() {
+        struct ConfirmPresenceModel {
+            bg_hits: u32,
+            confirmed: u32,
+            presence: OverlayPresence,
+        }
+        enum Msg {
+            Open,
+            BgClick,
+            Confirm,
+            Cancel,
+        }
+        struct ConfirmPresenceApp;
+        impl App for ConfirmPresenceApp {
+            type Model = ConfirmPresenceModel;
+            type Msg = Msg;
+
+            fn on_action(_: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
+                match (ev.key.0, ev.kind) {
+                    (2, ActionKind::Activate) => Some(Msg::Open),
+                    (3, ActionKind::Activate) => Some(Msg::BgClick),
+                    (12, ActionKind::Activate) => Some(Msg::Confirm),
+                    (13, ActionKind::Activate) | (_, ActionKind::Dismiss) => Some(Msg::Cancel),
+                    _ => None,
+                }
+            }
+
+            fn update(m: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
+                match msg {
+                    Msg::Open => {
+                        m.presence.set_open(true, now);
+                        Change::View
+                    }
+                    Msg::BgClick => {
+                        m.bg_hits += 1;
+                        Change::View
+                    }
+                    Msg::Confirm => {
+                        m.confirmed += 1;
+                        m.presence.set_open(false, now);
+                        Change::View
+                    }
+                    Msg::Cancel => {
+                        m.presence.set_open(false, now);
+                        Change::View
+                    }
+                }
+            }
+
+            fn animations(m: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+                bind(Key(11), &mut m.presence);
+            }
+
+            fn view(m: &Self::Model) -> impl Scene {
+                layout(
+                    Key(1),
+                    NodeProps::new()
+                        .bg(Theme::DARK.background)
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .padding(EdgeInsets::all(12))
+                        .gap(8),
+                    move |root| {
+                        root.column(
+                            Key(5),
+                            NodeProps::new()
+                                .size(Length::Fill(1), Length::Content)
+                                .gap(8),
+                            |col| {
+                                col.button(
+                                    Key(2),
+                                    Theme::DARK.primary_button().text(TextRef::Static("Open")),
+                                )?;
+                                col.button(
+                                    Key(3),
+                                    Theme::DARK.secondary_button().text(TextRef::Static("BG")),
+                                )
+                            },
+                        )?;
+                        if root.optional(m.presence.is_mounted()) {
+                            centered_confirm_dialog_with_presence(
+                                root,
+                                [Key(10), Key(11), Key(12), Key(13)],
+                                [TextRef::Static("Yes"), TextRef::Static("No")],
+                                &m.presence,
+                                Theme::DARK,
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )
+            }
+        }
+
+        let font = Lf4Font::from_bytes(TEST_LF4).unwrap();
+        let mut storage = Storage::new();
+        let mut engine = Engine::<ConfirmPresenceApp>::new_in_place(
+            &mut storage,
+            ConfirmPresenceModel {
+                bg_hits: 0,
+                confirmed: 0,
+                presence: OverlayPresence::IDLE,
+            },
+            font,
+            Rect::new(0, 0, 320, 240),
+            InstantMs(0),
+        )
+        .unwrap();
+
+        let click_rect = |r: Rect| Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
+        let open_pt = click_rect(
+            engine
+                .active_tree()
+                .node_by_key(Key(2))
+                .unwrap()
+                .layout_rect,
+        );
+        let bg_pt = click_rect(
+            engine
+                .active_tree()
+                .node_by_key(Key(3))
+                .unwrap()
+                .layout_rect,
+        );
+
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(1),
+                    pos: open_pt,
+                },
+                InstantMs(10),
+                false,
+            )
+            .unwrap();
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(1),
+                    pos: open_pt,
+                },
+                InstantMs(20),
+                false,
+            )
+            .unwrap();
+        assert!(engine.model().presence.is_open());
+        engine.try_advance(InstantMs(68), false).unwrap();
+        let mid_open_w = engine
+            .active_tree()
+            .node_by_key(Key(11))
+            .unwrap()
+            .layout_rect
+            .w;
+        assert!(
+            mid_open_w < 204,
+            "expected mid-enter width < 204, got {mid_open_w}"
+        );
+
+        engine.try_advance(InstantMs(220), false).unwrap();
+        let full_w = engine
+            .active_tree()
+            .node_by_key(Key(11))
+            .unwrap()
+            .layout_rect
+            .w;
+        let full_alpha = engine
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .props
+            .overlay_alpha;
+        assert_eq!(full_w, 204);
+        assert!(full_alpha > 0);
+
+        let no_pt = click_rect(
+            engine
+                .active_tree()
+                .node_by_key(Key(13))
+                .unwrap()
+                .layout_rect,
+        );
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(1),
+                    pos: no_pt,
+                },
+                InstantMs(230),
+                false,
+            )
+            .unwrap();
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(1),
+                    pos: no_pt,
+                },
+                InstantMs(240),
+                false,
+            )
+            .unwrap();
+        assert!(engine.model().presence.is_closing());
+
+        engine.try_advance(InstantMs(272), false).unwrap();
+        let closing_panel = engine.active_tree().node_by_key(Key(11)).unwrap();
+        let closing_scrim = engine.active_tree().node_by_key(Key(10)).unwrap();
+        assert!(closing_panel.layout_rect.w > 0 && closing_panel.layout_rect.w < full_w);
+        assert!(closing_scrim.props.overlay_alpha < full_alpha);
+        assert_eq!(engine.active_tree().trapping_overlay_count(), 0);
+        #[cfg(feature = "design-system")]
+        assert_eq!(
+            closing_scrim.props.overlay_policy(),
+            OverlayPolicy::Modeless
+        );
+
+        // Background controls remain interactive while the dialog finishes fading/shrinking out.
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(2),
+                    pos: bg_pt,
+                },
+                InstantMs(280),
+                false,
+            )
+            .unwrap();
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(2),
+                    pos: bg_pt,
+                },
+                InstantMs(290),
+                false,
+            )
+            .unwrap();
+        assert_eq!(engine.model().bg_hits, 1);
+
+        engine.try_advance(InstantMs(420), false).unwrap();
+        assert!(!engine.model().presence.is_mounted());
+        assert!(engine.active_tree().node_by_key(Key(10)).is_none());
     }
 }

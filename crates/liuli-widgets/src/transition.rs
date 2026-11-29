@@ -304,6 +304,174 @@ impl Default for PageTransition {
     }
 }
 
+/// Bidirectional enter/exit presence controller for dialogs, popovers, and toasts.
+///
+/// Uses zero-layer `LayoutMotion` transforms and scrim alpha interpolation so floating
+/// overlays animate cleanly on both open and close without offscreen layer pressure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OverlayPresence {
+    pub presence: Presence,
+}
+
+impl OverlayPresence {
+    pub const IDLE: Self = Self::new(180, 150);
+
+    #[inline]
+    pub const fn new(enter_ms: u32, exit_ms: u32) -> Self {
+        Self {
+            presence: Presence::new(
+                false,
+                enter_ms,
+                exit_ms,
+                DualCurve::new(
+                    Curve::Builtin(Easing::EaseOutCubic),
+                    Curve::Builtin(Easing::EaseInCubic),
+                ),
+            ),
+        }
+    }
+
+    const fn paired_exit_easing(enter: Easing) -> Easing {
+        match enter {
+            Easing::EaseOutCubic => Easing::EaseInCubic,
+            Easing::EaseOutQuad => Easing::EaseInQuad,
+            Easing::EaseInCubic => Easing::EaseOutCubic,
+            Easing::EaseInQuad => Easing::EaseOutQuad,
+            other => other,
+        }
+    }
+
+    pub fn set_timing(&mut self, enter_ms: u32, exit_ms: u32, easing: Easing, now: InstantMs) {
+        self.presence.set_timing(
+            enter_ms,
+            exit_ms,
+            DualCurve::new(
+                Curve::Builtin(easing),
+                Curve::Builtin(Self::paired_exit_easing(easing)),
+            ),
+            now,
+        );
+    }
+
+    pub fn set_open(&mut self, open: bool, now: InstantMs) {
+        self.presence.set_present(open, now);
+    }
+
+    #[inline]
+    pub const fn is_open(&self) -> bool {
+        matches!(
+            self.presence.phase(),
+            PresencePhase::Entering | PresencePhase::Visible
+        )
+    }
+
+    #[inline]
+    pub const fn is_closing(&self) -> bool {
+        matches!(self.presence.phase(), PresencePhase::Exiting)
+    }
+
+    #[inline]
+    pub const fn is_mounted(&self) -> bool {
+        self.presence.is_mounted()
+    }
+
+    /// Closing overlays drop to [`OverlayPolicy::Modeless`] so underlying buttons stay clickable.
+    #[inline]
+    pub const fn policy(&self, active_policy: OverlayPolicy) -> OverlayPolicy {
+        if self.is_open() {
+            active_policy
+        } else {
+            OverlayPolicy::Modeless
+        }
+    }
+
+    #[inline]
+    pub fn scrim_alpha(&self, max_alpha: u8) -> u8 {
+        let p = i32::from(self.presence.progress()).clamp(0, 1000);
+        ((i32::from(max_alpha) * p + 500) / 1000).clamp(0, 15) as u8
+    }
+
+    fn apply_motion(
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        motion: LayoutMotion,
+    ) -> Result<(), BuildError> {
+        if motion != LayoutMotion::IDENTITY {
+            ui.set_layout_motion(key, motion)?;
+        }
+        Ok(())
+    }
+
+    pub fn apply_dialog(
+        &self,
+        ui: &mut Children<'_, '_>,
+        panel_key: Key,
+    ) -> Result<(), BuildError> {
+        let rem = 1000 - i32::from(self.presence.progress());
+        let motion = LayoutMotion {
+            grow: (-rem * 180 / 1000).clamp(-350, 140) as i16,
+            y: (rem * 28 / 1000).clamp(-80, 80) as i16,
+            ..LayoutMotion::IDENTITY
+        };
+        Self::apply_motion(ui, panel_key, motion)
+    }
+
+    pub fn apply_popover(
+        &self,
+        ui: &mut Children<'_, '_>,
+        portal_key: Key,
+    ) -> Result<(), BuildError> {
+        let rem = 1000 - i32::from(self.presence.progress());
+        let grow = (-rem * 120 / 1000).clamp(-300, 100) as i16;
+        let grow_x = (rem * 40 / 1000).clamp(-60, 120) as i16;
+        let grow_y = (-rem * 240 / 1000).clamp(-350, 120) as i16;
+        let y = (-rem * 18 / 1000).clamp(-60, 40) as i16;
+        if grow == 0 && grow_x == 0 && grow_y == 0 && y == 0 {
+            return Ok(());
+        }
+        let motion = LayoutMotion {
+            x: 0,
+            y,
+            grow,
+            grow_x,
+            grow_y,
+            ..LayoutMotion::IDENTITY
+        }
+        .with_pivot(500, 0);
+        Self::apply_motion(ui, portal_key, motion)
+    }
+
+    pub fn apply_toast(&self, ui: &mut Children<'_, '_>, toast_key: Key) -> Result<(), BuildError> {
+        let rem = 1000 - i32::from(self.presence.progress());
+        let motion = LayoutMotion {
+            grow: (-rem * 120 / 1000).clamp(-250, 100) as i16,
+            y: (rem * 40 / 1000).clamp(-80, 100) as i16,
+            ..LayoutMotion::IDENTITY
+        };
+        Self::apply_motion(ui, toast_key, motion)
+    }
+}
+
+impl Default for OverlayPresence {
+    fn default() -> Self {
+        Self::IDLE
+    }
+}
+
+impl Animation for OverlayPresence {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        self.presence.advance(now)
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.presence.next_wakeup(now)
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        self.presence.cancel(now);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

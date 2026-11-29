@@ -7,6 +7,7 @@ members = [
     "crates/liuli",
     "apps/liuli-settings",
     "crates/liuli-widgets",
+    "crates/liuli-themes",
     "crates/liuli-enhanced",
     "apps/liuli-alarms",
     "apps/liuli-widget-demo",

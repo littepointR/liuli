@@ -128,6 +128,7 @@ fn bar_props(t: Theme) -> NodeProps {
         height: Length::Content,
         gap: t.spacing,
         bg: Some(t.surface),
+        radius: t.radius,
         style_source: t.source.declared().with_variant("tab-bar"),
         ..NodeProps::new()
     }
@@ -158,6 +159,7 @@ fn tab_item(
         overlay_color: t.border,
         align_cross: Align::Center,
         padding: EdgeInsets::symmetric(t.density.pad_x, t.density.pad_y),
+        radius: t.radius,
         font: t.typography.body,
         letter_spacing: t.typography.letter_spacing,
         focus_color: t.focus,

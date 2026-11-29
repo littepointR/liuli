@@ -163,7 +163,8 @@ pub fn gauge(
             .font(theme.font)
             .text(spec.label)
             .range(spec.min, spec.max, 1)
-            .value(spec.value.clamp(spec.min, spec.max)),
+            .value(spec.value.clamp(spec.min, spec.max))
+            .state_motion(theme.motion.state(MotionState::Value, None)),
     )
 }
 
@@ -185,11 +186,15 @@ pub fn paint_gauge(
     let track = props.bg().unwrap_or(Rgb565::new(6, 12, 6));
 
     canvas.arc(Point::new(cx, cy), radius, 135, 270, stroke_w, true, track)?;
-    let span = i64::from(spec.max)
-        .saturating_sub(i64::from(spec.min))
-        .max(1);
-    let rel = (i64::from(spec.value.clamp(spec.min, spec.max)) - i64::from(spec.min)).max(0);
-    let sweep = ((270 * rel + span / 2) / span) as i16;
+    let sweep = if props.has_state_motion() {
+        ((270 * i64::from(canvas.state.anim_progress.clamp(0, 1000)) + 500) / 1000) as i16
+    } else {
+        let span = i64::from(spec.max)
+            .saturating_sub(i64::from(spec.min))
+            .max(1);
+        let rel = (i64::from(spec.value.clamp(spec.min, spec.max)) - i64::from(spec.min)).max(0);
+        ((270 * rel + span / 2) / span) as i16
+    };
     if sweep > 0 {
         canvas.arc(
             Point::new(cx, cy),
@@ -467,6 +472,115 @@ pub fn rich_text(
             .accent(theme.accent)
             .font(theme.font),
     )
+}
+
+/// Fixed-point multi-point series interpolator for smooth chart and sparkline updates (`no_std`, zero-alloc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnimatedSeries<const N: usize> {
+    from: [i16; N],
+    current: [i16; N],
+    target: [i16; N],
+    playback: Playback,
+    curve: Curve,
+    rev: u32,
+}
+
+impl<const N: usize> AnimatedSeries<N> {
+    #[inline]
+    pub const fn new(initial: [i16; N]) -> Self {
+        Self {
+            from: initial,
+            current: initial,
+            target: initial,
+            playback: Playback::IDLE,
+            curve: Curve::Builtin(Easing::EaseOutCubic),
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn values(&self) -> &[i16; N] {
+        &self.current
+    }
+
+    #[inline]
+    pub const fn targets(&self) -> &[i16; N] {
+        &self.target
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    pub fn set_targets(&mut self, next: [i16; N], duration_ms: u32, curve: Curve, now: InstantMs) {
+        self.curve = curve;
+        self.from = self.current;
+        self.target = next;
+        if duration_ms == 0 || self.current == next {
+            self.current = next;
+            self.playback = Playback::IDLE;
+            self.rev = self.rev.wrapping_add(1).max(1);
+        } else {
+            self.playback.play(now, Timing::once(duration_ms));
+        }
+    }
+
+    pub fn set_last(&mut self, value: i16, duration_ms: u32, curve: Curve, now: InstantMs) {
+        let mut next = self.target;
+        if N > 0 {
+            next[N - 1] = value;
+        }
+        self.set_targets(next, duration_ms, curve, now);
+    }
+
+    pub fn push_sample(&mut self, sample: i16, duration_ms: u32, curve: Curve, now: InstantMs) {
+        let mut next = self.target;
+        if N > 0 {
+            next.rotate_left(1);
+            next[N - 1] = sample;
+        }
+        self.set_targets(next, duration_ms, curve, now);
+    }
+}
+
+impl<const N: usize> Animation for AnimatedSeries<N> {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        if !self.playback.running() {
+            return false;
+        }
+        let stepped = self.playback.advance(now);
+        let next_cur = if !self.playback.running() {
+            self.target
+        } else {
+            let eased = i64::from(self.curve.sample(self.playback.progress()));
+            let mut out = self.current;
+            for i in 0..N {
+                let d = i64::from(self.target[i]) - i64::from(self.from[i]);
+                out[i] = (i64::from(self.from[i]) + d * eased / 1000)
+                    .clamp(i64::from(i16::MIN), i64::from(i16::MAX))
+                    as i16;
+            }
+            out
+        };
+        let vals_changed = next_cur != self.current;
+        if vals_changed {
+            self.current = next_cur;
+            self.rev = self.rev.wrapping_add(1).max(1);
+        }
+        stepped || vals_changed
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.playback.next_wakeup(now)
+    }
+
+    fn cancel(&mut self, _now: InstantMs) {
+        self.current = self.target;
+        self.from = self.target;
+        self.playback = Playback::IDLE;
+        self.rev = self.rev.wrapping_add(1).max(1);
+    }
 }
 
 /// Render inline styled [`TextSpan`]s with horizontal wrapping and optional underlines.

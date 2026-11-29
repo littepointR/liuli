@@ -1,0 +1,250 @@
+//! Material Design 3 (Material You): algorithmic seed tonal palette generation,
+//! zero-shadow tonal surface hierarchy, pill corner morphing, and soft radial ripple.
+
+use crate::{ThemeVariant, mix_rgb565, rgb565_to_rgb8, with_font_id};
+use liuli::prelude::*;
+use liuli_widgets::{ColorScheme, ComponentParts, Motion, Shape, Theme, rgb8};
+
+/// Preset Material You seeds showcase users can cycle at runtime.
+pub const SEED_PRESETS: [(&str, Rgb565); 4] = [
+    ("Violet", rgb8(103, 80, 164)),
+    ("Emerald", rgb8(0, 110, 70)),
+    ("Coral", rgb8(216, 67, 21)),
+    ("Ocean", rgb8(0, 97, 164)),
+];
+
+/// Generated Material You color roles derived deterministically from an arbitrary RGB565 seed.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct Md3Scheme {
+    pub primary: Rgb565,
+    pub on_primary: Rgb565,
+    pub primary_container: Rgb565,
+    pub on_primary_container: Rgb565,
+    pub secondary_container: Rgb565,
+    pub tertiary_container: Rgb565,
+    pub surface: Rgb565,
+    pub surface_container_low: Rgb565,
+    pub surface_container: Rgb565,
+    pub surface_container_high: Rgb565,
+    pub surface_container_highest: Rgb565,
+    pub outline: Rgb565,
+    pub text: Rgb565,
+    pub text_muted: Rgb565,
+    pub danger: Rgb565,
+}
+
+/// Convert HSV (`hue` 0..360, `sat` 0..=255, `val` 0..=255) to `Rgb565` in integer arithmetic.
+fn hsv_to_rgb565(hue: u16, sat: u8, val: u8) -> Rgb565 {
+    let h = hue % 360;
+    let region = (h / 60) as u8;
+    let rem = ((h % 60) as u32 * 255) / 60;
+    let v = val as u32;
+    let s = sat as u32;
+    let p = (v * (255 - s) + 127) / 255;
+    let q = (v * (255 - ((s * rem + 127) / 255)) + 127) / 255;
+    let t = (v * (255 - ((s * (255 - rem) + 127) / 255)) + 127) / 255;
+    let (r, g, b) = match region {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    rgb8(r as u8, g as u8, b as u8)
+}
+
+/// Extract integer `(hue 0..360, sat 0..255)` from a seed `Rgb565`.
+fn rgb565_hue_sat(seed: Rgb565) -> (u16, u8) {
+    let (r, g, b) = rgb565_to_rgb8(seed);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let delta = max - min;
+    if delta == 0 || max == 0 {
+        return (260, 120);
+    }
+    let sat = ((delta as u32 * 255) / max as u32) as u8;
+    let d = delta as i32;
+    let mut h_deg = if max == r {
+        ((g as i32 - b as i32) * 60) / d
+    } else if max == g {
+        120 + ((b as i32 - r as i32) * 60) / d
+    } else {
+        240 + ((r as i32 - g as i32) * 60) / d
+    };
+    if h_deg < 0 {
+        h_deg += 360;
+    }
+    (h_deg as u16, sat)
+}
+
+#[inline]
+fn tonal_color(hue: u16, sat: u8, tone: u8) -> Rgb565 {
+    // Mid-tones preserve peak chroma; highlights mix short of pure white so RGB565 containers
+    // retain visible seed tint and tonal hierarchy without clipping to 0xFFFF.
+    let base = hsv_to_rgb565(hue, sat, 240);
+    if tone >= 50 {
+        let light_mix = ((tone - 50) as u16) * 16;
+        mix_rgb565(base, rgb8(240, 240, 242), light_mix)
+    } else {
+        let dark_mix = ((50 - tone) as u16) * 18;
+        mix_rgb565(base, rgb8(10, 10, 14), dark_mix)
+    }
+}
+
+impl Md3Scheme {
+    /// Generate a complete Material 3 dynamic scheme from `seed` for `variant`.
+    pub fn from_seed(seed: Rgb565, variant: ThemeVariant) -> Self {
+        let (hue, raw_sat) = rgb565_hue_sat(seed);
+        let pri_sat = if raw_sat < 96 { 128 } else { raw_sat };
+        let sec_sat = pri_sat / 3;
+        let ter_hue = (hue + 60) % 360;
+        let neu_sat = 44u8;
+
+        match variant {
+            ThemeVariant::Light => Self {
+                primary: tonal_color(hue, pri_sat, 40),
+                on_primary: rgb8(255, 255, 255),
+                primary_container: tonal_color(hue, pri_sat / 2 + 40, 88),
+                on_primary_container: tonal_color(hue, pri_sat, 16),
+                secondary_container: tonal_color(hue, sec_sat + 24, 88),
+                tertiary_container: tonal_color(ter_hue, pri_sat / 2 + 30, 88),
+                surface: tonal_color(hue, neu_sat, 97),
+                surface_container_low: tonal_color(hue, neu_sat, 94),
+                surface_container: tonal_color(hue, neu_sat + 4, 90),
+                surface_container_high: tonal_color(hue, neu_sat + 6, 86),
+                surface_container_highest: tonal_color(hue, neu_sat + 8, 81),
+                outline: tonal_color(hue, neu_sat + 10, 48),
+                text: tonal_color(hue, neu_sat, 12),
+                text_muted: tonal_color(hue, neu_sat, 34),
+                danger: rgb8(179, 38, 30),
+            },
+            ThemeVariant::Dark => Self {
+                primary: tonal_color(hue, pri_sat, 78),
+                on_primary: tonal_color(hue, pri_sat, 18),
+                primary_container: tonal_color(hue, pri_sat / 2 + 36, 30),
+                on_primary_container: tonal_color(hue, pri_sat / 2 + 36, 90),
+                secondary_container: tonal_color(hue, sec_sat + 20, 28),
+                tertiary_container: tonal_color(ter_hue, pri_sat / 2 + 30, 30),
+                surface: tonal_color(hue, neu_sat, 8),
+                surface_container_low: tonal_color(hue, neu_sat, 12),
+                surface_container: tonal_color(hue, neu_sat + 4, 15),
+                surface_container_high: tonal_color(hue, neu_sat + 6, 19),
+                surface_container_highest: tonal_color(hue, neu_sat + 8, 24),
+                outline: tonal_color(hue, neu_sat + 10, 56),
+                text: tonal_color(hue, neu_sat, 92),
+                text_muted: tonal_color(hue, neu_sat, 72),
+                danger: rgb8(242, 184, 181),
+            },
+        }
+    }
+
+    pub const fn to_color_scheme(self, variant: ThemeVariant) -> ColorScheme {
+        ColorScheme {
+            background: self.surface,
+            surface: self.surface_container_low,
+            surface_raised: self.surface_container,
+            surface_floating: self.surface_container_high,
+            surface_alt: self.primary_container,
+            border: self.outline,
+            border_strong: self.primary,
+            text: self.text,
+            text_muted: self.text_muted,
+            text_disabled: self.outline,
+            accent: self.primary,
+            on_accent: self.on_primary,
+            danger: self.danger,
+            on_danger: if variant.is_dark() {
+                rgb8(40, 12, 12)
+            } else {
+                rgb8(255, 255, 255)
+            },
+            success: rgb8(46, 125, 50),
+            warning: rgb8(230, 126, 34),
+            focus: self.primary,
+            overlay: self.on_primary_container,
+            knob: self.on_primary,
+            is_dark: variant.is_dark(),
+        }
+    }
+}
+
+fn paint_md3_soft_ripple(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role != WidgetPart::Foreground {
+        return Ok(PaintOverride::Default);
+    }
+    let progress = canvas.state_progress(MotionState::Pressed);
+    let active = canvas.state.pressed || progress > 0;
+    if !active {
+        return Ok(PaintOverride::Default);
+    }
+    let t = if canvas.state.pressed && progress == 0 {
+        500
+    } else {
+        progress.clamp(120, 1000)
+    };
+    let sz = canvas.size();
+    let r =
+        (((sz.width.max(sz.height) as i32 * 4 / 5) * t) / 1000).clamp(12, u16::MAX as i32) as u16;
+    let origin = canvas.state.ink_origin(sz);
+    let ink = props.overlay_color;
+    let alpha = ((6 * t) / 1000).clamp(1, 6) as u8;
+    canvas.radial_gradient(part.bounds, origin, r, ink, alpha, ink, 0, props.radius)?;
+    Ok(PaintOverride::Default)
+}
+
+pub static MD3_SOFT_RIPPLE_PAINTER: PartPainter = PartPainter(paint_md3_soft_ripple);
+
+/// MD3 expressive pill button part style: morphs `radius: 20 -> 8` on press + soft radial ripple.
+#[inline]
+pub const fn pill_button_parts() -> WidgetPartStyle {
+    WidgetPartStyle::new()
+        .with_pressed_radius(8)
+        .with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
+}
+
+/// MD3 expressive filter/toggle chip part style: morphs `12 -> 20` on check, `12 -> 6` on press.
+#[inline]
+pub const fn morph_chip_parts() -> WidgetPartStyle {
+    WidgetPartStyle::new()
+        .with_pressed_radius(6)
+        .with_checked_radius(20)
+        .with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
+}
+
+const MD3_SHAPE: Shape = Shape {
+    radius_sm: 8,
+    radius_md: 12,
+    radius_lg: 20,
+    border_width: 0,
+    elevated_border_width: 0,
+};
+
+/// Build a dynamic Material Design 3 `Theme` derived from `seed_rgb`.
+pub fn theme(seed_rgb: Rgb565, variant: ThemeVariant, font: FontId) -> Theme {
+    let scheme = Md3Scheme::from_seed(seed_rgb, variant);
+    let base = if variant.is_dark() {
+        Theme::DARK.with_colors(scheme.to_color_scheme(variant))
+    } else {
+        Theme::LIGHT.with_colors(scheme.to_color_scheme(variant))
+    };
+    let parts = ComponentParts {
+        button: pill_button_parts(),
+        toggle: morph_chip_parts(),
+        ..ComponentParts::DEFAULT
+    };
+    let t = base
+        .with_shape(MD3_SHAPE)
+        .with_shadows(false)
+        .with_press_depth(false)
+        .with_motion(Motion {
+            state_ms: 180,
+            ..Motion::STANDARD
+        })
+        .with_parts(parts);
+    with_font_id(t, font)
+}

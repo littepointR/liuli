@@ -492,7 +492,7 @@ impl Theme {
     }
     #[track_caller]
     pub fn with_blur_radius(self, radius: u8) -> Self {
-        let radius = radius.min(8);
+        let radius = radius.min(24);
         self.map_glass(|g| g.with_blur_radius(radius))
             .map_effects(|e| e.with_max_blur_radius(radius.max(e.max_blur_radius)))
     }
@@ -659,7 +659,7 @@ impl Theme {
                     blur_radius
                         .unwrap_or(self.glass.blur_radius)
                         .min(self.effects.max_blur_radius)
-                        .min(8)
+                        .min(24)
                 } else {
                     0
                 };
@@ -677,11 +677,10 @@ impl Theme {
                         .or(Some(self.colors.border_strong));
                     base.border_width = spec.border_width.unwrap_or(self.glass.border_width);
                     active_glass_layer = Some(Layer {
-                        opacity: 15,
-                        projection: Projection(0),
                         backdrop_radius: blur,
                         tint_color: t_color,
                         tint_alpha: t_alpha,
+                        ..Layer::OPAQUE
                     });
                     material_label = match (blur > 0, t_alpha > 0) {
                         (true, true) => "glass+tint",

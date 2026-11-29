@@ -57,6 +57,7 @@ $AllowedLocalExternalEdges = @{
     'liuli'          = @('embedded-graphics-core')
     'liuli-settings' = @()
     'liuli-widgets' = @()
+    'liuli-themes' = @()
     'liuli-enhanced' = @('ab_glyph_rasterizer','libm','harfrust','ttf-parser','unicode-bidi','unicode-script','unicode-segmentation')
     'liuli-alarms' = @()
     'liuli-menu-demo' = @()

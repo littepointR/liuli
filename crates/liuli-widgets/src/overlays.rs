@@ -28,6 +28,65 @@ fn floating_surface(theme: Theme, corner_radii: Option<CornerRadii>) -> SurfaceS
     style
 }
 
+#[inline]
+fn scaled_scrim_alpha(max_alpha: u8, value: i32, denom: i32) -> u8 {
+    let d = denom.max(1);
+    let clamped = value.clamp(0, d);
+    ((i32::from(max_alpha) * clamped + d / 2) / d).clamp(0, 15) as u8
+}
+
+fn anchored_popover_inner<F>(
+    ui: &mut Children<'_, '_>,
+    portal_key: Key,
+    policy: OverlayPolicy,
+    enabled: bool,
+    anchor: AnchorSpec,
+    max_width: u16,
+    theme: Theme,
+    f: F,
+) -> Result<(), BuildError>
+where
+    F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+{
+    let panel = NodeProps::new()
+        .width(Length::Content)
+        .height(Length::Content)
+        .enabled(enabled)
+        .padding(EdgeInsets::all(theme.density.pad_y.max(4)))
+        .gap(theme.spacing.min(6))
+        .bg(theme.colors.surface_floating)
+        .border(theme.colors.border_strong, theme.shape.border_width.max(1))
+        .radius(theme.shape.radius_md);
+    ui.overlay(portal_key, policy, panel, f)?;
+    ui.set_anchor(portal_key, anchor)?;
+    ui.set_z_index(portal_key, 20)?;
+    if max_width > 0 {
+        ui.set_layout_constraints(portal_key, None, Some(max_width), None, None)?;
+    }
+    let eff = floating_surface(theme, None);
+    if eff.shadow.is_some() {
+        ui.decorate(portal_key, eff)?;
+    }
+    Ok(())
+}
+
+/// Mount an anchored popover portal with an explicit overlay policy (`LightDismiss`,
+/// `Modal`, or `Modeless`) and viewport-aware flip/clamp elevation.
+pub fn anchored_popover_with_policy<F>(
+    ui: &mut Children<'_, '_>,
+    portal_key: Key,
+    policy: OverlayPolicy,
+    anchor: AnchorSpec,
+    max_width: u16,
+    theme: Theme,
+    f: F,
+) -> Result<(), BuildError>
+where
+    F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+{
+    anchored_popover_inner(ui, portal_key, policy, true, anchor, max_width, theme, f)
+}
+
 /// Mount a light-dismiss anchored popover portal positioning cleanly around `anchor.target`
 /// with flip/clamp viewport awareness and theme elevation.
 pub fn anchored_popover<F>(
@@ -41,38 +100,25 @@ pub fn anchored_popover<F>(
 where
     F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 {
-    let panel = NodeProps::new()
-        .width(Length::Content)
-        .height(Length::Content)
-        .padding(EdgeInsets::all(theme.density.pad_y.max(4)))
-        .gap(theme.spacing.min(6))
-        .bg(theme.colors.surface_floating)
-        .border(theme.colors.border_strong, theme.shape.border_width.max(1))
-        .radius(theme.shape.radius_md);
-    ui.overlay(portal_key, OverlayPolicy::LightDismiss, panel, f)?;
-    ui.set_anchor(portal_key, anchor)?;
-    ui.set_z_index(portal_key, 20)?;
-    if max_width > 0 {
-        ui.set_layout_constraints(portal_key, None, Some(max_width), None, None)?;
-    }
-    let eff = floating_surface(theme, None);
-    if eff.shadow.is_some() {
-        ui.decorate(portal_key, eff)?;
-    }
-    Ok(())
+    anchored_popover_with_policy(
+        ui,
+        portal_key,
+        OverlayPolicy::LightDismiss,
+        anchor,
+        max_width,
+        theme,
+        f,
+    )
 }
 
-/// Anchored, keyboard/rotary-accessible dropdown using [`anchored_popover`].
-///
-/// - `keys`: `[trigger_key, portal_key, list_key]`
-/// - Option buttons receive `Key(item_base_key + index)`.
 #[allow(clippy::too_many_arguments)]
-pub fn anchored_dropdown(
+fn anchored_dropdown_inner(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
     item_base_key: u32,
     options: &[TextRef],
     state: crate::DropdownState,
+    presence: Option<&crate::OverlayPresence>,
     viewport_width: u16,
     theme: Theme,
 ) -> Result<(), BuildError> {
@@ -91,7 +137,8 @@ pub fn anchored_dropdown(
         },
     )?;
 
-    if ui.optional(state.open) && !options.is_empty() {
+    let mounted = state.open || presence.is_some_and(crate::OverlayPresence::is_mounted);
+    if ui.optional(mounted) && !options.is_empty() {
         let max_w = viewport_width.saturating_sub(16).clamp(120, 280);
         let anchor = AnchorSpec {
             target: keys[0],
@@ -100,54 +147,120 @@ pub fn anchored_dropdown(
             flip: true,
             clamp_to_screen: true,
         };
-        anchored_popover(ui, keys[1], anchor, max_w, theme, |portal| {
-            let item_h = u32::from(theme.density.control_height.saturating_sub(2).max(24));
-            portal.column(
-                keys[2],
-                NodeProps {
-                    width: Length::Fill(1),
-                    height: Length::Content,
-                    gap: 2,
-                    align_cross: Align::Stretch,
-                    ..NodeProps::new()
-                },
-                |list| {
-                    for (i, &label) in options.iter().enumerate() {
-                        let is_sel = i == state.selected;
-                        list.button(
-                            Key(item_base_key + i as u32),
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Px(item_h),
-                                padding: EdgeInsets::symmetric(theme.density.pad_x, 2),
-                                bg: Some(if is_sel {
-                                    theme.accent
-                                } else {
-                                    theme.colors.surface_floating
-                                }),
-                                fg: if is_sel { theme.on_accent } else { theme.text },
-                                radius: theme.shape.radius_sm,
-                                font: theme.font,
-                                text: label,
-                                icon: if is_sel {
-                                    IconKind::Check
-                                } else {
-                                    IconKind::None
+        let policy = presence.map_or(OverlayPolicy::LightDismiss, |p| {
+            p.policy(OverlayPolicy::LightDismiss)
+        });
+        let enabled = presence.is_none_or(crate::OverlayPresence::is_open);
+        anchored_popover_inner(
+            ui,
+            keys[1],
+            policy,
+            enabled,
+            anchor,
+            max_w,
+            theme,
+            |portal| {
+                let item_h = u32::from(theme.density.control_height.saturating_sub(2).max(24));
+                portal.column(
+                    keys[2],
+                    NodeProps {
+                        width: Length::Fill(1),
+                        height: Length::Content,
+                        gap: 2,
+                        align_cross: Align::Stretch,
+                        ..NodeProps::new()
+                    },
+                    |list| {
+                        for (i, &label) in options.iter().enumerate() {
+                            let is_sel = i == state.selected;
+                            list.button(
+                                Key(item_base_key + i as u32),
+                                NodeProps {
+                                    width: Length::Fill(1),
+                                    height: Length::Px(item_h),
+                                    padding: EdgeInsets::symmetric(theme.density.pad_x, 2),
+                                    bg: Some(if is_sel {
+                                        theme.accent
+                                    } else {
+                                        theme.colors.surface_floating
+                                    }),
+                                    fg: if is_sel { theme.on_accent } else { theme.text },
+                                    radius: theme.shape.radius_sm,
+                                    font: theme.font,
+                                    text: label,
+                                    icon: if is_sel {
+                                        IconKind::Check
+                                    } else {
+                                        IconKind::None
+                                    },
+                                    text_align: TextAlign::Start,
+                                    checked: is_sel,
+                                    focusable: true,
+                                    clickable: true,
+                                    ..NodeProps::new()
                                 },
-                                text_align: TextAlign::Start,
-                                checked: is_sel,
-                                focusable: true,
-                                clickable: true,
-                                ..NodeProps::new()
-                            },
-                        )?;
-                    }
-                    Ok(())
-                },
-            )
-        })?;
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )
+            },
+        )?;
+        if let Some(p) = presence {
+            p.apply_popover(ui, keys[1])?;
+        }
     }
     Ok(())
+}
+
+/// Anchored, keyboard/rotary-accessible dropdown using [`anchored_popover`].
+///
+/// - `keys`: `[trigger_key, portal_key, list_key]`
+/// - Option buttons receive `Key(item_base_key + index)`.
+#[allow(clippy::too_many_arguments)]
+pub fn anchored_dropdown(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    item_base_key: u32,
+    options: &[TextRef],
+    state: crate::DropdownState,
+    viewport_width: u16,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    anchored_dropdown_inner(
+        ui,
+        keys,
+        item_base_key,
+        options,
+        state,
+        None,
+        viewport_width,
+        theme,
+    )
+}
+
+/// Anchored dropdown driven by [`OverlayPresence`] so open and close both animate cleanly.
+#[allow(clippy::too_many_arguments)]
+pub fn anchored_dropdown_with_presence(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    item_base_key: u32,
+    options: &[TextRef],
+    state: crate::DropdownState,
+    presence: &crate::OverlayPresence,
+    viewport_width: u16,
+    theme: Theme,
+) -> Result<(), BuildError> {
+    anchored_dropdown_inner(
+        ui,
+        keys,
+        item_base_key,
+        options,
+        state,
+        Some(presence),
+        viewport_width,
+        theme,
+    )
 }
 
 /// Apply an [`UiAction`] (touch click, `Back`/`Dismiss`, or rotary `Adjust`) to [`DropdownState`]
@@ -217,6 +330,7 @@ pub struct BottomSheet<const DETENTS: usize> {
     drag_start_h: i32,
     drag_offset_y: i32,
     last_delta_y: i32,
+    last_step_dy: i32,
     dragging: bool,
 }
 
@@ -231,6 +345,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             drag_start_h: 0,
             drag_offset_y: 0,
             last_delta_y: 0,
+            last_step_dy: 0,
             dragging: false,
         }
     }
@@ -265,12 +380,14 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         let target = detent_idx.min(DETENTS - 1);
         self.open = target > 0;
         self.dragging = false;
+        self.last_step_dy = 0;
         self.spring.snap_to(target, now);
     }
 
     pub fn close(&mut self, now: InstantMs) {
         self.open = false;
         self.dragging = false;
+        self.last_step_dy = 0;
         self.spring.snap_to(0, now);
     }
 
@@ -283,13 +400,25 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                 self.drag_start_h = i32::from(self.current_height());
                 self.drag_offset_y = ev.delta.y;
                 self.last_delta_y = ev.delta.y;
-                Change::Unchanged
+                self.last_step_dy = 0;
+                if ev.delta.y != 0 {
+                    let h = i32::from(self.current_height());
+                    self.spring.set_drag(h);
+                    Change::View
+                } else {
+                    Change::Unchanged
+                }
             }
             PointerPhase::Move => {
                 if !self.dragging {
                     self.dragging = true;
                     self.drag_start_h = i32::from(self.current_height());
                     self.last_delta_y = 0;
+                    self.last_step_dy = 0;
+                }
+                let dy = ev.delta.y.saturating_sub(self.last_delta_y);
+                if dy != 0 {
+                    self.last_step_dy = dy;
                 }
                 self.last_delta_y = ev.delta.y;
                 self.drag_offset_y = ev.delta.y;
@@ -299,21 +428,30 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             }
             PointerPhase::Up => {
                 self.dragging = false;
-                let step_dy = ev.delta.y.saturating_sub(self.last_delta_y);
+                let final_dy = ev.delta.y.saturating_sub(self.last_delta_y);
+                let fling_dy = if final_dy.abs() >= 4 {
+                    final_dy
+                } else if ev.delta.y.abs() >= 18 && self.last_step_dy.abs() >= 4 {
+                    self.last_step_dy
+                } else {
+                    0
+                };
                 self.drag_offset_y = ev.delta.y;
                 let h = self.drag_start_h.saturating_sub(self.drag_offset_y);
                 self.spring.set_drag(h);
-                // Dragging upward (`step_dy < 0`) increases height (`vel > 0`).
-                let vel = (-step_dy).saturating_mul(60);
+                // Dragging upward (`fling_dy < 0`) increases height (`vel > 0`).
+                let vel = (-fling_dy).saturating_mul(60);
                 let idx = self.spring.release(vel, now);
                 self.spring.snap_to(idx, now);
                 self.open = idx > 0;
+                self.last_step_dy = 0;
                 Change::View
             }
             PointerPhase::Cancel => {
                 self.dragging = false;
                 self.drag_offset_y = 0;
                 self.last_delta_y = 0;
+                self.last_step_dy = 0;
                 let idx = self.spring.active_detent();
                 self.spring.snap_to(idx, now);
                 Change::View
@@ -369,7 +507,13 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         if !ui.optional(self.is_visible()) {
             return Ok(());
         }
-        let h = u32::from(self.current_height().max(24));
+        let raw_h = self.current_height();
+        let min_h = u16::from(theme.density.card_pad)
+            .saturating_mul(2)
+            .saturating_add(12)
+            .max(24);
+        let h = u32::from(raw_h.max(min_h));
+        let slide_down = (i32::from(min_h) - i32::from(raw_h)).max(0) as i16;
         let panel_w = if viewport_width >= 480 {
             Length::Px(u32::from(viewport_width.saturating_sub(64).min(520)))
         } else {
@@ -380,14 +524,35 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         } else {
             OverlayPolicy::Modeless
         };
-        let scrim_alpha = if matches!(active_policy, OverlayPolicy::Modeless) {
+        let ref_h = i32::from(
+            self.spring
+                .detents()
+                .get(1)
+                .copied()
+                .filter(|&d| d > 0)
+                .unwrap_or_else(|| {
+                    self.spring
+                        .detents()
+                        .iter()
+                        .copied()
+                        .max()
+                        .unwrap_or(1)
+                        .max(1)
+                }),
+        );
+        let scrim_alpha = if matches!(self.policy, OverlayPolicy::Modeless) {
             0
         } else {
-            theme.interaction.modal_scrim_alpha
+            scaled_scrim_alpha(
+                theme.interaction.modal_scrim_alpha,
+                i32::from(raw_h).min(ref_h),
+                ref_h,
+            )
         };
         let backdrop = NodeProps {
             width: Length::Fill(1),
             height: Length::Fill(1),
+            enabled: self.open,
             stack_align: StackAlign::BottomCenter,
             overlay_color: theme.overlay,
             overlay_alpha: scrim_alpha,
@@ -438,6 +603,9 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             if eff.shadow.is_some() {
                 ov.decorate(keys[1], eff)?;
             }
+            if slide_down > 0 {
+                ov.set_offset(keys[1], 0, slide_down)?;
+            }
             Ok(())
         })
     }
@@ -459,6 +627,7 @@ impl<const DETENTS: usize> Animation for BottomSheet<DETENTS> {
     fn cancel(&mut self, now: InstantMs) {
         self.spring.cancel(now);
         self.dragging = false;
+        self.last_step_dy = 0;
         if self.spring.active_detent() == 0 {
             self.open = false;
         }
@@ -492,6 +661,11 @@ impl NavigationDrawer {
     #[inline]
     pub const fn is_wide(&self, viewport_width: u16) -> bool {
         viewport_width >= self.breakpoint_w
+    }
+
+    #[inline]
+    pub const fn is_visible(&self) -> bool {
+        self.open || self.slide.is_settling() || self.slide.value() > 0
     }
 
     pub fn set_open(&mut self, open: bool, now: InstantMs) {
@@ -649,22 +823,33 @@ impl NavigationDrawer {
                         },
                         content,
                     )?;
-                    let show_drawer = self.open || self.slide.is_settling();
+                    let show_drawer = self.is_visible();
                     if stack.optional(show_drawer) {
-                        let dx = (self.slide.value() - panel_w as i32).min(0) as i16;
+                        let drawer_max = i32::from(self.drawer_w.max(1));
+                        let slide_val = self.slide.value().clamp(0, drawer_max);
+                        let open_px =
+                            (slide_val * panel_w as i32 / drawer_max).clamp(0, panel_w as i32);
+                        let dx = (open_px - panel_w as i32) as i16;
+                        let policy = if self.open {
+                            OverlayPolicy::LightDismiss
+                        } else {
+                            OverlayPolicy::Modeless
+                        };
+                        let overlay_alpha = scaled_scrim_alpha(
+                            theme.interaction.modal_scrim_alpha,
+                            slide_val,
+                            drawer_max,
+                        );
                         stack.overlay(
                             keys[1],
-                            OverlayPolicy::LightDismiss,
+                            policy,
                             NodeProps {
                                 width: Length::Fill(1),
                                 height: Length::Fill(1),
+                                enabled: self.open,
                                 stack_align: StackAlign::CenterStart,
                                 overlay_color: theme.overlay,
-                                overlay_alpha: if self.open {
-                                    theme.interaction.modal_scrim_alpha
-                                } else {
-                                    0
-                                },
+                                overlay_alpha,
                                 ..NodeProps::new()
                             },
                             |ov| {

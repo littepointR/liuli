@@ -362,7 +362,8 @@ pub fn roller(
             .value(cur)
             .editable(true)
             .focusable(true)
-            .clickable(true),
+            .clickable(true)
+            .state_motion(theme.motion.state(MotionState::Value, None)),
     )
 }
 
@@ -399,17 +400,35 @@ pub fn paint_roller(
         return Ok(());
     }
     let count = options.len();
-    let cur = state.selected.min(count - 1);
+    let (center_slot, shift_px) = if props.has_state_motion() && count > 1 {
+        let pos_milli = i64::from(paint_state.anim_progress.clamp(0, 1000)) * (count as i64 - 1);
+        let nearest = ((pos_milli + 500) / 1000).clamp(0, count as i64 - 1);
+        let frac_milli = pos_milli - nearest * 1000;
+        let shift = ((frac_milli * i64::from(row_h)) / 1000) as i32;
+        (nearest as isize, shift)
+    } else {
+        (state.selected.min(count - 1) as isize, 0)
+    };
     let dim = Rgb565::new(15, 30, 15);
-    for (slot_off, row_y, col) in [
-        (-1isize, mid_y - row_h as i32, dim),
-        (0, mid_y, props.fg),
-        (1, mid_y + row_h as i32, dim),
-    ] {
+    let inner_clip = Rect::new(
+        1,
+        2,
+        sz.width.saturating_sub(2),
+        sz.height.saturating_sub(4),
+    );
+    let clipped = !inner_clip.is_empty();
+    if clipped {
+        canvas.push_clip(inner_clip);
+    }
+    let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
+    let mut res = Ok(());
+    for slot_off in range {
+        let row_y = mid_y + (slot_off as i32 * row_h as i32) - shift_px;
         if row_y + (row_h as i32) <= 0 || row_y >= sz.height as i32 {
             continue;
         }
-        let target = cur as isize + slot_off;
+        let col = if slot_off == 0 { props.fg } else { dim };
+        let target = center_slot + slot_off;
         let idx = if state.wrap {
             Some(target.rem_euclid(count as isize) as usize)
         } else if (0..count as isize).contains(&target) {
@@ -417,17 +436,23 @@ pub fn paint_roller(
         } else {
             None
         };
-        if let Some(i) = idx {
-            canvas.text(
+        if let Some(i) = idx
+            && let Err(e) = canvas.text(
                 Rect::new(4, row_y + 2, sz.width.saturating_sub(8), row_h),
                 options[i],
                 col,
                 props.font(),
                 TextAlign::Center,
-            )?;
+            )
+        {
+            res = Err(e);
+            break;
         }
     }
-    Ok(())
+    if clipped {
+        canvas.pop_clip();
+    }
+    res
 }
 
 /// Zero-heap multi-line UTF-8 text buffer with line/column cursor tracking.

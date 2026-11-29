@@ -429,10 +429,11 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 ### 8. 第三方设计系统扩展缝（`design-system` 特性）
 启用 `design-system`（或按需开启 `overlays`、`surfaces`、`part-painters`、`interactions`、`layout-plus`、`scroll-coord`）后，应用与控件包可完全通过公开接口构建任意风格规范（含 MD1 等）：
 - **多层弹层与锚定气泡**：`Children::overlay(key, OverlayPolicy::{Modal, LightDismiss, Modeless}, ...)`、`Children::set_anchor(key, AnchorSpec)`、`Children::set_z_index(key, z)` 与嵌套模态焦点栈。
-- **质感表面与圆角**：`CornerRadii` 四角独立圆角、`SurfaceStyle::with_dual_shadow`、`PressDepth::lift`、`SurfaceStyle::reveal`、`BitmapView::cropped` + `ImageFit`。
-- **Part 定制与交互扩展**：`WidgetPart::{Background, Foreground}`、`WidgetBehavior`（`measure` / `layout` / `paint` / `on_pointer`）、`WidgetCanvas::{measure_text, ascent, line_height, line_text}`、`RawInput::PointerHover` / `VisualState::HOVERED`、`StateMotionMask` 多通道并发状态动效、`Children::set_hit_slop` / `set_paint_overflow` 与抬手保留 `PaintState::press_origin`。
+- **质感表面与圆角**：`CornerRadii` 四角独立圆角、`SurfaceStyle::with_dual_shadow`、`PressDepth::lift`、`SurfaceStyle::reveal`、`BitmapView::cropped` + `ImageFit`、`WidgetPartStyle::{with_pressed_radii, with_checked_radii}` 按状态插值圆角，以及 `WidgetCanvas::{radial_gradient, radial_border, gradient_border}`（`RadialGradient` / `GradientBorder` 命令）。
+- **离屏图层变换与背景材质**：`layers` 特性支持 `Layer::{with_scale_permille, with_saturation_q3, with_noise, with_blend_mode}`、`LayerBlend::{Normal, PlusLighter, Multiply}`，以及 `Children::animate_layer_transform`（缩放到 250‰..=2000‰ 并联动命中反投影与高斯背景模糊最高 `r=24`）。
+- **Part 定制与交互扩展**：`WidgetPart::{Background, Foreground}`、`WidgetBehavior`（`measure` / `layout` / `paint` / `on_pointer`）、`WidgetCanvas::{measure_text, ascent, line_height, line_text}`、`RawInput::PointerHover` / `VisualState::HOVERED`、`Children::set_proximity_hover` + `WidgetCanvas::hover_origin()` 邻近悬停感知、`Children::set_edge_pan(key, EdgeMask, width_px)` 边缘拖拽抢占、`StateMotionMask` 多通道并发状态动效、`Children::set_hit_slop` / `set_paint_overflow` 与抬手保留 `PaintState::press_origin`。
 - **高级布局与物理联动**：`Align::Baseline`、`AspectRatio`（`set_aspect_ratio`）、`ScrollY` 粘性吸顶（`set_sticky`）、`HeroTransition` + `LayoutContext::{previous_rect, current_rect}`、`Presence` / `presence(...)`、`SpringDetents` 与 `App::NESTED_SCROLL`（`on_pre_scroll` / `on_overscroll` / `on_scroll_update`）。
-- **设计系统控件扩展**：`liuli_widgets::{ink, scroll_ext, overlays, physics}` 提供 `RIPPLE_PAINTER` / `with_ink_ripple`、`CollapsingHeader`、`PullToRefresh`、`OverscrollGlow`、`HeightCache` / `variable_virtual_list`、`anchored_popover` / `anchored_dropdown`、`BottomSheet`、`NavigationDrawer` 与 `SwipeDismiss`。
+- **设计系统控件扩展与解耦主题包**：`liuli_widgets::{ink, scroll_ext, overlays, physics}` 提供基础语义控件；独立的可选下游包 `crates/liuli-themes` 完全通过公开接口实现 **MD1、MD2、MD3（Material You）、iOS、Fluent** 五套设计系统与交互式 `ThemeShowcaseApp`，关闭时对引擎默认构建零影响。
 
 ## 版本与兼容性
 

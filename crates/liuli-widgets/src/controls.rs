@@ -43,7 +43,8 @@ pub fn arc_knob(
             focusable: true,
             style_source: theme.source.declared(),
             ..NodeProps::new()
-        },
+        }
+        .state_motion(theme.motion.state(MotionState::Value, None)),
     )
 }
 
@@ -75,11 +76,15 @@ pub fn paint_arc_knob(
         track_col,
     )?;
 
-    let min = i64::from(props.min);
-    let max = i64::from(props.max);
-    let span = (max - min).max(1);
-    let rel = (i64::from(props.value).clamp(min, max.max(min)) - min).max(0);
-    let sweep = ((270 * rel + span / 2) / span) as i16;
+    let sweep = if props.has_state_motion() {
+        ((270 * i64::from(state.anim_progress.clamp(0, 1000)) + 500) / 1000) as i16
+    } else {
+        let min = i64::from(props.min);
+        let max = i64::from(props.max);
+        let span = (max - min).max(1);
+        let rel = (i64::from(props.value).clamp(min, max.max(min)) - min).max(0);
+        ((270 * rel + span / 2) / span) as i16
+    };
     if sweep > 0 {
         canvas.arc(
             Point::new(cx, cy),
@@ -181,11 +186,17 @@ pub fn paint_ticked_slider(
 
     canvas.paint_slider_track()?;
 
-    let min = i64::from(props.min);
-    let max = i64::from(props.max);
-    let span = (max - min).max(1);
-    let rel = (i64::from(props.value).clamp(min, max.max(min)) - min).max(0);
-    let cx = pad_x + ((i64::from(usable_w) * rel) / span) as i32;
+    let cx = if props.has_state_motion() {
+        pad_x
+            + ((i64::from(usable_w) * i64::from(state.anim_progress.clamp(0, 1000)) + 500) / 1000)
+                as i32
+    } else {
+        let min = i64::from(props.min);
+        let max = i64::from(props.max);
+        let span = (max - min).max(1);
+        let rel = (i64::from(props.value).clamp(min, max.max(min)) - min).max(0);
+        pad_x + ((i64::from(usable_w) * rel) / span) as i32
+    };
     let cy = (size.height / 2) as i32;
     let knob_r = (size.height / 2).saturating_sub(3).clamp(4, 9) as u16;
     let border_col = if state.editing {

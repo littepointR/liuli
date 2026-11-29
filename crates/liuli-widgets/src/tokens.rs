@@ -726,7 +726,7 @@ impl GlassStyle {
 
     #[inline]
     pub const fn with_blur_radius(mut self, radius: u8) -> Self {
-        self.blur_radius = if radius > 8 { 8 } else { radius };
+        self.blur_radius = if radius > 24 { 24 } else { radius };
         self
     }
     #[inline]
@@ -1118,7 +1118,7 @@ impl EffectsConfig {
     }
     #[inline]
     pub const fn with_max_blur_radius(mut self, radius: u8) -> Self {
-        self.max_blur_radius = if radius > 8 { 8 } else { radius };
+        self.max_blur_radius = if radius > 24 { 24 } else { radius };
         self
     }
     #[inline]
