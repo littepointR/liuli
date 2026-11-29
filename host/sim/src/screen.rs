@@ -1606,6 +1606,130 @@ fn reference_range_with_source<S: SimTextSource>(
                         draw_line(&mut clipped, 7, 10, 7, 4, stroke);
                         draw_line(&mut clipped, 10, 10, 10, 6, stroke);
                     }
+                    IconKind::Plus => {
+                        draw_line(&mut clipped, 2, 7, 12, 7, stroke);
+                        draw_line(&mut clipped, 7, 2, 7, 12, stroke);
+                    }
+                    IconKind::Minus => {
+                        draw_line(&mut clipped, 2, 7, 12, 7, stroke);
+                    }
+                    IconKind::ChevronLeft => {
+                        draw_line(&mut clipped, 10, 3, 4, 7, stroke);
+                        draw_line(&mut clipped, 4, 7, 10, 11, stroke);
+                    }
+                    IconKind::ChevronUp => {
+                        draw_line(&mut clipped, 3, 10, 7, 4, stroke);
+                        draw_line(&mut clipped, 7, 4, 11, 10, stroke);
+                    }
+                    IconKind::ChevronDown => {
+                        draw_line(&mut clipped, 3, 4, 7, 10, stroke);
+                        draw_line(&mut clipped, 7, 10, 11, 4, stroke);
+                    }
+                    IconKind::Calendar => {
+                        let _ = Rectangle::new(
+                            Point::new(sx(2), sy(3)),
+                            Size::new(
+                                (sx(12) - sx(2)).max(1) as u32,
+                                (sy(12) - sy(3)).max(1) as u32,
+                            ),
+                        )
+                        .into_styled(thin)
+                        .draw(&mut clipped);
+                        draw_line(&mut clipped, 2, 6, 12, 6, thin);
+                        draw_line(&mut clipped, 4, 1, 4, 3, thin);
+                        draw_line(&mut clipped, 10, 1, 10, 3, thin);
+                        draw_line(&mut clipped, 5, 9, 9, 9, thin);
+                    }
+                    IconKind::Clock => {
+                        let _ = Circle::new(Point::new(sx(2), sy(2)), sw(10).max(4))
+                            .into_styled(thin)
+                            .draw(&mut clipped);
+                        draw_line(&mut clipped, 7, 7, 7, 4, thin);
+                        draw_line(&mut clipped, 7, 7, 10, 7, thin);
+                    }
+                    IconKind::Edit => {
+                        draw_line(&mut clipped, 3, 10, 10, 3, thin);
+                        draw_line(&mut clipped, 10, 3, 12, 5, thin);
+                        draw_line(&mut clipped, 12, 5, 5, 12, thin);
+                        draw_line(&mut clipped, 3, 10, 2, 12, thin);
+                        draw_line(&mut clipped, 2, 12, 5, 12, thin);
+                    }
+                    IconKind::Search => {
+                        let _ = Circle::new(Point::new(sx(2), sy(2)), sw(7).max(3))
+                            .into_styled(thin)
+                            .draw(&mut clipped);
+                        draw_line(&mut clipped, 8, 8, 12, 12, stroke);
+                    }
+                    IconKind::Lock => {
+                        let _ = Rectangle::new(
+                            Point::new(sx(3), sy(6)),
+                            Size::new(
+                                (sx(11) - sx(3)).max(1) as u32,
+                                (sy(12) - sy(6)).max(1) as u32,
+                            ),
+                        )
+                        .into_styled(thin)
+                        .draw(&mut clipped);
+                        draw_line(&mut clipped, 5, 6, 5, 3, thin);
+                        draw_line(&mut clipped, 5, 3, 7, 2, thin);
+                        draw_line(&mut clipped, 7, 2, 9, 3, thin);
+                        draw_line(&mut clipped, 9, 3, 9, 6, thin);
+                        draw_line(&mut clipped, 7, 8, 7, 10, thin);
+                    }
+                    IconKind::Wifi => {
+                        draw_line(&mut clipped, 2, 5, 7, 2, thin);
+                        draw_line(&mut clipped, 7, 2, 12, 5, thin);
+                        draw_line(&mut clipped, 4, 8, 7, 6, thin);
+                        draw_line(&mut clipped, 7, 6, 10, 8, thin);
+                        let _ = Circle::new(Point::new(sx(6), sy(10)), sw(3).max(2))
+                            .into_styled(fill)
+                            .draw(&mut clipped);
+                    }
+                    IconKind::Battery => {
+                        let _ = Rectangle::new(
+                            Point::new(sx(1), sy(4)),
+                            Size::new(
+                                (sx(11) - sx(1)).max(2) as u32,
+                                (sy(11) - sy(4)).max(2) as u32,
+                            ),
+                        )
+                        .into_styled(thin)
+                        .draw(&mut clipped);
+                        let _ = Rectangle::new(
+                            Point::new(sx(3), sy(6)),
+                            Size::new((sx(8) - sx(3)).max(1) as u32, (sy(9) - sy(6)).max(1) as u32),
+                        )
+                        .into_styled(fill)
+                        .draw(&mut clipped);
+                        draw_line(&mut clipped, 12, 6, 12, 9, stroke);
+                    }
+                    IconKind::Info => {
+                        let _ = Circle::new(Point::new(sx(1), sy(1)), sw(12).max(4))
+                            .into_styled(thin)
+                            .draw(&mut clipped);
+                        let _ = Pixel(Point::new(sx(7), sy(4)), color).draw(&mut clipped);
+                        draw_line(&mut clipped, 7, 6, 7, 10, stroke);
+                    }
+                    IconKind::Error => {
+                        let _ = Circle::new(Point::new(sx(1), sy(1)), sw(12).max(4))
+                            .into_styled(thin)
+                            .draw(&mut clipped);
+                        draw_line(&mut clipped, 5, 5, 9, 9, thin);
+                        draw_line(&mut clipped, 9, 5, 5, 9, thin);
+                    }
+                    IconKind::Play => {
+                        let _ = Triangle::new(
+                            Point::new(sx(3), sy(2)),
+                            Point::new(sx(3), sy(12)),
+                            Point::new(sx(12), sy(7)),
+                        )
+                        .into_styled(fill)
+                        .draw(&mut clipped);
+                    }
+                    IconKind::Pause => {
+                        draw_line(&mut clipped, 4, 3, 4, 11, stroke);
+                        draw_line(&mut clipped, 10, 3, 10, 11, stroke);
+                    }
                 }
             }
             PaintCmd::Sparkline {

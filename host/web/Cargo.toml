@@ -1,0 +1,11 @@
+[package]
+name = "liuli-web"
+description = "Browser Canvas host for Liuli applications compiled to WebAssembly"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+include = ["Cargo.toml", "src/**", "canvas.mjs"]
+
+[dependencies]
+liuli.workspace = true

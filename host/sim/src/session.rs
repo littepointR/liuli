@@ -38,6 +38,8 @@ pub const MAX_PROFILE_HISTORY: usize = 64;
 /// Per-frame simulator timing and workload profile snapshot.
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct FrameProfile {
+    #[cfg(feature = "layer-pool")]
+    pub layer_memory: Option<liuli::core::layer_memory::LayerMemoryStats>,
     pub frame_id: u64,
     pub now_ms: u64,
     pub step_us: u32,
@@ -58,8 +60,12 @@ pub struct FrameProfile {
 
 impl FrameProfile {
     pub fn to_json(&self) -> String {
+        #[cfg(feature="layer-pool")]
+        let memory=self.layer_memory.map(|m|format!(r#","layer_memory":{{"budget_bytes":{},"payload_bytes":{},"occupied_bytes":{},"peak_bytes":{},"metadata_bytes":{}}}"#,m.budget_bytes,m.payload_bytes,m.occupied_bytes,m.peak_occupied_bytes,m.pool_metadata_bytes)).unwrap_or_default();
+        #[cfg(not(feature = "layer-pool"))]
+        let memory = "";
         format!(
-            "{{\"frame_id\":{},\"now_ms\":{},\"step_us\":{},\"raster_us\":{},\"sink_us\":{},\"copied_pixels\":{},\"stage_names\":[\"flat\",\"text\",\"path\",\"composite\",\"gradient\",\"shadow\"],\"stage_us\":{:?},\"stage_pixel_visits\":{:?},\"total_us\":{},\"dirty_rect_count\":{},\"dirty_pixels\":{},\"dirty_pct_x10\":{},\"command_count\":{},\"node_count\":{},\"measured_nodes\":{},\"fps_x10\":{}}}",
+            "{{\"frame_id\":{},\"now_ms\":{},\"step_us\":{},\"raster_us\":{},\"sink_us\":{},\"copied_pixels\":{},\"stage_names\":[\"flat\",\"text\",\"path\",\"composite\",\"gradient\",\"shadow\"],\"stage_us\":{:?},\"stage_pixel_visits\":{:?},\"total_us\":{},\"dirty_rect_count\":{},\"dirty_pixels\":{},\"dirty_pct_x10\":{},\"command_count\":{},\"node_count\":{},\"measured_nodes\":{},\"fps_x10\":{}{memory}}}",
             self.frame_id,
             self.now_ms,
             self.step_us,
@@ -487,6 +493,10 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
             ));
             report.push_str(&format!("\nraster_output_pixels={} copied_pixels={} raster_visits_flat_text_path_composite_gradient_shadow={:?} raster_us_flat_text_path_composite_gradient_shadow={:?} submitted_bands={:?}",
                 metrics.pixels_sent,metrics.pixels_copied,raster.pixel_visits,raster.microseconds,band_rects));
+            #[cfg(feature = "layer-pool")]
+            if let Some(m) = self.engine.active_commands().configured_memory_stats() {
+                report.push_str(&format!("\nlayer_budget={} layer_occupied={} layer_payload={} layer_peak={} pool_metadata={} last_shortage={:?}",m.budget_bytes,m.occupied_bytes,m.payload_bytes,m.peak_occupied_bytes,m.pool_metadata_bytes,m.last_shortage));
+            }
             report.push_str(&format!(
                 "\nlayer_pixel_bytes={} reused_groups={} retained_layer_pixels={}",
                 self.engine.active_commands().cached_layer_bytes(),
@@ -519,6 +529,8 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
         let fps_x10 = (10_000_000u64 / u64::from(total_us)).min(u64::from(u32::MAX)) as u32;
         let tree = self.engine.active_tree();
         let prof = FrameProfile {
+            #[cfg(feature = "layer-pool")]
+            layer_memory: self.engine.active_commands().configured_memory_stats(),
             frame_id: self.completed_frame_id,
             now_ms: now.0,
             step_us,

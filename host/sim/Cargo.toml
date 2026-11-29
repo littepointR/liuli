@@ -12,6 +12,7 @@ liuli = { workspace = true, features = ["inspector", "raster-profile", "scroll-c
 liuli-settings = { workspace = true, optional = true }
 
 [features]
+layer-pool=["liuli/layer-pool"]
 default = ["demos"]
 demos = ["dep:liuli-settings"]
 

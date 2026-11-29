@@ -986,7 +986,7 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
         let font_src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../apps/liuli-widget-demo/assets/example.ttf");
+            .join("../../apps/widget-demo/assets/example.ttf");
         let charset = tmp.join("charset.txt");
         fs::write(&charset, " .01Aa\n").unwrap();
 

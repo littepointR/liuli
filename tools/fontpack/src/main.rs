@@ -23,17 +23,17 @@ struct FontSlot {
 const SLOTS: &[FontSlot] = &[
     FontSlot {
         name: "Body16",
-        pbm: "tools/liuli-fontpack/source/atlas.pbm",
-        tsv: "tools/liuli-fontpack/source/glyphs.tsv",
-        charset: "apps/liuli-settings/assets/charset.txt",
-        out_lf4: "apps/liuli-settings/assets/settings.lf4",
+        pbm: "tools/fontpack/source/atlas.pbm",
+        tsv: "tools/fontpack/source/glyphs.tsv",
+        charset: "apps/settings/assets/charset.txt",
+        out_lf4: "apps/settings/assets/settings.lf4",
     },
     FontSlot {
         name: "Small12",
-        pbm: "tools/liuli-fontpack/source/atlas_small12.pbm",
-        tsv: "tools/liuli-fontpack/source/glyphs_small12.tsv",
-        charset: "apps/liuli-settings/assets/charset_small12.txt",
-        out_lf4: "apps/liuli-settings/assets/small12.lf4",
+        pbm: "tools/fontpack/source/atlas_small12.pbm",
+        tsv: "tools/fontpack/source/glyphs_small12.tsv",
+        charset: "apps/settings/assets/charset_small12.txt",
+        out_lf4: "apps/settings/assets/small12.lf4",
     },
 ];
 
@@ -42,7 +42,7 @@ fn workspace_root() -> PathBuf {
     manifest_dir
         .parent()
         .and_then(|p| p.parent())
-        .expect("tools/liuli-fontpack must live two levels below workspace root")
+        .expect("tools/fontpack must live two levels below workspace root")
         .to_path_buf()
 }
 
