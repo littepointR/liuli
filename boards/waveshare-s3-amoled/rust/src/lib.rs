@@ -62,7 +62,9 @@ unsafe extern "C" {
     fn board_wait_input(deadline_ms: u32, since_read_ms: u32, active: i32) -> i32;
     #[cfg(feature = "diagnostics")]
     fn board_frame(pixels: u32, elapsed_us: i64);
-    #[cfg(feature = "enhanced")]
+    #[cfg(feature = "required-accel")]
+    fn board_verify_blend() -> bool;
+    #[cfg(all(feature = "enhanced", feature = "simd-blend"))]
     fn board_blend(p: *mut u16, len: usize, fg: u16, a: u32);
     fn abort() -> !;
 }
@@ -174,6 +176,8 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     };
     #[cfg(feature = "enhanced")]
     let mut cache = enhanced::cache();
+    #[cfg(feature = "layer-budget")]
+    let cache_bytes = cache.len();
     #[cfg(feature = "enhanced")]
     let Ok(mut glyphs) = enhanced::Reader::new(mapped, &mut cache) else {
         return -6;
@@ -193,6 +197,38 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     let scratch_ptr = &raw mut SCRATCH;
     let wire_ptr = &raw mut WIRE;
     let storage = unsafe { &mut *storage_ptr };
+    #[cfg(feature = "layer-budget")]
+    {
+        let plan = liuli::storage::MemoryPlan {
+            total_bytes: 2 * 1024 * 1024,
+            display_bytes: 4 * WORDS,
+            scratch_bytes: 2 * WORDS
+                + 512
+                + if cfg!(feature = "replay-scanout") {
+                    2 * WIDTH as usize * HEIGHT as usize
+                } else {
+                    0
+                },
+            cache_bytes,
+        };
+        #[cfg(feature = "layer-blocks")]
+        let result = {
+            let bytes = option_env!("LIULI_LAYER_BLOCK_BYTES")
+                .unwrap_or("16384")
+                .parse::<usize>()
+                .unwrap_or(0);
+            liuli::core::layer_memory::BlockLayout::from_byte_budgets(bytes, 768 * 1024, 256 * 1024)
+                .and_then(|layout| storage.configure_blocks(plan, layout))
+        };
+        #[cfg(not(feature = "layer-blocks"))]
+        let result = storage.configure_memory(
+            plan,
+            liuli::core::layer_memory::LayerMemory::contiguous(1024 * 1024),
+        );
+        if result.is_err() {
+            return -10;
+        }
+    }
     let scratch = unsafe { &mut *scratch_ptr };
     let [w0, w1] = unsafe { &mut *wire_ptr };
     let mut display = Display {
@@ -222,7 +258,15 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
         return -2;
     };
     engine.set_band_height(BAND_HEIGHT);
-    #[cfg(feature = "enhanced")]
+    #[cfg(feature = "required-accel")]
+    if !unsafe { board_verify_blend() } {
+        return -11;
+    }
+    #[cfg(all(
+        feature = "enhanced",
+        feature = "simd-blend",
+        not(feature = "software-accel")
+    ))]
     engine.set_sync_blend(|row, fg, a| unsafe {
         board_blend(row.as_mut_ptr(), row.len(), rgb565_to_u16(fg), u32::from(a))
     });

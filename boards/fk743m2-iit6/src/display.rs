@@ -7,6 +7,14 @@ const REPAIR_SETUP_PIXELS: u32 = 256;
 
 pub const WIDTH: u32 = 800;
 pub const HEIGHT: u32 = 480;
+use liuli::render::accel::AccelerationPolicy;
+const UPLOAD: AccelerationPolicy = if cfg!(feature = "software-accel") {
+    AccelerationPolicy::Software
+} else if cfg!(feature = "required-accel") {
+    AccelerationPolicy::Required
+} else {
+    AccelerationPolicy::Auto
+};
 const WORDS: usize = (WIDTH * HEIGHT) as usize;
 // Relative nanosecond estimates from same-board redraw/copy comparisons.
 // PresentCost prices the destination's potential spare-buffer repair separately.
@@ -29,6 +37,8 @@ pub struct DisplaySample {
     pub write: u32,
     pub swap: u32,
     pub repair_pixels: u32,
+    pub cpu_uploads: u32,
+    pub dma_uploads: u32,
 }
 macro_rules! measured {
     ($this:expr, $stage:ident, $op:expr) => {{
@@ -269,20 +279,39 @@ impl DisplaySink for Display {
         if pixels.len() < needed {
             return Err(9);
         }
-        let rest = self.next_stale(rect);
-        // Chrom-ART can read this board's AXI SRAM, including the retained band
-        // scratch. Small spans and callers with DTCM buffers use the CPU path.
+        // This policy applies to bulk uploads; smaller CPU writes keep the existing fast path.
         let src = pixels.as_ptr() as usize;
-        if self.dma_available
-            && needed >= 1024
-            && src >= 0x2400_0000
-            && src.saturating_add(needed * 2) <= 0x2408_0000
+        let visible = src >= 0x2400_0000 && src.saturating_add(needed * 2) <= 0x2408_0000;
+        let bulk = needed >= 1024;
+        if bulk {
+            UPLOAD
+                .select(self.dma_available && visible, true)
+                .map_err(|_| 29u32)?;
+        }
+        let rest = self.next_stale(rect);
+        if bulk
+            && UPLOAD
+                .select(self.dma_available && visible, true)
+                .map_err(|_| 29u32)?
         {
             measured!(self, cache, hw::clean_cache(src, needed * 2));
-            self.dma_to_back(src, 0, rect)?;
-            self.stale = rest;
-            self.dirty.add(rect, REPAIR_SETUP_PIXELS);
-            return Ok(());
+            match self.dma_to_back(src, 0, rect) {
+                Ok(()) => {
+                    #[cfg(feature = "frame-profile")]
+                    {
+                        self.sample.dma_uploads += 1;
+                    }
+                    self.stale = rest;
+                    self.dirty.add(rect, REPAIR_SETUP_PIXELS);
+                    return Ok(());
+                }
+                Err(error) if UPLOAD == AccelerationPolicy::Required => return Err(error),
+                Err(_) => {} // The entire possibly partial destination is rewritten below.
+            }
+        }
+        #[cfg(feature = "frame-profile")]
+        {
+            self.sample.cpu_uploads += 1;
         }
         measured!(self, write, {
             for ry in 0..rect.h as usize {

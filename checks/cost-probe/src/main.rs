@@ -84,7 +84,7 @@ impl DisplaySink for Sink {
 pub extern "C" fn Reset() -> ! {
     // Link-time footprint probe only. Use the reference firmware for runnable board startup.
     let font = Lf4Font::from_bytes(black_box(include_bytes!(
-        "../../../apps/liuli-widget-demo/assets/heading.lf4"
+        "../../../apps/widget-demo/assets/heading.lf4"
     )))
     .unwrap();
     let mut e = Engine::<Label>::new_in_place_with_provider(

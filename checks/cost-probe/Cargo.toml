@@ -5,7 +5,7 @@ version = "0.1.0"
 edition = "2024"
 [dependencies]
 liuli = { path = "../../crates/liuli", features = ["host-testing"] }
-liuli-widgets = { path = "../../crates/liuli-widgets", optional = true }
+liuli-widgets = { path = "../../crates/widgets", optional = true }
 [features]
 widgets = ["dep:liuli-widgets"]
 dict = ["widgets"]
@@ -17,9 +17,9 @@ inspection = ["liuli/inspector"]
 dynamic-wire = []
 heap = []
 [dependencies.liuli-render]
-path = "../../crates/liuli-render"
+path = "../../crates/render"
 [dependencies.liuli-core]
-path = "../../crates/liuli-core"
+path = "../../crates/core"
 [profile.release]
 opt-level = "s"
 lto = true

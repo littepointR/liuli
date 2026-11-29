@@ -26,7 +26,7 @@ impl DisplaySink for Sink {
 }
 fn main() {
     let font = Lf4Font::from_bytes(include_bytes!(
-        "../../../../apps/liuli-widget-demo/assets/heading.lf4"
+        "../../../../apps/widget-demo/assets/heading.lf4"
     ))
     .unwrap();
     let mut storage = Box::new(Storage::ZERO);

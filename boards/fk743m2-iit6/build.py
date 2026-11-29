@@ -51,7 +51,16 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--replay-trace", type=Path, help="build a self-timed SWD frame profiling fixture")
+    parser.add_argument("--layer-memory", choices=["default", "contiguous", "blocks"], default="default",
+                        help="configure retained layer storage across both frame generations")
+    parser.add_argument("--layer-block-bytes", type=int, default=16384, help="pixel block size in bytes")
+    parser.add_argument("--accel", choices=["software", "auto", "required"], default="auto",
+                        help="select acceleration for RGB565 bulk uploads (H743) or blending (S3)")
     args = parser.parse_args()
+    if args.profile == "basic" and args.layer_memory != "default":
+        parser.error("layer storage requires an enhanced profile")
+    if not 2 <= args.layer_block_bytes <= 65536 or args.layer_block_bytes & (args.layer_block_bytes - 1):
+        parser.error("layer block size must be a power of two from 2 to 65536")
     out = args.out.resolve()
     build = out / "cargo"
     cmd = ["cargo", "build", "--locked", "--release", "--target", TARGET, "--target-dir", str(build)]
@@ -60,6 +69,10 @@ def main():
     if not 1 <= args.touch_poll_ms <= 1000:
         parser.error('--touch-poll-ms must be 1..1000')
     features = [args.backend]
+    if args.layer_memory != "default":
+        features.append("layer-blocks" if args.layer_memory == "blocks" else "layer-budget")
+    if args.accel != "auto":
+        features.append(args.accel + "-accel")
     if args.touch_irq:
         features.append('touch-irq')
     if args.diagnostics or args.replay_trace:
@@ -99,11 +112,12 @@ def main():
         fixture = out / "frame_steps.rs"
         fixture.write_text("&[" + ",\n".join(steps) + "]", encoding="ascii")
         env["FK743_FRAME_STEPS"] = str(fixture)
+    env["LIULI_LAYER_BLOCK_BYTES"] = str(args.layer_block_bytes)
     env.setdefault("LIULI_METRICS", "1" if args.diagnostics or args.replay_trace else "0")
     env.setdefault("LIULI_DMA", "0")
     root = BOARD.parents[1]
     planner = [sys.executable, str(root / "tools/build-ui.py"), "--plan-only",
-               "--app", str(root / "apps/liuli-widget-demo/Cargo.toml"),
+               "--app", str(root / "apps/widget-demo/Cargo.toml"),
                "--plan-arg", "showcase" if args.showcase else "studio",
                "--plan-arg", "800", "--plan-arg", "480"]
     if args.profile == "enhanced":

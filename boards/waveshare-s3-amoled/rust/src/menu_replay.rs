@@ -2,6 +2,8 @@
 use super::*;
 unsafe extern "C" {
     fn board_begin_sample();
+    #[cfg(feature = "layer-budget")]
+    fn board_layer_sample(ms: u32, payload: u32, occupied: u32, peak: u32, metadata: u32);
     fn board_raster_sample(us: *const u64, visits: *const u64, caches: *const u32);
     fn board_replay_timing(ms: u32, update_us: i64, present_us: i64, sink_us: i64, pixels: u32);
     fn board_menu_frame(time: u32, depth: u32, value: u32, digest: u32, elapsed: i64);
@@ -107,6 +109,18 @@ pub(super) fn run(
         let end = unsafe { board_now_us() };
         let sample = e.active_commands().profile.finish();
         let elapsed = end - start;
+        #[cfg(feature = "layer-budget")]
+        if let Some(m) = e.active_commands().configured_memory_stats() {
+            unsafe {
+                board_layer_sample(
+                    ms,
+                    m.payload_bytes as u32,
+                    m.occupied_bytes as u32,
+                    m.peak_occupied_bytes as u32,
+                    m.pool_metadata_bytes as u32,
+                );
+            }
+        }
         if matches!(event, Some(RawInput::PointerMove { .. })) {
             unsafe {
                 board_raster_sample(

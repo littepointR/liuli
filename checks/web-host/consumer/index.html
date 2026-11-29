@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>琉璃告警</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #182127; }
+  canvas { max-width: 100%; height: auto; }
+</style>
+<canvas width="240" height="536" aria-label="告警列表"></canvas>
+<script type="module">
+  import { mount } from "../tools/liuli-web.mjs";
+  await mount(document.querySelector("canvas"), "./build/wasm32-unknown-unknown/release/web_alarms.wasm");
+</script>
+</html>

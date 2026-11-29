@@ -1,0 +1,12 @@
+liuli-trace 1
+650 kind=next
+680 kind=activate
+700 kind=back
+800 kind=down&v=0&x=100&y=85
+820 kind=down&v=1&x=80&y=200
+840 kind=cancel&v=1
+860 kind=cancel&v=0
+900 kind=down&v=0&x=100&y=85
+1900 tick
+1940 kind=up&v=0&x=100&y=85
+2000 kind=back

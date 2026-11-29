@@ -38,7 +38,7 @@ pub fn run(
     band: &mut [u16],
     frames: &mut u32,
 ) -> Result<(), u32> {
-    let mut rows = [[0u32; 17]; STEPS.len()];
+    let mut rows = [[0u32; 23]; STEPS.len()];
     while read_report(10) == 0 {
         cortex_m::asm::wfi();
     }
@@ -109,6 +109,20 @@ pub fn run(
                 .copy_from_slice(&[s.wait, s.cache, s.write, s.swap].map(|v| v / hw::CPU_MHZ));
             row[15] = s.repair_pixels;
             row[16] = CAPTURED[j].load(Ordering::Relaxed);
+            row[17] = s.cpu_uploads;
+            row[18] = s.dma_uploads;
+            #[cfg(feature = "layer-budget")]
+            if let Some(m) = ui.active_commands().configured_memory_stats() {
+                row[19..23].copy_from_slice(
+                    &[
+                        m.payload_bytes,
+                        m.occupied_bytes,
+                        m.peak_occupied_bytes,
+                        m.pool_metadata_bytes,
+                    ]
+                    .map(|v| v as u32),
+                );
+            }
         }
     }
     if read_report(11) == 2 {
@@ -124,7 +138,7 @@ pub fn run(
         report(7, screen.sample.repair_pixels);
         report(3, screen.front() as u32);
     }
-    report(11, 17);
+    report(11, 23);
     report(12, rows.as_ptr() as u32);
     report(14, screen.snapshot());
     cortex_m::asm::dsb();

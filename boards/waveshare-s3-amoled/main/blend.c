@@ -1,6 +1,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,9 @@ static uint16_t scalar(uint16_t bg, uint16_t fg, unsigned a) {
 void board_scene_verified(unsigned pixels) {
   ESP_LOGI("liuli", "modal_scene pixel_match=%u", pixels);
 }
+#ifdef LIULI_DIAGNOSTICS
+unsigned board_simd_blocks;
+#endif
 void board_blend(uint16_t *row, size_t count, uint16_t fg, unsigned a) {
   while (count && ((uintptr_t)row & 15)) {
     *row = scalar(*row, fg, a);
@@ -35,6 +39,9 @@ void board_blend(uint16_t *row, size_t count, uint16_t fg, unsigned a) {
     for (unsigned j = 0; j < 7; j++)
       for (unsigned k = 0; k < 8; k++)
         coeff[j][k] = values[j];
+#ifdef LIULI_DIAGNOSTICS
+    board_simd_blocks += blocks;
+#endif
     liuli_blend_blocks(row, blocks, &coeff[0][0]);
     row += 8 * blocks;
     count -= 8 * blocks;
@@ -43,6 +50,20 @@ void board_blend(uint16_t *row, size_t count, uint16_t fg, unsigned a) {
     *row = scalar(*row, fg, a);
     row++;
   }
+}
+// Includes unaligned leading pixels, whole SIMD blocks and an odd tail.
+bool board_verify_blend(void) {
+  _Alignas(16) uint16_t pixels[37], expected[37];
+  for (unsigned i=0; i<37; i++)
+    pixels[i]=expected[i]=(uint16_t)(i*4591);
+  board_blend(pixels+1,35,0xa2ca,7);
+  for (unsigned i=1; i<=35; i++)
+    expected[i]=scalar(expected[i],0xa2ca,7);
+  bool ok=memcmp(pixels,expected,sizeof(pixels))==0;
+#ifdef LIULI_DIAGNOSTICS
+  ESP_LOGI("liuli","blend_check match=%u simd_blocks=%u",ok,board_simd_blocks);
+#endif
+  return ok;
 }
 void board_check_blend(void) {
   static _Alignas(16) uint16_t pixels[256], reference[256];

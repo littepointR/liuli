@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--capture-budget-ms", type=int, help="maximum allowed IRQ injection lateness in batch mode")
     parser.add_argument("--move-p95-budget-ms", type=int, help="maximum P95 from scheduled move to commit in batch mode")
+    parser.add_argument("--require-upload", choices=("cpu","dma"), help="verify the selected upload path ran on each replay")
     args = parser.parse_args()
     for budget in (args.capture_budget_ms, args.move_p95_budget_ms):
         if budget is not None and (budget < 0 or not args.batch):
@@ -52,7 +53,7 @@ def main():
         uid = commander.identify(args.serial)
         link = new_link(commander)
         writer = csv.writer(output)
-        writer.writerow("run kind scheduled_ms dispatch_ms committed_ms frame present_us flat_us text_us path_us composite_us gradient_us shadow_us dma_wait_us cache_us write_us swap_us repair_pixels captured_ms".split())
+        writer.writerow("run kind scheduled_ms dispatch_ms committed_ms frame present_us flat_us text_us path_us composite_us gradient_us shadow_us dma_wait_us cache_us write_us swap_us repair_pixels captured_ms cpu_uploads dma_uploads layer_payload_bytes layer_occupied_bytes layer_peak_bytes layer_metadata_bytes".split())
         try:
             attach(commander, link, uid)
             for run in range(1, args.runs + 1):
@@ -71,7 +72,8 @@ def main():
                     raise RuntimeError("invalid snapshot length")
                 if args.repair_check and state[7] != 512:
                     raise RuntimeError(f"expected 512 repaired pixels, got {state[7]}")
-                stride = 17 if state[11] == 17 else 16
+                stride = state[11] if state[11] in (17,23) else 16
+                path_observed = False
                 data = link.memory_read32(state[12], count * stride)
                 for i, line in enumerate(lines[:count]):
                     ms, query = line.split(" ", 1)
@@ -87,7 +89,13 @@ def main():
                     kind = parse_qs(query).get("kind", ["tick"])[0]
                     if kind == "move":
                         move_latencies.append(row[2]-row[0])
-                    writer.writerow([run, kind, *row])
+                    if args.require_upload and stride == 23:
+                        path_observed |= row[17 if args.require_upload == "cpu" else 18] > 0
+                        if args.require_upload == "cpu" and row[18]:
+                            raise RuntimeError("software uploads unexpectedly used DMA2D")
+                    writer.writerow([run, kind, *row, *([""] * (23-len(row)))])
+                if args.require_upload and not path_observed:
+                    raise RuntimeError(f"no observed {args.require_upload} upload")
                 output.flush()
                 compare_pixels(f"run {run}", expand_snapshot(read_snapshot(link, state[14])), expected)
         finally:

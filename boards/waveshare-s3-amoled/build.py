@@ -8,7 +8,7 @@ import sys
 BOARD = Path(__file__).resolve().parent
 TARGET = "xtensa-esp32s3-none-elf"
 PLANNER = BOARD.parents[1] / "tools/build-ui.py"
-CAPACITY_APP = BOARD.parents[1] / "apps/liuli-alarms/Cargo.toml"
+CAPACITY_APP = BOARD.parents[1] / "apps/alarms/Cargo.toml"
 
 def main():
     parser = argparse.ArgumentParser()
@@ -25,7 +25,20 @@ def main():
     parser.add_argument("--diagnostics", action="store_true", help="collect frame, bus, and heap metrics")
     parser.add_argument("--touch-irq", type=int, metavar="GPIO", help="wired FT3168 interrupt input")
     parser.add_argument("--touch-poll-ms", type=int, default=10)
+    parser.add_argument("--layer-memory", choices=["default", "contiguous", "blocks"], default="default",
+                        help="configure retained layer storage across both frame generations")
+    parser.add_argument("--layer-block-bytes", type=int, default=16384, help="pixel block size in bytes")
+    parser.add_argument("--accel", choices=["software", "auto", "required"], default="auto",
+                        help="select acceleration for RGB565 bulk uploads (H743) or blending (S3)")
     args = parser.parse_args()
+    if args.profile == "basic" and args.layer_memory != "default":
+        parser.error("layer storage requires an enhanced profile")
+    if not 2 <= args.layer_block_bytes <= 65536 or args.layer_block_bytes & (args.layer_block_bytes - 1):
+        parser.error("layer block size must be a power of two from 2 to 65536")
+    if args.accel == "required" and args.profile == "basic":
+        parser.error("required accelerated blending needs the enhanced renderer")
+    if args.accel != "auto" and (args.profile in ("benchmark","sleep-benchmark") or args.effects_benchmark):
+        parser.error("A/B benchmark profiles explicitly exercise both kernels")
     if not 1 <= args.touch_poll_ms <= 1000 or args.touch_irq is not None and not 0 <= args.touch_irq <= 48:
         parser.error("touch poll interval must be 1..1000 ms and GPIO must be 0..48")
     out = args.out.resolve()
@@ -34,6 +47,12 @@ def main():
     command = ["cargo", "+esp", "build", "-Zbuild-std=" + components, "--locked",
                "--target", TARGET, "--release", "--ignore-rust-version", "--target-dir", str(out / "rust")]
     features = [] if args.profile == "basic" else [args.profile]
+    if args.profile == "basic" or args.accel=="software":
+        command.append("--no-default-features")
+    if args.layer_memory != "default":
+        features.append("layer-blocks" if args.layer_memory == "blocks" else "layer-budget")
+    if args.accel != "auto":
+        features.append(args.accel + "-accel")
     diagnostics = args.diagnostics or args.effects_benchmark or args.menu_replay or args.profile in ("benchmark", "sleep-benchmark")
     if args.replay_trace:
         args.menu_replay = True
@@ -59,6 +78,7 @@ def main():
     if args.offline:
         command.append("--offline")
     env = os.environ.copy()
+    env["LIULI_LAYER_BLOCK_BYTES"] = str(args.layer_block_bytes)
     if args.replay_trace:
         env["LIULI_REPLAY_TRACE"] = str(args.replay_trace.resolve(strict=True))
     env.setdefault('LIULI_METRICS', '1' if diagnostics else '0')
@@ -66,7 +86,7 @@ def main():
     app = CAPACITY_APP
     planner_args = []
     if args.profile == "widget-demo":
-        app = BOARD.parents[1] / "apps/liuli-widget-demo/Cargo.toml"
+        app = BOARD.parents[1] / "apps/widget-demo/Cargo.toml"
         view = "studio" if args.effects_benchmark else "showcase"
         planner_args = ["--app-features", "enhanced", "--plan-arg", view,
                         "--plan-arg", "240", "--plan-arg", "536"]
@@ -87,6 +107,7 @@ def main():
                     "-DLIULI_DIAGNOSTICS=" + ("ON" if diagnostics else "OFF"),
                     f"-DLIULI_TOUCH_IRQ={args.touch_irq if args.touch_irq is not None else -1}",
                     f"-DLIULI_TOUCH_POLL_MS={args.touch_poll_ms}",
+                    "-DLIULI_SOFTWARE_BLEND=" + ("ON" if args.accel=="software" or args.profile=="basic" else "OFF"),
                     "-DLIULI_RUNTIME=" + library.as_posix(), "build"], check=True)
 
 if __name__ == "__main__":

@@ -10,8 +10,8 @@ publish = false
 
 
 [dependencies]
-liuli-menu-demo = { path = "../../apps/liuli-menu-demo", version = "=1.0.0" }
-liuli-widgets = { path = "../../crates/liuli-widgets", version = "=1.0.0", features = ["mono"] }
+liuli-menu-demo = { path = "../../apps/menu-demo", version = "=1.0.0" }
+liuli-widgets = { path = "../../crates/widgets", version = "=1.0.0", features = ["mono"] }
 liuli = { path = "../../crates/liuli", version = "=1.0.0", features = ["misc-fixed"] }
 
 [target.'cfg(target_os = "none")'.dependencies]

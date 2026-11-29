@@ -85,12 +85,16 @@ def package(output, fetch=False):
         (config / "config.toml").write_text('[source.crates-io]\nreplace-with="sdk"\n[source.sdk]\ndirectory="vendor"\n')
         app = stage / "device-ui"
         shutil.copytree(ROOT / "templates/device-ui", app, ignore=shutil.ignore_patterns("target"))
-        shutil.copytree(ROOT / "apps/liuli-alarms/assets", app / "assets")
+        shutil.copytree(ROOT / "apps/alarms/assets", app / "assets")
         shutil.copytree(ROOT / "docs", stage / "docs")
         shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
         shutil.copyfile(ROOT / "README.md", stage / "README.md")
         shutil.copyfile(ROOT / "checks/package-firmware.py", stage / "package-firmware.py")
         (stage/"tools").mkdir()
+        shutil.copyfile(vendor / f"liuli-web-{VERSION}" / "canvas.mjs", stage / "tools/liuli-web.mjs")
+        web_app = stage / "web-alarms"
+        shutil.copytree(ROOT / "checks/web-host/consumer", web_app, ignore=shutil.ignore_patterns("target"))
+        shutil.copyfile(ROOT / "apps/alarms/assets/body.lf4", web_app / "body.lf4")
         for script in ("check-ui.py", "export-touch-trace.py", "build-ui.py"):
             shutil.copyfile(ROOT/"tools"/script, stage/"tools"/script)
         nucleo = stage / "boards/nucleo-u545re-q"
@@ -98,30 +102,30 @@ def package(output, fetch=False):
         nucleo_manifest = nucleo / "Cargo.toml"
         contents = nucleo_manifest.read_text()
         contents = contents.replace('path = "../../crates/liuli", ', "")
-        contents = contents.replace('path = "../../crates/liuli-widgets", ', "")
-        contents = contents.replace('path = "../../apps/liuli-menu-demo", ', "")
+        contents = contents.replace('path = "../../crates/widgets", ', "")
+        contents = contents.replace('path = "../../apps/menu-demo", ', "")
         nucleo_manifest.write_text(contents)
         (nucleo / "Cargo.lock").unlink()
         fk743 = stage / "boards/fk743m2-iit6"
         shutil.copytree(ROOT / "boards/fk743m2-iit6", fk743,
                         ignore=shutil.ignore_patterns("target", "__pycache__"))
         fk_tool = fk743 / "build.py"
-        fk_tool.write_text(fk_tool.read_text().replace("apps/liuli-widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
+        fk_tool.write_text(fk_tool.read_text().replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         bundle_probe_wheels(fk743, fetch)
         fk_manifest = fk743 / "Cargo.toml"
         contents = fk_manifest.read_text()
-        for path in ("../../crates/liuli", "../../apps/liuli-widget-demo"):
+        for path in ("../../crates/liuli", "../../apps/widget-demo"):
             contents = contents.replace(f'path = "{path}", ', "")
         fk_manifest.write_text(contents)
         (fk743 / "Cargo.lock").unlink()
         board = stage / "boards/waveshare-s3-amoled"
         shutil.copytree(ROOT / "boards/waveshare-s3-amoled", board, ignore=shutil.ignore_patterns("target", "build", "sdkconfig"))
-        shutil.copytree(ROOT / "crates/liuli-enhanced/tests/fonts", board / "bench-fonts")
+        shutil.copytree(ROOT / "crates/enhanced/tests/fonts", board / "bench-fonts")
         board_tool = board / "build.py"
-        board_tool.write_text(board_tool.read_text().replace("apps/liuli-alarms/Cargo.toml", "liuli-alarms/Cargo.toml").replace("apps/liuli-widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
+        board_tool.write_text(board_tool.read_text().replace("apps/alarms/Cargo.toml", "liuli-alarms/Cargo.toml").replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         manifest = board / "rust/Cargo.toml"
         text = manifest.read_text()
-        for path in ("../../../crates/liuli", "../../../apps/liuli-alarms", "../../../apps/liuli-widget-demo"):
+        for path in ("../../../crates/liuli", "../../../apps/alarms", "../../../apps/widget-demo"):
             text = text.replace(f'path="{path}"', f'version="={VERSION}"')
         manifest.write_text(text)
         # The BSP lock in the checkout describes workspace path dependencies.
@@ -240,14 +244,15 @@ def package(output, fetch=False):
         shutil.copytree(ROOT/"checks/capacity-consumer", consumer,
                         ignore=shutil.ignore_patterns("target", "Cargo.lock"))
         for manifest in consumer.rglob("Cargo.toml"):
-            manifest.write_text(re.sub(r', path = "(?:\.\./)+crates/liuli(?:-widgets)?"', "", manifest.read_text()))
+            manifest.write_text(re.sub(r', path = "(?:\.\./)+crates/(?:liuli|widgets)"', "", manifest.read_text()))
         subprocess.run([sys.executable, str(stage/"tools/build-ui.py"), "--app", str(consumer/"Cargo.toml"),
                         "--offline", "--", "--release"], cwd=consumer, env=env, check=True)
         subprocess.run([str(Path(env["CARGO_TARGET_DIR"])/"release"/("planned-product"+exe_suffix)),
                         str(app/"assets/body.lf4")], cwd=consumer, env=env, check=True)
         cargo("test", "--offline", "--features", "menu", cwd=widgets, env=env)
-        cargo("test", "--offline", "--release", "--features", "desktop,enhanced,part-painters",
-              "--test", "showcase", cwd=catalog, env=env)
+        cargo("test", "--offline", "--release", "--features", "desktop,enhanced,part-painters,layer-pool",
+              "--test", "showcase", "--test", "composition", "--test", "effects",
+              "--test", "frame_profile", "--test", "layer_allocations", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=board / "rust", env=env)
         cargo("doc", "--offline", "--no-deps", "--features", "enhanced,liuli-widgets/menu-motion", "-p", "liuli-alarms",
               "-p", "liuli","-p","liuli-core","-p","liuli-text","-p","liuli-render",

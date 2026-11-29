@@ -1,0 +1,125 @@
+import { mount } from "./tools/liuli-web.mjs";
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function test() {
+  const canvas = document.querySelector("canvas");
+  const w = canvas.width, h = canvas.height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const expected = new Uint8Array(await (await fetch("./frames.rgba")).arrayBuffer());
+  const trace = (await (await fetch("./events.trace")).text()).trim().split(/\r?\n/).slice(1);
+  const module = await WebAssembly.compileStreaming(fetch("./web-alarms/build/wasm32-unknown-unknown/release/web_alarms.wasm"));
+  const frameBytes = w * h * 4;
+  assert(expected.length === (1 + trace.length) * frameBytes, "wrong number of reference frames");
+  let frame = 0;
+  function compare(canvas, index) {
+    const actual = canvas.getContext("2d").getImageData(0, 0, w, h).data;
+    const start = index * frameBytes;
+    const bad = actual.findIndex((b, i) => b !== expected[start + i]);
+    assert(bad < 0, `frame ${index}, byte ${bad}, actual ${actual[bad]}, expected ${expected[start+bad]}`);
+  }
+
+  // Load the exact HTML entry point shipped to consumers and compare its first paint.
+  const iframe = document.createElement("iframe");
+  iframe.src = "./web-alarms/";
+  const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+  document.body.append(iframe);
+  await loaded;
+  const published = iframe.contentDocument.querySelector("canvas");
+  for (let i = 0; i < 200 && !published.hasAttribute("tabindex"); i++) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  compare(published, 0);
+  iframe.remove();
+
+  // Drive the browser's own scheduled callbacks at trace times. OnEvent must
+  // leave neither a frame nor a timeout pending.
+  const pending = new Map();
+  let sequence = 0;
+  window.requestAnimationFrame = fn => { pending.set(++sequence, fn); return sequence; };
+  window.setTimeout = fn => { pending.set(++sequence, fn); return sequence; };
+  window.clearTimeout = window.cancelAnimationFrame = id => pending.delete(id);
+  let ms = 0;
+  const host = await mount(canvas, module, { now: () => ms });
+  compare(canvas, frame);
+  const other = document.createElement("canvas");
+  document.body.append(other);
+  const second = await mount(other, module, { width: w, height: h, now: () => ms });
+  compare(other, 0);
+
+  let writes = 0;
+  const put = ctx.putImageData.bind(ctx);
+  ctx.putImageData = (...args) => { writes++; return put(...args); };
+  for (const line of trace) {
+    const [t, form] = line.split(" ");
+    ms = Number(t);
+    if (form === "tick") {
+      assert(pending.size === 1, "held pointer must request a wakeup; idle canvas must sleep");
+      const [[id, wake]] = pending;
+      pending.delete(id);
+      wake(ms);
+    } else {
+      const p = new URLSearchParams(form);
+      const kind = p.get("kind");
+      const key = { next: "Tab", activate: "Enter", back: "Escape" }[kind];
+      if (key) {
+        canvas.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
+      } else if (ms === 860) {
+        canvas.dispatchEvent(new FocusEvent("blur"));
+      } else {
+        const largeId = ms >= 800 ? 512 : 0;
+        // Two active identifiers with identical low eight bits must stay distinct.
+        const id = largeId ? largeId + 256 * Number(p.get("v")) : Number(p.get("v"));
+        const rect = canvas.getBoundingClientRect();
+        const x = Number(p.get("x")), y = Number(p.get("y"));
+        const type = kind === "cancel" ? "lostpointercapture" : "pointer" + kind;
+        canvas.dispatchEvent(new PointerEvent(type, {
+          pointerId: id, pointerType: "touch", button: 0,
+          clientX: rect.left + (canvas.clientLeft + 4 + (x + 0.5) * 1.5) * rect.width / canvas.offsetWidth,
+          clientY: rect.top + (canvas.clientTop + 4 + (y + 0.5) * 1.5) * rect.height / canvas.offsetHeight,
+        }));
+      }
+    }
+    compare(canvas, ++frame);
+  }
+  compare(other, 0);
+  assert(writes > 0, "no incremental Canvas draws");
+  second.dispose();
+  host.dispose();
+  assert(pending.size === 0, "wakeups survived disposal");
+  assert(!canvas.hasAttribute("tabindex") && canvas.style.touchAction === "", "mount changed page after disposal");
+  const before = writes;
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+  assert(writes === before, "stale listener");
+  const fresh = await mount(canvas, module);
+  compare(canvas, 0);
+  fresh.dispose();
+  const signal = new AbortController();
+  ms = 0;
+  const editor = await mount(canvas, "./editor.wasm", { width: 61, height: 29, now: () => ms, signal: signal.signal });
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+  function sample() { return ctx.getImageData(60, 28, 1, 1).data.join(","); }
+  for (const [kind, body, pixel] of [
+    ["compose", "输入", "255,0,0,255"], ["commit", "é🙂", "0,255,0,255"], ["cancel", "", "0,0,255,255"],
+  ]) {
+    ++ms;
+    editor.text(kind, body);
+    assert(sample() === pixel, "UTF-8 edit failed: " + kind);
+  }
+  ms = 0;
+  let failure;
+  try { editor.tick(); } catch (e) { failure = e; }
+  assert(failure?.message.includes("WentBackwards"), "missing engine error");
+  assert(sample() === "0,0,255,255" && pending.size === 0, "failed frame changed Canvas");
+  await mount(canvas, module, { width: w, height: h, signal: signal.signal });
+  signal.abort();
+  assert(!canvas.hasAttribute("tabindex") && pending.size === 0, "aborted mount still active");
+  return `${frame+1} complete Canvas frames matched the desktop engine; independent mounts, UTF-8 edits, fault handling and disposal passed`;
+}
+
+let result;
+try { result = { ok: true, message: await test() }; }
+catch (e) { result = { ok: false, message: String(e.stack || e) }; }
+await fetch("./result", { method: "POST", body: JSON.stringify(result) });

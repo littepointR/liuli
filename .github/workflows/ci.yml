@@ -22,16 +22,17 @@ jobs:
       - run: cargo test -p liuli-widgets --features mono --test menu_flow --locked
       - run: cargo test -p liuli-widgets --features flow-motion --test menu_flow --locked
       - run: cargo test --workspace --release --locked
-      - run: cargo test -p liuli-widget-demo --features desktop,enhanced --test showcase --test composition --release --locked
+      - run: cargo test -p liuli-core --features layer-pool --lib layer_memory --locked
+      - run: cargo test -p liuli-widget-demo --features desktop,enhanced,layer-pool --test showcase --test composition --test effects --test frame_profile --test layer_allocations --release --locked
       - run: cargo test -p liuli-render --features scroll-copy --test scroll_copy --locked
       - run: cargo test -p liuli-core --doc --locked
       - run: cargo test -p liuli-render --doc --locked
       - run: cargo test -p liuli --test capacity --locked -- --nocapture
       - run: cargo test -p liuli-sim --test allocation --release --locked -- --test-threads=1
       - run: cargo run -p liuli-fontpack --locked -- verify
-      - run: python tools/build-ui.py --app apps/liuli-settings/Cargo.toml --firmware host/liuli-sim/Cargo.toml --action run --locked -- --example headless
-      - run: python tools/build-ui.py --app apps/liuli-settings/Cargo.toml --firmware host/liuli-sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay host/liuli-sim/tests/fixtures/settings.events --out target/liuli-v01 --format png
-      - run: python tools/build-ui.py --app apps/liuli-settings/Cargo.toml --firmware host/liuli-sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay host/liuli-sim/tests/fixtures/terminal.events --out target/liuli-v02 --format png
+      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware host/sim/Cargo.toml --action run --locked -- --example headless
+      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware host/sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay host/sim/tests/fixtures/settings.events --out target/liuli-v01 --format png
+      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware host/sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay host/sim/tests/fixtures/terminal.events --out target/liuli-v02 --format png
       - run: cargo tree -p liuli-settings -e features --locked
 
   bare-metal-thumbv7em:
@@ -62,7 +63,7 @@ jobs:
       - run: python checks/cost-probe/menu.py
       - shell: pwsh
         run: |
-          foreach ($feature in 'layers', 'owned-images', 'multitouch', 'complex-text', 'text-field', 'overlays', 'surfaces', 'part-painters', 'interactions', 'layout-plus', 'scroll-coord', 'design-system') {
+          foreach ($feature in 'layers', 'layer-pool', 'owned-images', 'multitouch', 'complex-text', 'text-field', 'overlays', 'surfaces', 'part-painters', 'interactions', 'layout-plus', 'scroll-coord', 'design-system') {
             cargo check --locked --target thumbv7em-none-eabihf -p liuli --no-default-features --features $feature
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -70,7 +71,7 @@ jobs:
       - run: cargo check -p liuli-themes --target thumbv7em-none-eabihf --no-default-features --locked
       - run: cargo check -p liuli-themes --target thumbv7em-none-eabihf --locked
       - working-directory: checks/firmware
-        run: python ../../tools/build-ui.py --app ../../apps/liuli-settings/Cargo.toml --firmware Cargo.toml --plan-arg terminal --locked -- --target thumbv7em-none-eabihf --release
+        run: python ../../tools/build-ui.py --app ../../apps/settings/Cargo.toml --firmware Cargo.toml --plan-arg terminal --locked -- --target thumbv7em-none-eabihf --release
       - shell: pwsh
         run: .\checks\audit-firmware.ps1 -Elf checks/firmware/target/thumbv7em-none-eabihf/release/liuli-firmware -Profile Demo
       - shell: pwsh
@@ -80,7 +81,7 @@ jobs:
           if ($llvmBin) { $env:PATH = "$llvmBin;$env:PATH" }
           .\checks\audit-stack.ps1 -Elf checks/firmware/target/thumbv7em-none-eabihf/release/liuli-firmware -MaxThreadBytes 6144
       - working-directory: checks/firmware
-        run: python ../../tools/build-ui.py --app ../../apps/liuli-settings/Cargo.toml --firmware Cargo.toml --plan-arg terminal --locked -- --target thumbv7em-none-eabihf --release --features startup-probe --target-dir target/startup-probe
+        run: python ../../tools/build-ui.py --app ../../apps/settings/Cargo.toml --firmware Cargo.toml --plan-arg terminal --locked -- --target thumbv7em-none-eabihf --release --features startup-probe --target-dir target/startup-probe
       - shell: pwsh
         run: .\checks\audit-firmware.ps1 -Elf checks/firmware/target/startup-probe/thumbv7em-none-eabihf/release/liuli-firmware -Profile StartupProbe
 
@@ -101,8 +102,12 @@ jobs:
       - run: cargo fetch --locked --manifest-path boards/fk743m2-iit6/Cargo.toml
       - run: cargo fetch --locked --manifest-path boards/nucleo-u545re-q/Cargo.toml
       - run: cargo test --workspace --all-features --release --locked
-      - run: cargo run -p liuli-fontpack --locked -- verify --project apps/liuli-alarms/assets/fonts.toml
+      - run: cargo run -p liuli-fontpack --locked -- verify --project apps/alarms/assets/fonts.toml
       - run: python checks/package-sdk.py --fetch-toolchain-inputs
+      - if: runner.os == 'Linux'
+        run: rustup target add wasm32-unknown-unknown
+      - if: runner.os == 'Linux'
+        run: python checks/web-host/check.py --sdk target/dist
       - uses: actions/upload-artifact@v4
         with:
           name: liuli-sdk-${{ matrix.os }}

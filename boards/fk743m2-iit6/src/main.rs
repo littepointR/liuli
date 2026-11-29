@@ -118,6 +118,39 @@ async fn run() -> Result<(), u32> {
     let storage_ptr = &raw mut STORAGE;
     let band_ptr = &raw mut STRIPE;
     let storage = unsafe { &mut *storage_ptr };
+    #[cfg(feature = "layer-budget")]
+    {
+        let plan = liuli::storage::MemoryPlan {
+            total_bytes: 5 * 1024 * 1024,
+            display_bytes: 2 * 800 * 480 * 2,
+            scratch_bytes: 800 * 32 * 2
+                + if cfg!(feature = "diagnostics") {
+                    512 * 1024
+                } else {
+                    0
+                },
+            cache_bytes: 0,
+        };
+        #[cfg(feature = "layer-blocks")]
+        let result = {
+            let bytes = option_env!("LIULI_LAYER_BLOCK_BYTES")
+                .unwrap_or("16384")
+                .parse::<usize>()
+                .unwrap_or(0);
+            liuli::core::layer_memory::BlockLayout::from_byte_budgets(
+                bytes,
+                1536 * 1024,
+                512 * 1024,
+            )
+            .and_then(|layout| storage.configure_blocks(plan, layout))
+        };
+        #[cfg(not(feature = "layer-blocks"))]
+        let result = storage.configure_memory(
+            plan,
+            liuli::core::layer_memory::LayerMemory::contiguous(2 * 1024 * 1024),
+        );
+        result.map_err(|_| 16u32)?;
+    }
     let band = unsafe { &mut *band_ptr };
     #[cfg(not(feature = "showcase"))]
     let mut ui = {

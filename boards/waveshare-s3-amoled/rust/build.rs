@@ -7,7 +7,7 @@ fn main() {
         let file = env::var_os("LIULI_REPLAY_TRACE")
             .map(PathBuf::from)
             .or_else(|| {
-                ["apps/liuli-widget-demo", "liuli-widget-demo"]
+                ["apps/widget-demo", "liuli-widget-demo"]
                     .iter()
                     .map(|dir| root.join(dir).join("tests/fixtures/portrait-menu.trace"))
                     .find(|p| p.is_file())
@@ -41,7 +41,9 @@ fn main() {
                         };
                         let x: i32 = fields["x"].parse().unwrap();
                         let y: i32 = fields["y"].parse().unwrap();
-                        format!("Some(RawInput::{kind}{{id:PointerId({id}),pos:Point::new({x},{y})}})")
+                        format!(
+                            "Some(RawInput::{kind}{{id:PointerId({id}),pos:Point::new({x},{y})}})"
+                        )
                     }
                 }
             };
@@ -58,7 +60,7 @@ fn main() {
         return;
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let fixtures = root.join("crates/liuli-enhanced/tests/fonts");
+    let fixtures = root.join("crates/enhanced/tests/fonts");
     let fixtures = if fixtures.is_dir() {
         fixtures
     } else {

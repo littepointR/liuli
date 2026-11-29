@@ -8,7 +8,7 @@ edition = "2024"
 
 [dependencies]
 liuli = { version = "=1.0.0", path = "../../crates/liuli", features = ["part-painters"] }
-liuli-widgets = { version = "=1.0.0", path = "../../crates/liuli-widgets" }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets" }
 product-controls = { path = "controls" }
 
 [[example]]

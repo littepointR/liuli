@@ -18,6 +18,16 @@ static i2c_master_dev_handle_t touch;
 static int64_t transfer_us;
 #ifdef LIULI_DIAGNOSTICS
 static int64_t dma_wait_us;
+#ifndef LIULI_SOFTWARE_BLEND
+extern unsigned board_simd_blocks;
+#endif
+void board_layer_sample(unsigned ms,unsigned payload,unsigned occupied,unsigned peak,unsigned metadata) {
+    unsigned simd=0;
+#ifndef LIULI_SOFTWARE_BLEND
+    simd=board_simd_blocks;
+#endif
+    ESP_LOGI("liuli","layer_ms=%u payload=%u occupied=%u peak=%u metadata=%u simd_blocks=%u",ms,payload,occupied,peak,metadata,simd);
+}
 #endif
 static const esp_partition_t *font_partition;
 void *board_alloc(size_t size, size_t alignment) {
@@ -53,6 +63,9 @@ void board_begin_sample(void) {
   transfer_us = 0;
 #ifdef LIULI_DIAGNOSTICS
   dma_wait_us = 0;
+#ifndef LIULI_SOFTWARE_BLEND
+  board_simd_blocks=0;
+#endif
 #endif
 }
 int board_save_wake(unsigned pixels, int64_t elapsed, int64_t transfer);
@@ -300,8 +313,10 @@ extern int liuli_benchmark(void);
 extern unsigned liuli_static_bytes(void);
 static void ui_main(void *arg) {
   (void)arg;
+#ifndef LIULI_SOFTWARE_BLEND
   if (liuli_benchmark())
     board_check_blend();
+#endif
   setup();
   const esp_partition_t *font =
       esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "fonts");

@@ -248,6 +248,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "liuli-web"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+]
+
+[[package]]
 name = "liuli-widget-demo"
 version = "1.0.0"
 dependencies = [

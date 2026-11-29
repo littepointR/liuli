@@ -25,9 +25,8 @@ def planned(app, action, features=None, example=None):
 
 def check(screenshots):
     packaged = (ROOT / "vendor").is_dir() and (ROOT / "liuli-alarms").is_dir()
-    apps = ROOT if packaged else ROOT / "apps"
-    alarms = apps / "liuli-alarms"
-    catalog = apps / "liuli-widget-demo"
+    alarms = ROOT / ("liuli-alarms" if packaged else "apps/alarms")
+    catalog = ROOT / ("liuli-widget-demo" if packaged else "apps/widget-demo")
     fixtures = alarms / "tests/fixtures"
     manifest = str(alarms / "Cargo.toml")
     if packaged:
@@ -53,7 +52,7 @@ def check(screenshots):
     run("cargo", "test", "--offline", "--locked", "--release", "--manifest-path",
         str(catalog / "Cargo.toml"), "--features", "desktop", "--test", "composition", "--test", "geometry")
     run("cargo", "test", "--offline", "--locked", "--release", "--manifest-path",
-        str(catalog / "Cargo.toml"), "--features", "desktop,enhanced", "--test", "effects",
+        str(catalog / "Cargo.toml"), "--features", "desktop,enhanced,layer-pool", "--test", "layer_allocations", "--test", "frame_profile", "--test", "effects",
         "--test", "showcase", "--test", "composition", "--test", "geometry")
     run("cargo", "test", "--offline", "--locked", "--release", "--manifest-path", manifest,
         "--all-features", "--tests")

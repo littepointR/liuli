@@ -1,0 +1,18 @@
+[package]
+name = "web-alarms"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+liuli = "=1.0.0"
+liuli-web = "=1.0.0"
+liuli-alarms = "=1.0.0"
+
+[profile.release]
+panic = "abort"

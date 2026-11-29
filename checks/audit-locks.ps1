@@ -64,6 +64,7 @@ $AllowedLocalExternalEdges = @{
     'liuli-widget-demo' = @()
     'liuli-fontpack' = @('ab_glyph_rasterizer', 'serde', 'toml', 'ttf-parser')
     'liuli-sim'      = @('embedded-graphics')
+    'liuli-web'      = @()
     'liuli-firmware' = @('embedded-graphics-core')
 }
 

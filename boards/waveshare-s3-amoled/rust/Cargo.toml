@@ -11,9 +11,9 @@ publish=false
 crate-type=["staticlib"]
 
 [dependencies]
-liuli={path="../../../crates/liuli",features=["platform-blend"]}
-liuli-alarms={path="../../../apps/liuli-alarms"}
-liuli-widget-demo={path="../../../apps/liuli-widget-demo",optional=true}
+liuli={path="../../../crates/liuli"}
+liuli-alarms={path="../../../apps/alarms"}
+liuli-widget-demo={path="../../../apps/widget-demo",optional=true}
 embedded-graphics-core = "=0.4.1"
 
 [profile.release]
@@ -38,6 +38,12 @@ opt-level = 3
 opt-level = 3
 
 [features]
+default = ["simd-blend"]
+simd-blend = ["liuli/platform-blend"]
+layer-budget = ["enhanced", "liuli/layer-pool"]
+layer-blocks = ["layer-budget"]
+software-accel = []
+required-accel = ["enhanced","simd-blend"]
 diagnostics=[]
 replay-scanout=["menu-replay"]
 menu-replay=["liuli/raster-profile","widget-demo","diagnostics"]

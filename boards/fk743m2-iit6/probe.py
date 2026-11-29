@@ -199,12 +199,16 @@ def showcase_trace(commander, uid, trace, reference, page, label, observe=None, 
         link.close()
 
 
+def demo_fixtures():
+    root = Path(__file__).resolve().parents[2]
+    demo = root / ("apps/widget-demo" if (root / "apps").is_dir() else "liuli-widget-demo")
+    return demo / "tests/fixtures"
+
+
 def startup_focus(commander, uid, demo):
     """Compare the complete top bar at each checkpoint, starting from a boot with no input."""
     import subprocess
-    root = Path(__file__).resolve().parents[2]
-    apps = root / "apps" if (root / "apps").is_dir() else root
-    fixture = apps / "liuli-widget-demo/tests/fixtures/startup-focus.trace"
+    fixture = demo_fixtures() / "startup-focus.trace"
     records = fixture.read_text(encoding="ascii").splitlines()
     prefix = commander.temp / "startup-focus.trace"
     scanout = commander.temp / "startup-focus.rgb565"
@@ -246,9 +250,7 @@ def motion_gallery(commander, uid, reference):
     from jlink import expand_snapshot
 
     from urllib.parse import parse_qs
-    root = Path(__file__).resolve().parents[2]
-    apps = root / "apps" if (root / "apps").is_dir() else root
-    trace = apps / "liuli-widget-demo/tests/fixtures/h743-motion.trace"
+    trace = demo_fixtures() / "h743-motion.trace"
     taps = []
     for line in trace.read_text(encoding="ascii").splitlines()[1:]:
         fields = parse_qs(line.split(" ", 1)[1])

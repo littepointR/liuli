@@ -1,19 +1,20 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/liuli-core",
-    "crates/liuli-text",
-    "crates/liuli-render",
+    "crates/core",
+    "crates/text",
+    "crates/render",
     "crates/liuli",
-    "apps/liuli-settings",
-    "crates/liuli-widgets",
-    "crates/liuli-themes",
-    "crates/liuli-enhanced",
-    "apps/liuli-alarms",
-    "apps/liuli-widget-demo",
-    "apps/liuli-menu-demo",
-    "host/liuli-sim",
-    "tools/liuli-fontpack",
+    "apps/settings",
+    "crates/widgets",
+    "crates/themes",
+    "crates/enhanced",
+    "apps/alarms",
+    "apps/widget-demo",
+    "apps/menu-demo",
+    "host/sim",
+    "host/web",
+    "tools/fontpack",
 ]
 exclude = ["checks/firmware"]
 
@@ -26,8 +27,8 @@ license = "MIT"
 [workspace.dependencies]
 embedded-graphics-core = { version = "=0.4.1", default-features = false }
 embedded-graphics = { version = "=0.8.2", default-features = false }
-liuli-core = { version = "=1.0.0", path = "crates/liuli-core" }
-liuli-text = { version = "=1.0.0", path = "crates/liuli-text" }
-liuli-render = { version = "=1.0.0", path = "crates/liuli-render" }
+liuli-core = { version = "=1.0.0", path = "crates/core" }
+liuli-text = { version = "=1.0.0", path = "crates/text" }
+liuli-render = { version = "=1.0.0", path = "crates/render" }
 liuli = { version = "=1.0.0", path = "crates/liuli" }
-liuli-settings = { version = "=1.0.0", path = "apps/liuli-settings" }
+liuli-settings = { version = "=1.0.0", path = "apps/settings" }
