@@ -77,6 +77,15 @@ struct Display<'a> {
 impl DisplaySink for Display<'_> {
     type Error = ();
 
+    fn present_cost(&self) -> PresentCost {
+        // 2 address commands with 4 parameter bytes each, then the RAM write command.
+        // Each command has a 1-byte opcode and a 3-byte address: at least 20 wire bytes.
+        PresentCost {
+            band_overhead_pixels: 10,
+            ..Default::default()
+        }
+    }
+
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), ()> {
         let count = (rect.w as usize).saturating_mul(rect.h as usize);
         if pixels.len() < count {

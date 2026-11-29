@@ -1,6 +1,9 @@
 //! Replay the gallery's distributed raw-input fixture through the board Engine and LCD sink.
 use super::*;
 unsafe extern "C" {
+    fn board_begin_sample();
+    fn board_raster_sample(us: *const u64, visits: *const u64, caches: *const u32);
+    fn board_replay_timing(ms: u32, update_us: i64, present_us: i64, sink_us: i64, pixels: u32);
     fn board_menu_frame(time: u32, depth: u32, value: u32, digest: u32, elapsed: i64);
 }
 const STEPS: &[(u32, Option<RawInput>)] = include!(concat!(env!("OUT_DIR"), "/menu_steps.rs"));
@@ -9,11 +12,13 @@ pub(super) fn end_ms() -> i64 {
 }
 
 /// Hash exactly the RGB565 words submitted for a complete, ordered scanout.
+#[cfg(not(feature = "replay-scanout"))]
 struct Scan<'a, 'b> {
     lcd: &'a mut Display<'b>,
     hash: u32,
     rows: u32,
 }
+#[cfg(not(feature = "replay-scanout"))]
 impl DisplaySink for Scan<'_, '_> {
     type Error = ();
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), ()> {
@@ -33,13 +38,58 @@ impl DisplaySink for Scan<'_, '_> {
         self.lcd.finish_frame()
     }
 }
+struct TimedDisplay<'a, 'b> {
+    lcd: &'a mut Display<'b>,
+    sink_us: i64,
+    #[cfg(feature = "replay-scanout")]
+    mirror: &'a mut [u16],
+}
+impl DisplaySink for TimedDisplay<'_, '_> {
+    type Error = ();
+    fn present_cost(&self) -> PresentCost {
+        self.lcd.present_cost()
+    }
+    fn flush_rect(&mut self, rect: Rect, words: &[u16]) -> Result<(), ()> {
+        let start = unsafe { board_now_us() };
+        let result = self.lcd.flush_rect(rect, words);
+        #[cfg(feature = "replay-scanout")]
+        if result.is_ok() {
+            for (dy, row) in words
+                .chunks_exact(rect.w as usize)
+                .take(rect.h as usize)
+                .enumerate()
+            {
+                let offset = (rect.y as usize + dy) * WIDTH as usize + rect.x as usize;
+                self.mirror[offset..offset + row.len()].copy_from_slice(row);
+            }
+        }
+        self.sink_us += unsafe { board_now_us() } - start;
+        result
+    }
+    fn finish_frame(&mut self) -> Result<(), ()> {
+        let start = unsafe { board_now_us() };
+        let result = self.lcd.finish_frame();
+        self.sink_us += unsafe { board_now_us() } - start;
+        result
+    }
+}
 pub(super) fn run(
     e: &mut Engine<'_, '_, BoardApp>,
     lcd: &mut Display<'_>,
     scratch: &mut [u16],
     glyphs: &mut impl FrameGlyphs,
 ) -> Result<(), ()> {
-    present(e, lcd, scratch, glyphs)?;
+    #[cfg(feature = "replay-scanout")]
+    extern crate alloc;
+    #[cfg(feature = "replay-scanout")]
+    let mut mirror = alloc::vec![0; (WIDTH*HEIGHT) as usize];
+    let mut timed = TimedDisplay {
+        lcd,
+        sink_us: 0,
+        #[cfg(feature = "replay-scanout")]
+        mirror: &mut mirror,
+    };
+    present(e, &mut timed, scratch, glyphs)?;
     for &(ms, event) in STEPS {
         let t = InstantMs(u64::from(ms));
         let start = unsafe { board_now_us() };
@@ -47,28 +97,60 @@ pub(super) fn run(
         if let Some(input) = event {
             e.handle_input(input, t).map_err(|_| ())?;
         }
-        present(e, lcd, scratch, glyphs)?;
-        let elapsed = unsafe { board_now_us() } - start;
-        if event.is_none() {
-            e.invalidate_screen().map_err(|_| ())?;
-            let mut scan = Scan {
-                lcd,
-                hash: 2166136261,
-                rows: 0,
-            };
-            present(e, &mut scan, scratch, glyphs)?;
-            if scan.rows != HEIGHT {
-                return Err(());
-            }
-            let s = &e.model().samples;
+        let updated = unsafe { board_now_us() };
+        unsafe { board_begin_sample() };
+        timed.sink_us = 0;
+        e.active_commands()
+            .profile
+            .begin(|| unsafe { board_now_us() as u64 });
+        present(e, &mut timed, scratch, glyphs)?;
+        let end = unsafe { board_now_us() };
+        let sample = e.active_commands().profile.finish();
+        let elapsed = end - start;
+        if matches!(event, Some(RawInput::PointerMove { .. })) {
             unsafe {
-                board_menu_frame(
-                    ms,
-                    s.menu.depth() as u32,
-                    s.value as u32,
-                    scan.hash,
-                    elapsed,
+                board_raster_sample(
+                    sample.microseconds.as_ptr(),
+                    sample.pixel_visits.as_ptr(),
+                    e.active_commands().cache_reuse_counts().as_ptr(),
                 );
+                board_replay_timing(
+                    ms,
+                    updated - start,
+                    end - updated,
+                    timed.sink_us,
+                    e.last_metrics().pixels_sent,
+                )
+            };
+        }
+        let verify_move =
+            cfg!(feature = "replay-scanout") && matches!(event, Some(RawInput::PointerMove { .. }));
+        if event.is_none() || verify_move {
+            #[cfg(feature = "replay-scanout")]
+            let digest = timed
+                .mirror
+                .iter()
+                .flat_map(|w| w.to_le_bytes())
+                .fold(2166136261u32, |hash, byte| {
+                    (hash ^ u32::from(byte)).wrapping_mul(16777619)
+                });
+            #[cfg(not(feature = "replay-scanout"))]
+            let digest = {
+                e.invalidate_screen().map_err(|_| ())?;
+                let mut scan = Scan {
+                    lcd: timed.lcd,
+                    hash: 2166136261,
+                    rows: 0,
+                };
+                present(e, &mut scan, scratch, glyphs)?;
+                if scan.rows != HEIGHT {
+                    return Err(());
+                }
+                scan.hash
+            };
+            let s = e.model();
+            unsafe {
+                board_menu_frame(ms, s.menu.depth() as u32, s.level as u32, digest, elapsed);
             }
         }
     }

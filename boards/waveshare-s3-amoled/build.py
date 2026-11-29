@@ -19,6 +19,8 @@ def main():
     parser.add_argument("--rust-only", action="store_true")
     parser.add_argument("--effects-benchmark",action="store_true",help="exercise the widget demo with a fixed clock and report on-board timings")
     parser.add_argument("--trace-input", action="store_true", help="stream accepted inputs and clock advances over the debug serial port")
+    parser.add_argument("--replay-trace", type=Path, help="run a liuli-trace 1 showcase touch fixture and log on-board frame timings")
+    parser.add_argument("--replay-check-pixels", action="store_true", help="mirror submitted bands and checksum each move and checkpoint")
     parser.add_argument("--menu-replay", action="store_true", help="replay the portrait gallery menu fixture on the real LCD")
     parser.add_argument("--diagnostics", action="store_true", help="collect frame, bus, and heap metrics")
     parser.add_argument("--touch-irq", type=int, metavar="GPIO", help="wired FT3168 interrupt input")
@@ -33,6 +35,13 @@ def main():
                "--target", TARGET, "--release", "--ignore-rust-version", "--target-dir", str(out / "rust")]
     features = [] if args.profile == "basic" else [args.profile]
     diagnostics = args.diagnostics or args.effects_benchmark or args.menu_replay or args.profile in ("benchmark", "sleep-benchmark")
+    if args.replay_trace:
+        args.menu_replay = True
+        diagnostics = True
+    if args.replay_check_pixels:
+        if not args.menu_replay:
+            parser.error("--replay-check-pixels requires a replay")
+        features.append("replay-scanout")
     if args.menu_replay:
         if args.profile != "widget-demo" or args.effects_benchmark:
             parser.error("--menu-replay requires the widget-demo showcase")
@@ -50,6 +59,8 @@ def main():
     if args.offline:
         command.append("--offline")
     env = os.environ.copy()
+    if args.replay_trace:
+        env["LIULI_REPLAY_TRACE"] = str(args.replay_trace.resolve(strict=True))
     env.setdefault('LIULI_METRICS', '1' if diagnostics else '0')
     env.setdefault('LIULI_DMA', '0')
     app = CAPACITY_APP

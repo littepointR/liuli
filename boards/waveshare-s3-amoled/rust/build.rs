@@ -3,10 +3,15 @@ fn main() {
     if env::var_os("CARGO_FEATURE_MENU_REPLAY").is_some() {
         use std::fmt::Write;
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let file = ["apps/liuli-widget-demo", "liuli-widget-demo"]
-            .iter()
-            .map(|dir| root.join(dir).join("tests/fixtures/portrait-menu.trace"))
-            .find(|p| p.is_file())
+        println!("cargo:rerun-if-env-changed=LIULI_REPLAY_TRACE");
+        let file = env::var_os("LIULI_REPLAY_TRACE")
+            .map(PathBuf::from)
+            .or_else(|| {
+                ["apps/liuli-widget-demo", "liuli-widget-demo"]
+                    .iter()
+                    .map(|dir| root.join(dir).join("tests/fixtures/portrait-menu.trace"))
+                    .find(|p| p.is_file())
+            })
             .expect("packaged portrait menu fixture");
         println!("cargo:rerun-if-changed={}", file.display());
         let trace = std::fs::read_to_string(file).unwrap();
@@ -24,15 +29,20 @@ fn main() {
                         .split('&')
                         .map(|kv| kv.split_once('=').unwrap())
                         .collect();
-                    assert_eq!(fields["v"], "1");
-                    let kind = match fields["kind"] {
-                        "down" => "PointerDown",
-                        "up" => "PointerUp",
-                        _ => panic!("unsupported menu trace event"),
-                    };
-                    let x: i32 = fields["x"].parse().unwrap();
-                    let y: i32 = fields["y"].parse().unwrap();
-                    format!("Some(RawInput::{kind}{{id:PointerId(0),pos:Point::new({x},{y})}})")
+                    let id: u8 = fields["v"].parse().expect("touch point ID");
+                    if fields["kind"] == "cancel" {
+                        format!("Some(RawInput::PointerCancel{{id:PointerId({id})}})")
+                    } else {
+                        let kind = match fields["kind"] {
+                            "down" => "PointerDown",
+                            "up" => "PointerUp",
+                            "move" => "PointerMove",
+                            kind => panic!("unsupported touch trace event {kind}"),
+                        };
+                        let x: i32 = fields["x"].parse().unwrap();
+                        let y: i32 = fields["y"].parse().unwrap();
+                        format!("Some(RawInput::{kind}{{id:PointerId({id}),pos:Point::new({x},{y})}})")
+                    }
                 }
             };
             writeln!(output, "({ms},{input}),").unwrap();

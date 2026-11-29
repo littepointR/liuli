@@ -200,11 +200,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "liuli-themes"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+ "liuli-widgets",
+]
+
+[[package]]
 name = "liuli-widget-demo"
 version = "1.0.0"
 dependencies = [
  "liuli",
  "liuli-menu-demo",
+ "liuli-themes",
  "liuli-widgets",
 ]
 

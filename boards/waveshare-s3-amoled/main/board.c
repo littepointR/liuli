@@ -16,6 +16,9 @@
 static spi_device_handle_t panel;
 static i2c_master_dev_handle_t touch;
 static int64_t transfer_us;
+#ifdef LIULI_DIAGNOSTICS
+static int64_t dma_wait_us;
+#endif
 static const esp_partition_t *font_partition;
 void *board_alloc(size_t size, size_t alignment) {
   if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >=
@@ -46,7 +49,12 @@ void board_font_frame(unsigned requests, unsigned repeated, unsigned reads,
   font_reads = reads;
   font_bytes = bytes;
 }
-void board_begin_sample(void) { transfer_us = 0; }
+void board_begin_sample(void) {
+  transfer_us = 0;
+#ifdef LIULI_DIAGNOSTICS
+  dma_wait_us = 0;
+#endif
+}
 int board_save_wake(unsigned pixels, int64_t elapsed, int64_t transfer);
 void board_sample(unsigned kind, unsigned n, int64_t elapsed, unsigned pixels) {
   if (kind == 4) {
@@ -73,10 +81,15 @@ int board_flush(void) {
   if (!pending_active)
     return ESP_OK;
   spi_transaction_t *ret = NULL;
+#ifdef LIULI_DIAGNOSTICS
+  const int64_t waiting = esp_timer_get_time();
+#endif
   esp_err_t e = spi_device_get_trans_result(panel, &ret, portMAX_DELAY);
   pending_active = false;
 #ifdef LIULI_DIAGNOSTICS
-  transfer_us += esp_timer_get_time() - pending_start;
+  const int64_t done = esp_timer_get_time();
+  transfer_us += done - pending_start;
+  dma_wait_us += done - waiting;
 #endif
   return e;
 }
@@ -234,6 +247,20 @@ int board_sleep_cycle(void) {
   return err;
 }
 int64_t board_now_us(void) { return esp_timer_get_time(); }
+#ifdef LIULI_DIAGNOSTICS
+void board_raster_sample(const uint64_t *us, const uint64_t *visits, const uint32_t *caches) {
+  ESP_LOGI("liuli","cache cold=%u size=%u unready=%u no_overlap=%u changed=%u partial=%u full=%u",
+           (unsigned)caches[0],(unsigned)caches[1],(unsigned)caches[2],(unsigned)caches[3],
+           (unsigned)caches[4],(unsigned)caches[5],(unsigned)caches[6]);
+  ESP_LOGI("liuli","raster_us flat=%llu text=%llu path=%llu composite=%llu gradient=%llu shadow=%llu pixel_visits=%llu,%llu,%llu,%llu,%llu,%llu",
+           (unsigned long long)us[0],(unsigned long long)us[1],(unsigned long long)us[2],(unsigned long long)us[3],(unsigned long long)us[4],(unsigned long long)us[5],
+           (unsigned long long)visits[0],(unsigned long long)visits[1],(unsigned long long)visits[2],(unsigned long long)visits[3],(unsigned long long)visits[4],(unsigned long long)visits[5]);
+}
+void board_replay_timing(unsigned ms,int64_t update,int64_t present,int64_t sink,unsigned pixels) {
+  ESP_LOGI("liuli","replay_ms=%u update_us=%lld present_us=%lld sink_us=%lld dma_wait_us=%lld dma_observed_us=%lld pixels=%u",
+           ms,(long long)update,(long long)present,(long long)sink,(long long)dma_wait_us,(long long)transfer_us,pixels);
+}
+#endif
 void board_menu_frame(unsigned ms,unsigned depth,unsigned value,unsigned digest,int64_t elapsed) {
   ESP_LOGI("liuli","menu_replay ms=%u depth=%u value=%u fnv=%08x update_present_us=%lld",
            ms,depth,value,digest,(long long)elapsed);

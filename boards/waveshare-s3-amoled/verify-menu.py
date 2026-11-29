@@ -11,12 +11,14 @@ def main():
     parser.add_argument("--log", required=True, type=Path)
     parser.add_argument("--demo", required=True, type=Path)
     parser.add_argument("--trace", required=True, type=Path)
+    parser.add_argument("--check-moves", action="store_true", help="verify incremental replay-scanout checksums")
     args = parser.parse_args()
     pattern = r"menu_replay ms=(\d+) depth=(\d+) value=(\d+) fnv=([0-9a-f]{8}) update_present_us=(\d+)"
     frames = {int(t): (int(d), int(v), int(h, 16), int(us)) for t, d, v, h, us in
               re.findall(pattern, args.log.read_text(errors="replace"))}
     lines = args.trace.read_text().splitlines()
-    checks = [(i, int(line.split()[0])) for i, line in enumerate(lines) if line.endswith(" tick")]
+    checks = [(i, int(line.split()[0])) for i, line in enumerate(lines) if line.endswith(" tick") or
+              (args.check_moves and " kind=move&" in line)]
     if not checks or set(frames) != {t for _, t in checks}:
         raise ValueError(f"incomplete board replay, received {sorted(frames)}")
     with TemporaryDirectory() as tmp:

@@ -39,7 +39,8 @@ opt-level = 3
 
 [features]
 diagnostics=[]
-menu-replay=["widget-demo","diagnostics"]
+replay-scanout=["menu-replay"]
+menu-replay=["liuli/raster-profile","widget-demo","diagnostics"]
 effects-benchmark=["widget-demo","diagnostics"]
 input-trace=[]
 enhanced=["liuli/enhanced"]
