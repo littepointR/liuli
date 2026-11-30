@@ -5,6 +5,7 @@ use liuli_mono_demo::{
 use liuli_sim::{
     preview::{PreviewServer, replay_trace},
     session::AppSession,
+    window::{DesktopWindow, DisplayFilter, WindowConfig},
 };
 
 fn parse_size(s: &str) -> Result<Size, String> {
@@ -212,13 +213,21 @@ fn run_headless(app: &mut AppSession<'_, 'static, MonoDemoApp>) -> Result<(), St
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut headless = false;
+    let mut force_window = false;
+    let mut use_web = false;
+    let mut explicit_port = false;
     let mut size = Size::new(128, 64);
     let mut port = 7879u16;
+    let mut scale = 0u32;
+    let mut filter = DisplayFilter::OledWhite;
+    let mut close_after_ms: Option<u64> = None;
     let mut replay: Option<String> = None;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--headless" => headless = true,
+            "--window" => force_window = true,
+            "--web" => use_web = true,
             "--size" => {
                 let val = args.next().ok_or("missing --size WxH")?;
                 size = parse_size(&val)?;
@@ -226,6 +235,22 @@ fn main() -> Result<(), String> {
             "--port" => {
                 let val = args.next().ok_or("missing --port")?;
                 port = val.parse().map_err(|_| format!("invalid port {val}"))?;
+                explicit_port = true;
+            }
+            "--scale" => {
+                let val = args.next().ok_or("missing --scale")?;
+                scale = val.parse().map_err(|_| format!("invalid scale {val}"))?;
+            }
+            "--filter" => {
+                let val = args.next().ok_or("missing --filter")?;
+                filter = DisplayFilter::from_name(&val)?;
+            }
+            "--close-after-ms" => {
+                let val = args.next().ok_or("missing --close-after-ms")?;
+                close_after_ms = Some(
+                    val.parse()
+                        .map_err(|_| format!("invalid close-after-ms {val}"))?,
+                );
             }
             "--replay" => {
                 replay = Some(args.next().ok_or("missing --replay path")?);
@@ -251,6 +276,19 @@ fn main() -> Result<(), String> {
     }
     if headless {
         return run_headless(&mut app);
+    }
+    if !(use_web || (explicit_port && !force_window)) {
+        let config = WindowConfig::new("liuli MonoDemo")
+            .with_filter(filter)
+            .with_scale(scale)
+            .with_auto_close_ms(close_after_ms);
+        match DesktopWindow::run_app(&mut app, config) {
+            Ok(()) => return Ok(()),
+            Err(err) if force_window => return Err(err),
+            Err(err) => {
+                eprintln!("native window unavailable ({err}), falling back to web preview");
+            }
+        }
     }
     let server = PreviewServer::bind(port)?;
     println!("MonoDemo http://{}", server.addr());

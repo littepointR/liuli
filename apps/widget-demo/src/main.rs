@@ -2,6 +2,7 @@ use liuli::prelude::*;
 use liuli_sim::{
     preview::{PreviewServer, replay_trace},
     session::AppSession,
+    window::{DesktopWindow, DisplayFilter, WindowConfig},
 };
 use liuli_widget_demo::{Catalog, FONT, Model, PAGES, Page};
 use std::path::{Path, PathBuf};
@@ -511,11 +512,39 @@ fn panel_checkpoints(app: &mut Session<'_>, dir: &Path) -> Result<(), String> {
     }
     std::fs::write(dir.join("frames.txt"), trace).map_err(|e| e.to_string())
 }
+fn run_interactive<A: App>(
+    app: &mut AppSession<'_, '_, A>,
+    label: &str,
+    port: u16,
+    force_window: bool,
+    use_web: bool,
+    config: WindowConfig,
+) -> Result<(), String> {
+    if !use_web {
+        match DesktopWindow::run_app(app, config) {
+            Ok(()) => return Ok(()),
+            Err(err) if force_window => return Err(err),
+            Err(err) => {
+                eprintln!("native window unavailable ({err}), falling back to web preview");
+            }
+        }
+    }
+    let server = PreviewServer::bind(port)?;
+    println!("{label}   http://{}", server.addr());
+    server.serve_app(app)
+}
+
 fn main() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut headless = false;
     let mut showcase = true;
     let mut framebuffer_copy = false;
+    let mut force_window = false;
+    let mut use_web = false;
+    let mut explicit_port = false;
+    let mut scale = 0u32;
+    let mut filter = DisplayFilter::Rgb565;
+    let mut close_after_ms: Option<u64> = None;
     let mut directory = None;
     let mut replay = None;
     let mut scanout = None;
@@ -528,6 +557,26 @@ fn main() -> Result<(), String> {
             "--showcase" => showcase = true,
             "--studio" => showcase = false,
             "--framebuffer-copy" => framebuffer_copy = true,
+            "--window" => force_window = true,
+            "--web" => use_web = true,
+            "--scale" => {
+                scale = args
+                    .next()
+                    .ok_or("missing scale")?
+                    .parse()
+                    .map_err(|_| "invalid scale")?;
+            }
+            "--filter" => {
+                filter = DisplayFilter::from_name(&args.next().ok_or("missing filter")?)?;
+            }
+            "--close-after-ms" => {
+                close_after_ms = Some(
+                    args.next()
+                        .ok_or("missing close-after-ms")?
+                        .parse()
+                        .map_err(|_| "invalid close-after-ms")?,
+                );
+            }
             "--size" => {
                 size = Some(match args.next().as_deref() {
                     Some("800x480") => Size::new(800, 480),
@@ -546,6 +595,7 @@ fn main() -> Result<(), String> {
                     .ok_or("missing port")?
                     .parse()
                     .map_err(|_| "invalid port")?;
+                explicit_port = true;
             }
             "--screenshots" => {
                 directory = Some(PathBuf::from(
@@ -560,7 +610,7 @@ fn main() -> Result<(), String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "liuli-widget-demo [--showcase|--studio] [--framebuffer-copy] [--port PORT] [--headless] [--size 240x536|800x480] [--screenshots DIR] [--panel-frames DIR] [--replay TRACE [--scanout FILE]]"
+                    "liuli-widget-demo [--showcase|--studio] [--framebuffer-copy] [--window|--web] [--scale N] [--filter rgb|oled|cyan|amber|lcd|eink] [--close-after-ms MS] [--port PORT] [--headless] [--size 240x536|800x480] [--screenshots DIR] [--panel-frames DIR] [--replay TRACE [--scanout FILE]]"
                 );
                 return Ok(());
             }
@@ -571,6 +621,7 @@ fn main() -> Result<(), String> {
     if scanout.is_some() && (replay.is_none() || panel_frames.is_some()) {
         return Err("--scanout requires --replay without --panel-frames".into());
     }
+    let web_mode = use_web || (explicit_port && !force_window);
     if showcase && panel_frames.is_none() {
         use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel, showcase_fonts};
         let size = size.unwrap_or(Size::new(800, 480));
@@ -608,9 +659,18 @@ fn main() -> Result<(), String> {
             }
             return Ok(());
         }
-        let server = PreviewServer::bind(port)?;
-        println!("Widget Demo   http://{}", server.addr());
-        return server.serve_app(&mut app);
+        let config = WindowConfig::new("liuli Widget Demo")
+            .with_scale(scale)
+            .with_filter(filter)
+            .with_auto_close_ms(close_after_ms);
+        return run_interactive(
+            &mut app,
+            "Widget Demo",
+            port,
+            force_window,
+            web_mode,
+            config,
+        );
     }
     let size = size.unwrap_or(Size::new(240, 536));
     let fonts =
@@ -649,9 +709,11 @@ fn main() -> Result<(), String> {
     if headless || directory.is_some() {
         return exercise(&mut app, directory.as_deref());
     }
-    let server = PreviewServer::bind(port)?;
-    println!("Spool   http://{}", server.addr());
-    server.serve_app(&mut app)
+    let config = WindowConfig::new("liuli Studio")
+        .with_scale(scale)
+        .with_filter(filter)
+        .with_auto_close_ms(close_after_ms);
+    run_interactive(&mut app, "Spool", port, force_window, web_mode, config)
 }
 
 #[cfg(test)]
