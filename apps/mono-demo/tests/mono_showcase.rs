@@ -1,0 +1,531 @@
+use core::convert::Infallible;
+use liuli::prelude::*;
+use liuli::render::drivers::{DisplayCmdBus, Ssd1306};
+use liuli_mono_demo::{
+    BANNER_BASE, KEY_CLK_CAL, KEY_CLK_DATE, KEY_CLK_DUR, KEY_CLK_MODE, KEY_CLK_REPEAT, KEY_CLK_SEG,
+    KEY_CLK_TIME, KEY_CTL_BADGE_BTN, KEY_CTL_CURSOR, KEY_CTL_INV, KEY_CTL_KNOB, KEY_CTL_OUT,
+    KEY_CTL_PRI, KEY_CTL_SLIDER, KEY_CTL_TICKED, KEY_CTL_TOGGLE, KEY_NAV_ACCORDION, KEY_NAV_MENU,
+    KEY_NAV_MODE, KEY_NAV_OPEN_DRAWER, KEY_NAV_OPEN_SHEET, KEY_NAV_OPEN_TOAST, KEY_NAV_SHEET_CLOSE,
+    KEY_NAV_TOAST_BTN, KEY_NAV_TREE, KEY_NAV_WIZARD, KEY_NUM_HEX, KEY_NUM_IPV4, KEY_NUM_KELVIN,
+    KEY_NUM_MODE, KEY_NUM_PIN, KEY_NUM_RANGE, KEY_NUM_SEG, KEY_NUM_SPIN, KEY_PAGE_SCROLL,
+    KEY_SEL_CHECK, KEY_SEL_DROPDOWN_TRIG, KEY_SEL_RADIO_B, KEY_SEL_ROLLER, KEY_SEL_SCROLL,
+    KEY_SEL_SWIPE, KEY_TAB_BAR, KEY_TXT_BOX, KEY_TXT_KBD, KEY_TXT_KBD_BTN, KEY_TXT_MULTI,
+    KEY_TXT_RICH, KEY_VIS_MODE, KEY_VIS_PULSE, MonoDemoApp, MonoDemoModel, MonoPage,
+    SEL_DROPDOWN_ITEM_BASE, VIS_TABLE_BASE, mono_fonts,
+};
+use liuli_sim::session::AppSession;
+use liuli_themes::ThemeVariant;
+
+#[derive(Default)]
+struct SpyMonoBus {
+    pixel_bytes: Vec<u8>,
+}
+
+impl DisplayCmdBus for SpyMonoBus {
+    type Error = Infallible;
+    fn write_command(&mut self, _cmd: u8, _data: &[u8]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn write_pixels(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        self.pixel_bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+    fn delay_ms(&mut self, _ms: u32) {}
+}
+
+fn assert_neutral_mono(app: &AppSession<'_, '_, MonoDemoApp>, ctx: &str) {
+    assert!(
+        app.engine().build_failure().is_none(),
+        "build failure in {ctx}: {:?}",
+        app.engine().build_failure()
+    );
+    if let Some((idx, &p)) = app
+        .screen()
+        .words()
+        .iter()
+        .enumerate()
+        .find(|&(_, &p)| ((p >> 11) & 0x1F) != (p & 0x1F))
+    {
+        let w = (app.engine().screen().w as usize).max(1);
+        panic!(
+            "chromatic pixel detected in {ctx} at ({}, {}): {p:#06x} r={} g={} b={} page={:?}",
+            idx % w,
+            idx / w,
+            (p >> 11) & 0x1F,
+            (p >> 5) & 0x3F,
+            p & 0x1F,
+            app.engine().model().page
+        );
+    }
+}
+
+fn step_raw(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64, input: Option<RawInput>) {
+    *t += 16;
+    app.step(InstantMs(*t), input, true).unwrap();
+    assert_neutral_mono(app, "step");
+}
+
+fn drag_raw(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64, from: Point, to: Point) {
+    let mid = Point::new((from.x + to.x) / 2, (from.y + to.y) / 2);
+    step_raw(
+        app,
+        t,
+        Some(RawInput::PointerDown {
+            id: PointerId(2),
+            pos: from,
+        }),
+    );
+    step_raw(
+        app,
+        t,
+        Some(RawInput::PointerMove {
+            id: PointerId(2),
+            pos: mid,
+        }),
+    );
+    step_raw(
+        app,
+        t,
+        Some(RawInput::PointerMove {
+            id: PointerId(2),
+            pos: to,
+        }),
+    );
+    *t += 160;
+    step_raw(
+        app,
+        t,
+        Some(RawInput::PointerUp {
+            id: PointerId(2),
+            pos: to,
+        }),
+    );
+}
+
+fn ensure_visible(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64, key: Key) -> Rect {
+    for _ in 0..8 {
+        let page = app.engine().model().page;
+        let node = app
+            .engine()
+            .active_tree()
+            .node_by_key(key)
+            .unwrap_or_else(|| panic!("missing node {key:?} on {page:?}"));
+        let lr = node.layout_rect;
+        let vr = node.visible_rect;
+        if MonoDemoApp::is_tab_key(key) {
+            if let Some(bar) = app.engine().active_tree().node_by_key(KEY_TAB_BAR) {
+                let sc = bar.visible_rect;
+                if vr.h > 0
+                    && vr.w >= lr.w.min(sc.w)
+                    && vr.x >= sc.x
+                    && vr.right64() <= sc.right64()
+                {
+                    return vr;
+                }
+                let scroll_right = lr.right64() > sc.right64();
+                let from_x = if scroll_right {
+                    sc.right64() as i32 - 8
+                } else {
+                    sc.x + 8
+                };
+                let to_x = if scroll_right {
+                    (from_x - 60).max(sc.x + 4)
+                } else {
+                    (from_x + 60).min(sc.right64() as i32 - 4)
+                };
+                let y = sc.y + (sc.h as i32 / 2);
+                drag_raw(app, t, Point::new(from_x, y), Point::new(to_x, y));
+                settle_all(app, t);
+                continue;
+            }
+        } else {
+            let sc_key = if app
+                .engine()
+                .active_tree()
+                .node_by_key(KEY_SEL_SCROLL)
+                .is_some()
+            {
+                KEY_SEL_SCROLL
+            } else {
+                KEY_PAGE_SCROLL
+            };
+            if let Some(sv) = app.engine().active_tree().node_by_key(sc_key) {
+                let sc = sv.visible_rect;
+                if vr.w > 0
+                    && vr.h >= lr.h.min(sc.h)
+                    && vr.y >= sc.y
+                    && vr.bottom64() <= sc.bottom64()
+                {
+                    return vr;
+                }
+                let scroll_down = lr.bottom64() > sc.bottom64();
+                let step = if scroll_down {
+                    (lr.bottom64() - sc.bottom64() + 4).clamp(10, 28) as i32
+                } else {
+                    (sc.y as i64 - lr.y as i64 + 4).clamp(10, 28) as i32
+                };
+                let from_y = if scroll_down {
+                    sc.bottom64() as i32 - 3
+                } else {
+                    sc.y + 3
+                };
+                let to_y = if scroll_down {
+                    (from_y - step).max(sc.y + 2)
+                } else {
+                    (from_y + step).min(sc.bottom64() as i32 - 2)
+                };
+                let x = sc.x;
+                drag_raw(app, t, Point::new(x, from_y), Point::new(x, to_y));
+                settle_all(app, t);
+                continue;
+            }
+        }
+        return if vr.w > 0 && vr.h > 0 { vr } else { lr };
+    }
+    let node = app.engine().active_tree().node_by_key(key).unwrap();
+    if node.visible_rect.w > 0 && node.visible_rect.h > 0 {
+        node.visible_rect
+    } else {
+        node.layout_rect
+    }
+}
+
+fn tap_key(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64, key: Key) {
+    let r = ensure_visible(app, t, key);
+    let pos = Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
+    step_raw(
+        app,
+        t,
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos,
+        }),
+    );
+    step_raw(
+        app,
+        t,
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos,
+        }),
+    );
+}
+
+fn settle_all(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64) {
+    for _ in 0..50 {
+        step_raw(app, t, None);
+        if app.engine().wakeup(InstantMs(*t)) == NextWakeup::OnEvent {
+            return;
+        }
+    }
+    panic!("did not settle to OnEvent by t={t}");
+}
+
+#[test]
+fn mono_demo_all_pages_widgets_b1_press_and_ssd1306_verify() {
+    let size = Size::new(128, 64);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<MonoDemoApp>::new(
+        &mut storage,
+        MonoDemoModel::for_size(size),
+        mono_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    assert_neutral_mono(&app, "initial");
+    assert_eq!(app.engine().wakeup(InstantMs(0)), NextWakeup::OnEvent);
+
+    let mut t = 16u64;
+
+    // 1. Hardware B1 live hold squeeze on focused button -> release -> Navigate & Activate
+    assert_eq!(app.engine().focus().focused_key(), Some(KEY_CTL_PRI));
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Next)));
+    let focused = app.engine().focus().focused_key().unwrap();
+    assert_eq!(focused, KEY_CTL_OUT);
+    let idle_pixels = app.screen().words().to_vec();
+    app.engine_mut().set_focused_pressed(true, InstantMs(t));
+    for _ in 0..4 {
+        step_raw(&mut app, &mut t, None);
+    }
+    assert_ne!(
+        idle_pixels,
+        app.screen().words(),
+        "B1 hold must show squeeze feedback"
+    );
+    app.engine_mut().set_focused_pressed(false, InstantMs(t));
+    step_raw(&mut app, &mut t, Some(RawInput::Activate));
+    assert_eq!(app.engine().model().taps, 1);
+
+    // Trigger badge button, toggle, slider, ticked slider, knob, SpringCursor, polarity Inv
+    tap_key(&mut app, &mut t, KEY_CTL_TOGGLE);
+    assert!(!app.engine().model().toggle_on);
+    let sl_r = ensure_visible(&mut app, &mut t, KEY_CTL_SLIDER);
+    let sl_pt = Point::new(
+        sl_r.x + (sl_r.w as i32 * 4 / 5),
+        sl_r.y + (sl_r.h as i32 / 2),
+    );
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: sl_pt,
+        }),
+    );
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: sl_pt,
+        }),
+    );
+    assert!(app.engine().model().slider_val > 60);
+
+    tap_key(&mut app, &mut t, KEY_CTL_CURSOR);
+    assert_eq!(app.engine().model().cursor_idx, 1);
+    settle_all(&mut app, &mut t);
+
+    // Jump into remaining CTL items via B1 Next so ScrollY auto-reveals them cleanly
+    for _ in 0..5 {
+        step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Next)));
+    }
+    tap_key(&mut app, &mut t, KEY_CTL_BADGE_BTN);
+    assert_eq!(app.engine().model().badge_hits, 2);
+    let tk_r = ensure_visible(&mut app, &mut t, KEY_CTL_TICKED);
+    let tk_pt = Point::new(tk_r.x + (tk_r.w as i32 / 5), tk_r.y + (tk_r.h as i32 / 2));
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: tk_pt,
+        }),
+    );
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: tk_pt,
+        }),
+    );
+    assert!(app.engine().model().ticked_val < 50);
+
+    let kn_r = ensure_visible(&mut app, &mut t, KEY_CTL_KNOB);
+    let kn_pt = Point::new(
+        kn_r.x + (kn_r.w as i32 * 3 / 4),
+        kn_r.y + (kn_r.h as i32 / 2),
+    );
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: kn_pt,
+        }),
+    );
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: kn_pt,
+        }),
+    );
+    settle_all(&mut app, &mut t);
+
+    // 2. Test Back-to-tab jumping & Tab sliding
+    step_raw(&mut app, &mut t, Some(RawInput::Back));
+    assert_eq!(
+        app.engine().focus().focused_key(),
+        Some(MonoPage::Ctl.tab_key())
+    );
+    // Flip polarity then restore Dark
+    tap_key(&mut app, &mut t, KEY_CTL_INV);
+    assert_eq!(app.engine().model().variant, ThemeVariant::Light);
+    tap_key(&mut app, &mut t, KEY_CTL_INV);
+    assert_eq!(app.engine().model().variant, ThemeVariant::Dark);
+
+    // 3. SEL page: checkbox, radio, dropdown, roller, swipe dismiss & overscroll
+    tap_key(&mut app, &mut t, MonoPage::Sel.tab_key());
+    settle_all(&mut app, &mut t);
+    assert_eq!(app.engine().model().page, MonoPage::Sel);
+    tap_key(&mut app, &mut t, KEY_SEL_CHECK);
+    assert!(!app.engine().model().checked);
+    tap_key(&mut app, &mut t, KEY_SEL_RADIO_B);
+    assert_eq!(app.engine().model().radio_idx, 1);
+    tap_key(&mut app, &mut t, KEY_SEL_DROPDOWN_TRIG);
+    assert!(app.engine().model().dropdown.open);
+    tap_key(&mut app, &mut t, Key(SEL_DROPDOWN_ITEM_BASE + 1));
+    assert!(!app.engine().model().dropdown.open);
+    assert_eq!(app.engine().model().dropdown.selected, 1);
+
+    // Reveal Roller & SwipeDismiss card via Nav
+    for _ in 0..4 {
+        step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Next)));
+    }
+    tap_key(&mut app, &mut t, KEY_SEL_ROLLER);
+    settle_all(&mut app, &mut t);
+    let sw_r = ensure_visible(&mut app, &mut t, KEY_SEL_SWIPE);
+    let sw_start = Point::new(sw_r.x + 12, sw_r.y + (sw_r.h / 2) as i32);
+    let sw_end = Point::new(sw_start.x + 56, sw_start.y);
+    drag_raw(&mut app, &mut t, sw_start, sw_end);
+    settle_all(&mut app, &mut t);
+
+    // Overscroll top pull-to-refresh on SEL ScrollY (scroll back to top first)
+    let _ = ensure_visible(&mut app, &mut t, KEY_SEL_CHECK);
+    let sc_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_SEL_SCROLL)
+        .unwrap()
+        .visible_rect;
+    let sc_top = Point::new(sc_r.x, sc_r.y + 4);
+    drag_raw(
+        &mut app,
+        &mut t,
+        sc_top,
+        Point::new(sc_top.x, (sc_top.y + 32).min(sc_r.bottom64() as i32 - 2)),
+    );
+    settle_all(&mut app, &mut t);
+
+    // 4. NUM page (both sub-modes)
+    tap_key(&mut app, &mut t, MonoPage::Num.tab_key());
+    settle_all(&mut app, &mut t);
+    tap_key(&mut app, &mut t, KEY_NUM_SPIN);
+    tap_key(&mut app, &mut t, KEY_NUM_RANGE);
+    tap_key(&mut app, &mut t, KEY_NUM_KELVIN);
+    tap_key(&mut app, &mut t, KEY_NUM_MODE);
+    assert_eq!(app.engine().model().num_sub, 1);
+    tap_key(&mut app, &mut t, KEY_NUM_SEG);
+    tap_key(&mut app, &mut t, KEY_NUM_PIN);
+    tap_key(&mut app, &mut t, KEY_NUM_IPV4);
+    tap_key(&mut app, &mut t, KEY_NUM_HEX);
+    settle_all(&mut app, &mut t);
+
+    // 5. CLK page (both sub-modes)
+    tap_key(&mut app, &mut t, MonoPage::Clk.tab_key());
+    settle_all(&mut app, &mut t);
+    tap_key(&mut app, &mut t, KEY_CLK_SEG);
+    tap_key(&mut app, &mut t, KEY_CLK_DATE);
+    tap_key(&mut app, &mut t, KEY_CLK_TIME);
+    for _ in 0..3 {
+        step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Next)));
+    }
+    tap_key(&mut app, &mut t, KEY_CLK_DUR);
+    tap_key(&mut app, &mut t, KEY_CLK_REPEAT);
+    tap_key(&mut app, &mut t, KEY_CLK_MODE);
+    assert_eq!(app.engine().model().clk_sub, 1);
+    tap_key(&mut app, &mut t, KEY_CLK_CAL);
+    settle_all(&mut app, &mut t);
+
+    // 6. TXT page: text_box + soft_keyboard + multi_line_editor + rich_text
+    tap_key(&mut app, &mut t, MonoPage::Txt.tab_key());
+    settle_all(&mut app, &mut t);
+    tap_key(&mut app, &mut t, KEY_TXT_KBD_BTN);
+    assert!(app.engine().model().kbd_open);
+    tap_key(&mut app, &mut t, KEY_TXT_KBD);
+    tap_key(&mut app, &mut t, KEY_TXT_KBD_BTN);
+    assert!(!app.engine().model().kbd_open);
+    let len_before = app.engine().model().editor.text().len();
+    tap_key(&mut app, &mut t, KEY_TXT_BOX);
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Next)));
+    tap_key(&mut app, &mut t, KEY_TXT_MULTI);
+    tap_key(&mut app, &mut t, KEY_TXT_RICH);
+    let _ = len_before;
+    settle_all(&mut app, &mut t);
+
+    // 7. VIS page: cycle all 6 chart/table/QR modes
+    tap_key(&mut app, &mut t, MonoPage::Vis.tab_key());
+    settle_all(&mut app, &mut t);
+    tap_key(&mut app, &mut t, KEY_VIS_PULSE);
+    assert_eq!(app.engine().model().vis_tick, 1);
+    for expected_mode in 1..6u8 {
+        tap_key(&mut app, &mut t, KEY_VIS_MODE);
+        assert_eq!(app.engine().model().vis_mode, expected_mode);
+        if expected_mode == 4 {
+            tap_key(&mut app, &mut t, Key(VIS_TABLE_BASE + 116));
+            assert_eq!(app.engine().model().table_sel, Some(1));
+        }
+        settle_all(&mut app, &mut t);
+    }
+
+    // 8. NAV page: Menu SlideLeft / Back SlideRight + Sheet + Drawer + Toast + HMI rows
+    tap_key(&mut app, &mut t, MonoPage::Nav.tab_key());
+    settle_all(&mut app, &mut t);
+    tap_key(&mut app, &mut t, Key(KEY_NAV_MENU.0 + 16));
+    assert_eq!(app.engine().model().menu.depth(), 1);
+    settle_all(&mut app, &mut t);
+    step_raw(&mut app, &mut t, Some(RawInput::Back));
+    assert_eq!(app.engine().model().menu.depth(), 0);
+    settle_all(&mut app, &mut t);
+
+    tap_key(&mut app, &mut t, KEY_NAV_OPEN_SHEET);
+    settle_all(&mut app, &mut t);
+    assert!(app.engine().model().sheet.open);
+    tap_key(&mut app, &mut t, KEY_NAV_SHEET_CLOSE);
+    settle_all(&mut app, &mut t);
+    assert!(!app.engine().model().sheet.open);
+
+    tap_key(&mut app, &mut t, KEY_NAV_OPEN_DRAWER);
+    settle_all(&mut app, &mut t);
+    assert!(app.engine().model().drawer.open);
+    step_raw(&mut app, &mut t, Some(RawInput::Back));
+    settle_all(&mut app, &mut t);
+    assert!(!app.engine().model().drawer.open);
+
+    tap_key(&mut app, &mut t, KEY_NAV_OPEN_TOAST);
+    settle_all(&mut app, &mut t);
+    assert!(app.engine().model().toast.is_open());
+    tap_key(&mut app, &mut t, KEY_NAV_TOAST_BTN);
+    settle_all(&mut app, &mut t);
+    assert!(!app.engine().model().toast.is_open());
+
+    tap_key(&mut app, &mut t, KEY_NAV_MODE);
+    assert_eq!(app.engine().model().nav_sub, 1);
+    tap_key(&mut app, &mut t, Key(BANNER_BASE + 3));
+    tap_key(&mut app, &mut t, KEY_NAV_ACCORDION);
+    tap_key(&mut app, &mut t, KEY_NAV_TREE);
+    tap_key(&mut app, &mut t, KEY_NAV_WIZARD);
+    settle_all(&mut app, &mut t);
+
+    // 9. Verify SSD1306 1-bit page hardware flush
+    let mut ssd = Ssd1306::new(SpyMonoBus::default(), 128, 64);
+    ssd.init().unwrap();
+    let mut page_buf = [0u8; 128];
+    for band_y in (0..64).step_by(8) {
+        let off = band_y * 128;
+        ssd.flush_rgb565_band(
+            Rect::new(0, band_y as i32, 128, 8),
+            &app.screen().words()[off..off + 128 * 8],
+            &mut page_buf,
+            128,
+        )
+        .unwrap();
+    }
+    assert!(ssd.into_bus().pixel_bytes.iter().any(|&b| b != 0));
+}
+
+#[test]
+fn mono_demo_adapts_cleanly_to_wider_viewport_240x160() {
+    let size = Size::new(240, 160);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<MonoDemoApp>::new(
+        &mut storage,
+        MonoDemoModel::for_size(size),
+        mono_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut t = 16u64;
+    for &page in &MonoPage::ALL {
+        tap_key(&mut app, &mut t, page.tab_key());
+        settle_all(&mut app, &mut t);
+        assert_eq!(app.engine().model().page, page);
+    }
+}

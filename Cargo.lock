@@ -207,6 +207,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "liuli-mono-demo"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+ "liuli-sim",
+ "liuli-themes",
+ "liuli-widgets",
+]
+
+[[package]]
 name = "liuli-render"
 version = "1.0.0"
 dependencies = [

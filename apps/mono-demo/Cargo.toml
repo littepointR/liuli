@@ -1,0 +1,39 @@
+[package]
+name = "liuli-mono-demo"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Full-widget zero-heap monochrome feature showcase for 128x64 OLED and larger 1-bit panels"
+
+[package.metadata.liuli]
+capacity-example = "mono-demo-capacity"
+
+[package.metadata.liuli.capabilities]
+MASKS = false
+SHADOWS = false
+PATHS = false
+
+[dependencies]
+liuli = { workspace = true, features = ["mono-design-system", "misc-fixed"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["mono-design-system", "menu-motion"] }
+liuli-themes = { version = "=1.0.0", path = "../../crates/themes", default-features = false }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", optional = true, default-features = false }
+
+[features]
+desktop = ["dep:liuli-sim"]
+scene-planner = ["liuli/scene-planner"]
+pinyin = []
+
+[[bin]]
+name = "liuli-mono-demo"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[example]]
+name = "mono-demo-capacity"
+required-features = ["liuli/scene-planner"]
+
+[dev-dependencies]
+liuli = { workspace = true, features = ["host-testing", "mono-design-system", "misc-fixed"] }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false }
