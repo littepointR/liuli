@@ -5,28 +5,32 @@
 :::
 
 :::specs
-环境: Rust 与 Python | 输出: 本地热预览服务与回归截图 | 一致性: 逐像素对齐真机显存
+环境: Rust 与 Python | 输出: 原生桌面模拟窗口、网页热预览与回归截图 | 一致性: 逐像素对齐真机显存
 :::
 
 ## 接入步骤
 
 :::steps
-### 启动展台与热预览
+### 启动原生窗口与热预览
 
-运行命令启动全控件展台程序，终端将输出本地预览地址：
+运行命令将直接弹出零外部依赖的原生桌面模拟窗口（若系统无图形显示会话则自动回退到本地热预览网页服务）。支持 `--filter` 切换 `rgb`/`oled`/`oled-cyan`/`oled-amber`/`lcd`/`eink` 光学滤镜、`--scale` 指定整数倍率、`--web` 显式启动网页预览；窗口内可用方向键 / 鼠标 / 滚轮操作，`F1` 显隐状态栏、`F2` 轮换屏幕滤镜、`F3` 切换脏矩形叠加、`F4` 焦点悬停框、`F5` 暂停时钟、`F6` 或鼠标右键 / HUD `[B1]` 模拟单键按压内缩与短中长按、`F9` 暂停单步、`F10` 倍速时钟、`F12` 截屏：
 
 :::tabs
 @tab 常规桌面预览
 ```powershell
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release
 ```
+@tab 单色 OLED 桌面窗口
+```powershell
+python tools/build-ui.py --app apps/mono-demo/Cargo.toml --action run --app-features desktop -- --release --bin liuli-mono-demo -- --filter oled-cyan
+```
 @tab 240×536 竖屏
 ```powershell
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --size 240x536
 ```
-@tab 800×480 宽屏 Studio
+@tab 800×480 宽屏 Studio / 网页回退
 ```powershell
-python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop --action run -- --bin liuli-widget-demo --release -- --studio --size 800x480
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop --action run -- --bin liuli-widget-demo --release -- --studio --size 800x480 --web
 ```
 @tab Web 浏览器宿主
 ```rust

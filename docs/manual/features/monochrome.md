@@ -79,6 +79,9 @@ if is_high_contrast_mono(bg, props.fg) {
 ```
 @tab 全控件单色保留树演示
 ```bash
+# 原生桌面交互模拟窗口（默认 OLED 滤镜，可接 --filter oled-cyan|oled-amber|lcd|eink 或 --web）
+python tools/build-ui.py --app apps/mono-demo/Cargo.toml --action run --app-features desktop -- --release --bin liuli-mono-demo
+
 # 桌面 128x64 / 240x160 测试与无头运行
 cargo test -p liuli-mono-demo --all-features --release
 python tools/build-ui.py --app apps/mono-demo/Cargo.toml --action run --app-features desktop -- --release --bin liuli-mono-demo -- --headless
@@ -103,3 +106,4 @@ python tools/build-ui.py --app apps/mono-demo/Cargo.toml --firmware boards/nucle
 | `mono-design-system` / `AsciiImeDict`（`pinyin` 可选） | 仅装配微屏保留树必需部件并剥离彩色 `surfaces`/`layers`；默认精简 ASCII 输入词库，拼音词表通过 `pinyin` 特性按需开启 | Flash / RAM 受限的无堆单色保留树固件 |
 | `tools/build-ui.py` (`liuli-aux-v1` + `[package.metadata.liuli.capabilities]`) | 从应用 `capacity_full` 与清单裁剪声明自动收敛 `MAX_*` 池与渲染能力开关 | 与具体单色终端一并链接最小静态存储 |
 | `apps/mono-demo`（`--bin mono-showcase`） | 7 页零堆全控件单色保留树集成示例与 U545 实板双模式回归参考 | 新控件在 1bpp 微视口的整体验证 |
+| `liuli_sim::window::{DesktopWindow, DesktopBackend, DisplayFilter}` | 原生桌面模拟窗口与板级 `DisplaySink` 后端，内置 OLED/LCD/E-Ink 滤镜、F1–F12 调试快捷键与单键按压回放 | 单色交互动画调优与板机一致性验证 |
