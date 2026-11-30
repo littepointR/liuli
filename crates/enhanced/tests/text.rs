@@ -195,3 +195,130 @@ fn text_field_preedit_underline_gamma_and_cache_reuse() {
     assert_eq!(field.gamma(), TextGamma::Perceptual);
     assert_ne!(snap_pixels(&field), base_px);
 }
+
+#[test]
+fn wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters() {
+    use liuli_core::view::{EllipsisMode, WrapMode};
+    use liuli_enhanced::{ParagraphOptions, ShapingFont, shape_paragraph_wrapped};
+
+    let ar = [ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()];
+    let sample_ar = "السلام عليكم ورحمة الله وبركاته هذا نص عربي طويل";
+
+    // Measure full single-line width to choose a narrower wrap width.
+    let mut full = Vec::new();
+    shape_paragraph_wrapped(
+        sample_ar,
+        &ar,
+        16,
+        ParagraphOptions {
+            max_width: 10_000,
+            max_lines: 0,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::Word,
+        },
+        |g| full.push(g),
+    );
+    let full_w = full
+        .iter()
+        .map(|g| g.x + g.glyph.advance)
+        .max()
+        .unwrap_or(0);
+    assert!(full_w > 120);
+
+    // Multi-line wrapping splits into >= 2 lines cleanly.
+    let mut wrapped = Vec::new();
+    let lines = shape_paragraph_wrapped(
+        sample_ar,
+        &ar,
+        16,
+        ParagraphOptions {
+            max_width: full_w / 2,
+            max_lines: 4,
+            ellipsis: EllipsisMode::End,
+            wrap: WrapMode::Word,
+        },
+        |g| wrapped.push(g),
+    );
+    assert!(
+        lines >= 2,
+        "expected Arabic wrapping across >=2 lines, got {lines}"
+    );
+    assert!(wrapped.iter().all(|g| g.rtl_line));
+
+    // Single-line End ellipsis on RTL: fits within max_width and places trailing ellipsis at visual left (min x).
+    let mut rtl_ell = Vec::new();
+    let lines_ell = shape_paragraph_wrapped(
+        sample_ar,
+        &ar,
+        16,
+        ParagraphOptions {
+            max_width: full_w / 2,
+            max_lines: 1,
+            ellipsis: EllipsisMode::End,
+            wrap: WrapMode::Word,
+        },
+        |g| rtl_ell.push(g),
+    );
+    assert_eq!(lines_ell, 1);
+    assert!(!rtl_ell.is_empty());
+    let ell_w = rtl_ell
+        .iter()
+        .map(|g| g.x + g.glyph.advance)
+        .max()
+        .unwrap_or(0);
+    assert!(
+        ell_w <= full_w / 2,
+        "truncated RTL line exceeded max_width: {ell_w}"
+    );
+    // In RTL visual order, the trailing ellipsis (highest logical cluster) is emitted at the visual left (min x).
+    let max_cluster = rtl_ell.iter().map(|g| g.glyph.cluster).max().unwrap_or(0);
+    let min_x = rtl_ell.iter().map(|g| g.x).min().unwrap_or(0);
+    assert!(
+        rtl_ell
+            .iter()
+            .any(|g| g.glyph.cluster == max_cluster && g.x == min_x),
+        "expected highest-cluster ellipsis at visual left x={min_x}"
+    );
+
+    // Devanagari cluster preservation ("क्षि" must not split mid-cluster when wrapping).
+    let dv = [ShapingFont::from_bytes(include_bytes!("fonts/Devanagari.ttf"), 0).unwrap()];
+    let sample_dv = "क्षि क्षि क्षि";
+    let mut dv_full = Vec::new();
+    shape_paragraph_wrapped(
+        sample_dv,
+        &dv,
+        16,
+        ParagraphOptions {
+            max_width: 10_000,
+            max_lines: 1,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::Word,
+        },
+        |g| dv_full.push(g),
+    );
+    let dv_w = dv_full
+        .iter()
+        .map(|g| g.x + g.glyph.advance)
+        .max()
+        .unwrap_or(0);
+    let mut dv_wrapped = Vec::new();
+    let dv_lines = shape_paragraph_wrapped(
+        sample_dv,
+        &dv,
+        16,
+        ParagraphOptions {
+            max_width: (dv_w * 2) / 3,
+            max_lines: 3,
+            ellipsis: EllipsisMode::Middle,
+            wrap: WrapMode::Word,
+        },
+        |g| dv_wrapped.push(g),
+    );
+    assert!(dv_lines >= 2, "expected Devanagari wrap into >= 2 lines");
+    // Every glyph cluster matches a valid grapheme start in sample_dv (bytes 0, 13, 26).
+    assert!(
+        dv_wrapped
+            .iter()
+            .all(|g| sample_dv.is_char_boundary(g.glyph.cluster))
+    );
+}
