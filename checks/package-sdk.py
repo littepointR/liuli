@@ -104,6 +104,7 @@ def package(output, fetch=False):
         contents = contents.replace('path = "../../crates/liuli", ', "")
         contents = contents.replace('path = "../../crates/widgets", ', "")
         contents = contents.replace('path = "../../apps/menu-demo", ', "")
+        contents = contents.replace('path = "../../apps/mono-demo", ', "")
         nucleo_manifest.write_text(contents)
         (nucleo / "Cargo.lock").unlink()
         fk743 = stage / "boards/fk743m2-iit6"
@@ -199,8 +200,17 @@ def package(output, fetch=False):
         planner = [sys.executable, str(stage/"tools/build-ui.py"), "--offline"]
         def planned_env(manifest, features=()):
             output = subprocess.check_output([*planner, "--app", str(manifest), "--plan-only", *features], cwd=stage, env=env, text=True)
-            _, nodes, depth, slots = output.split()
-            return dict(env, LIULI_PLANNED="1", LIULI_MAX_NODES=nodes, LIULI_MAX_DEPTH=depth, LIULI_TEXT_SLOTS_LIMIT=slots)
+            lines = output.splitlines()
+            _, nodes, depth, slots = lines[0].split()
+            planned_vars = dict(env, LIULI_PLANNED="1", LIULI_MAX_NODES=nodes, LIULI_MAX_DEPTH=depth, LIULI_TEXT_SLOTS_LIMIT=slots)
+            for extra in lines[1:]:
+                parts = extra.strip().split()
+                if parts and parts[0] == "liuli-aux-v1":
+                    for item in parts[1:]:
+                        if "=" in item:
+                            k, v = item.split("=", 1)
+                            planned_vars[f"LIULI_{k.upper()}"] = v
+            return planned_vars
         subprocess.run([*planner, "--action", "run", "--app", str(widgets/"Cargo.toml"), "--plan-example", "catalog",
                         "--", "--example", "catalog", "--", str(app/"assets/body.lf4"), "--headless"], cwd=stage, env=env, check=True)
         for name, binaries in (("liuli-fontpack",["--bin","liuli-fontpack"]),("liuli-sim",["--bins"])):
