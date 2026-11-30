@@ -148,6 +148,10 @@ mod planning {
                 overlays: draft
                     .overlay_count()
                     .saturating_add(choices.reserved_aux.overlays),
+                text_bytes: usize::from(draft.text_len)
+                    .saturating_add(choices.reserved_aux.text_bytes),
+                sparklines: usize::from(draft.sparklines.count())
+                    .saturating_add(choices.reserved_aux.sparklines),
             };
             peak = peak.alternative(current);
             aux_peak = aux_peak.alternative(current_aux);

@@ -24,18 +24,36 @@ pub enum PathPaint {
     Stroke(u16),
 }
 
+const FILL_ONLY_BIT: u16 = 0x8000;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PathEdge {
     pub(crate) from: (u16, u16),
-    pub(crate) to: (u16, u16),
-    fill_only: bool,
+    to_packed: (u16, u16),
 }
 impl PathEdge {
     pub const EMPTY: Self = Self {
         from: (0, 0),
-        to: (0, 0),
-        fill_only: false,
+        to_packed: (0, 0),
     };
+
+    #[inline]
+    pub(crate) const fn new(from: (u16, u16), to: (u16, u16), fill_only: bool) -> Self {
+        Self {
+            from,
+            to_packed: (to.0 | if fill_only { FILL_ONLY_BIT } else { 0 }, to.1),
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn to(self) -> (u16, u16) {
+        (self.to_packed.0 & !FILL_ONLY_BIT, self.to_packed.1)
+    }
+
+    #[inline]
+    pub(crate) const fn fill_only(self) -> bool {
+        (self.to_packed.0 & FILL_ONLY_BIT) != 0
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Path<'a> {
@@ -135,11 +153,7 @@ impl<const N: usize> PreparedPath<N> {
         if self.len == N {
             return false;
         }
-        self.edges[self.len] = PathEdge {
-            from,
-            to,
-            fill_only,
-        };
+        self.edges[self.len] = PathEdge::new(from, to, fill_only);
         self.len += 1;
         true
     }
@@ -254,8 +268,9 @@ pub fn contains<'a>(
 ) -> bool {
     let mut winding = 0i32;
     for edge in edges {
+        let to = edge.to();
         let (ax, ay) = (i32::from(edge.from.0) * 4, i32::from(edge.from.1) * 4);
-        let (bx, by) = (i32::from(edge.to.0) * 4, i32::from(edge.to.1) * 4);
+        let (bx, by) = (i32::from(to.0) * 4, i32::from(to.1) * 4);
         let (dx, dy) = (bx - ax, by - ay);
         match paint {
             PathPaint::Fill(_) => {
@@ -270,7 +285,7 @@ pub fn contains<'a>(
                 }
             }
             PathPaint::Stroke(width) => {
-                if edge.fill_only || width == 0 {
+                if edge.fill_only() || width == 0 {
                     continue;
                 }
                 let r = i32::from(width) * 2;
@@ -327,11 +342,12 @@ pub fn coverage_span<'a, I: Iterator<Item = &'a PathEdge> + Clone>(
             let mut samples = [(0, 0); 32];
             let mut sampled = false;
             for edge in edges.clone() {
+                let to = edge.to();
                 let (ax, ay) = (4 * i32::from(edge.from.0), 4 * i32::from(edge.from.1));
-                let (bx, by) = (4 * i32::from(edge.to.0), 4 * i32::from(edge.to.1));
+                let (bx, by) = (4 * i32::from(to.0), 4 * i32::from(to.1));
                 let (left, right) = (ax.min(bx) - r, ax.max(bx) + r);
                 let (top, bottom) = (ay.min(by) - r, ay.max(by) + r);
-                if edge.fill_only || y_hi < top || y_lo > bottom || x_hi < left || x_lo > right {
+                if edge.fill_only() || y_hi < top || y_lo > bottom || x_hi < left || x_lo > right {
                     continue;
                 }
                 if !sampled {
@@ -393,8 +409,9 @@ pub fn coverage_span<'a, I: Iterator<Item = &'a PathEdge> + Clone>(
             let y = sample(origin.y, rect.y, rect.h, sub_y);
             let mut change = [0i32; 65];
             for edge in edges.clone() {
+                let to = edge.to();
                 let (mut ax, mut ay) = (4 * i32::from(edge.from.0), 4 * i32::from(edge.from.1));
-                let (mut bx, mut by) = (4 * i32::from(edge.to.0), 4 * i32::from(edge.to.1));
+                let (mut bx, mut by) = (4 * i32::from(to.0), 4 * i32::from(to.1));
                 let sign = if ay > by {
                     core::mem::swap(&mut ax, &mut bx);
                     core::mem::swap(&mut ay, &mut by);
@@ -447,8 +464,9 @@ pub fn row_is_opaque<'a, I: Iterator<Item = &'a PathEdge> + Clone>(
         let ys = i64::from(sample(y, rect.y, rect.h, sub_y));
         let mut winding = 0i32;
         for edge in edges.clone() {
+            let to = edge.to();
             let (mut ax, mut ay) = (4 * i64::from(edge.from.0), 4 * i64::from(edge.from.1));
-            let (mut bx, mut by) = (4 * i64::from(edge.to.0), 4 * i64::from(edge.to.1));
+            let (mut bx, mut by) = (4 * i64::from(to.0), 4 * i64::from(to.1));
             let sign = if ay > by {
                 core::mem::swap(&mut ax, &mut bx);
                 core::mem::swap(&mut ay, &mut by);

@@ -5,10 +5,12 @@ use liuli_core::paint::CommandList;
 use liuli_core::time::{AnimPool, ClockTracker};
 use liuli_core::view::ViewDraft;
 
+pub const CMD_BUFFERS: usize = if cfg!(feature = "layers") { 2 } else { 1 };
+
 pub struct Storage {
     pub trees: [RetainedTree; 2],
     pub active_tree_idx: u8,
-    pub cmds: [CommandList; 2],
+    pub cmds: [CommandList; CMD_BUFFERS],
     pub active_cmd_idx: u8,
     pub draft: ViewDraft,
     pub damage: DamageSet,
@@ -27,7 +29,7 @@ impl Storage {
     pub const ZERO: Self = Self {
         trees: [RetainedTree::ZERO, RetainedTree::ZERO],
         active_tree_idx: 0,
-        cmds: [CommandList::ZERO, CommandList::ZERO],
+        cmds: [CommandList::ZERO; CMD_BUFFERS],
         active_cmd_idx: 0,
         draft: ViewDraft::ZERO,
         damage: DamageSet::new(),
@@ -124,8 +126,9 @@ impl Storage {
         self.trees[0].generation_hwm = [0; liuli_core::capacity::MAX_NODES];
         self.trees[1].generation_hwm = [0; liuli_core::capacity::MAX_NODES];
         self.active_tree_idx = 0;
-        self.cmds[0].reset();
-        self.cmds[1].reset();
+        for cmd in &mut self.cmds {
+            cmd.reset();
+        }
         self.active_cmd_idx = 0;
         self.draft.reset();
         self.damage.clear();
@@ -198,7 +201,7 @@ const OPT_IN_FEATURE_BUDGET: usize = {
     let surfaces = if cfg!(feature = "surfaces") {
         liuli_core::effects::MAX_EFFECTS * 3 * 16
             + liuli_core::capacity::MAX_COMMANDS
-                * 2
+                * CMD_BUFFERS
                 * core::mem::size_of::<liuli_core::paint::PaintCmd>().saturating_sub(44)
     } else {
         0

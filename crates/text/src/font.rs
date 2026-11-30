@@ -11,7 +11,7 @@ const fn slot_index(id: FontId) -> usize {
 }
 
 use crate::cache::FontCacheStats;
-use crate::coverage::validate_rle;
+use crate::coverage::validate_rle_range;
 
 pub const LF4_MAGIC: &[u8; 4] = b"LLF4";
 pub const LF4_VERSION: u16 = 1;
@@ -130,11 +130,15 @@ pub struct Lf4Font<'a> {
 }
 
 impl<'a> Lf4Font<'a> {
-    pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, FontError> {
+    pub const fn from_bytes(bytes: &'a [u8]) -> Result<Self, FontError> {
         if bytes.len() < LF4_HEADER_SIZE {
             return Err(FontError::TooShort);
         }
-        if &bytes[0..4] != LF4_MAGIC {
+        if bytes[0] != LF4_MAGIC[0]
+            || bytes[1] != LF4_MAGIC[1]
+            || bytes[2] != LF4_MAGIC[2]
+            || bytes[3] != LF4_MAGIC[3]
+        {
             return Err(FontError::InvalidMagic);
         }
         let version = read_u16(bytes, 4);
@@ -163,33 +167,35 @@ impl<'a> Lf4Font<'a> {
         } else {
             LF4_HEADER_SIZE
         };
-        let (format, encoding, compact_index, subpixel_phases, advance_q2, kern_offset) = if version
-            == LF4_VERSION_V2
-        {
-            let format = GlyphFormat::from_raw(bytes[24]).ok_or(FontError::UnsupportedFormat)?;
-            let encoding =
-                GlyphEncoding::from_raw(bytes[25]).ok_or(FontError::UnsupportedFormat)?;
-            let flags = bytes[26];
-            let compact_index = (flags & 0x01) != 0;
-            let phases: u8 = match (flags >> 1) & 0x03 {
-                0 => 1,
-                1 => 2,
-                2 => 4,
-                _ => return Err(FontError::UnsupportedFormat),
+        let (format, encoding, compact_index, subpixel_phases, advance_q2, kern_offset) =
+            if version == LF4_VERSION_V2 {
+                let Some(format) = GlyphFormat::from_raw(bytes[24]) else {
+                    return Err(FontError::UnsupportedFormat);
+                };
+                let Some(encoding) = GlyphEncoding::from_raw(bytes[25]) else {
+                    return Err(FontError::UnsupportedFormat);
+                };
+                let flags = bytes[26];
+                let compact_index = (flags & 0x01) != 0;
+                let phases: u8 = match (flags >> 1) & 0x03 {
+                    0 => 1,
+                    1 => 2,
+                    2 => 4,
+                    _ => return Err(FontError::UnsupportedFormat),
+                };
+                let advance_q2 = (flags & 0x08) != 0;
+                let kern_offset = read_u32(bytes, 28) as usize;
+                (
+                    format,
+                    encoding,
+                    compact_index,
+                    phases,
+                    advance_q2,
+                    kern_offset,
+                )
+            } else {
+                (GlyphFormat::A4, GlyphEncoding::Raw, false, 1, false, 0)
             };
-            let advance_q2 = (flags & 0x08) != 0;
-            let kern_offset = read_u32(bytes, 28) as usize;
-            (
-                format,
-                encoding,
-                compact_index,
-                phases,
-                advance_q2,
-                kern_offset,
-            )
-        } else {
-            (GlyphFormat::A4, GlyphEncoding::Raw, false, 1, false, 0)
-        };
 
         let entry_size = if compact_index {
             LF4_COMPACT_ENTRY_SIZE
@@ -200,12 +206,12 @@ impl<'a> Lf4Font<'a> {
         if table_offset < min_header || bitmap_offset > bytes.len() {
             return Err(FontError::InvalidOffsets);
         }
-        let table_len = (count as usize)
-            .checked_mul(entry_size)
-            .ok_or(FontError::InvalidOffsets)?;
-        let table_end = table_offset
-            .checked_add(table_len)
-            .ok_or(FontError::InvalidOffsets)?;
+        let Some(table_len) = (count as usize).checked_mul(entry_size) else {
+            return Err(FontError::InvalidOffsets);
+        };
+        let Some(table_end) = table_offset.checked_add(table_len) else {
+            return Err(FontError::InvalidOffsets);
+        };
         if table_end > bitmap_offset {
             return Err(FontError::InvalidOffsets);
         }
@@ -215,30 +221,36 @@ impl<'a> Lf4Font<'a> {
                 return Err(FontError::InvalidKerningTable);
             }
             let kc = read_u32(bytes, kern_offset) as usize;
-            let kend = kern_offset
-                .checked_add(4)
-                .and_then(|s| {
-                    kc.checked_mul(LF4_KERN_ENTRY_SIZE)
-                        .and_then(|l| s.checked_add(l))
-                })
-                .ok_or(FontError::InvalidKerningTable)?;
+            let Some(kbytes) = kc.checked_mul(LF4_KERN_ENTRY_SIZE) else {
+                return Err(FontError::InvalidKerningTable);
+            };
+            let Some(koff4) = kern_offset.checked_add(4) else {
+                return Err(FontError::InvalidKerningTable);
+            };
+            let Some(kend) = koff4.checked_add(kbytes) else {
+                return Err(FontError::InvalidKerningTable);
+            };
             if kend > table_offset {
                 return Err(FontError::InvalidKerningTable);
             }
-            let mut prev_pair: Option<(u32, u32)> = None;
-            for i in 0..kc {
+            let mut prev_l = 0u32;
+            let mut prev_r = 0u32;
+            let mut has_prev = false;
+            let mut i = 0usize;
+            while i < kc {
                 let off = kern_offset + 4 + i * LF4_KERN_ENTRY_SIZE;
                 let l = read_u32(bytes, off);
                 let r = read_u32(bytes, off + 4);
-                if char::from_u32(l).is_none() || char::from_u32(r).is_none() {
+                if matches!(char::from_u32(l), None) || matches!(char::from_u32(r), None) {
                     return Err(FontError::InvalidKerningTable);
                 }
-                if let Some(prev) = prev_pair
-                    && (l, r) <= prev
-                {
+                if has_prev && (l < prev_l || (l == prev_l && r <= prev_r)) {
                     return Err(FontError::InvalidKerningTable);
                 }
-                prev_pair = Some((l, r));
+                prev_l = l;
+                prev_r = r;
+                has_prev = true;
+                i += 1;
             }
             kc
         } else {
@@ -246,25 +258,26 @@ impl<'a> Lf4Font<'a> {
         };
 
         let bitmap_len = bytes.len() - bitmap_offset;
-        let mut prev_unicode: Option<u32> = None;
+        let mut prev_unicode = 0u32;
+        let mut has_prev_unicode = false;
         let mut ascii_lo = count;
         let mut ascii_hi = 0u16;
         let mut ascii_first = 0u32;
         let mut ascii_last = 0u32;
 
-        for i in 0..count as usize {
+        let mut i = 0usize;
+        while i < count as usize {
             let entry = read_entry_mode(bytes, table_offset + i * entry_size, compact_index);
-            if char::from_u32(entry.unicode).is_none() {
+            if matches!(char::from_u32(entry.unicode), None) {
                 return Err(FontError::InvalidScalar);
             }
-            if let Some(prev) = prev_unicode
-                && entry.unicode <= prev
-            {
+            if has_prev_unicode && entry.unicode <= prev_unicode {
                 return Err(FontError::UnsortedIndex);
             }
-            prev_unicode = Some(entry.unicode);
+            prev_unicode = entry.unicode;
+            has_prev_unicode = true;
 
-            if (0x20..=0x7E).contains(&entry.unicode) {
+            if entry.unicode >= 0x20 && entry.unicode <= 0x7E {
                 let idx = i as u16;
                 if ascii_lo == count {
                     ascii_lo = idx;
@@ -275,41 +288,48 @@ impl<'a> Lf4Font<'a> {
             }
 
             let row_bytes = format.row_bytes(entry.width);
-            let raw_size = row_bytes
-                .checked_mul(entry.height as usize)
-                .and_then(|s| s.checked_mul(usize::from(subpixel_phases)))
-                .ok_or(FontError::TruncatedBitmap)?;
-            if encoding == GlyphEncoding::Raw {
-                let bmp_end = (entry.data_offset as usize)
-                    .checked_add(raw_size)
-                    .ok_or(FontError::TruncatedBitmap)?;
+            let Some(wh) = row_bytes.checked_mul(entry.height as usize) else {
+                return Err(FontError::TruncatedBitmap);
+            };
+            let Some(raw_size) = wh.checked_mul(subpixel_phases as usize) else {
+                return Err(FontError::TruncatedBitmap);
+            };
+            if matches!(encoding, GlyphEncoding::Raw) {
+                let Some(bmp_end) = (entry.data_offset as usize).checked_add(raw_size) else {
+                    return Err(FontError::TruncatedBitmap);
+                };
                 if bmp_end > bitmap_len {
                     return Err(FontError::TruncatedBitmap);
                 }
             } else if raw_size > 0 {
                 let off = entry.data_offset as usize;
-                let hdr_end = off.checked_add(2).ok_or(FontError::TruncatedBitmap)?;
+                let Some(hdr_end) = off.checked_add(2) else {
+                    return Err(FontError::TruncatedBitmap);
+                };
                 if hdr_end > bitmap_len {
                     return Err(FontError::TruncatedBitmap);
                 }
-                let rle_len = usize::from(read_u16(bytes, bitmap_offset + off));
-                let bmp_end = hdr_end
-                    .checked_add(rle_len)
-                    .ok_or(FontError::TruncatedBitmap)?;
+                let rle_len = read_u16(bytes, bitmap_offset + off) as usize;
+                let Some(bmp_end) = hdr_end.checked_add(rle_len) else {
+                    return Err(FontError::TruncatedBitmap);
+                };
                 if bmp_end > bitmap_len {
                     return Err(FontError::TruncatedBitmap);
                 }
-                if !validate_rle(
-                    &bytes[bitmap_offset + hdr_end..bitmap_offset + bmp_end],
+                if !validate_rle_range(
+                    bytes,
+                    bitmap_offset + hdr_end,
+                    bitmap_offset + bmp_end,
                     raw_size,
                 ) {
                     return Err(FontError::TruncatedBitmap);
                 }
             }
+            i += 1;
         }
 
         let ascii_dense =
-            ascii_hi > ascii_lo && (ascii_last - ascii_first + 1) == u32::from(ascii_hi - ascii_lo);
+            ascii_hi > ascii_lo && (ascii_last - ascii_first + 1) == ((ascii_hi - ascii_lo) as u32);
         let _ = (ascent, descent, line_gap);
         let phase_code = match subpixel_phases {
             2 => 1u8 << 5,
@@ -320,7 +340,7 @@ impl<'a> Lf4Font<'a> {
             | (if compact_index { FN_COMPACT } else { 0 })
             | (if advance_q2 { FN_Q2 } else { 0 })
             | (if ascii_dense { FN_ASCII_DENSE } else { 0 })
-            | (if encoding == GlyphEncoding::Rle {
+            | (if matches!(encoding, GlyphEncoding::Rle) {
                 FN_RLE
             } else {
                 0
@@ -533,7 +553,7 @@ impl<'a> Lf4Font<'a> {
         (self.fallback_glyph(), true)
     }
 
-    fn glyph_at(&self, metrics: GlyphMetrics) -> GlyphBitmap<'a> {
+    pub(crate) fn glyph_at(&self, metrics: GlyphMetrics) -> GlyphBitmap<'a> {
         let row_bytes = self.format().row_bytes(metrics.width);
         let raw_len = row_bytes * (metrics.height as usize) * usize::from(self.subpixel_phases());
         if raw_len == 0 {
@@ -768,7 +788,7 @@ pub trait FontProvider {
 }
 
 #[inline]
-fn resolve_with_faces<Primary: FontFace, Fallback: FontFace<Error = Primary::Error>>(
+pub(crate) fn resolve_with_faces<Primary: FontFace, Fallback: FontFace<Error = Primary::Error>>(
     primary: &Primary,
     fallback: Option<&Fallback>,
     ch: char,
@@ -1251,7 +1271,7 @@ impl<S: FontFace> liuli_core::layout::TextMeasurer for HybridFontSet<'_, S> {
         letter_spacing: i8,
         line_spacing: i8,
     ) -> liuli_core::layout::TextMeasureOut {
-        match crate::layout::visit_layout_glyphs_provider(
+        match crate::layout::measure_text_provider(
             self,
             font,
             text,
@@ -1267,8 +1287,6 @@ impl<S: FontFace> liuli_core::layout::TextMeasurer for HybridFontSet<'_, S> {
                 line_spacing,
                 vis_y: None,
             },
-            |_| {},
-            |_| {},
         ) {
             Ok(out) => out,
             Err(_) => liuli_core::layout::TextMeasureOut {
@@ -1291,74 +1309,55 @@ const ZERO_METRICS: GlyphMetrics = GlyphMetrics {
 };
 
 #[inline]
-fn peek_unicode(bytes: &[u8], off: usize) -> u32 {
-    let Some(&[u0, u1, u2, u3]) = bytes.get(off..off + 4) else {
+const fn peek_unicode(bytes: &[u8], off: usize) -> u32 {
+    if off + 4 > bytes.len() {
         return 0;
-    };
-    u32::from_le_bytes([u0, u1, u2, u3])
+    }
+    u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
 }
 
 #[inline]
-pub(crate) fn read_entry(bytes: &[u8], off: usize) -> GlyphMetrics {
-    let Some(
-        &[
-            u0,
-            u1,
-            u2,
-            u3,
-            a0,
-            a1,
-            bx0,
-            bx1,
-            by0,
-            by1,
-            w0,
-            w1,
-            h0,
-            h1,
-            _,
-            _,
-            d0,
-            d1,
-            d2,
-            d3,
-        ],
-    ) = bytes.get(off..off + LF4_ENTRY_SIZE)
-    else {
+pub(crate) const fn read_entry(bytes: &[u8], off: usize) -> GlyphMetrics {
+    if off + LF4_ENTRY_SIZE > bytes.len() {
         return ZERO_METRICS;
-    };
+    }
     GlyphMetrics {
-        unicode: u32::from_le_bytes([u0, u1, u2, u3]),
-        advance: u16::from_le_bytes([a0, a1]),
-        bearing_x: i16::from_le_bytes([bx0, bx1]),
-        bearing_y: i16::from_le_bytes([by0, by1]),
-        width: u16::from_le_bytes([w0, w1]),
-        height: u16::from_le_bytes([h0, h1]),
-        data_offset: u32::from_le_bytes([d0, d1, d2, d3]),
+        unicode: u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]),
+        advance: u16::from_le_bytes([bytes[off + 4], bytes[off + 5]]),
+        bearing_x: i16::from_le_bytes([bytes[off + 6], bytes[off + 7]]),
+        bearing_y: i16::from_le_bytes([bytes[off + 8], bytes[off + 9]]),
+        width: u16::from_le_bytes([bytes[off + 10], bytes[off + 11]]),
+        height: u16::from_le_bytes([bytes[off + 12], bytes[off + 13]]),
+        data_offset: u32::from_le_bytes([
+            bytes[off + 16],
+            bytes[off + 17],
+            bytes[off + 18],
+            bytes[off + 19],
+        ]),
     }
 }
 
 #[inline]
-pub(crate) fn read_compact_entry(bytes: &[u8], off: usize) -> GlyphMetrics {
-    let Some(&[u0, u1, u2, u3, a0, bx0, by0, w0, h0, d0, d1, d2]) =
-        bytes.get(off..off + LF4_COMPACT_ENTRY_SIZE)
-    else {
+pub(crate) const fn read_compact_entry(bytes: &[u8], off: usize) -> GlyphMetrics {
+    if off + LF4_COMPACT_ENTRY_SIZE > bytes.len() {
         return ZERO_METRICS;
-    };
-    let data_offset = u32::from(d0) | (u32::from(d1) << 8) | (u32::from(d2) << 16);
+    }
+    let data_offset = (bytes[off + 9] as u32)
+        | ((bytes[off + 10] as u32) << 8)
+        | ((bytes[off + 11] as u32) << 16);
     GlyphMetrics {
-        unicode: u32::from_le_bytes([u0, u1, u2, u3]),
-        advance: u16::from(a0),
-        bearing_x: i16::from(bx0 as i8),
-        bearing_y: i16::from(by0 as i8),
-        width: u16::from(w0),
-        height: u16::from(h0),
+        unicode: u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]),
+        advance: bytes[off + 4] as u16,
+        bearing_x: (bytes[off + 5] as i8) as i16,
+        bearing_y: (bytes[off + 6] as i8) as i16,
+        width: bytes[off + 7] as u16,
+        height: bytes[off + 8] as u16,
         data_offset,
     }
 }
 
 #[inline]
-pub(crate) fn read_entry_mode(bytes: &[u8], off: usize, compact: bool) -> GlyphMetrics {
+pub(crate) const fn read_entry_mode(bytes: &[u8], off: usize, compact: bool) -> GlyphMetrics {
     if compact {
         read_compact_entry(bytes, off)
     } else {

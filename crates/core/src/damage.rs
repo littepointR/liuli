@@ -17,13 +17,13 @@ pub enum RepairCost {
 #[derive(Clone, Copy, Default)]
 pub struct RepairWindows {
     windows: [Rect; 4],
-    count: usize,
+    count: u8,
 }
 
 #[cfg(feature = "sparse-repair")]
 impl RepairWindows {
     pub fn as_slice(&self) -> &[Rect] {
-        &self.windows[..self.count]
+        &self.windows[..usize::from(self.count)]
     }
 
     /// Coalesce when the extra pixels cost at most one DMA launch. At capacity
@@ -50,15 +50,16 @@ impl RepairWindows {
                 self.count = 1;
                 return;
             };
-            if cost > u64::from(setup_pixels) && self.count < self.windows.len() {
-                self.windows[self.count] = rect;
+            let len = usize::from(self.count);
+            if cost > u64::from(setup_pixels) && len < self.windows.len() {
+                self.windows[len] = rect;
                 self.count += 1;
                 return;
             }
             let mut other = None;
             if cost > u64::from(setup_pixels) {
                 for (j, &a) in self.as_slice().iter().enumerate() {
-                    for k in j + 1..self.count {
+                    for k in j + 1..len {
                         let penalty = extra(a, self.windows[k]);
                         if penalty < cost {
                             i = j;
@@ -75,7 +76,7 @@ impl RepairWindows {
                 rect = rect.union(self.windows[i]);
             }
             self.count -= 1;
-            self.windows[i] = self.windows[self.count];
+            self.windows[i] = self.windows[usize::from(self.count)];
         }
     }
 }
@@ -87,30 +88,32 @@ impl RepairWindows {
 #[derive(Default, Clone, Copy)]
 pub struct PendingRepair {
     regions: [Rect; 16],
-    count: usize,
+    count: u8,
 }
 #[cfg(feature = "sparse-repair")]
 impl PendingRepair {
     pub fn from_writes(writes: &RepairWindows) -> Self {
         let mut pending = Self::default();
-        pending.count = writes.as_slice().len();
-        pending.regions[..pending.count].copy_from_slice(writes.as_slice());
+        let len = writes.as_slice().len();
+        pending.count = len as u8;
+        pending.regions[..len].copy_from_slice(writes.as_slice());
         pending
     }
     pub fn as_slice(&self) -> &[Rect] {
-        &self.regions[..self.count]
+        &self.regions[..usize::from(self.count)]
     }
     /// Remove up to `rows` scanlines for an idle repair. A platform can take a
     /// band from a copy of this state and commit it after a successful transfer.
     pub fn take_band(&mut self, rows: core::num::NonZeroU32) -> Option<Rect> {
         let i = self.count.checked_sub(1)?;
-        let r = self.regions[i];
+        let idx = usize::from(i);
+        let r = self.regions[idx];
         let height = r.h.min(rows.get());
         if height == r.h {
             self.count = i;
         } else {
-            self.regions[i].y = r.y.saturating_add_unsigned(height);
-            self.regions[i].h -= height;
+            self.regions[idx].y = r.y.saturating_add_unsigned(height);
+            self.regions[idx].h -= height;
         }
         Some(Rect::new(r.x, r.y, r.w, height))
     }
@@ -121,7 +124,8 @@ impl PendingRepair {
         for &rect in self.as_slice() {
             for piece in rect.excluding(write) {
                 if !piece.is_empty() {
-                    *result.regions.get_mut(result.count)? = piece;
+                    let idx = usize::from(result.count);
+                    *result.regions.get_mut(idx)? = piece;
                     result.count += 1;
                 }
             }
@@ -185,7 +189,7 @@ impl PresentCost {
 #[derive(Clone, Debug)]
 pub struct DamageSet {
     rects: [Rect; MAX_DAMAGE],
-    count: usize,
+    count: u8,
     full_screen: bool,
 }
 
@@ -226,7 +230,8 @@ impl DamageSet {
             return;
         }
 
-        if self.count >= MAX_DAMAGE {
+        let len = usize::from(self.count);
+        if len >= MAX_DAMAGE {
             if self
                 .as_slice()
                 .iter()
@@ -238,7 +243,7 @@ impl DamageSet {
             return;
         }
 
-        self.rects[self.count] = clipped;
+        self.rects[len] = clipped;
         self.count += 1;
         self.normalize();
     }
@@ -263,7 +268,8 @@ impl DamageSet {
                 right.min(limit.into()).saturating_sub(left) as u32,
             )
         };
-        for rect in &mut self.rects[..self.count] {
+        let len = usize::from(self.count);
+        for rect in &mut self.rects[..len] {
             let (x, w) = expand(rect.x, rect.w, screen.x, screen.w, x_step);
             let (y, h) = expand(rect.y, rect.h, screen.y, screen.h, y_step);
             *rect = Rect::new(x, y, w, h);
@@ -271,7 +277,7 @@ impl DamageSet {
         self.normalize();
     }
     pub fn as_slice(&self) -> &[Rect] {
-        &self.rects[..self.count]
+        &self.rects[..usize::from(self.count)]
     }
 
     fn normalize(&mut self) {
@@ -281,8 +287,9 @@ impl DamageSet {
 
         loop {
             let mut merged_any = false;
-            'outer: for i in 0..self.count {
-                for j in (i + 1)..self.count {
+            let len = usize::from(self.count);
+            'outer: for i in 0..len {
+                for j in (i + 1)..len {
                     let a = self.rects[i];
                     let b = self.rects[j];
                     // Preserve disjoint windows until the target and band geometry are known.
@@ -294,8 +301,9 @@ impl DamageSet {
                     {
                         self.rects[i] = a.union(b);
                         self.count -= 1;
-                        self.rects[j] = self.rects[self.count];
-                        self.rects[self.count] = Rect::ZERO;
+                        let last = usize::from(self.count);
+                        self.rects[j] = self.rects[last];
+                        self.rects[last] = Rect::ZERO;
                         merged_any = true;
                         break 'outer;
                     }
@@ -311,7 +319,7 @@ impl DamageSet {
 
     fn sort(&mut self) {
         // Insertion sort by (top, left)
-        for i in 1..self.count {
+        for i in 1..usize::from(self.count) {
             let key = self.rects[i];
             let mut j = i;
             while j > 0 && (self.rects[j - 1].y, self.rects[j - 1].x) > (key.y, key.x) {
@@ -348,8 +356,9 @@ impl DamageSet {
         }
         loop {
             let mut best = None;
-            for i in 0..self.count {
-                for j in i + 1..self.count {
+            let len = usize::from(self.count);
+            for i in 0..len {
+                for j in i + 1..len {
                     let (a, b) = (self.rects[i], self.rects[j]);
                     let separate = cost
                         .rect_cost(a, band_height, buffer_words)
@@ -367,7 +376,7 @@ impl DamageSet {
             };
             self.rects[i] = self.rects[i].union(self.rects[j]);
             self.count -= 1;
-            self.rects[j] = self.rects[self.count];
+            self.rects[j] = self.rects[usize::from(self.count)];
         }
         self.sort();
         if self.as_slice() == [screen]

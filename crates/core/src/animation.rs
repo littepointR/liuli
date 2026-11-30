@@ -669,12 +669,125 @@ impl Default for SpringConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpringDetents<const N: usize> {
     detents: [i32; N],
-    target_idx: usize,
+    target_idx: u8,
     pos_q8: i32,
     vel_q8: i32,
     config: SpringConfig,
     running: bool,
     last_ms: InstantMs,
+}
+
+#[inline]
+const fn q8_to_px(pos_q8: i32) -> i32 {
+    let round = if pos_q8 >= 0 { 128 } else { -128 };
+    (pos_q8.saturating_add(round)) / 256
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn aim_detent_slice(
+    detents: &[i32],
+    target_idx: &mut u8,
+    pos_q8: i32,
+    vel_q8: i32,
+    running: &mut bool,
+    last_ms: &mut InstantMs,
+    idx: usize,
+    now: InstantMs,
+) {
+    if detents.is_empty() {
+        return;
+    }
+    let clamped = idx.min(detents.len() - 1).min(u8::MAX as usize);
+    *target_idx = clamped as u8;
+    let target_q8 = i64::from(detents[clamped]) * 256;
+    if i64::from(pos_q8) == target_q8 && vel_q8 == 0 {
+        *running = false;
+        return;
+    }
+    *running = true;
+    *last_ms = now;
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn release_detent_slice(
+    detents: &[i32],
+    target_idx: &mut u8,
+    pos_q8: i32,
+    vel_q8: &mut i32,
+    running: &mut bool,
+    last_ms: &mut InstantMs,
+    velocity_px_per_s: i32,
+    now: InstantMs,
+) -> usize {
+    if detents.is_empty() {
+        return 0;
+    }
+    let projected = q8_to_px(pos_q8).saturating_add(velocity_px_per_s * 150 / 1000);
+    let mut best_i = 0usize;
+    let mut best_d = (projected - detents[0]).saturating_abs();
+    for (i, &d) in detents.iter().enumerate().skip(1) {
+        let dist = (projected - d).saturating_abs();
+        if dist < best_d {
+            best_d = dist;
+            best_i = i;
+        }
+    }
+    *target_idx = best_i.min(u8::MAX as usize) as u8;
+    *vel_q8 = velocity_px_per_s.saturating_mul(256);
+    *running = true;
+    *last_ms = now;
+    best_i
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn advance_detent_slice(
+    detents: &[i32],
+    target_idx: u8,
+    pos_q8: &mut i32,
+    vel_q8: &mut i32,
+    config: SpringConfig,
+    running: &mut bool,
+    last_ms: &mut InstantMs,
+    now: InstantMs,
+) -> bool {
+    if !*running || detents.is_empty() {
+        return false;
+    }
+    let mut rem = now.saturating_sub(*last_ms).min(250);
+    if rem == 0 {
+        return false;
+    }
+    let prev_val = q8_to_px(*pos_q8);
+    let target_q8 = i64::from(detents[usize::from(target_idx)]) * 256;
+    let mut p = i64::from(*pos_q8);
+    let mut v = i64::from(*vel_q8);
+    let stiffness = i64::from(config.stiffness.max(1));
+    let damping = i64::from(config.damping.max(0));
+
+    while rem > 0 {
+        let step = rem.min(4) as i64;
+        rem -= step as u64;
+        let disp = p - target_q8;
+        let accel = -stiffness * disp - damping * v;
+        v += accel * step / 1000;
+        p += v * step / 1000;
+    }
+
+    if (p - target_q8).abs() <= i64::from(config.settle_pos_q8)
+        && v.abs() <= i64::from(config.settle_vel_q8)
+    {
+        *pos_q8 = target_q8.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        *vel_q8 = 0;
+        *running = false;
+    } else {
+        *pos_q8 = p.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        *vel_q8 = v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    }
+    *last_ms = now;
+    q8_to_px(*pos_q8) != prev_val || !*running
 }
 
 impl<const N: usize> SpringDetents<N> {
@@ -693,7 +806,11 @@ impl<const N: usize> SpringDetents<N> {
         };
         Self {
             detents,
-            target_idx: idx,
+            target_idx: if idx > u8::MAX as usize {
+                u8::MAX
+            } else {
+                idx as u8
+            },
             pos_q8,
             vel_q8: 0,
             config: SpringConfig::DEFAULT,
@@ -713,8 +830,8 @@ impl<const N: usize> SpringDetents<N> {
 
     pub fn set_detents(&mut self, detents: [i32; N]) {
         self.detents = detents;
-        if N > 0 && self.target_idx >= N {
-            self.target_idx = N - 1;
+        if N > 0 && usize::from(self.target_idx) >= N {
+            self.target_idx = (N - 1).min(u8::MAX as usize) as u8;
         }
     }
 
@@ -730,49 +847,39 @@ impl<const N: usize> SpringDetents<N> {
     }
 
     fn aim(&mut self, idx: usize, now: InstantMs) {
-        if N == 0 {
-            return;
-        }
-        self.target_idx = idx.min(N - 1);
-        let target_q8 = i64::from(self.detents[self.target_idx]) * 256;
-        if i64::from(self.pos_q8) == target_q8 && self.vel_q8 == 0 {
-            self.running = false;
-            return;
-        }
-        self.running = true;
-        self.last_ms = now;
+        aim_detent_slice(
+            &self.detents,
+            &mut self.target_idx,
+            self.pos_q8,
+            self.vel_q8,
+            &mut self.running,
+            &mut self.last_ms,
+            idx,
+            now,
+        );
     }
 
     pub fn release(&mut self, velocity_px_per_s: i32, now: InstantMs) -> usize {
-        if N == 0 {
-            return 0;
-        }
-        let projected = self.value().saturating_add(velocity_px_per_s * 150 / 1000);
-        let mut best_i = 0usize;
-        let mut best_d = (projected - self.detents[0]).saturating_abs();
-        for (i, &d) in self.detents.iter().enumerate().skip(1) {
-            let dist = (projected - d).saturating_abs();
-            if dist < best_d {
-                best_d = dist;
-                best_i = i;
-            }
-        }
-        self.target_idx = best_i;
-        self.vel_q8 = velocity_px_per_s.saturating_mul(256);
-        self.running = true;
-        self.last_ms = now;
-        best_i
+        release_detent_slice(
+            &self.detents,
+            &mut self.target_idx,
+            self.pos_q8,
+            &mut self.vel_q8,
+            &mut self.running,
+            &mut self.last_ms,
+            velocity_px_per_s,
+            now,
+        )
     }
 
     #[inline]
     pub const fn value(&self) -> i32 {
-        let round = if self.pos_q8 >= 0 { 128 } else { -128 };
-        (self.pos_q8.saturating_add(round)) / 256
+        q8_to_px(self.pos_q8)
     }
 
     #[inline]
     pub const fn active_detent(&self) -> usize {
-        self.target_idx
+        self.target_idx as usize
     }
 
     #[inline]
@@ -798,41 +905,16 @@ impl SpringDetents<1> {
 
 impl<const N: usize> Animation for SpringDetents<N> {
     fn advance(&mut self, now: InstantMs) -> bool {
-        if !self.running || N == 0 {
-            return false;
-        }
-        let mut rem = now.saturating_sub(self.last_ms).min(250);
-        if rem == 0 {
-            return false;
-        }
-        let prev_val = self.value();
-        let target_q8 = i64::from(self.detents[self.target_idx]) * 256;
-        let mut pos_q8 = i64::from(self.pos_q8);
-        let mut vel_q8 = i64::from(self.vel_q8);
-        let stiffness = i64::from(self.config.stiffness.max(1));
-        let damping = i64::from(self.config.damping.max(0));
-
-        while rem > 0 {
-            let step = rem.min(4) as i64;
-            rem -= step as u64;
-            let disp = pos_q8 - target_q8;
-            let accel = -stiffness * disp - damping * vel_q8;
-            vel_q8 += accel * step / 1000;
-            pos_q8 += vel_q8 * step / 1000;
-        }
-
-        if (pos_q8 - target_q8).abs() <= i64::from(self.config.settle_pos_q8)
-            && vel_q8.abs() <= i64::from(self.config.settle_vel_q8)
-        {
-            self.pos_q8 = target_q8.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            self.vel_q8 = 0;
-            self.running = false;
-        } else {
-            self.pos_q8 = pos_q8.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-            self.vel_q8 = vel_q8.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        }
-        self.last_ms = now;
-        self.value() != prev_val || !self.running
+        advance_detent_slice(
+            &self.detents,
+            self.target_idx,
+            &mut self.pos_q8,
+            &mut self.vel_q8,
+            self.config,
+            &mut self.running,
+            &mut self.last_ms,
+            now,
+        )
     }
 
     fn next_wakeup(&self, _now: InstantMs) -> NextWakeup {
@@ -845,7 +927,7 @@ impl<const N: usize> Animation for SpringDetents<N> {
 
     fn cancel(&mut self, _now: InstantMs) {
         if N > 0 {
-            self.pos_q8 = self.detents[self.target_idx].saturating_mul(256);
+            self.pos_q8 = self.detents[usize::from(self.target_idx)].saturating_mul(256);
         }
         self.vel_q8 = 0;
         self.running = false;

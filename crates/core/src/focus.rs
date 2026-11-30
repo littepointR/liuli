@@ -909,16 +909,12 @@ pub struct ScrollGesture {
     pub offset: i32,
 }
 
-/// Route a drag to its winning viewport. The host supplies the displayed offset
-/// so input, layout and subsequent animation share one position.
-pub fn dispatch_input_with_scroll(
+fn dispatch_non_pointer_input(
     tree: &mut RetainedTree,
     focus: &mut FocusState,
-    pointer: &mut PointerState,
     input: RawInput,
     screen: Rect,
     damage: &mut DamageSet,
-    mut scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
     focus.ensure_valid(tree);
     focus.remember_panel_focus(tree);
@@ -926,16 +922,9 @@ pub fn dispatch_input_with_scroll(
         return (false, None, None);
     };
 
-    // A navigation action can edit a value without moving the target. A touch
-    // can land on empty space. Both still identify the active input method.
     let show_ring = match input {
         RawInput::Nav(_) | RawInput::Activate => true,
         RawInput::Adjust(steps) if steps != 0 => true,
-        RawInput::PointerDown { pos, .. }
-            if pointer.active_id().is_none() && screen.contains_point(pos) =>
-        {
-            false
-        }
         _ => focus.ring_visible,
     };
     if show_ring != focus.ring_visible {
@@ -1079,7 +1068,7 @@ pub fn dispatch_input_with_scroll(
             let mut consumed = false;
             for _ in 0..count {
                 let (c, _, _) =
-                    dispatch_input_ext(tree, focus, pointer, RawInput::Nav(dir), screen, damage);
+                    dispatch_non_pointer_input(tree, focus, RawInput::Nav(dir), screen, damage);
                 consumed |= c;
             }
             (consumed, None, None)
@@ -1177,16 +1166,64 @@ pub fn dispatch_input_with_scroll(
         }
         RawInput::KeyDown(hold_key) => match hold_key {
             HoldKey::AdjustPrev => {
-                dispatch_input_ext(tree, focus, pointer, RawInput::Adjust(-1), screen, damage)
+                dispatch_non_pointer_input(tree, focus, RawInput::Adjust(-1), screen, damage)
             }
             HoldKey::AdjustNext => {
-                dispatch_input_ext(tree, focus, pointer, RawInput::Adjust(1), screen, damage)
+                dispatch_non_pointer_input(tree, focus, RawInput::Adjust(1), screen, damage)
             }
             HoldKey::Activate => {
-                dispatch_input_ext(tree, focus, pointer, RawInput::Activate, screen, damage)
+                dispatch_non_pointer_input(tree, focus, RawInput::Activate, screen, damage)
             }
         },
         RawInput::KeyUp(_) => (true, None, None),
+        _ => (false, None, None),
+    }
+}
+
+/// Route a drag to its winning viewport. The host supplies the displayed offset
+/// so input, layout and subsequent animation share one position.
+pub fn dispatch_input_with_scroll(
+    tree: &mut RetainedTree,
+    focus: &mut FocusState,
+    pointer: &mut PointerState,
+    input: RawInput,
+    screen: Rect,
+    damage: &mut DamageSet,
+    mut scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
+) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
+    if !matches!(
+        input,
+        RawInput::PointerDown { .. }
+            | RawInput::PointerMove { .. }
+            | RawInput::PointerUp { .. }
+            | RawInput::PointerCancel { .. }
+            | RawInput::PointerHover { .. }
+    ) {
+        return dispatch_non_pointer_input(tree, focus, input, screen, damage);
+    }
+    if !crate::capacity::POINTER {
+        return (false, None, None);
+    }
+
+    focus.ensure_valid(tree);
+    focus.remember_panel_focus(tree);
+    let Some(scope_root) = active_scope_root(tree) else {
+        return (false, None, None);
+    };
+
+    // A touch landing in-bounds clears the focus ring even if it misses a button.
+    if let RawInput::PointerDown { pos, .. } = input
+        && pointer.active_id().is_none()
+        && screen.contains_point(pos)
+        && focus.ring_visible
+    {
+        focus.ring_visible = false;
+        if let Some(slot) = focus.focused_slot(tree) {
+            damage.add(tree.nodes[slot as usize].visible_rect, screen);
+        }
+    }
+
+    match input {
         RawInput::PointerDown { id, pos } => {
             if pointer.active_id().is_some() {
                 return (false, None, None);
@@ -1957,6 +1994,7 @@ pub fn dispatch_input_with_scroll(
                 (false, None, None)
             }
         }
+        _ => (false, None, None),
     }
 }
 

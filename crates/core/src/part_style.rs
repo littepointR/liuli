@@ -97,6 +97,8 @@ pub enum IndicatorShape {
     Bottom,
     Top,
     Fill,
+    /// Post-children pixel XOR inversion (`INVERT_ALPHA`), inverting underlying glyphs in place.
+    Invert,
     Hidden,
 }
 
@@ -144,7 +146,7 @@ impl IndicatorLayout {
                 area.w,
                 h,
             ),
-            IndicatorShape::Fill => area.inset(0, offset, 0, offset),
+            IndicatorShape::Fill | IndicatorShape::Invert => area.inset(0, offset, 0, offset),
             IndicatorShape::Hidden => Rect::ZERO,
         }
     }

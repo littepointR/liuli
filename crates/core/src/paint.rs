@@ -8,7 +8,10 @@ use crate::view::{
     Align, BUTTON_ICON_GAP, BUTTON_ICON_SIZE, FontId, IconKind, Key, NodeKind, PaintMode, SlotLink,
     StoredProps, TextAlign, TextStyleFlags, WrapMode,
 };
-use selection::{paint_selection, paint_sliding_indicator, paint_tab, selection_progress};
+use selection::{
+    paint_selection, paint_sliding_indicator, paint_sliding_invert_indicator, paint_tab,
+    selection_progress,
+};
 
 #[repr(transparent)]
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
@@ -219,6 +222,7 @@ pub enum PaintCmd {
         shadow: crate::effects::Shadow,
         radius: u32,
     } = 26,
+    #[cfg(feature = "surfaces")]
     SmoothRoundedRect {
         border_width: u8,
         smooth: bool,
@@ -228,6 +232,7 @@ pub enum PaintCmd {
         rect: Rect,
         clip: Rect,
     } = 27,
+    #[cfg(feature = "surfaces")]
     RevealGroup {
         radius_px: u16,
         end: u16,
@@ -253,6 +258,7 @@ pub enum PaintCmd {
         pos: Point,
         clip: Rect,
     } = 29,
+    #[cfg(feature = "surfaces")]
     RadialGradient {
         inner_alpha: u8,
         outer_alpha: u8,
@@ -266,6 +272,7 @@ pub enum PaintCmd {
         rect: Rect,
         clip: Rect,
     } = 31,
+    #[cfg(feature = "surfaces")]
     GradientBorder {
         direction: u8,
         corner_radius: u8,
@@ -296,6 +303,10 @@ pub fn slice_utf8_safe(s: &str, start: u16, len: u16) -> &str {
 pub const GRADIENT_HORIZONTAL: u8 = 0;
 pub const GRADIENT_VERTICAL: u8 = 1;
 pub const GRADIENT_DIAGONAL: u8 = 2;
+
+/// Sentinel alpha for `PaintCmd::Overlay` and `PaintCmd::RoundedOverlay` that performs
+/// bitwise 1-bit/RGB565 pixel inversion (`*px ^= 0xFFFF`, matching U545 `MonoInk::Invert`).
+pub const INVERT_ALPHA: u8 = 0xFF;
 
 const _: () = assert!(core::mem::size_of::<PaintCmd>() <= 48);
 
@@ -427,6 +438,7 @@ impl PaintCmd {
                 point(p1);
                 clip
             }
+            #[cfg(feature = "surfaces")]
             PaintCmd::RevealGroup {
                 center, rect, clip, ..
             } => {
@@ -454,10 +466,14 @@ impl PaintCmd {
             | PaintCmd::StaticPath { rect, clip, .. }
             | PaintCmd::PathRing { rect, clip, .. }
             | PaintCmd::WideRound { rect, clip, .. }
-            | PaintCmd::SmoothRoundedRect { rect, clip, .. }
-            | PaintCmd::RadialGradient { rect, clip, .. }
-            | PaintCmd::GradientBorder { rect, clip, .. }
             | PaintCmd::PathRun { rect, clip, .. } => {
+                *rect = rect.translate(dx, dy);
+                clip
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::SmoothRoundedRect { rect, clip, .. }
+            | PaintCmd::RadialGradient { rect, clip, .. }
+            | PaintCmd::GradientBorder { rect, clip, .. } => {
                 *rect = rect.translate(dx, dy);
                 clip
             }
@@ -483,8 +499,6 @@ impl PaintCmd {
                 rect, clip, outer, ..
             } => rect.expand(outer.max(0) as u32).intersect(clip),
             Self::WideRound { rect, clip, .. }
-            | Self::SmoothRoundedRect { rect, clip, .. }
-            | Self::RevealGroup { rect, clip, .. }
             | Self::Group { rect, clip, .. }
             | Self::StaticPath { rect, clip, .. }
             | Self::PathRun { rect, clip, .. }
@@ -500,9 +514,12 @@ impl PaintCmd {
             | Self::Icon { rect, clip, .. }
             | Self::Sparkline { rect, clip, .. }
             | Self::GradientRect { rect, clip, .. }
-            | Self::RadialGradient { rect, clip, .. }
-            | Self::GradientBorder { rect, clip, .. }
             | Self::AlphaMask { rect, clip, .. } => rect.intersect(clip),
+            #[cfg(feature = "surfaces")]
+            Self::SmoothRoundedRect { rect, clip, .. }
+            | Self::RevealGroup { rect, clip, .. }
+            | Self::RadialGradient { rect, clip, .. }
+            | Self::GradientBorder { rect, clip, .. } => rect.intersect(clip),
             Self::Text { clip, .. }
             | Self::InlineText { clip, .. }
             | Self::SubText { clip, .. } => clip,
@@ -785,10 +802,7 @@ impl CommandList {
         &self.cmds[..self.count]
     }
 
-    pub fn push(&mut self, cmd: PaintCmd) -> Result<(), BuildError> {
-        if self.count >= MAX_COMMANDS {
-            return Err(BuildError::Commands);
-        }
+    fn validate_cmd(cmd: PaintCmd) -> Result<bool, BuildError> {
         use crate::capacity::{ICONS, MASKS, MAX_SPARKLINES, SHADOWS};
         match cmd {
             PaintCmd::Icon {
@@ -806,6 +820,7 @@ impl CommandList {
             {
                 return Err(BuildError::UnsupportedEffect);
             }
+            #[cfg(feature = "surfaces")]
             PaintCmd::SmoothRoundedRect { .. }
             | PaintCmd::RadialGradient { .. }
             | PaintCmd::GradientBorder { .. } => {
@@ -813,19 +828,30 @@ impl CommandList {
                     return Err(BuildError::UnsupportedEffect);
                 }
             }
+            #[cfg(feature = "surfaces")]
             PaintCmd::RevealGroup { .. } => {
                 if !cfg!(feature = "surfaces") || !MASKS || crate::capacity::MAX_EFFECTS == 0 {
                     return Err(BuildError::UnsupportedEffect);
                 }
-                self.has_masks.fill(true);
+                return Ok(true);
             }
             PaintCmd::MaskGroup { .. } => {
                 if !MASKS || crate::capacity::MAX_EFFECTS == 0 {
                     return Err(BuildError::UnsupportedEffect);
                 }
-                self.has_masks.fill(true);
+                return Ok(true);
             }
             _ => {}
+        }
+        Ok(false)
+    }
+
+    pub fn push(&mut self, cmd: PaintCmd) -> Result<(), BuildError> {
+        if self.count >= MAX_COMMANDS {
+            return Err(BuildError::Commands);
+        }
+        if Self::validate_cmd(cmd)? {
+            self.has_masks.fill(true);
         }
         self.cmds[self.count] = cmd;
         self.count += 1;
@@ -836,6 +862,187 @@ impl CommandList {
 impl Default for CommandList {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(not(feature = "layers"))]
+pub(super) struct PreflightState {
+    pub count: usize,
+    pub root_bg: Rgb565,
+    pub effect_error_key: Option<crate::view::Key>,
+}
+
+#[cfg(not(feature = "layers"))]
+impl PreflightState {
+    const ZERO: Self = Self {
+        count: 0,
+        root_bg: Rgb565::new(0, 0, 0),
+        effect_error_key: None,
+    };
+}
+
+pub(super) enum CmdSink<'a> {
+    Write(&'a mut CommandList),
+    #[cfg(not(feature = "layers"))]
+    Preflight(&'a mut PreflightState),
+}
+
+impl CmdSink<'_> {
+    fn reborrow(&mut self) -> CmdSink<'_> {
+        match self {
+            Self::Write(out) => CmdSink::Write(&mut **out),
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => CmdSink::Preflight(&mut **p),
+        }
+    }
+
+    fn reset(&mut self, screen: Rect) {
+        match self {
+            Self::Write(out) => {
+                out.reset();
+                out.screen = screen;
+            }
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => {
+                p.count = 0;
+                p.root_bg = Rgb565::new(0, 0, 0);
+                p.effect_error_key = None;
+            }
+        }
+    }
+
+    #[inline]
+    fn count(&self) -> usize {
+        match self {
+            Self::Write(out) => out.count,
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => p.count,
+        }
+    }
+
+    #[inline]
+    fn root_bg(&self) -> Rgb565 {
+        match self {
+            Self::Write(out) => out.root_bg,
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => p.root_bg,
+        }
+    }
+
+    #[inline]
+    fn set_root_bg(&mut self, root_bg: Rgb565) {
+        match self {
+            Self::Write(out) => out.root_bg = root_bg,
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => p.root_bg = root_bg,
+        }
+    }
+
+    #[inline]
+    fn set_effect_error_key(&mut self, key: Option<crate::view::Key>) {
+        match self {
+            Self::Write(out) => out.effect_error_key = key,
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => p.effect_error_key = key,
+        }
+    }
+
+    #[cfg(not(feature = "layers"))]
+    #[inline]
+    fn effect_error_key(&self) -> Option<crate::view::Key> {
+        match self {
+            Self::Write(out) => out.effect_error_key,
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => p.effect_error_key,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, cmd: PaintCmd) -> Result<(), BuildError> {
+        match self {
+            Self::Write(out) => out.push(cmd),
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => {
+                if p.count >= MAX_COMMANDS {
+                    return Err(BuildError::Commands);
+                }
+                let _ = CommandList::validate_cmd(cmd)?;
+                p.count += 1;
+                Ok(())
+            }
+        }
+    }
+
+    #[cfg(feature = "owned-images")]
+    fn push_surface(
+        &mut self,
+        rect: Rect,
+        clip: Rect,
+        source: alloc::sync::Arc<crate::bitmap::OwnedBitmap>,
+        angle: u8,
+        fit: crate::bitmap::ImageFit,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        match self {
+            Self::Write(out) => {
+                if out.count >= MAX_COMMANDS {
+                    return Err(BuildError::Commands);
+                }
+                let surfaces = out.surfaces.items();
+                let index = surfaces.len() as u16;
+                surfaces.push(source);
+                out.push(PaintCmd::Surface {
+                    rect,
+                    clip,
+                    index,
+                    alpha,
+                    angle,
+                    fit,
+                })
+            }
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => {
+                drop(source);
+                if p.count >= MAX_COMMANDS {
+                    return Err(BuildError::Commands);
+                }
+                let _ = CommandList::validate_cmd(PaintCmd::Surface {
+                    rect,
+                    clip,
+                    index: 0,
+                    alpha,
+                    angle,
+                    fit,
+                })?;
+                p.count += 1;
+                Ok(())
+            }
+        }
+    }
+
+    fn patch_group_end(&mut self, start: usize, end: u16) {
+        match self {
+            Self::Write(out) => match &mut out.cmds[start] {
+                PaintCmd::Group { end: limit, .. } | PaintCmd::MaskGroup { end: limit, .. } => {
+                    *limit = end;
+                }
+                #[cfg(feature = "surfaces")]
+                PaintCmd::RevealGroup { end: limit, .. } => {
+                    *limit = end;
+                }
+                _ => {}
+            },
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(_) => {}
+        }
+    }
+
+    #[cfg(feature = "layers")]
+    #[inline]
+    fn as_list_mut(&mut self) -> &mut CommandList {
+        match self {
+            Self::Write(out) => out,
+        }
     }
 }
 
@@ -1149,7 +1356,7 @@ impl<'a> BuiltinPaintCtx<'a> {
         resolve_state_bg_with(self.node, self.part, self.root_bg, self.is_hovered())
     }
 
-    fn canvas<'b>(self, bounds: Rect, clip: Rect, commands: &'b mut CommandList) -> WidgetCanvas<'b>
+    fn canvas<'b>(self, bounds: Rect, clip: Rect, commands: CmdSink<'b>) -> WidgetCanvas<'b>
     where
         'a: 'b,
     {
@@ -1175,7 +1382,7 @@ impl<'a> BuiltinPaintCtx<'a> {
         clip: Rect,
         color: Rgb565,
         alpha: u8,
-        out: &mut CommandList,
+        out: &mut CmdSink<'_>,
     ) -> Result<PaintOverride, BuildError> {
         self.paint_part_at(self.node.layout_rect, role, bounds, clip, color, alpha, out)
     }
@@ -1190,7 +1397,7 @@ impl<'a> BuiltinPaintCtx<'a> {
         clip: Rect,
         color: Rgb565,
         alpha: u8,
-        out: &mut CommandList,
+        out: &mut CmdSink<'_>,
     ) -> Result<PaintOverride, BuildError> {
         #[cfg(feature = "part-painters")]
         if let Some(painter) = self.part.painter() {
@@ -1208,7 +1415,7 @@ impl<'a> BuiltinPaintCtx<'a> {
                     alpha,
                 },
                 &self.node.props,
-                &mut self.canvas(origin, clip, out),
+                &mut self.canvas(origin, clip, out.reborrow()),
             );
         }
         Ok(PaintOverride::Default)
@@ -1222,7 +1429,7 @@ pub struct WidgetCanvas<'a> {
     bounds: Rect,
     clip_stack: [Rect; MAX_CLIP_DEPTH],
     clip_depth: u8,
-    commands: &'a mut CommandList,
+    commands: CmdSink<'a>,
     pub pressed: bool,
     pub state: PaintState,
     slot: u16,
@@ -1270,7 +1477,7 @@ impl WidgetCanvas<'_> {
         let content = self.to_global(content);
         let clip = self.current_clip();
         paint_selection(
-            self.commands,
+            &mut self.commands,
             self.ctx,
             control,
             content,
@@ -1289,7 +1496,7 @@ impl WidgetCanvas<'_> {
             self.current_clip(),
             part.color,
             part.alpha,
-            self.commands,
+            &mut self.commands,
         )
     }
 
@@ -1374,20 +1581,8 @@ impl WidgetCanvas<'_> {
         if alpha == 0 || !rect.intersects(clip) {
             return Ok(());
         }
-        if self.commands.count >= MAX_COMMANDS {
-            return Err(BuildError::Commands);
-        }
-        let surfaces = self.commands.surfaces.items();
-        let index = surfaces.len() as u16;
-        surfaces.push(source);
-        self.commands.push(PaintCmd::Surface {
-            rect,
-            clip,
-            index,
-            alpha: alpha.min(15),
-            angle,
-            fit,
-        })
+        self.commands
+            .push_surface(rect, clip, source, angle, fit, alpha.min(15))
     }
 
     pub fn bitmap(
@@ -1698,6 +1893,40 @@ impl WidgetCanvas<'_> {
         Ok(())
     }
 
+    /// Invert underlying RGB565/1-bit pixels inside `rect` in widget-local coordinates (`*px ^= 0xFFFF`).
+    pub fn invert_rect(&mut self, rect: Rect) -> Result<(), BuildError> {
+        let clip = self.current_clip();
+        let g = self.to_global(rect).intersect(clip);
+        if !g.is_empty() {
+            self.commands.push(PaintCmd::Overlay {
+                rect: g,
+                clip,
+                color: Rgb565::new(31, 63, 31),
+                alpha: INVERT_ALPHA,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Invert underlying RGB565/1-bit pixels inside rounded `rect` in widget-local coordinates.
+    pub fn invert_rounded_rect(&mut self, rect: Rect, radius: u8) -> Result<(), BuildError> {
+        if radius == 0 {
+            return self.invert_rect(rect);
+        }
+        let clip = self.current_clip();
+        let g = self.to_global(rect);
+        if !g.intersect(clip).is_empty() {
+            self.commands.push(PaintCmd::RoundedOverlay {
+                rect: g,
+                clip,
+                color: Rgb565::new(31, 63, 31),
+                alpha: INVERT_ALPHA,
+                radius,
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn icon(&mut self, rect: Rect, kind: IconKind, color: Rgb565) -> Result<(), BuildError> {
         if kind == IconKind::None {
             return Ok(());
@@ -1843,7 +2072,7 @@ impl WidgetCanvas<'_> {
             return Ok(());
         }
         let chunks = path.edges.len().div_ceil(4);
-        if chunks >= MAX_COMMANDS - self.commands.count {
+        if chunks >= MAX_COMMANDS - self.commands.count() {
             return Err(BuildError::Commands);
         }
         self.commands.push(PaintCmd::PathRun {
@@ -2017,18 +2246,18 @@ impl WidgetCanvas<'_> {
 
     /// Paint the full default appearance of the current built-in node (valid inside `paint_override`).
     pub fn paint_default(&mut self) -> Result<(), BuildError> {
-        paint_builtin_node(self.ctx, self.commands)
+        paint_builtin_node(self.ctx, &mut self.commands)
     }
 
     pub fn paint_box_bg(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
-        emit_box_bg_and_border(ctx, self.commands)
+        emit_box_bg_and_border(ctx, &mut self.commands)
     }
 
     pub fn paint_slider_track(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
         if ctx.node.kind == NodeKind::Slider {
-            paint_slider_parts(ctx, true, false, self.commands)?;
+            paint_slider_parts(ctx, true, false, &mut self.commands)?;
         }
         Ok(())
     }
@@ -2036,7 +2265,7 @@ impl WidgetCanvas<'_> {
     pub fn paint_slider_knob(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
         if ctx.node.kind == NodeKind::Slider {
-            paint_slider_parts(ctx, false, true, self.commands)?;
+            paint_slider_parts(ctx, false, true, &mut self.commands)?;
         }
         Ok(())
     }
@@ -2044,7 +2273,7 @@ impl WidgetCanvas<'_> {
     pub fn paint_toggle_track(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
         if ctx.node.kind == NodeKind::Toggle {
-            paint_toggle_parts(ctx, true, false, self.commands)?;
+            paint_toggle_parts(ctx, true, false, &mut self.commands)?;
         }
         Ok(())
     }
@@ -2052,7 +2281,7 @@ impl WidgetCanvas<'_> {
     pub fn paint_toggle_knob(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
         if ctx.node.kind == NodeKind::Toggle {
-            paint_toggle_parts(ctx, false, true, self.commands)?;
+            paint_toggle_parts(ctx, false, true, &mut self.commands)?;
         }
         Ok(())
     }
@@ -2060,7 +2289,7 @@ impl WidgetCanvas<'_> {
     pub fn paint_progress_bar(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
         if ctx.node.kind == NodeKind::ProgressBar {
-            paint_progress_bar_node(ctx, self.commands)?;
+            paint_progress_bar_node(ctx, &mut self.commands)?;
         }
         Ok(())
     }
@@ -2177,6 +2406,14 @@ impl WidgetCanvas<'_> {
             .state_progress_for(state, self.state.focused, self.ctx.anims)
     }
 
+    /// Raw animation progress for one state channel without clamping `0..=1000`
+    /// (preserving underdamped spring overshoot).
+    pub fn state_progress_unclamped(&self, state: crate::view::MotionState) -> i32 {
+        self.ctx
+            .node
+            .state_progress_unclamped_for(state, self.state.focused, self.ctx.anims)
+    }
+
     /// Widget-local cursor hover point relative to this node's layout origin (`interactions` feature).
     #[inline]
     pub const fn hover_origin(&self) -> Option<Point> {
@@ -2225,6 +2462,73 @@ pub fn emit_commands_with_override(
     emit_commands_with_measurer(tree, anims, focus, screen, None, out, custom, override_cb)
 }
 
+#[cfg(not(feature = "layers"))]
+#[allow(clippy::too_many_arguments)]
+pub fn preflight_commands_with_measurer(
+    tree: &RetainedTree,
+    anims: &AnimPool,
+    focus: PaintFocusInfo,
+    screen: Rect,
+    measurer: Option<&dyn crate::layout::TextMeasurer>,
+    custom: impl FnMut(Key, &StoredProps, &mut WidgetCanvas<'_>) -> Result<(), BuildError>,
+    override_cb: impl FnMut(
+        Key,
+        NodeKind,
+        &StoredProps,
+        PaintState,
+        &mut WidgetCanvas<'_>,
+    ) -> Result<PaintOverride, BuildError>,
+) -> Result<usize, (Option<Key>, BuildError)> {
+    emit_or_preflight_commands_with_measurer(
+        tree,
+        anims,
+        focus,
+        screen,
+        measurer,
+        None,
+        custom,
+        override_cb,
+    )
+}
+
+#[cfg(not(feature = "layers"))]
+#[allow(clippy::too_many_arguments)]
+pub fn emit_or_preflight_commands_with_measurer(
+    tree: &RetainedTree,
+    anims: &AnimPool,
+    focus: PaintFocusInfo,
+    screen: Rect,
+    measurer: Option<&dyn crate::layout::TextMeasurer>,
+    out: Option<&mut CommandList>,
+    custom: impl FnMut(Key, &StoredProps, &mut WidgetCanvas<'_>) -> Result<(), BuildError>,
+    override_cb: impl FnMut(
+        Key,
+        NodeKind,
+        &StoredProps,
+        PaintState,
+        &mut WidgetCanvas<'_>,
+    ) -> Result<PaintOverride, BuildError>,
+) -> Result<usize, (Option<Key>, BuildError)> {
+    let mut preflight = PreflightState::ZERO;
+    let mut sink = match out {
+        Some(list) => CmdSink::Write(list),
+        None => CmdSink::Preflight(&mut preflight),
+    };
+    match emit_commands_inner(
+        tree,
+        anims,
+        focus,
+        screen,
+        measurer,
+        &mut sink,
+        custom,
+        override_cb,
+    ) {
+        Ok(()) => Ok(sink.count()),
+        Err(err) => Err((sink.effect_error_key(), err)),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn emit_commands_with_measurer(
     tree: &RetainedTree,
@@ -2233,6 +2537,36 @@ pub fn emit_commands_with_measurer(
     screen: Rect,
     measurer: Option<&dyn crate::layout::TextMeasurer>,
     out: &mut CommandList,
+    custom: impl FnMut(Key, &StoredProps, &mut WidgetCanvas<'_>) -> Result<(), BuildError>,
+    override_cb: impl FnMut(
+        Key,
+        NodeKind,
+        &StoredProps,
+        PaintState,
+        &mut WidgetCanvas<'_>,
+    ) -> Result<PaintOverride, BuildError>,
+) -> Result<(), BuildError> {
+    let mut sink = CmdSink::Write(out);
+    emit_commands_inner(
+        tree,
+        anims,
+        focus,
+        screen,
+        measurer,
+        &mut sink,
+        custom,
+        override_cb,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_commands_inner(
+    tree: &RetainedTree,
+    anims: &AnimPool,
+    focus: PaintFocusInfo,
+    screen: Rect,
+    measurer: Option<&dyn crate::layout::TextMeasurer>,
+    out: &mut CmdSink<'_>,
     mut custom: impl FnMut(Key, &StoredProps, &mut WidgetCanvas<'_>) -> Result<(), BuildError>,
     mut override_cb: impl FnMut(
         Key,
@@ -2242,15 +2576,14 @@ pub fn emit_commands_with_measurer(
         &mut WidgetCanvas<'_>,
     ) -> Result<PaintOverride, BuildError>,
 ) -> Result<(), BuildError> {
-    out.reset();
-    out.screen = screen;
+    out.reset(screen);
 
     let Some(root_idx) = tree.root.get() else {
         return Ok(());
     };
 
     let root = &tree.nodes[root_idx];
-    out.root_bg = root.props.bg().unwrap_or(Rgb565::new(0, 0, 0));
+    out.set_root_bg(root.props.bg().unwrap_or(Rgb565::new(0, 0, 0)));
 
     let mut stack = [PaintDepthFrame::enter(0); MAX_DEPTH + 2];
     let mut sp = 0usize;
@@ -2375,11 +2708,14 @@ pub fn emit_commands_with_measurer(
             };
 
             #[cfg(feature = "layers")]
-            let backdrop_end = out.count;
+            let backdrop_end = out.count();
             group_at[top] = 0;
             let mut composite_shadow = None;
             #[cfg(feature = "surfaces")]
-            if !shadow_in_group && let Some(ambient) = effect.ambient_shadow {
+            if crate::capacity::SHADOWS
+                && !shadow_in_group
+                && let Some(ambient) = effect.ambient_shadow
+            {
                 let ambient = if effect.press_depth.is_enabled() {
                     let press = resolve_press_alpha(node, effect.press_depth, anims);
                     ambient.apply_press_depth(press, effect.press_depth)
@@ -2397,7 +2733,9 @@ pub fn emit_commands_with_measurer(
                     projection,
                 )?;
             }
-            if let Some(shadow) = effect.shadow {
+            if crate::capacity::SHADOWS
+                && let Some(shadow) = effect.shadow
+            {
                 let shadow = if effect.press_depth.is_enabled() {
                     let press = resolve_press_alpha(node, effect.press_depth, anims);
                     shadow.apply_press_depth(press, effect.press_depth)
@@ -2435,8 +2773,9 @@ pub fn emit_commands_with_measurer(
                     } else {
                         rect.intersect(node.clip_rect)
                     };
-                    out.effect_error_key = Some(node.key);
-                    let reservation = out.begin_layer(
+                    let layer_out = out.as_list_mut();
+                    layer_out.effect_error_key = Some(node.key);
+                    let reservation = layer_out.begin_layer(
                         node.key,
                         rect,
                         clip,
@@ -2454,8 +2793,8 @@ pub fn emit_commands_with_measurer(
                         Err(BuildError::LayerPixels) if tile_mask => None,
                         Err(error) => return Err(error),
                     } {
-                        let cache =
-                            &mut out.layers.as_mut().unwrap()[usize::from(out.used_layers) - 1];
+                        let used_idx = usize::from(layer_out.used_layers) - 1;
+                        let cache = &mut layer_out.layers.as_mut().unwrap()[used_idx];
                         cache.composition = effect
                             .composition
                             .copied()
@@ -2470,13 +2809,13 @@ pub fn emit_commands_with_measurer(
                             });
                         cache.shadow = composite_shadow;
                         if let Some(shadow) = composite_shadow
-                            && let PaintCmd::Group { rect: bounds, .. } = &mut out.cmds[start]
+                            && let PaintCmd::Group { rect: bounds, .. } = &mut layer_out.cmds[start]
                         {
                             *bounds = (*bounds).union(shadow.bounds(rect))
                         }
                         group_at[top] = (start + 1) as u16;
                     }
-                    out.effect_error_key = None;
+                    layer_out.effect_error_key = None;
                 }
             }
             #[cfg(feature = "surfaces")]
@@ -2486,7 +2825,7 @@ pub fn emit_commands_with_measurer(
             {
                 let cx = rect.x + (rect.w as i32 * i32::from(cx_pm)) / 1000;
                 let cy = rect.y + (rect.h as i32 * i32::from(cy_pm)) / 1000;
-                group_at[top] = (out.count + 1) as u16;
+                group_at[top] = (out.count() + 1) as u16;
                 out.push(PaintCmd::RevealGroup {
                     center: Point::new(cx, cy),
                     radius_px: radius,
@@ -2495,12 +2834,13 @@ pub fn emit_commands_with_measurer(
                     clip,
                 })?;
             }
-            if visible
+            if crate::capacity::MASKS
+                && visible
                 && group_at[top] == 0
                 && let Some(composition) = effect.composition
                 && composition.masks_content()
             {
-                group_at[top] = (out.count + 1) as u16;
+                group_at[top] = (out.count() + 1) as u16;
                 out.push(PaintCmd::MaskGroup {
                     slot: frame.slot,
                     rect,
@@ -2549,7 +2889,7 @@ pub fn emit_commands_with_measurer(
                     hover_origin,
                     anim_progress,
                 };
-                let root_bg = out.root_bg;
+                let root_bg = out.root_bg();
                 let ctx = BuiltinPaintCtx {
                     composition: effect.composition,
                     tree,
@@ -2569,7 +2909,7 @@ pub fn emit_commands_with_measurer(
                             .get()
                             .is_some_and(|i| tree.nodes[i].kind == NodeKind::TabBar),
                 };
-                out.effect_error_key = Some(node.key);
+                out.set_effect_error_key(Some(node.key));
                 let handled = ctx.paint_part(
                     crate::part_style::WidgetPart::Main,
                     rect,
@@ -2583,7 +2923,7 @@ pub fn emit_commands_with_measurer(
                 } else if node.kind == NodeKind::Custom
                     || node.props.paint_mode() == PaintMode::Override
                 {
-                    let mut canvas = ctx.canvas(rect, node.clip_rect, out);
+                    let mut canvas = ctx.canvas(rect, node.clip_rect, out.reborrow());
                     if node.kind == NodeKind::Custom {
                         #[cfg(feature = "part-painters")]
                         let done = if let Some(b_paint) = part.behavior().and_then(|b| b.paint) {
@@ -2607,7 +2947,7 @@ pub fn emit_commands_with_measurer(
                 if crate::capacity::TAB_INDICATOR && node.kind == NodeKind::TabBar {
                     paint_sliding_indicator(tree, ctx, out)?;
                 }
-                out.effect_error_key = None;
+                out.set_effect_error_key(None);
             }
 
             stack[top].stage = 1;
@@ -2731,7 +3071,7 @@ pub fn emit_commands_with_measurer(
                                     screen,
                                     part: sb_part,
                                     slot: frame.slot,
-                                    root_bg: out.root_bg,
+                                    root_bg: out.root_bg(),
                                     in_tab_bar: false,
                                     state: PaintState {
                                         pressed: node.pressed,
@@ -2771,6 +3111,29 @@ pub fn emit_commands_with_measurer(
                 }
             }
 
+            if crate::capacity::TAB_INDICATOR
+                && node.kind == NodeKind::TabBar
+                && rect.intersects(node.clip_rect)
+                && !node.visible_rect.is_empty()
+            {
+                let bar_ctx = BuiltinPaintCtx {
+                    composition: effect.composition,
+                    tree,
+                    measurer,
+                    node,
+                    text: tree.text_cache(usize::from(frame.slot)),
+                    anims,
+                    focus,
+                    screen,
+                    part: tree.part_styles.get(usize::from(frame.slot)),
+                    slot: frame.slot,
+                    root_bg: out.root_bg(),
+                    in_tab_bar: false,
+                    state: PaintState::default(),
+                };
+                paint_sliding_invert_indicator(tree, bar_ctx, out)?;
+            }
+
             #[cfg(feature = "part-painters")]
             if rect.intersects(node.clip_rect) && !node.visible_rect.is_empty() {
                 let fg_part = tree.part_styles.get(usize::from(frame.slot));
@@ -2797,7 +3160,7 @@ pub fn emit_commands_with_measurer(
                         screen,
                         part: fg_part,
                         slot: frame.slot,
-                        root_bg: out.root_bg,
+                        root_bg: out.root_bg(),
                         in_tab_bar: false,
                         state: PaintState {
                             pressed: node.pressed,
@@ -2846,7 +3209,7 @@ pub fn emit_commands_with_measurer(
                 }
                 outline_layer = Some(layer);
             }
-            let children_end = out.count as u16;
+            let children_end = out.count() as u16;
             if outline_layer == Some(frame.slot)
                 && let Some(slot) = focus.focused_slot
             {
@@ -2868,7 +3231,7 @@ pub fn emit_commands_with_measurer(
                         screen,
                         part,
                         slot,
-                        root_bg: out.root_bg,
+                        root_bg: out.root_bg(),
                         in_tab_bar: false,
                         state: PaintState {
                             pressed: focused.pressed,
@@ -2905,14 +3268,9 @@ pub fn emit_commands_with_measurer(
                 let end = if own_focus && !effect.layer().is_some_and(|l| l.projection.0 != 0) {
                     children_end
                 } else {
-                    out.count as u16
+                    out.count() as u16
                 };
-                if let PaintCmd::Group { end: limit, .. }
-                | PaintCmd::MaskGroup { end: limit, .. }
-                | PaintCmd::RevealGroup { end: limit, .. } = &mut out.cmds[start]
-                {
-                    *limit = end;
-                }
+                out.patch_group_end(start, end);
             }
             sp -= 1;
         }
@@ -2925,8 +3283,12 @@ pub fn emit_commands_with_measurer(
         }
     }
     #[cfg(feature = "layers")]
-    if let Some(layers) = out.layers.as_mut() {
-        layers.truncate(usize::from(out.used_layers));
+    {
+        let layer_out = out.as_list_mut();
+        let used = usize::from(layer_out.used_layers);
+        if let Some(layers) = layer_out.layers.as_mut() {
+            layers.truncate(used);
+        }
     }
     Ok(())
 }
@@ -3001,7 +3363,7 @@ fn state_background_with(
     }
 }
 
-fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CommandList) -> Result<(), BuildError> {
+fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
     let node = ctx.node;
     let rect = node.layout_rect;
     let clip = node.clip_rect;
@@ -3052,17 +3414,17 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CommandList) -> Result
             let font = node.props.font();
             let text_style = node.props.text_style();
             let mut text_clip = clip;
-            if ctx.text.valid {
-                let text_size = ctx.text.size;
+            if ctx.text.valid() {
+                let text_size = ctx.text.size();
                 if node.props.align_cross == Align::Center && inner.h > text_size.height {
                     text_y += ((inner.h - text_size.height) / 2) as i32;
                 } else if node.props.align_cross == Align::End && inner.h > text_size.height {
                     text_y += (inner.h - text_size.height) as i32;
                 }
-                if ctx.text.align == align
-                    && (align == TextAlign::Start || ctx.text.wrap_width == inner.w)
+                if ctx.text.align() == align
+                    && (align == TextAlign::Start || ctx.text.wrap_width() == inner.w)
                 {
-                    let mut rel_ink = ctx.text.rel_ink;
+                    let mut rel_ink = ctx.text.rel_ink();
                     if text_style.underline() || text_style.strikethrough() {
                         rel_ink = rel_ink.union(Rect::new(
                             0,
@@ -3122,7 +3484,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CommandList) -> Result
     }
 }
 
-fn paint_button_node(ctx: BuiltinPaintCtx<'_>, out: &mut CommandList) -> Result<(), BuildError> {
+fn paint_button_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
     let node = ctx.node;
     let part = ctx.part;
     let mut bg = ctx.state_bg();
@@ -3180,8 +3542,9 @@ fn control_content(
     };
     let icon_pos = part.icon_pos().unwrap_or(IconPosition::Left);
     let icon_span = if has_icon { icon_sz + gap_w } else { 0 };
-    let text_w = if text.valid { text.size.width } else { 0 };
-    let text_h = if text.valid { text.size.height } else { 16 };
+    let text_size = text.size();
+    let text_w = if text.valid() { text_size.width } else { 0 };
+    let text_h = if text.valid() { text_size.height } else { 16 };
     let align = node.props.text_align();
 
     let (text_x, text_y, wrap_w, cmd_align, icon_pt) = match icon_pos {
@@ -3274,7 +3637,7 @@ fn control_content(
 
 fn paint_control_content(
     ctx: BuiltinPaintCtx<'_>,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     draw_control_content(ctx, control_content(ctx.node, ctx.part, ctx.text), out)
 }
@@ -3282,7 +3645,7 @@ fn paint_control_content(
 fn draw_control_content(
     ctx: BuiltinPaintCtx<'_>,
     content: ControlContent,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let node = ctx.node;
     let clip = node.clip_rect.intersect(content.inner);
@@ -3314,17 +3677,18 @@ fn draw_control_content(
         }
     }
     let text_style = node.props.text_style();
-    let text_clip = if ctx.text.valid
-        && ctx.text.align == cmd_align
-        && (cmd_align == TextAlign::Start || ctx.text.wrap_width == wrap_w)
+    let text_clip = if ctx.text.valid()
+        && ctx.text.align() == cmd_align
+        && (cmd_align == TextAlign::Start || ctx.text.wrap_width() == wrap_w)
     {
-        let mut rel_ink = ctx.text.rel_ink;
+        let mut rel_ink = ctx.text.rel_ink();
         if text_style.underline() || text_style.strikethrough() {
+            let text_size = ctx.text.size();
             rel_ink = rel_ink.union(Rect::new(
                 0,
                 0,
-                ctx.text.size.width.max(1),
-                ctx.text.size.height.saturating_add(3),
+                text_size.width.max(1),
+                text_size.height.saturating_add(3),
             ));
         }
         clip.intersect(rel_ink.translate(text_x, text_y))
@@ -3354,7 +3718,7 @@ fn paint_toggle_parts(
     ctx: BuiltinPaintCtx<'_>,
     draw_track: bool,
     draw_knob: bool,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let node = ctx.node;
     let rect = node.layout_rect;
@@ -3485,7 +3849,7 @@ fn paint_slider_parts(
     ctx: BuiltinPaintCtx<'_>,
     draw_track: bool,
     draw_knob: bool,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let node = ctx.node;
     let rect = node.layout_rect;
@@ -3598,7 +3962,7 @@ fn paint_slider_parts(
 
 fn paint_progress_bar_node(
     ctx: BuiltinPaintCtx<'_>,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let node = ctx.node;
     let rect = node.layout_rect;
@@ -3690,7 +4054,7 @@ fn paint_progress_bar_node(
 }
 
 fn emit_path_stroke(
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
     path: &'static crate::path::Path<'static>,
     rect: Rect,
     clip: Rect,
@@ -3742,7 +4106,7 @@ fn scale_shadow_with_layer(
 }
 
 fn push_shadow_cmd(
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
     outline: crate::composition::Outline,
     rect: Rect,
     base_radius: u8,
@@ -3788,7 +4152,7 @@ fn emit_focus_outline(
     part: &WidgetPartStyle,
     screen: Rect,
     editing: bool,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let ring = node.props.focus_ring();
     if !ring.enabled || style.layer().is_some_and(|l| l.opacity == 0) {
@@ -3805,6 +4169,36 @@ fn emit_focus_outline(
         let ring_rect = geometry.bounds;
         let ring_radius = geometry.radius.min(255) as u8;
         let ring_col = part.focused_border().unwrap_or(node.props.focus_color);
+        let solid_ring_fill = node.props.bg() == Some(ring_col)
+            || (node.kind == NodeKind::Tab
+                && node.props.checked()
+                && part.indicator_layout().shape == crate::part_style::IndicatorShape::Invert);
+        let stroke_width = if solid_ring_fill && geometry.outer == 0 {
+            1
+        } else if !solid_ring_fill
+            && geometry.outer == 0
+            && ring.offset > 0
+            && width == 1
+            && ring_rect.w >= 8
+            && ring_rect.h >= 8
+        {
+            2
+        } else {
+            width
+        };
+        let need_contrast_moat = !editing
+            && solid_ring_fill
+            && (geometry.outer == 0 || width == 1)
+            && ring_rect.w >= 8
+            && ring_rect.h >= 8;
+        let root_bg = out.root_bg();
+        let contrast_col = if root_bg != ring_col {
+            root_bg
+        } else if node.props.fg != ring_col {
+            node.props.fg
+        } else {
+            crate::geometry::u16_to_rgb565(crate::geometry::rgb565_to_u16(ring_col) ^ 0xFFFF)
+        };
         if let crate::composition::Outline::Path(path, rule) = geometry.shape {
             let outer = geometry.outer as i8;
             let stroke = |outer: i8, width: u8, color| PaintCmd::PathRing {
@@ -3827,10 +4221,19 @@ fn emit_focus_outline(
                 rect: ring_rect,
                 clip: ring_clip,
                 radius: geometry.radius,
-                width,
+                width: stroke_width,
                 color: ring_col,
             })?;
-            if editing {
+            if need_contrast_moat {
+                let sw = u32::from(stroke_width);
+                out.push(PaintCmd::WideRound {
+                    rect: ring_rect.inset(sw, sw, sw, sw),
+                    clip: ring_clip,
+                    radius: geometry.radius.saturating_sub(sw),
+                    width: 1,
+                    color: contrast_col,
+                })?;
+            } else if editing {
                 out.push(PaintCmd::WideRound {
                     rect: ring_rect.inset(1, 1, 1, 1),
                     clip: ring_clip,
@@ -3846,7 +4249,7 @@ fn emit_focus_outline(
                 rect: ring_rect,
                 clip: ring_clip,
                 color: ring_col,
-                width,
+                width: stroke_width,
                 radius: ring_radius,
             })?;
         } else {
@@ -3854,10 +4257,29 @@ fn emit_focus_outline(
                 rect: ring_rect,
                 clip: ring_clip,
                 color: ring_col,
-                width,
+                width: stroke_width,
             })?;
         }
-        if editing {
+        if need_contrast_moat {
+            let sw = u32::from(stroke_width);
+            let inner_rect = ring_rect.inset(sw, sw, sw, sw);
+            if ring_radius != 0 {
+                out.push(PaintCmd::StrokeRoundedRect {
+                    rect: inner_rect,
+                    clip: ring_clip,
+                    color: contrast_col,
+                    width: 1,
+                    radius: ring_radius.saturating_sub(stroke_width),
+                })?;
+            } else {
+                out.push(PaintCmd::StrokeRect {
+                    rect: inner_rect,
+                    clip: ring_clip,
+                    color: contrast_col,
+                    width: 1,
+                })?;
+            }
+        } else if editing {
             let inner_rect = ring_rect.inset(1, 1, 1, 1);
             if ring_radius != 0 {
                 out.push(PaintCmd::StrokeRoundedRect {
@@ -3882,14 +4304,14 @@ fn emit_focus_outline(
 
 fn emit_box_bg_and_border(
     ctx: BuiltinPaintCtx<'_>,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     emit_box_fill(ctx, ctx.state_bg(), out)
 }
 fn emit_box_fill(
     ctx: BuiltinPaintCtx<'_>,
     bg: Option<Rgb565>,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     if ctx.paint_part(
         crate::part_style::WidgetPart::Background,
@@ -4015,7 +4437,7 @@ pub(super) fn emit_surface(
     bg: Option<Rgb565>,
     anims: &AnimPool,
     is_focused_ring: bool,
-    out: &mut CommandList,
+    out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
     let rect = node.layout_rect;
     let clip = node.clip_rect;

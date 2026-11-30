@@ -302,6 +302,91 @@ impl Rotation {
     }
 }
 
+/// Compact 4-byte unsigned dimension pair stored inside fixed-size static pools.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+pub struct CompactSize {
+    pub w: u16,
+    pub h: u16,
+}
+
+impl CompactSize {
+    pub const ZERO: Self = Self { w: 0, h: 0 };
+
+    #[inline]
+    pub const fn from_size(size: Size) -> Self {
+        Self {
+            w: if size.width > u16::MAX as u32 {
+                u16::MAX
+            } else {
+                size.width as u16
+            },
+            h: if size.height > u16::MAX as u32 {
+                u16::MAX
+            } else {
+                size.height as u16
+            },
+        }
+    }
+
+    #[inline]
+    pub const fn to_size(self) -> Size {
+        Size::new(self.w as u32, self.h as u32)
+    }
+}
+
+/// Compact 8-byte signed rectangle stored inside fixed-size static pools.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+pub struct CompactRect {
+    pub x: i16,
+    pub y: i16,
+    pub w: u16,
+    pub h: u16,
+}
+
+impl CompactRect {
+    pub const ZERO: Self = Self {
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 0,
+    };
+
+    #[inline]
+    pub const fn from_rect(rect: Rect) -> Self {
+        Self {
+            x: if rect.x < i16::MIN as i32 {
+                i16::MIN
+            } else if rect.x > i16::MAX as i32 {
+                i16::MAX
+            } else {
+                rect.x as i16
+            },
+            y: if rect.y < i16::MIN as i32 {
+                i16::MIN
+            } else if rect.y > i16::MAX as i32 {
+                i16::MAX
+            } else {
+                rect.y as i16
+            },
+            w: if rect.w > u16::MAX as u32 {
+                u16::MAX
+            } else {
+                rect.w as u16
+            },
+            h: if rect.h > u16::MAX as u32 {
+                u16::MAX
+            } else {
+                rect.h as u16
+            },
+        }
+    }
+
+    #[inline]
+    pub const fn to_rect(self) -> Rect {
+        Rect::new(self.x as i32, self.y as i32, self.w as u32, self.h as u32)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,21 +1,16 @@
 use core::convert::Infallible;
 
 use embedded_graphics::Drawable;
-use embedded_graphics::Pixel;
 use embedded_graphics::draw_target::{DrawTarget, DrawTargetExt};
-use embedded_graphics::geometry::Size;
 use embedded_graphics::pixelcolor::Rgb565;
-use embedded_graphics::primitives::{
-    Circle, ContainsPoint, Line, Primitive, PrimitiveStyle, Rectangle, Triangle,
-};
 use liuli_core::geometry::{Point, Rect, rgb565_to_u16};
 use liuli_core::paint::{CommandList, PaintCmd, SceneResources};
 use liuli_core::view::{FontId, IconKind, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags};
 use liuli_text::{
-    FontProvider, FontSet, GlyphEncoding, GlyphFormat, LineDecor, ProviderLayoutStyle,
-    TextLayoutOptions, TextLayoutStyle, a2_pixel, blend_rgb565_a4_u16, blend_rgb565_a8_u16,
-    blend_rgb565_lcd_a4_u16, gamma_remap_a4, gamma_remap_a8, lcd_rgb_pixel,
-    visit_layout_glyphs_provider, visit_layout_glyphs_styled,
+    FontProvider, FontSet, GlyphEncoding, GlyphFormat, LayoutEvent, LineDecor, ProviderLayoutEvent,
+    ProviderLayoutStyle, TextLayoutOptions, TextLayoutStyle, a2_pixel, blend_rgb565_a4_u16,
+    blend_rgb565_a8_u16, blend_rgb565_lcd_a4_u16, gamma_remap_a4, gamma_remap_a8, lcd_rgb_pixel,
+    visit_layout_events_provider, visit_layout_events_styled,
 };
 
 use crate::band::BandTarget;
@@ -38,17 +33,36 @@ where
     drawable.draw(&mut clipped)
 }
 
+#[inline]
+const fn circle_threshold(diameter: u32) -> u32 {
+    if diameter <= 4 {
+        diameter * diameter - diameter / 2
+    } else {
+        diameter * diameter
+    }
+}
+
+#[inline]
+fn circle_contains_rel(diameter: u32, rx: u32, ry: u32) -> bool {
+    if diameter == 0 {
+        return false;
+    }
+    let center_2x = (diameter - 1) as i32;
+    let dx = 2 * rx as i32 - center_2x;
+    let dy = 2 * ry as i32 - center_2x;
+    ((dx * dx + dy * dy) as u32) < circle_threshold(diameter)
+}
+
 /// Inset of the two equal corners at this distance from the nearest horizontal edge.
-/// Probe the same pixel-centre circle used by embedded-graphics for equal radii.
 fn corner_inset(radius: u32, edge_y: u32) -> u32 {
     if edge_y >= radius {
         return 0;
     }
-    let circle = Circle::new(Point::zero(), radius * 2);
+    let diameter = radius * 2;
     let (mut lo, mut hi) = (0, radius);
     while lo < hi {
         let mid = (lo + hi) / 2;
-        if circle.contains(Point::new(mid as i32, edge_y as i32)) {
+        if circle_contains_rel(diameter, mid, edge_y) {
             hi = mid;
         } else {
             lo = mid + 1;
@@ -99,7 +113,11 @@ fn draw_round_rows(
             {
                 let start = offset + (a - left) as usize;
                 let len = (b - a) as usize;
-                if alpha >= 15 {
+                if alpha == liuli_core::paint::INVERT_ALPHA {
+                    for p in &mut target.words_mut()[start..start + len] {
+                        *p ^= 0xFFFF;
+                    }
+                } else if alpha >= 15 {
                     target.words_mut()[start..start + len].fill(raw);
                     target.set_opaque_span(start, len);
                 } else {
@@ -367,17 +385,9 @@ impl<G: liuli_text::storage::GlyphPixels> BandTextSource for LegacyTextSource<'_
         let draw_decor = style.underline() || style.strikethrough();
         let perceptual = style.gamma() == TextGamma::Perceptual;
         let subpixel = style.subpixel();
-        let mut decors = [LineDecor {
-            line: 0,
-            x_start: 0,
-            x_end: 0,
-            baseline_y: 0,
-            ascent: 0,
-        }; 32];
-        let mut decor_count = 0usize;
         let mut resource_error: Option<Self::Error> = None;
 
-        visit_layout_glyphs_styled(
+        visit_layout_events_styled(
             font,
             s,
             TextLayoutOptions {
@@ -393,88 +403,86 @@ impl<G: liuli_text::storage::GlyphPixels> BandTextSource for LegacyTextSource<'_
                 fallback: fallback_face,
                 vis_y,
             },
-            |pg| {
-                if resource_error.is_some() {
-                    return;
-                }
-                let gx = pos.x.saturating_add(pg.x);
-                let gy = pos.y.saturating_add(pg.y);
-                let gw = pg.glyph.metrics.width;
-                let gh = pg.glyph.metrics.height;
-                if gw == 0 || gh == 0 {
-                    return;
-                }
-                let g_rect = Rect::new(gx, gy, gw as u32, gh as u32);
-                let vis = g_rect.intersect(width_limit_clip);
-                if vis.is_empty() {
-                    return;
-                }
-                let data = if pg.from_fallback {
-                    pg.glyph.data
-                } else {
-                    match self.glyphs.pixels(font_id, pg.glyph) {
-                        Ok(bytes) => {
-                            let needed = if pg.encoding == GlyphEncoding::Rle {
-                                1
-                            } else {
-                                pg.format.row_bytes(gw)
-                                    * usize::from(gh)
-                                    * usize::from(font.subpixel_phases())
-                            };
-                            if bytes.len() < needed {
-                                resource_error = Some(GlyphReadError::Short {
-                                    needed,
-                                    actual: bytes.len(),
-                                });
+            |ev| match ev {
+                LayoutEvent::Glyph(pg) => {
+                    if resource_error.is_some() {
+                        return;
+                    }
+                    let gx = pos.x.saturating_add(pg.x);
+                    let gy = pos.y.saturating_add(pg.y);
+                    let gw = pg.glyph.metrics.width;
+                    let gh = pg.glyph.metrics.height;
+                    if gw == 0 || gh == 0 {
+                        return;
+                    }
+                    let g_rect = Rect::new(gx, gy, gw as u32, gh as u32);
+                    let vis = g_rect.intersect(width_limit_clip);
+                    if vis.is_empty() {
+                        return;
+                    }
+                    let data = if pg.from_fallback {
+                        pg.glyph.data
+                    } else {
+                        match self.glyphs.pixels(font_id, pg.glyph) {
+                            Ok(bytes) => {
+                                let needed = if pg.encoding == GlyphEncoding::Rle {
+                                    1
+                                } else {
+                                    pg.format.row_bytes(gw)
+                                        * usize::from(gh)
+                                        * usize::from(font.subpixel_phases())
+                                };
+                                if bytes.len() < needed {
+                                    resource_error = Some(GlyphReadError::Short {
+                                        needed,
+                                        actual: bytes.len(),
+                                    });
+                                    return;
+                                }
+                                bytes
+                            }
+                            Err(e) => {
+                                resource_error = Some(GlyphReadError::Source(e));
                                 return;
                             }
-                            bytes
                         }
-                        Err(e) => {
-                            resource_error = Some(GlyphReadError::Source(e));
-                            return;
-                        }
+                    };
+                    blit_decoded_glyph(
+                        target,
+                        band_rect,
+                        stride,
+                        vis,
+                        gx,
+                        gy,
+                        gw,
+                        gh,
+                        pg.phase,
+                        pg.format,
+                        pg.encoding,
+                        subpixel,
+                        fg_raw,
+                        perceptual,
+                        data,
+                    );
+                }
+                LayoutEvent::Line(dec) => {
+                    if resource_error.is_none() && draw_decor {
+                        draw_line_decor(
+                            target,
+                            pos,
+                            width_limit_clip,
+                            band_rect,
+                            stride,
+                            fg_raw,
+                            style,
+                            dec,
+                        );
                     }
-                };
-                blit_decoded_glyph(
-                    target,
-                    band_rect,
-                    stride,
-                    vis,
-                    gx,
-                    gy,
-                    gw,
-                    gh,
-                    pg.phase,
-                    pg.format,
-                    pg.encoding,
-                    subpixel,
-                    fg_raw,
-                    perceptual,
-                    data,
-                );
-            },
-            |dec| {
-                if draw_decor && decor_count < decors.len() {
-                    decors[decor_count] = dec;
-                    decor_count += 1;
                 }
             },
         );
         if let Some(e) = resource_error {
             return Err(e);
-        }
-        for &dec in &decors[..decor_count] {
-            draw_line_decor(
-                target,
-                pos,
-                width_limit_clip,
-                band_rect,
-                stride,
-                fg_raw,
-                style,
-                dec,
-            );
         }
         Ok(())
     }
@@ -513,17 +521,9 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
         let draw_decor = style.underline() || style.strikethrough();
         let perceptual = style.gamma() == TextGamma::Perceptual;
         let subpixel = style.subpixel();
-        let mut decors = [LineDecor {
-            line: 0,
-            x_start: 0,
-            x_end: 0,
-            baseline_y: 0,
-            ascent: 0,
-        }; 32];
-        let mut decor_count = 0usize;
         let mut fetch_err: Option<F::Error> = None;
 
-        visit_layout_glyphs_provider(
+        visit_layout_events_provider(
             self.fonts,
             font_id,
             s,
@@ -539,57 +539,55 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
                 line_spacing,
                 vis_y,
             },
-            |pg| {
-                if fetch_err.is_some() {
-                    return;
+            |ev| match ev {
+                ProviderLayoutEvent::Glyph(pg) => {
+                    if fetch_err.is_some() {
+                        return;
+                    }
+                    let gx = pos.x.saturating_add(pg.x);
+                    let gy = pos.y.saturating_add(pg.y);
+                    let gw = pg.metrics.width;
+                    let gh = pg.metrics.height;
+                    if gw == 0 || gh == 0 {
+                        return;
+                    }
+                    let g_rect = Rect::new(gx, gy, gw as u32, gh as u32);
+                    let vis = g_rect.intersect(width_limit_clip);
+                    if vis.is_empty() {
+                        return;
+                    }
+                    if let Err(e) = self.fonts.with_glyph_bytes(
+                        font_id,
+                        pg.from_fallback,
+                        pg.metrics,
+                        |data, enc| {
+                            blit_decoded_glyph(
+                                target, band_rect, stride, vis, gx, gy, gw, gh, pg.phase,
+                                pg.format, enc, subpixel, fg_raw, perceptual, data,
+                            );
+                        },
+                    ) {
+                        fetch_err = Some(e);
+                    }
                 }
-                let gx = pos.x.saturating_add(pg.x);
-                let gy = pos.y.saturating_add(pg.y);
-                let gw = pg.metrics.width;
-                let gh = pg.metrics.height;
-                if gw == 0 || gh == 0 {
-                    return;
-                }
-                let g_rect = Rect::new(gx, gy, gw as u32, gh as u32);
-                let vis = g_rect.intersect(width_limit_clip);
-                if vis.is_empty() {
-                    return;
-                }
-                if let Err(e) = self.fonts.with_glyph_bytes(
-                    font_id,
-                    pg.from_fallback,
-                    pg.metrics,
-                    |data, enc| {
-                        blit_decoded_glyph(
-                            target, band_rect, stride, vis, gx, gy, gw, gh, pg.phase, pg.format,
-                            enc, subpixel, fg_raw, perceptual, data,
+                ProviderLayoutEvent::Line(dec) => {
+                    if fetch_err.is_none() && draw_decor {
+                        draw_line_decor(
+                            target,
+                            pos,
+                            width_limit_clip,
+                            band_rect,
+                            stride,
+                            fg_raw,
+                            style,
+                            dec,
                         );
-                    },
-                ) {
-                    fetch_err = Some(e);
-                }
-            },
-            |dec| {
-                if draw_decor && decor_count < decors.len() {
-                    decors[decor_count] = dec;
-                    decor_count += 1;
+                    }
                 }
             },
         )?;
         if let Some(e) = fetch_err {
             return Err(e);
-        }
-        for &dec in &decors[..decor_count] {
-            draw_line_decor(
-                target,
-                pos,
-                width_limit_clip,
-                band_rect,
-                stride,
-                fg_raw,
-                style,
-                dec,
-            );
         }
         Ok(())
     }
@@ -854,11 +852,15 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
             && next + 1 < group_end
             && next_mask(cmds, next + 1, group_end) == group_end
             && cmds.cmds[next + 1..group_end].iter().all(|c| {
-                !matches!(c, PaintCmd::Overlay { .. } | PaintCmd::Group { .. })
-                    && (matches!(c, PaintCmd::PathEdges { .. } | PaintCmd::Empty) || {
-                        let b = c.bounds().intersect(band_rect);
-                        b.is_empty() || rect_contains(area, b)
-                    })
+                !matches!(
+                    c,
+                    PaintCmd::Overlay { .. }
+                        | PaintCmd::RoundedOverlay { .. }
+                        | PaintCmd::Group { .. }
+                ) && (matches!(c, PaintCmd::PathEdges { .. } | PaintCmd::Empty) || {
+                    let b = c.bounds().intersect(band_rect);
+                    b.is_empty() || rect_contains(area, b)
+                })
             }) {
             match cmds.cmds[next + 1] {
                 PaintCmd::FillRect {
@@ -912,7 +914,9 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
             if !clip_content {
                 return true;
             }
-            if let liuli_core::composition::Outline::Path(path, rule) = outline {
+            if liuli_core::capacity::PATHS
+                && let liuli_core::composition::Outline::Path(path, rule) = outline
+            {
                 liuli_core::path::row_is_opaque(
                     liuli_core::path::EdgeIter::from_slice(path.edges),
                     rect,
@@ -1294,6 +1298,7 @@ fn paint_mask_tile<R: SceneResources + ?Sized, T: BandTextSource, A: crate::acce
                 slot, composition, ..
             } = gmask
                 && composition.clip_content
+                && liuli_core::capacity::PATHS
                 && let liuli_core::composition::Outline::Path(path, rule) =
                     liuli_core::composition::body_outline(
                         resources.geometry(slot),
@@ -1392,7 +1397,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
         if let PaintCmd::Group { end, .. } = *cmd {
             cursor = usize::from(end).clamp(cursor, range.end);
         }
-        if let PaintCmd::MaskGroup { end, .. } | PaintCmd::RevealGroup { end, .. } = *cmd {
+        if let PaintCmd::MaskGroup { end, .. } = *cmd {
+            cursor = usize::from(end).clamp(cursor, range.end)
+        }
+        #[cfg(feature = "surfaces")]
+        if let PaintCmd::RevealGroup { end, .. } = *cmd {
             cursor = usize::from(end).clamp(cursor, range.end)
         }
         if let PaintCmd::PathRun { chunks, .. } = *cmd {
@@ -1493,8 +1502,8 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     smooth,
                 );
             }
-            #[cfg(not(feature = "surfaces"))]
-            PaintCmd::SmoothRoundedRect { .. } => {}
+            PaintCmd::StaticPath { .. } | PaintCmd::PathRun { .. }
+                if !liuli_core::capacity::PATHS => {}
             PaintCmd::StaticPath {
                 rect,
                 clip,
@@ -1527,10 +1536,10 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 color,
                 alpha,
             ),
-            PaintCmd::WideRoundShadow { .. }
-            | PaintCmd::OutlineShadow { .. }
-            | PaintCmd::Shadow { .. }
+            PaintCmd::WideRoundShadow { .. } | PaintCmd::Shadow { .. }
                 if !liuli_core::capacity::SHADOWS => {}
+            PaintCmd::OutlineShadow { .. }
+                if !liuli_core::capacity::SHADOWS || !liuli_core::capacity::PATHS => {}
             PaintCmd::Icon { .. } if !liuli_core::capacity::ICONS => {}
             PaintCmd::Sparkline { .. } if liuli_core::capacity::MAX_SPARKLINES == 0 => {}
             PaintCmd::WideRoundShadow {
@@ -1558,7 +1567,9 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 shadow,
                 crate::composition::ShadowCaster::Path(*path, rule),
             ),
-            PaintCmd::MaskGroup { .. } | PaintCmd::RevealGroup { .. } => {}
+            PaintCmd::MaskGroup { .. } => {}
+            #[cfg(feature = "surfaces")]
+            PaintCmd::RevealGroup { .. } => {}
             PaintCmd::Shadow {
                 rect,
                 clip,
@@ -1697,6 +1708,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                         if c.shadow_source == liuli_core::composition::ShadowSource::Outline
                             && cache.style.projection.0 == 0
                             && cache.style.scale_permille == 1000
+                            && liuli_core::capacity::PATHS
                             && let liuli_core::composition::Outline::Path(path, rule) = c.outline
                         {
                             crate::composition::coverage_shadow_caster(
@@ -1991,7 +2003,14 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 let y0 = (eff.y - band_rect.y) as usize;
                 let y1 = y0 + eff.h as usize;
 
-                if alpha >= 15 {
+                if alpha == liuli_core::paint::INVERT_ALPHA {
+                    for ly in y0..y1 {
+                        let row_start = ly * stride;
+                        for p in &mut target.words_mut()[row_start + x0..row_start + x1] {
+                            *p ^= 0xFFFF;
+                        }
+                    }
+                } else if alpha >= 15 {
                     let raw = rgb565_to_u16(color);
                     let has_alpha = target.has_alpha();
                     for ly in y0..y1 {
@@ -2252,8 +2271,6 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     alpha,
                 );
             }
-            #[cfg(not(feature = "surfaces"))]
-            PaintCmd::RadialGradient { .. } | PaintCmd::GradientBorder { .. } => {}
         }
     }
 
@@ -2331,24 +2348,291 @@ pub fn map_sparkline_point(
     min: i16,
     max: i16,
 ) -> Point {
-    let w_span = (rect.w as i64).saturating_sub(1);
-    let h_span = (rect.h as i64).saturating_sub(1);
-    let x = if total <= 1 || w_span <= 0 {
-        rect.x + (w_span.max(0) / 2) as i32
+    let w_span = rect.w.saturating_sub(1);
+    let h_span = rect.h.saturating_sub(1);
+    let x = if total <= 1 || w_span == 0 {
+        rect.x + (w_span / 2) as i32
     } else {
-        rect.x + ((idx as i64 * w_span) / ((total - 1) as i64)) as i32
+        let mut i = idx.min(total - 1) as u32;
+        let mut denom = (total - 1) as u32;
+        let mut w = w_span.min(u16::MAX as u32);
+        while i > u16::MAX as u32 || denom > u16::MAX as u32 {
+            i >>= 1;
+            denom >>= 1;
+            w = (w + 1).max(1);
+        }
+        rect.x + ((i * w) / denom.max(1)) as i32
     };
-    let y = if h_span <= 0 {
+    let y = if h_span == 0 {
         rect.y
     } else if min >= max {
         rect.y + (h_span / 2) as i32
     } else {
-        let span = max as i64 - min as i64;
-        let clamped = (sample as i64).clamp(min as i64, max as i64);
-        let num = (max as i64 - clamped) * h_span + span / 2;
+        let h_clamped = h_span.min(u16::MAX as u32);
+        let span = max.abs_diff(min) as u32;
+        let clamped = sample.clamp(min, max);
+        let diff = max.abs_diff(clamped) as u32;
+        let num = diff * h_clamped + span / 2;
         rect.y + (num / span) as i32
     };
     Point::new(x, y)
+}
+
+#[inline]
+fn put_clipped_pixel(target: &mut BandTarget<'_>, clip_band: Rect, x: i32, y: i32, raw: u16) {
+    if x >= clip_band.x
+        && x < clip_band.x + clip_band.w as i32
+        && y >= clip_band.y
+        && y < clip_band.y + clip_band.h as i32
+    {
+        let band = target.band_rect();
+        let idx = ((y - band.y) as usize) * (band.w as usize) + (x - band.x) as usize;
+        target.words_mut()[idx] = raw;
+        target.set_opaque_span(idx, 1);
+    }
+}
+
+#[derive(Copy, Clone)]
+struct LineStep {
+    err_thresh: i32,
+    err_major: i32,
+    err_minor: i32,
+    step_major: Point,
+    step_minor: Point,
+}
+
+impl LineStep {
+    #[inline]
+    fn new(start: Point, end: Point) -> Self {
+        let dx = end.x - start.x;
+        let dy = end.y - start.y;
+        let sx = if dx >= 0 { 1 } else { -1 };
+        let sy = if dy >= 0 { 1 } else { -1 };
+        let ax = dx.abs();
+        let ay = dy.abs();
+        if ay >= ax {
+            Self {
+                err_thresh: ay,
+                err_major: 2 * ax,
+                err_minor: 2 * ay,
+                step_major: Point::new(0, sy),
+                step_minor: Point::new(sx, 0),
+            }
+        } else {
+            Self {
+                err_thresh: ax,
+                err_major: 2 * ay,
+                err_minor: 2 * ax,
+                step_major: Point::new(sx, 0),
+                step_minor: Point::new(0, sy),
+            }
+        }
+    }
+
+    #[inline]
+    fn increase_error(&self, err: &mut i32) -> bool {
+        *err += self.err_major;
+        if *err > self.err_thresh {
+            *err -= self.err_minor;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    fn decrease_error(&self, err: &mut i32) -> bool {
+        *err -= self.err_major;
+        if *err <= -self.err_thresh {
+            *err += self.err_minor;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    const fn mirror_extra_points(&self) -> bool {
+        if self.step_major.x != 0 {
+            self.step_major.x == self.step_minor.y
+        } else {
+            self.step_major.y == -self.step_minor.x
+        }
+    }
+}
+
+#[derive(Copy, Clone)]
+struct BresenhamCursor {
+    pt: Point,
+    err: i32,
+}
+
+impl BresenhamCursor {
+    #[inline]
+    fn step(&mut self, p: &LineStep) -> Point {
+        if self.err > p.err_thresh {
+            self.pt += p.step_minor;
+            self.err -= p.err_minor;
+        }
+        let out = self.pt;
+        self.pt += p.step_major;
+        self.err += p.err_major;
+        out
+    }
+
+    #[inline]
+    fn next_all(&mut self, p: &LineStep) -> (Point, bool) {
+        let mut out = self.pt;
+        if self.err > p.err_thresh {
+            self.pt += p.step_minor;
+            self.err -= p.err_minor;
+            if p.mirror_extra_points() {
+                out += p.step_minor;
+                out -= p.step_major;
+            }
+            (out, true)
+        } else {
+            self.pt += p.step_major;
+            self.err += p.err_major;
+            (out, false)
+        }
+    }
+
+    #[inline]
+    fn previous_all(&mut self, p: &LineStep) -> (Point, bool) {
+        let mut out = self.pt;
+        if self.err <= -p.err_thresh {
+            self.pt -= p.step_minor;
+            self.err += p.err_minor;
+            if !p.mirror_extra_points() {
+                out -= p.step_minor;
+                out += p.step_major;
+            }
+            (out, true)
+        } else {
+            self.pt -= p.step_major;
+            self.err -= p.err_major;
+            (out, false)
+        }
+    }
+}
+
+fn draw_clipped_line(
+    target: &mut BandTarget<'_>,
+    eff_clip: Rect,
+    p0: Point,
+    p1: Point,
+    color: Rgb565,
+    width: u32,
+) {
+    if width == 0 {
+        return;
+    }
+    let clip_band = eff_clip.intersect(target.band_rect());
+    if clip_band.is_empty() {
+        return;
+    }
+    let raw = rgb565_to_u16(color);
+    let major_len = (p1.x - p0.x).abs().max((p1.y - p0.y).abs()) as u32 + 1;
+    let (l0, l1) = if p0 == p1 {
+        (Point::zero(), Point::new(1, 0))
+    } else {
+        (p0, p1)
+    };
+    let parallel_params = LineStep::new(l0, l1);
+    if width == 1 {
+        let mut cur = BresenhamCursor { pt: p0, err: 0 };
+        for _ in 0..major_len {
+            let pt = cur.step(&parallel_params);
+            put_clipped_pixel(target, clip_band, pt.x, pt.y, raw);
+        }
+        return;
+    }
+
+    let delta = l1 - l0;
+    let perp_params = LineStep::new(Point::zero(), Point::new(delta.y, -delta.x));
+    let len_sq = i64::from(delta.x) * i64::from(delta.x) + i64::from(delta.y) * i64::from(delta.y);
+    let thick_thresh = i64::from(width.saturating_mul(2))
+        .pow(2)
+        .saturating_mul(len_sq);
+    let mut thick_acc = i64::from((parallel_params.err_minor + parallel_params.err_major) / 2);
+    let flip = perp_params.step_minor == -parallel_params.step_major;
+
+    let mut left = BresenhamCursor { pt: p0, err: 0 };
+    let mut left_err = 0i32;
+    let mut right = BresenhamCursor { pt: p0, err: 0 };
+    let mut right_err = 0i32;
+
+    let advance_side = |is_left: bool,
+                        left: &mut BresenhamCursor,
+                        left_err: &mut i32,
+                        right: &mut BresenhamCursor,
+                        right_err: &mut i32| {
+        let (cursor, err, decrease_error) = if is_left {
+            (left, left_err, flip)
+        } else {
+            (right, right_err, !flip)
+        };
+        loop {
+            let (pt, is_extra) = if is_left {
+                cursor.next_all(&perp_params)
+            } else {
+                cursor.previous_all(&perp_params)
+            };
+            if !is_extra {
+                return (pt, *err, false);
+            }
+            if decrease_error {
+                let before = *err;
+                if parallel_params.decrease_error(err) {
+                    return (pt, before, true);
+                }
+            } else if parallel_params.increase_error(err) {
+                return (pt, *err, true);
+            }
+        }
+    };
+
+    // Skip center line, matching ThickPoints / ParallelsIterator::new.
+    let _ = advance_side(true, &mut left, &mut left_err, &mut right, &mut right_err);
+    let mut next_left = false;
+
+    while thick_acc.saturating_mul(thick_acc) <= thick_thresh {
+        let (pt, init_err, is_extra) = advance_side(
+            next_left,
+            &mut left,
+            &mut left_err,
+            &mut right,
+            &mut right_err,
+        );
+        let len = if is_extra {
+            thick_acc += i64::from(perp_params.err_major);
+            major_len.saturating_sub(1)
+        } else {
+            thick_acc += i64::from(perp_params.err_minor);
+            major_len
+        };
+        let mut cur = BresenhamCursor { pt, err: init_err };
+        for _ in 0..len {
+            let p = cur.step(&parallel_params);
+            put_clipped_pixel(target, clip_band, p.x, p.y, raw);
+        }
+        next_left = !next_left;
+    }
+}
+
+#[inline]
+fn circle_span_left(ox: i32, oy: i32, diameter: u32, y: i32) -> Option<(i32, i32)> {
+    if diameter == 0 || y < oy || y >= oy + diameter as i32 {
+        return None;
+    }
+    let ry = (y - oy) as u32;
+    for rx in 0..diameter {
+        if circle_contains_rel(diameter, rx, ry) {
+            return Some((ox + rx as i32, ox + (diameter - rx) as i32));
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2373,15 +2657,14 @@ fn draw_sparkline(
     let n = samples.len();
     if n == 1 {
         let p = map_sparkline_point(rect, 0, 1, samples[0], min, max);
-        let _ = draw_eg(target, eff_clip, &Pixel(p, color));
+        put_clipped_pixel(target, band_clip, p.x, p.y, rgb565_to_u16(color));
         return;
     }
-    let style = PrimitiveStyle::with_stroke(color, stroke_width.max(1) as u32);
+    let width = u32::from(stroke_width.max(1));
     let mut prev = map_sparkline_point(rect, 0, n, samples[0], min, max);
     for (i, &val) in samples.iter().enumerate().skip(1) {
         let next = map_sparkline_point(rect, i, n, val, min, max);
-        let seg = Line::new(prev, next).into_styled(style);
-        let _ = draw_eg(target, eff_clip, &seg);
+        draw_clipped_line(target, eff_clip, prev, next, color, width);
         prev = next;
     }
 }
@@ -2406,14 +2689,17 @@ fn draw_icon_line(
     y0: i32,
     x1: i32,
     y1: i32,
-    style: PrimitiveStyle<Rgb565>,
+    color: Rgb565,
+    width: u32,
 ) {
-    let l = Line::new(
+    draw_clipped_line(
+        target,
+        eff_clip,
         Point::new(icon_sx(rect, x0), icon_sy(rect, y0)),
         Point::new(icon_sx(rect, x1), icon_sy(rect, y1)),
-    )
-    .into_styled(style);
-    let _ = draw_eg(target, eff_clip, &l);
+        color,
+        width,
+    );
 }
 
 #[inline]
@@ -2422,7 +2708,8 @@ fn draw_icon_segs(
     rect: Rect,
     eff_clip: Rect,
     segs: &[[u8; 4]],
-    style: PrimitiveStyle<Rgb565>,
+    color: Rgb565,
+    width: u32,
 ) {
     for &[x0, y0, x1, y1] in segs {
         draw_icon_line(
@@ -2433,7 +2720,8 @@ fn draw_icon_segs(
             i32::from(y0),
             i32::from(x1),
             i32::from(y1),
-            style,
+            color,
+            width,
         );
     }
 }
@@ -2446,20 +2734,21 @@ fn draw_icon_box(
     clip: Rect,
     bounds: [i32; 4],
     minimum: i32,
-    style: PrimitiveStyle<Rgb565>,
+    color: Rgb565,
+    filled: bool,
 ) {
     let [x, y, right, bottom] = bounds;
     let origin = Point::new(icon_sx(rect, x), icon_sy(rect, y));
-    let size = Size::new(
-        (icon_sx(rect, right) - origin.x).max(minimum) as u32,
-        (icon_sy(rect, bottom) - origin.y).max(minimum) as u32,
-    );
-    let _ = draw_eg(
-        target,
-        clip,
-        &Rectangle::new(origin, size).into_styled(style),
-    );
+    let w = (icon_sx(rect, right) - origin.x).max(minimum) as u32;
+    let h = (icon_sy(rect, bottom) - origin.y).max(minimum) as u32;
+    let box_rect = Rect::new(origin.x, origin.y, w, h);
+    if filled {
+        draw_round_rows(target, box_rect, clip, 0, Some(color), None, 0, 15);
+    } else {
+        draw_rect_stroke(target, box_rect, clip, color, 1);
+    }
 }
+
 #[inline(never)]
 fn draw_icon_circle(
     target: &mut BandTarget<'_>,
@@ -2467,14 +2756,92 @@ fn draw_icon_circle(
     clip: Rect,
     origin: [i32; 2],
     diameter: u32,
-    style: PrimitiveStyle<Rgb565>,
+    color: Rgb565,
+    filled: bool,
 ) {
-    let point = Point::new(icon_sx(rect, origin[0]), icon_sy(rect, origin[1]));
-    let _ = draw_eg(
-        target,
-        clip,
-        &Circle::new(point, diameter).into_styled(style),
-    );
+    if diameter == 0 {
+        return;
+    }
+    let band = target.band_rect();
+    let clip_band = clip.intersect(band);
+    if clip_band.is_empty() {
+        return;
+    }
+    let ox = icon_sx(rect, origin[0]);
+    let oy = icon_sy(rect, origin[1]);
+    let y0 = oy.max(clip_band.y);
+    let y1 = (oy + diameter as i32).min(clip_band.y + clip_band.h as i32);
+    if y0 >= y1 {
+        return;
+    }
+    let raw = rgb565_to_u16(color);
+    let stride = band.w as usize;
+    for y in y0..y1 {
+        let Some((sx0, sx1)) = circle_span_left(ox, oy, diameter, y) else {
+            continue;
+        };
+        if filled || diameter <= 2 {
+            draw_h_span(target, band, stride, clip_band, sx0, sx1, y, raw);
+        } else if let Some((ix0, ix1)) = circle_span_left(ox + 1, oy + 1, diameter - 2, y) {
+            draw_h_span(target, band, stride, clip_band, sx0, ix0, y, raw);
+            draw_h_span(target, band, stride, clip_band, ix1, sx1, y, raw);
+        } else {
+            draw_h_span(target, band, stride, clip_band, sx0, sx1, y, raw);
+        }
+    }
+}
+
+fn fill_triangle_clipped(
+    target: &mut BandTarget<'_>,
+    eff_clip: Rect,
+    p0: Point,
+    p1: Point,
+    p2: Point,
+    color: Rgb565,
+) {
+    let band = target.band_rect();
+    let clip_band = eff_clip.intersect(band);
+    if clip_band.is_empty() {
+        return;
+    }
+    let min_y = p0.y.min(p1.y).min(p2.y);
+    let max_y = p0.y.max(p1.y).max(p2.y);
+    let y0 = min_y.max(clip_band.y);
+    let y1 = max_y.min(clip_band.y + clip_band.h as i32 - 1);
+    if y0 > y1 {
+        return;
+    }
+    let raw = rgb565_to_u16(color);
+    let stride = band.w as usize;
+    let edges = [(p0, p1), (p1, p2), (p2, p0)];
+    for y in y0..=y1 {
+        let mut x_min = i32::MAX;
+        let mut x_max = i32::MIN;
+        for &(a, b) in &edges {
+            let (lo, hi) = if a.y <= b.y { (a, b) } else { (b, a) };
+            if y < lo.y || y > hi.y {
+                continue;
+            }
+            if lo.y == hi.y {
+                x_min = x_min.min(lo.x.min(hi.x));
+                x_max = x_max.max(lo.x.max(hi.x));
+            } else {
+                let den = hi.y - lo.y;
+                let num = (y - lo.y) * (hi.x - lo.x);
+                let dx = if num >= 0 {
+                    (num + den / 2) / den
+                } else {
+                    (num - den / 2) / den
+                };
+                let x = lo.x + dx;
+                x_min = x_min.min(x);
+                x_max = x_max.max(x);
+            }
+        }
+        if x_min <= x_max {
+            draw_h_span(target, band, stride, clip_band, x_min, x_max + 1, y, raw);
+        }
+    }
 }
 
 #[inline(never)]
@@ -2487,13 +2854,11 @@ fn draw_icon(target: &mut BandTarget<'_>, rect: Rect, clip: Rect, kind: IconKind
         return;
     }
     let sw = |u: i32| ((u * (rect.w as i32)) / 14).max(1) as u32;
-    let stroke =
-        PrimitiveStyle::with_stroke(color, if rect.w >= 10 && rect.h >= 10 { 2 } else { 1 });
-    let thin = PrimitiveStyle::with_stroke(color, 1);
-    let fill = PrimitiveStyle::with_fill(color);
+    let stroke_w = if rect.w >= 10 && rect.h >= 10 { 2 } else { 1 };
 
     const CHEVRON_R: [[u8; 4]; 2] = [[4, 3, 10, 7], [10, 7, 4, 11]];
     const CHECK: [[u8; 4]; 2] = [[2, 7, 6, 11], [6, 11, 12, 3]];
+    const WARNING: [[u8; 4]; 4] = [[7, 1, 1, 12], [1, 12, 12, 12], [12, 12, 7, 1], [7, 5, 7, 8]];
     const BELL: [[u8; 4]; 9] = [
         [5, 2, 9, 2],
         [4, 3, 4, 8],
@@ -2558,42 +2923,36 @@ fn draw_icon(target: &mut BandTarget<'_>, rect: Rect, clip: Rect, kind: IconKind
     const ERROR_X: [[u8; 4]; 2] = [[5, 5, 9, 9], [9, 5, 5, 9]];
     const PAUSE: [[u8; 4]; 2] = [[4, 3, 4, 11], [10, 3, 10, 11]];
 
+    let raw = rgb565_to_u16(color);
+    let band_clip = eff_clip.intersect(target.band_rect());
+
     match kind {
         IconKind::None | IconKind::Custom => {}
-        IconKind::ChevronRight => draw_icon_segs(target, rect, eff_clip, &CHEVRON_R, stroke),
-        IconKind::Check => draw_icon_segs(target, rect, eff_clip, &CHECK, stroke),
+        IconKind::ChevronRight => {
+            draw_icon_segs(target, rect, eff_clip, &CHEVRON_R, color, stroke_w)
+        }
+        IconKind::Check => draw_icon_segs(target, rect, eff_clip, &CHECK, color, stroke_w),
         IconKind::Warning => {
-            let tri = Triangle::new(
-                Point::new(icon_sx(rect, 7), icon_sy(rect, 1)),
-                Point::new(icon_sx(rect, 1), icon_sy(rect, 12)),
-                Point::new(icon_sx(rect, 12), icon_sy(rect, 12)),
-            )
-            .into_styled(thin);
-            let _ = draw_eg(target, eff_clip, &tri);
-            draw_icon_line(target, rect, eff_clip, 7, 5, 7, 8, thin);
-            let _ = draw_eg(
-                target,
-                eff_clip,
-                &Pixel(Point::new(icon_sx(rect, 7), icon_sy(rect, 10)), color),
-            );
+            draw_icon_segs(target, rect, eff_clip, &WARNING, color, 1);
+            put_clipped_pixel(target, band_clip, icon_sx(rect, 7), icon_sy(rect, 10), raw);
         }
         IconKind::Sliders => {
-            draw_icon_line(target, rect, eff_clip, 1, 4, 12, 4, thin);
-            draw_icon_line(target, rect, eff_clip, 1, 9, 12, 9, thin);
+            draw_icon_line(target, rect, eff_clip, 1, 4, 12, 4, color, 1);
+            draw_icon_line(target, rect, eff_clip, 1, 9, 12, 9, color, 1);
             let d = sw(4).max(2);
-            draw_icon_circle(target, rect, eff_clip, [3, 2], d, fill);
-            draw_icon_circle(target, rect, eff_clip, [7, 7], d, fill);
+            draw_icon_circle(target, rect, eff_clip, [3, 2], d, color, true);
+            draw_icon_circle(target, rect, eff_clip, [7, 7], d, color, true);
         }
-        IconKind::Bell => draw_icon_segs(target, rect, eff_clip, &BELL, thin),
-        IconKind::Moon => draw_icon_segs(target, rect, eff_clip, &MOON, thin),
+        IconKind::Bell => draw_icon_segs(target, rect, eff_clip, &BELL, color, 1),
+        IconKind::Moon => draw_icon_segs(target, rect, eff_clip, &MOON, color, 1),
         IconKind::Thermometer => {
-            draw_icon_line(target, rect, eff_clip, 7, 2, 7, 9, stroke);
+            draw_icon_line(target, rect, eff_clip, 7, 2, 7, 9, color, stroke_w);
             let d = sw(5).max(3);
-            draw_icon_circle(target, rect, eff_clip, [5, 8], d, fill);
-            draw_icon_line(target, rect, eff_clip, 10, 3, 12, 3, thin);
-            draw_icon_line(target, rect, eff_clip, 10, 6, 12, 6, thin);
+            draw_icon_circle(target, rect, eff_clip, [5, 8], d, color, true);
+            draw_icon_line(target, rect, eff_clip, 10, 3, 12, 3, color, 1);
+            draw_icon_line(target, rect, eff_clip, 10, 6, 12, 6, color, 1);
         }
-        IconKind::Reset => draw_icon_segs(target, rect, eff_clip, &RESET, thin),
+        IconKind::Reset => draw_icon_segs(target, rect, eff_clip, &RESET, color, 1),
         IconKind::Gauge => {
             const GAUGE_ARC: [[u8; 4]; 5] = [
                 [2, 10, 3, 6],
@@ -2602,72 +2961,73 @@ fn draw_icon(target: &mut BandTarget<'_>, rect: Rect, clip: Rect, kind: IconKind
                 [11, 6, 12, 10],
                 [7, 10, 11, 5],
             ];
-            draw_icon_segs(target, rect, eff_clip, &GAUGE_ARC, thin);
+            draw_icon_segs(target, rect, eff_clip, &GAUGE_ARC, color, 1);
             let d = sw(3).max(2);
-            draw_icon_circle(target, rect, eff_clip, [6, 9], d, fill);
+            draw_icon_circle(target, rect, eff_clip, [6, 9], d, color, true);
         }
-        IconKind::Waveform => draw_icon_segs(target, rect, eff_clip, &WAVEFORM, thin),
+        IconKind::Waveform => draw_icon_segs(target, rect, eff_clip, &WAVEFORM, color, 1),
         IconKind::Diagnostics => {
-            draw_icon_box(target, rect, eff_clip, [1, 2, 13, 12], 1, thin);
-            draw_icon_line(target, rect, eff_clip, 4, 10, 4, 7, stroke);
-            draw_icon_line(target, rect, eff_clip, 7, 10, 7, 4, stroke);
-            draw_icon_line(target, rect, eff_clip, 10, 10, 10, 6, stroke);
+            draw_icon_box(target, rect, eff_clip, [1, 2, 13, 12], 1, color, false);
+            draw_icon_line(target, rect, eff_clip, 4, 10, 4, 7, color, stroke_w);
+            draw_icon_line(target, rect, eff_clip, 7, 10, 7, 4, color, stroke_w);
+            draw_icon_line(target, rect, eff_clip, 10, 10, 10, 6, color, stroke_w);
         }
-        IconKind::Plus => draw_icon_segs(target, rect, eff_clip, &PLUS, stroke),
-        IconKind::Minus => draw_icon_segs(target, rect, eff_clip, &MINUS, stroke),
-        IconKind::ChevronLeft => draw_icon_segs(target, rect, eff_clip, &CHEVRON_L, stroke),
-        IconKind::ChevronUp => draw_icon_segs(target, rect, eff_clip, &CHEVRON_U, stroke),
-        IconKind::ChevronDown => draw_icon_segs(target, rect, eff_clip, &CHEVRON_D, stroke),
+        IconKind::Plus => draw_icon_segs(target, rect, eff_clip, &PLUS, color, stroke_w),
+        IconKind::Minus => draw_icon_segs(target, rect, eff_clip, &MINUS, color, stroke_w),
+        IconKind::ChevronLeft => {
+            draw_icon_segs(target, rect, eff_clip, &CHEVRON_L, color, stroke_w)
+        }
+        IconKind::ChevronUp => draw_icon_segs(target, rect, eff_clip, &CHEVRON_U, color, stroke_w),
+        IconKind::ChevronDown => {
+            draw_icon_segs(target, rect, eff_clip, &CHEVRON_D, color, stroke_w)
+        }
         IconKind::Calendar => {
-            draw_icon_box(target, rect, eff_clip, [2, 3, 12, 12], 1, thin);
-            draw_icon_segs(target, rect, eff_clip, &CALENDAR, thin);
+            draw_icon_box(target, rect, eff_clip, [2, 3, 12, 12], 1, color, false);
+            draw_icon_segs(target, rect, eff_clip, &CALENDAR, color, 1);
         }
         IconKind::Clock => {
-            draw_icon_circle(target, rect, eff_clip, [2, 2], sw(10).max(4), thin);
-            draw_icon_segs(target, rect, eff_clip, &CLOCK, thin);
+            draw_icon_circle(target, rect, eff_clip, [2, 2], sw(10).max(4), color, false);
+            draw_icon_segs(target, rect, eff_clip, &CLOCK, color, 1);
         }
-        IconKind::Edit => draw_icon_segs(target, rect, eff_clip, &EDIT, thin),
+        IconKind::Edit => draw_icon_segs(target, rect, eff_clip, &EDIT, color, 1),
         IconKind::Search => {
-            draw_icon_circle(target, rect, eff_clip, [2, 2], sw(7).max(3), thin);
-            draw_icon_line(target, rect, eff_clip, 8, 8, 12, 12, stroke);
+            draw_icon_circle(target, rect, eff_clip, [2, 2], sw(7).max(3), color, false);
+            draw_icon_line(target, rect, eff_clip, 8, 8, 12, 12, color, stroke_w);
         }
         IconKind::Lock => {
-            draw_icon_box(target, rect, eff_clip, [3, 6, 11, 12], 1, thin);
-            draw_icon_segs(target, rect, eff_clip, &LOCK, thin);
+            draw_icon_box(target, rect, eff_clip, [3, 6, 11, 12], 1, color, false);
+            draw_icon_segs(target, rect, eff_clip, &LOCK, color, 1);
         }
         IconKind::Wifi => {
-            draw_icon_segs(target, rect, eff_clip, &WIFI, thin);
+            draw_icon_segs(target, rect, eff_clip, &WIFI, color, 1);
             let d = sw(3).max(2);
-            draw_icon_circle(target, rect, eff_clip, [6, 10], d, fill);
+            draw_icon_circle(target, rect, eff_clip, [6, 10], d, color, true);
         }
         IconKind::Battery => {
-            draw_icon_box(target, rect, eff_clip, [1, 4, 11, 11], 2, thin);
-            draw_icon_box(target, rect, eff_clip, [3, 6, 8, 9], 1, fill);
-            draw_icon_line(target, rect, eff_clip, 12, 6, 12, 9, stroke);
+            draw_icon_box(target, rect, eff_clip, [1, 4, 11, 11], 2, color, false);
+            draw_icon_box(target, rect, eff_clip, [3, 6, 8, 9], 1, color, true);
+            draw_icon_line(target, rect, eff_clip, 12, 6, 12, 9, color, stroke_w);
         }
         IconKind::Info => {
-            draw_icon_circle(target, rect, eff_clip, [1, 1], sw(12).max(4), thin);
-            let _ = draw_eg(
-                target,
-                eff_clip,
-                &Pixel(Point::new(icon_sx(rect, 7), icon_sy(rect, 4)), color),
-            );
-            draw_icon_line(target, rect, eff_clip, 7, 6, 7, 10, stroke);
+            draw_icon_circle(target, rect, eff_clip, [1, 1], sw(12).max(4), color, false);
+            put_clipped_pixel(target, band_clip, icon_sx(rect, 7), icon_sy(rect, 4), raw);
+            draw_icon_line(target, rect, eff_clip, 7, 6, 7, 10, color, stroke_w);
         }
         IconKind::Error => {
-            draw_icon_circle(target, rect, eff_clip, [1, 1], sw(12).max(4), thin);
-            draw_icon_segs(target, rect, eff_clip, &ERROR_X, thin);
+            draw_icon_circle(target, rect, eff_clip, [1, 1], sw(12).max(4), color, false);
+            draw_icon_segs(target, rect, eff_clip, &ERROR_X, color, 1);
         }
         IconKind::Play => {
-            let tri = Triangle::new(
+            fill_triangle_clipped(
+                target,
+                eff_clip,
                 Point::new(icon_sx(rect, 3), icon_sy(rect, 2)),
                 Point::new(icon_sx(rect, 3), icon_sy(rect, 12)),
                 Point::new(icon_sx(rect, 12), icon_sy(rect, 7)),
-            )
-            .into_styled(fill);
-            let _ = draw_eg(target, eff_clip, &tri);
+                color,
+            );
         }
-        IconKind::Pause => draw_icon_segs(target, rect, eff_clip, &PAUSE, stroke),
+        IconKind::Pause => draw_icon_segs(target, rect, eff_clip, &PAUSE, color, stroke_w),
     }
 }
 
@@ -2977,8 +3337,11 @@ mod wide_glyph_tests {
 #[cfg(test)]
 mod rounded_row_tests {
     use super::*;
+    use embedded_graphics::geometry::Size;
     use embedded_graphics::pixelcolor::RgbColor;
-    use embedded_graphics::primitives::{PrimitiveStyleBuilder, RoundedRectangle, StrokeAlignment};
+    use embedded_graphics::primitives::{
+        ContainsPoint, Primitive, PrimitiveStyleBuilder, RoundedRectangle, StrokeAlignment,
+    };
 
     #[test]
     fn translucent_corner_rows_preserve_pixels_and_coverage_outside_the_clip() {
@@ -3089,6 +3452,146 @@ mod rounded_row_tests {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod no_eg_parity_tests {
+    use super::*;
+    use embedded_graphics::pixelcolor::RgbColor;
+    use embedded_graphics::primitives::{Circle, ContainsPoint, Line, Primitive, PrimitiveStyle};
+
+    #[test]
+    fn corner_inset_matches_eg_circle() {
+        for radius in 0u32..=40 {
+            let eg_circle = Circle::new(Point::zero(), radius * 2);
+            for edge_y in 0..=radius {
+                let mut expected = radius;
+                if edge_y >= radius {
+                    expected = 0;
+                } else {
+                    for x in 0..radius {
+                        if eg_circle.contains(Point::new(x as i32, edge_y as i32)) {
+                            expected = x;
+                            break;
+                        }
+                    }
+                }
+                assert_eq!(
+                    corner_inset(radius, edge_y),
+                    expected,
+                    "radius={radius} edge_y={edge_y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn icon_circle_matches_eg_fill_and_stroke_1px() {
+        let band = Rect::new(-2, -1, 32, 30);
+        let clip = Rect::new(0, 0, 28, 28);
+        for d in 1u32..=26 {
+            for filled in [true, false] {
+                let (mut a, mut b) = ([0x1234u16; 960], [0x1234u16; 960]);
+                let style = if filled {
+                    PrimitiveStyle::with_fill(Rgb565::WHITE)
+                } else {
+                    PrimitiveStyle::with_stroke(Rgb565::WHITE, 1)
+                };
+                let rect = Rect::new(2, 2, 14, 14);
+                let circle = Circle::new(Point::new(icon_sx(rect, 1), icon_sy(rect, 1)), d);
+                draw_eg(
+                    &mut BandTarget::new::<()>(&mut a, band).unwrap(),
+                    clip,
+                    &circle.into_styled(style),
+                )
+                .unwrap();
+                draw_icon_circle(
+                    &mut BandTarget::new::<()>(&mut b, band).unwrap(),
+                    rect,
+                    clip,
+                    [1, 1],
+                    d,
+                    Rgb565::WHITE,
+                    filled,
+                );
+                assert_eq!(a, b, "d={d} filled={filled}");
+            }
+        }
+    }
+
+    #[test]
+    fn clipped_line_matches_eg_across_octants_and_widths() {
+        let band = Rect::new(-2, 1, 28, 26);
+        let clip = Rect::new(0, 2, 24, 24);
+        let segments = [
+            (Point::new(5, 5), Point::new(5, 5)),
+            (Point::new(2, 4), Point::new(20, 4)),
+            (Point::new(20, 4), Point::new(2, 4)),
+            (Point::new(10, 2), Point::new(10, 22)),
+            (Point::new(10, 22), Point::new(10, 2)),
+            (Point::new(1, 3), Point::new(21, 9)),
+            (Point::new(21, 9), Point::new(1, 3)),
+            (Point::new(1, 19), Point::new(21, 3)),
+            (Point::new(21, 3), Point::new(1, 19)),
+            (Point::new(4, 1), Point::new(12, 23)),
+            (Point::new(12, 23), Point::new(4, 1)),
+            (Point::new(15, 2), Point::new(5, 22)),
+            (Point::new(-3, -2), Point::new(30, 28)),
+        ];
+        for (p0, p1) in segments {
+            for width in 0u32..=5 {
+                let (mut a, mut b) = ([0x5555u16; 728], [0x5555u16; 728]);
+                let line =
+                    Line::new(p0, p1).into_styled(PrimitiveStyle::with_stroke(Rgb565::RED, width));
+                draw_eg(
+                    &mut BandTarget::new::<()>(&mut a, band).unwrap(),
+                    clip,
+                    &line,
+                )
+                .unwrap();
+                draw_clipped_line(
+                    &mut BandTarget::new::<()>(&mut b, band).unwrap(),
+                    clip,
+                    p0,
+                    p1,
+                    Rgb565::RED,
+                    width,
+                );
+                assert_eq!(a, b, "p0={p0:?} p1={p1:?} width={width}");
+            }
+        }
+    }
+
+    #[test]
+    fn sparkline_and_all_non_triangle_icons_match_eg_reference() {
+        let rect = Rect::new(3, 4, 21, 19);
+        let band = Rect::new(0, 2, 28, 22);
+        let clip = Rect::new(2, 3, 22, 20);
+        for sw in [1u8, 2, 3] {
+            for samples in [&[5i16][..], &[0i16, 40, -10, 100, 25, 80][..]] {
+                let (mut a, mut b) = ([0u16; 616], [0u16; 616]);
+                let mut ref_t = BandTarget::new::<()>(&mut a, band).unwrap();
+                let eff = clip.intersect(rect);
+                if samples.len() == 1 {
+                    let p = map_sparkline_point(rect, 0, 1, samples[0], -10, 100);
+                    draw_eg(&mut ref_t, eff, &embedded_graphics::Pixel(p, Rgb565::GREEN)).unwrap();
+                } else {
+                    let style = PrimitiveStyle::with_stroke(Rgb565::GREEN, u32::from(sw));
+                    let mut prev =
+                        map_sparkline_point(rect, 0, samples.len(), samples[0], -10, 100);
+                    for (i, &val) in samples.iter().enumerate().skip(1) {
+                        let next = map_sparkline_point(rect, i, samples.len(), val, -10, 100);
+                        draw_eg(&mut ref_t, eff, &Line::new(prev, next).into_styled(style))
+                            .unwrap();
+                        prev = next;
+                    }
+                }
+                let mut act_t = BandTarget::new::<()>(&mut b, band).unwrap();
+                draw_sparkline(&mut act_t, rect, clip, Rgb565::GREEN, samples, -10, 100, sw);
+                assert_eq!(a, b, "sparkline sw={sw} len={}", samples.len());
             }
         }
     }

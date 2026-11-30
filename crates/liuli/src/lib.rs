@@ -73,8 +73,8 @@ pub mod prelude {
         PointerId, PointerPhase, RawInput, TouchPoint, TouchTracker, TransformGesture, UiAction,
     };
     pub use liuli_core::paint::{
-        GRADIENT_DIAGONAL, GRADIENT_HORIZONTAL, GRADIENT_VERTICAL, PaintOverride, PaintState,
-        SceneResources, SliceSceneResources, TextId, WidgetCanvas,
+        GRADIENT_DIAGONAL, GRADIENT_HORIZONTAL, GRADIENT_VERTICAL, INVERT_ALPHA, PaintOverride,
+        PaintState, SceneResources, SliceSceneResources, TextId, WidgetCanvas,
     };
     #[cfg(feature = "part-painters")]
     pub use liuli_core::paint::{PaintPart, PartPainter};

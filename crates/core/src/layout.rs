@@ -485,14 +485,7 @@ fn measure_leaf(
             );
             tree.text_geometry.set(
                 slot as usize,
-                TextCache {
-                    wrap_width: wrap_w,
-                    size: tm.size,
-                    rel_ink: tm.ink,
-                    lines: tm.lines,
-                    valid: true,
-                    align: measure_align,
-                },
+                TextCache::new(wrap_w, tm.size, tm.ink, tm.lines, true, measure_align),
             );
 
             let w = resolve_axis_size(width_prop, tm.size.width.saturating_add(pad_w), c.max_w);
@@ -530,14 +523,7 @@ fn measure_leaf(
             );
             tree.text_geometry.set(
                 slot as usize,
-                TextCache {
-                    wrap_width: wrap_w,
-                    size: tm.size,
-                    rel_ink: tm.ink,
-                    lines: tm.lines,
-                    valid: true,
-                    align: measure_align,
-                },
+                TextCache::new(wrap_w, tm.size, tm.ink, tm.lines, true, measure_align),
             );
 
             let mut content_w = if vert_icon {
@@ -649,17 +635,18 @@ fn child_baseline_in_outer(
             let asc = measurer
                 .map(|mr| u32::from(mr.ascent(cn.props.font())))
                 .unwrap_or_else(|| {
-                    if tc.valid {
-                        (tc.size.height * 4) / 5
+                    if tc.valid() {
+                        (tc.size().height * 4) / 5
                     } else {
                         12
                     }
                 });
             let inner_h = cn.measured_size.height.saturating_sub(pad_v);
-            let text_top = if tc.valid {
+            let text_top = if tc.valid() {
+                let text_h = tc.size().height;
                 match cn.props.align_cross {
-                    Align::Center if inner_h > tc.size.height => (inner_h - tc.size.height) / 2,
-                    Align::End if inner_h > tc.size.height => inner_h - tc.size.height,
+                    Align::Center if inner_h > text_h => (inner_h - text_h) / 2,
+                    Align::End if inner_h > text_h => inner_h - text_h,
                     _ => 0,
                 }
             } else {
@@ -672,14 +659,14 @@ fn child_baseline_in_outer(
             let asc = measurer
                 .map(|mr| u32::from(mr.ascent(cn.props.font())))
                 .unwrap_or_else(|| {
-                    if tc.valid {
-                        (tc.size.height * 4) / 5
+                    if tc.valid() {
+                        (tc.size().height * 4) / 5
                     } else {
                         12
                     }
                 });
             let inner_h = cn.measured_size.height.saturating_sub(pad_v);
-            let text_h = if tc.valid { tc.size.height } else { 16 };
+            let text_h = if tc.valid() { tc.size().height } else { 16 };
             let text_top = inner_h.saturating_sub(text_h) / 2;
             pad_top.saturating_add(text_top).saturating_add(asc)
         }
@@ -2639,8 +2626,8 @@ pub fn compute_text_origin(node: &RetainedNode, cache: &TextCache) -> Point {
         node.props.padding.bottom as u32,
     );
     let mut text_y = inner.y;
-    if cache.valid {
-        let text_size = cache.size;
+    if cache.valid() {
+        let text_size = cache.size();
         if node.props.align_cross == Align::Center && inner.h > text_size.height {
             text_y += ((inner.h - text_size.height) / 2) as i32;
         } else if node.props.align_cross == Align::End && inner.h > text_size.height {
@@ -2667,9 +2654,9 @@ pub(crate) fn refresh_node_ink_rect_with(
     paint_overflow: u8,
 ) {
     let mut ink = node.layout_rect;
-    if node.kind == NodeKind::Label && cache.valid {
+    if node.kind == NodeKind::Label && cache.valid() {
         let origin = compute_text_origin(node, cache);
-        ink = ink.union(cache.rel_ink.translate(origin.x, origin.y));
+        ink = ink.union(cache.rel_ink().translate(origin.x, origin.y));
     }
     if node.props.focusable() {
         let ring = node.props.focus_ring();

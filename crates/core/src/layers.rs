@@ -296,8 +296,9 @@ fn backdrop_matches(
                     PaintCmd::Group { .. }
                     | PaintCmd::Surface { .. }
                     | PaintCmd::PathRun { .. }
-                    | PaintCmd::MaskGroup { .. }
-                    | PaintCmd::RevealGroup { .. } => return false,
+                    | PaintCmd::MaskGroup { .. } => return false,
+                    #[cfg(feature = "surfaces")]
+                    PaintCmd::RevealGroup { .. } => return false,
                     _ => {}
                 }
             }
@@ -321,10 +322,11 @@ fn same_content(
         // These commands own a range or refer to frame-local image storage.
         PaintCmd::Group { .. }
         | PaintCmd::MaskGroup { .. }
-        | PaintCmd::RevealGroup { .. }
         | PaintCmd::Surface { .. }
         | PaintCmd::PathRun { .. }
         | PaintCmd::PathEdges { .. } => false,
+        #[cfg(feature = "surfaces")]
+        PaintCmd::RevealGroup { .. } => false,
         PaintCmd::Shadow { shadow, .. }
         | PaintCmd::WideRoundShadow { shadow, .. }
         | PaintCmd::OutlineShadow { shadow, .. } => !translated || !shadow.dither(),

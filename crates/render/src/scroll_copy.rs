@@ -221,7 +221,15 @@ impl Submission {
             // not incur a separate top-level blend cost.
             for &window in windows {
                 for cmd in visible(cmds.as_slice(), window) {
-                    if let PaintCmd::Overlay { alpha: 1..=14, .. } = cmd {
+                    if let PaintCmd::Overlay {
+                        alpha: 1..=14 | liuli_core::paint::INVERT_ALPHA,
+                        ..
+                    }
+                    | PaintCmd::RoundedOverlay {
+                        alpha: 1..=14 | liuli_core::paint::INVERT_ALPHA,
+                        ..
+                    } = cmd
+                    {
                         let pixels = cmd.bounds().intersect(window).area64();
                         total = total
                             .saturating_add(pixels.saturating_mul(u64::from(cost.blend_pixel)));
@@ -246,9 +254,11 @@ fn visible(list: &[PaintCmd], region: Rect) -> impl Iterator<Item = PaintCmd> + 
         while let Some(&cmd) = list.get(i) {
             i += 1;
             match cmd {
-                PaintCmd::Group { end, .. }
-                | PaintCmd::MaskGroup { end, .. }
-                | PaintCmd::RevealGroup { end, .. } => i = usize::from(end).clamp(i, list.len()),
+                PaintCmd::Group { end, .. } | PaintCmd::MaskGroup { end, .. } => {
+                    i = usize::from(end).clamp(i, list.len())
+                }
+                #[cfg(feature = "surfaces")]
+                PaintCmd::RevealGroup { end, .. } => i = usize::from(end).clamp(i, list.len()),
                 PaintCmd::PathRun { chunks, .. } => i = (i + usize::from(chunks)).min(list.len()),
                 _ => {}
             }
@@ -277,13 +287,14 @@ fn equivalent(a: PaintCmd, b: PaintCmd, from: Rect, to: Rect) -> bool {
             | RoundedOverlay { .. }
             | Overlay { .. }
             | Icon { .. }
-            | SmoothRoundedRect { .. }
             | WideRound { .. }
             | Line { .. }
             | Circle { .. }
             | Arc { .. }
             | Bitmap { .. }
             | AlphaMask { .. } => cmd.relative_to(area.top_left(), Some(area)),
+            #[cfg(feature = "surfaces")]
+            SmoothRoundedRect { .. } => cmd.relative_to(area.top_left(), Some(area)),
             // This includes mutable text/series, backdrop capture, dithered paints and
             // isolated groups whose source depends on other commands or frame-local handles.
             _ => return None,

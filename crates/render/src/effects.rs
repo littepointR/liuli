@@ -7,6 +7,7 @@ use liuli_core::{
 };
 use liuli_text::blend_rgb565_a4_u16;
 
+#[cfg(feature = "layers")]
 const TILE_W: usize = 32;
 
 /// Exact unsigned division by 15 (`n <= 4681`, covers RGB565 a4 blend up to 952).
@@ -378,91 +379,112 @@ pub fn draw_shadow(
         return;
     }
 
-    let fit_recip = projection.fit_recip();
-    let area_right = area.right64() as i32;
-    let area_bottom = area.bottom64() as i32;
-    for tile_x in (area.x..area_right).step_by(TILE_W) {
-        let tile_end = (tile_x + TILE_W as i32).min(area_right);
-        let len = (tile_end - tile_x) as usize;
-        let mut foot_cols = [None; TILE_W];
-        let mut cast_cols = [None; TILE_W];
-        let mut cast_in_core = [false; TILE_W];
-        let mut any_foot = false;
-        for lx in 0..len {
-            let x = tile_x + lx as i32;
-            foot_cols[lx] = projection.column(bounds, x);
-            let cast_col = projection.column(rect, x);
-            cast_cols[lx] = cast_col;
-            cast_in_core[lx] = caster_box.fast
-                && cast_col
-                    .is_some_and(|c| c.x() >= caster_box.core_l && c.x() <= caster_box.core_r);
-            any_foot |= foot_cols[lx].is_some();
-        }
-        if !any_foot {
-            continue;
-        }
-        let tile_x_off = (tile_x - band.x) as usize;
-        for y in area.y..area_bottom {
-            let Some(foot_norm) = Projection::row_norm(bounds.y, bounds.h, y) else {
-                continue;
-            };
-            let cast_norm = Projection::row_norm(rect.y, rect.h, y);
-            let row_off = (y - band.y) as usize * band_w + tile_x_off;
+    #[cfg(feature = "layers")]
+    {
+        let fit_recip = projection.fit_recip();
+        let area_right = area.right64() as i32;
+        let area_bottom = area.bottom64() as i32;
+        for tile_x in (area.x..area_right).step_by(TILE_W) {
+            let tile_end = (tile_x + TILE_W as i32).min(area_right);
+            let len = (tile_end - tile_x) as usize;
+            let mut foot_cols = [None; TILE_W];
+            let mut cast_cols = [None; TILE_W];
+            let mut cast_in_core = [false; TILE_W];
+            let mut any_foot = false;
             for lx in 0..len {
-                if let (Some(caster), Some(cn)) = (cast_cols[lx], cast_norm) {
-                    if cast_in_core[lx] {
-                        if caster.contains_y_norm(cn) {
+                let x = tile_x + lx as i32;
+                foot_cols[lx] = projection.column(bounds, x);
+                let cast_col = projection.column(rect, x);
+                cast_cols[lx] = cast_col;
+                cast_in_core[lx] = caster_box.fast
+                    && cast_col
+                        .is_some_and(|c| c.x() >= caster_box.core_l && c.x() <= caster_box.core_r);
+                any_foot |= foot_cols[lx].is_some();
+            }
+            if !any_foot {
+                continue;
+            }
+            let tile_x_off = (tile_x - band.x) as usize;
+            for y in area.y..area_bottom {
+                let Some(foot_norm) = Projection::row_norm(bounds.y, bounds.h, y) else {
+                    continue;
+                };
+                let cast_norm = Projection::row_norm(rect.y, rect.h, y);
+                let row_off = (y - band.y) as usize * band_w + tile_x_off;
+                for lx in 0..len {
+                    if let (Some(caster), Some(cn)) = (cast_cols[lx], cast_norm) {
+                        if cast_in_core[lx] {
+                            if caster.contains_y_norm(cn) {
+                                continue;
+                            }
+                        } else if let Some(cp) = caster.at_norm(y, cn, fit_recip)
+                            && caster_box.contains(cp.x, cp.y)
+                        {
                             continue;
                         }
-                    } else if let Some(cp) = caster.at_norm(y, cn, fit_recip)
-                        && caster_box.contains(cp.x, cp.y)
-                    {
-                        continue;
                     }
-                }
-                let Some(foot) = foot_cols[lx] else {
-                    continue;
-                };
-                let Some(p) = foot.at_norm(y, foot_norm, fit_recip) else {
-                    continue;
-                };
-                let mut alpha = eval_shadow_alpha(
-                    shifted_box,
-                    outer_x0,
-                    outer_x1,
-                    outer_y0,
-                    outer_y1,
-                    inner_thresh,
-                    outer,
-                    op,
-                    recip,
-                    p.x,
-                    p.y,
-                );
-                if cfg!(feature = "surfaces")
-                    && dither
-                    && alpha > 0
-                    && alpha < op
-                    && liuli_core::dither::bayer_4x4(tile_x + lx as i32, y) > 7
-                {
-                    alpha = alpha.saturating_sub(1);
-                }
-                if alpha != 0 {
-                    let idx = row_off + lx;
-                    if has_alpha {
-                        target.blend_pixel_a4(idx, shadow_raw, alpha);
-                    } else {
-                        let words = target.words_mut();
-                        words[idx] = if alpha == op {
-                            full_blend.blend(words[idx])
+                    let Some(foot) = foot_cols[lx] else {
+                        continue;
+                    };
+                    let Some(p) = foot.at_norm(y, foot_norm, fit_recip) else {
+                        continue;
+                    };
+                    let mut alpha = eval_shadow_alpha(
+                        shifted_box,
+                        outer_x0,
+                        outer_x1,
+                        outer_y0,
+                        outer_y1,
+                        inner_thresh,
+                        outer,
+                        op,
+                        recip,
+                        p.x,
+                        p.y,
+                    );
+                    if cfg!(feature = "surfaces")
+                        && dither
+                        && alpha > 0
+                        && alpha < op
+                        && liuli_core::dither::bayer_4x4(tile_x + lx as i32, y) > 7
+                    {
+                        alpha = alpha.saturating_sub(1);
+                    }
+                    if alpha != 0 {
+                        let idx = row_off + lx;
+                        if has_alpha {
+                            target.blend_pixel_a4(idx, shadow_raw, alpha);
                         } else {
-                            blend_a4_u16(shadow_raw, words[idx], alpha)
-                        };
+                            let words = target.words_mut();
+                            words[idx] = if alpha == op {
+                                full_blend.blend(words[idx])
+                            } else {
+                                blend_a4_u16(shadow_raw, words[idx], alpha)
+                            };
+                        }
                     }
                 }
             }
         }
     }
+    #[cfg(not(feature = "layers"))]
+    let _ = (
+        area,
+        bounds,
+        has_alpha,
+        dither,
+        full_blend,
+        shadow_raw,
+        shifted_box,
+        caster_box,
+        outer_x0,
+        outer_x1,
+        outer_y0,
+        outer_y1,
+        inner_thresh,
+        outer,
+        recip,
+    );
 }
 
 #[cfg(feature = "layers")]

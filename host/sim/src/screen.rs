@@ -5,7 +5,7 @@ use embedded_graphics::geometry::{OriginDimensions, Size};
 use embedded_graphics::pixelcolor::{IntoStorage, Rgb565};
 use embedded_graphics::primitives::{
     Circle, ContainsPoint, Line, Primitive, PrimitiveStyle, PrimitiveStyleBuilder, Rectangle,
-    RoundedRectangle, StrokeAlignment, Triangle,
+    RoundedRectangle, StrokeAlignment,
 };
 use embedded_graphics::{Drawable, Pixel};
 use liuli::core::paint::{CommandList, PaintCmd, SceneResources};
@@ -1339,17 +1339,31 @@ fn reference_range_with_source<S: SimTextSource>(
                 alpha,
                 radius,
             } => {
+                if alpha == 0 {
+                    continue;
+                }
                 let area = rect.intersect(clip).intersect(full);
                 let r = u32::from(radius).min(rect.w / 2).min(rect.h / 2);
                 let shape = RoundedRectangle::with_equal_corners(rect.to_eg(), Size::new(r, r));
-                for y in area.y..area.bottom64() as i32 {
-                    for x in area.x..area.right64() as i32 {
-                        if shape.contains(Point::new(x, y)) {
-                            screen.blend_pixel_a4(
-                                y as usize * stride + x as usize,
-                                color.into_storage(),
-                                alpha,
-                            );
+                if alpha == liuli::core::paint::INVERT_ALPHA {
+                    for y in area.y..area.bottom64() as i32 {
+                        let row = (y as usize) * stride;
+                        for x in area.x..area.right64() as i32 {
+                            if shape.contains(Point::new(x, y)) {
+                                screen.pixels[row + x as usize] ^= 0xFFFF;
+                            }
+                        }
+                    }
+                } else {
+                    for y in area.y..area.bottom64() as i32 {
+                        for x in area.x..area.right64() as i32 {
+                            if shape.contains(Point::new(x, y)) {
+                                screen.blend_pixel_a4(
+                                    y as usize * stride + x as usize,
+                                    color.into_storage(),
+                                    alpha,
+                                );
+                            }
                         }
                     }
                 }
@@ -1364,11 +1378,20 @@ fn reference_range_with_source<S: SimTextSource>(
                 if eff.is_empty() || alpha == 0 {
                     continue;
                 }
-                let overlay_raw = color.into_storage();
-                for y in eff.y..(eff.y + eff.h as i32) {
-                    let row = (y as usize) * stride;
-                    for x in eff.x..(eff.x + eff.w as i32) {
-                        screen.blend_pixel_a4(row + x as usize, overlay_raw, alpha);
+                if alpha == liuli::core::paint::INVERT_ALPHA {
+                    for y in eff.y..(eff.y + eff.h as i32) {
+                        let row = (y as usize) * stride;
+                        for x in eff.x..(eff.x + eff.w as i32) {
+                            screen.pixels[row + x as usize] ^= 0xFFFF;
+                        }
+                    }
+                } else {
+                    let overlay_raw = color.into_storage();
+                    for y in eff.y..(eff.y + eff.h as i32) {
+                        let row = (y as usize) * stride;
+                        for x in eff.x..(eff.x + eff.w as i32) {
+                            screen.blend_pixel_a4(row + x as usize, overlay_raw, alpha);
+                        }
                     }
                 }
             }
@@ -1512,13 +1535,9 @@ fn reference_range_with_source<S: SimTextSource>(
                         draw_line(&mut clipped, 6, 11, 12, 3, stroke);
                     }
                     IconKind::Warning => {
-                        let _ = Triangle::new(
-                            Point::new(sx(7), sy(1)),
-                            Point::new(sx(1), sy(12)),
-                            Point::new(sx(12), sy(12)),
-                        )
-                        .into_styled(thin)
-                        .draw(&mut clipped);
+                        draw_line(&mut clipped, 7, 1, 1, 12, thin);
+                        draw_line(&mut clipped, 1, 12, 12, 12, thin);
+                        draw_line(&mut clipped, 12, 12, 7, 1, thin);
                         draw_line(&mut clipped, 7, 5, 7, 8, thin);
                         let _ = Pixel(Point::new(sx(7), sy(10)), color).draw(&mut clipped);
                     }
@@ -1718,13 +1737,43 @@ fn reference_range_with_source<S: SimTextSource>(
                         draw_line(&mut clipped, 9, 5, 5, 9, thin);
                     }
                     IconKind::Play => {
-                        let _ = Triangle::new(
-                            Point::new(sx(3), sy(2)),
-                            Point::new(sx(3), sy(12)),
-                            Point::new(sx(12), sy(7)),
-                        )
-                        .into_styled(fill)
-                        .draw(&mut clipped);
+                        let p0 = Point::new(sx(3), sy(2));
+                        let p1 = Point::new(sx(3), sy(12));
+                        let p2 = Point::new(sx(12), sy(7));
+                        let y0 = p0.y.min(p1.y).min(p2.y).max(eff_clip.y);
+                        let y1 =
+                            p0.y.max(p1.y)
+                                .max(p2.y)
+                                .min(eff_clip.y + eff_clip.h as i32 - 1);
+                        let edges = [(p0, p1), (p1, p2), (p2, p0)];
+                        for y in y0..=y1 {
+                            let mut x_min = i32::MAX;
+                            let mut x_max = i32::MIN;
+                            for &(a, b) in &edges {
+                                let (lo, hi) = if a.y <= b.y { (a, b) } else { (b, a) };
+                                if y < lo.y || y > hi.y {
+                                    continue;
+                                }
+                                if lo.y == hi.y {
+                                    x_min = x_min.min(lo.x.min(hi.x));
+                                    x_max = x_max.max(lo.x.max(hi.x));
+                                } else {
+                                    let den = hi.y - lo.y;
+                                    let num = (y - lo.y) * (hi.x - lo.x);
+                                    let dx = if num >= 0 {
+                                        (num + den / 2) / den
+                                    } else {
+                                        (num - den / 2) / den
+                                    };
+                                    let x = lo.x + dx;
+                                    x_min = x_min.min(x);
+                                    x_max = x_max.max(x);
+                                }
+                            }
+                            for x in x_min..=x_max {
+                                let _ = Pixel(Point::new(x, y), color).draw(&mut clipped);
+                            }
+                        }
                     }
                     IconKind::Pause => {
                         draw_line(&mut clipped, 4, 3, 4, 11, stroke);

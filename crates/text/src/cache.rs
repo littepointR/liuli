@@ -5,7 +5,7 @@ use core::cell::RefCell;
 
 use crate::coverage::decode_rle_into;
 use crate::font::{FaceInfo, FontFace, GlyphEncoding, GlyphFormat, GlyphMetrics};
-use crate::layout::{ProviderLayoutStyle, TextLayoutOptions, visit_layout_glyphs_provider};
+use crate::layout::{ProviderLayoutStyle, TextLayoutOptions, measure_text_provider};
 use crate::storage::{BlockCache, ReadAt, ReadError, SparseIndex, StoredFont};
 use liuli_core::layout::{TextMeasureOut, TextMeasurer};
 use liuli_core::view::{FontId, TextAlign, WrapMode};
@@ -775,7 +775,7 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
         letter_spacing: i8,
         line_spacing: i8,
     ) -> TextMeasureOut {
-        match visit_layout_glyphs_provider(
+        match measure_text_provider(
             self,
             font,
             text,
@@ -791,8 +791,6 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
                 line_spacing,
                 vis_y: None,
             },
-            |_| {},
-            |_| {},
         ) {
             Ok(out) => out,
             Err(err) => {

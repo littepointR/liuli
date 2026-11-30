@@ -21,7 +21,11 @@ use liuli_core::input::UiAction;
 use liuli_core::input::{ActionKind, HoldKey};
 use liuli_core::layout::{ensure_visible, relayout_scroll_subtree};
 use liuli_core::node::{NodeId, RetainedTree};
-use liuli_core::paint::{CommandList, PaintFocusInfo, emit_commands_with_measurer};
+#[cfg(feature = "layers")]
+use liuli_core::paint::emit_commands_with_measurer;
+#[cfg(not(feature = "layers"))]
+use liuli_core::paint::emit_or_preflight_commands_with_measurer;
+use liuli_core::paint::{CommandList, PaintFocusInfo};
 use liuli_core::reconcile::reconcile_into;
 use liuli_core::time::{AnimProp, Easing, InstantMs, NextWakeup};
 #[cfg(liuli_repeat)]
@@ -663,6 +667,77 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let _ = self.try_set_focus_ring_visible(visible);
     }
 
+    /// Update pressed state on the active keyboard-focused node without pointer capture.
+    ///
+    /// Useful for hardware buttons that commit actions on release (such as click/back hold timers)
+    /// so monochrome and stateful widgets display live press squeeze while held.
+    pub fn try_set_focused_pressed(
+        &mut self,
+        pressed: bool,
+        now: InstantMs,
+    ) -> Result<bool, TransactionError<()>> {
+        if self.is_dma_busy() {
+            return Err(TransactionError::Busy(()));
+        }
+        if self.storage.clock.advance_to(now).is_err() {
+            return Err(TransactionError::WentBackwards);
+        }
+        if self.storage.pointer_state().active_id().is_some() {
+            return Ok(false);
+        }
+        let active_t_idx = self.storage.active_tree_idx as usize;
+        let focused_slot = self
+            .storage
+            .focus
+            .focused_slot(&self.storage.trees[active_t_idx]);
+        let mut changed_mask = NodeMask::ZERO;
+        let mut dirty: Option<Rect> = None;
+        {
+            let tree = &mut self.storage.trees[active_t_idx];
+            if pressed {
+                if let Some(slot) = focused_slot
+                    && liuli_core::focus::is_interactive_leaf_or_row(&tree.nodes[usize::from(slot)])
+                    && tree.is_effectively_enabled_and_visible(slot)
+                    && !tree.nodes[usize::from(slot)].pressed
+                {
+                    tree.nodes[usize::from(slot)].pressed = true;
+                    changed_mask.set(usize::from(slot));
+                    dirty = Some(tree.nodes[usize::from(slot)].visible_rect);
+                }
+            } else {
+                for idx in 0..MAX_NODES {
+                    let n = &mut tree.nodes[idx];
+                    if n.occupied && n.pressed {
+                        n.pressed = false;
+                        changed_mask.set(idx);
+                        dirty = Some(dirty.map_or(n.visible_rect, |r| r.union(n.visible_rect)));
+                    }
+                }
+            }
+        }
+        let Some(dirty_rect) = dirty else {
+            return Ok(false);
+        };
+        if let Err(err) = self.reemit_commands_inner() {
+            let tree = &mut self.storage.trees[active_t_idx];
+            for idx in 0..MAX_NODES {
+                if changed_mask.get(idx) {
+                    tree.nodes[idx].pressed = !pressed;
+                }
+            }
+            return Err(TransactionError::Build(err));
+        }
+        self.storage.damage.add(dirty_rect, self.screen);
+        self.storage.trees[active_t_idx]
+            .expand_effect_damage(&mut self.storage.damage, self.screen);
+        Ok(true)
+    }
+
+    /// Best-effort wrapper around [`Engine::try_set_focused_pressed`].
+    pub fn set_focused_pressed(&mut self, pressed: bool, now: InstantMs) -> bool {
+        self.try_set_focused_pressed(pressed, now).unwrap_or(false)
+    }
+
     pub fn commit_view(&mut self, now: InstantMs) -> Result<(), TransactionError<()>> {
         if self.is_dma_busy() {
             return Err(TransactionError::Busy(()));
@@ -804,8 +879,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
 
         let active_t_idx = self.storage.active_tree_idx as usize;
         let cand_t_idx = 1 - active_t_idx;
+        #[cfg(feature = "layers")]
         let active_c_idx = self.storage.active_cmd_idx as usize;
+        #[cfg(feature = "layers")]
         let cand_c_idx = 1 - active_c_idx;
+        #[cfg(not(feature = "layers"))]
+        let cand_c_idx = 0usize;
 
         let (saved_focus, saved_scroll_key, saved_scroll_y) = if page_switched {
             let old_tree = &self.storage.trees[active_t_idx];
@@ -1030,6 +1109,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             cand_pointer.capture,
         );
         cand_tree.sync_press_depth(&mut self.storage.cand_anims, now);
+        #[cfg(feature = "layers")]
         if let Err(err) = Self::emit_scene_commands(
             &self.fonts,
             &self.model,
@@ -1040,6 +1120,21 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             &mut self.storage.cmds[cand_c_idx],
         ) {
             self.build_key = self.storage.cmds[cand_c_idx].effect_error_key;
+            self.view_pending = true;
+            self.last_build_error = Some(err);
+            return Err(err);
+        }
+        #[cfg(not(feature = "layers"))]
+        if let Err((err_key, err)) = Self::preflight_and_emit(
+            &self.fonts,
+            &self.model,
+            self.screen,
+            cand_tree,
+            &self.storage.cand_anims,
+            focus_info,
+            &mut self.storage.cmds[cand_c_idx],
+        ) {
+            self.build_key = err_key;
             self.view_pending = true;
             self.last_build_error = Some(err);
             return Err(err);
@@ -1157,6 +1252,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
     }
 
+    #[cfg(feature = "layers")]
     #[inline(never)]
     fn emit_scene_commands(
         fonts: &F,
@@ -1186,10 +1282,54 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         result
     }
 
+    #[cfg(not(feature = "layers"))]
+    #[inline(never)]
+    fn run_scene_commands(
+        fonts: &F,
+        model: &A::Model,
+        screen: Rect,
+        tree: &RetainedTree,
+        anims: &liuli_core::time::AnimPool,
+        focus_info: PaintFocusInfo,
+        out: Option<&mut CommandList>,
+    ) -> Result<usize, (Option<Key>, BuildError)> {
+        emit_or_preflight_commands_with_measurer(
+            tree,
+            anims,
+            focus_info,
+            screen,
+            Some(fonts),
+            out,
+            |key, props, canvas| A::paint_model(model, key, props, canvas),
+            |key, kind, props, state, canvas| {
+                A::paint_override(model, key, kind, props, state, canvas)
+            },
+        )
+    }
+
+    #[cfg(not(feature = "layers"))]
+    fn preflight_and_emit(
+        fonts: &F,
+        model: &A::Model,
+        screen: Rect,
+        tree: &RetainedTree,
+        anims: &liuli_core::time::AnimPool,
+        focus_info: PaintFocusInfo,
+        out: &mut CommandList,
+    ) -> Result<(), (Option<Key>, BuildError)> {
+        Self::run_scene_commands(fonts, model, screen, tree, anims, focus_info, None)?;
+        Self::run_scene_commands(fonts, model, screen, tree, anims, focus_info, Some(out))?;
+        Ok(())
+    }
+
     fn reemit_commands_inner(&mut self) -> Result<(), BuildError> {
         let active_t_idx = self.storage.active_tree_idx as usize;
+        #[cfg(feature = "layers")]
         let active_c_idx = self.storage.active_cmd_idx as usize;
+        #[cfg(feature = "layers")]
         let cand_c_idx = 1 - active_c_idx;
+        #[cfg(not(feature = "layers"))]
+        let cand_c_idx = 0usize;
         let tree = &self.storage.trees[active_t_idx];
         let focus_info =
             Self::paint_focus_info_for(tree, &self.storage.focus, self.storage.pointer_state());
@@ -1205,6 +1345,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             &mut self.storage.cand_anims,
             self.storage.clock.last().unwrap_or_default(),
         );
+        #[cfg(feature = "layers")]
         if let Err(err) = Self::emit_scene_commands(
             &self.fonts,
             &self.model,
@@ -1215,6 +1356,20 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             &mut self.storage.cmds[cand_c_idx],
         ) {
             self.build_key = self.storage.cmds[cand_c_idx].effect_error_key;
+            self.last_build_error = Some(err);
+            return Err(err);
+        }
+        #[cfg(not(feature = "layers"))]
+        if let Err((err_key, err)) = Self::preflight_and_emit(
+            &self.fonts,
+            &self.model,
+            self.screen,
+            tree,
+            &self.storage.cand_anims,
+            focus_info,
+            &mut self.storage.cmds[cand_c_idx],
+        ) {
+            self.build_key = err_key;
             self.last_build_error = Some(err);
             return Err(err);
         }
@@ -1945,11 +2100,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         });
         if anim_changed {
             let active_t_idx = self.storage.active_tree_idx as usize;
+            #[cfg(feature = "layers")]
             let active_c_idx = self.storage.active_cmd_idx as usize;
+            #[cfg(feature = "layers")]
             let cand_c_idx = 1 - active_c_idx;
+            #[cfg(not(feature = "layers"))]
+            let cand_c_idx = 0usize;
             let tree = &self.storage.trees[active_t_idx];
             let focus_info =
                 Self::paint_focus_info_for(tree, &self.storage.focus, self.storage.pointer_state());
+            #[cfg(feature = "layers")]
             if let Err(err) = Self::emit_scene_commands(
                 &self.fonts,
                 &self.model,
@@ -1960,6 +2120,21 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 &mut self.storage.cmds[cand_c_idx],
             ) {
                 self.build_key = self.storage.cmds[cand_c_idx].effect_error_key;
+                self.storage.cand_damage.clear();
+                self.last_build_error = Some(err);
+                return Err(TransactionError::Build(err));
+            }
+            #[cfg(not(feature = "layers"))]
+            if let Err((err_key, err)) = Self::preflight_and_emit(
+                &self.fonts,
+                &self.model,
+                self.screen,
+                tree,
+                &self.storage.cand_anims,
+                focus_info,
+                &mut self.storage.cmds[cand_c_idx],
+            ) {
+                self.build_key = err_key;
                 self.storage.cand_damage.clear();
                 self.last_build_error = Some(err);
                 return Err(TransactionError::Build(err));

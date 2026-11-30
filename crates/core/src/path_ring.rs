@@ -18,7 +18,8 @@ fn scan(path: Path<'_>, rule: FillRule, xs: &[i32], y: i32) -> u64 {
     let mut changes = [0i32; 65];
     for e in path.edges {
         let (mut ax, mut ay) = (4 * i32::from(e.from.0), 4 * i32::from(e.from.1));
-        let (mut bx, mut by) = (4 * i32::from(e.to.0), 4 * i32::from(e.to.1));
+        let to = e.to();
+        let (mut bx, mut by) = (4 * i32::from(to.0), 4 * i32::from(to.1));
         let sign = if ay > by {
             core::mem::swap(&mut ax, &mut bx);
             core::mem::swap(&mut ay, &mut by);

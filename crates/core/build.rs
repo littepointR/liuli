@@ -83,6 +83,7 @@ fn main() {
         "REPEAT",
         "METRICS",
         "DMA",
+        "PATHS",
     ] {
         let key = format!("LIULI_{name}");
         println!("cargo:rerun-if-env-changed={key}");

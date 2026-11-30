@@ -334,8 +334,8 @@ pub fn reconcile_into(
         let mut updated_cache: Option<TextCache> = None;
 
         if text_changed {
-            if !structural_changed && !order_changed && old_cache.valid {
-                let wrap_w = old_cache.wrap_width;
+            if !structural_changed && !order_changed && old_cache.valid() {
+                let wrap_w = old_cache.wrap_width();
                 let max_lines = if matches!(node.kind, NodeKind::Button | NodeKind::Tab) {
                     np.max_lines.max(1)
                 } else {
@@ -354,21 +354,21 @@ pub fn reconcile_into(
                     np.letter_spacing,
                     np.line_spacing,
                 );
-                let size_same = new_tm.size == old_cache.size;
-                let ink_same_or_inside = new_tm.ink == old_cache.rel_ink
+                let size_same = new_tm.size == old_cache.size();
+                let ink_same_or_inside = new_tm.ink == old_cache.rel_ink()
                     || (new_tm.ink.x >= 0
                         && new_tm.ink.y >= 0
                         && new_tm.ink.right64() <= old.layout_rect.w as i64
                         && new_tm.ink.bottom64() <= old.layout_rect.h as i64);
 
-                updated_cache = Some(TextCache {
-                    wrap_width: wrap_w,
-                    size: new_tm.size,
-                    rel_ink: new_tm.ink,
-                    lines: new_tm.lines,
-                    valid: true,
+                updated_cache = Some(TextCache::new(
+                    wrap_w,
+                    new_tm.size,
+                    new_tm.ink,
+                    new_tm.lines,
+                    true,
                     align,
-                });
+                ));
                 if !size_same || !ink_same_or_inside {
                     text_changed_measure = true;
                 }

@@ -43,7 +43,12 @@ def main():
     # Cargo uses the example name as the executable filename. Independent app plans
     # must not overwrite another running capacity.exe on Windows.
     with app.open("rb") as manifest:
-        metadata = tomllib.load(manifest)["package"].get("metadata", {}).get("liuli", {})
+        metadata = tomllib.load(manifest).get("package", {}).get("metadata", {}).get("liuli", {})
+    if firmware == app:
+        fw_metadata = metadata
+    else:
+        with firmware.open("rb") as manifest:
+            fw_metadata = tomllib.load(manifest).get("package", {}).get("metadata", {}).get("liuli", {})
     example = args.plan_example or metadata.get("capacity-example", "capacity")
     cache = Path(os.environ.get("CARGO_TARGET_DIR", app.parent / "target"))
     identity = hashlib.sha256(str((str(app), example, host_features)).encode()).hexdigest()[:12]
@@ -52,10 +57,11 @@ def main():
              "--example", example, "--features", ("scene-planner" if args.plan_example else "liuli/scene-planner"), *host_features, *common, "--", *args.plan_arg]
     host_env = os.environ.copy()
     host_env["LIULI_PRINT_CAPACITY"] = "1"
-    if args.plan_aux:
-        host_env["LIULI_PRINT_AUX_CAPACITY"] = "1"
-    for name in ("PLANNED", "MAX_NODES", "MAX_DEPTH", "TEXT_SLOTS_LIMIT"):
+    host_env["LIULI_PRINT_AUX_CAPACITY"] = "1"
+    for name in ("PLANNED", "TEXT_SLOTS_LIMIT"):
         host_env.pop("LIULI_" + name, None)
+    for key in [k for k in host_env if k.startswith("LIULI_MAX_")]:
+        host_env.pop(key, None)
     # Scratch space for analysing any supported tree, independent of the target.
     scratch_nodes = os.environ.get("LIULI_PLAN_MAX_NODES", "250")
     host_env.update(LIULI_PLANNED="1", LIULI_MAX_NODES=scratch_nodes, LIULI_MAX_DEPTH="250", LIULI_TEXT_SLOTS_LIMIT=scratch_nodes)
@@ -66,14 +72,40 @@ def main():
     nodes, depth, text_slots = map(int, output[1:])
     if not (1 <= depth <= 250 and depth <= nodes <= 4096 and 0 <= text_slots <= nodes):
         parser.error(f"tree requires {nodes} nodes and {depth} levels (supported 1..4096 nodes, depth<=250)")
+    aux_env = {}
+    for line in lines[1:]:
+        parts = line.strip().split()
+        if parts and parts[0] == "liuli-aux-v1":
+            for item in parts[1:]:
+                if "=" not in item:
+                    parser.error(f"invalid aux capacity token: {item}")
+                k, v = item.split("=", 1)
+                aux_env[f"LIULI_{k.upper()}"] = str(int(v))
     if args.plan_only:
         print(*output)
         for extra in lines[1:]:
             print(extra)
         return
-    env = dict(os.environ, LIULI_MAX_NODES=str(nodes), LIULI_MAX_DEPTH=str(depth),
+    meta_env = {}
+    merged_caps = {**metadata.get("capabilities", {}), **fw_metadata.get("capabilities", {})}
+    for cap_name, enabled in merged_caps.items():
+        if isinstance(enabled, bool):
+            meta_env[f"LIULI_{cap_name.upper()}"] = "1" if enabled else "0"
+        else:
+            meta_env[f"LIULI_{cap_name.upper()}"] = str(enabled)
+    merged_limits = {**metadata.get("limits", {}), **fw_metadata.get("limits", {})}
+    for lim_name, val in merged_limits.items():
+        meta_env[f"LIULI_{lim_name.upper()}"] = str(val)
+    env = dict(os.environ)
+    for key, val in {**aux_env, **meta_env}.items():
+        env.setdefault(key, val)
+    env.update(LIULI_MAX_NODES=str(nodes), LIULI_MAX_DEPTH=str(depth),
                LIULI_TEXT_SLOTS_LIMIT=str(text_slots), LIULI_PLANNED='1')
-    print(f"liuli capacity: {nodes} nodes, {depth} levels, {text_slots} text slots", flush=True)
+    aux_note = ""
+    if aux_env:
+        aux_parts = [f"{k[6:] if k.startswith('LIULI_') else k}={v}" for k, v in aux_env.items()]
+        aux_note = f" (aux: {', '.join(aux_parts)})"
+    print(f"liuli capacity: {nodes} nodes, {depth} levels, {text_slots} text slots{aux_note}", flush=True)
     subprocess.run(["cargo", args.action, "--manifest-path", str(firmware), *common,
                     *(features if firmware == app else []), *target_args],
                    cwd=Path.cwd() if args.action == "run" else firmware.parent, env=env, check=True)

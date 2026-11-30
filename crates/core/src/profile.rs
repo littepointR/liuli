@@ -18,11 +18,15 @@ impl RasterStage {
     pub fn for_command(cmd: &PaintCmd) -> Self {
         use PaintCmd::*;
         match cmd {
-            Group { .. } | MaskGroup { .. } | RevealGroup { .. } => Self::Composite,
+            Group { .. } | MaskGroup { .. } => Self::Composite,
+            #[cfg(feature = "surfaces")]
+            RevealGroup { .. } => Self::Composite,
             Text { .. } | SubText { .. } | InlineText { .. } => Self::Text,
             StaticPath { .. } | PathRun { .. } | PathRing { .. } => Self::Path,
             OutlineShadow { .. } | Shadow { .. } | WideRoundShadow { .. } => Self::Shadow,
-            GradientRect { .. } | GradientBorder { .. } | RadialGradient { .. } => Self::Gradient,
+            GradientRect { .. } => Self::Gradient,
+            #[cfg(feature = "surfaces")]
+            GradientBorder { .. } | RadialGradient { .. } => Self::Gradient,
             _ => Self::Flat,
         }
     }

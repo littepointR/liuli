@@ -240,23 +240,32 @@ pub const fn gamma_remap_a8(cov: u8, fg_raw: u16, bg_raw: u16) -> u8 {
     v as u8
 }
 
-/// Validates that `rle` PackBits stream decodes cleanly to exact `expected_bytes`.
-pub fn validate_rle(rle: &[u8], expected_bytes: usize) -> bool {
-    let mut pos = 0usize;
+/// Validates that `bytes[start..end]` PackBits stream decodes cleanly to exact `expected_bytes`.
+#[inline]
+pub(crate) const fn validate_rle_range(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    expected_bytes: usize,
+) -> bool {
+    if end > bytes.len() || start > end {
+        return false;
+    }
+    let mut pos = start;
     let mut decoded = 0usize;
-    while pos < rle.len() {
-        let ctrl = rle[pos];
+    while pos < end {
+        let ctrl = bytes[pos];
         pos += 1;
         if ctrl < 128 {
-            let run = usize::from(ctrl) + 1;
-            if pos + run > rle.len() || decoded + run > expected_bytes {
+            let run = (ctrl as usize) + 1;
+            if pos + run > end || decoded + run > expected_bytes {
                 return false;
             }
             pos += run;
             decoded += run;
         } else {
-            let run = usize::from(ctrl - 128) + 2;
-            if pos >= rle.len() || decoded + run > expected_bytes {
+            let run = ((ctrl - 128) as usize) + 2;
+            if pos >= end || decoded + run > expected_bytes {
                 return false;
             }
             pos += 1;
@@ -264,6 +273,11 @@ pub fn validate_rle(rle: &[u8], expected_bytes: usize) -> bool {
         }
     }
     decoded == expected_bytes
+}
+
+/// Validates that `rle` PackBits stream decodes cleanly to exact `expected_bytes`.
+pub const fn validate_rle(rle: &[u8], expected_bytes: usize) -> bool {
+    validate_rle_range(rle, 0, rle.len(), expected_bytes)
 }
 
 /// Streams decoded rows from a PackBits RLE blob (`0..height`) into `row_buf`, skipping

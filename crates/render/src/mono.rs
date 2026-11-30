@@ -7,11 +7,11 @@ use liuli_text::{GlyphEncoding, GlyphFormat, Lf4Font};
 #[derive(Clone, Copy)]
 pub struct MonoFont<'a>(Lf4Font<'a>);
 impl<'a> MonoFont<'a> {
-    pub fn new(font: Lf4Font<'a>) -> Option<Self> {
-        (font.format() == GlyphFormat::A1
-            && font.encoding() == GlyphEncoding::Raw
-            && font.subpixel_phases() == 1)
-            .then_some(Self(font))
+    pub const fn new(font: Lf4Font<'a>) -> Option<Self> {
+        match (font.format(), font.encoding(), font.subpixel_phases()) {
+            (GlyphFormat::A1, GlyphEncoding::Raw, 1) => Some(Self(font)),
+            _ => None,
+        }
     }
     pub fn line_height(self) -> u16 {
         self.0.line_height() as u16

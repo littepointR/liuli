@@ -347,8 +347,12 @@ pub fn draw_circle_alpha<S: PixelSink>(
         return;
     }
     let stride = buf_rect.w as usize;
-    let r_outer_q4 = i64::from(radius) * 16;
-    let r_inner_q4 = (i64::from(radius) - i64::from(bw)) * 16;
+    let r_outer_q4 = if radius == 0 {
+        0
+    } else {
+        i64::from(radius) * 16 + 8
+    };
+    let r_inner_q4 = r_outer_q4 - i64::from(bw) * 16;
     let r_outer_max_sq = (r_outer_q4 + 8) * (r_outer_q4 + 8);
     let fill_u16 = fill.map(rgb565_to_u16);
     let border_u16 = border_color.filter(|_| bw > 0).map(rgb565_to_u16);

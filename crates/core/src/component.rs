@@ -18,6 +18,8 @@ pub struct AuxDemand {
     pub part_styles: usize,
     pub layout_extras: usize,
     pub overlays: usize,
+    pub text_bytes: usize,
+    pub sparklines: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,6 +34,8 @@ impl AuxDemand {
         part_styles: 0,
         layout_extras: 0,
         overlays: 0,
+        text_bytes: 0,
+        sparklines: 0,
     };
     pub const fn with_effects(mut self, effects: usize) -> Self {
         self.effects = effects;
@@ -49,12 +53,22 @@ impl AuxDemand {
         self.overlays = overlays;
         self
     }
+    pub const fn with_text_bytes(mut self, text_bytes: usize) -> Self {
+        self.text_bytes = text_bytes;
+        self
+    }
+    pub const fn with_sparklines(mut self, sparklines: usize) -> Self {
+        self.sparklines = sparklines;
+        self
+    }
     pub const fn siblings(self, other: Self) -> Self {
         Self {
             effects: self.effects.saturating_add(other.effects),
             part_styles: self.part_styles.saturating_add(other.part_styles),
             layout_extras: self.layout_extras.saturating_add(other.layout_extras),
             overlays: self.overlays.saturating_add(other.overlays),
+            text_bytes: self.text_bytes.saturating_add(other.text_bytes),
+            sparklines: self.sparklines.saturating_add(other.sparklines),
         }
     }
     pub const fn alternative(self, other: Self) -> Self {
@@ -63,6 +77,8 @@ impl AuxDemand {
             part_styles: maximum(self.part_styles, other.part_styles),
             layout_extras: maximum(self.layout_extras, other.layout_extras),
             overlays: maximum(self.overlays, other.overlays),
+            text_bytes: maximum(self.text_bytes, other.text_bytes),
+            sparklines: maximum(self.sparklines, other.sparklines),
         }
     }
     pub const fn repeated(self, limit: usize) -> Self {
@@ -74,6 +90,8 @@ impl AuxDemand {
                 part_styles: self.part_styles.saturating_mul(limit),
                 layout_extras: self.layout_extras.saturating_mul(limit),
                 overlays: self.overlays.saturating_mul(limit),
+                text_bytes: self.text_bytes.saturating_mul(limit),
+                sparklines: self.sparklines.saturating_mul(limit),
             }
         }
     }
@@ -169,6 +187,8 @@ impl<
         part_styles: PART_STYLES,
         layout_extras: LAYOUT_EXTRAS,
         overlays: OVERLAYS,
+        text_bytes: 0,
+        sparklines: 0,
     });
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         self.0.render(ui)

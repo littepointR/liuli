@@ -377,9 +377,9 @@ pub struct AnimTrack {
     pub end_val: i32,
     pub current_val: i32,
     pub start_ms: InstantMs,
-    pub duration_ms: u32,
+    pub duration_ms: u16,
     pub last_sample_ms: InstantMs,
-    pub dirty_rect: Rect,
+    pub dirty_rect: crate::geometry::CompactRect,
 }
 
 impl AnimTrack {
@@ -394,7 +394,7 @@ impl AnimTrack {
         start_ms: InstantMs(0),
         duration_ms: 0,
         last_sample_ms: InstantMs(0),
-        dirty_rect: Rect::ZERO,
+        dirty_rect: crate::geometry::CompactRect::ZERO,
     };
 
     pub fn evaluate_at(&self, now: InstantMs) -> i32 {
@@ -403,7 +403,7 @@ impl AnimTrack {
         }
         let elapsed = now.saturating_sub(self.start_ms);
         let delta = self.end_val as i64 - self.start_val as i64;
-        let dur = self.duration_ms as i64;
+        let dur = i64::from(self.duration_ms);
         match self.easing {
             Easing::Linear => {
                 let step = delta.unsigned_abs() * elapsed / u64::from(self.duration_ms);
@@ -558,6 +558,9 @@ impl AnimPool {
             };
         }
 
+        let compact_dur = duration_ms.min(u32::from(u16::MAX)) as u16;
+        let compact_rect = crate::geometry::CompactRect::from_rect(dirty_rect);
+
         // Update existing track if present
         for (i, t) in self.tracks.iter_mut().enumerate() {
             if t.active && t.key == key && t.prop == prop {
@@ -567,9 +570,9 @@ impl AnimPool {
                 t.end_val = end_val;
                 t.current_val = current;
                 t.start_ms = now;
-                t.duration_ms = duration_ms;
+                t.duration_ms = compact_dur;
                 t.last_sample_ms = now;
-                t.dirty_rect = dirty_rect;
+                t.dirty_rect = compact_rect;
                 return Some(dirty_rect);
             }
         }
@@ -590,9 +593,9 @@ impl AnimPool {
                     end_val,
                     current_val: current,
                     start_ms: now,
-                    duration_ms,
+                    duration_ms: compact_dur,
                     last_sample_ms: now,
-                    dirty_rect,
+                    dirty_rect: compact_rect,
                 };
                 return Some(dirty_rect);
             }
@@ -647,9 +650,10 @@ impl AnimPool {
     }
 
     pub fn update_rect(&mut self, key: Key, prop: AnimProp, rect: Rect) {
+        let compact_rect = crate::geometry::CompactRect::from_rect(rect);
         for t in &mut self.tracks {
             if t.active && t.key == key && t.prop == prop {
-                t.dirty_rect = rect;
+                t.dirty_rect = compact_rect;
             }
         }
     }
@@ -688,7 +692,7 @@ impl AnimPool {
             self.tracks[idx].last_sample_ms = now;
             if next_val != self.tracks[idx].current_val || finished {
                 self.tracks[idx].current_val = next_val;
-                on_dirty(self.tracks[idx].dirty_rect);
+                on_dirty(self.tracks[idx].dirty_rect.to_rect());
                 changed = true;
             }
             if finished {

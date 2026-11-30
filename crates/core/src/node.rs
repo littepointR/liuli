@@ -27,25 +27,88 @@ impl NodeId {
     }
 }
 
+const TEXT_CACHE_VALID_BIT: u16 = 0x8000;
+const TEXT_CACHE_ALIGN_SHIFT: u16 = 13;
+const TEXT_CACHE_ALIGN_MASK: u16 = 0x03 << TEXT_CACHE_ALIGN_SHIFT;
+const TEXT_CACHE_LINES_MASK: u16 = 0x1FFF;
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct TextCache {
-    pub wrap_width: u32,
-    pub size: Size,
-    pub rel_ink: Rect,
-    pub lines: u16,
-    pub valid: bool,
-    pub align: TextAlign,
+    wrap_width: u16,
+    flags_lines: u16,
+    size: crate::geometry::CompactSize,
+    rel_ink: crate::geometry::CompactRect,
 }
 
 impl TextCache {
     pub const ZERO: Self = Self {
         wrap_width: 0,
-        size: Size::new(0, 0),
-        rel_ink: Rect::ZERO,
-        lines: 0,
-        valid: false,
-        align: TextAlign::Start,
+        flags_lines: 0,
+        size: crate::geometry::CompactSize::ZERO,
+        rel_ink: crate::geometry::CompactRect::ZERO,
     };
+
+    #[inline]
+    pub const fn new(
+        wrap_width: u32,
+        size: Size,
+        rel_ink: Rect,
+        lines: u16,
+        valid: bool,
+        align: TextAlign,
+    ) -> Self {
+        let packed_lines = if lines > TEXT_CACHE_LINES_MASK {
+            TEXT_CACHE_LINES_MASK
+        } else {
+            lines
+        };
+        let valid_bit = if valid { TEXT_CACHE_VALID_BIT } else { 0 };
+        let align_bits = ((align as u16) & 0x03) << TEXT_CACHE_ALIGN_SHIFT;
+        Self {
+            wrap_width: if wrap_width > u16::MAX as u32 {
+                u16::MAX
+            } else {
+                wrap_width as u16
+            },
+            flags_lines: valid_bit | align_bits | packed_lines,
+            size: crate::geometry::CompactSize::from_size(size),
+            rel_ink: crate::geometry::CompactRect::from_rect(rel_ink),
+        }
+    }
+
+    #[inline]
+    pub const fn wrap_width(self) -> u32 {
+        self.wrap_width as u32
+    }
+
+    #[inline]
+    pub const fn size(self) -> Size {
+        self.size.to_size()
+    }
+
+    #[inline]
+    pub const fn rel_ink(self) -> Rect {
+        self.rel_ink.to_rect()
+    }
+
+    #[inline]
+    pub const fn lines(self) -> u16 {
+        self.flags_lines & TEXT_CACHE_LINES_MASK
+    }
+
+    #[inline]
+    pub const fn valid(self) -> bool {
+        (self.flags_lines & TEXT_CACHE_VALID_BIT) != 0
+    }
+
+    #[inline]
+    pub const fn align(self) -> TextAlign {
+        match (self.flags_lines & TEXT_CACHE_ALIGN_MASK) >> TEXT_CACHE_ALIGN_SHIFT {
+            1 => TextAlign::Center,
+            2 => TextAlign::End,
+            _ => TextAlign::Start,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -200,6 +263,37 @@ impl RetainedNode {
             && let Some(v) = anims.cached_value(self.key, AnimProp::Style)
         {
             return v.clamp(0, ANIM_SCALE);
+        }
+        self.state_channel_target(focused, state)
+    }
+
+    /// Resolve raw animation progress for `state` without clamping `0..=1000`
+    /// (preserving underdamped spring overshoot for custom painters).
+    pub(crate) fn state_progress_unclamped_for(
+        &self,
+        state: crate::view::MotionState,
+        focused: bool,
+        anims: &crate::time::AnimPool,
+    ) -> i32 {
+        use crate::time::AnimProp;
+        #[cfg(feature = "interactions")]
+        {
+            use crate::view::MotionState;
+            let prop = match state {
+                MotionState::None => return 0,
+                MotionState::Pressed => AnimProp::StatePressed,
+                MotionState::Checked => AnimProp::StateChecked,
+                MotionState::Focused => AnimProp::StateFocused,
+                MotionState::Value => AnimProp::StateValue,
+            };
+            if let Some(v) = anims.cached_value(self.key, prop) {
+                return v;
+            }
+        }
+        if self.motion.state() == state
+            && let Some(v) = anims.cached_value(self.key, AnimProp::Style)
+        {
+            return v;
         }
         self.state_channel_target(focused, state)
     }

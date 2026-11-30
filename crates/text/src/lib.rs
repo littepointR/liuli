@@ -20,8 +20,9 @@ pub use font::{
     GlyphFormat, GlyphMetrics, HybridFontSet, Lf4Font, ResolvedGlyph,
 };
 pub use layout::{
-    LineDecor, PositionedGlyph, PositionedGlyphEx, PositionedGlyphMetrics, ProviderLayoutStyle,
-    TextLayoutOptions, TextLayoutStyle, visit_layout_glyphs, visit_layout_glyphs_provider,
-    visit_layout_glyphs_styled,
+    LayoutEvent, LineDecor, PositionedGlyph, PositionedGlyphEx, PositionedGlyphMetrics,
+    ProviderLayoutEvent, ProviderLayoutStyle, TextLayoutOptions, TextLayoutStyle,
+    measure_text_provider, visit_layout_events_provider, visit_layout_events_styled,
+    visit_layout_glyphs, visit_layout_glyphs_provider, visit_layout_glyphs_styled,
 };
 pub use storage::{BlockCache, Cached, ReadAt, ReadError, SparseIndex, StoredFont};

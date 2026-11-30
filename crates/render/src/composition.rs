@@ -19,6 +19,9 @@ pub(crate) fn draw_path(
     color: Rgb565,
     global_alpha: u8,
 ) {
+    if !liuli_core::capacity::PATHS {
+        return;
+    }
     let ga = if cfg!(feature = "surfaces") {
         global_alpha.min(15)
     } else {

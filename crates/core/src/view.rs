@@ -2373,6 +2373,8 @@ impl<'a, 'b> Children<'a, 'b> {
             let start_parts = self.builder.draft.part_styles.used_count();
             let start_extras = self.builder.draft.layout_extras.len();
             let start_overlays = self.builder.draft.overlay_count();
+            let start_text_bytes = self.builder.draft.text_len;
+            let start_sparklines = self.builder.draft.sparklines.count();
             let choices = self.builder.choices.take();
             let result = child.render(self);
             self.builder.choices = choices;
@@ -2399,6 +2401,13 @@ impl<'a, 'b> Children<'a, 'b> {
                 .draft
                 .overlay_count()
                 .saturating_sub(start_overlays);
+            let added_text_bytes = self.builder.draft.text_len.saturating_sub(start_text_bytes);
+            let added_sparklines = self
+                .builder
+                .draft
+                .sparklines
+                .count()
+                .saturating_sub(start_sparklines);
             let ch_mut = self.builder.choices.as_mut().unwrap();
             let extra = &mut ch_mut.reserved;
             extra.nodes += bound
@@ -2415,6 +2424,8 @@ impl<'a, 'b> Children<'a, 'b> {
             extra_aux.part_styles += aux.part_styles.saturating_sub(added_parts);
             extra_aux.layout_extras += aux.layout_extras.saturating_sub(added_extras);
             extra_aux.overlays += aux.overlays.saturating_sub(added_overlays);
+            extra_aux.text_bytes += aux.text_bytes.saturating_sub(usize::from(added_text_bytes));
+            extra_aux.sparklines += aux.sparklines.saturating_sub(usize::from(added_sparklines));
             return Ok(());
         }
         child.render(self)
@@ -2980,6 +2991,21 @@ impl<'a> ViewBuilder<'a> {
         self.scoped_container(key, NodeKind::Root, props, f)
     }
 
+    #[inline(never)]
+    fn finish_container(
+        &mut self,
+        saved_depth: usize,
+        res: Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
+        while self.depth > saved_depth {
+            let _ = self.end();
+        }
+        match res {
+            Ok(()) => Ok(()),
+            Err(e) => Err(self.fail(e)),
+        }
+    }
+
     #[inline]
     fn scoped_container<F>(
         &mut self,
@@ -2997,13 +3023,7 @@ impl<'a> ViewBuilder<'a> {
             let mut children = Children { builder: self };
             f(&mut children)
         };
-        while self.depth > saved_depth {
-            let _ = self.end();
-        }
-        match res {
-            Ok(()) => Ok(()),
-            Err(e) => Err(self.fail(e)),
-        }
+        self.finish_container(saved_depth, res)
     }
 
     pub fn text_fmt(&mut self, args: fmt::Arguments<'_>) -> Result<TextRef, BuildError> {
