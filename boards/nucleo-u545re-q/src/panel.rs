@@ -55,14 +55,23 @@ impl<Write: FnMut(u8, &[u8; WIDTH]) -> Result<(), ()>> DisplaySink for Panel<'_,
             let y = rect.y as usize + row;
             let page = y / 8;
             let mask = 1 << (y % 8);
-            for (i, &pixel) in words.iter().enumerate() {
-                let byte = &mut self.pages.bytes[page][rect.x as usize + i];
-                let on = rgb565_to_gray8(u16_to_rgb565(pixel)).0 >= WHITE_LEVEL;
+            let mut dirty = false;
+            let dst_row =
+                &mut self.pages.bytes[page][rect.x as usize..rect.x as usize + words.len()];
+            for (byte, &pixel) in dst_row.iter_mut().zip(words.iter()) {
+                let on = match pixel {
+                    0x0000 => false,
+                    0xFFFF => true,
+                    other => rgb565_to_gray8(u16_to_rgb565(other)).0 >= WHITE_LEVEL,
+                };
                 let next = if on { *byte | mask } else { *byte & !mask };
                 if *byte != next {
                     *byte = next;
-                    self.pages.synced &= !(1 << page);
+                    dirty = true;
                 }
+            }
+            if dirty {
+                self.pages.synced &= !(1 << page);
             }
         }
         Ok(())

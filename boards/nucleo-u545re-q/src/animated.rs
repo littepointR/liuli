@@ -2,11 +2,27 @@
 use super::{Button, SCREEN};
 use liuli::prelude::*;
 use liuli::render::mono::{MonoFont, MonoFrame};
-use liuli::text::misc_fixed::{bold_8x13, medium_6x10};
+use liuli::text::misc_fixed::{BOLD_8X13, MEDIUM_6X10};
 use liuli_menu_demo::{PAGE, Setting, Values, with_menu};
 use liuli_widgets::{
     MenuOutcome, MenuState,
     flow::mono::{MonoPage, MonoStyle},
+};
+
+const MONO_STYLE: MonoStyle<'static> = MonoStyle {
+    title: match MonoFont::new(BOLD_8X13) {
+        Some(f) => f,
+        None => panic!("invalid 8x13B mono face"),
+    },
+    body: match MonoFont::new(MEDIUM_6X10) {
+        Some(f) => f,
+        None => panic!("invalid 6x10 mono face"),
+    },
+    inset: 2,
+    gap: 3,
+    row_height: 13,
+    meter_height: 6,
+    title_leading: 1,
 };
 
 pub type Frame = MonoFrame<128, 8>;
@@ -19,17 +35,8 @@ pub struct AnimatedDemo {
 impl Default for AnimatedDemo {
     #[inline(never)]
     fn default() -> Self {
-        let style = MonoStyle {
-            title: MonoFont::new(bold_8x13()).unwrap(),
-            body: MonoFont::new(medium_6x10()).unwrap(),
-            inset: 2,
-            gap: 3,
-            row_height: 13,
-            meter_height: 6,
-            title_leading: 1,
-        };
         Self {
-            page: MonoPage::new(&PAGE, style, SCREEN),
+            page: MonoPage::new(&PAGE, MONO_STYLE, SCREEN),
             level: 25,
             inverted: false,
             button: Button::default(),

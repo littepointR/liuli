@@ -98,6 +98,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "liuli-mono-demo"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+ "liuli-themes",
+ "liuli-widgets",
+]
+
+[[package]]
 name = "liuli-nucleo-u545"
 version = "1.0.0"
 dependencies = [
@@ -105,6 +114,7 @@ dependencies = [
  "embedded-graphics",
  "liuli",
  "liuli-menu-demo",
+ "liuli-mono-demo",
  "liuli-widgets",
 ]
 
@@ -122,6 +132,14 @@ name = "liuli-text"
 version = "1.0.0"
 dependencies = [
  "liuli-core",
+]
+
+[[package]]
+name = "liuli-themes"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+ "liuli-widgets",
 ]
 
 [[package]]
