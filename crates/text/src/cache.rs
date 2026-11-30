@@ -775,6 +775,31 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
         letter_spacing: i8,
         line_spacing: i8,
     ) -> TextMeasureOut {
+        self.measure_text_full(
+            font,
+            text,
+            max_width,
+            max_lines,
+            liuli_core::view::EllipsisMode::from_bool(ellipsis),
+            align,
+            wrap,
+            letter_spacing,
+            line_spacing,
+        )
+    }
+
+    fn measure_text_full(
+        &self,
+        font: FontId,
+        text: &str,
+        max_width: u32,
+        max_lines: u8,
+        ellipsis: liuli_core::view::EllipsisMode,
+        align: TextAlign,
+        wrap: WrapMode,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> TextMeasureOut {
         match measure_text_provider(
             self,
             font,
@@ -782,7 +807,7 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
             TextLayoutOptions {
                 max_width,
                 max_lines,
-                ellipsis,
+                ellipsis: ellipsis.is_enabled(),
                 align,
             },
             ProviderLayoutStyle {
@@ -790,6 +815,7 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
                 letter_spacing,
                 line_spacing,
                 vis_y: None,
+                ellipsis_mode: Some(ellipsis),
             },
         ) {
             Ok(out) => out,

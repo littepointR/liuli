@@ -269,6 +269,8 @@ pub fn reconcile_into(
             || op.align_cross != np.align_cross
             || op.max_lines != np.max_lines
             || op.ellipsis() != np.ellipsis()
+            || op.ellipsis_mode() != np.ellipsis_mode()
+            || op.fit_font() != np.fit_font()
             || op.visible() != np.visible()
             || op.icon != np.icon
             || op.border_width != np.border_width
@@ -336,40 +338,83 @@ pub fn reconcile_into(
         if text_changed {
             if !structural_changed && !order_changed && old_cache.valid() {
                 let wrap_w = old_cache.wrap_width();
-                let max_lines = if matches!(node.kind, NodeKind::Button | NodeKind::Tab) {
+                let ellipsis = np.ellipsis_mode();
+                let base_max_lines = if matches!(node.kind, NodeKind::Button | NodeKind::Tab) {
                     np.max_lines.max(1)
                 } else {
                     np.max_lines
                 };
                 let font = np.font();
                 let align = np.text_align();
-                let new_tm = measurer.measure_text_styled(
+                let fixed_inner_h = match np.height {
+                    crate::view::Length::Px(px) => Some(px.saturating_sub(np.padding.vertical())),
+                    crate::view::Length::Fill(_) => {
+                        Some(old.layout_rect.h.saturating_sub(np.padding.vertical()))
+                    }
+                    crate::view::Length::Content => None,
+                };
+                let mut eff_max_lines = if let Some(avail_h) = fixed_inner_h {
+                    crate::layout::resolve_effective_max_lines(
+                        base_max_lines,
+                        ellipsis,
+                        avail_h,
+                        measurer.line_height(font),
+                        np.line_spacing,
+                    )
+                } else {
+                    base_max_lines
+                };
+                let eff_font = crate::layout::resolve_fitted_font(
                     font,
+                    np.fit_font(),
                     new_text,
                     wrap_w,
-                    max_lines,
-                    np.ellipsis(),
+                    eff_max_lines,
+                    np.wrap(),
+                    np.letter_spacing,
+                    np.line_spacing,
+                    measurer,
+                );
+                if eff_font != font
+                    && let Some(avail_h) = fixed_inner_h
+                {
+                    eff_max_lines = crate::layout::resolve_effective_max_lines(
+                        base_max_lines,
+                        ellipsis,
+                        avail_h,
+                        measurer.line_height(eff_font),
+                        np.line_spacing,
+                    );
+                }
+                let new_tm = measurer.measure_text_full(
+                    eff_font,
+                    new_text,
+                    wrap_w,
+                    eff_max_lines,
+                    ellipsis,
                     align,
                     np.wrap(),
                     np.letter_spacing,
                     np.line_spacing,
                 );
                 let size_same = new_tm.size == old_cache.size();
+                let font_same = old_cache.resolved_font(np.fit_font(), font) == eff_font;
                 let ink_same_or_inside = new_tm.ink == old_cache.rel_ink()
                     || (new_tm.ink.x >= 0
                         && new_tm.ink.y >= 0
                         && new_tm.ink.right64() <= old.layout_rect.w as i64
                         && new_tm.ink.bottom64() <= old.layout_rect.h as i64);
 
-                updated_cache = Some(TextCache::new(
+                updated_cache = Some(TextCache::new_with_font(
                     wrap_w,
                     new_tm.size,
                     new_tm.ink,
                     new_tm.lines,
                     true,
                     align,
+                    eff_font,
                 ));
-                if !size_same || !ink_same_or_inside {
+                if !size_same || !font_same || !ink_same_or_inside {
                     text_changed_measure = true;
                 }
             } else {

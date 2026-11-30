@@ -106,6 +106,30 @@ impl<A: App, F: TextMeasurer> TextMeasurer for AppMeasure<'_, A, F> {
             line_spacing,
         )
     }
+    fn measure_text_full(
+        &self,
+        font: FontId,
+        text: &str,
+        max_width: u32,
+        max_lines: u8,
+        ellipsis: liuli_core::view::EllipsisMode,
+        align: TextAlign,
+        wrap: liuli_core::view::WrapMode,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> TextMeasureOut {
+        self.0.measure_text_full(
+            font,
+            text,
+            max_width,
+            max_lines,
+            ellipsis,
+            align,
+            wrap,
+            letter_spacing,
+            line_spacing,
+        )
+    }
 }
 
 #[cfg(liuli_dma)]
@@ -797,15 +821,33 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
 
     fn sync_animations(&mut self, now: InstantMs, advance: bool) -> (bool, Option<Rect>) {
         let tree = &self.storage.trees[self.storage.active_tree_idx as usize];
+        let focused_slot = self.storage.focus.focused_slot(tree);
+        #[cfg(feature = "interactions")]
+        let hovered_slot = self.storage.pointer_state().hovered_slot(tree);
+        #[cfg(not(feature = "interactions"))]
+        let hovered_slot: Option<u16> = None;
         let (mut changed, mut wake) = self.scroll.sample::<A>(tree, &mut self.model, now, advance);
         let mut repaint: Option<Rect> = None;
         if liuli_core::capacity::MAX_ANIMATIONS != 0 {
             A::animations(&mut self.model, &mut |key, animation| {
+                let slot = tree.find_slot_by_key(key);
+                if let Some(s) = slot {
+                    let is_focused = focused_slot == Some(s);
+                    let is_hovered = hovered_slot == Some(s);
+                    if animation.sync_state(is_focused, is_hovered, now) {
+                        if A::animation_paints_only(key) {
+                            let vr = tree.nodes[s as usize].visible_rect;
+                            repaint = Some(repaint.map_or(vr, |old| old.union(vr)));
+                        } else {
+                            changed = true;
+                        }
+                    }
+                }
                 let due = animation.next_wakeup(now);
                 if due == NextWakeup::OnEvent {
                     return;
                 }
-                if let Some(node) = tree.node_by_key(key) {
+                if let Some(node) = slot.map(|s| &tree.nodes[s as usize]) {
                     let ready =
                         due == NextWakeup::Now || matches!(due, NextWakeup::At(t) if t <= now);
                     let next = if advance && ready {
@@ -1875,7 +1917,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.flush_cand_damage();
         }
 
-        self.sync_animations(now, false);
+        let (_anim_changed, anim_repaint) = self.sync_animations(now, false);
+        if let Some(dirty) = anim_repaint
+            && self.reemit_commands_inner().is_ok()
+        {
+            self.storage.damage.add(dirty, self.screen);
+            self.storage.trees[active_t_idx]
+                .expand_effect_damage(&mut self.storage.damage, self.screen);
+        }
         Ok(consumed)
     }
 

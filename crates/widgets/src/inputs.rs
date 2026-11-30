@@ -521,12 +521,13 @@ pub fn paint_roller(
             None
         };
         if let Some(i) = idx
-            && let Err(e) = canvas.text(
+            && let Err(e) = canvas.text_ellipsis(
                 Rect::new(4, row_y + text_dy, sz.width.saturating_sub(8), lh),
                 options[i],
                 col,
                 props.font(),
                 TextAlign::Center,
+                EllipsisMode::End,
             )
         {
             res = Err(e);
@@ -821,50 +822,78 @@ pub fn paint_multi_line_editor<const CAP: usize>(
             break;
         }
         let y = pad + vis_row as i32 * line_h;
+        let is_active_line = paint_state.focused && line_idx == cur_line;
+        let (scroll_x, prefix_w) = if is_active_line {
+            let prefix = &line[..cur_col.min(line.len())];
+            let pw = canvas
+                .measure_text_full(
+                    font,
+                    prefix,
+                    u32::MAX / 4,
+                    1,
+                    EllipsisMode::None,
+                    TextAlign::Start,
+                    WrapMode::None,
+                    0,
+                    0,
+                )
+                .size
+                .width as i32;
+            ((pw + 3 - i32::from(inner_w)).max(0), pw)
+        } else {
+            (0, 0)
+        };
         if !line.is_empty() {
-            if can_subtext {
+            let y_h = line_h as u32;
+            let draw_x = pad - scroll_x;
+            let max_w = if is_active_line {
+                u32::from(inner_w).saturating_add(scroll_x as u32)
+            } else {
+                u32::from(inner_w)
+            };
+            let ell = if is_active_line {
+                EllipsisMode::None
+            } else {
+                EllipsisMode::End
+            };
+            if is_active_line {
+                canvas.push_clip(Rect::new(pad, y, u32::from(inner_w), y_h));
+            }
+            let draw_res = if can_subtext {
                 let start_off = (line.as_ptr() as usize).saturating_sub(base_ptr);
                 if let (Ok(s), Ok(l)) = (u16::try_from(start_off), u16::try_from(line.len())) {
-                    canvas.line_text(
-                        Point::new(pad, y),
+                    canvas.line_text_styled(
+                        Point::new(draw_x, y),
                         s,
                         l,
                         font,
                         props.fg,
-                        u32::from(inner_w),
+                        max_w,
                         TextAlign::Start,
-                    )?;
+                        ell,
+                        props.text_style().with_wrap(WrapMode::None),
+                        props.letter_spacing,
+                    )
+                } else {
+                    Ok(())
                 }
             } else {
-                // Chunk fallback when caller did not mirror state text into NodeProps::text.
-                let mut x = pad;
-                let mut rest = line;
-                while !rest.is_empty() && x < sz.width as i32 - pad {
-                    let mut take = rest.len().min(12);
-                    while !rest.is_char_boundary(take) {
-                        take -= 1;
-                    }
-                    if take == 0 {
-                        break;
-                    }
-                    let seg = &rest[..take];
-                    canvas.text(
-                        Rect::new(x, y, u32::from(inner_w), line_h as u32),
-                        seg,
-                        props.fg,
-                        font,
-                        TextAlign::Start,
-                    )?;
-                    let adv = canvas.measure_text(font, seg, u32::from(inner_w)).width as i32;
-                    x += adv.max(1);
-                    rest = &rest[take..];
-                }
+                canvas.text_ellipsis(
+                    Rect::new(draw_x, y, max_w, y_h),
+                    line,
+                    props.fg,
+                    font,
+                    TextAlign::Start,
+                    ell,
+                )
+            };
+            if is_active_line {
+                canvas.pop_clip();
             }
+            draw_res?;
         }
-        if paint_state.focused && line_idx == cur_line {
-            let prefix = &line[..cur_col.min(line.len())];
-            let prefix_w = canvas.measure_text(font, prefix, u32::MAX).width as i32;
-            let cx = (pad + prefix_w).min(sz.width as i32 - pad);
+        if is_active_line {
+            let cx = (pad + prefix_w - scroll_x).clamp(pad, (sz.width as i32 - pad - 2).max(pad));
             canvas.fill(
                 Rect::new(cx, y, 2, (line_h - 2).max(4) as u32),
                 props.accent,

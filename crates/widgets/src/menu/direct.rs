@@ -229,7 +229,8 @@ impl<const D: usize> MenuPainter<D> {
                 let header_bounds = Rect::new(x, b.y, b.w, header as u32);
                 let mut h = page_canvas.clipped(header_bounds);
                 let pen = h.text(x + 2, b.y, menu.back_label, font);
-                h.text(pen + 2, b.y, title, font);
+                let title_w = (header_bounds.right64() - i64::from(pen + 2)).max(0) as u32;
+                h.text_truncated(pen + 2, b.y, title_w, title, font);
             }
             let body = Rect::new(x, b.y + header, b.w, b.h.saturating_sub(header as u32));
             let mut area = page_canvas.clipped(body);
@@ -242,14 +243,26 @@ impl<const D: usize> MenuPainter<D> {
             let origin = body.y - offset;
             let first = (offset / row) as usize;
             let count = (body.h as usize).div_ceil(row as usize) + 1;
+            let avail_w = b.w.saturating_sub(14);
             for (i, item) in items.iter().enumerate().skip(first).take(count) {
                 let y = origin + (i as i32).saturating_mul(row);
                 let dy = (row - i32::from(font.line_height())).max(0) / 2;
-                let mut label =
-                    area.clipped(Rect::new(x + 3, y, b.w.saturating_sub(14), row as u32));
-                let pen = label.text(x + 3, y + dy, item.title, font);
+                let mut label = area.clipped(Rect::new(x + 3, y, avail_w, row as u32));
                 if let Some(value) = item.value {
-                    label.text(pen + 3, y + dy, value, font);
+                    let title_w = font.width(item.title);
+                    let val_full_w = font.width(value);
+                    if title_w.saturating_add(3).saturating_add(val_full_w) <= avail_w {
+                        let pen = label.text(x + 3, y + dy, item.title, font);
+                        label.text(pen + 3, y + dy, value, font);
+                    } else {
+                        let val_w = val_full_w.min(avail_w / 2);
+                        let title_max = avail_w.saturating_sub(val_w.saturating_add(3));
+                        label.text_truncated(x + 3, y + dy, title_max, item.title, font);
+                        let vx = x + 3 + avail_w.saturating_sub(val_w) as i32;
+                        label.text_truncated(vx, y + dy, val_w, value, font);
+                    }
+                } else {
+                    label.text_truncated(x + 3, y + dy, avail_w, item.title, font);
                 }
                 let mark = if item.checked {
                     "*"

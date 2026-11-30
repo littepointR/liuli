@@ -5,8 +5,9 @@ use crate::node::{RetainedNode, RetainedTree};
 use crate::part_style::{IconPosition, VisualState, WidgetPartStyle};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp};
 use crate::view::{
-    Align, BUTTON_ICON_GAP, BUTTON_ICON_SIZE, FontId, IconKind, Key, NodeKind, PaintMode, SlotLink,
-    StoredProps, TextAlign, TextStyleFlags, WrapMode,
+    Align, BUTTON_ICON_GAP, BUTTON_ICON_SIZE, EllipsisMode, FontId, IconKind, Key, NodeKind,
+    PaintMode, SlotLink, StoredProps, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags,
+    WrapMode,
 };
 use selection::{
     paint_selection, paint_sliding_indicator, paint_sliding_invert_indicator, paint_tab,
@@ -85,7 +86,7 @@ pub enum PaintCmd {
         font: FontId,
         align: TextAlign,
         max_lines: u8,
-        ellipsis: bool,
+        ellipsis: EllipsisMode,
         style: TextStyleFlags,
         letter_spacing: i8,
         line_spacing: i8,
@@ -153,7 +154,7 @@ pub enum PaintCmd {
         color: Rgb565,
         wrap_width: u16,
         font: FontId,
-        align: TextAlign,
+        packed_style: u8,
         len: u8,
         bytes: [u8; 12],
     } = 16,
@@ -250,11 +251,14 @@ pub enum PaintCmd {
     SubText {
         font: FontId,
         align: TextAlign,
+        ellipsis: EllipsisMode,
         text: TextId,
         start: u16,
         len: u16,
         color: Rgb565,
         wrap_width: u16,
+        style: TextStyleFlags,
+        letter_spacing: i8,
         pos: Point,
         clip: Rect,
     } = 29,
@@ -326,14 +330,14 @@ impl PaintCmd {
         font: FontId,
         align: TextAlign,
     ) -> Self {
-        Self::text_styled(
+        Self::text_full(
             pos,
             clip,
             text,
             color,
             wrap_width,
             max_lines,
-            ellipsis,
+            EllipsisMode::from_bool(ellipsis),
             font,
             align,
             TextStyleFlags::DEFAULT,
@@ -358,6 +362,38 @@ impl PaintCmd {
         letter_spacing: i8,
         line_spacing: i8,
     ) -> Self {
+        Self::text_full(
+            pos,
+            clip,
+            text,
+            color,
+            wrap_width,
+            max_lines,
+            EllipsisMode::from_bool(ellipsis),
+            font,
+            align,
+            style,
+            letter_spacing,
+            line_spacing,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub const fn text_full(
+        pos: Point,
+        clip: Rect,
+        text: TextId,
+        color: Rgb565,
+        wrap_width: u32,
+        max_lines: u8,
+        ellipsis: EllipsisMode,
+        font: FontId,
+        align: TextAlign,
+        style: TextStyleFlags,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> Self {
         Self::Text {
             pos,
             clip,
@@ -375,6 +411,43 @@ impl PaintCmd {
     }
 
     #[inline]
+    pub const fn pack_inline_style(
+        align: TextAlign,
+        ellipsis: EllipsisMode,
+        gamma: TextGamma,
+        subpixel: SubpixelOrder,
+    ) -> u8 {
+        ((align as u8) & 0b11)
+            | (((ellipsis as u8) & 0b11) << 2)
+            | (((gamma as u8) & 0b1) << 4)
+            | (((subpixel as u8) & 0b11) << 5)
+    }
+
+    #[inline]
+    pub const fn unpack_inline_style(packed: u8) -> (TextAlign, EllipsisMode, TextStyleFlags) {
+        let align = match packed & 0b11 {
+            1 => TextAlign::Center,
+            2 => TextAlign::End,
+            _ => TextAlign::Start,
+        };
+        let ellipsis = EllipsisMode::from_raw((packed >> 2) & 0b11);
+        let gamma = if (packed & (1 << 4)) != 0 {
+            TextGamma::Perceptual
+        } else {
+            TextGamma::Linear
+        };
+        let subpixel = match (packed >> 5) & 0b11 {
+            1 => SubpixelOrder::Rgb,
+            2 => SubpixelOrder::Bgr,
+            _ => SubpixelOrder::None,
+        };
+        let style = TextStyleFlags::DEFAULT
+            .with_gamma(gamma)
+            .with_subpixel(subpixel);
+        (align, ellipsis, style)
+    }
+
+    #[inline]
     pub fn inline_text(
         pos: Point,
         clip: Rect,
@@ -383,6 +456,30 @@ impl PaintCmd {
         wrap_width: u16,
         font: FontId,
         align: TextAlign,
+    ) -> Option<Self> {
+        Self::inline_text_ellipsis(
+            pos,
+            clip,
+            text,
+            color,
+            wrap_width,
+            font,
+            align,
+            EllipsisMode::None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub fn inline_text_ellipsis(
+        pos: Point,
+        clip: Rect,
+        text: &str,
+        color: Rgb565,
+        wrap_width: u16,
+        font: FontId,
+        align: TextAlign,
+        ellipsis: EllipsisMode,
     ) -> Option<Self> {
         let mut take = 0usize;
         for (idx, ch) in text.char_indices() {
@@ -404,7 +501,12 @@ impl PaintCmd {
             color,
             wrap_width,
             font,
-            align,
+            packed_style: Self::pack_inline_style(
+                align,
+                ellipsis,
+                TextGamma::Linear,
+                SubpixelOrder::None,
+            ),
             len: take as u8,
             bytes,
         })
@@ -2198,15 +2300,47 @@ impl WidgetCanvas<'_> {
         if eff_clip.is_empty() {
             return Ok(());
         }
-        self.commands.push(PaintCmd::text_styled(
+        let ellipsis = props.ellipsis_mode();
+        let mut font = self.ctx.text.resolved_font(props.fit_font(), props.font());
+        let mut eff_max_lines = crate::layout::resolve_effective_max_lines(
+            props.max_lines,
+            ellipsis,
+            g.h,
+            self.line_height(font),
+            props.line_spacing,
+        );
+        if !self.ctx.text.valid()
+            && props.fit_font()
+            && let Some(m) = self.ctx.measurer
+        {
+            font = crate::layout::resolve_fitted_font(
+                props.font(),
+                true,
+                self.node_text_str(),
+                g.w,
+                eff_max_lines,
+                props.wrap(),
+                props.letter_spacing,
+                props.line_spacing,
+                m,
+            );
+            eff_max_lines = crate::layout::resolve_effective_max_lines(
+                props.max_lines,
+                ellipsis,
+                g.h,
+                self.line_height(font),
+                props.line_spacing,
+            );
+        }
+        self.commands.push(PaintCmd::text_full(
             Point::new(g.x, g.y),
             eff_clip,
             TextId(self.slot),
             color,
             g.w,
-            props.max_lines,
-            props.ellipsis(),
-            props.font(),
+            eff_max_lines,
+            ellipsis,
+            font,
             align,
             props.text_style(),
             props.letter_spacing,
@@ -2214,7 +2348,143 @@ impl WidgetCanvas<'_> {
         ))
     }
 
-    /// Draw short inline UTF-8 text (up to 12 bytes) inside widget-local `rect`.
+    #[inline]
+    fn measure_single_line_px(&self, font: FontId, s: &str) -> u32 {
+        if s.is_empty() {
+            return 0;
+        }
+        self.measure_text_full(
+            font,
+            s,
+            u32::MAX / 4,
+            1,
+            EllipsisMode::None,
+            TextAlign::Start,
+            WrapMode::None,
+            0,
+            0,
+        )
+        .size
+        .width
+    }
+
+    fn emit_inline_chunks(
+        &mut self,
+        start_x: i32,
+        y: i32,
+        clip: Rect,
+        s: &str,
+        color: Rgb565,
+        font: FontId,
+    ) -> Result<u32, BuildError> {
+        let mut off = 0usize;
+        let mut x_off = 0i32;
+        while off < s.len() {
+            let mut end = off;
+            for (rel_idx, ch) in s[off..].char_indices() {
+                let next_end = rel_idx + ch.len_utf8();
+                if next_end <= 12 {
+                    end = off + next_end;
+                } else {
+                    break;
+                }
+            }
+            if end == off {
+                break;
+            }
+            if let Some(cmd) = PaintCmd::inline_text_ellipsis(
+                Point::new(start_x.saturating_add(x_off), y),
+                clip,
+                &s[off..end],
+                color,
+                u16::MAX,
+                font,
+                TextAlign::Start,
+                EllipsisMode::None,
+            ) {
+                self.commands.push(cmd)?;
+            }
+            off = end;
+            if off < s.len() {
+                x_off = self.measure_single_line_px(font, &s[..off]) as i32;
+            }
+        }
+        Ok(self.measure_single_line_px(font, s))
+    }
+
+    fn fit_prefix_end_by_width(&self, font: FontId, s: &str, budget: u32) -> usize {
+        if budget == 0 || s.is_empty() {
+            return 0;
+        }
+        let mut lo = 0usize;
+        let mut hi = s.len();
+        let mut best = 0usize;
+        // Binary search over byte index, snapping mid to char boundary.
+        while lo <= hi {
+            let mut mid = (lo + hi) / 2;
+            while mid > lo && !s.is_char_boundary(mid) {
+                mid -= 1;
+            }
+            if mid < lo {
+                mid = lo;
+            }
+            let w = self.measure_single_line_px(font, &s[..mid]);
+            if w <= budget {
+                best = mid;
+                if mid >= s.len() {
+                    break;
+                }
+                let step = s[mid..].chars().next().map_or(1, char::len_utf8);
+                lo = mid + step;
+            } else if mid == 0 {
+                break;
+            } else {
+                let step = s[..mid].chars().next_back().map_or(1, char::len_utf8);
+                if mid <= lo {
+                    break;
+                }
+                hi = mid - step;
+            }
+        }
+        let mut trimmed = s[..best].trim_end_matches([' ', '\t']).len();
+        while trimmed > 0 && !s.is_char_boundary(trimmed) {
+            trimmed -= 1;
+        }
+        trimmed
+    }
+
+    fn fit_suffix_start_by_width(&self, font: FontId, s: &str, budget: u32) -> usize {
+        if budget == 0 || s.is_empty() {
+            return s.len();
+        }
+        let mut lo = 0usize;
+        let mut hi = s.len();
+        let mut best = s.len();
+        while lo <= hi {
+            let mut mid = (lo + hi) / 2;
+            while mid < hi && !s.is_char_boundary(mid) {
+                mid += 1;
+            }
+            let w = self.measure_single_line_px(font, &s[mid..]);
+            if w <= budget {
+                best = mid;
+                if mid == 0 || mid <= lo {
+                    break;
+                }
+                let step = s[..mid].chars().next_back().map_or(1, char::len_utf8);
+                hi = mid - step;
+            } else if mid >= s.len() || mid >= hi {
+                break;
+            } else {
+                let step = s[mid..].chars().next().map_or(1, char::len_utf8);
+                lo = mid + step;
+            }
+        }
+        let trimmed = s[best..].trim_start_matches([' ', '\t']);
+        s.len() - trimmed.len()
+    }
+
+    /// Draw single-line UTF-8 text (arbitrary length) inside widget-local `rect` without ellipsis.
     pub fn text(
         &mut self,
         rect: Rect,
@@ -2223,23 +2493,177 @@ impl WidgetCanvas<'_> {
         font: FontId,
         align: TextAlign,
     ) -> Result<(), BuildError> {
+        self.text_ellipsis(rect, text, color, font, align, EllipsisMode::None)
+    }
+
+    /// Draw single-line UTF-8 text (arbitrary length) inside widget-local `rect` with [`EllipsisMode`].
+    pub fn text_ellipsis(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        color: Rgb565,
+        font: FontId,
+        align: TextAlign,
+        ellipsis: EllipsisMode,
+    ) -> Result<(), BuildError> {
         let clip = self.current_clip();
         let g = self.to_global(rect);
         let eff_clip = g.intersect(clip);
-        if eff_clip.is_empty() || g.w == 0 {
+        let line = text.split(['\r', '\n']).next().unwrap_or("");
+        if eff_clip.is_empty() || g.w == 0 || line.is_empty() {
             return Ok(());
         }
         let wrap_w = g.w.min(u16::MAX as u32) as u16;
-        if let Some(cmd) = PaintCmd::inline_text(
-            Point::new(g.x, g.y),
-            eff_clip,
-            text,
-            color,
-            wrap_w,
-            font,
-            align,
-        ) {
-            self.commands.push(cmd)?;
+        if line.len() <= 12 {
+            if let Some(cmd) = PaintCmd::inline_text_ellipsis(
+                Point::new(g.x, g.y),
+                eff_clip,
+                line,
+                color,
+                wrap_w,
+                font,
+                align,
+                ellipsis,
+            ) {
+                self.commands.push(cmd)?;
+            }
+            return Ok(());
+        }
+
+        let full_w = self.measure_single_line_px(font, line);
+        let vis_w = if ellipsis.is_enabled() && full_w > g.w {
+            self.measure_text_full(
+                font,
+                line,
+                g.w,
+                1,
+                ellipsis,
+                TextAlign::Start,
+                WrapMode::None,
+                0,
+                0,
+            )
+            .size
+            .width
+        } else {
+            full_w.min(g.w)
+        };
+        let start_x = g.x
+            + match align {
+                TextAlign::Start => 0,
+                TextAlign::Center => (g.w.saturating_sub(vis_w) / 2) as i32,
+                TextAlign::End => g.w.saturating_sub(vis_w) as i32,
+            };
+
+        if !ellipsis.is_enabled() || full_w <= g.w {
+            let _ = self.emit_inline_chunks(start_x, g.y, eff_clip, line, color, font)?;
+            return Ok(());
+        }
+
+        let probe_ell = self.measure_single_line_px(font, "a\u{2026}");
+        let probe_auto = self
+            .measure_text_full(
+                font,
+                "a\nb",
+                64,
+                1,
+                EllipsisMode::End,
+                TextAlign::Start,
+                WrapMode::None,
+                0,
+                0,
+            )
+            .size
+            .width;
+        let ell_str = if probe_ell == probe_auto {
+            "\u{2026}"
+        } else {
+            let dot_w = self.measure_single_line_px(font, ".");
+            if dot_w.saturating_mul(3) <= g.w {
+                "..."
+            } else if dot_w.saturating_mul(2) <= g.w {
+                ".."
+            } else {
+                "."
+            }
+        };
+        let ell_w = self.measure_single_line_px(font, ell_str);
+        if ell_w == 0 || ell_w > g.w {
+            return Ok(());
+        }
+        let budget = g.w.saturating_sub(ell_w);
+        match ellipsis {
+            EllipsisMode::None => {
+                let _ = self.emit_inline_chunks(start_x, g.y, eff_clip, line, color, font)?;
+            }
+            EllipsisMode::End => {
+                let pe = self.fit_prefix_end_by_width(font, line, budget);
+                let pre_w =
+                    self.emit_inline_chunks(start_x, g.y, eff_clip, &line[..pe], color, font)?;
+                if let Some(cmd) = PaintCmd::inline_text_ellipsis(
+                    Point::new(start_x.saturating_add(pre_w as i32), g.y),
+                    eff_clip,
+                    ell_str,
+                    color,
+                    u16::MAX,
+                    font,
+                    TextAlign::Start,
+                    EllipsisMode::None,
+                ) {
+                    self.commands.push(cmd)?;
+                }
+            }
+            EllipsisMode::Start => {
+                let ss = self.fit_suffix_start_by_width(font, line, budget);
+                if let Some(cmd) = PaintCmd::inline_text_ellipsis(
+                    Point::new(start_x, g.y),
+                    eff_clip,
+                    ell_str,
+                    color,
+                    u16::MAX,
+                    font,
+                    TextAlign::Start,
+                    EllipsisMode::None,
+                ) {
+                    self.commands.push(cmd)?;
+                }
+                let _ = self.emit_inline_chunks(
+                    start_x.saturating_add(ell_w as i32),
+                    g.y,
+                    eff_clip,
+                    &line[ss..],
+                    color,
+                    font,
+                )?;
+            }
+            EllipsisMode::Middle => {
+                let pe = self.fit_prefix_end_by_width(font, line, budget.div_ceil(2));
+                let pre_w =
+                    self.emit_inline_chunks(start_x, g.y, eff_clip, &line[..pe], color, font)?;
+                let ell_x = start_x.saturating_add(pre_w as i32);
+                if let Some(cmd) = PaintCmd::inline_text_ellipsis(
+                    Point::new(ell_x, g.y),
+                    eff_clip,
+                    ell_str,
+                    color,
+                    u16::MAX,
+                    font,
+                    TextAlign::Start,
+                    EllipsisMode::None,
+                ) {
+                    self.commands.push(cmd)?;
+                }
+                let rem_budget = g.w.saturating_sub(pre_w.saturating_add(ell_w));
+                let rel_ss = self.fit_suffix_start_by_width(font, &line[pe..], rem_budget);
+                let _ = self.emit_inline_chunks(
+                    ell_x.saturating_add(ell_w as i32),
+                    g.y,
+                    eff_clip,
+                    &line[pe + rel_ss..],
+                    color,
+                    font,
+                )?;
+            }
         }
         Ok(())
     }
@@ -2338,6 +2762,51 @@ impl WidgetCanvas<'_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn measure_text_full(
+        &self,
+        font: FontId,
+        s: &str,
+        max_w: u32,
+        max_lines: u8,
+        ellipsis: EllipsisMode,
+        align: TextAlign,
+        wrap: WrapMode,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> crate::layout::TextMeasureOut {
+        if let Some(m) = self.ctx.measurer {
+            m.measure_text_full(
+                font,
+                s,
+                max_w,
+                max_lines,
+                ellipsis,
+                align,
+                wrap,
+                letter_spacing,
+                line_spacing,
+            )
+        } else {
+            let w = (s.chars().count() as u32).saturating_mul(8).min(max_w);
+            crate::layout::TextMeasureOut {
+                size: Size::new(w, 16),
+                ink: Rect::new(0, 0, w, 16),
+                lines: u16::from(!s.is_empty()),
+            }
+        }
+    }
+
+    #[inline]
+    pub fn is_hovered(&self) -> bool {
+        self.ctx.is_hovered()
+    }
+
+    #[inline]
+    pub fn is_focused(&self) -> bool {
+        self.ctx.state.focused
+    }
+
     pub fn line_height(&self, font: FontId) -> u32 {
         self.ctx.measurer.map_or(16, |m| m.line_height(font).max(1))
     }
@@ -2363,6 +2832,35 @@ impl WidgetCanvas<'_> {
         max_width: u32,
         align: TextAlign,
     ) -> Result<(), BuildError> {
+        self.line_text_styled(
+            local_pos,
+            byte_start,
+            byte_len,
+            font,
+            color,
+            max_width,
+            align,
+            EllipsisMode::None,
+            TextStyleFlags::DEFAULT,
+            0,
+        )
+    }
+
+    /// Draw a zero-copy byte slice of this node's own stored text with truncation and style flags.
+    #[allow(clippy::too_many_arguments)]
+    pub fn line_text_styled(
+        &mut self,
+        local_pos: Point,
+        byte_start: u16,
+        byte_len: u16,
+        font: FontId,
+        color: Rgb565,
+        max_width: u32,
+        align: TextAlign,
+        ellipsis: EllipsisMode,
+        style: TextStyleFlags,
+        letter_spacing: i8,
+    ) -> Result<(), BuildError> {
         let g = Point::new(self.bounds.x + local_pos.x, self.bounds.y + local_pos.y);
         let clip = self.current_clip();
         if clip.is_empty() || max_width == 0 || byte_len == 0 {
@@ -2371,11 +2869,14 @@ impl WidgetCanvas<'_> {
         self.commands.push(PaintCmd::SubText {
             font,
             align,
+            ellipsis,
             text: TextId(self.slot),
             start: byte_start,
             len: byte_len,
             color,
             wrap_width: max_width.min(u16::MAX as u32) as u16,
+            style,
+            letter_spacing,
             pos: g,
             clip,
         })
@@ -3411,7 +3912,10 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             let text_x = inner.x;
             let mut text_y = inner.y;
             let align = node.props.text_align();
-            let font = node.props.font();
+            let font = ctx
+                .text
+                .resolved_font(node.props.fit_font(), node.props.font());
+            let ellipsis = node.props.ellipsis_mode();
             let text_style = node.props.text_style();
             let mut text_clip = clip;
             if ctx.text.valid() {
@@ -3437,14 +3941,27 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
                 }
             }
             if !text_clip.is_empty() {
-                out.push(PaintCmd::text_styled(
+                let eff_max_lines =
+                    if ctx.text.valid() && node.props.max_lines == 0 && ellipsis.is_enabled() {
+                        let lh = ctx.measurer.map_or(16, |m| m.line_height(font).max(1));
+                        crate::layout::resolve_effective_max_lines(
+                            node.props.max_lines,
+                            ellipsis,
+                            inner.h,
+                            lh,
+                            node.props.line_spacing,
+                        )
+                    } else {
+                        node.props.max_lines
+                    };
+                out.push(PaintCmd::text_full(
                     Point::new(text_x, text_y),
                     text_clip,
                     TextId(ctx.slot),
                     ctx.state_fg(),
                     inner.w,
-                    node.props.max_lines,
-                    node.props.ellipsis(),
+                    eff_max_lines,
+                    ellipsis,
                     font,
                     align,
                     text_style,
@@ -3656,7 +4173,9 @@ fn draw_control_content(
     } = content.text;
     let wrap_w = content.wrap_w;
     let cmd_align = content.align;
-    let font = node.props.font();
+    let font = ctx
+        .text
+        .resolved_font(node.props.fit_font(), node.props.font());
     if let Some(rect) = content.icon {
         let color = ctx.part.icon_color().unwrap_or(fg_col);
         if ctx.paint_part(
@@ -3696,14 +4215,14 @@ fn draw_control_content(
         clip
     };
     if !text_clip.is_empty() {
-        out.push(PaintCmd::text_styled(
+        out.push(PaintCmd::text_full(
             Point::new(text_x, text_y),
             text_clip,
             TextId(ctx.slot),
             fg_col,
             wrap_w,
             node.props.max_lines.max(1),
-            node.props.ellipsis(),
+            node.props.ellipsis_mode(),
             font,
             cmd_align,
             text_style,

@@ -1304,3 +1304,299 @@ fn stack_9grid_wrap_and_custom_container_layout_and_hit_test() {
         .unwrap();
     assert_eq!(*LAST_LAYOUT_CLICK.lock().unwrap(), Some(Key(62)));
 }
+
+#[test]
+fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
+    use liuli::core::view::{EllipsisMode, StoredProps, WrapMode};
+    use liuli::{Engine, Storage};
+
+    // 1. NodeProps builder + StoredProps zero-growth roundtrip.
+    let props = NodeProps {
+        press_feedback: PressFeedback::Darken(6),
+        ..NodeProps::new()
+            .ellipsis_mode(EllipsisMode::Middle)
+            .wrap(WrapMode::None)
+            .fit_font(true)
+            .letter_spacing(-1)
+            .line_spacing(2)
+    };
+    let stored = StoredProps::from_props(props);
+    assert!(stored.ellipsis());
+    assert_eq!(stored.ellipsis_mode(), EllipsisMode::Middle);
+    assert_eq!(stored.wrap(), WrapMode::None);
+    assert!(stored.fit_font());
+    assert_eq!(stored.press_feedback(), PressFeedback::Darken(6));
+    assert_eq!(stored.letter_spacing(), -1);
+    assert_eq!(stored.line_spacing(), 2);
+    assert_eq!(StoredProps::ZERO.ellipsis_mode(), EllipsisMode::None);
+    assert!(!StoredProps::ZERO.fit_font());
+
+    const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+    let big = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+    let small = Lf4Font::from_bytes(SMALL12_LF4).unwrap();
+    let fonts = FontSet::single(big)
+        .with_title(big)
+        .with_slot(FontId::Small12, small);
+
+    struct OverflowModel {
+        long_text: &'static str,
+        tight_w: u32,
+    }
+    #[derive(Debug)]
+    enum OverflowMsg {
+        Narrow,
+        ExpandText(&'static str),
+    }
+    struct OverflowApp;
+    impl App for OverflowApp {
+        type Model = OverflowModel;
+        type Msg = OverflowMsg;
+
+        fn update(m: &mut OverflowModel, msg: OverflowMsg, _: InstantMs) -> Change {
+            match msg {
+                OverflowMsg::Narrow => m.tight_w = 56,
+                OverflowMsg::ExpandText(t) => m.long_text = t,
+            }
+            Change::View
+        }
+
+        fn on_action(_: &OverflowModel, _: UiAction) -> Option<OverflowMsg> {
+            None
+        }
+
+        fn paint_model(
+            _: &OverflowModel,
+            key: Key,
+            _: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(50) {
+                canvas.text_ellipsis(
+                    Rect::new(0, 0, canvas.size().width, 16),
+                    "设备温度实时监测ABCDEFGHIJ",
+                    Rgb565::new(31, 63, 31),
+                    FontId::Small12,
+                    TextAlign::Start,
+                    EllipsisMode::End,
+                )?;
+            }
+            Ok(())
+        }
+
+        fn view(m: &OverflowModel) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                move |ui| {
+                    ui.column(
+                        Key(2),
+                        NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                        |c| {
+                            // Fixed height Px(20) with max_lines = 0 -> auto line clamp to 1 line
+                            c.label(
+                                Key(10),
+                                NodeProps::new()
+                                    .size(Length::Px(72), Length::Px(20))
+                                    .font(FontId::Small12)
+                                    .text(TextRef::Static("设备设置屏幕亮度提示音实时监测")),
+                            )?;
+                            // fit_font stepping from Body16 down to Small12 when narrow
+                            c.label(
+                                Key(11),
+                                NodeProps::new()
+                                    .size(Length::Px(m.tight_w), Length::Px(24))
+                                    .font(FontId::Body16)
+                                    .max_lines(1)
+                                    .fit_font(true)
+                                    .text(TextRef::Static("设备温度")),
+                            )?;
+                            // Content label expands height cleanly when updated dynamically
+                            c.label(
+                                Key(12),
+                                NodeProps::new()
+                                    .size(Length::Px(72), Length::Content)
+                                    .font(FontId::Small12)
+                                    .text(TextRef::Static(m.long_text)),
+                            )?;
+                            // Row squeeze protection: Fill(1) with min_w=48 vs very wide Content sibling
+                            c.row(
+                                Key(20),
+                                NodeProps::new()
+                                    .size(Length::Px(120), Length::Px(20))
+                                    .gap(4),
+                                |r| {
+                                    r.label(
+                                        Key(21),
+                                        NodeProps::new()
+                                            .size(Length::Fill(1), Length::Content)
+                                            .font(FontId::Small12)
+                                            .max_lines(1)
+                                            .text(TextRef::Static("设备温度实时监测")),
+                                    )?;
+                                    let _ = r.set_layout_constraints(
+                                        Key(21),
+                                        Some(48),
+                                        None,
+                                        None,
+                                        None,
+                                    );
+                                    r.label(
+                                        Key(22),
+                                        NodeProps::new()
+                                            .size(Length::Content, Length::Content)
+                                            .font(FontId::Small12)
+                                            .max_lines(1)
+                                            .text(TextRef::Static(
+                                                "提示音深度状态监测长标题说明文字",
+                                            )),
+                                    )
+                                },
+                            )?;
+                            // ScrollY keeps Content child unbounded multi-line
+                            c.scroll_y(
+                                Key(30),
+                                NodeProps::new().size(Length::Px(80), Length::Px(24)),
+                                |sy| {
+                                    sy.label(
+                                        Key(31),
+                                        NodeProps::new()
+                                            .width(Length::Fill(1))
+                                            .font(FontId::Small12)
+                                            .text(TextRef::Static(
+                                                "设备设置屏幕亮度提示音实时监测设备温度",
+                                            )),
+                                    )
+                                },
+                            )?;
+                            // Custom leaf drawing >12 UTF-8 bytes via WidgetCanvas::text_ellipsis
+                            c.custom(
+                                Key(50),
+                                NodeProps::new().size(Length::Px(140), Length::Px(20)),
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    let mut storage = Storage::new();
+    let mut engine = Engine::<OverflowApp, _>::new_in_place_with_fonts(
+        &mut storage,
+        OverflowModel {
+            long_text: "设备",
+            tight_w: 160,
+        },
+        fonts,
+        Rect::new(0, 0, 240, 240),
+        InstantMs(0),
+    )
+    .unwrap();
+
+    // Fixed-height label clamped to max_lines = 1 (not 0).
+    let clamped_cmd = engine.active_commands().as_slice().iter().find(|cmd| {
+        matches!(
+            cmd,
+            PaintCmd::Text {
+                wrap_width: 72,
+                max_lines: 1,
+                font: FontId::Small12,
+                ..
+            }
+        )
+    });
+    assert!(
+        clamped_cmd.is_some(),
+        "expected Px(20) label to auto-clamp max_lines=1"
+    );
+
+    // fit_font initially fits wide 160px box in Body16.
+    assert!(engine.active_commands().as_slice().iter().any(|cmd| {
+        matches!(
+            cmd,
+            PaintCmd::Text {
+                wrap_width: 160,
+                font: FontId::Body16,
+                ..
+            }
+        )
+    }));
+
+    // Narrow Key(11) -> 56px: fit_font steps down to Small12!
+    engine
+        .try_message(OverflowMsg::Narrow, InstantMs(10), false)
+        .unwrap();
+    assert!(engine.active_commands().as_slice().iter().any(|cmd| {
+        matches!(
+            cmd,
+            PaintCmd::Text {
+                wrap_width: 56,
+                font: FontId::Small12,
+                ..
+            }
+        )
+    }));
+
+    // Dynamic Content label grows height from 1 line to multi-line instead of clipping.
+    let h_before = engine
+        .active_tree()
+        .node_by_key(Key(12))
+        .unwrap()
+        .layout_rect
+        .h;
+    engine
+        .try_message(
+            OverflowMsg::ExpandText("设备设置屏幕亮度提示音实时监测"),
+            InstantMs(20),
+            false,
+        )
+        .unwrap();
+    let h_after = engine
+        .active_tree()
+        .node_by_key(Key(12))
+        .unwrap()
+        .layout_rect
+        .h;
+    assert!(
+        h_after > h_before,
+        "expected Content label to expand ({h_before} -> {h_after})"
+    );
+
+    // Row squeeze protection kept Fill(1) node >= 48px and capped Content sibling cleanly.
+    let fill_r = engine
+        .active_tree()
+        .node_by_key(Key(21))
+        .unwrap()
+        .layout_rect;
+    let content_r = engine
+        .active_tree()
+        .node_by_key(Key(22))
+        .unwrap()
+        .layout_rect;
+    assert!(fill_r.w >= 48, "Fill(1) squeezed below min_w: {:?}", fill_r);
+    assert!(content_r.right64() <= fill_r.x as i64 + 120);
+
+    // ScrollY inner label was NOT line-clamped by viewport height 24px (grew > 24px).
+    let sy_lbl = engine
+        .active_tree()
+        .node_by_key(Key(31))
+        .unwrap()
+        .layout_rect;
+    assert!(
+        sy_lbl.h > 24,
+        "ScrollY child unexpectedly clamped: {:?}",
+        sy_lbl
+    );
+
+    // WidgetCanvas::text_ellipsis emitted >1 InlineText chunks + '…' without dropping beyond 12 bytes.
+    let inline_count = engine
+        .active_commands()
+        .as_slice()
+        .iter()
+        .filter(|c| matches!(c, PaintCmd::InlineText { .. }))
+        .count();
+    assert!(
+        inline_count >= 2,
+        "expected multi-chunk InlineText for >12 UTF-8 bytes, got {inline_count}"
+    );
+}

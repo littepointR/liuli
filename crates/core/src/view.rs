@@ -460,6 +460,45 @@ pub enum WrapMode {
     Char = 0,
     /// Word-boundary wrapping for ASCII and CJK kinsoku punctuation rules.
     Word = 1,
+    /// Do not soft-wrap; break only at explicit `\n` / `\r\n` newlines.
+    None = 2,
+}
+
+/// Truncation indicator placement when text exceeds its last allowed line.
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+#[repr(u8)]
+pub enum EllipsisMode {
+    /// Clip without inserting an ellipsis indicator.
+    None = 0,
+    /// Truncate the end of the overflowing line and append `…` (default).
+    #[default]
+    End = 1,
+    /// Truncate the start of the overflowing line and prepend `…`.
+    Start = 2,
+    /// Keep start and end of the overflowing line with `…` in the middle.
+    Middle = 3,
+}
+
+impl EllipsisMode {
+    #[inline]
+    pub const fn is_enabled(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    #[inline]
+    pub const fn from_bool(enabled: bool) -> Self {
+        if enabled { Self::End } else { Self::None }
+    }
+
+    #[inline]
+    pub const fn from_raw(raw: u8) -> Self {
+        match raw & 0b11 {
+            0 => Self::None,
+            2 => Self::Start,
+            3 => Self::Middle,
+            _ => Self::End,
+        }
+    }
 }
 
 /// Perceptual sRGB gamma compensation for alpha-blended glyph coverage.
@@ -486,7 +525,7 @@ pub enum SubpixelOrder {
     Bgr = 2,
 }
 
-/// Packed 6-bit text rendering and decoration flags (`u8`, bottom 6 bits).
+/// Packed text rendering and decoration flags (`u8`, bits `0..=5` fit inside `StoredProps`, bit `6` encodes `WrapMode::None`).
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
 #[repr(transparent)]
 pub struct TextStyleFlags(pub u8);
@@ -496,7 +535,9 @@ impl TextStyleFlags {
 
     #[inline]
     pub const fn wrap(self) -> WrapMode {
-        if (self.0 & 0x01) != 0 {
+        if (self.0 & 0x40) != 0 {
+            WrapMode::None
+        } else if (self.0 & 0x01) != 0 {
             WrapMode::Word
         } else {
             WrapMode::Char
@@ -533,7 +574,12 @@ impl TextStyleFlags {
 
     #[inline]
     pub const fn with_wrap(mut self, wrap: WrapMode) -> Self {
-        self.0 = (self.0 & !0x01) | ((wrap as u8) & 0x01);
+        self.0 &= !0x41;
+        match wrap {
+            WrapMode::Char => {}
+            WrapMode::Word => self.0 |= 0x01,
+            WrapMode::None => self.0 |= 0x40,
+        }
         self
     }
 
@@ -861,6 +907,7 @@ impl PressFeedback {
 
     #[inline]
     pub const fn from_raw(raw: u8) -> Self {
+        let raw = raw & 0x3F;
         let mode = raw >> 4;
         let amount = raw & 0x0F;
         match mode {
@@ -1086,7 +1133,9 @@ pub struct NodeProps {
     pub text_align: TextAlign,
     pub max_lines: u8,
     pub ellipsis: bool,
+    pub ellipsis_mode: EllipsisMode,
     pub wrap: WrapMode,
+    pub fit_font: bool,
     pub text_gamma: TextGamma,
     pub subpixel: SubpixelOrder,
     pub underline: bool,
@@ -1159,7 +1208,9 @@ impl NodeProps {
             text_align: TextAlign::Start,
             max_lines: 0,
             ellipsis: true,
+            ellipsis_mode: EllipsisMode::End,
             wrap: WrapMode::Char,
+            fit_font: false,
             text_gamma: TextGamma::Linear,
             subpixel: SubpixelOrder::None,
             underline: false,
@@ -1344,6 +1395,79 @@ impl NodeProps {
     }
 
     #[inline]
+    pub const fn effective_ellipsis(&self) -> EllipsisMode {
+        if !self.ellipsis {
+            EllipsisMode::None
+        } else {
+            self.ellipsis_mode
+        }
+    }
+
+    #[inline]
+    pub const fn ellipsis(mut self, enabled: bool) -> Self {
+        self.ellipsis = enabled;
+        if enabled && matches!(self.ellipsis_mode, EllipsisMode::None) {
+            self.ellipsis_mode = EllipsisMode::End;
+        }
+        self
+    }
+
+    #[inline]
+    pub const fn ellipsis_mode(mut self, mode: EllipsisMode) -> Self {
+        self.ellipsis_mode = mode;
+        self.ellipsis = mode.is_enabled();
+        self
+    }
+
+    #[inline]
+    pub const fn wrap(mut self, wrap: WrapMode) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    #[inline]
+    pub const fn fit_font(mut self, enabled: bool) -> Self {
+        self.fit_font = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn letter_spacing(mut self, spacing: i8) -> Self {
+        self.letter_spacing = spacing;
+        self
+    }
+
+    #[inline]
+    pub const fn line_spacing(mut self, spacing: i8) -> Self {
+        self.line_spacing = spacing;
+        self
+    }
+
+    #[inline]
+    pub const fn underline(mut self, enabled: bool) -> Self {
+        self.underline = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn strikethrough(mut self, enabled: bool) -> Self {
+        self.strikethrough = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn text_gamma(mut self, gamma: TextGamma) -> Self {
+        self.text_gamma = gamma;
+        self
+    }
+
+    #[inline]
+    pub const fn subpixel(mut self, order: SubpixelOrder) -> Self {
+        self.subpixel = order;
+        self
+    }
+
+    #[inline]
     pub const fn focusable(mut self, focusable: bool) -> Self {
         self.focusable = focusable;
         self
@@ -1483,11 +1607,13 @@ const MODE_UNBOUNDED_CLIP: u8 = 1 << 7;
 const EXT_POINTER_CAPTURE_MASK: u16 = 0b11;
 const EXT_FLAG_EDITABLE: u16 = 1 << 2;
 const EXT_PAINT_MODE_SHIFT: u16 = 3;
-const EXT_PAINT_MODE_MASK: u16 = 0b11 << EXT_PAINT_MODE_SHIFT;
+const EXT_PAINT_MODE_MASK: u16 = 0b01 << EXT_PAINT_MODE_SHIFT;
+const EXT_WRAP_NONE: u16 = 1 << 4;
 const EXT_STACK_ALIGN_SHIFT: u16 = 5;
 const EXT_STACK_ALIGN_MASK: u16 = 0x0F << EXT_STACK_ALIGN_SHIFT;
 const EXT_JUSTIFY_SHIFT: u16 = 9;
 const EXT_JUSTIFY_MASK: u16 = 0b111 << EXT_JUSTIFY_SHIFT;
+const EXT_FIT_FONT: u16 = 1 << 15;
 
 const FLAG_TEXT_DYN: u16 = 1 << 8;
 const FLAG_HAS_BG: u16 = 1 << 0;
@@ -1614,7 +1740,8 @@ impl StoredProps {
             }
             None => Rgb565::new(0, 0, 0),
         };
-        if p.ellipsis {
+        let eff_ellipsis = p.effective_ellipsis();
+        if eff_ellipsis.is_enabled() {
             flags |= FLAG_ELLIPSIS;
         }
         if p.checked {
@@ -1660,6 +1787,12 @@ impl StoredProps {
         if p.editable {
             ext_flags |= EXT_FLAG_EDITABLE;
         }
+        if matches!(p.wrap, WrapMode::None) {
+            ext_flags |= EXT_WRAP_NONE;
+        }
+        if p.fit_font {
+            ext_flags |= EXT_FIT_FONT;
+        }
         ext_flags |= ((p.paint_mode as u16) << EXT_PAINT_MODE_SHIFT) & EXT_PAINT_MODE_MASK;
         ext_flags |= ((p.stack_align as u16) << EXT_STACK_ALIGN_SHIFT) & EXT_STACK_ALIGN_MASK;
         ext_flags |= ((p.justify as u16) << EXT_JUSTIFY_SHIFT) & EXT_JUSTIFY_MASK;
@@ -1668,6 +1801,8 @@ impl StoredProps {
             | ((p.state_motion_mask.0 << MODE_STATE_MOTION_SHIFT) & MODE_STATE_MOTION_MASK)
             | (u8::from(p.smooth_corners) * MODE_SMOOTH_CORNERS)
             | (u8::from(p.unbounded_clip) * MODE_UNBOUNDED_CLIP);
+        let press_feedback_raw =
+            (p.press_feedback.to_raw() & 0x3F) | (((eff_ellipsis as u8) & 0b11) << 6);
         Self {
             width: p.width,
             height: p.height,
@@ -1677,7 +1812,7 @@ impl StoredProps {
             border_width: p.border_width,
             radius: p.radius,
             focus_ring_raw: p.focus_ring.to_raw(),
-            press_feedback_raw: p.press_feedback.to_raw(),
+            press_feedback_raw,
             #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
             mode_flags,
             bg_raw,
@@ -1742,6 +1877,23 @@ impl StoredProps {
     }
 
     #[inline]
+    pub const fn ellipsis_mode(&self) -> EllipsisMode {
+        if !self.ellipsis() {
+            return EllipsisMode::None;
+        }
+        match (self.press_feedback_raw >> 6) & 0b11 {
+            2 => EllipsisMode::Start,
+            3 => EllipsisMode::Middle,
+            _ => EllipsisMode::End,
+        }
+    }
+
+    #[inline]
+    pub const fn fit_font(&self) -> bool {
+        (self.ext_flags & EXT_FIT_FONT) != 0
+    }
+
+    #[inline]
     pub const fn checked(&self) -> bool {
         (self.flags & FLAG_CHECKED) != 0
     }
@@ -1789,7 +1941,12 @@ impl StoredProps {
 
     #[inline]
     pub const fn text_style(&self) -> TextStyleFlags {
-        TextStyleFlags(self.text_style_raw & 0x3F)
+        let base = TextStyleFlags(self.text_style_raw & 0x3F);
+        if (self.ext_flags & EXT_WRAP_NONE) != 0 {
+            base.with_wrap(WrapMode::None)
+        } else {
+            base
+        }
     }
 
     #[inline]

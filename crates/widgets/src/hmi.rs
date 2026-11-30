@@ -241,15 +241,18 @@ pub fn accordion_header(
                         theme.text_muted
                     }),
             )?;
+            let title_key = Key(key.0.wrapping_add(2));
             r.label(
-                Key(key.0.wrapping_add(2)),
+                title_key,
                 NodeProps::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text)
                     .font(theme.font)
+                    .max_lines(1)
                     .text(title),
             )?;
+            let _ = r.set_layout_constraints(title_key, Some(40), None, None, None);
             if let Some(sum) = summary {
                 r.label(
                     Key(key.0.wrapping_add(3)),
@@ -258,6 +261,7 @@ pub fn accordion_header(
                         .height(Length::Content)
                         .fg(theme.text_muted)
                         .font(theme.typography.caption)
+                        .max_lines(1)
                         .text(sum),
                 )?;
             }
@@ -343,6 +347,7 @@ pub fn tree_row(
                 .border(theme.border, 1)
                 .radius(theme.shape.radius_sm)
                 .font(theme.font)
+                .max_lines(1)
                 .text(spec.label)
                 .checked(spec.selected)
                 .focusable(true)
@@ -667,6 +672,7 @@ pub fn banner(
                 },
             )?;
             if let Some(act) = action_label {
+                let _ = r.set_layout_constraints(Key(base_key + 2), Some(48), None, None, None);
                 r.button(
                     Key(base_key + 3),
                     theme
@@ -677,6 +683,7 @@ pub fn banner(
                         )))
                         .padding(EdgeInsets::symmetric(6, 0))
                         .font(theme.typography.caption)
+                        .max_lines(1)
                         .text(act),
                 )?;
             }

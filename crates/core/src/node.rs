@@ -30,7 +30,9 @@ impl NodeId {
 const TEXT_CACHE_VALID_BIT: u16 = 0x8000;
 const TEXT_CACHE_ALIGN_SHIFT: u16 = 13;
 const TEXT_CACHE_ALIGN_MASK: u16 = 0x03 << TEXT_CACHE_ALIGN_SHIFT;
-const TEXT_CACHE_LINES_MASK: u16 = 0x1FFF;
+const TEXT_CACHE_FONT_SHIFT: u16 = 10;
+const TEXT_CACHE_FONT_MASK: u16 = 0x07 << TEXT_CACHE_FONT_SHIFT;
+const TEXT_CACHE_LINES_MASK: u16 = 0x03FF;
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct TextCache {
@@ -57,6 +59,27 @@ impl TextCache {
         valid: bool,
         align: TextAlign,
     ) -> Self {
+        Self::new_with_font(
+            wrap_width,
+            size,
+            rel_ink,
+            lines,
+            valid,
+            align,
+            crate::view::FontId::Body16,
+        )
+    }
+
+    #[inline]
+    pub const fn new_with_font(
+        wrap_width: u32,
+        size: Size,
+        rel_ink: Rect,
+        lines: u16,
+        valid: bool,
+        align: TextAlign,
+        font: crate::view::FontId,
+    ) -> Self {
         let packed_lines = if lines > TEXT_CACHE_LINES_MASK {
             TEXT_CACHE_LINES_MASK
         } else {
@@ -64,13 +87,14 @@ impl TextCache {
         };
         let valid_bit = if valid { TEXT_CACHE_VALID_BIT } else { 0 };
         let align_bits = ((align as u16) & 0x03) << TEXT_CACHE_ALIGN_SHIFT;
+        let font_bits = ((font.0 as u16) & 0x07) << TEXT_CACHE_FONT_SHIFT;
         Self {
             wrap_width: if wrap_width > u16::MAX as u32 {
                 u16::MAX
             } else {
                 wrap_width as u16
             },
-            flags_lines: valid_bit | align_bits | packed_lines,
+            flags_lines: valid_bit | align_bits | font_bits | packed_lines,
             size: crate::geometry::CompactSize::from_size(size),
             rel_ink: crate::geometry::CompactRect::from_rect(rel_ink),
         }
@@ -107,6 +131,21 @@ impl TextCache {
             1 => TextAlign::Center,
             2 => TextAlign::End,
             _ => TextAlign::Start,
+        }
+    }
+
+    #[inline]
+    pub const fn resolved_font(
+        self,
+        fit_enabled: bool,
+        fallback: crate::view::FontId,
+    ) -> crate::view::FontId {
+        if fit_enabled && self.valid() {
+            crate::view::FontId(
+                ((self.flags_lines & TEXT_CACHE_FONT_MASK) >> TEXT_CACHE_FONT_SHIFT) as u8,
+            )
+        } else {
+            fallback
         }
     }
 }

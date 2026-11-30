@@ -91,11 +91,11 @@ pub mod prelude {
         NextWakeup, REPEAT_DELAY_MS, REPEAT_PERIOD_MS, ScrollPhysics, Tween,
     };
     pub use liuli_core::view::{
-        Align, App, Change, Children, EdgeInsets, FocusRingStyle, FontId, IconKind, Justify, Key,
-        Length, MotionState, NodeKind, NodeProps, OverlayPolicy, PageRestore, PaintMode,
-        PressFeedback, SampleRing, ScrollAxis, ScrollPolicy, ScrollUpdate, StackAlign, StateMotion,
-        StateMotionMask, StoredProps, SubpixelOrder, TextAlign, TextGamma, TextRef, TextStyleFlags,
-        ViewBuilder, WrapMode,
+        Align, App, Change, Children, EdgeInsets, EllipsisMode, FocusRingStyle, FontId, IconKind,
+        Justify, Key, Length, MotionState, NodeKind, NodeProps, OverlayPolicy, PageRestore,
+        PaintMode, PressFeedback, SampleRing, ScrollAxis, ScrollPolicy, ScrollUpdate, StackAlign,
+        StateMotion, StateMotionMask, StoredProps, SubpixelOrder, TextAlign, TextGamma, TextRef,
+        TextStyleFlags, ViewBuilder, WrapMode,
     };
     pub use liuli_render::{
         AlignedBand, BandMeta, BandSlot, BufferTooSmall, ByteOrder, ByteWindowBus, ByteWindowSink,

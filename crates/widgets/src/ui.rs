@@ -398,6 +398,24 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     }
 
     #[track_caller]
+    pub fn marquee_label(
+        &mut self,
+        key: Key,
+        text: TextRef,
+        marquee: &crate::Marquee,
+    ) -> Result<(), BuildError> {
+        crate::marquee_label(
+            self.ui,
+            key,
+            NodeProps {
+                text,
+                ..self.theme.caption()
+            },
+            marquee,
+        )
+    }
+
+    #[track_caller]
     pub fn label(&mut self, key: Key, props: NodeProps) -> Result<(), BuildError> {
         self.ui.label(key, props)
     }

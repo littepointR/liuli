@@ -18,6 +18,7 @@ pub mod menu;
 pub use menu::{Menu, MenuItem, MenuOutcome, MenuPresentation, MenuState};
 #[cfg(feature = "mono-design-system")]
 pub mod ink;
+pub mod marquee;
 pub mod numeric;
 #[cfg(feature = "mono-design-system")]
 pub mod overlays;
@@ -79,6 +80,7 @@ pub use inputs::{
     DropdownState, MultiLineState, RollerState, checkbox, dropdown, multi_line_editor,
     paint_checkbox, paint_multi_line_editor, paint_radio, paint_roller, radio, roller,
 };
+pub use marquee::{Marquee, MarqueeMode, marquee_label, paint_marquee_label};
 pub use numeric::{
     HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxSpec, SpinBoxState,
     color_temp_slider, format_fixed_decimal, hex_input, ipv4_input, paint_color_temp_slider,

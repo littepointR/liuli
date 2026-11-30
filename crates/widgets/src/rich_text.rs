@@ -113,7 +113,7 @@ impl<'a> TextSpan<'a> {
     }
 }
 
-/// Wrapping and monochrome options for [`paint_rich_text_with`] and [`measure_rich_text`].
+/// Wrapping, alignment, ellipsis, and monochrome options for [`paint_rich_text_with`] and [`measure_rich_text`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct RichTextOptions {
     /// Maximum wrapped lines (`0` = unlimited).
@@ -121,6 +121,8 @@ pub struct RichTextOptions {
     pub ellipsis: bool,
     pub line_gap: u8,
     pub mono: bool,
+    pub align: TextAlign,
+    pub wrap: WrapMode,
 }
 
 impl RichTextOptions {
@@ -129,6 +131,8 @@ impl RichTextOptions {
         ellipsis: false,
         line_gap: 2,
         mono: false,
+        align: TextAlign::Start,
+        wrap: WrapMode::Word,
     };
 
     #[inline]
@@ -147,6 +151,18 @@ impl RichTextOptions {
     #[inline]
     pub const fn with_mono(mut self, mono: bool) -> Self {
         self.mono = mono;
+        self
+    }
+
+    #[inline]
+    pub const fn with_align(mut self, align: TextAlign) -> Self {
+        self.align = align;
+        self
+    }
+
+    #[inline]
+    pub const fn with_wrap(mut self, wrap: WrapMode) -> Self {
+        self.wrap = wrap;
         self
     }
 }
@@ -272,22 +288,88 @@ impl LinePiece {
 
 const MAX_LINE_PIECES: usize = 20;
 
+#[inline]
+fn is_cjk_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x3040..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF01..=0xFF60
+    )
+}
+
+#[inline]
+fn no_line_start(ch: char) -> bool {
+    matches!(
+        ch,
+        '，' | '。'
+            | '、'
+            | '！'
+            | '？'
+            | '；'
+            | '：'
+            | '”'
+            | '’'
+            | '）'
+            | '】'
+            | '》'
+            | '」'
+            | '』'
+            | '〉'
+            | ','
+            | '.'
+            | '!'
+            | '?'
+            | ';'
+            | ':'
+            | ')'
+            | ']'
+            | '}'
+    )
+}
+
+#[inline]
+fn no_line_end(ch: char) -> bool {
+    matches!(
+        ch,
+        '（' | '【' | '《' | '「' | '『' | '〈' | '“' | '‘' | '(' | '[' | '{'
+    )
+}
+
+#[inline]
+fn line_align_offset(align: TextAlign, max_width: u32, line_w: u32) -> i32 {
+    let slack = max_width.saturating_sub(line_w);
+    match align {
+        TextAlign::Start => 0,
+        TextAlign::Center => (slack / 2) as i32,
+        TextAlign::End => slack as i32,
+    }
+}
+
 fn next_wrap_segment_bytes(
     s: &str,
     max_w: u32,
     avail_w: u32,
     font: FontId,
+    wrap: WrapMode,
     m: &impl RichMetrics,
 ) -> (usize, usize) {
     if s.starts_with('\n') {
         return (0, 1);
     }
+    if wrap == WrapMode::None {
+        let len = s.find('\n').unwrap_or(s.len());
+        return (len, len);
+    }
     let bytes = s.as_bytes();
     let mut best_fit = 0usize;
     let mut i = 0usize;
+    let mut prev: Option<char> = None;
     let limit = avail_w.max(8);
 
-    // Try greedy word/token progression on ASCII spaces or punctuation boundaries.
     while i < bytes.len() {
         if bytes[i] == b'\n' {
             break;
@@ -298,19 +380,33 @@ fn next_wrap_segment_bytes(
         if w > limit && i > 0 {
             break;
         }
-        let is_break = ch == ' ' || ch == '-' || !ch.is_ascii();
-        if is_break || next_i == bytes.len() || bytes.get(next_i) == Some(&b'\n') {
-            best_fit = next_i;
+        match wrap {
+            WrapMode::Word => {
+                let cjk_ok = is_cjk_char(ch)
+                    && !no_line_start(ch)
+                    && prev.is_none_or(|p| !no_line_end(p) && p != ' ' && p != '\t');
+                let next_no_start = s[next_i..].chars().next().is_some_and(no_line_start);
+                let is_break = matches!(ch, ' ' | '\t' | '-' | '/')
+                    || (cjk_ok && !next_no_start)
+                    || next_i == bytes.len()
+                    || bytes.get(next_i) == Some(&b'\n');
+                if is_break {
+                    best_fit = next_i;
+                }
+            }
+            WrapMode::Char | WrapMode::None => {
+                best_fit = next_i;
+            }
         }
         if w > limit {
             return (next_i, next_i);
         }
+        prev = Some(ch);
         i = next_i;
     }
 
     if best_fit > 0 {
-        let trimmed = best_fit;
-        return (trimmed, trimmed);
+        return (best_fit, best_fit);
     }
 
     // Single long token wider than `avail_w`: split character-by-character within `avail_w`.
@@ -329,10 +425,10 @@ fn next_wrap_segment_bytes(
             break;
         }
     }
-    if fit == 0 {
-        if let Some(ch) = s.chars().next() {
-            fit = ch.len_utf8();
-        }
+    if fit == 0
+        && let Some(ch) = s.chars().next()
+    {
+        fit = ch.len_utf8();
     }
     (fit, fit)
 }
@@ -423,6 +519,7 @@ fn next_rich_line<M: RichMetrics>(
             max_width,
             max_width.saturating_sub(cur_x + pad_x),
             font,
+            opts.wrap,
             m,
         );
         if take == 0 && adv == 0 {
@@ -436,6 +533,30 @@ fn next_rich_line<M: RichMetrics>(
         if cur_x > 0 && cur_x + tw > max_width {
             if piece_txt == " " {
                 cur.byte_off += adv;
+            }
+            break;
+        }
+        if cur_x == 0 && tw > max_width && opts.wrap == WrapMode::None {
+            let eff_h = if is_pill { lh + 2 } else { lh };
+            out[count] = LinePiece {
+                span_idx: cur.span_idx as u16,
+                b_start: cur.byte_off.min(u16::MAX as usize) as u16,
+                b_len: take.min(u16::MAX as usize) as u16,
+                width: max_width.min(u16::MAX as u32) as u16,
+                height: eff_h.min(u16::MAX as u32) as u16,
+                ascent: asc.min(u16::MAX as u32) as u16,
+                is_icon: false,
+                is_pill,
+            };
+            count += 1;
+            cur_x = max_width;
+            line_h = line_h.max(eff_h);
+            line_ascent = line_ascent.max(asc);
+            cur.byte_off += adv;
+            if cur.byte_off >= bytes.len() {
+                cur.span_idx += 1;
+                cur.byte_off = 0;
+                cur.icon_done = false;
             }
             break;
         }
@@ -479,7 +600,7 @@ fn layout_rich_text_walk<M: RichMetrics>(
     max_width: u32,
     opts: RichTextOptions,
     m: &M,
-    mut on_line: impl FnMut(usize, i32, u32, u32, &[LinePiece]) -> Result<(), BuildError>,
+    mut on_line: impl FnMut(usize, i32, u32, u32, u32, &[LinePiece]) -> Result<(), BuildError>,
 ) -> Result<Size, BuildError> {
     if spans.is_empty() || max_width == 0 {
         return Ok(Size::zero());
@@ -505,7 +626,7 @@ fn layout_rich_text_walk<M: RichMetrics>(
         &mut pieces,
     ) {
         any_line = true;
-        on_line(cur.line_no - 1, cur.y, lh, la, &pieces[..cnt])?;
+        on_line(cur.line_no - 1, cur.y, w, lh, la, &pieces[..cnt])?;
         max_line_w = max_line_w.max(w);
         cur.y += (lh + gap) as i32;
     }
@@ -522,9 +643,14 @@ pub fn measure_rich_text(
     opts: RichTextOptions,
 ) -> Size {
     let m = OptMeasurer(measurer);
-    layout_rich_text_walk(spans, default_font, max_width, opts, &m, |_, _, _, _, _| {
-        Ok(())
-    })
+    layout_rich_text_walk(
+        spans,
+        default_font,
+        max_width,
+        opts,
+        &m,
+        |_, _, _, _, _, _| Ok(()),
+    )
     .unwrap_or_else(|_| Size::zero())
 }
 
@@ -545,11 +671,11 @@ pub fn hit_test_rich_text(
         max_width,
         opts,
         &m,
-        |_, y, lh, _, pcs| {
+        |_, y, line_w, lh, _, pcs| {
             if hit.is_some() || point.y < y || point.y >= y + (lh as i32) {
                 return Ok(());
             }
-            let mut x = 0i32;
+            let mut x = line_align_offset(opts.align, max_width, line_w);
             for p in pcs {
                 let pw = i32::from(p.width);
                 if point.x >= x && point.x < x + pw {
@@ -629,11 +755,17 @@ pub fn paint_rich_text_with(
                 &mut pieces,
             )
         };
-        let Some((cnt, _, lh, line_ascent, clipped_ellipsis)) = next else {
+        let Some((cnt, line_w, lh, line_ascent, clipped_ellipsis)) = next else {
             break;
         };
+        let next_lh = canvas.line_height(default_font).max(1) as i32;
+        let height_clamped =
+            cur.span_idx < spans.len() && cur.y + (lh + gap) as i32 + next_lh > sz.height as i32;
+        let line_overflow =
+            line_w > sz.width || (opts.wrap == WrapMode::None && cur.span_idx < spans.len());
+        let eff_ellipsis = opts.ellipsis && (clipped_ellipsis || height_clamped || line_overflow);
         let y = cur.y;
-        let mut x = 0i32;
+        let mut x = line_align_offset(opts.align, sz.width, line_w.min(sz.width));
         for (pi, p) in pieces[..cnt].iter().enumerate() {
             let span = spans[usize::from(p.span_idx)];
             let font = span.font.unwrap_or(default_font);
@@ -702,12 +834,64 @@ pub fn paint_rich_text_with(
             };
             let text_rect = Rect::new(tx, ty, tw.max(1), u32::from(p.height));
 
-            let emit_ellipsis = opts.ellipsis && clipped_ellipsis && pi + 1 == cnt;
-            if emit_ellipsis && tw >= 16 {
-                let ell_w = canvas.measure_text(font, "...", tw).width;
-                let cut_w = tw.saturating_sub(ell_w);
-                if cut_w > 0 {
-                    canvas.push_clip(Rect::new(tx, y, cut_w, lh));
+            let emit_ellipsis = eff_ellipsis && pi + 1 == cnt;
+            let mut drawn_w = tw;
+            if emit_ellipsis {
+                let probe_ell = canvas
+                    .measure_text_full(
+                        font,
+                        "a\u{2026}",
+                        u32::MAX / 4,
+                        1,
+                        EllipsisMode::None,
+                        TextAlign::Start,
+                        WrapMode::None,
+                        0,
+                        0,
+                    )
+                    .size
+                    .width;
+                let probe_auto = canvas
+                    .measure_text_full(
+                        font,
+                        "a\nb",
+                        64,
+                        1,
+                        EllipsisMode::End,
+                        TextAlign::Start,
+                        WrapMode::None,
+                        0,
+                        0,
+                    )
+                    .size
+                    .width;
+                let ell_str = if probe_ell == probe_auto {
+                    "\u{2026}"
+                } else {
+                    "..."
+                };
+                let ell_w = canvas.measure_text(font, ell_str, u32::MAX / 4).width;
+                let avail_space = (sz.width as i32 - tx)
+                    .saturating_sub(if p.is_pill { 4 } else { 0 })
+                    .max(0) as u32;
+                let raw_w = canvas
+                    .measure_text_full(
+                        font,
+                        raw_txt,
+                        u32::MAX / 4,
+                        1,
+                        EllipsisMode::None,
+                        TextAlign::Start,
+                        WrapMode::None,
+                        0,
+                        0,
+                    )
+                    .size
+                    .width;
+                let fits_trailing_ell = raw_w <= tw
+                    && (cur.span_idx < spans.len() || height_clamped || clipped_ellipsis)
+                    && avail_space >= tw.saturating_add(ell_w);
+                if fits_trailing_ell {
                     paint_chunked_text(
                         canvas,
                         text_rect,
@@ -716,15 +900,79 @@ pub fn paint_rich_text_with(
                         font,
                         TextAlign::Start,
                     )?;
-                    canvas.pop_clip();
+                    canvas.text(
+                        Rect::new(tx + tw as i32, ty, ell_w + 4, u32::from(p.height)),
+                        ell_str,
+                        draw_fg,
+                        font,
+                        TextAlign::Start,
+                    )?;
+                    drawn_w = tw.saturating_add(ell_w);
+                } else {
+                    let budget = tw.min(avail_space).saturating_sub(ell_w);
+                    let mut keep_end = 0usize;
+                    let mut pre_w = 0u32;
+                    for (bidx, ch) in raw_txt.char_indices() {
+                        let end = bidx + ch.len_utf8();
+                        let cand_w = canvas
+                            .measure_text_full(
+                                font,
+                                &raw_txt[..end],
+                                u32::MAX / 4,
+                                1,
+                                EllipsisMode::None,
+                                TextAlign::Start,
+                                WrapMode::None,
+                                0,
+                                0,
+                            )
+                            .size
+                            .width;
+                        if cand_w > budget {
+                            break;
+                        }
+                        keep_end = end;
+                        pre_w = cand_w;
+                    }
+                    let trimmed_len = raw_txt[..keep_end].trim_end_matches([' ', '\t']).len();
+                    if trimmed_len < keep_end {
+                        keep_end = trimmed_len;
+                        pre_w = canvas
+                            .measure_text_full(
+                                font,
+                                &raw_txt[..keep_end],
+                                u32::MAX / 4,
+                                1,
+                                EllipsisMode::None,
+                                TextAlign::Start,
+                                WrapMode::None,
+                                0,
+                                0,
+                            )
+                            .size
+                            .width;
+                    }
+                    if keep_end > 0 {
+                        paint_chunked_text(
+                            canvas,
+                            Rect::new(tx, ty, pre_w.max(1), u32::from(p.height)),
+                            &raw_txt[..keep_end],
+                            draw_fg,
+                            font,
+                            TextAlign::Start,
+                        )?;
+                    }
+                    if avail_space >= ell_w {
+                        canvas.text(
+                            Rect::new(tx + pre_w as i32, ty, ell_w + 4, u32::from(p.height)),
+                            ell_str,
+                            draw_fg,
+                            font,
+                            TextAlign::Start,
+                        )?;
+                    }
+                    drawn_w = pre_w.saturating_add(ell_w).min(tw.max(avail_space));
                 }
-                canvas.text(
-                    Rect::new(tx + cut_w as i32, ty, ell_w + 4, u32::from(p.height)),
-                    "...",
-                    draw_fg,
-                    font,
-                    TextAlign::Start,
-                )?;
             } else {
                 paint_chunked_text(canvas, text_rect, raw_txt, draw_fg, font, TextAlign::Start)?;
                 if span.bold {
@@ -743,7 +991,7 @@ pub fn paint_rich_text_with(
                 let uy = ty + i32::from(p.ascent) + 1;
                 canvas.line(
                     Point::new(tx, uy),
-                    Point::new(tx + tw as i32, uy),
+                    Point::new(tx + drawn_w as i32, uy),
                     draw_fg,
                     1,
                     false,
@@ -753,7 +1001,7 @@ pub fn paint_rich_text_with(
                 let sy = ty + i32::from(p.ascent) - ((i32::from(p.ascent) * 3) / 8);
                 canvas.line(
                     Point::new(tx, sy),
-                    Point::new(tx + tw as i32, sy),
+                    Point::new(tx + drawn_w as i32, sy),
                     draw_fg,
                     1,
                     false,

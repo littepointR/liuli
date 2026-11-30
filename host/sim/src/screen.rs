@@ -322,7 +322,7 @@ trait SimTextSource {
         text_raw: u16,
         wrap_width: u32,
         max_lines: u8,
-        ellipsis: bool,
+        ellipsis: liuli::prelude::EllipsisMode,
         font_id: liuli::prelude::FontId,
         align: liuli::prelude::TextAlign,
         style: TextStyleFlags,
@@ -347,7 +347,7 @@ impl SimTextSource for SimLegacySource<'_, '_> {
         text_raw: u16,
         wrap_width: u32,
         max_lines: u8,
-        ellipsis: bool,
+        ellipsis: liuli::prelude::EllipsisMode,
         font_id: liuli::prelude::FontId,
         align: liuli::prelude::TextAlign,
         style: TextStyleFlags,
@@ -366,7 +366,7 @@ impl SimTextSource for SimLegacySource<'_, '_> {
             TextLayoutOptions {
                 max_width: wrap_width,
                 max_lines,
-                ellipsis,
+                ellipsis: ellipsis.is_enabled(),
                 align,
             },
             TextLayoutStyle {
@@ -375,6 +375,7 @@ impl SimTextSource for SimLegacySource<'_, '_> {
                 line_spacing,
                 fallback: self.0.fallback(),
                 vis_y,
+                ellipsis_mode: Some(ellipsis),
             },
             |pg| {
                 let gx = pos.x + pg.x;
@@ -430,7 +431,7 @@ impl<F: FontProvider> SimTextSource for SimProviderSource<'_, F> {
         text_raw: u16,
         wrap_width: u32,
         max_lines: u8,
-        ellipsis: bool,
+        ellipsis: liuli::prelude::EllipsisMode,
         font_id: liuli::prelude::FontId,
         align: liuli::prelude::TextAlign,
         style: TextStyleFlags,
@@ -450,7 +451,7 @@ impl<F: FontProvider> SimTextSource for SimProviderSource<'_, F> {
             TextLayoutOptions {
                 max_width: wrap_width,
                 max_lines,
-                ellipsis,
+                ellipsis: ellipsis.is_enabled(),
                 align,
             },
             ProviderLayoutStyle {
@@ -458,6 +459,7 @@ impl<F: FontProvider> SimTextSource for SimProviderSource<'_, F> {
                 letter_spacing,
                 line_spacing,
                 vis_y,
+                ellipsis_mode: Some(ellipsis),
             },
             |pg| {
                 if fetch_err.is_some() {
@@ -1434,10 +1436,11 @@ fn reference_range_with_source<S: SimTextSource>(
                 color,
                 wrap_width,
                 font: font_id,
-                align,
+                packed_style,
                 len,
                 bytes,
             } => {
+                let (align, ellipsis, style) = PaintCmd::unpack_inline_style(packed_style);
                 let s = core::str::from_utf8(&bytes[..usize::from(len).min(12)]).unwrap_or("");
                 draw_sim_text_cmd(
                     &mut screen,
@@ -1452,8 +1455,8 @@ fn reference_range_with_source<S: SimTextSource>(
                     font_id,
                     align,
                     1,
-                    false,
-                    TextStyleFlags::DEFAULT,
+                    ellipsis,
+                    style,
                     0,
                     0,
                 )?;
@@ -1461,11 +1464,14 @@ fn reference_range_with_source<S: SimTextSource>(
             PaintCmd::SubText {
                 font: font_id,
                 align,
+                ellipsis,
                 text,
                 start,
                 len,
                 color,
                 wrap_width,
+                style,
+                letter_spacing,
                 pos,
                 clip,
             } => {
@@ -1483,9 +1489,9 @@ fn reference_range_with_source<S: SimTextSource>(
                     font_id,
                     align,
                     1,
-                    false,
-                    TextStyleFlags::DEFAULT,
-                    0,
+                    ellipsis,
+                    style,
+                    letter_spacing,
                     0,
                 )?;
             }
@@ -1987,7 +1993,7 @@ fn draw_sim_text_cmd<S: SimTextSource>(
     font_id: FontId,
     align: TextAlign,
     max_lines: u8,
-    ellipsis: bool,
+    ellipsis: liuli::prelude::EllipsisMode,
     style: TextStyleFlags,
     letter_spacing: i8,
     line_spacing: i8,

@@ -112,6 +112,32 @@ pub trait TextMeasurer {
     ) -> TextMeasureOut {
         self.measure_text(font, text, max_width, max_lines, ellipsis, align)
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn measure_text_full(
+        &self,
+        font: FontId,
+        text: &str,
+        max_width: u32,
+        max_lines: u8,
+        ellipsis: crate::view::EllipsisMode,
+        align: TextAlign,
+        wrap: crate::view::WrapMode,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> TextMeasureOut {
+        self.measure_text_styled(
+            font,
+            text,
+            max_width,
+            max_lines,
+            ellipsis.is_enabled(),
+            align,
+            wrap,
+            letter_spacing,
+            line_spacing,
+        )
+    }
 }
 
 pub fn layout_tree(
@@ -439,6 +465,94 @@ fn next_visible_sibling(tree: &RetainedTree, ch: u16) -> Option<u16> {
     first_visible_child(tree, tree.nodes[ch as usize].next_sibling)
 }
 
+#[inline]
+pub(crate) fn resolve_effective_max_lines(
+    max_lines: u8,
+    ellipsis: crate::view::EllipsisMode,
+    avail_h: u32,
+    line_height: u32,
+    line_spacing: i8,
+) -> u8 {
+    if max_lines > 0 || !ellipsis.is_enabled() || avail_h >= u32::MAX / 8 {
+        return max_lines;
+    }
+    let step = (line_height as i64 + i64::from(line_spacing)).max(1) as u32;
+    let trail = line_spacing.max(0) as u32;
+    avail_h
+        .saturating_add(trail)
+        .saturating_div(step)
+        .clamp(1, 255) as u8
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_fitted_font(
+    base_font: FontId,
+    fit_enabled: bool,
+    text: &str,
+    wrap_w: u32,
+    eff_max_lines: u8,
+    wrap: crate::view::WrapMode,
+    letter_spacing: i8,
+    line_spacing: i8,
+    measurer: &dyn TextMeasurer,
+) -> FontId {
+    if !fit_enabled || text.is_empty() || wrap_w == 0 || eff_max_lines > 1 {
+        return base_font;
+    }
+    let single_line = measurer.measure_text_full(
+        base_font,
+        text,
+        u32::MAX / 4,
+        1,
+        crate::view::EllipsisMode::None,
+        TextAlign::Start,
+        crate::view::WrapMode::None,
+        letter_spacing,
+        line_spacing,
+    );
+    if single_line.size.width <= wrap_w && !text.contains(['\r', '\n']) {
+        return base_font;
+    }
+    let _ = wrap;
+    let base_lh = measurer.line_height(base_font);
+    let slot_cap = crate::capacity::FONT_SLOTS.min(8);
+    let mut best = base_font;
+    let mut best_lh = 0u32;
+    let mut smallest = base_font;
+    let mut smallest_lh = base_lh;
+
+    for raw in 0..slot_cap {
+        let cand = FontId(raw as u8);
+        if cand == base_font {
+            continue;
+        }
+        let lh = measurer.line_height(cand);
+        if lh == 0 || lh >= base_lh {
+            continue;
+        }
+        if lh < smallest_lh {
+            smallest = cand;
+            smallest_lh = lh;
+        }
+        let m = measurer.measure_text_full(
+            cand,
+            text,
+            u32::MAX / 4,
+            1,
+            crate::view::EllipsisMode::None,
+            TextAlign::Start,
+            crate::view::WrapMode::None,
+            letter_spacing,
+            line_spacing,
+        );
+        if m.size.width <= wrap_w && lh > best_lh {
+            best = cand;
+            best_lh = lh;
+        }
+    }
+    if best_lh > 0 { best } else { smallest }
+}
+
 fn measure_leaf(
     tree: &mut RetainedTree,
     slot: u16,
@@ -460,8 +574,9 @@ fn measure_leaf(
         prop_align
     };
     let max_lines = n.props.max_lines;
-    let ellipsis = n.props.ellipsis();
+    let ellipsis = n.props.ellipsis_mode();
     let wrap = n.props.wrap();
+    let fit_font = n.props.fit_font();
     let letter_spacing = n.props.letter_spacing;
     let line_spacing = n.props.line_spacing;
     let icon = n.props.icon;
@@ -470,13 +585,41 @@ fn measure_leaf(
     match kind {
         NodeKind::Label => {
             let avail_w = resolve_axis_max(width_prop, c.max_w);
+            let avail_h = resolve_axis_max(height_prop, c.max_h).saturating_sub(pad_h);
             let wrap_w = avail_w.saturating_sub(pad_w);
             let text_str = tree.text_str(text_ref);
-            let tm = measurer.measure_text_styled(
+            let mut eff_max_lines = resolve_effective_max_lines(
+                max_lines,
+                ellipsis,
+                avail_h,
+                measurer.line_height(font),
+                line_spacing,
+            );
+            let eff_font = resolve_fitted_font(
                 font,
+                fit_font,
                 text_str,
                 wrap_w,
-                max_lines,
+                eff_max_lines,
+                wrap,
+                letter_spacing,
+                line_spacing,
+                measurer,
+            );
+            if eff_font != font {
+                eff_max_lines = resolve_effective_max_lines(
+                    max_lines,
+                    ellipsis,
+                    avail_h,
+                    measurer.line_height(eff_font),
+                    line_spacing,
+                );
+            }
+            let tm = measurer.measure_text_full(
+                eff_font,
+                text_str,
+                wrap_w,
+                eff_max_lines,
                 ellipsis,
                 measure_align,
                 wrap,
@@ -485,7 +628,15 @@ fn measure_leaf(
             );
             tree.text_geometry.set(
                 slot as usize,
-                TextCache::new(wrap_w, tm.size, tm.ink, tm.lines, true, measure_align),
+                TextCache::new_with_font(
+                    wrap_w,
+                    tm.size,
+                    tm.ink,
+                    tm.lines,
+                    true,
+                    measure_align,
+                    eff_font,
+                ),
             );
 
             let w = resolve_axis_size(width_prop, tm.size.width.saturating_add(pad_w), c.max_w);
@@ -510,8 +661,19 @@ fn measure_leaf(
             let wrap_w = avail_w.saturating_sub(pad_w + icon_space);
             let eff_max_lines = max_lines.max(1);
             let text_str = tree.text_str(text_ref);
-            let tm = measurer.measure_text_styled(
+            let eff_font = resolve_fitted_font(
                 font,
+                fit_font,
+                text_str,
+                wrap_w,
+                eff_max_lines,
+                wrap,
+                letter_spacing,
+                line_spacing,
+                measurer,
+            );
+            let tm = measurer.measure_text_full(
+                eff_font,
                 text_str,
                 wrap_w,
                 eff_max_lines,
@@ -523,7 +685,15 @@ fn measure_leaf(
             );
             tree.text_geometry.set(
                 slot as usize,
-                TextCache::new(wrap_w, tm.size, tm.ink, tm.lines, true, measure_align),
+                TextCache::new_with_font(
+                    wrap_w,
+                    tm.size,
+                    tm.ink,
+                    tm.lines,
+                    true,
+                    measure_align,
+                    eff_font,
+                ),
             );
 
             let mut content_w = if vert_icon {
@@ -692,6 +862,7 @@ struct MeasureFrame {
     inner_max_w: u32,
     inner_max_h: u32,
     total_fill_weight: u32,
+    fill_min_main: u32,
     remaining_fill: u32,
     fill_rem_pixels: u32,
 }
@@ -713,6 +884,7 @@ impl MeasureFrame {
         inner_max_w: 0,
         inner_max_h: 0,
         total_fill_weight: 0,
+        fill_min_main: 0,
         remaining_fill: 0,
         fill_rem_pixels: 0,
     };
@@ -783,6 +955,7 @@ fn measure_iterative(
 
             let mut vis_count = 0u16;
             let mut total_fill_weight = 0u32;
+            let mut fill_min_main = 0u32;
             let mut first_non_fill: Option<u16> = None;
             let mut first_fill: Option<u16> = None;
 
@@ -792,6 +965,13 @@ fn measure_iterative(
                 let cn = &tree.nodes[ch_idx as usize];
                 if let Some(w) = is_main_fill(n_kind, cn.props.width, cn.props.height) {
                     total_fill_weight += w as u32;
+                    let c_extra = tree.layout_extras.get(cn.key);
+                    let c_min = if n_kind == NodeKind::Row {
+                        u32::from(c_extra.min_w).saturating_add(c_extra.margin.horizontal())
+                    } else {
+                        u32::from(c_extra.min_h).saturating_add(c_extra.margin.vertical())
+                    };
+                    fill_min_main = fill_min_main.saturating_add(c_min);
                     if first_fill.is_none() {
                         first_fill = Some(ch_idx);
                     }
@@ -820,6 +1000,7 @@ fn measure_iterative(
             stack[top].inner_max_w = inner_max_w;
             stack[top].inner_max_h = inner_max_h;
             stack[top].total_fill_weight = total_fill_weight;
+            stack[top].fill_min_main = fill_min_main;
 
             match n_kind {
                 NodeKind::Row | NodeKind::Column => {
@@ -827,14 +1008,37 @@ fn measure_iterative(
                         stack[top].phase = 1;
                         stack[top].active_child =
                             SlotLink::from_slot_u16(fnf).unwrap_or(SlotLink::NONE);
+                        let fnf_node = &tree.nodes[fnf as usize];
+                        let gap_total = (vis_count.saturating_sub(1) as u32) * (gap as u32);
+                        let (eff_w, eff_h) = if n_kind == NodeKind::Row
+                            && fill_min_main > 0
+                            && inner_max_w < u32::MAX / 8
+                            && matches!(fnf_node.props.width, Length::Content)
+                        {
+                            (
+                                inner_max_w.saturating_sub(gap_total.saturating_add(fill_min_main)),
+                                inner_max_h,
+                            )
+                        } else if n_kind == NodeKind::Column
+                            && fill_min_main > 0
+                            && inner_max_h < u32::MAX / 8
+                            && matches!(fnf_node.props.height, Length::Content)
+                        {
+                            (
+                                inner_max_w,
+                                inner_max_h.saturating_sub(gap_total.saturating_add(fill_min_main)),
+                            )
+                        } else {
+                            (inner_max_w, inner_max_h)
+                        };
                         let child_c = child_constraints_flex(
                             n_kind,
                             align_cross,
                             width_prop,
                             height_prop,
-                            inner_max_w,
-                            inner_max_h,
-                            &tree.nodes[fnf as usize],
+                            eff_w,
+                            eff_h,
+                            fnf_node,
                             None,
                         );
                         stack[sp] = MeasureFrame {
@@ -993,14 +1197,41 @@ fn measure_iterative(
 
             if let Some(nx) = next {
                 stack[top].active_child = SlotLink::from_slot_u16(nx).unwrap_or(SlotLink::NONE);
+                let nx_node = &tree.nodes[nx as usize];
+                let gap_total = (stack[top].vis_count.saturating_sub(1) as u32) * (gap as u32);
+                let reserved = stack[top]
+                    .non_fill_used
+                    .saturating_add(gap_total)
+                    .saturating_add(stack[top].fill_min_main);
+                let (eff_w, eff_h) = if n_kind == NodeKind::Row
+                    && (stack[top].fill_min_main > 0 || stack[top].non_fill_used > 0)
+                    && stack[top].inner_max_w < u32::MAX / 8
+                    && matches!(nx_node.props.width, Length::Content)
+                {
+                    (
+                        stack[top].inner_max_w.saturating_sub(reserved),
+                        stack[top].inner_max_h,
+                    )
+                } else if n_kind == NodeKind::Column
+                    && (stack[top].fill_min_main > 0 || stack[top].non_fill_used > 0)
+                    && stack[top].inner_max_h < u32::MAX / 8
+                    && matches!(nx_node.props.height, Length::Content)
+                {
+                    (
+                        stack[top].inner_max_w,
+                        stack[top].inner_max_h.saturating_sub(reserved),
+                    )
+                } else {
+                    (stack[top].inner_max_w, stack[top].inner_max_h)
+                };
                 let child_c = child_constraints_flex(
                     n_kind,
                     align_cross,
                     width_prop,
                     height_prop,
-                    stack[top].inner_max_w,
-                    stack[top].inner_max_h,
-                    &tree.nodes[nx as usize],
+                    eff_w,
+                    eff_h,
+                    nx_node,
                     None,
                 );
                 stack[sp] = MeasureFrame {

@@ -80,7 +80,8 @@ pub fn data_table(
                             .fg(theme.accent)
                             .font(theme.typography.caption)
                             .text(TextRef::Static(col.title))
-                            .text_align(col.align),
+                            .text_align(col.align)
+                            .max_lines(1),
                     )?;
                 }
                 Ok(())
@@ -125,7 +126,8 @@ pub fn data_table(
                                 .fg(row_fg)
                                 .font(theme.font)
                                 .text(TextRef::Static(cell))
-                                .text_align(col.align),
+                                .text_align(col.align)
+                                .max_lines(1),
                         )?;
                     }
                     Ok(())

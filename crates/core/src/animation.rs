@@ -3,6 +3,9 @@ use crate::time::{ANIM_SAMPLE_INTERVAL_MS, Easing, InstantMs, NextWakeup, Scroll
 
 /// A model-owned animation registered by stable widget key in `App::animations`.
 pub trait Animation {
+    fn sync_state(&mut self, _focused: bool, _hovered: bool, _now: InstantMs) -> bool {
+        false
+    }
     fn advance(&mut self, now: InstantMs) -> bool;
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup;
     fn cancel(&mut self, now: InstantMs);

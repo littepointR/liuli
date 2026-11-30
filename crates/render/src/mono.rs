@@ -123,4 +123,56 @@ impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
         }
         (pen / 4).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     }
+
+    /// Draw single-line text within `max_width`, appending `…` or `..` if truncated.
+    pub fn text_truncated(
+        &mut self,
+        x: i32,
+        y: i32,
+        max_width: u32,
+        text: &str,
+        face: MonoFont<'_>,
+    ) -> i32 {
+        if max_width == 0 || text.is_empty() {
+            return x;
+        }
+        if face.width(text) <= max_width {
+            return self.text(x, y, text, face);
+        }
+        let ell = if face.0.lookup_exact('…').is_some() && face.width("…") <= max_width {
+            "…"
+        } else if face.0.lookup_exact('.').is_some() {
+            if face.width("..") <= max_width {
+                ".."
+            } else if face.width(".") <= max_width {
+                "."
+            } else {
+                ""
+            }
+        } else {
+            ""
+        };
+        let ell_w = face.width(ell);
+        let budget_q2 = u64::from(max_width.saturating_sub(ell_w)) * 4;
+        let q2_scale = if face.0.advance_is_q2() { 1u64 } else { 4u64 };
+        let mut acc_q2 = 0u64;
+        let mut prefix_end = 0usize;
+        for (idx, ch) in text.char_indices() {
+            let adv = u64::from(face.0.lookup_or_fallback(ch).0.metrics.advance) * q2_scale;
+            if acc_q2.saturating_add(adv) > budget_q2 {
+                break;
+            }
+            acc_q2 += adv;
+            prefix_end = idx + ch.len_utf8();
+        }
+        let prefix = text[..prefix_end].trim_end_matches([' ', '\t']);
+        let clip_r = Rect::new(x, self.clip.y, max_width, self.clip.h);
+        let mut sub = self.clipped(clip_r);
+        let pen = sub.text(x, y, prefix, face);
+        if ell.is_empty() {
+            pen
+        } else {
+            sub.text(pen, y, ell, face)
+        }
+    }
 }

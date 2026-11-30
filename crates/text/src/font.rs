@@ -770,6 +770,9 @@ pub trait FontProvider {
     fn line_gap(&self, slot: FontId) -> u16;
     fn has_kerning(&self, slot: FontId) -> bool;
     fn kerning(&self, slot: FontId, left: char, right: char) -> Result<i16, Self::Error>;
+    fn has_exact_char(&self, _slot: FontId, _ch: char) -> Result<bool, Self::Error> {
+        Ok(true)
+    }
     fn resolve_char(&self, slot: FontId, ch: char) -> Result<ResolvedGlyph, Self::Error>;
     fn with_glyph_bytes<R>(
         &self,
@@ -850,6 +853,11 @@ impl FontProvider for Lf4Font<'_> {
     }
 
     #[inline(always)]
+    fn has_exact_char(&self, _: FontId, ch: char) -> Result<bool, Self::Error> {
+        Ok(self.lookup_exact_metrics(ch)?.is_some())
+    }
+
+    #[inline(always)]
     fn resolve_char(&self, _: FontId, ch: char) -> Result<ResolvedGlyph, Self::Error> {
         resolve_with_faces::<Lf4Font<'_>, Lf4Font<'_>>(self, None, ch)
     }
@@ -897,6 +905,16 @@ impl FontProvider for FontSet<'_> {
     #[inline(always)]
     fn kerning(&self, slot: FontId, left: char, right: char) -> Result<i16, Self::Error> {
         Ok(self.get(slot).kerning(left, right))
+    }
+
+    #[inline(always)]
+    fn has_exact_char(&self, slot: FontId, ch: char) -> Result<bool, Self::Error> {
+        if self.get(slot).lookup_exact(ch).is_some() {
+            return Ok(true);
+        }
+        Ok(self
+            .fallback()
+            .is_some_and(|fb| fb.lookup_exact(ch).is_some()))
     }
 
     #[inline(always)]
@@ -953,6 +971,10 @@ impl<
 
     fn kerning(&self, _: FontId, left: char, right: char) -> Result<i16, Self::Error> {
         FontFace::kerning(self, left, right)
+    }
+
+    fn has_exact_char(&self, _: FontId, ch: char) -> Result<bool, Self::Error> {
+        Ok(self.lookup_exact_metrics(ch)?.is_some())
     }
 
     fn resolve_char(&self, _: FontId, ch: char) -> Result<ResolvedGlyph, Self::Error> {
@@ -1180,6 +1202,19 @@ impl<S: FontFace> FontProvider for HybridFontSet<'_, S> {
         self.slots[slot_index(slot)].kerning(left, right)
     }
 
+    fn has_exact_char(&self, slot: FontId, ch: char) -> Result<bool, Self::Error> {
+        if self.slots[slot_index(slot)]
+            .lookup_exact_metrics(ch)?
+            .is_some()
+        {
+            return Ok(true);
+        }
+        if let Some(fb) = &self.fallback {
+            return Ok(fb.lookup_exact_metrics(ch)?.is_some());
+        }
+        Ok(false)
+    }
+
     fn resolve_char(&self, slot: FontId, ch: char) -> Result<ResolvedGlyph, Self::Error> {
         resolve_with_faces(&self.slots[slot_index(slot)], self.fallback.as_ref(), ch)
     }
@@ -1271,6 +1306,31 @@ impl<S: FontFace> liuli_core::layout::TextMeasurer for HybridFontSet<'_, S> {
         letter_spacing: i8,
         line_spacing: i8,
     ) -> liuli_core::layout::TextMeasureOut {
+        self.measure_text_full(
+            font,
+            text,
+            max_width,
+            max_lines,
+            liuli_core::view::EllipsisMode::from_bool(ellipsis),
+            align,
+            wrap,
+            letter_spacing,
+            line_spacing,
+        )
+    }
+
+    fn measure_text_full(
+        &self,
+        font: FontId,
+        text: &str,
+        max_width: u32,
+        max_lines: u8,
+        ellipsis: liuli_core::view::EllipsisMode,
+        align: liuli_core::view::TextAlign,
+        wrap: liuli_core::view::WrapMode,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> liuli_core::layout::TextMeasureOut {
         match crate::layout::measure_text_provider(
             self,
             font,
@@ -1278,7 +1338,7 @@ impl<S: FontFace> liuli_core::layout::TextMeasurer for HybridFontSet<'_, S> {
             crate::layout::TextLayoutOptions {
                 max_width,
                 max_lines,
-                ellipsis,
+                ellipsis: ellipsis.is_enabled(),
                 align,
             },
             crate::layout::ProviderLayoutStyle {
@@ -1286,6 +1346,7 @@ impl<S: FontFace> liuli_core::layout::TextMeasurer for HybridFontSet<'_, S> {
                 letter_spacing,
                 line_spacing,
                 vis_y: None,
+                ellipsis_mode: Some(ellipsis),
             },
         ) {
             Ok(out) => out,

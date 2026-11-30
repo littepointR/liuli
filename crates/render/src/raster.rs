@@ -5,7 +5,9 @@ use embedded_graphics::draw_target::{DrawTarget, DrawTargetExt};
 use embedded_graphics::pixelcolor::Rgb565;
 use liuli_core::geometry::{Point, Rect, rgb565_to_u16};
 use liuli_core::paint::{CommandList, PaintCmd, SceneResources};
-use liuli_core::view::{FontId, IconKind, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags};
+use liuli_core::view::{
+    EllipsisMode, FontId, IconKind, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags,
+};
 use liuli_text::{
     FontProvider, FontSet, GlyphEncoding, GlyphFormat, LayoutEvent, LineDecor, ProviderLayoutEvent,
     ProviderLayoutStyle, TextLayoutOptions, TextLayoutStyle, a2_pixel, blend_rgb565_a4_u16,
@@ -339,7 +341,7 @@ trait BandTextSource {
         fg_raw: u16,
         wrap_width: u32,
         max_lines: u8,
-        ellipsis: bool,
+        ellipsis: EllipsisMode,
         font_id: FontId,
         align: TextAlign,
         style: TextStyleFlags,
@@ -372,7 +374,7 @@ impl<G: liuli_text::storage::GlyphPixels> BandTextSource for LegacyTextSource<'_
         fg_raw: u16,
         wrap_width: u32,
         max_lines: u8,
-        ellipsis: bool,
+        ellipsis: EllipsisMode,
         font_id: FontId,
         align: TextAlign,
         style: TextStyleFlags,
@@ -393,7 +395,7 @@ impl<G: liuli_text::storage::GlyphPixels> BandTextSource for LegacyTextSource<'_
             TextLayoutOptions {
                 max_width: wrap_width,
                 max_lines,
-                ellipsis,
+                ellipsis: ellipsis.is_enabled(),
                 align,
             },
             TextLayoutStyle {
@@ -402,6 +404,7 @@ impl<G: liuli_text::storage::GlyphPixels> BandTextSource for LegacyTextSource<'_
                 line_spacing,
                 fallback: fallback_face,
                 vis_y,
+                ellipsis_mode: Some(ellipsis),
             },
             |ev| match ev {
                 LayoutEvent::Glyph(pg) => {
@@ -510,7 +513,7 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
         fg_raw: u16,
         wrap_width: u32,
         max_lines: u8,
-        ellipsis: bool,
+        ellipsis: EllipsisMode,
         font_id: FontId,
         align: TextAlign,
         style: TextStyleFlags,
@@ -530,7 +533,7 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
             TextLayoutOptions {
                 max_width: wrap_width,
                 max_lines,
-                ellipsis,
+                ellipsis: ellipsis.is_enabled(),
                 align,
             },
             ProviderLayoutStyle {
@@ -538,6 +541,7 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
                 letter_spacing,
                 line_spacing,
                 vis_y,
+                ellipsis_mode: Some(ellipsis),
             },
             |ev| match ev {
                 ProviderLayoutEvent::Glyph(pg) => {
@@ -2074,10 +2078,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 color,
                 wrap_width,
                 font: font_id,
-                align,
+                packed_style,
                 len,
                 bytes,
             } => {
+                let (align, ellipsis, style) = PaintCmd::unpack_inline_style(packed_style);
                 let s = core::str::from_utf8(&bytes[..usize::from(len).min(12)]).unwrap_or("");
                 draw_text_cmd(
                     target,
@@ -2091,8 +2096,8 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     font_id,
                     align,
                     1,
-                    false,
-                    TextStyleFlags::DEFAULT,
+                    ellipsis,
+                    style,
                     0,
                     0,
                 )?;
@@ -2100,11 +2105,14 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
             PaintCmd::SubText {
                 font: font_id,
                 align,
+                ellipsis,
                 text,
                 start,
                 len,
                 color,
                 wrap_width,
+                style,
+                letter_spacing,
                 pos,
                 clip,
             } => {
@@ -2121,9 +2129,9 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     font_id,
                     align,
                     1,
-                    false,
-                    TextStyleFlags::DEFAULT,
-                    0,
+                    ellipsis,
+                    style,
+                    letter_spacing,
                     0,
                 )?;
             }
@@ -2290,7 +2298,7 @@ fn draw_text_cmd<T: BandTextSource>(
     font_id: FontId,
     align: TextAlign,
     max_lines: u8,
-    ellipsis: bool,
+    ellipsis: EllipsisMode,
     style: TextStyleFlags,
     letter_spacing: i8,
     line_spacing: i8,

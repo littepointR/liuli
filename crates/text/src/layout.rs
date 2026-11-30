@@ -2,7 +2,7 @@ use core::convert::Infallible;
 
 use liuli_core::geometry::{Rect, Size};
 use liuli_core::layout::{TextMeasureOut, TextMeasurer};
-use liuli_core::view::{FontId, TextAlign, WrapMode};
+use liuli_core::view::{EllipsisMode, FontId, TextAlign, WrapMode};
 
 use crate::font::{
     FontFace, FontProvider, FontSet, GlyphBitmap, GlyphEncoding, GlyphFormat, GlyphMetrics,
@@ -25,6 +25,8 @@ pub struct TextLayoutStyle<'a> {
     /// Optional relative `[y_min, y_max)` band clip window for early skip/stop.
     pub vis_y: Option<(i32, i32)>,
     pub fallback: Option<&'a Lf4Font<'a>>,
+    /// When `Some`, overrides boolean `TextLayoutOptions::ellipsis` with placement control.
+    pub ellipsis_mode: Option<EllipsisMode>,
 }
 
 #[derive(Copy, Clone)]
@@ -86,6 +88,18 @@ pub struct ProviderLayoutStyle {
     pub letter_spacing: i8,
     pub line_spacing: i8,
     pub vis_y: Option<(i32, i32)>,
+    /// When `Some`, overrides boolean `TextLayoutOptions::ellipsis` with placement control.
+    pub ellipsis_mode: Option<EllipsisMode>,
+}
+
+impl ProviderLayoutStyle {
+    #[inline]
+    pub const fn resolved_ellipsis(self, legacy_ellipsis: bool) -> EllipsisMode {
+        match self.ellipsis_mode {
+            Some(mode) => mode,
+            None => EllipsisMode::from_bool(legacy_ellipsis),
+        }
+    }
 }
 
 struct Lf4WithFallback<'a, 'f> {
@@ -124,6 +138,14 @@ impl FontProvider for Lf4WithFallback<'_, '_> {
     #[inline(always)]
     fn kerning(&self, _: FontId, left: char, right: char) -> Result<i16, Self::Error> {
         Ok(self.primary.kerning(left, right))
+    }
+
+    #[inline(always)]
+    fn has_exact_char(&self, _: FontId, ch: char) -> Result<bool, Self::Error> {
+        Ok(self.primary.lookup_exact(ch).is_some()
+            || self
+                .fallback
+                .is_some_and(|fb| fb.lookup_exact(ch).is_some()))
     }
 
     #[inline(always)]
@@ -283,13 +305,146 @@ fn emit_glyph_provider(
     }));
 }
 
+#[inline]
+fn glyph_raw_adv_q2(res: &ResolvedGlyph) -> i64 {
+    if res.info.advance_q2 {
+        i64::from(res.metrics.advance)
+    } else {
+        i64::from(res.metrics.advance) * 4
+    }
+}
+
+#[inline]
+fn pair_delta_q2_provider<P: FontProvider>(
+    provider: &P,
+    slot: FontId,
+    prev: Option<char>,
+    ch: char,
+    res: &ResolvedGlyph,
+    letter_spacing: i8,
+) -> Result<i64, P::Error> {
+    let Some(p) = prev else {
+        return Ok(0);
+    };
+    let kern = if !res.from_fallback && provider.has_kerning(slot) {
+        let k = i64::from(provider.kerning(slot, p, ch)?);
+        if res.info.advance_q2 { k } else { k * 4 }
+    } else {
+        0
+    };
+    Ok(kern + i64::from(letter_spacing) * 4)
+}
+
+#[derive(Copy, Clone)]
+struct EllipsisSpec {
+    glyph: ResolvedGlyph,
+    count: u8,
+    char_ch: char,
+    total_adv_q2: u64,
+}
+
+fn resolve_ellipsis_spec<P: FontProvider>(
+    provider: &P,
+    slot: FontId,
+    max_width_q2: u64,
+    letter_spacing: i8,
+) -> Result<Option<EllipsisSpec>, P::Error> {
+    if provider.has_exact_char(slot, '…')? {
+        let glyph = provider.resolve_char(slot, '…')?;
+        let adv = glyph_raw_adv_q2(&glyph).max(0) as u64;
+        return Ok((adv <= max_width_q2).then_some(EllipsisSpec {
+            glyph,
+            count: 1,
+            char_ch: '…',
+            total_adv_q2: adv,
+        }));
+    }
+    if provider.has_exact_char(slot, '.')? {
+        let glyph = provider.resolve_char(slot, '.')?;
+        let single = glyph_raw_adv_q2(&glyph).max(0) as u64;
+        if single > max_width_q2 {
+            return Ok(None);
+        }
+        let step = adv_q2_provider(provider, slot, '.', Some('.'), &glyph, letter_spacing)? as u64;
+        for count in [3u8, 2, 1] {
+            let total = single.saturating_add(step.saturating_mul(u64::from(count - 1)));
+            if total <= max_width_q2 {
+                return Ok(Some(EllipsisSpec {
+                    glyph,
+                    count,
+                    char_ch: '.',
+                    total_adv_q2: total,
+                }));
+            }
+        }
+        return Ok(None);
+    }
+    let glyph = provider.resolve_char(slot, '…')?;
+    let adv = glyph_raw_adv_q2(&glyph).max(0) as u64;
+    Ok((adv <= max_width_q2).then_some(EllipsisSpec {
+        glyph,
+        count: 1,
+        char_ch: '…',
+        total_adv_q2: adv,
+    }))
+}
+
+fn trim_end_for_ellipsis(s: &str, trim_open_punct: bool) -> usize {
+    let mut end = s.len();
+    while let Some(ch) = s[..end].chars().next_back() {
+        if ch == ' ' || ch == '\t' {
+            end -= ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if trim_open_punct {
+        let mut cur = end;
+        while let Some(ch) = s[..cur].chars().next_back() {
+            if no_line_end(ch) || ch == ' ' || ch == '\t' {
+                cur -= ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if s[..cur].chars().any(|c| c != ' ' && c != '\t') {
+            end = cur;
+        }
+    }
+    end
+}
+
+fn measure_segment_q2<P: FontProvider>(
+    provider: &P,
+    slot: FontId,
+    text: &str,
+    start: usize,
+    end: usize,
+    prev_initial: Option<char>,
+    letter_spacing: i8,
+) -> Result<(u64, Option<char>), P::Error> {
+    let mut adv_sum_q2 = 0u64;
+    let mut prev = prev_initial;
+    let mut idx = start;
+    while idx < end {
+        let ch = next_char(text, &mut idx);
+        let res = provider.resolve_char(slot, ch)?;
+        let adv = adv_q2_provider(provider, slot, ch, prev, &res, letter_spacing)? as u64;
+        adv_sum_q2 = adv_sum_q2.saturating_add(adv);
+        prev = Some(ch);
+    }
+    Ok((adv_sum_q2, prev))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_span<P: FontProvider>(
     provider: &P,
     slot: FontId,
     text: &str,
-    span_start: usize,
-    span_end: usize,
+    prefix_start: usize,
+    prefix_end: usize,
+    suffix_start: usize,
+    suffix_end: usize,
     max_width: u32,
     line_px: u32,
     align: TextAlign,
@@ -297,7 +452,7 @@ fn emit_span<P: FontProvider>(
     baseline: i64,
     line_idx: u16,
     font_ascent: i16,
-    ellipsis: Option<&ResolvedGlyph>,
+    ellipsis: Option<&EllipsisSpec>,
     ink: &mut Rect,
     on_event: &mut impl FnMut(ProviderLayoutEvent),
 ) -> Result<(), P::Error> {
@@ -308,24 +463,46 @@ fn emit_span<P: FontProvider>(
         TextAlign::End => i64::from(slack_px),
     };
     let mut pen_x_q2 = align_x * 4;
-    let mut cur = span_start;
+    let mut cur = prefix_start;
     let mut prev_emit: Option<char> = None;
-    while cur < span_end {
+    while cur < prefix_end {
         let ch = next_char(text, &mut cur);
         let res = provider.resolve_char(slot, ch)?;
         let adv = adv_q2_provider(provider, slot, ch, prev_emit, &res, letter_spacing)?;
-        let g_adv = if res.info.advance_q2 {
-            i64::from(res.metrics.advance)
-        } else {
-            i64::from(res.metrics.advance) * 4
-        };
+        let g_adv = glyph_raw_adv_q2(&res);
         pen_x_q2 += adv - g_adv;
         emit_glyph_provider(&res, pen_x_q2, baseline, line_idx, ink, on_event);
         pen_x_q2 += g_adv;
         prev_emit = Some(ch);
     }
-    if let Some(ell_res) = ellipsis {
-        emit_glyph_provider(ell_res, pen_x_q2, baseline, line_idx, ink, on_event);
+    if let Some(ell) = ellipsis {
+        let g_adv = glyph_raw_adv_q2(&ell.glyph);
+        for i in 0..ell.count {
+            let prev = if i == 0 { prev_emit } else { Some(ell.char_ch) };
+            let adv = adv_q2_provider(
+                provider,
+                slot,
+                ell.char_ch,
+                prev,
+                &ell.glyph,
+                letter_spacing,
+            )?;
+            pen_x_q2 += adv - g_adv;
+            emit_glyph_provider(&ell.glyph, pen_x_q2, baseline, line_idx, ink, on_event);
+            pen_x_q2 += g_adv;
+            prev_emit = Some(ell.char_ch);
+        }
+    }
+    let mut scur = suffix_start;
+    while scur < suffix_end {
+        let ch = next_char(text, &mut scur);
+        let res = provider.resolve_char(slot, ch)?;
+        let adv = adv_q2_provider(provider, slot, ch, prev_emit, &res, letter_spacing)?;
+        let g_adv = glyph_raw_adv_q2(&res);
+        pen_x_q2 += adv - g_adv;
+        emit_glyph_provider(&res, pen_x_q2, baseline, line_idx, ink, on_event);
+        pen_x_q2 += g_adv;
+        prev_emit = Some(ch);
     }
     if line_px > 0 || ellipsis.is_some() {
         on_event(ProviderLayoutEvent::Line(LineDecor {
@@ -381,10 +558,15 @@ fn will_overflow_after_provider<P: FontProvider>(
 enum ScanResult {
     EllipsisOverflowStop,
     Ellipsis {
-        span_start: usize,
-        span_end: usize,
-        ell_res: ResolvedGlyph,
+        prefix_start: usize,
+        prefix_end: usize,
+        suffix_start: usize,
+        suffix_end: usize,
+        ell_spec: EllipsisSpec,
         total_px: u32,
+        ended_by_newline: bool,
+        at_end: bool,
+        stop_after: bool,
     },
     Line {
         span_start: usize,
@@ -401,18 +583,412 @@ struct LineScanner<'t, 'p, P> {
     text: &'t str,
     max_width: u32,
     max_width_q2: u64,
-    ellipsis: bool,
+    ellipsis: EllipsisMode,
     wrap: WrapMode,
     letter_spacing: i8,
     byte_idx: usize,
 }
 
+fn find_logical_line_bounds(text: &str, start: usize) -> (usize, usize, bool) {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            let next = if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                i + 2
+            } else {
+                i + 1
+            };
+            return (i, next, true);
+        }
+        if bytes[i] == b'\n' {
+            return (i, i + 1, true);
+        }
+        i += 1;
+    }
+    (bytes.len(), bytes.len(), false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn measure_ellipsis_line_q2<P: FontProvider>(
+    provider: &P,
+    slot: FontId,
+    text: &str,
+    prefix_start: usize,
+    prefix_end: usize,
+    suffix_start: usize,
+    suffix_end: usize,
+    ell: &EllipsisSpec,
+    letter_spacing: i8,
+) -> Result<u64, P::Error> {
+    let (mut total, mut prev) = measure_segment_q2(
+        provider,
+        slot,
+        text,
+        prefix_start,
+        prefix_end,
+        None,
+        letter_spacing,
+    )?;
+    for i in 0..ell.count {
+        let p = if i == 0 { prev } else { Some(ell.char_ch) };
+        let adv =
+            adv_q2_provider(provider, slot, ell.char_ch, p, &ell.glyph, letter_spacing)? as u64;
+        total = total.saturating_add(adv);
+        prev = Some(ell.char_ch);
+    }
+    let (suf_w, _) = measure_segment_q2(
+        provider,
+        slot,
+        text,
+        suffix_start,
+        suffix_end,
+        prev,
+        letter_spacing,
+    )?;
+    Ok(total.saturating_add(suf_w))
+}
+
 impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
+    fn make_ellipsis_result(
+        &self,
+        mode: EllipsisMode,
+        line_start: usize,
+        line_end: usize,
+        next_line_start: usize,
+        ended_by_newline: bool,
+        stop_after: bool,
+    ) -> Result<ScanResult, P::Error> {
+        let Some(ell_spec) = resolve_ellipsis_spec(
+            self.provider,
+            self.slot,
+            self.max_width_q2,
+            self.letter_spacing,
+        )?
+        else {
+            return Ok(ScanResult::EllipsisOverflowStop);
+        };
+        let line_slice = &self.text[line_start..line_end];
+        let budget_q2 = self.max_width_q2.saturating_sub(ell_spec.total_adv_q2);
+
+        let (mut prefix_end, mut suffix_start) = match mode {
+            EllipsisMode::Start | EllipsisMode::Middle => {
+                let (full_w, _) = measure_segment_q2(
+                    self.provider,
+                    self.slot,
+                    self.text,
+                    line_start,
+                    line_end,
+                    None,
+                    self.letter_spacing,
+                )?;
+                if full_w <= self.max_width_q2 {
+                    // Logical line fits horizontally; overflow was from trailing lines.
+                    let trim_rel = trim_end_for_ellipsis(line_slice, self.wrap == WrapMode::Word);
+                    let pe = line_start + trim_rel;
+                    let total_q2 = measure_ellipsis_line_q2(
+                        self.provider,
+                        self.slot,
+                        self.text,
+                        line_start,
+                        pe,
+                        line_end,
+                        line_end,
+                        &ell_spec,
+                        self.letter_spacing,
+                    )?;
+                    if total_q2 <= self.max_width_q2 {
+                        let total_px = ((total_q2 + 2) >> 2).min(u64::from(self.max_width)) as u32;
+                        return Ok(ScanResult::Ellipsis {
+                            prefix_start: line_start,
+                            prefix_end: pe,
+                            suffix_start: line_end,
+                            suffix_end: line_end,
+                            ell_spec,
+                            total_px,
+                            ended_by_newline,
+                            at_end: next_line_start >= self.text.len(),
+                            stop_after,
+                        });
+                    }
+                }
+                if mode == EllipsisMode::Start {
+                    let suf_rel = self.fit_suffix_rel(line_slice, budget_q2, ell_spec.char_ch)?;
+                    (line_start, line_start + suf_rel)
+                } else {
+                    let prefix_budget = budget_q2.div_ceil(2);
+                    let (mut pre_rel, pre_adv_q2) =
+                        self.fit_prefix_rel(line_slice, prefix_budget, false)?;
+                    let trim_rel = trim_end_for_ellipsis(&line_slice[..pre_rel], false);
+                    let mut pre_used = if trim_rel < pre_rel {
+                        measure_segment_q2(
+                            self.provider,
+                            self.slot,
+                            line_slice,
+                            0,
+                            trim_rel,
+                            None,
+                            self.letter_spacing,
+                        )?
+                        .0
+                    } else {
+                        pre_adv_q2
+                    };
+                    pre_rel = trim_rel;
+                    let suf_budget = budget_q2.saturating_sub(pre_used);
+                    let mut suf_rel = pre_rel
+                        + self.fit_suffix_rel(
+                            &line_slice[pre_rel..],
+                            suf_budget,
+                            ell_spec.char_ch,
+                        )?;
+                    if pre_rel == 0 && suf_rel == line_slice.len() && suf_budget == 0 {
+                        let (pre_only, _) = self.fit_prefix_rel(line_slice, budget_q2, true)?;
+                        pre_rel = pre_only;
+                        suf_rel = line_slice.len();
+                    }
+                    let _ = &mut pre_used;
+                    (line_start + pre_rel, line_start + suf_rel)
+                }
+            }
+            EllipsisMode::End | EllipsisMode::None => {
+                let (pre_rel, _) =
+                    self.fit_prefix_rel(line_slice, budget_q2, self.wrap == WrapMode::Word)?;
+                (line_start + pre_rel, line_end)
+            }
+        };
+
+        // Ensure kerning/letter-spacing across the ellipsis junction does not exceed max_width_q2.
+        let mut total_q2 = measure_ellipsis_line_q2(
+            self.provider,
+            self.slot,
+            self.text,
+            line_start,
+            prefix_end,
+            suffix_start,
+            line_end,
+            &ell_spec,
+            self.letter_spacing,
+        )?;
+        while total_q2 > self.max_width_q2 {
+            if suffix_start < line_end {
+                let step = self.text[suffix_start..line_end]
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8);
+                suffix_start += step;
+                while suffix_start < line_end
+                    && matches!(self.text[suffix_start..].chars().next(), Some(' ' | '\t'))
+                {
+                    suffix_start += 1;
+                }
+            } else if prefix_end > line_start {
+                let step = self.text[line_start..prefix_end]
+                    .chars()
+                    .next_back()
+                    .map_or(1, char::len_utf8);
+                prefix_end -= step;
+                let trimmed = trim_end_for_ellipsis(&self.text[line_start..prefix_end], false);
+                prefix_end = line_start + trimmed;
+            } else {
+                return Ok(ScanResult::EllipsisOverflowStop);
+            }
+            total_q2 = measure_ellipsis_line_q2(
+                self.provider,
+                self.slot,
+                self.text,
+                line_start,
+                prefix_end,
+                suffix_start,
+                line_end,
+                &ell_spec,
+                self.letter_spacing,
+            )?;
+        }
+
+        let total_px = ((total_q2 + 2) >> 2).min(u64::from(self.max_width)) as u32;
+        Ok(ScanResult::Ellipsis {
+            prefix_start: line_start,
+            prefix_end,
+            suffix_start,
+            suffix_end: line_end,
+            ell_spec,
+            total_px,
+            ended_by_newline,
+            at_end: next_line_start >= self.text.len(),
+            stop_after,
+        })
+    }
+
+    fn fit_prefix_rel(
+        &self,
+        slice: &str,
+        budget_q2: u64,
+        trim_open_punct: bool,
+    ) -> Result<(usize, u64), P::Error> {
+        let mut span_end = 0usize;
+        let mut adv_sum_q2 = 0u64;
+        let mut prev: Option<char> = None;
+        while span_end < slice.len() {
+            let saved = span_end;
+            let ch = next_char(slice, &mut span_end);
+            let res = self.provider.resolve_char(self.slot, ch)?;
+            let adv = adv_q2_provider(
+                self.provider,
+                self.slot,
+                ch,
+                prev,
+                &res,
+                self.letter_spacing,
+            )? as u64;
+            if adv_sum_q2.saturating_add(adv) > budget_q2 {
+                span_end = saved;
+                break;
+            }
+            adv_sum_q2 += adv;
+            prev = Some(ch);
+        }
+        let trimmed = trim_end_for_ellipsis(&slice[..span_end], trim_open_punct);
+        if trimmed < span_end {
+            let (t_adv, _) = measure_segment_q2(
+                self.provider,
+                self.slot,
+                slice,
+                0,
+                trimmed,
+                None,
+                self.letter_spacing,
+            )?;
+            Ok((trimmed, t_adv))
+        } else {
+            Ok((span_end, adv_sum_q2))
+        }
+    }
+
+    fn fit_suffix_rel(&self, slice: &str, budget_q2: u64, ell_ch: char) -> Result<usize, P::Error> {
+        let mut suf_start = slice.len();
+        let mut suf_w_q2 = 0u64;
+        let mut first_char: Option<char> = None;
+        let mut first_res: Option<ResolvedGlyph> = None;
+        let mut junction_delta_q2 = 0i64;
+        for (idx, ch) in slice.char_indices().rev() {
+            let res = self.provider.resolve_char(self.slot, ch)?;
+            let new_junc = pair_delta_q2_provider(
+                self.provider,
+                self.slot,
+                Some(ell_ch),
+                ch,
+                &res,
+                self.letter_spacing,
+            )?;
+            let step_char = glyph_raw_adv_q2(&res);
+            let pair_right = if let (Some(rc), Some(rr)) = (first_char, first_res.as_ref()) {
+                step_char
+                    + pair_delta_q2_provider(
+                        self.provider,
+                        self.slot,
+                        Some(ch),
+                        rc,
+                        rr,
+                        self.letter_spacing,
+                    )?
+            } else {
+                step_char
+            };
+            let new_w =
+                ((suf_w_q2 as i64) - junction_delta_q2 + new_junc + pair_right).max(0) as u64;
+            if new_w > budget_q2 {
+                break;
+            }
+            suf_start = idx;
+            suf_w_q2 = new_w;
+            junction_delta_q2 = new_junc;
+            first_char = Some(ch);
+            first_res = Some(res);
+        }
+        let non_ws = slice[suf_start..]
+            .char_indices()
+            .find(|&(_, c)| c != ' ' && c != '\t')
+            .map(|(off, _)| suf_start + off);
+        if let Some(clean) = non_ws {
+            suf_start = clean;
+        }
+        Ok(suf_start)
+    }
+
     #[inline(never)]
     fn next_line(&mut self, is_last_allowed_line: bool) -> Result<ScanResult, P::Error> {
         let bytes = self.text.as_bytes();
+        if self.wrap == WrapMode::None {
+            let span_start = self.byte_idx;
+            let (line_end, next_line_start, ended_by_newline) =
+                find_logical_line_bounds(self.text, span_start);
+            let (full_w, _) = measure_segment_q2(
+                self.provider,
+                self.slot,
+                self.text,
+                span_start,
+                line_end,
+                None,
+                self.letter_spacing,
+            )?;
+            let vertical_overflow =
+                is_last_allowed_line && next_line_start <= bytes.len() && ended_by_newline;
+            if (full_w > self.max_width_q2 || vertical_overflow) && self.ellipsis.is_enabled() {
+                self.byte_idx = next_line_start;
+                let stop_after = is_last_allowed_line || self.byte_idx >= bytes.len();
+                return self.make_ellipsis_result(
+                    self.ellipsis,
+                    span_start,
+                    line_end,
+                    next_line_start,
+                    ended_by_newline,
+                    stop_after,
+                );
+            }
+            let (vis_rel, vis_adv_q2) = if full_w > self.max_width_q2 {
+                // Hard clip on WrapMode::None without ellipsis: fit at least 1 char if any.
+                let mut cur = span_start;
+                let mut adv_q2 = 0u64;
+                let mut prev: Option<char> = None;
+                let mut has_ch = false;
+                while cur < line_end {
+                    let saved = cur;
+                    let ch = next_char(self.text, &mut cur);
+                    let res = self.provider.resolve_char(self.slot, ch)?;
+                    let adv = adv_q2_provider(
+                        self.provider,
+                        self.slot,
+                        ch,
+                        prev,
+                        &res,
+                        self.letter_spacing,
+                    )? as u64;
+                    if has_ch && adv_q2.saturating_add(adv) > self.max_width_q2 {
+                        cur = saved;
+                        break;
+                    }
+                    has_ch = true;
+                    adv_q2 = adv_q2.saturating_add(adv);
+                    prev = Some(ch);
+                }
+                (cur - span_start, adv_q2)
+            } else {
+                (line_end - span_start, full_w)
+            };
+            self.byte_idx = next_line_start;
+            let line_px = ((vis_adv_q2 + 2) >> 2).min(u64::from(self.max_width)) as u32;
+            return Ok(ScanResult::Line {
+                span_start,
+                span_end: span_start + vis_rel,
+                line_px,
+                ended_by_newline,
+                at_end: self.byte_idx >= bytes.len(),
+            });
+        }
+
         if is_last_allowed_line
-            && self.ellipsis
+            && self.ellipsis.is_enabled()
             && will_overflow_after_provider(
                 self.provider,
                 self.slot,
@@ -421,51 +997,18 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                 self.letter_spacing,
             )?
         {
-            let ell_res = self.provider.resolve_char(self.slot, '…')?;
-            let ell_adv_q2 = if ell_res.info.advance_q2 {
-                u64::from(ell_res.metrics.advance)
-            } else {
-                u64::from(ell_res.metrics.advance) * 4
-            };
-            if ell_adv_q2 > self.max_width_q2 {
-                return Ok(ScanResult::EllipsisOverflowStop);
-            }
-            let budget_q2 = self.max_width_q2 - ell_adv_q2;
             let span_start = self.byte_idx;
-            let mut span_end = self.byte_idx;
-            let mut adv_sum_q2 = 0u64;
-            let mut prev: Option<char> = None;
-            while span_end < bytes.len() {
-                let saved = span_end;
-                let ch = next_char(self.text, &mut span_end);
-                if ch == '\n' || ch == '\r' {
-                    span_end = saved;
-                    break;
-                }
-                let res = self.provider.resolve_char(self.slot, ch)?;
-                let adv = adv_q2_provider(
-                    self.provider,
-                    self.slot,
-                    ch,
-                    prev,
-                    &res,
-                    self.letter_spacing,
-                )? as u64;
-                if adv_sum_q2.saturating_add(adv) > budget_q2 {
-                    span_end = saved;
-                    break;
-                }
-                adv_sum_q2 += adv;
-                prev = Some(ch);
-            }
-            let total_adv_q2 = adv_sum_q2 + ell_adv_q2;
-            let total_px = ((total_adv_q2 + 2) >> 2).min(u64::from(self.max_width)) as u32;
-            return Ok(ScanResult::Ellipsis {
+            let (line_end, next_line_start, ended_by_newline) =
+                find_logical_line_bounds(self.text, span_start);
+            self.byte_idx = next_line_start;
+            return self.make_ellipsis_result(
+                self.ellipsis,
                 span_start,
-                span_end,
-                ell_res,
-                total_px,
-            });
+                line_end,
+                next_line_start,
+                ended_by_newline,
+                true,
+            );
         }
 
         let span_start = self.byte_idx;
@@ -569,6 +1112,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
         });
     }
 
+    let eff_ellipsis = style.resolved_ellipsis(opts.ellipsis);
     let lh = provider.line_height(slot);
     let line_step = (lh as i64 + i64::from(style.line_spacing)).max(1);
     let font_ascent = provider.ascent(slot);
@@ -587,8 +1131,8 @@ pub fn visit_layout_events_provider<P: FontProvider>(
 
     if max_lines == 1
         && opts.align == TextAlign::Start
-        && !opts.ellipsis
-        && style.wrap == WrapMode::Char
+        && !eff_ellipsis.is_enabled()
+        && matches!(style.wrap, WrapMode::Char | WrapMode::None)
     {
         if let Some((vy0, vy1)) = style.vis_y
             && (0 >= i64::from(vy1) || line_step <= i64::from(vy0))
@@ -614,11 +1158,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
             if prev.is_some() && (pen_x_q2 as u64).saturating_add(adv) > max_width_q2 {
                 break;
             }
-            let g_adv = if res.info.advance_q2 {
-                i64::from(res.metrics.advance)
-            } else {
-                i64::from(res.metrics.advance) * 4
-            };
+            let g_adv = glyph_raw_adv_q2(&res);
             if prev.is_some() && (provider.has_kerning(slot) || style.letter_spacing != 0) {
                 pen_x_q2 += adv as i64 - g_adv;
             }
@@ -647,7 +1187,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
         text,
         max_width: opts.max_width,
         max_width_q2,
-        ellipsis: opts.ellipsis,
+        ellipsis: eff_ellipsis,
         wrap: style.wrap,
         letter_spacing: style.letter_spacing,
         byte_idx: 0,
@@ -679,18 +1219,25 @@ pub fn visit_layout_events_provider<P: FontProvider>(
                 break;
             }
             ScanResult::Ellipsis {
-                span_start,
-                span_end,
-                ell_res,
+                prefix_start,
+                prefix_end,
+                suffix_start,
+                suffix_end,
+                ell_spec,
                 total_px,
+                ended_by_newline,
+                at_end,
+                stop_after,
             } => {
                 if !skip_emit {
                     emit_span(
                         provider,
                         slot,
                         text,
-                        span_start,
-                        span_end,
+                        prefix_start,
+                        prefix_end,
+                        suffix_start,
+                        suffix_end,
                         opts.max_width,
                         total_px,
                         opts.align,
@@ -698,14 +1245,19 @@ pub fn visit_layout_events_provider<P: FontProvider>(
                         baseline,
                         line_idx,
                         font_ascent,
-                        Some(&ell_res),
+                        Some(&ell_spec),
                         &mut ink,
                         &mut on_event,
                     )?;
                 }
                 max_line_w = max_line_w.max(total_px);
                 line_idx += 1;
-                break;
+                if stop_after || at_end {
+                    if !stop_after && at_end && ended_by_newline && line_idx < max_lines {
+                        line_idx += 1;
+                    }
+                    break;
+                }
             }
             ScanResult::Line {
                 span_start,
@@ -720,6 +1272,8 @@ pub fn visit_layout_events_provider<P: FontProvider>(
                         slot,
                         text,
                         span_start,
+                        span_end,
+                        span_end,
                         span_end,
                         opts.max_width,
                         line_px,
@@ -800,6 +1354,7 @@ pub fn visit_layout_events_styled<'a>(
         letter_spacing: style.letter_spacing,
         line_spacing: style.line_spacing,
         vis_y: style.vis_y,
+        ellipsis_mode: style.ellipsis_mode,
     };
     match visit_layout_events_provider(
         &provider,
@@ -898,11 +1453,36 @@ impl TextMeasurer for Lf4Font<'_> {
 
     fn measure_text_styled(
         &self,
-        _font: FontId,
+        font: FontId,
         text: &str,
         max_width: u32,
         max_lines: u8,
         ellipsis: bool,
+        align: TextAlign,
+        wrap: WrapMode,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> TextMeasureOut {
+        self.measure_text_full(
+            font,
+            text,
+            max_width,
+            max_lines,
+            EllipsisMode::from_bool(ellipsis),
+            align,
+            wrap,
+            letter_spacing,
+            line_spacing,
+        )
+    }
+
+    fn measure_text_full(
+        &self,
+        _font: FontId,
+        text: &str,
+        max_width: u32,
+        max_lines: u8,
+        ellipsis: EllipsisMode,
         align: TextAlign,
         wrap: WrapMode,
         letter_spacing: i8,
@@ -919,7 +1499,7 @@ impl TextMeasurer for Lf4Font<'_> {
             TextLayoutOptions {
                 max_width,
                 max_lines,
-                ellipsis,
+                ellipsis: ellipsis.is_enabled(),
                 align,
             },
             ProviderLayoutStyle {
@@ -927,6 +1507,7 @@ impl TextMeasurer for Lf4Font<'_> {
                 letter_spacing,
                 line_spacing,
                 vis_y: None,
+                ellipsis_mode: Some(ellipsis),
             },
         ) {
             Ok(out) => out,
@@ -982,6 +1563,32 @@ impl TextMeasurer for FontSet<'_> {
         letter_spacing: i8,
         line_spacing: i8,
     ) -> TextMeasureOut {
+        self.measure_text_full(
+            font,
+            text,
+            max_width,
+            max_lines,
+            EllipsisMode::from_bool(ellipsis),
+            align,
+            wrap,
+            letter_spacing,
+            line_spacing,
+        )
+    }
+
+    #[inline]
+    fn measure_text_full(
+        &self,
+        font: FontId,
+        text: &str,
+        max_width: u32,
+        max_lines: u8,
+        ellipsis: EllipsisMode,
+        align: TextAlign,
+        wrap: WrapMode,
+        letter_spacing: i8,
+        line_spacing: i8,
+    ) -> TextMeasureOut {
         let provider = Lf4WithFallback {
             primary: self.get(font),
             fallback: self.fallback(),
@@ -993,7 +1600,7 @@ impl TextMeasurer for FontSet<'_> {
             TextLayoutOptions {
                 max_width,
                 max_lines,
-                ellipsis,
+                ellipsis: ellipsis.is_enabled(),
                 align,
             },
             ProviderLayoutStyle {
@@ -1001,6 +1608,7 @@ impl TextMeasurer for FontSet<'_> {
                 letter_spacing,
                 line_spacing,
                 vis_y: None,
+                ellipsis_mode: Some(ellipsis),
             },
         ) {
             Ok(out) => out,

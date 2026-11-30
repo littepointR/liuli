@@ -255,9 +255,50 @@ fn draw_chart_axes_and_legend(
     if !axis.x_labels.is_empty() && plot.y + (plot.h as i32) + 12 <= sz.height as i32 {
         let count = axis.x_labels.len();
         let ly = plot.y + plot.h as i32 + 2;
+        let max_slot_w = if count <= 1 {
+            plot.w.max(24)
+        } else {
+            (plot.w / 2).max(24)
+        };
+        let end_reserve = if count > 1 {
+            let last_lbl = axis.x_labels[count - 1];
+            let last_w = canvas
+                .measure_text_full(
+                    FontId::Small12,
+                    last_lbl,
+                    max_slot_w,
+                    1,
+                    EllipsisMode::End,
+                    TextAlign::End,
+                    WrapMode::None,
+                    0,
+                    0,
+                )
+                .size
+                .width
+                .clamp(12, max_slot_w);
+            (plot.x + plot.w as i32 - last_w as i32).max(plot.x)
+        } else {
+            i32::MAX
+        };
+        let mut last_right = i32::MIN;
         for (i, lbl) in axis.x_labels.iter().enumerate() {
             let cx = sample_x(plot, i, count);
-            let lw = 36u32;
+            let lbl_w = canvas
+                .measure_text_full(
+                    FontId::Small12,
+                    lbl,
+                    u32::MAX / 4,
+                    1,
+                    EllipsisMode::None,
+                    TextAlign::Start,
+                    WrapMode::None,
+                    0,
+                    0,
+                )
+                .size
+                .width;
+            let lw = lbl_w.max(12).min(max_slot_w);
             let align = if i == 0 {
                 TextAlign::Start
             } else if i + 1 == count {
@@ -265,18 +306,27 @@ fn draw_chart_axes_and_legend(
             } else {
                 TextAlign::Center
             };
+            let max_x = (sz.width as i32 - lw as i32).max(0);
             let lx = match align {
-                TextAlign::Start => cx,
-                TextAlign::End => (cx - lw as i32).max(0),
-                TextAlign::Center => (cx - (lw as i32) / 2).max(0),
+                TextAlign::Start => cx.clamp(0, max_x),
+                TextAlign::End => (cx - lw as i32).clamp(0, max_x),
+                TextAlign::Center => (cx - (lw as i32) / 2).clamp(0, max_x),
             };
-            canvas.text(
+            if i > 0 && lx < last_right.saturating_add(3) {
+                continue;
+            }
+            if i > 0 && i + 1 < count && lx + lw as i32 + 3 > end_reserve {
+                continue;
+            }
+            canvas.text_ellipsis(
                 Rect::new(lx, ly, lw, 12),
                 lbl,
                 label_col,
                 FontId::Small12,
                 align,
+                EllipsisMode::End,
             )?;
+            last_right = lx + lw as i32;
         }
     }
 
@@ -284,7 +334,8 @@ fn draw_chart_axes_and_legend(
         let mut lx = plot.x;
         let max_x = sz.width as i32 - 6;
         for (si, s) in series.iter().enumerate() {
-            if lx + 28 >= max_x {
+            let rem_w = (max_x - (lx + 11)).max(0) as u32;
+            if rem_w < 16 {
                 break;
             }
             if mono {
@@ -298,14 +349,30 @@ fn draw_chart_axes_and_legend(
             } else {
                 canvas.fill(Rect::new(lx, 7, 8, 8), s.color)?;
             }
-            canvas.text(
-                Rect::new(lx + 11, 5, 56, 12),
+            let name_w = canvas
+                .measure_text_full(
+                    FontId::Small12,
+                    s.name,
+                    u32::MAX / 4,
+                    1,
+                    EllipsisMode::None,
+                    TextAlign::Start,
+                    WrapMode::None,
+                    0,
+                    0,
+                )
+                .size
+                .width;
+            let draw_w = name_w.max(16).min(rem_w);
+            canvas.text_ellipsis(
+                Rect::new(lx + 11, 5, draw_w, 12),
                 s.name,
                 fg,
                 FontId::Small12,
                 TextAlign::Start,
+                EllipsisMode::End,
             )?;
-            lx += 64;
+            lx += 11 + draw_w as i32 + 8;
         }
     }
     Ok(())

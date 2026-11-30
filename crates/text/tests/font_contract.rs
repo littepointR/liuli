@@ -551,3 +551,111 @@ fn lf4_v2_multibpp_rle_kerning_subpixel_word_wrap_and_storage() {
     );
     assert_eq!(seen_chars, vec![('A', false), ('Z', true)]);
 }
+
+#[test]
+fn ellipsis_modes_wrap_none_trimming_and_ascii_dot_fallback() {
+    use liuli_core::view::{EllipsisMode, WrapMode};
+    use liuli_text::{TextLayoutStyle, visit_layout_glyphs_styled};
+
+    let raw1 = &[0xFF];
+    // 1. Font with U+2026 ('…') and CJK punctuation: test Start, Middle, End + trimming + WrapMode::None.
+    let mut g_with_ell: Vec<SyntheticGlyph<'_>> = vec![
+        (' ', 8, 0, 10, 0, 0, &[]),
+        ('A', 8, 0, 10, 1, 1, raw1),
+        ('B', 8, 0, 10, 1, 1, raw1),
+        ('C', 8, 0, 10, 1, 1, raw1),
+        ('D', 8, 0, 10, 1, 1, raw1),
+        ('E', 8, 0, 10, 1, 1, raw1),
+        ('X', 8, 0, 10, 1, 1, raw1),
+        ('Y', 8, 0, 10, 1, 1, raw1),
+        ('Z', 8, 0, 10, 1, 1, raw1),
+        ('(', 8, 0, 10, 1, 1, raw1),
+        ('…', 8, 0, 10, 1, 1, raw1),
+        ('□', 12, 0, 10, 1, 1, raw1),
+    ];
+    g_with_ell.sort_by_key(|g| g.0 as u32);
+    let b_ell = build_synthetic_lf4(&g_with_ell);
+    let f_ell = Lf4Font::from_bytes(&b_ell).unwrap();
+
+    let collect = |f: &Lf4Font<'_>,
+                   text: &str,
+                   max_w: u32,
+                   max_lines: u8,
+                   ell: EllipsisMode,
+                   wrap: WrapMode| {
+        let mut items = Vec::new();
+        visit_layout_glyphs_styled(
+            f,
+            text,
+            TextLayoutOptions {
+                max_width: max_w,
+                max_lines,
+                ellipsis: ell.is_enabled(),
+                align: TextAlign::Start,
+            },
+            TextLayoutStyle {
+                wrap,
+                ellipsis_mode: Some(ell),
+                ..TextLayoutStyle::default()
+            },
+            |pg| items.push((pg.line, char::from_u32(pg.glyph.metrics.unicode).unwrap())),
+            |_| {},
+        );
+        items
+    };
+
+    // Start ellipsis in max_width=40 (5 glyphs): "ABCDE" -> "…BCDE"
+    assert_eq!(
+        collect(&f_ell, "ABCDE", 32, 1, EllipsisMode::Start, WrapMode::None),
+        vec![(0, '…'), (0, 'C'), (0, 'D'), (0, 'E')]
+    );
+
+    // Middle ellipsis in max_width=40 (5 glyphs): "ABCDEXYZ" -> "AB…YZ"
+    assert_eq!(
+        collect(
+            &f_ell,
+            "ABCDEXYZ",
+            40,
+            1,
+            EllipsisMode::Middle,
+            WrapMode::None
+        ),
+        vec![(0, 'A'), (0, 'B'), (0, '…'), (0, 'Y'), (0, 'Z')]
+    );
+
+    // End ellipsis trims trailing space & opening paren '(' under WrapMode::Word
+    assert_eq!(
+        collect(&f_ell, "AB (XYZ)", 40, 1, EllipsisMode::End, WrapMode::Word),
+        vec![(0, 'A'), (0, 'B'), (0, '…')]
+    );
+
+    // WrapMode::None keeps paragraphs separate and truncates overflowing line 1 while still rendering line 2.
+    assert_eq!(
+        collect(
+            &f_ell,
+            "ABCDE\nXY",
+            24,
+            0,
+            EllipsisMode::End,
+            WrapMode::None
+        ),
+        vec![(0, 'A'), (0, 'B'), (0, '…'), (1, 'X'), (1, 'Y')]
+    );
+
+    // 2. Subsetted font missing '…' (U+2026) but having '.' falls back to "..." instead of '□'.
+    let mut g_no_ell: Vec<SyntheticGlyph<'_>> = vec![
+        ('.', 4, 0, 10, 1, 1, raw1),
+        ('A', 8, 0, 10, 1, 1, raw1),
+        ('B', 8, 0, 10, 1, 1, raw1),
+        ('C', 8, 0, 10, 1, 1, raw1),
+        ('□', 12, 0, 10, 1, 1, raw1),
+    ];
+    g_no_ell.sort_by_key(|g| g.0 as u32);
+    let b_no_ell = build_synthetic_lf4(&g_no_ell);
+    let f_no_ell = Lf4Font::from_bytes(&b_no_ell).unwrap();
+    // Width = 20 -> 1 'A' (8) + "..." (12) = 20
+    assert_eq!(
+        collect(&f_no_ell, "ABCDE", 20, 1, EllipsisMode::End, WrapMode::Char),
+        vec![(0, 'A'), (0, '.'), (0, '.'), (0, '.')]
+    );
+}
