@@ -13,19 +13,19 @@
 ## 视觉表现
 
 :::cards
-@item 常量分支与动态窗口 | 零膨胀构树
-菜单项字典全数驻留只读常量区，运行时按窗口高度裁剪可见行并实例化节点，避免全量建树溢出节点池；流布局模式同步共享一套列表声明。
+@item 常量分支与单色默认弹簧流 | 零膨胀灵动切换
+菜单项字典全数驻留只读常量区；百二十八像素单色屏默认启用流布局弹性页面引擎，切换条目呈现上下缘异速反白游标，进度条弹簧平滑过渡。
 @item 宽双栏与窄单栏自动切换 | 版面形态
-依据可用屏幕宽度，大屏自动展开左右分栏同步预览上下级，窄屏自动切为顶部带返回按钮的面包屑单栏推进视图。
+依据可用屏幕宽度，大屏自动展开左右分栏同步预览上下级并挂载翻页转场，单色窄屏进入与返回时两页水平连动滑动并保留中途反向速度。
 :::
 
 ## 交互方式
 
 :::cards
-@item 分支钻取与路径记忆 | 导航锚点
-选中子分支随即向下钻取并把焦点置于首项；每一层级都会自动记忆进入前的条目偏移，返回上一级时精准还原当时停留位置。
-@item 统一事件分发成果 | 强类型输出
-触摸与旋钮输入由菜单处理器统一仲裁，清晰区分仅内部翻层、叶子动作触发与达到最大深度边界三类结果；每项预留八个连续键段。
+@item 分支钻取、按压反馈与路径记忆 | 导航锚点
+按住物理按键时选中反白框向内柔韧收缩四像素，选中分支即滑动钻取并将焦点置于首项；返回上级时精准复原原条目位置与滚动偏移。
+@item 统一事件分发与按需停帧 | 强类型输出
+触摸与旋钮输入由菜单处理器统一仲裁，区分翻层、叶子动作与深度边界；弹簧全数落定瞬间自动清零时钟调度，静止画面保持零轮询。
 :::
 
 ## 接入示例
@@ -52,13 +52,24 @@ match MENU.handle(&mut model.menu_state, ev, theme, now) {
 // 也可直接使用 MENU.input / MENU.scroll / MENU.arrange
 // 在 App::layout_committed 中调用：model.menu_state.layout_committed();
 ```
-@tab 流布局与动效
+@tab 单色流布局与动效
 ```rust
-// 开启 menu-motion 后自动注入翻页动效：
-model.menu_state.bind_animation(MENU.key, bind);
+// 单色微屏默认沿用 flow-motion：异速弹簧反白焦点、按压内缩、进度条弹簧与双页水平滑动
+let style = MonoStyle {
+    title: MonoFont::new(bold_8x13()).unwrap(),
+    body: MonoFont::new(medium_6x10()).unwrap(),
+    inset: 2,
+    gap: 3,
+    row_height: 13,
+    meter_height: 6,
+    title_leading: 1,
+};
+let mut mono_page: MonoPage<'static, 6, 3, 1> = MonoPage::new(&PAGE, style, SCREEN);
+mono_page.pressed(down, now); // 按压内缩反馈
+mono_page.draw(&mut frame, &values, MENU, now); // 如需关闭可调用 mono_page.set_reduced_motion(true)
 
-// 极简单色屏复用同一套 FlowLayout / FlowItem / FlowValues 直出 MonoFrame：
-// Control::{Column, Row, Label, Title, ProgressBar, Menu}
+// 彩屏保留树开启 menu-motion 翻页转场：
+model.menu_state.bind_animation(MENU.key, bind);
 ```
 :::
 

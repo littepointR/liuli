@@ -14,7 +14,7 @@
 
 :::cards
 @item 多套主题体系与质感分级 | 视觉语言
-内置琉璃、经典、工业三大风格及五套流行界面预设，统一托管背景、表面抬升、主强调色与圆角厚度，且能随硬件特性无损退化。
+内置琉璃、经典、工业三大风格及六套界面预设（含 Mono 单色设计体系），统一托管背景、表面抬升、主强调色与圆角厚度，且能随硬件特性无损退化。
 @item 稀疏局部覆盖与墨水涟漪 | 按需定制
 多数控件共用全局主题而不占额外节点空间；仅为某颗特殊按钮修改按压底色、圆角或接入扩散水波纹时，才消费有限的自定义样式槽位。
 :::
@@ -64,6 +64,6 @@ ui.raw().button(Key(5), props)?;
 | 关键类型 | 用途 | 裁剪说明 |
 |---|---|---|
 | `ThemePreset` / `SurfaceSpec` / `ResolvedSurface` | 风格预设与表面高度、材质合成规范 | 关闭 `surfaces`/`layers` 后自动退化成实色圆角框 |
-| `Material` / `EffectTier` / `ElevationLevel` | 控制实色、毛玻璃透视与阴影层级 | `liuli_themes` 还额外附带 MD1 / MD2 / MD3 / iOS / Fluent |
+| `Material` / `EffectTier` / `ElevationLevel` | 控制实色、毛玻璃透视与阴影层级 | `liuli_themes` 还额外附带 MD1 / MD2 / MD3 / iOS / Fluent / Mono (`liuli_themes::mono` / `DesignSystem::Mono`) |
 | `ComponentParts` / `WidgetPart` / `WidgetClass` | 按部件或类别覆写轨道色、描边、圆角等细节 | 受 `MAX_PART_STYLES` 限制，未定制节点零开销 |
 | `contrast_ratio_x10` / `Typography` / `Shape` | 对比度测量（`10..=210`）、字型与圆角规则 | 与 Figma 设计令牌离线校检规则一致 |

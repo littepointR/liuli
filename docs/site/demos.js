@@ -84,6 +84,84 @@
     });
   }
 
+  const RUST_KW = new Set([
+    "pub", "fn", "struct", "enum", "trait", "impl", "for", "where", "let", "mut",
+    "const", "static", "use", "mod", "crate", "super", "self", "Self", "match",
+    "if", "else", "loop", "while", "return", "break", "continue", "in", "as",
+    "type", "move", "ref", "unsafe", "async", "await", "dyn", "true", "false"
+  ]);
+  const RUST_TY = new Set([
+    "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "usize", "isize", "f32",
+    "bool", "str", "Option", "Some", "None", "Result", "Ok", "Err", "App", "Engine",
+    "Storage", "Model", "Msg", "Change", "Key", "NodeProps", "Length", "EdgeInsets",
+    "Align", "Justify", "Theme", "ThemePreset", "ThemeVariant", "ColorMode", "ThemedUi",
+    "Children", "WidgetCanvas", "StoredProps", "PaintState", "TextRef", "IconKind",
+    "ButtonVariant", "UiAction", "ActionKind", "RawInput", "PointerEvent", "PointerPhase",
+    "InstantMs", "NextWakeup", "BuildError", "PresentError", "PresentStatus",
+    "TransactionError", "LayoutError", "DisplaySink", "DmaSink", "DmaCoordinator",
+    "AlignedBand", "TeGate", "MonoFrame", "MonoPage", "MonoStyle", "Size", "Rect",
+    "Point", "Rgb565", "QrCode", "QrEcc", "FixedTextEditor", "ImeState", "WaveformBuffer",
+    "SpinBoxState", "DatePickerState", "CalendarState", "TimePickerState",
+    "DurationPickerState", "WeekdayRepeatState", "ChartAxisSpec", "ChartSeries",
+    "ThresholdBand", "ChartCursor", "DonutSlice", "HBarItem", "GaugeSpec", "Navigator",
+    "Tabs", "TabPage", "TabLayout", "Menu", "MenuState", "BottomSheet", "NavigationDrawer",
+    "OverlayPresence", "PageTransition", "TransitionKind", "SurfaceSpec", "Material",
+    "Compositor", "Projection", "FontId", "TextField", "RichTextOptions", "ScrollPolicy",
+    "InitialFocusRing"
+  ]);
+
+  function highlightCode(code, lang) {
+    const lg = String(lang || "rust").trim().toLowerCase();
+    const src = String(code || "");
+    if (lg === "toml") {
+      return src.split(/(\r?\n)/).map(function (part) {
+        if (part === "\n" || part === "\r\n") return part;
+        const trimmed = part.trimStart();
+        if (trimmed.startsWith("#")) return '<span class="tok-com">' + esc(part) + "</span>";
+        if (trimmed.startsWith("[")) return '<span class="tok-attr">' + esc(part) + "</span>";
+        let out = "";
+        let last = 0;
+        const re = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|#.*$)/g;
+        let m;
+        while ((m = re.exec(part)) !== null) {
+          if (m.index > last) out += esc(part.slice(last, m.index));
+          const tok = m[0];
+          if (tok.startsWith("#")) out += '<span class="tok-com">' + esc(tok) + "</span>";
+          else if (/^\d/.test(tok)) out += '<span class="tok-num">' + esc(tok) + "</span>";
+          else out += '<span class="tok-str">' + esc(tok) + "</span>";
+          last = re.lastIndex;
+        }
+        if (last < part.length) out += esc(part.slice(last));
+        return out;
+      }).join("");
+    }
+    if (lg !== "rust" && lg !== "rs") return esc(src);
+    let out = "";
+    let pos = 0;
+    const re = /(\/\/[^\n]*|"(?:\\.|[^"\\])*"|\b\d[\d_]*(?:u8|u16|u32|u64|i8|i16|i32|i64|usize|isize)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      if (m.index > pos) out += esc(src.slice(pos, m.index));
+      const tok = m[0];
+      if (tok.startsWith("//")) {
+        out += '<span class="tok-com">' + esc(tok) + "</span>";
+      } else if (tok.startsWith('"')) {
+        out += '<span class="tok-str">' + esc(tok) + "</span>";
+      } else if (/^\d/.test(tok)) {
+        out += '<span class="tok-num">' + esc(tok) + "</span>";
+      } else if (RUST_KW.has(tok)) {
+        out += '<span class="tok-kw">' + esc(tok) + "</span>";
+      } else if (RUST_TY.has(tok) || (/^[A-Z]/.test(tok) && /[a-z]/.test(tok))) {
+        out += '<span class="tok-ty">' + esc(tok) + "</span>";
+      } else {
+        out += esc(tok);
+      }
+      pos = re.lastIndex;
+    }
+    if (pos < src.length) out += esc(src.slice(pos));
+    return out;
+  }
+
   function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v));
   }
@@ -157,20 +235,26 @@
 
     if (profId === 4) {
       if (!stage.lastMono) stage.lastMono = new Uint8Array(1024);
+      const inv = stage.monoInvertRect;
       const ph = OLED_PHOSPHORS[stage.oledPhosphor || "dual"] || OLED_PHOSPHORS.dual;
       const topCss = "rgb(" + ph.top[0] + "," + ph.top[1] + "," + ph.top[2] + ")";
       const botCss = "rgb(" + ph.bot[0] + "," + ph.bot[1] + "," + ph.bot[2] + ")";
       const topGlow = "rgba(" + ph.top[0] + "," + ph.top[1] + "," + ph.top[2] + ",0.18)";
       const botGlow = "rgba(" + ph.bot[0] + "," + ph.bot[1] + "," + ph.bot[2] + ",0.18)";
 
+      const isOledLit = function (px, py) {
+        const p = (py * w + px) * 4;
+        const lum = (raw[p] * 77 + raw[p + 1] * 150 + raw[p + 2] * 29) >> 8;
+        const inInv = inv && px >= inv.x && px < inv.x + inv.w && py >= inv.y && py < inv.y + inv.h;
+        return (lum >= 128) !== !!inInv;
+      };
+
       for (let py = y0; py < y1; py++) {
         const page = py >> 3;
         const bit = 1 << (py & 7);
         for (let px = x0; px < x1; px++) {
-          const p = (py * w + px) * 4;
-          const lum = (raw[p] * 77 + raw[p + 1] * 150 + raw[p + 2] * 29) >> 8;
           const idx = page * 128 + px;
-          if (lum >= 96) stage.lastMono[idx] |= bit;
+          if (isOledLit(px, py)) stage.lastMono[idx] |= bit;
           else stage.lastMono[idx] &= ~bit;
         }
       }
@@ -190,9 +274,7 @@
       for (let py = ey0; py < ey1; py++) {
         cleanCtx.fillStyle = py < 16 ? topGlow : botGlow;
         for (let px = ex0; px < ex1; px++) {
-          const p = (py * w + px) * 4;
-          const lum = (raw[p] * 77 + raw[p + 1] * 150 + raw[p + 2] * 29) >> 8;
-          if (lum >= 96) {
+          if (isOledLit(px, py)) {
             cleanCtx.fillRect(px * scale - 1, py * scale - 1, 4, 4);
           }
         }
@@ -200,9 +282,7 @@
       for (let py = y0; py < y1; py++) {
         cleanCtx.fillStyle = py < 16 ? topCss : botCss;
         for (let px = x0; px < x1; px++) {
-          const p = (py * w + px) * 4;
-          const lum = (raw[p] * 77 + raw[p + 1] * 150 + raw[p + 2] * 29) >> 8;
-          if (lum >= 96) {
+          if (isOledLit(px, py)) {
             cleanCtx.fillRect(px * scale, py * scale, 2, 2);
           }
         }
@@ -213,6 +293,7 @@
         stage.lastMono = new Uint8Array(1024);
         stage.lastMono.fill(0xff);
       }
+      const inv = stage.monoInvertRect;
       cleanCtx.fillStyle = "#9bbc0f";
       cleanCtx.fillRect(x0 * scale, y0 * scale, bw * scale, bh * scale);
       cleanCtx.fillStyle = "rgba(18,32,6,0.08)";
@@ -226,8 +307,10 @@
         for (let px = x0; px < x1; px++) {
           const p = (py * w + px) * 4;
           const lum = (raw[p] * 77 + raw[p + 1] * 150 + raw[p + 2] * 29) >> 8;
+          const inInv = inv && px >= inv.x && px < inv.x + inv.w && py >= inv.y && py < inv.y + inv.h;
+          const isInk = (lum < 128) !== !!inInv;
           const idx = page * 128 + px;
-          if (lum < 128) {
+          if (isInk) {
             stage.lastMono[idx] &= ~bit;
             cleanCtx.fillRect(px * scale, py * scale, 2, 2);
           } else {
@@ -373,10 +456,14 @@
     updateStageTelemetry(stage);
   }
 
+  function isMonoPageStage(stage) {
+    return (stage.profileId === 4 || stage.profileId === 5) &&
+      (stage.sceneId === SCENES.HERO_U545 || stage.sceneId === SCENES.MENU || stage.sceneId === SCENES.MONO_XRAY);
+  }
+
   function hookCanvasPutImageData(cv, stage) {
     const ctx = cv.getContext("2d");
-    if (!ctx) return;
-    if (!cv.__liuliOrigPut) {
+    if (ctx && !cv.__liuliOrigPut) {
       cv.__liuliOrigPut = ctx.putImageData.bind(ctx);
       ctx.putImageData = function (imgData, dx, dy, rx, ry, rw, rh) {
         if (arguments.length >= 7) {
@@ -394,16 +481,42 @@
         }
       };
     }
+    if (!cv.__liuliMonoSyncBound) {
+      cv.__liuliMonoSyncBound = true;
+      cv.addEventListener("keydown", function (e) {
+        const st = cv.__liuliHookedStage;
+        if (!st || !st.host || st.needsMount) return;
+        if (isMonoPageStage(st)) {
+          let cmdArg = -1;
+          if (e.key === "Tab") cmdArg = e.shiftKey ? 1 : 0;
+          else if (e.key === "ArrowDown" || e.key === "ArrowRight" || e.key === "+") cmdArg = 0;
+          else if (e.key === "ArrowUp" || e.key === "ArrowLeft" || e.key === "-") cmdArg = 1;
+          if (cmdArg >= 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            st.cmdQueue.push([92, cmdArg]);
+            st.host.tick();
+          }
+        }
+      }, { capture: true });
+    }
     cv.__liuliHookedStage = stage;
   }
 
   function disposeStage(stage) {
     stage.mountSeq++;
+    stage.monoInvertRect = null;
     if (stage.host) {
       try { stage.host.dispose(); } catch (_) {}
       stage.host = null;
     }
     stage.needsMount = true;
+  }
+
+  function sameRect(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
   }
 
   function buildDocImports(stage) {
@@ -418,6 +531,40 @@
         },
         doc_cmd_arg: function () {
           return stage.activeCmd ? (stage.activeCmd[1] | 0) : 0;
+        },
+        doc_mono_invert: function (x, y, w, h) {
+          const next = (w > 0 && h > 0) ? { x: x | 0, y: y | 0, w: w | 0, h: h | 0 } : null;
+          if (sameRect(stage.monoInvertRect, next)) return;
+          const prev = stage.monoInvertRect;
+          stage.monoInvertRect = next;
+          if ((stage.profileId === 4 || stage.profileId === 5) && stage.lastImgData) {
+            let y0 = 64;
+            let y1 = 0;
+            if (prev) {
+              y0 = Math.min(y0, prev.y);
+              y1 = Math.max(y1, prev.y + prev.h);
+            }
+            if (next) {
+              y0 = Math.min(y0, next.y);
+              y1 = Math.max(y1, next.y + next.h);
+            }
+            y0 = clamp(y0, 0, 63);
+            y1 = clamp(y1, y0 + 1, 64);
+            const b0 = clamp(y0 >> 3, 0, 7);
+            const b1 = clamp((y1 - 1) >> 3, b0, 7);
+            const ry = b0 * 8;
+            const rh = (b1 - b0 + 1) * 8;
+            if (stage.lastMono) {
+              stage.lastMonoPrev = new Uint8Array(stage.lastMono);
+            }
+            stage.batchRects = [{ x: 0, y: ry, w: 128, h: rh }];
+            stage.batchBandSet = new Set();
+            for (let b = b0; b <= b1; b++) stage.batchBandSet.add(b);
+            stage.batchPixels = 128 * rh;
+            compositeCleanRegion(stage, stage.lastImgData, 0, ry, 128, rh);
+            presentOptics(stage);
+            updateStageTelemetry(stage);
+          }
         }
       }
     };
@@ -453,6 +600,7 @@
         stage.lastMono = null;
         stage.lastMonoPrev = null;
         stage.lastImgData = null;
+        stage.monoInvertRect = null;
         stage.textPrimed = false;
         stage.cmdQueue = replayActions && stage.replayQueue.length
           ? stage.replayQueue.map(function (pair) { return [pair[0], pair[1]]; })
@@ -488,12 +636,55 @@
     if (!spec) return Promise.resolve();
     return activateStage(stage, true).then(function (host) {
       if (!host) return;
+      if (isMonoPageStage(stage)) {
+        const mapped = (code === 0 || code === 4 || code === 7 || code === 9) ? 0
+          : (code === 1 || code === 5 || code === 6 || code === 8) ? 1
+          : (code === 2) ? 2 : 3;
+        stage.cmdQueue.push([92, mapped]);
+        host.tick();
+        return;
+      }
       stage.hwCanvas.dispatchEvent(new KeyboardEvent("keydown", {
         key: spec.key,
         shiftKey: !!spec.shiftKey,
         bubbles: true,
         cancelable: true
       }));
+    });
+  }
+
+  function wireB1Button(btn, stage) {
+    if (!btn) return;
+    let downAt = 0;
+    let down = false;
+    function setPress(pressed) {
+      if (!stage.host || stage.needsMount || !isMonoPageStage(stage)) return;
+      stage.cmdQueue.push([91, pressed ? 1 : 0]);
+      stage.host.tick();
+    }
+    btn.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0) return;
+      down = true;
+      downAt = performance.now();
+      activateStage(stage, true).then(function () {
+        if (down) setPress(true);
+      });
+    });
+    btn.addEventListener("pointerup", function () {
+      if (!down) return;
+      down = false;
+      const dt = performance.now() - downAt;
+      setPress(false);
+      const code = dt >= 1800 ? 3 : dt >= 550 ? 2 : 0;
+      dispatchStageKey(stage, code);
+    });
+    btn.addEventListener("pointercancel", function () {
+      if (!down) return;
+      down = false;
+      setPress(false);
+    });
+    btn.addEventListener("click", function (e) {
+      if (e.detail === 0) dispatchStageKey(stage, 0);
     });
   }
 
@@ -504,6 +695,7 @@
     const title = opts.title || "实时交互演示台";
     const sub = opts.subtitle || "";
     const hasCode = opts.hasCode !== false;
+    const codeLang = opts.codeLang || "rust";
     host.innerHTML =
       '<div class="pg-card">' +
       '  <div class="pg-bar">' +
@@ -517,13 +709,23 @@
       '    </div>' +
       '  </div>' +
       '  <div class="pg-body"></div>' +
-      (hasCode ? '<pre class="pg-live-code" hidden><code></code></pre>' : '') +
+      (hasCode
+        ? '<div class="pg-code-slot" hidden>' +
+          '  <div class="code-wrap">' +
+          '    <div class="code-head"><span class="code-lang">' + esc(codeLang) + '</span>' +
+          '      <button type="button" class="copy-btn" onclick="copyCode(this)">复制</button>' +
+          '    </div>' +
+          '    <pre><code class="lang-' + esc(codeLang) + '"></code></pre>' +
+          '  </div>' +
+          '</div>'
+        : '') +
       '</div>';
 
     const card = host.querySelector(".pg-card");
     const body = host.querySelector(".pg-body");
-    const codeBox = host.querySelector(".pg-live-code");
-    const codeEl = codeBox ? codeBox.querySelector("code") : null;
+    const codeBox = host.querySelector(".pg-code-slot");
+    const langEl = codeBox ? codeBox.querySelector(".code-lang") : null;
+    const codeEl = codeBox ? codeBox.querySelector("pre code") : null;
     const codeBtn = host.querySelector(".pg-code-btn");
     const resetBtn = host.querySelector(".pg-reset-btn");
 
@@ -541,7 +743,13 @@
       card: card,
       body: body,
       dirtyBtn: host.querySelector(".pg-dirty-btn"),
-      setCode: function (txt) { if (codeEl) codeEl.textContent = txt; }
+      setCode: function (txt, lang) {
+        if (!codeEl) return;
+        const lg = lang || codeLang;
+        if (langEl) langEl.textContent = lg;
+        codeEl.className = "lang-" + lg;
+        codeEl.innerHTML = highlightCode(txt, lg);
+      }
     };
   }
 
@@ -636,6 +844,7 @@
       '        <button type="button" class="hw-key" data-wk="0" title="下移焦点">Next ▸</button>' +
       '        <button type="button" class="hw-key ok" data-wk="2" title="短按确认 / 触发">OK</button>' +
       '        <button type="button" class="hw-key" data-wk="3" title="返回">Back</button>' +
+      '        <button type="button" class="hw-key b1" style="display:' + (initProf === 4 || initProf === 5 ? "inline-flex" : "none") + '" title="模拟 U545 板载蓝色 B1：按住内缩 · 短按切项 · 长按 0.6s 确认 · 按住 2s 返回">B1 按键</button>' +
       '        <div class="hw-dial" title="旋转手轮或滚轮增减 (Adjust)"></div>' +
       '        <button type="button" class="hw-key" data-wk="5" title="反向微调">-1</button>' +
       '        <button type="button" class="hw-key" data-wk="4" title="正向微调">+1</button>' +
@@ -650,6 +859,7 @@
     const opticsCv = ui.body.querySelector(".hw-optics");
     const cv = ui.body.querySelector(".hw-canvas");
     const phBar = ui.body.querySelector(".ph-bar");
+    const b1Btn = ui.body.querySelector(".hw-key.b1");
     const telemEl = ui.body.querySelector(".pg-telem");
     const ctrlPane = ui.body.querySelector(".pg-ctrl-pane");
     const dial = ui.body.querySelector(".hw-dial");
@@ -659,6 +869,7 @@
     stage.telemEl = telemEl;
     stage.ctrlPane = ctrlPane;
     applyBezelFrame(frameEl, initProf);
+    wireB1Button(b1Btn, stage);
 
     if (ui.dirtyBtn) {
       ui.dirtyBtn.addEventListener("click", function () {
@@ -676,6 +887,7 @@
         stage.needsMount = true;
         ui.body.querySelectorAll("[data-prof]").forEach(function (x) { x.classList.toggle("active", x === btn); });
         phBar.style.display = nextProf === 4 ? "flex" : "none";
+        if (b1Btn) b1Btn.style.display = (nextProf === 4 || nextProf === 5) ? "inline-flex" : "none";
         applyBezelFrame(frameEl, nextProf);
         activateStage(stage, true);
       });
@@ -842,12 +1054,12 @@
         wasmScene: SCENES.HERO_U545,
         profileId: 4,
         bezel: "hw-oled",
-        size: "128 × 64 SSD1306 I2C (liuli-web 实时内核)",
-        tags: ["MonoPage 1bpp", "8页 1024B GDDRAM", "8×13B / 6×10 字库", "Zero Heap"],
-        desc: "在蓝底四针 I²C OLED 物理模组内通过 liuli-web 运行真实的琉璃单色菜单状态机。黄蓝双色分区呈现在像素格子点阵上，可点按面板按键测试局部刷新。",
+        size: "128 × 64 SSD1306 I2C (MonoPage flow-motion)",
+        tags: ["flow-motion 弹簧动效", "异速反白游标", "双页连动滑移", "8页差分直刷"],
+        desc: "直接在蓝底四针 I²C OLED 上运行 Nucleo-U545RE-Q 同款 MonoPage 动态页面流：顶部进度条与标题采用弹簧平滑跟随，焦点选中条采用异速双弹簧弹性拉扯反白，按住 B1 即刻呈现向内收缩反馈，切页时双页水平连动滑动。",
         spots: [
-          { x: "86%", y: "18%", text: "Top 16 px 琥珀区 (Page 0..1)：状态栏与页标题，静态只读字体渲染" },
-          { x: "86%", y: "44%", text: "Bottom 48 px 冰青区 (Page 2..7)：反白聚焦选中项与百分比横条，仅回传变动列" }
+          { x: "88%", y: "12%", text: "Top 16 px 琥珀区 (Page 0..1)：8×13B 标题与弹簧跟随进度条" },
+          { x: "88%", y: "44%", text: "Bottom 48 px 冰青区 (Page 2..7)：异速双弹簧反白焦点条、按压内缩与双页滑移" }
         ]
       },
       {
@@ -967,6 +1179,7 @@
       '      <button type="button" class="hw-key" data-hk="0">Next ▸</button>' +
       '      <button type="button" class="hw-key ok" data-hk="2">OK / Enter</button>' +
       '      <button type="button" class="hw-key" data-hk="3">Back</button>' +
+      '      <button type="button" class="hw-key b1 hero-b1" title="U545 板载蓝色 B1：按住内缩 · 短按切项 · 长按 0.6s 确认 · 按住 2s 返回">B1 按键</button>' +
       '    </div>' +
       '    <div class="hero-res-badge"></div>' +
       '  </div>' +
@@ -1066,6 +1279,7 @@
         dispatchStageKey(heroStage, Number(b.getAttribute("data-hk")));
       });
     });
+    wireB1Button(ui.body.querySelector(".hero-b1"), heroStage);
 
     show(0);
   }
@@ -1098,7 +1312,7 @@
       buildControls: function (pane) {
         const card = document.createElement("div");
         card.className = "pg-ctrl-card";
-        card.innerHTML = '<div class="pg-ctrl-title">跨屏布局逻辑</div><div style="font-size:12.5px;color:var(--text-muted)">切换到 320px 彩屏呈三栏，240×240 圆形屏幕自动切为两栏并缩进安全边距，128×64 OLED 自动折叠为单列。</div>';
+        card.innerHTML = '<div class="pg-ctrl-title">跨屏布局逻辑</div><div style="font-size:12.5px;color:var(--text-muted)">320px 彩屏与 128×64 单色屏采用紧凑三栏卡片，240×240 圆形屏幕自动内缩 36px 极坐标安全边距并切为两栏。</div>';
         pane.appendChild(card);
       }
     });
@@ -1141,8 +1355,8 @@
     return mountWasmLab(host, {
       scene: SCENES.THEMES,
       title: "主题系统与设计规范实时切换台",
-      subtitle: "实时渲染 Liuli / Material 1-3 / iOS / Fluent 并对照单色降级",
-      code: 'let theme = md3::theme(md3::SEED_PRESETS[0].1, ThemeVariant::Dark, FontId::Body16);',
+      subtitle: "实时切换 Liuli / Material 1-3 / iOS / Fluent / Mono 单色体系与明暗极性",
+      code: 'let theme = mono::theme(ThemeVariant::Dark, FontId::Small12);\n// 或选用 Material 3 / iOS / Fluent 等外观预设',
       buildControls: function (pane, api) {
         addPillGroup(pane, "设计体系预设", [
           { label: "Liuli", a: 0, active: true },
@@ -1150,7 +1364,8 @@
           { label: "MD2", a: 2 },
           { label: "MD3", a: 3 },
           { label: "iOS", a: 4 },
-          { label: "Fluent", a: 5 }
+          { label: "Fluent", a: 5 },
+          { label: "Mono 单色", a: 6 }
         ], function (it) { api.runAction(1, it.a, true); });
         addPillGroup(pane, "明暗主题切换", [
           { label: "深色 Dark", a: 1, active: true },
@@ -1310,6 +1525,7 @@
       subtitle: "实时对标 Cortex-M4F 实测基线 (.data 严格 = 0 B)",
       allowDirtyToggle: false,
       hasCode: true,
+      codeLang: "toml",
       onReset: function () { nodes = 64; draw(); }
     });
     ui.body.innerHTML =
