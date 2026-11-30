@@ -8,6 +8,7 @@ use liuli::render::DisplaySink;
 use liuli::scene::Scene;
 use liuli::text::misc_fixed::MEDIUM_6X10;
 use liuli_sim::screen::MemoryScreen;
+use liuli_sim::session::AppSession;
 use liuli_sim::window::{
     B1Emulator, ClientHit, DisplayFilter, HudStatus, ViewportLayout, WindowCompositor,
     WindowConfig, WindowFramebuffer,
@@ -305,4 +306,70 @@ fn b1_emulator_debounce_and_hold_thresholds() {
         b1.sample(false, InstantMs(5060)),
         (Some(false), Some(RawInput::Back))
     );
+}
+
+#[test]
+fn hidpi_viewport_layout_and_band_overlays() {
+    let layout = ViewportLayout::compute_with_dpi(1536, 824, 128, 64, true, 2);
+    assert_eq!(layout.hud_scale, 2);
+    assert_eq!(layout.scale, 12);
+    assert_eq!(layout.dest, Rect::new(0, 0, 1536, 768));
+    assert_eq!(layout.hud, Some(Rect::new(0, 768, 1536, 56)));
+
+    for (btn, rect, _) in layout.hud_buttons() {
+        assert_eq!(layout.hit_test(rect.x + 4, rect.y + 4), ClientHit::Hud(btn));
+    }
+
+    let mut comp = WindowCompositor::new();
+    let compact = ViewportLayout::compute_with_dpi(880, 400, 8, 8, true, 2);
+    let words = [0x0000u16; 64];
+    let bands = [Rect::new(0, 0, 8, 4)];
+    let damage = [Rect::new(2, 2, 4, 4)];
+    let status = HudStatus {
+        filter: DisplayFilter::Rgb565,
+        frame_id: 1,
+        now_ms: 16,
+        paused: false,
+        rate: 1,
+        b1_hold_ms: None,
+        b1_down: false,
+        focus_rect: None,
+        hover_rect: None,
+        damage: &damage,
+    };
+    let px = comp.compose_with_bands(&compact, &words, &status, &bands);
+    let cw = compact.client_w as usize;
+    assert_eq!(
+        px[compact.dest.y as usize * cw + compact.dest.x as usize],
+        0x0000_DCFF
+    );
+    let dmg_x = compact.dest.x + ((2 * compact.dest.w as i32) / 8);
+    let dmg_y = compact.dest.y + ((2 * compact.dest.h as i32) / 8);
+    assert_eq!(px[dmg_y as usize * cw + dmg_x as usize], 0x00FF_38B8);
+}
+
+#[test]
+fn trace_roundtrip_replays_nav_directions_and_activate() {
+    let mut storage = Box::new(Storage::new());
+    let mut session = AppSession::<TinyTestApp>::new(
+        &mut storage,
+        false,
+        FontSet::single(MEDIUM_6X10),
+        Size::new(128, 64),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    assert!(!*session.engine().model());
+    let trace = "\
+liuli-trace 1
+16 kind=nav_down
+32 kind=nav_up
+48 kind=nav_left
+64 kind=nav_right
+80 kind=activate
+96 tick
+";
+    liuli_sim::preview::replay_trace(&mut session, trace).unwrap();
+    assert!(*session.engine().model());
 }

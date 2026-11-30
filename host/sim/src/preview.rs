@@ -956,6 +956,10 @@ fn parse_input_strict(body: &str) -> Result<RawInput, String> {
     match k {
         "next" => Ok(RawInput::Nav(NavDir::Next)),
         "prev" => Ok(RawInput::Nav(NavDir::Prev)),
+        "nav_up" => Ok(RawInput::Nav(NavDir::Up)),
+        "nav_down" => Ok(RawInput::Nav(NavDir::Down)),
+        "nav_left" => Ok(RawInput::Nav(NavDir::Left)),
+        "nav_right" => Ok(RawInput::Nav(NavDir::Right)),
         "activate" => Ok(RawInput::Activate),
         "back" => Ok(RawInput::Back),
         "adjust" => {
