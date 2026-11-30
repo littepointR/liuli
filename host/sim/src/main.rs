@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use liuli_sim::preview::PreviewServer;
 use liuli_sim::replay::{ImageFormat, run_replay_file};
 use liuli_sim::sim::SimScenario;
+use liuli_sim::window::{DesktopWindow, DisplayFilter, WindowConfig};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -11,9 +12,10 @@ fn main() {
     let res = match cmd {
         "replay" => run_replay_cli(&args[2..]),
         "preview" => run_preview_cli(&args[2..]),
+        "window" => run_window_cli(&args[2..]),
         _ => {
             eprintln!(
-                "Usage:\n  liuli-sim replay <events-file> [--out <dir>] [--format png|ppm]\n  liuli-sim preview [--port <port>] [--scenario terminal|settings]"
+                "Usage:\n  liuli-sim replay <events-file> [--out <dir>] [--format png|ppm]\n  liuli-sim preview [--port <port>] [--scenario terminal|settings]\n  liuli-sim window [--scenario terminal|settings] [--scale <n>] [--filter rgb|oled|cyan|amber|lcd|eink] [--close-after-ms <ms>] [--no-hud]"
             );
             std::process::exit(1);
         }
@@ -66,6 +68,14 @@ fn run_replay_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn parse_scenario(s: &str) -> Result<SimScenario, String> {
+    match s {
+        "terminal" => Ok(SimScenario::Terminal),
+        "settings" => Ok(SimScenario::Settings),
+        other => Err(format!("unknown scenario '{other}'")),
+    }
+}
+
 fn run_preview_cli(args: &[String]) -> Result<(), String> {
     let mut port = 7878u16;
     let mut scenario = SimScenario::Terminal;
@@ -82,11 +92,7 @@ fn run_preview_cli(args: &[String]) -> Result<(), String> {
                 let s = args
                     .get(i)
                     .ok_or("--scenario requires terminal or settings")?;
-                scenario = match s.as_str() {
-                    "terminal" => SimScenario::Terminal,
-                    "settings" => SimScenario::Settings,
-                    other => return Err(format!("unknown scenario '{other}'")),
-                };
+                scenario = parse_scenario(s)?;
             }
             other => return Err(format!("unknown preview flag '{other}'")),
         }
@@ -100,4 +106,52 @@ fn run_preview_cli(args: &[String]) -> Result<(), String> {
         server.addr()
     );
     server.serve()
+}
+
+fn run_window_cli(args: &[String]) -> Result<(), String> {
+    let mut scenario = SimScenario::Terminal;
+    let mut scale = 0u32;
+    let mut filter = DisplayFilter::Rgb565;
+    let mut close_after_ms: Option<u64> = None;
+    let mut show_hud = true;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--scenario" => {
+                i += 1;
+                let s = args
+                    .get(i)
+                    .ok_or("--scenario requires terminal or settings")?;
+                scenario = parse_scenario(s)?;
+            }
+            "--scale" => {
+                i += 1;
+                let s = args.get(i).ok_or("--scale requires number")?;
+                scale = s.parse().map_err(|e| format!("bad scale '{s}': {e}"))?;
+            }
+            "--filter" => {
+                i += 1;
+                let f = args.get(i).ok_or("--filter requires filter name")?;
+                filter = DisplayFilter::from_name(f)?;
+            }
+            "--close-after-ms" => {
+                i += 1;
+                let ms = args.get(i).ok_or("--close-after-ms requires number")?;
+                close_after_ms = Some(
+                    ms.parse()
+                        .map_err(|e| format!("bad close-after-ms '{ms}': {e}"))?,
+                );
+            }
+            "--no-hud" => show_hud = false,
+            other => return Err(format!("unknown window flag '{other}'")),
+        }
+        i += 1;
+    }
+
+    let config = WindowConfig::new(format!("liuli-sim ({scenario:?})"))
+        .with_scale(scale)
+        .with_filter(filter)
+        .with_hud(show_hud)
+        .with_auto_close_ms(close_after_ms);
+    DesktopWindow::run_scenario(scenario, config)
 }
