@@ -50,6 +50,16 @@ let field = TextField::new(
     128,
 )?;
 ```
+@tab 溢出省略与自适应字号
+```rust
+let props = NodeProps::new()
+    .width(Length::Fill(1))
+    .height(Length::Px(22))
+    .max_lines(1)
+    .ellipsis_mode(EllipsisMode::Middle)
+    .wrap(WrapMode::Word)
+    .fit_font(true);
+```
 :::
 
 ## 配置速查
@@ -57,6 +67,7 @@ let field = TextField::new(
 | 接口与参数 | 说明 | 默认边界 |
 |---|---|---|
 | `FontSet` / `Lf4Font` | 驻留片内 Flash 的 1/2/4-bit 字形表集合 | 默认 `4` 槽位（`LIULI_FONT_SLOTS` 可调） |
+| `EllipsisMode` / `WrapMode` / `fit_font` | 省略位置、折行模式与单行降字号适配 | 支持首/中/尾省略、`WrapMode::None`、缺 `…` 时退化 `"..."` |
 | `BlockCache` / `StreamingFont` / `ReadAt` | 外部 SPI Flash / SD 卡分页流式字体读取 | 建议配 `8 × 512 B` 缓存块消除重复 IO |
 | `LocaleTable` / `TextKey` / `LocaleId` | 静态零堆多语言表与模板插槽 | 规范详情见 [LF4 字库格式](../../font-format.md) |
-| `TextField` / `ShapingFont` | 阿拉伯文连字、BiDi 与天城文动态塑形输入 | 仅在启用 `complex-text` 时参与链接 |
+| `TextField` / `ShapingFont` / `shape_paragraph_wrapped` | 阿拉伯文连字、BiDi 与天城文多行塑形 | 仅在启用 `complex-text` 时参与链接 |

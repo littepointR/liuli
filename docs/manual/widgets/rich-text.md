@@ -56,8 +56,20 @@ let spans = [
     TextSpan::new(" · 点击 "),
     TextSpan::new("查看详情").with_underline(true).with_link(101),
 ];
-let opts = RichTextOptions::DEFAULT.with_max_lines(2, true).with_mono(theme.is_monochrome());
+let opts = RichTextOptions::DEFAULT
+    .with_max_lines(2, true)
+    .with_align(TextAlign::Center)
+    .with_wrap(WrapMode::Word)
+    .with_mono(theme.is_monochrome());
 paint_rich_text_with(&spans, opts, props, canvas)?;
+```
+@tab 聚焦跑马灯
+```rust
+let mut marquee = Marquee::new().with_mode(MarqueeMode::OnFocus).with_pause_ms(600);
+marquee.set_focused(true, now);
+marquee_label(ui.raw(), Key(301), theme.caption().text(long_text), &marquee)?;
+// paint_model 中调用:
+paint_marquee_label(&marquee, props, state, canvas)?;
 ```
 :::
 
@@ -66,6 +78,7 @@ paint_rich_text_with(&spans, opts, props, canvas)?;
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `TextSpan` | 富文本片段构造与样式链 | `new`/`badge`/`icon`；`with_font`/`with_color`/`with_bold`/`with_underline`/`with_strikethrough`/`with_bg`/`with_border`/`with_link` |
-| `RichTextOptions` | 折行上限、省略号与单色模式 | `with_max_lines` / `with_mono`（内部自动调用 `contrast_text_on`） |
+| `RichTextOptions` | 折行、对齐、省略号与单色模式 | `with_max_lines` / `with_align` / `with_wrap` / `with_mono` |
 | `rich_text` / `paint_rich_text` / `paint_rich_text_with` | 节点声明与片段绘制 | 动态变化时调 `ui.set_custom_rev` 触发增量脏区 |
 | `measure_rich_text` / `hit_test_rich_text` | 包围盒预测量与链接点击坐标命中 | `Option<&dyn TextMeasurer>` 传真实字库精确度百 |
+| `Marquee` / `MarqueeMode` / `marquee_label` / `paint_marquee_label` | 聚焦或常驻跑马灯动画标签 | 空闲与未溢出时零唤醒休眠，聚焦停顿后往返平移 |
