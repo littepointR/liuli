@@ -142,8 +142,11 @@ fn tab_item(
     t: Theme,
 ) -> Result<(), BuildError> {
     let checked = key == selected;
-    let props = NodeProps {
-        parts: t.parts.resolve(crate::WidgetClass::TAB),
+    let tab_parts = t.parts.resolve(crate::WidgetClass::TAB);
+    let is_invert = tab_parts.indicator_layout().shape == IndicatorShape::Invert;
+    let checked_motion = t.motion.state(MotionState::Checked, None);
+    let mut props = NodeProps {
+        parts: tab_parts,
         width: Length::Content,
         height: Length::Content,
         text: title,
@@ -154,7 +157,11 @@ fn tab_item(
         ellipsis: true,
         focusable: true,
         clickable: true,
-        fg: if checked { t.accent } else { t.text },
+        fg: if checked && !is_invert {
+            t.accent
+        } else {
+            t.text
+        },
         accent: t.accent,
         overlay_color: t.border,
         align_cross: Align::Center,
@@ -170,8 +177,15 @@ fn tab_item(
         press_feedback: t.interaction.press_surface,
         style_source: t.source.declared().with_variant("tab"),
         ..NodeProps::new()
+    };
+    if is_invert {
+        props = props.state_motion_channels(
+            StateMotionMask::PRESSED,
+            checked_motion.duration_ms,
+            checked_motion.easing,
+        );
     }
-    .state_motion(t.motion.state(MotionState::Checked, None));
+    let props = props.state_motion(checked_motion);
     ui.leaf(key, NodeKind::Tab, props)
 }
 

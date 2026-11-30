@@ -1267,3 +1267,527 @@ fn scroll_container_arbitrates_vertical_drag_vs_tap_and_horizontal_drag() {
         0
     );
 }
+
+// ---------------------------------------------------------------------------
+// 5. Monochrome theme + NUCLEO-U545RE-Q spring cursor, XOR tabs, squeeze & bounce
+// ---------------------------------------------------------------------------
+
+struct MonoConsumerModel {
+    theme: Theme,
+    tab: usize,
+    button_taps: u16,
+    toggle: bool,
+    slider: i16,
+    progress: i16,
+    cursor: SpringCursor,
+    cursor_row: usize,
+}
+
+impl MonoConsumerModel {
+    fn new(dark: bool) -> Self {
+        Self {
+            theme: if dark {
+                Theme::MONO_COMPACT_DARK
+            } else {
+                Theme::MONO_COMPACT_LIGHT
+            },
+            tab: 0,
+            button_taps: 0,
+            toggle: false,
+            slider: 25,
+            progress: 30,
+            cursor: SpringCursor::new(4, 52),
+            cursor_row: 0,
+        }
+    }
+}
+
+enum MonoConsumerMsg {
+    Action(UiAction),
+    CursorPress(bool),
+}
+
+struct MonoConsumerApp;
+
+impl App for MonoConsumerApp {
+    type Model = MonoConsumerModel;
+    type Msg = MonoConsumerMsg;
+
+    fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
+        Some(MonoConsumerMsg::Action(action))
+    }
+
+    fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
+        if key == Key(60) {
+            match ev.phase {
+                PointerPhase::Down => Some(MonoConsumerMsg::CursorPress(true)),
+                PointerPhase::Up | PointerPhase::Cancel => {
+                    Some(MonoConsumerMsg::CursorPress(false))
+                }
+                PointerPhase::Move => None,
+            }
+        } else {
+            None
+        }
+    }
+
+    fn update(m: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
+        match msg {
+            MonoConsumerMsg::CursorPress(pressed) => {
+                m.cursor.set_pressed(pressed, now);
+                Change::View
+            }
+            MonoConsumerMsg::Action(act) => match (act.key.0, act.kind) {
+                (11..=13, ActionKind::Activate) => {
+                    m.tab = (act.key.0 - 11) as usize;
+                    Change::View
+                }
+                (20, ActionKind::Activate) => {
+                    m.button_taps += 1;
+                    m.progress = (m.progress + 35).min(100);
+                    Change::View
+                }
+                (30, ActionKind::Toggle | ActionKind::Activate) => {
+                    m.toggle = !m.toggle;
+                    Change::View
+                }
+                (40, ActionKind::SetValue(v)) => {
+                    m.slider = v.clamp(0, 100);
+                    Change::View
+                }
+                (40, ActionKind::Adjust(d)) => {
+                    m.slider = (m.slider + d * 10).clamp(0, 100);
+                    Change::View
+                }
+                (60, ActionKind::Activate) => {
+                    m.cursor_row = (m.cursor_row + 1) % 3;
+                    m.cursor.aim((4 + m.cursor_row as i16 * 64) as i16, 52, now);
+                    Change::View
+                }
+                _ => Change::Unchanged,
+            },
+        }
+    }
+
+    fn animations(m: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+        bind(Key(60), &mut m.cursor);
+    }
+
+    fn animation_paints_only(key: Key) -> bool {
+        key == Key(60)
+    }
+
+    fn paint_model(
+        m: &Self::Model,
+        key: Key,
+        _props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        if key == Key(60) {
+            let sz = canvas.size();
+            for (idx, lbl) in ["SYS", "IO", "NET"].iter().enumerate() {
+                canvas.text(
+                    Rect::new(10 + idx as i32 * 64, 4, 48, 14),
+                    lbl,
+                    m.theme.text,
+                    FontId::Small12,
+                    TextAlign::Start,
+                )?;
+            }
+            m.cursor
+                .paint_invert(2, sz.height.saturating_sub(4), true, 1, canvas)?;
+        }
+        Ok(())
+    }
+
+    fn view(m: &Self::Model) -> impl Scene {
+        let t = m.theme;
+        layout(
+            Key(1),
+            NodeProps::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(t.background),
+            move |ui| {
+                ui.column(
+                    Key(2),
+                    NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .padding(EdgeInsets::all(4))
+                        .gap(3),
+                    move |col| {
+                        tabs_in_columns(
+                            col,
+                            Key(10),
+                            &[
+                                (Key(11), TextRef::Static("Alpha")),
+                                (Key(12), TextRef::Static("Beta")),
+                                (Key(13), TextRef::Static("Gamma")),
+                            ],
+                            Key(11 + m.tab as u32),
+                            3,
+                            t,
+                        )?;
+                        col.button(
+                            Key(20),
+                            NodeProps {
+                                text: TextRef::Static("Trigger"),
+                                ..t.primary_button()
+                            },
+                        )?;
+                        badge_button(
+                            col,
+                            [Key(21), Key(22), Key(23)],
+                            TextRef::Static("Alerts"),
+                            TextRef::Static("3"),
+                            t.danger,
+                            t,
+                        )?;
+                        col.row(
+                            Key(29),
+                            NodeProps::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Content)
+                                .gap(6)
+                                .align_cross(Align::Center),
+                            |row| {
+                                row.toggle(Key(30), t.toggle(m.toggle))?;
+                                row.slider(Key(40), t.slider(m.slider))
+                            },
+                        )?;
+                        col.progress_bar(Key(50), t.progress_bar(m.progress))?;
+                        col.leaf(
+                            Key(60),
+                            NodeKind::Custom,
+                            NodeProps::new()
+                                .size(Length::Fill(1), Length::Px(20))
+                                .bg(t.surface)
+                                .border(t.border, 1)
+                                .clickable(true)
+                                .focusable(true)
+                                .paint_mode(PaintMode::Override),
+                        )
+                    },
+                )
+            },
+        )
+    }
+}
+
+#[test]
+fn u545_spring_cursor_stretches_reverses_squeezes_and_settles() {
+    let mut cursor = SpringCursor::new(10, 40);
+    assert_eq!(cursor.span(), (10, 40));
+
+    // Aim rightward -> trailing edge (DEFAULT) lags leading edge (BOUNCY) so span widens mid-flight
+    // and leads past destination before settling smoothly to (90, 40).
+    cursor.aim(90, 40, InstantMs(0));
+    let mut max_w = 40u16;
+    let mut max_end = 50i16;
+    for t in (8..=760).step_by(8) {
+        let _ = cursor.advance(InstantMs(t));
+        let (o, w) = cursor.span();
+        max_w = max_w.max(w);
+        max_end = max_end.max(o + w as i16);
+    }
+    assert!(
+        max_w > 44,
+        "dual-edge spring cursor must stretch mid-flight (max_w={max_w})"
+    );
+    assert!(
+        max_end > 130,
+        "bouncy leading edge must overshoot gently before settling (max_end={max_end})"
+    );
+    assert_eq!(cursor.span(), (90, 40));
+    assert_eq!(cursor.next_wakeup(InstantMs(760)), NextWakeup::OnEvent);
+
+    // Mid-flight reversal must preserve continuous position without teleporting.
+    cursor.aim(20, 40, InstantMs(500));
+    let _ = cursor.advance(InstantMs(532));
+    let before_rev = cursor.span().0;
+    cursor.aim(100, 40, InstantMs(532));
+    assert_eq!(
+        cursor.span().0,
+        before_rev,
+        "mid-flight retargeting must keep origin continuous at event boundary"
+    );
+    for t in (540..=1100).step_by(8) {
+        let _ = cursor.advance(InstantMs(t));
+    }
+    assert_eq!(cursor.span(), (100, 40));
+
+    // Press inward contraction squeezes extent symmetrically and recovers cleanly on release.
+    cursor.set_pressed(true, InstantMs(1100));
+    for t in (1108..=1350).step_by(8) {
+        let _ = cursor.advance(InstantMs(t));
+    }
+    assert!(cursor.span().1 < 40);
+    cursor.set_pressed(false, InstantMs(1350));
+    for t in (1358..=1800).step_by(8) {
+        let _ = cursor.advance(InstantMs(t));
+    }
+    assert_eq!(cursor.span(), (100, 40));
+    assert_eq!(cursor.next_wakeup(InstantMs(1800)), NextWakeup::OnEvent);
+}
+
+#[test]
+fn mono_compact_theme_xor_tabs_button_squeeze_toggle_stretch_and_ssd1306() {
+    let f = fonts();
+    for dark in [true, false] {
+        let size = Size::new(220, 160);
+        let mut storage = Storage::new();
+        let mut engine = Engine::<MonoConsumerApp>::new_in_place_with_focus(
+            &mut storage,
+            MonoConsumerModel::new(dark),
+            fonts(),
+            Rect::new(0, 0, size.width, size.height),
+            InstantMs(0),
+            InitialFocusRing::Visible,
+        )
+        .unwrap();
+        let mut screen = MemoryScreen::new(size.width, size.height);
+        let mut scratch = vec![0u16; size.width as usize * 8];
+        let mut present_and_verify = |eng: &mut Engine<'_, '_, MonoConsumerApp>,
+                                      scr: &mut MemoryScreen| {
+            eng.present(scr, &mut scratch).unwrap();
+            let ref_scr = liuli_sim::screen::render_reference_fullscreen(
+                eng.active_commands(),
+                eng.active_tree(),
+                &f,
+            );
+            assert_eq!(
+                scr.words(),
+                ref_scr.words(),
+                "BandTarget != reference for dark={dark}"
+            );
+            assert!(
+                scr.words().iter().all(|&p| {
+                    let r5 = (p >> 11) & 0x1F;
+                    let b5 = p & 0x1F;
+                    r5 == b5
+                }),
+                "non-neutral chroma pixel on mono theme dark={dark}"
+            );
+        };
+        present_and_verify(&mut engine, &mut screen);
+
+        // 1. Switch Tab 0 -> Tab 1: verify U545 IndicatorShape::Invert slides mid-flight and inverts glyphs.
+        let tab1_r = engine
+            .active_tree()
+            .node_by_key(Key(12))
+            .unwrap()
+            .layout_rect;
+        let tab1_mid = rect_mid(tab1_r);
+        let mut now = 16u64;
+        assert!(
+            engine
+                .dispatch(
+                    RawInput::PointerDown {
+                        id: PointerId(1),
+                        pos: tab1_mid,
+                    },
+                    InstantMs(now),
+                    false,
+                )
+                .unwrap()
+        );
+        present_and_verify(&mut engine, &mut screen);
+        now += 16;
+        assert!(
+            engine
+                .dispatch(
+                    RawInput::PointerUp {
+                        id: PointerId(1),
+                        pos: tab1_mid,
+                    },
+                    InstantMs(now),
+                    false,
+                )
+                .unwrap()
+        );
+        assert_eq!(engine.model().tab, 1);
+        present_and_verify(&mut engine, &mut screen);
+        let mut tab_frames = Vec::new();
+        for dt in [40, 80, 130, 260] {
+            now += dt;
+            engine.tick(InstantMs(now)).unwrap();
+            present_and_verify(&mut engine, &mut screen);
+            tab_frames.push(screen.words().to_vec());
+        }
+        assert_ne!(tab_frames[0], tab_frames[3]);
+        assert_eq!(engine.wakeup(InstantMs(now)), NextWakeup::OnEvent);
+
+        // Verify selected tab pill center inverted cleanly over background vs text glyphs:
+        let fg_word = if dark { 0xFFFF } else { 0x0000 };
+        let bg_word = if dark { 0x0000 } else { 0xFFFF };
+        let mut has_inverted_bg = false;
+        let mut has_inverted_glyph = false;
+        for y in tab1_r.y + 3..tab1_r.y + tab1_r.h as i32 - 3 {
+            for x in tab1_r.x + 3..tab1_r.x + tab1_r.w as i32 - 3 {
+                let px = screen.pixel(x as u32, y as u32);
+                if px == fg_word {
+                    has_inverted_bg = true;
+                } else if px == bg_word {
+                    has_inverted_glyph = true;
+                }
+            }
+        }
+        assert!(
+            has_inverted_bg && has_inverted_glyph,
+            "selected Invert tab must show inverted label"
+        );
+
+        // 2. Press & release button -> U545 inward XOR squeeze changes interior pixels and settles back.
+        let btn_r = engine
+            .active_tree()
+            .node_by_key(Key(20))
+            .unwrap()
+            .layout_rect;
+        let btn_before = screen.words().to_vec();
+        now += 20;
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(2),
+                    pos: rect_mid(btn_r),
+                },
+                InstantMs(now),
+                false,
+            )
+            .unwrap();
+        now += 64;
+        engine.tick(InstantMs(now)).unwrap();
+        present_and_verify(&mut engine, &mut screen);
+        let btn_pressed = screen.words().to_vec();
+        assert_ne!(btn_before, btn_pressed);
+        now += 16;
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(2),
+                    pos: rect_mid(btn_r),
+                },
+                InstantMs(now),
+                false,
+            )
+            .unwrap();
+        assert_eq!(engine.model().button_taps, 1);
+        now += 260;
+        engine.tick(InstantMs(now)).unwrap();
+        present_and_verify(&mut engine, &mut screen);
+
+        // 3. Flip Toggle -> U545 dual-edge stretch & bounce intermediate frames differ from idle.
+        let tog_r = engine
+            .active_tree()
+            .node_by_key(Key(30))
+            .unwrap()
+            .layout_rect;
+        let tog_mid = rect_mid(tog_r);
+        now += 20;
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(3),
+                    pos: tog_mid,
+                },
+                InstantMs(now),
+                false,
+            )
+            .unwrap();
+        now += 16;
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(3),
+                    pos: tog_mid,
+                },
+                InstantMs(now),
+                false,
+            )
+            .unwrap();
+        assert!(engine.model().toggle);
+        now += 64;
+        engine.tick(InstantMs(now)).unwrap();
+        present_and_verify(&mut engine, &mut screen);
+        let mid_tog = screen.words().to_vec();
+        now += 260;
+        engine.tick(InstantMs(now)).unwrap();
+        present_and_verify(&mut engine, &mut screen);
+        assert_ne!(mid_tog, screen.words());
+        assert_eq!(engine.wakeup(InstantMs(now)), NextWakeup::OnEvent);
+
+        // 3b. Tap custom SpringCursor surface -> U545 dual-edge cursor slides across items and settles cleanly.
+        let cur_r = engine
+            .active_tree()
+            .node_by_key(Key(60))
+            .unwrap()
+            .layout_rect;
+        let cur_mid = rect_mid(cur_r);
+        now += 20;
+        engine
+            .dispatch(
+                RawInput::PointerDown {
+                    id: PointerId(4),
+                    pos: cur_mid,
+                },
+                InstantMs(now),
+                false,
+            )
+            .unwrap();
+        now += 16;
+        engine
+            .dispatch(
+                RawInput::PointerUp {
+                    id: PointerId(4),
+                    pos: cur_mid,
+                },
+                InstantMs(now),
+                false,
+            )
+            .unwrap();
+        assert_eq!(engine.model().cursor_row, 1);
+        present_and_verify(&mut engine, &mut screen);
+        now += 96;
+        engine.tick(InstantMs(now)).unwrap();
+        present_and_verify(&mut engine, &mut screen);
+        let cur_mid_frame = screen.words().to_vec();
+        for _ in 0..8 {
+            now += 100;
+            engine.tick(InstantMs(now)).unwrap();
+        }
+        present_and_verify(&mut engine, &mut screen);
+        assert_ne!(cur_mid_frame, screen.words());
+        assert_eq!(engine.wakeup(InstantMs(now)), NextWakeup::OnEvent);
+    }
+
+    // 4. Verify 1-bit driver pipeline compatibility via Ssd1306 (128x64).
+    let mut micro_storage = Storage::new();
+    let mut micro_engine = Engine::<MonoConsumerApp>::new_in_place_with_focus(
+        &mut micro_storage,
+        MonoConsumerModel {
+            theme: Theme::mono_for_viewport(Size::new(128, 64), true),
+            ..MonoConsumerModel::new(true)
+        },
+        fonts(),
+        Rect::new(0, 0, 128, 64),
+        InstantMs(0),
+        InitialFocusRing::Visible,
+    )
+    .unwrap();
+    let mut m_screen = MemoryScreen::new(128, 64);
+    let mut m_scratch = vec![0u16; 128 * 8];
+    micro_engine.present(&mut m_screen, &mut m_scratch).unwrap();
+    let mut ssd = Ssd1306::new(SpyMonoBus::default(), 128, 64);
+    ssd.init().unwrap();
+    let mut page_buf = [0u8; 128];
+    for band_y in (0..64).step_by(8) {
+        let off = band_y * 128;
+        ssd.flush_rgb565_band(
+            Rect::new(0, band_y as i32, 128, 8),
+            &m_screen.words()[off..off + 128 * 8],
+            &mut page_buf,
+            128,
+        )
+        .unwrap();
+    }
+    assert!(ssd.into_bus().pixel_bytes.iter().any(|&b| b != 0));
+}

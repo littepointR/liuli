@@ -1,8 +1,8 @@
-//! Interactive multi-theme showcase `App` demonstrating MD1, MD2, MD3, iOS, and Fluent
-//! across Light/Dark polarity, narrow (`240x536`) and wide (`800x480`) viewports, and
+//! Interactive multi-theme showcase `App` demonstrating MD1, MD2, MD3, iOS, Fluent,
+//! and Monochrome across Light/Dark polarity, narrow (`240x536`) and wide (`800x480`) viewports, and
 //! touch, hover proximity, left-edge swipe-back, keyboard `Nav`, and rotary `Adjust`.
 
-use crate::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3};
+use crate::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3, mono};
 use liuli::prelude::*;
 use liuli_widgets::{
     FixedTextEditor, Theme, paint_text_box, rgb8, tabs_in_columns, text_box_with_focus,
@@ -56,9 +56,9 @@ pub const KEY_SHEET_MODAL: Key = Key(90);
 pub const KEY_SHEET_CARD: Key = Key(91);
 pub const KEY_SHEET_DONE: Key = Key(92);
 
-/// Header system pill button keys (`100..=104`).
+/// Header system pill button keys (`100..=105`).
 pub const SYS_BTN_BASE: u32 = 100;
-/// Wide navigation rail system button keys (`300..=304`).
+/// Wide navigation rail system button keys (`300..=305`).
 pub const RAIL_BTN_BASE: u32 = 300;
 
 const PAGE_TABS: &[(Key, TextRef)] = &[
@@ -514,12 +514,12 @@ fn handle_action(model: &mut ShowcaseModel, act: UiAction) -> Change {
         }
         ActionKind::Activate | ActionKind::Toggle => {
             let k = act.key.0;
-            if (SYS_BTN_BASE..SYS_BTN_BASE + 5).contains(&k) {
+            if (SYS_BTN_BASE..SYS_BTN_BASE + DesignSystem::ALL.len() as u32).contains(&k) {
                 model.system = DesignSystem::ALL[(k - SYS_BTN_BASE) as usize];
                 model.ios_sheet_open = false;
                 return Change::View;
             }
-            if (RAIL_BTN_BASE..RAIL_BTN_BASE + 5).contains(&k) {
+            if (RAIL_BTN_BASE..RAIL_BTN_BASE + DesignSystem::ALL.len() as u32).contains(&k) {
                 model.system = DesignSystem::ALL[(k - RAIL_BTN_BASE) as usize];
                 model.ios_sheet_open = false;
                 return Change::View;
@@ -625,38 +625,47 @@ fn build_header(
         DesignSystem::Md3 => {
             md3::Md3Scheme::from_seed(model.md3_seed(), model.variant).surface_container_high
         }
-        DesignSystem::Ios | DesignSystem::Fluent => theme.surface,
+        DesignSystem::Ios | DesignSystem::Fluent | DesignSystem::Mono => theme.surface,
     };
     let on_hdr = match model.system {
         DesignSystem::Md1 | DesignSystem::Md2 if !model.variant.is_dark() => rgb8(255, 255, 255),
         _ => theme.text,
     };
+    let mono_mode = model.system == DesignSystem::Mono;
     shell.row(
         KEY_HEADER,
         NodeProps {
             width: Length::Fill(1),
-            height: Length::Px(34),
-            padding: EdgeInsets::symmetric(4, 3),
+            height: Length::Px(if mono_mode && !wide { 28 } else { 34 }),
+            padding: EdgeInsets::symmetric(4, if mono_mode { 2 } else { 3 }),
             gap: if wide { 6 } else { 2 },
             bg: Some(hdr_bg),
             border_color: Some(theme.border),
-            border_width: 0,
+            border_width: if mono_mode { 1 } else { 0 },
             align_cross: Align::Center,
             ..NodeProps::new()
         },
         |row| {
             for (idx, &sys) in DesignSystem::ALL.iter().enumerate() {
                 let sel = sys == model.system;
-                let bw = if wide { 76 } else { 38 };
+                let bw = if wide {
+                    Length::Px(76)
+                } else {
+                    Length::Fill(1)
+                };
                 row.button(
                     Key(SYS_BTN_BASE + idx as u32),
                     NodeProps {
-                        width: Length::Px(bw),
-                        height: Length::Px(26),
+                        width: bw,
+                        height: Length::Px(if mono_mode && !wide { 22 } else { 26 }),
+                        padding: EdgeInsets::symmetric(if wide { 6 } else { 2 }, 2),
                         radius: theme.shape.radius_sm,
                         bg: Some(if sel { theme.accent } else { theme.surface_alt }),
                         fg: if sel { theme.on_accent } else { theme.text },
-                        font: model.font,
+                        border_color: Some(theme.border),
+                        border_width: if mono_mode { 1 } else { 0 },
+                        parts: theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON),
+                        font: if wide { model.font } else { FontId::Small12 },
                         text: TextRef::Static(if wide { sys.name() } else { sys.short_name() }),
                         checked: sel,
                         focusable: true,
@@ -681,12 +690,16 @@ fn build_header(
             row.button(
                 KEY_POLARITY_BTN,
                 NodeProps {
-                    width: Length::Px(if wide { 56 } else { 34 }),
-                    height: Length::Px(26),
+                    width: Length::Px(if wide { 56 } else { 24 }),
+                    height: Length::Px(if mono_mode && !wide { 22 } else { 26 }),
+                    padding: EdgeInsets::symmetric(if wide { 6 } else { 2 }, 2),
                     radius: theme.shape.radius_sm,
                     bg: Some(theme.surface),
                     fg: theme.text,
-                    font: model.font,
+                    border_color: Some(theme.border),
+                    border_width: if mono_mode { 1 } else { 0 },
+                    parts: theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON),
+                    font: if wide { model.font } else { FontId::Small12 },
                     text: TextRef::Static(if model.variant.is_dark() {
                         if wide { "Dark" } else { "D" }
                     } else if wide {
@@ -844,6 +857,7 @@ fn build_side_rail(
             ..NodeProps::new()
         },
         |rail| {
+            let is_mono = model.system == DesignSystem::Mono;
             for (idx, &sys) in DesignSystem::ALL.iter().enumerate() {
                 let sel = sys == model.system;
                 let k = Key(RAIL_BTN_BASE + idx as u32);
@@ -851,19 +865,33 @@ fn build_side_rail(
                     k,
                     NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(34),
-                        padding: EdgeInsets::symmetric(10, 4),
+                        height: Length::Px(if is_mono { 28 } else { 34 }),
+                        padding: EdgeInsets::symmetric(10, if is_mono { 2 } else { 4 }),
                         radius: theme.shape.radius_md,
-                        bg: if sel {
+                        bg: if is_mono {
+                            Some(if sel { theme.accent } else { theme.surface })
+                        } else if sel {
                             Some(theme.surface_alt)
                         } else if rail_is_acrylic {
                             None
                         } else {
                             Some(rail_bg)
                         },
-                        fg: if sel { theme.accent } else { theme.text },
+                        fg: if is_mono && sel {
+                            theme.on_accent
+                        } else if sel {
+                            theme.accent
+                        } else {
+                            theme.text
+                        },
                         accent: theme.accent,
                         border_color: Some(theme.border),
+                        border_width: if is_mono { 1 } else { 0 },
+                        parts: if is_mono {
+                            theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON)
+                        } else {
+                            WidgetPartStyle::ZERO
+                        },
                         font: model.font,
                         text: TextRef::Static(sys.name()),
                         text_align: TextAlign::Start,
@@ -898,17 +926,18 @@ fn build_overview_page(
         }
         _ => theme.colors.surface_raised,
     };
+    let is_mono = model.system == DesignSystem::Mono;
     sc.column(
         KEY_OVERVIEW_CARD,
         NodeProps {
             width: Length::Fill(1),
-            padding: EdgeInsets::all(12),
-            gap: 8,
+            padding: EdgeInsets::all(if is_mono { 8 } else { 12 }),
+            gap: if is_mono { 6 } else { 8 },
             radius: theme.shape.radius_lg,
             smooth_corners: model.system == DesignSystem::Ios,
             bg: Some(card_bg),
             border_color: Some(theme.border),
-            border_width: if model.system == DesignSystem::Fluent {
+            border_width: if matches!(model.system, DesignSystem::Fluent | DesignSystem::Mono) {
                 1
             } else {
                 0
@@ -929,24 +958,33 @@ fn build_overview_page(
                 KEY_BTN_ROW,
                 NodeProps {
                     width: Length::Fill(1),
-                    gap: 12,
+                    gap: if is_mono { 6 } else { 12 },
                     ..NodeProps::new()
                 },
                 |brow| {
+                    let btn_parts = if is_mono {
+                        theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON)
+                    } else {
+                        WidgetPartStyle::ZERO
+                    };
                     let mut p_props = NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(38),
+                        height: Length::Px(if is_mono { 28 } else { 38 }),
                         radius: theme.shape.radius_md,
                         smooth_corners: model.system == DesignSystem::Ios,
                         bg: Some(theme.accent),
                         fg: theme.on_accent,
                         accent: theme.accent,
                         border_color: Some(theme.colors.border_strong),
-                        border_width: if model.system == DesignSystem::Fluent {
+                        border_width: if matches!(
+                            model.system,
+                            DesignSystem::Fluent | DesignSystem::Mono
+                        ) {
                             1
                         } else {
                             0
                         },
+                        parts: btn_parts,
                         overlay_color: theme.overlay,
                         font: model.font,
                         text: TextRef::Static("Primary"),
@@ -966,7 +1004,7 @@ fn build_overview_page(
 
                     let mut s_props = NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(38),
+                        height: Length::Px(if is_mono { 28 } else { 38 }),
                         radius: if model.system == DesignSystem::Md3 {
                             12
                         } else {
@@ -977,11 +1015,15 @@ fn build_overview_page(
                         fg: theme.text,
                         accent: theme.accent,
                         border_color: Some(theme.colors.border_strong),
-                        border_width: if model.system == DesignSystem::Fluent {
+                        border_width: if matches!(
+                            model.system,
+                            DesignSystem::Fluent | DesignSystem::Mono
+                        ) {
                             1
                         } else {
                             0
                         },
+                        parts: btn_parts,
                         overlay_color: theme.overlay,
                         font: model.font,
                         text: TextRef::Static(if model.system == DesignSystem::Ios {
@@ -1026,7 +1068,7 @@ fn build_overview_page(
                             brow.set_proximity_hover(KEY_PRIMARY_BTN, 72)?;
                             brow.set_proximity_hover(KEY_SECONDARY_BTN, 72)?;
                         }
-                        DesignSystem::Ios => {}
+                        DesignSystem::Ios | DesignSystem::Mono => {}
                     }
                     Ok(())
                 },
@@ -1045,6 +1087,7 @@ fn build_overview_page(
         DesignSystem::Fluent => {
             sc.style_parts(KEY_OVERVIEW_CARD, fluent::top_lit_control_parts())?
         }
+        DesignSystem::Mono => sc.decorate(KEY_OVERVIEW_CARD, mono::card_surface(model.variant))?,
         DesignSystem::Md3 => {}
     }
 
@@ -1104,51 +1147,76 @@ fn build_forms_page(
         DesignSystem::Md1 => sc.style_parts(KEY_TEXT_FIELD, md1::input_parts())?,
         DesignSystem::Md2 => sc.style_parts(KEY_TEXT_FIELD, md2::outlined_input_parts())?,
         DesignSystem::Fluent => sc.style_parts(KEY_TEXT_FIELD, fluent::top_lit_control_parts())?,
+        DesignSystem::Mono => sc.style_parts(KEY_TEXT_FIELD, mono::input_parts())?,
         DesignSystem::Md3 | DesignSystem::Ios => {}
     }
 
-    sc.slider(
-        KEY_SLIDER,
-        NodeProps {
-            width: Length::Fill(1),
-            height: Length::Px(32),
-            value: model.slider_value,
-            min: 0,
-            max: 100,
-            step: 5,
-            accent: theme.accent,
-            bg: Some(theme.surface_alt),
-            fg: theme.text,
-            focusable: true,
-            ..NodeProps::new()
-        },
-    )?;
+    if model.system == DesignSystem::Mono {
+        sc.slider(
+            KEY_SLIDER,
+            NodeProps {
+                min: 0,
+                max: 100,
+                step: 5,
+                ..theme.slider(model.slider_value)
+            },
+        )?;
+    } else {
+        sc.slider(
+            KEY_SLIDER,
+            NodeProps {
+                width: Length::Fill(1),
+                height: Length::Px(32),
+                value: model.slider_value,
+                min: 0,
+                max: 100,
+                step: 5,
+                accent: theme.accent,
+                bg: Some(theme.surface_alt),
+                fg: theme.text,
+                focusable: true,
+                ..NodeProps::new()
+            },
+        )?;
+    }
 
     sc.row(
         Key(64),
         NodeProps {
             width: Length::Fill(1),
-            gap: 10,
+            gap: if model.system == DesignSystem::Mono {
+                6
+            } else {
+                10
+            },
             ..NodeProps::new()
         },
         |row| {
-            row.toggle(
-                KEY_TOGGLE,
-                NodeProps {
-                    width: Length::Px(56),
-                    height: Length::Px(30),
-                    checked: model.toggle_on,
-                    accent: theme.success,
-                    bg: Some(theme.surface_alt),
-                    fg: theme.text,
-                    focusable: true,
-                    clickable: true,
-                    ..NodeProps::new()
-                },
-            )?;
+            if model.system == DesignSystem::Mono {
+                row.toggle(KEY_TOGGLE, theme.toggle(model.toggle_on))?;
+            } else {
+                row.toggle(
+                    KEY_TOGGLE,
+                    NodeProps {
+                        width: Length::Px(56),
+                        height: Length::Px(30),
+                        checked: model.toggle_on,
+                        accent: theme.success,
+                        bg: Some(theme.surface_alt),
+                        fg: theme.text,
+                        focusable: true,
+                        clickable: true,
+                        ..NodeProps::new()
+                    },
+                )?;
+            }
             let chip_props = NodeProps {
                 width: Length::Fill(1),
-                height: Length::Px(32),
+                height: Length::Px(if model.system == DesignSystem::Mono {
+                    24
+                } else {
+                    32
+                }),
                 radius: if model.system == DesignSystem::Md3 {
                     10
                 } else {
@@ -1163,6 +1231,17 @@ fn build_forms_page(
                     theme.on_accent
                 } else {
                     theme.text
+                },
+                border_color: Some(theme.border),
+                border_width: if model.system == DesignSystem::Mono {
+                    1
+                } else {
+                    0
+                },
+                parts: if model.system == DesignSystem::Mono {
+                    theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON)
+                } else {
+                    WidgetPartStyle::ZERO
                 },
                 checked: model.chip_checked,
                 font: model.font,

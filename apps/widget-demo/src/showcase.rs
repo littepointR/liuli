@@ -720,8 +720,22 @@ impl ShowcaseModel {
     }
 
     #[inline]
+    pub const fn is_mono_profile(&self) -> bool {
+        matches!(
+            self.display_profile,
+            DisplayProfile::Mono1BitDark | DisplayProfile::Mono1BitLight
+        )
+    }
+
+    #[inline]
     pub const fn pad(&self) -> u16 {
-        if self.viewport.width < 400 || self.viewport.height < 360 {
+        if self.is_mono_profile() {
+            if self.viewport.width < 400 || self.viewport.height < 360 {
+                4
+            } else {
+                6
+            }
+        } else if self.viewport.width < 400 || self.viewport.height < 360 {
             6
         } else {
             8
@@ -730,7 +744,13 @@ impl ShowcaseModel {
 
     #[inline]
     pub const fn gap(&self) -> u16 {
-        if self.viewport.width < 400 || self.viewport.height < 360 {
+        if self.is_mono_profile() {
+            if self.viewport.width < 400 || self.viewport.height < 360 {
+                4
+            } else {
+                5
+            }
+        } else if self.viewport.width < 400 || self.viewport.height < 360 {
             5
         } else {
             8
@@ -748,7 +768,9 @@ impl ShowcaseModel {
 
     #[inline]
     pub const fn tab_height(&self) -> u32 {
-        if self.viewport.height < 400 || self.viewport.width < 480 {
+        if self.is_mono_profile() {
+            if self.viewport.height < 360 { 24 } else { 26 }
+        } else if self.viewport.height < 400 || self.viewport.width < 480 {
             26
         } else {
             32
@@ -757,7 +779,9 @@ impl ShowcaseModel {
 
     #[inline]
     pub const fn util_height(&self) -> u32 {
-        if self.viewport.height < 400 || self.viewport.width < 480 {
+        if self.is_mono_profile() {
+            24
+        } else if self.viewport.height < 400 || self.viewport.width < 480 {
             26
         } else {
             30
@@ -1041,6 +1065,32 @@ impl ShowcaseModel {
     }
 
     pub fn theme(&self) -> Theme {
+        if self.is_mono_profile() {
+            let mono_variant = if self.display_profile == DisplayProfile::Mono1BitDark {
+                liuli_themes::ThemeVariant::Dark
+            } else {
+                liuli_themes::ThemeVariant::Light
+            };
+            let mut m = liuli_themes::mono::theme(mono_variant, FontId::Body16);
+            if self.viewport.width <= 160 || self.viewport.height <= 96 {
+                m = m.with_density(liuli_widgets::Density::MICRO);
+            }
+            if self.motion_preset != MotionPreset::Standard
+                || self.curve_preset != CurvePreset::Cubic
+            {
+                let state_curve = if self.curve_preset == CurvePreset::Cubic {
+                    m.motion.state_curve
+                } else {
+                    None
+                };
+                m = m.with_motion(liuli_widgets::Motion {
+                    state_ms: self.motion.state_ms,
+                    state_curve,
+                    ..self.motion
+                });
+            }
+            return m;
+        }
         let variant = self.variant();
         let t = match self.theme_style {
             DemoTheme::Liuli => {
@@ -1072,16 +1122,7 @@ impl ShowcaseModel {
         match self.display_profile {
             DisplayProfile::FullColor => t,
             DisplayProfile::Grayscale => t.with_color_mode(ColorMode::Grayscale),
-            DisplayProfile::Mono1BitDark => {
-                let mut m = t;
-                m.is_dark = true;
-                m.with_color_mode(ColorMode::Monochrome1Bit)
-            }
-            DisplayProfile::Mono1BitLight => {
-                let mut m = t;
-                m.is_dark = false;
-                m.with_color_mode(ColorMode::Monochrome1Bit)
-            }
+            DisplayProfile::Mono1BitDark | DisplayProfile::Mono1BitLight => t,
         }
     }
 
@@ -1107,6 +1148,9 @@ impl ShowcaseModel {
 
     pub(crate) fn styled_button(&self, variant: ButtonVariant, theme: Theme) -> NodeProps {
         let base = theme.button(variant);
+        if theme.is_monochrome() {
+            return base;
+        }
         match self.theme_style {
             DemoTheme::Md1 | DemoTheme::Md2 | DemoTheme::Md3 => {
                 let ink = if matches!(variant, ButtonVariant::Primary | ButtonVariant::Danger) {
@@ -1222,7 +1266,24 @@ impl ShowcaseModel {
         self.tab = tab;
         self.last_spinner_ms = now;
         self.last_sample_ms = now;
-        self.transition.start(kind, now, self.scale_ms(180));
+        if self.is_mono_profile()
+            && self.page_anim_idx == 0
+            && self.curve_preset == CurvePreset::Cubic
+            && !self.effective_reduced()
+        {
+            self.transition.play_styled(
+                self.theme().motion,
+                liuli_widgets::TransitionRole::Page,
+                Some(liuli_widgets::TransitionStyle {
+                    kind,
+                    duration_ms: self.scale_ms(190),
+                    curve: Curve::Samples(&liuli_widgets::U545_BOUNCY_POINTS),
+                }),
+                now,
+            );
+        } else {
+            self.transition.start(kind, now, self.scale_ms(180));
+        }
         #[cfg(feature = "enhanced")]
         if tab == ShowcaseTab::Inputs {
             let t = self.theme();
@@ -1251,7 +1312,11 @@ pub enum ShowcaseMsg {
 pub struct ShowcaseApp;
 
 pub(crate) fn subtab_theme(theme: Theme) -> Theme {
-    tab_theme(theme, 28).map_parts(|parts| {
+    let base = tab_theme(theme, if theme.is_monochrome() { 24 } else { 28 });
+    if theme.is_monochrome() {
+        return base;
+    }
+    base.map_parts(|parts| {
         parts.with_tab(
             parts
                 .tab
@@ -1271,15 +1336,20 @@ pub(crate) fn subtab_theme(theme: Theme) -> Theme {
 }
 
 fn tab_theme(theme: Theme, height: u16) -> Theme {
+    let radius = if theme.is_monochrome() {
+        theme.shape.radius_md
+    } else {
+        6
+    };
     theme
         .map_density(|d| liuli_widgets::Density {
             control_height: height,
-            spacing: 4,
+            spacing: if theme.is_monochrome() { 2 } else { 4 },
             pad_x: 4,
             pad_y: 2,
             ..d
         })
-        .with_radius(6)
+        .with_radius(radius)
 }
 
 fn page_body(
@@ -1348,23 +1418,38 @@ fn page_declarations(model: &ShowcaseModel) -> [TabPage<ShowcaseTab, ShowcaseMod
 
 pub(crate) fn menu_theme(t: Theme, inverted: bool) -> Theme {
     let t = if inverted {
-        t.with_colors(if t.is_dark {
-            Theme::LIGHT.colors
+        if t.is_monochrome() {
+            let flipped = if t.is_dark {
+                Theme::MONO_COMPACT_LIGHT
+            } else {
+                Theme::MONO_COMPACT_DARK
+            };
+            t.with_colors(flipped.colors)
+                .with_parts(flipped.parts)
+                .with_elevations(flipped.elevations)
         } else {
-            Theme::DARK.colors
-        })
+            t.with_colors(if t.is_dark {
+                Theme::LIGHT.colors
+            } else {
+                Theme::DARK.colors
+            })
+        }
     } else {
         t
     };
     #[cfg(feature = "enhanced")]
-    let t = t.with_motion(liuli_widgets::Motion {
-        page: liuli_widgets::TransitionStyle::new(
-            TransitionKind::FloatUp,
-            260,
-            Easing::EaseOutCubic,
-        ),
-        ..t.motion
-    });
+    let t = if t.is_monochrome() {
+        t
+    } else {
+        t.with_motion(liuli_widgets::Motion {
+            page: liuli_widgets::TransitionStyle::new(
+                TransitionKind::FloatUp,
+                260,
+                Easing::EaseOutCubic,
+            ),
+            ..t.motion
+        })
+    };
     t
 }
 
@@ -1477,38 +1562,43 @@ fn build_topbar(
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
-    let mut t = tab_theme(theme, model.tab_height() as u16).map_parts(|parts| {
-        if model.theme_style == DemoTheme::Ios {
-            parts.with_tab(
-                parts
-                    .tab
-                    .with_indicator_layout(IndicatorLayout {
-                        shape: IndicatorShape::Fill,
-                        edge_offset: 2,
-                        ..IndicatorLayout::UNDERLINE
-                    })
-                    .with_indicator_color(theme.surface_alt)
-                    .with_checked_fg(theme.accent)
-                    .with_indicator_inset(2)
-                    .with_indicator_radius(7)
-                    .with_track_size(0)
-                    .with_indicator_motion(IndicatorMotion::Fade),
-            )
-        } else {
-            parts.with_tab(
-                parts
-                    .tab
-                    .with_indicator_layout(IndicatorLayout {
-                        span: IndicatorSpan::Content,
-                        thickness: 3,
-                        edge_offset: 2,
-                        ..IndicatorLayout::UNDERLINE
-                    })
-                    .with_indicator_radius(2)
-                    .with_indicator_motion(IndicatorMotion::Slide),
-            )
-        }
-    });
+    let base = tab_theme(theme, model.tab_height() as u16);
+    let mut t = if theme.is_monochrome() {
+        base
+    } else {
+        base.map_parts(|parts| {
+            if model.theme_style == DemoTheme::Ios {
+                parts.with_tab(
+                    parts
+                        .tab
+                        .with_indicator_layout(IndicatorLayout {
+                            shape: IndicatorShape::Fill,
+                            edge_offset: 2,
+                            ..IndicatorLayout::UNDERLINE
+                        })
+                        .with_indicator_color(theme.surface_alt)
+                        .with_checked_fg(theme.accent)
+                        .with_indicator_inset(2)
+                        .with_indicator_radius(7)
+                        .with_track_size(0)
+                        .with_indicator_motion(IndicatorMotion::Fade),
+                )
+            } else {
+                parts.with_tab(
+                    parts
+                        .tab
+                        .with_indicator_layout(IndicatorLayout {
+                            span: IndicatorSpan::Content,
+                            thickness: 3,
+                            edge_offset: 2,
+                            ..IndicatorLayout::UNDERLINE
+                        })
+                        .with_indicator_radius(2)
+                        .with_indicator_motion(IndicatorMotion::Slide),
+                )
+            }
+        })
+    };
     if model.viewport.width < 520 || model.viewport.height < 400 {
         t.typography.body = FontId::Small12;
         t.font = FontId::Small12;
@@ -2016,6 +2106,9 @@ impl App for ShowcaseApp {
         bind(modal_key, &mut model.modal_presence);
         bind(Key(751), &mut model.dropdown_presence);
         bind(Key(51), &mut model.toast_presence);
+        if model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::Menu {
+            model.menu.bind_animation(liuli_menu_demo::MENU, bind);
+        }
     }
 
     fn scroll_controller(model: &mut Self::Model, key: Key) -> Option<&mut ScrollPhysics> {

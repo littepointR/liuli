@@ -29,7 +29,12 @@ pub fn paint_checkbox(
         .track_color()
         .or(canvas.background())
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
-    let fill = liuli::core::paint::blend_rgb565_scale(track_bg, accent, progress, 1000);
+    let is_mono = crate::canvas_ext::is_high_contrast_mono(accent, track_bg);
+    let fill = if is_mono {
+        if progress >= 500 { accent } else { track_bg }
+    } else {
+        liuli::core::paint::blend_rgb565_scale(track_bg, accent, progress, 1000)
+    };
     let border = if state.focused {
         parts.focused_border().unwrap_or(props.focus_color)
     } else if state.checked {
@@ -37,10 +42,24 @@ pub fn paint_checkbox(
     } else {
         canvas.foreground()
     };
+    let squeeze = if is_mono && state.pressed && box_sz >= 8 {
+        1i32
+    } else {
+        0
+    };
     canvas.rounded_rect(
-        Rect::new(bx, by, box_sz, box_sz),
+        Rect::new(
+            bx + squeeze,
+            by,
+            box_sz.saturating_sub((squeeze as u32) * 2).max(4),
+            box_sz,
+        ),
         fill,
-        parts.track_radius().unwrap_or(4),
+        if is_mono {
+            parts.track_radius().unwrap_or(1).min(2)
+        } else {
+            parts.track_radius().unwrap_or(4)
+        },
         Some(parts.track_border_color().unwrap_or(border)),
         parts.track_border_width().unwrap_or(1),
     )?;
@@ -51,16 +70,22 @@ pub fn paint_checkbox(
         let tick = parts
             .icon_color()
             .unwrap_or_else(|| crate::canvas_ext::contrast_text_on(accent, track_bg, props.fg));
-        canvas.line(p0, p1, tick, 2, true)?;
-        canvas.line(p1, p2, tick, 2, true)?;
+        let stroke_w = if box_sz <= 12 { 1 } else { 2 };
+        canvas.line(p0, p1, tick, stroke_w, true)?;
+        canvas.line(p1, p2, tick, stroke_w, true)?;
     }
-    let tx = bx + box_sz as i32 + i32::from(parts.icon_gap().unwrap_or(8));
+    let gap = parts
+        .icon_gap()
+        .unwrap_or(if sz.height < 20 { 4 } else { 8 });
+    let tx = bx + box_sz as i32 + i32::from(gap);
     let tw = sz.width.saturating_sub(tx as u32);
     if tw > 0 {
+        let lh = canvas.line_height(props.font()).min(sz.height);
+        let ty = sz.height.saturating_sub(lh).div_ceil(2) as i32;
         canvas.node_text(
-            Rect::new(tx, 0, tw, sz.height),
+            Rect::new(tx, ty, tw, lh),
             props,
-            if state.enabled || parts.disabled_fg().is_some() {
+            if state.enabled || parts.disabled_fg().is_some() || is_mono {
                 canvas.foreground()
             } else {
                 mix_rgb565(track_bg, canvas.foreground(), 145)
@@ -80,22 +105,27 @@ pub fn checkbox(
     checked: bool,
     theme: Theme,
 ) -> Result<(), BuildError> {
-    let h = theme.control_height.max(24);
+    let h = theme.control_height.max(16);
     ui.custom(
         key,
-        NodeProps::new()
-            .with_parts(theme.parts.resolve(crate::WidgetClass::CHECKBOX))
-            .width(Length::Fill(1))
-            .height(Length::Px(u32::from(h)))
-            .bg(theme.surface_alt)
-            .fg(theme.text)
-            .accent(theme.accent)
-            .font(theme.font)
-            .text(label)
-            .state_motion(theme.motion.state(MotionState::Checked, None))
-            .checked(checked)
-            .focusable(true)
-            .clickable(true),
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            radius: theme.shape.radius_sm.min(4),
+            ..NodeProps::new()
+                .with_parts(theme.parts.resolve(crate::WidgetClass::CHECKBOX))
+                .width(Length::Fill(1))
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .accent(theme.accent)
+                .font(theme.font)
+                .text(label)
+                .state_motion(theme.motion.state(MotionState::Checked, None))
+                .checked(checked)
+                .focusable(true)
+                .clickable(true)
+        },
     )
 }
 
@@ -108,7 +138,9 @@ pub fn paint_radio(
     let sz = canvas.size();
     let parts = *canvas.parts();
     let accent = parts.indicator_color().unwrap_or(props.accent);
-    let rad = (sz.height.saturating_sub(8) / 2).clamp(5, 10) as u16;
+    let track_bg = parts.track_color().or(canvas.background());
+    let is_mono = track_bg.is_some_and(|bg| crate::canvas_ext::is_high_contrast_mono(accent, bg));
+    let rad = (sz.height.saturating_sub(4) / 2).clamp(4, 10) as u16;
     let cy = (sz.height / 2) as i32;
     let cx = i32::from(rad) + 3;
     let border = if state.focused {
@@ -121,19 +153,23 @@ pub fn paint_radio(
     canvas.circle(
         Point::new(cx, cy),
         rad,
-        parts.track_color().or(canvas.background()),
+        track_bg,
         Some(parts.track_border_color().unwrap_or(border)),
-        parts.track_border_width().unwrap_or(2),
+        parts
+            .track_border_width()
+            .unwrap_or(if is_mono { 1 } else { 2 }),
     )?;
     let dot_r = (i32::from((rad / 2).max(2)) * checked_progress(props, state) / 1000) as u16;
     if dot_r > 0 {
         canvas.circle(Point::new(cx, cy), dot_r, Some(accent), None, 0)?;
     }
-    let tx = cx + i32::from(rad) + 8;
+    let tx = cx + i32::from(rad) + if sz.height < 20 { 5 } else { 8 };
     let tw = sz.width.saturating_sub(tx as u32);
     if tw > 0 {
+        let lh = canvas.line_height(props.font()).min(sz.height);
+        let ty = sz.height.saturating_sub(lh).div_ceil(2) as i32;
         canvas.node_text(
-            Rect::new(tx, 0, tw, sz.height),
+            Rect::new(tx, ty, tw, lh),
             props,
             canvas.foreground(),
             TextAlign::Start,
@@ -151,22 +187,26 @@ pub fn radio(
     selected: bool,
     theme: Theme,
 ) -> Result<(), BuildError> {
-    let h = theme.control_height.max(24);
+    let h = theme.control_height.max(16);
     ui.custom(
         key,
-        NodeProps::new()
-            .with_parts(theme.parts.resolve(crate::WidgetClass::RADIO))
-            .width(Length::Fill(1))
-            .height(Length::Px(u32::from(h)))
-            .bg(theme.surface_alt)
-            .fg(theme.text)
-            .accent(theme.accent)
-            .font(theme.font)
-            .text(label)
-            .state_motion(theme.motion.state(MotionState::Checked, None))
-            .checked(selected)
-            .focusable(true)
-            .clickable(true),
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .with_parts(theme.parts.resolve(crate::WidgetClass::RADIO))
+                .width(Length::Fill(1))
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .accent(theme.accent)
+                .font(theme.font)
+                .text(label)
+                .state_motion(theme.motion.state(MotionState::Checked, None))
+                .checked(selected)
+                .focusable(true)
+                .clickable(true)
+        },
     )
 }
 
@@ -234,19 +274,27 @@ pub fn dropdown(
     ui.column(wrap_key, col_props, |col| {
         col.button(
             trigger_key,
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Px(u32::from(theme.control_height)))
-                .bg(theme.surface_alt)
-                .fg(theme.text)
-                .accent(theme.accent)
-                .border(theme.border, 1)
-                .radius(theme.radius)
-                .font(theme.font)
-                .text(TextRef::Static(current))
-                .icon(IconKind::ChevronRight)
-                .focusable(true)
-                .clickable(true),
+            NodeProps {
+                focus_color: theme.focus,
+                focus_ring: theme.interaction.focus,
+                ..NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Px(u32::from(theme.control_height)))
+                    .padding(EdgeInsets::symmetric(
+                        theme.density.pad_x,
+                        theme.density.pad_y,
+                    ))
+                    .bg(theme.surface_alt)
+                    .fg(theme.text)
+                    .accent(theme.accent)
+                    .border(theme.border, theme.shape.border_width.max(1))
+                    .radius(theme.shape.radius_md)
+                    .font(theme.font)
+                    .text(TextRef::Static(current))
+                    .icon(IconKind::ChevronRight)
+                    .focusable(true)
+                    .clickable(true)
+            },
         )?;
         if col.optional(state.open) && !options.is_empty() {
             let panel = NodeProps::new()
@@ -255,30 +303,36 @@ pub fn dropdown(
                 .padding(EdgeInsets::all(4))
                 .gap(2)
                 .bg(theme.surface)
-                .border(theme.accent, 1)
-                .radius(theme.radius);
+                .border(theme.accent, theme.shape.border_width.max(1))
+                .radius(theme.shape.radius_md);
             col.column(list_key, panel, |list| {
                 for (i, &label) in options.iter().enumerate() {
                     let is_sel = i == state.selected;
                     list.button(
                         Key(item_base_key + i as u32),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Px(u32::from(
-                                theme.control_height.saturating_sub(4).max(20),
-                            )))
-                            .bg(if is_sel {
-                                theme.accent
-                            } else {
-                                theme.surface_alt
-                            })
-                            .fg(if is_sel { theme.background } else { theme.text })
-                            .radius(theme.radius.saturating_sub(2))
-                            .font(theme.font)
-                            .text(TextRef::Static(label))
-                            .text_align(TextAlign::Start)
-                            .focusable(true)
-                            .clickable(true),
+                        NodeProps {
+                            focus_color: theme.focus,
+                            focus_ring: theme.interaction.focus,
+                            ..NodeProps::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Px(u32::from(
+                                    theme.control_height.saturating_sub(2).max(14),
+                                )))
+                                .padding(EdgeInsets::symmetric(theme.density.pad_x, 0))
+                                .bg(if is_sel {
+                                    theme.accent
+                                } else {
+                                    theme.surface_alt
+                                })
+                                .fg(if is_sel { theme.on_accent } else { theme.text })
+                                .radius(theme.shape.radius_sm)
+                                .font(theme.font)
+                                .text(TextRef::Static(label))
+                                .text_align(TextAlign::Start)
+                                .checked(is_sel)
+                                .focusable(true)
+                                .clickable(true)
+                        },
                     )?;
                 }
                 Ok(())
@@ -343,22 +397,26 @@ pub fn roller(
     let cur_str = options.get(cur as usize).copied().unwrap_or("");
     ui.custom(
         key,
-        NodeProps::new()
-            .width(width)
-            .height(Length::Px(u32::from(height)))
-            .bg(theme.surface)
-            .fg(theme.text)
-            .accent(theme.accent)
-            .border(theme.border, 1)
-            .radius(theme.radius)
-            .font(theme.font)
-            .text(TextRef::Static(cur_str))
-            .range(0, max_idx, 1)
-            .value(cur)
-            .editable(true)
-            .focusable(true)
-            .clickable(true)
-            .state_motion(theme.motion.state(MotionState::Value, None)),
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(height)))
+                .bg(theme.surface)
+                .fg(theme.text)
+                .accent(theme.accent)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .text(TextRef::Static(cur_str))
+                .range(0, max_idx, 1)
+                .value(cur)
+                .editable(true)
+                .focusable(true)
+                .clickable(true)
+                .state_motion(theme.motion.state(MotionState::Value, None))
+        },
     )
 }
 
@@ -371,49 +429,70 @@ pub fn paint_roller(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    let row_h = (sz.height / 3).max(16);
+    let lh = canvas.line_height(props.font()).max(8);
+    let row_h = (sz.height / 3).max(lh + 2).min(sz.height);
     let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let is_mono = crate::canvas_ext::is_high_contrast_mono(props.accent, bg);
+    let outer_r = if is_mono {
+        props.radius.min(2)
+    } else {
+        props.radius
+    };
+    let border_col = if paint_state.focused && !props.focus_ring().enabled {
+        props.focus_color
+    } else {
+        props.border_color().unwrap_or(props.fg)
+    };
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
         bg,
-        4,
-        Some(if paint_state.focused {
-            props.focus_color
-        } else {
-            props.border_color().unwrap_or(props.fg)
-        }),
+        outer_r,
+        Some(border_col),
         1,
     )?;
-    canvas.rounded_rect(
-        Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h),
-        props.accent,
-        4,
-        None,
-        0,
-    )?;
+    let squeeze = if is_mono && paint_state.pressed {
+        2i32
+    } else {
+        0
+    };
+    let bar_w = sz.width.saturating_sub(4 + (squeeze as u32) * 2).max(4);
+    let bar_rect = Rect::new(2 + squeeze, mid_y, bar_w, row_h);
+    if !is_mono {
+        canvas.rounded_rect(bar_rect, props.accent, outer_r.saturating_sub(1), None, 0)?;
+    }
     if options.is_empty() {
+        if is_mono {
+            canvas.invert_rounded_rect(bar_rect, props.radius.min(2))?;
+        }
         return Ok(());
     }
     let count = options.len();
     let (center_slot, shift_px) = if props.has_state_motion() && count > 1 {
-        let pos_milli = i64::from(paint_state.anim_progress.clamp(0, 1000)) * (count as i64 - 1);
-        let nearest = ((pos_milli + 500) / 1000).clamp(0, count as i64 - 1);
+        let pos_milli =
+            paint_state.anim_progress.clamp(0, 1000) * ((count as i32 - 1).min(u16::MAX as i32));
+        let nearest = ((pos_milli + 500) / 1000).clamp(0, count as i32 - 1);
         let frac_milli = pos_milli - nearest * 1000;
-        let shift = ((frac_milli * i64::from(row_h)) / 1000) as i32;
+        let shift = (frac_milli * (row_h.min(u16::MAX as u32) as i32)) / 1000;
         (nearest as isize, shift)
     } else {
         (state.selected.min(count - 1) as isize, 0)
     };
     let center_fg = crate::canvas_ext::contrast_text_on(props.accent, props.fg, bg);
-    let dim = mix_rgb565(bg, props.fg, 160);
+    let dim = if is_mono {
+        props.fg
+    } else {
+        mix_rgb565(bg, props.fg, 160)
+    };
+    let lh = canvas.line_height(props.font()).min(row_h);
+    let text_dy = row_h.saturating_sub(lh).div_ceil(2) as i32;
     let inner_clip = Rect::new(
         1,
-        2,
+        1,
         sz.width.saturating_sub(2),
-        sz.height.saturating_sub(4),
+        sz.height.saturating_sub(2),
     );
     let clipped = !inner_clip.is_empty();
     if clipped {
@@ -426,7 +505,13 @@ pub fn paint_roller(
         if row_y + (row_h as i32) <= 0 || row_y >= sz.height as i32 {
             continue;
         }
-        let col = if slot_off == 0 { center_fg } else { dim };
+        let col = if is_mono {
+            props.fg
+        } else if slot_off == 0 {
+            center_fg
+        } else {
+            dim
+        };
         let target = center_slot + slot_off;
         let idx = if state.wrap {
             Some(target.rem_euclid(count as isize) as usize)
@@ -437,7 +522,7 @@ pub fn paint_roller(
         };
         if let Some(i) = idx
             && let Err(e) = canvas.text(
-                Rect::new(4, row_y + 2, sz.width.saturating_sub(8), row_h),
+                Rect::new(4, row_y + text_dy, sz.width.saturating_sub(8), lh),
                 options[i],
                 col,
                 props.font(),
@@ -451,7 +536,11 @@ pub fn paint_roller(
     if clipped {
         canvas.pop_clip();
     }
-    res
+    res?;
+    if is_mono {
+        canvas.invert_rounded_rect(bar_rect, props.radius.min(2))?;
+    }
+    Ok(())
 }
 
 /// Zero-heap multi-line UTF-8 text buffer with line/column cursor tracking.
@@ -665,19 +754,23 @@ pub fn multi_line_editor<const CAP: usize>(
 ) -> Result<(), BuildError> {
     ui.custom(
         key,
-        NodeProps::new()
-            .width(width)
-            .height(Length::Px(u32::from(height)))
-            .bg(theme.surface)
-            .fg(theme.text)
-            .accent(theme.accent)
-            .border(theme.border, 1)
-            .radius(theme.radius)
-            .font(theme.font)
-            .editable(true)
-            .focusable(true)
-            .clickable(true)
-            .pointer_capture(PointerCaptureMode::Free),
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(height)))
+                .bg(theme.surface)
+                .fg(theme.text)
+                .accent(theme.accent)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .editable(true)
+                .focusable(true)
+                .clickable(true)
+                .pointer_capture(PointerCaptureMode::Free)
+        },
     )?;
     ui.set_custom_rev(key, state.revision())
 }
@@ -693,15 +786,21 @@ pub fn paint_multi_line_editor<const CAP: usize>(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let border = if paint_state.focused {
+    let border = if paint_state.focused && !props.focus_ring().enabled {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
     };
-    canvas.rounded_rect(Rect::new(0, 0, sz.width, sz.height), bg, 4, Some(border), 1)?;
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        props.radius,
+        Some(border),
+        1,
+    )?;
 
-    let line_h = (canvas.line_height(props.font()) as i32).max(12);
-    let pad = 6i32;
+    let line_h = (canvas.line_height(props.font()) as i32).max(10);
+    let pad = if sz.height <= 36 { 3i32 } else { 6i32 };
     let (cur_line, cur_col) = state.cursor_line_col();
     let max_rows = ((sz.height as i32 - pad * 2) / line_h).max(1) as usize;
     let first_line = state

@@ -239,9 +239,18 @@ impl SpinBoxState {
 
     pub fn set_value(&mut self, next: i32) -> bool {
         let clamped = if self.wrap && self.max > self.min {
-            let span = i64::from(self.max) - i64::from(self.min) + 1;
-            let rel = (i64::from(next) - i64::from(self.min)).rem_euclid(span);
-            (i64::from(self.min) + rel) as i32
+            if self.min == i32::MIN && self.max == i32::MAX {
+                next
+            } else {
+                let span = self.max.abs_diff(self.min) + 1;
+                let offset = if next >= self.min {
+                    next.abs_diff(self.min) % span
+                } else {
+                    let back = self.min.abs_diff(next) % span;
+                    if back == 0 { 0 } else { span - back }
+                };
+                self.min.wrapping_add_unsigned(offset)
+            }
         } else {
             next.clamp(self.min, self.max)
         };
@@ -646,7 +655,7 @@ pub fn pin_input<const N: usize>(
     width: Length,
     theme: Theme,
 ) -> Result<(), BuildError> {
-    let h = theme.control_height.max(22);
+    let h = theme.control_height.max(16);
     ui.custom(
         key,
         NodeProps {
@@ -886,7 +895,7 @@ pub fn ipv4_input(
     width: Length,
     theme: Theme,
 ) -> Result<(), BuildError> {
-    let h = theme.control_height.max(18);
+    let h = theme.control_height.max(16);
     ui.custom(
         key,
         NodeProps {
@@ -1047,6 +1056,25 @@ impl HexInputState {
             _ => false,
         }
     }
+
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        if event.phase != PointerPhase::Down || size.width <= 8 {
+            return false;
+        }
+        let cell_w = ((size.width.saturating_sub(8)) / (u32::from(self.nibbles) + 2)).clamp(8, 22);
+        let total_chars = usize::from(self.nibbles) + 2;
+        let x0 = 4 + ((size.width.saturating_sub(8 + cell_w * total_chars as u32)) / 2) as i32;
+        let nib_x0 = x0 + (cell_w * 2) as i32;
+        let rel = event.local.x - nib_x0;
+        let idx = (rel.max(0) as u32 / cell_w).min(u32::from(self.nibbles.saturating_sub(1))) as u8;
+        if idx != self.active_nibble {
+            self.active_nibble = idx;
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[track_caller]
@@ -1057,7 +1085,7 @@ pub fn hex_input(
     width: Length,
     theme: Theme,
 ) -> Result<(), BuildError> {
-    let h = theme.control_height.max(18);
+    let h = theme.control_height.max(16);
     ui.custom(
         key,
         NodeProps {
@@ -1108,10 +1136,15 @@ pub fn paint_hex_input(
     let lh = canvas.line_height(props.font()).min(sz.height);
     let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
     let x0 = 4 + ((sz.width.saturating_sub(8 + cell_w * total_chars as u32)) / 2) as i32;
+    let prefix_col = if is_high_contrast_mono(bg, props.fg) {
+        props.fg
+    } else {
+        mix_rgb565(bg, props.fg, 175)
+    };
     canvas.text(
         Rect::new(x0, ty, cell_w * 2, lh),
         "0x",
-        mix_rgb565(bg, props.fg, 175),
+        prefix_col,
         props.font(),
         TextAlign::Center,
     )?;
@@ -1261,18 +1294,19 @@ impl RangeSliderState {
         let pad = 8i32;
         let track_w = (size.width as i32 - pad * 2).max(1);
         let (min, max, step) = (self.min, self.max, self.step);
-        let span = i64::from(max) - i64::from(min);
+        let span = (i32::from(max) - i32::from(min)) as u32;
+        let track_wu = track_w as u32;
         let val_from_x = |lx: i32| -> i16 {
-            let clamped_x = (lx - pad).clamp(0, track_w);
-            let raw = i64::from(min)
-                + (i64::from(clamped_x) * span + i64::from(track_w) / 2) / i64::from(track_w);
-            let step = i64::from(step.max(1));
-            let snapped = i64::from(min) + (((raw - i64::from(min)) + step / 2) / step) * step;
-            snapped.clamp(i64::from(min), i64::from(max)) as i16
+            let clamped_x = (lx - pad).clamp(0, track_w) as u32;
+            let raw = i32::from(min)
+                + ((clamped_x.min(u16::MAX as u32) * span + track_wu / 2) / track_wu) as i32;
+            let step = i32::from(step.max(1));
+            let snapped = i32::from(min) + (((raw - i32::from(min)) + step / 2) / step) * step;
+            snapped.clamp(i32::from(min), i32::from(max)) as i16
         };
         let x_of = |v: i16| -> i32 {
-            let rel = i64::from(v.clamp(min, max)) - i64::from(min);
-            pad + ((rel * i64::from(track_w)) / span) as i32
+            let rel = (i32::from(v.clamp(min, max)) - i32::from(min)) as u32;
+            pad + ((rel * track_wu.min(u16::MAX as u32)) / span) as i32
         };
 
         let select_and_move = |this: &mut Self, lx: i32| -> bool {
@@ -1326,7 +1360,7 @@ pub fn range_slider(
     width: Length,
     theme: Theme,
 ) -> Result<(), BuildError> {
-    let h = theme.control_height.max(20);
+    let h = theme.control_height.max(16);
     ui.custom(
         key,
         NodeProps {
@@ -1375,10 +1409,10 @@ pub fn paint_range_slider(
         1,
     )?;
 
-    let span = (i64::from(state.max) - i64::from(state.min)).max(1);
+    let span = (i32::from(state.max) - i32::from(state.min)).max(1) as u32;
     let x_of = |v: i16| -> i32 {
-        let rel = i64::from(v.clamp(state.min, state.max)) - i64::from(state.min);
-        pad + ((rel * i64::from(track_w)) / span) as i32
+        let rel = (i32::from(v.clamp(state.min, state.max)) - i32::from(state.min)) as u32;
+        pad + ((rel * (track_w.max(0) as u32).min(u16::MAX as u32)) / span) as i32
     };
     let lx = x_of(state.low);
     let hx = x_of(state.high).max(lx);
@@ -1415,7 +1449,7 @@ pub fn color_temp_slider(
     max_k: i16,
     theme: Theme,
 ) -> Result<(), BuildError> {
-    let h = theme.control_height.max(22);
+    let h = theme.control_height.max(16);
     ui.custom(
         key,
         NodeProps {
@@ -1521,10 +1555,14 @@ pub fn paint_color_temp_slider(
         )?;
     }
 
-    let min = i64::from(props.min);
-    let max = i64::from(props.max).max(min + 1);
-    let val = i64::from(props.value).clamp(min, max);
-    let tx = pad + (((val - min) * i64::from(bar_w)) / (max - min)) as i32;
+    let span = u32::from(props.max.abs_diff(props.min)).max(1);
+    let rel = u32::from(
+        props
+            .value
+            .clamp(props.min, props.max.max(props.min))
+            .abs_diff(props.min),
+    );
+    let tx = pad + ((rel * bar_w.min(u16::MAX as u32)) / span) as i32;
     let cy = (sz.height / 2) as i32;
     let r = ((sz.height / 2).saturating_sub(2)).clamp(4, 8) as u16;
     canvas.circle(

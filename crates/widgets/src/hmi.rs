@@ -204,7 +204,7 @@ pub fn accordion_header(
     } else {
         IconKind::ChevronRight
     };
-    let h = theme.control_height.max(20);
+    let h = theme.control_height.max(16);
     ui.row(
         key,
         NodeProps {
@@ -381,7 +381,11 @@ pub fn paint_tree_row(
     let indent_step = 14i32;
     let cy = (sz.height / 2) as i32;
     let base_x = 6 + i32::from(spec.depth.min(6)) * indent_step;
-    let guide_col = mix_rgb565(bg, ink, 110);
+    let guide_col = if is_high_contrast_mono(bg, ink) {
+        ink
+    } else {
+        mix_rgb565(bg, ink, 110)
+    };
 
     for d in 0..i32::from(spec.depth.min(6)) {
         let gx = 6 + d * indent_step + 5;
@@ -427,12 +431,9 @@ pub fn paint_tree_row(
 
     let tw = sz.width.saturating_sub(cur_x as u32 + 4);
     if tw > 0 {
-        canvas.node_text(
-            Rect::new(cur_x, 0, tw, sz.height),
-            props,
-            ink,
-            TextAlign::Start,
-        )?;
+        let lh = canvas.line_height(props.font()).min(sz.height);
+        let ty = sz.height.saturating_sub(lh).div_ceil(2) as i32;
+        canvas.node_text(Rect::new(cur_x, ty, tw, lh), props, ink, TextAlign::Start)?;
     }
     Ok(())
 }
@@ -498,6 +499,8 @@ pub fn paint_wizard_steps(
             let done = (i as u8) < current;
             let line_col = if done {
                 props.accent
+            } else if mono {
+                props.fg
             } else {
                 props.border_color().unwrap_or(mix_rgb565(bg, props.fg, 96))
             };
@@ -558,7 +561,7 @@ pub fn paint_wizard_steps(
                     14,
                 ),
                 steps[i],
-                if is_cur {
+                if is_cur || mono {
                     props.fg
                 } else {
                     mix_rgb565(bg, props.fg, 165)

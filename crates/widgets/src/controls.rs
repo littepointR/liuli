@@ -67,7 +67,9 @@ pub fn paint_arc_knob(
     let track_col = props
         .bg()
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
-    let mono_track = track_col == props.accent || contrast_ratio_x10(track_col, props.accent) < 12;
+    let mono_track = track_col == props.accent
+        || contrast_ratio_x10(track_col, props.accent) < 12
+        || crate::canvas_ext::is_high_contrast_mono(track_col, props.fg);
 
     if mono_track {
         // On 1-bit displays where track surface equals arc ink, render crisp outline ticks instead.
@@ -125,7 +127,7 @@ pub fn paint_arc_knob(
     )?;
 
     if !matches!(props.text(), TextRef::Static("")) {
-        let text_h = 18u32.min(size.height);
+        let text_h = canvas.line_height(props.font()).min(size.height);
         let text_y = cy.saturating_sub((text_h / 2) as i32);
         canvas.node_text(
             Rect::new(0, text_y, size.width, text_h),
@@ -159,10 +161,44 @@ pub fn arc_knob_from_pointer(ev: PointerEvent, min: i16, max: i16, step: i16) ->
         deg_q4 - 135 * 16
     };
 
-    let span = i64::from(max) - i64::from(min);
-    let max_rel_q4 = 270i64 * 16;
-    let raw_offset = (span * i64::from(rel_q4) + max_rel_q4 / 2) / max_rel_q4;
-    liuli::core::input::snap_stepped_value(min, max, step, (i64::from(min) + raw_offset) as i16)
+    let span = (i32::from(max) - i32::from(min)) as u32;
+    let max_rel_q4 = 270u32 * 16;
+    let raw_offset = (span * (rel_q4 as u32) + max_rel_q4 / 2) / max_rel_q4;
+    liuli::core::input::snap_stepped_value(
+        min,
+        max,
+        step,
+        (i32::from(min) + raw_offset as i32) as i16,
+    )
+}
+
+#[inline]
+pub(crate) fn scale_permille_u32(mut rel: u32, mut span: u32) -> i32 {
+    if span == 0 {
+        return 0;
+    }
+    while (rel | span) > 4_000_000 {
+        rel >>= 1;
+        span >>= 1;
+    }
+    ((rel * 1000 + span / 2) / span.max(1)) as i32
+}
+
+#[inline]
+fn scale_u32_mul_div(mut rel: u32, mul: u32, mut span: u32) -> i32 {
+    if span == 0 || mul == 0 {
+        return 0;
+    }
+    let limit = (u32::MAX / mul).max(1);
+    while rel > limit && span > 1 {
+        rel >>= 1;
+        span >>= 1;
+    }
+    if rel > limit {
+        mul as i32
+    } else {
+        ((rel * mul) / span.max(1)) as i32
+    }
 }
 
 /// Layer-2 `paint_override` helper that adds tick marks and a circular vector thumb to `NodeKind::Slider`.
@@ -193,18 +229,62 @@ pub fn paint_ticked_slider(
         }
     }
 
+    let min = props.min;
+    let max = props.max.max(min);
+    let span = u32::from(max.abs_diff(min)).max(1);
+    let rel = u32::from(props.value.clamp(min, max).abs_diff(min));
+    let exact_pm = scale_permille_u32(rel, span);
+    let raw_p = if props.has_state_motion() {
+        canvas.state_progress_unclamped(MotionState::Value)
+    } else {
+        exact_pm
+    };
+    let mono_fg_eq_accent =
+        props.fg == props.accent && canvas.parts().track_border_width().is_some();
+    if mono_fg_eq_accent && usable_w > 0 {
+        let fg = props.accent;
+        let bg = if crate::tokens::relative_luminance_scaled(fg) >= 500 {
+            crate::rgb8(0, 0, 0)
+        } else {
+            crate::rgb8(255, 255, 255)
+        };
+        let track_h = size.height.saturating_sub(4).min(7).max(5);
+        let outer = Rect::new(
+            pad_x,
+            ((size.height - track_h) / 2) as i32,
+            usable_w as u32,
+            track_h,
+        );
+        canvas.rounded_rect(outer, bg, 1, Some(fg), 1)?;
+        let inner = outer.inset(2, 2, 2, 2);
+        if !inner.is_empty() {
+            let iw = inner.w.min(u16::MAX as u32) as i32;
+            let fill_w = ((iw * raw_p.clamp(0, 1000) + 500) / 1000).clamp(0, iw) as u32;
+            if fill_w > 0 {
+                canvas.fill(Rect::new(inner.x, inner.y, fill_w, inner.h), fg)?;
+            }
+        }
+        let uw = usable_w.clamp(0, u16::MAX as i32);
+        let cx = (pad_x + ((uw * raw_p.clamp(-1000, 2000) + 500) / 1000)).clamp(pad_x, end_x);
+        let cy = (size.height / 2) as i32;
+        let knob_r = (size.height / 2).saturating_sub(3).clamp(4, 9) as u16;
+        canvas.circle(
+            Point::new(cx, cy),
+            knob_r,
+            Some(bg),
+            Some(fg),
+            if state.editing { 2 } else { 1 },
+        )?;
+        return Ok(PaintOverride::Handled);
+    }
+
     canvas.paint_slider_track()?;
 
+    let uw = usable_w.max(0) as u32;
     let cx = if props.has_state_motion() {
-        pad_x
-            + ((i64::from(usable_w) * i64::from(state.anim_progress.clamp(0, 1000)) + 500) / 1000)
-                as i32
+        pad_x + ((uw.min(u16::MAX as u32) as i32 * raw_p.clamp(0, 1000) + 500) / 1000)
     } else {
-        let min = i64::from(props.min);
-        let max = i64::from(props.max);
-        let span = (max - min).max(1);
-        let rel = (i64::from(props.value).clamp(min, max.max(min)) - min).max(0);
-        pad_x + ((i64::from(usable_w) * rel) / span) as i32
+        pad_x + scale_u32_mul_div(rel, uw, span)
     };
     let cy = (size.height / 2) as i32;
     let knob_r = (size.height / 2).saturating_sub(3).clamp(4, 9) as u16;
@@ -252,16 +332,29 @@ pub fn badge_button(
                 ..theme.primary_button()
             },
         )?;
+        let (eff_bg, eff_fg, border_color, border_width, radius) = if theme.is_monochrome() {
+            (
+                Some(theme.background),
+                theme.text,
+                Some(theme.text),
+                1,
+                theme.shape.radius_md.min(2),
+            )
+        } else {
+            (Some(badge_bg), theme.on_accent, None, 0, 6)
+        };
         s.label(
             keys[2],
             NodeProps {
                 text: badge_text,
                 width: Length::Content,
                 height: Length::Content,
-                padding: EdgeInsets::symmetric(5, 1),
-                bg: Some(badge_bg),
-                fg: theme.on_accent,
-                radius: 6,
+                padding: EdgeInsets::symmetric(if theme.is_monochrome() { 4 } else { 5 }, 1),
+                bg: eff_bg,
+                fg: eff_fg,
+                border_color,
+                border_width,
+                radius,
                 font: FontId::Small12,
                 text_align: TextAlign::Center,
                 align_cross: Align::Center,

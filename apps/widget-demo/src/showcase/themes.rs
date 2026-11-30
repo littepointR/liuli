@@ -2,7 +2,7 @@ use super::{DemoTheme, ShowcaseModel, i18n};
 use liuli::prelude::*;
 #[cfg(feature = "enhanced")]
 use liuli_themes::fluent;
-use liuli_themes::{ios, md1, md2, md3};
+use liuli_themes::{ios, md1, md2, md3, mono};
 use liuli_widgets::{ButtonVariant, Theme, rgb8, with_ink_ripple};
 
 pub fn build(
@@ -136,36 +136,50 @@ pub fn build(
     let active_design = ui.variant_with(model.theme_style, DemoTheme::ALL.len(), |i| {
         DemoTheme::ALL[i]
     });
+    let mono_mode = model.is_mono_profile();
+    let stage_pad = if mono_mode {
+        model.pad()
+    } else if model.is_narrow() || model.viewport.height < 400 {
+        10
+    } else {
+        14
+    };
     let stage_props = NodeProps::new()
         .width(Length::Fill(1))
         .height(model.card_height())
-        .padding(EdgeInsets::all(
-            if model.is_narrow() || model.viewport.height < 400 {
-                10
-            } else {
-                14
-            },
-        ))
-        .gap(10)
+        .padding(EdgeInsets::all(stage_pad))
+        .gap(if mono_mode { 6 } else { 10 })
         .bg(theme.colors.surface_raised)
         .border(theme.border, theme.shape.border_width.max(1))
-        .radius(theme.shape.radius_lg)
-        .smooth_corners(active_design == DemoTheme::Ios);
+        .radius(if mono_mode {
+            theme.shape.radius_md
+        } else {
+            theme.shape.radius_lg
+        })
+        .smooth_corners(active_design == DemoTheme::Ios && !mono_mode);
 
     ui.column(Key(260), stage_props, |st| {
-        let header_str = match (zh, active_design) {
-            (true, DemoTheme::Liuli) => "琉璃默认 · 明亮色盘 · 实时操作",
-            (false, DemoTheme::Liuli) => "Liuli Native · Flat crisp controls & zero-alloc",
-            (true, DemoTheme::Md1) => "MD1 · 深浅色块 · 按钮动效",
-            (false, DemoTheme::Md1) => "Material 1 · Quantum paper shadows & ink ripple",
-            (true, DemoTheme::Md2) => "MD2 · 切块图形 · 文本输入",
-            (false, DemoTheme::Md2) => "Material 2 · Chamfer cut corners & notched outline",
-            (true, DemoTheme::Md3) => "MD3 · 动态调色 · 色样切换",
-            (false, DemoTheme::Md3) => "Material 3 · Seed tonal palette & shape morphing",
-            (true, DemoTheme::Ios) => "iOS · 透亮色块 · 滑动列表",
-            (false, DemoTheme::Ios) => "iOS · Continuous squircle corners & spring physics",
-            (true, DemoTheme::Fluent) => "Fluent · 透明浅色 · 近点高亮",
-            (false, DemoTheme::Fluent) => "Fluent · Acrylic backdrop grain & proximity reveal",
+        let header_str = if mono_mode {
+            if zh {
+                "单色高亮 · 深浅色块 · 滑块按动"
+            } else {
+                "Monochrome · U545 Spring & XOR Highlight"
+            }
+        } else {
+            match (zh, active_design) {
+                (true, DemoTheme::Liuli) => "琉璃默认 · 明亮色盘 · 实时操作",
+                (false, DemoTheme::Liuli) => "Liuli Native · Flat crisp controls & zero-alloc",
+                (true, DemoTheme::Md1) => "MD1 · 深浅色块 · 按钮动效",
+                (false, DemoTheme::Md1) => "Material 1 · Quantum paper shadows & ink ripple",
+                (true, DemoTheme::Md2) => "MD2 · 切块图形 · 文本输入",
+                (false, DemoTheme::Md2) => "Material 2 · Chamfer cut corners & notched outline",
+                (true, DemoTheme::Md3) => "MD3 · 动态调色 · 色样切换",
+                (false, DemoTheme::Md3) => "Material 3 · Seed tonal palette & shape morphing",
+                (true, DemoTheme::Ios) => "iOS · 透亮色块 · 滑动列表",
+                (false, DemoTheme::Ios) => "iOS · Continuous squircle corners & spring physics",
+                (true, DemoTheme::Fluent) => "Fluent · 透明浅色 · 近点高亮",
+                (false, DemoTheme::Fluent) => "Fluent · Acrylic backdrop grain & proximity reveal",
+            }
         };
         st.label(
             Key(261),
@@ -180,202 +194,228 @@ pub fn build(
             .text(TextRef::Static(header_str)),
         )?;
 
-        match active_design {
-            DemoTheme::Liuli | DemoTheme::Md1 => {
-                let ink = theme.on_accent;
-                let p1 = if active_design == DemoTheme::Md1 {
-                    with_ink_ripple(theme.button(ButtonVariant::Primary), ink, 260)
-                } else {
-                    theme.button(ButtonVariant::Primary)
-                };
-                let p2 = if active_design == DemoTheme::Md1 {
-                    with_ink_ripple(theme.button(ButtonVariant::Secondary), theme.accent, 260)
-                } else {
-                    theme.button(ButtonVariant::Secondary)
-                };
-                st.row(
-                    Key(268),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(10),
-                    |r| {
-                        let hits = r.text_fmt(format_args!(
-                            "{} #{}",
-                            if active_design == DemoTheme::Md1 {
-                                if zh { "动态按钮" } else { "Ink Tap" }
-                            } else if zh {
-                                "操作"
+        if mono_mode {
+            st.row(
+                Key(268),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .gap(6),
+                |r| {
+                    let hits = r.text_fmt(format_args!(
+                        "{} #{}",
+                        if zh { "按动块" } else { "XOR Press" },
+                        model.theme_stage_hits
+                    ))?;
+                    r.button(Key(262), theme.button(ButtonVariant::Primary).text(hits))?;
+                    r.button(
+                        Key(263),
+                        theme
+                            .button(if model.theme_stage_checked {
+                                ButtonVariant::Primary
                             } else {
-                                "Action"
-                            },
-                            model.theme_stage_hits
-                        ))?;
-                        r.button(Key(262), p1.text(hits))?;
-                        r.button(
-                            Key(263),
-                            p2.checked(model.theme_stage_checked)
-                                .text(TextRef::Static(if zh {
-                                    "切换状态"
-                                } else {
-                                    "Toggle State"
-                                })),
-                        )
-                    },
-                )?;
-            }
-            DemoTheme::Md2 => {
-                st.row(
-                    Key(268),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(10),
-                    |r| {
-                        r.button(
-                            Key(262),
-                            with_ink_ripple(
-                                theme.button(ButtonVariant::Primary),
-                                theme.on_accent,
-                                240,
-                            )
+                                ButtonVariant::Secondary
+                            })
+                            .checked(model.theme_stage_checked)
                             .text(TextRef::Static(if zh {
-                                "切块按钮"
+                                "切换状态"
                             } else {
-                                "Cut Button"
+                                "Toggle State"
                             })),
-                        )?;
-                        r.decorate(Key(262), md2::cut_button_surface(variant))?;
-                        r.button(
-                            Key(263),
-                            theme
-                                .control()
-                                .with_parts(md2::outlined_input_parts())
-                                .text(TextRef::Static(if zh {
-                                    "文本输入"
-                                } else {
-                                    "Outlined Field"
-                                })),
-                        )
-                    },
-                )?;
-            }
-            DemoTheme::Md3 => {
-                let pill = theme.button(ButtonVariant::Primary).radius(18);
-                let chip = theme
-                    .button(ButtonVariant::Secondary)
-                    .radius(12)
-                    .checked(model.theme_stage_checked)
-                    .state_motion_channels(
-                        StateMotionMask::PRESSED.union(StateMotionMask::CHECKED),
-                        200,
-                        Easing::EaseOutCubic,
                     )
-                    .with_parts(md3::morph_chip_parts());
-                st.row(
-                    Key(268),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(10),
-                    |r| {
-                        r.button(
-                            Key(262),
-                            with_ink_ripple(pill, theme.on_accent, 240).text(TextRef::Static(
-                                if zh { "动态按钮" } else { "Morph Pill" },
-                            )),
-                        )?;
-                        r.button(
-                            Key(263),
-                            chip.text(TextRef::Static(if model.theme_stage_checked {
-                                if zh { "已选" } else { "Checked" }
-                            } else if zh {
-                                "选择色样"
-                            } else {
-                                "Toggle Morph"
-                            })),
+                },
+            )?;
+        } else {
+            match active_design {
+                DemoTheme::Liuli | DemoTheme::Md1 => {
+                    let ink = theme.on_accent;
+                    let p1 = if active_design == DemoTheme::Md1 {
+                        with_ink_ripple(theme.button(ButtonVariant::Primary), ink, 260)
+                    } else {
+                        theme.button(ButtonVariant::Primary)
+                    };
+                    let p2 = if active_design == DemoTheme::Md1 {
+                        with_ink_ripple(theme.button(ButtonVariant::Secondary), theme.accent, 260)
+                    } else {
+                        theme.button(ButtonVariant::Secondary)
+                    };
+                    st.row(
+                        Key(268),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(10),
+                        |r| {
+                            let hits = r.text_fmt(format_args!(
+                                "{} #{}",
+                                if active_design == DemoTheme::Md1 {
+                                    if zh { "动态按钮" } else { "Ink Tap" }
+                                } else if zh {
+                                    "操作"
+                                } else {
+                                    "Action"
+                                },
+                                model.theme_stage_hits
+                            ))?;
+                            r.button(Key(262), p1.text(hits))?;
+                            r.button(
+                                Key(263),
+                                p2.checked(model.theme_stage_checked).text(TextRef::Static(
+                                    if zh { "切换状态" } else { "Toggle State" },
+                                )),
+                            )
+                        },
+                    )?;
+                }
+                DemoTheme::Md2 => {
+                    st.row(
+                        Key(268),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(10),
+                        |r| {
+                            r.button(
+                                Key(262),
+                                with_ink_ripple(
+                                    theme.button(ButtonVariant::Primary),
+                                    theme.on_accent,
+                                    240,
+                                )
+                                .text(TextRef::Static(if zh {
+                                    "切块按钮"
+                                } else {
+                                    "Cut Button"
+                                })),
+                            )?;
+                            r.decorate(Key(262), md2::cut_button_surface(variant))?;
+                            r.button(
+                                Key(263),
+                                theme
+                                    .control()
+                                    .with_parts(md2::outlined_input_parts())
+                                    .text(TextRef::Static(if zh {
+                                        "文本输入"
+                                    } else {
+                                        "Outlined Field"
+                                    })),
+                            )
+                        },
+                    )?;
+                }
+                DemoTheme::Md3 => {
+                    let pill = theme.button(ButtonVariant::Primary).radius(18);
+                    let chip = theme
+                        .button(ButtonVariant::Secondary)
+                        .radius(12)
+                        .checked(model.theme_stage_checked)
+                        .state_motion_channels(
+                            StateMotionMask::PRESSED.union(StateMotionMask::CHECKED),
+                            200,
+                            Easing::EaseOutCubic,
                         )
-                    },
-                )?;
-            }
-            DemoTheme::Ios => {
-                st.row(
-                    Key(268),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .gap(10)
-                        .align_cross(Align::Center),
-                    |r| {
-                        r.button(
-                            Key(262),
-                            theme
-                                .button(ButtonVariant::Primary)
-                                .smooth_corners(true)
-                                .radius(14)
-                                .text(TextRef::Static(if zh {
-                                    "高亮色块"
+                        .with_parts(md3::morph_chip_parts());
+                    st.row(
+                        Key(268),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(10),
+                        |r| {
+                            r.button(
+                                Key(262),
+                                with_ink_ripple(pill, theme.on_accent, 240).text(TextRef::Static(
+                                    if zh { "动态按钮" } else { "Morph Pill" },
+                                )),
+                            )?;
+                            r.button(
+                                Key(263),
+                                chip.text(TextRef::Static(if model.theme_stage_checked {
+                                    if zh { "已选" } else { "Checked" }
+                                } else if zh {
+                                    "选择色样"
                                 } else {
-                                    "Squircle Action"
+                                    "Toggle Morph"
                                 })),
-                        )?;
-                        r.button(
-                            Key(263),
-                            theme
-                                .button(ButtonVariant::Secondary)
-                                .smooth_corners(true)
-                                .radius(14)
-                                .text(TextRef::Static(if zh {
-                                    "透明状态"
-                                } else {
-                                    "Vibrancy"
-                                })),
-                        )
-                    },
-                )?;
-            }
-            DemoTheme::Fluent => {
-                st.row(
-                    Key(268),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .padding(EdgeInsets::all(8))
-                        .gap(10)
-                        .radius(theme.shape.radius_md)
-                        .bg(theme.colors.surface_floating)
-                        .border(theme.border, 1),
-                    |r| {
-                        r.button(
-                            Key(262),
-                            theme
-                                .button(ButtonVariant::Surface)
-                                .text(TextRef::Static(if zh {
-                                    "近点高亮"
-                                } else {
-                                    "Reveal Border"
-                                })),
-                        )?;
-                        r.set_proximity_hover(Key(262), 72)?;
-                        r.button(
-                            Key(263),
-                            theme
-                                .button(ButtonVariant::Secondary)
-                                .text(TextRef::Static(if zh {
-                                    "明亮色块"
-                                } else {
-                                    "Top-Lit Rim"
-                                })),
-                        )?;
-                        r.set_proximity_hover(Key(263), 72)
-                    },
-                )?;
-                #[cfg(feature = "enhanced")]
-                if !model.reveal_anim.running()
-                    && model.rendered_modal() == super::ModalKind::None
-                    && model.display_profile == super::DisplayProfile::FullColor
-                {
-                    st.decorate(Key(268), fluent::acrylic_surface(variant))?;
+                            )
+                        },
+                    )?;
+                }
+                DemoTheme::Ios => {
+                    st.row(
+                        Key(268),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(10)
+                            .align_cross(Align::Center),
+                        |r| {
+                            r.button(
+                                Key(262),
+                                theme
+                                    .button(ButtonVariant::Primary)
+                                    .smooth_corners(true)
+                                    .radius(14)
+                                    .text(TextRef::Static(if zh {
+                                        "高亮色块"
+                                    } else {
+                                        "Squircle Action"
+                                    })),
+                            )?;
+                            r.button(
+                                Key(263),
+                                theme
+                                    .button(ButtonVariant::Secondary)
+                                    .smooth_corners(true)
+                                    .radius(14)
+                                    .text(TextRef::Static(if zh {
+                                        "透明状态"
+                                    } else {
+                                        "Vibrancy"
+                                    })),
+                            )
+                        },
+                    )?;
+                }
+                DemoTheme::Fluent => {
+                    st.row(
+                        Key(268),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .padding(EdgeInsets::all(8))
+                            .gap(10)
+                            .radius(theme.shape.radius_md)
+                            .bg(theme.colors.surface_floating)
+                            .border(theme.border, 1),
+                        |r| {
+                            r.button(
+                                Key(262),
+                                theme
+                                    .button(ButtonVariant::Surface)
+                                    .text(TextRef::Static(if zh {
+                                        "近点高亮"
+                                    } else {
+                                        "Reveal Border"
+                                    })),
+                            )?;
+                            r.set_proximity_hover(Key(262), 72)?;
+                            r.button(
+                                Key(263),
+                                theme.button(ButtonVariant::Secondary).text(TextRef::Static(
+                                    if zh { "明亮色块" } else { "Top-Lit Rim" },
+                                )),
+                            )?;
+                            r.set_proximity_hover(Key(263), 72)
+                        },
+                    )?;
+                    #[cfg(feature = "enhanced")]
+                    if !model.reveal_anim.running()
+                        && model.rendered_modal() == super::ModalKind::None
+                        && model.display_profile == super::DisplayProfile::FullColor
+                    {
+                        st.decorate(Key(268), fluent::acrylic_surface(variant))?;
+                    }
                 }
             }
         }
@@ -427,12 +467,21 @@ pub fn build(
     })?;
 
     // Surface decoration + optional circular reveal clip animation
-    let mut stage_surface = match active_design {
-        DemoTheme::Liuli | DemoTheme::Md3 => SurfaceStyle::FLAT,
-        DemoTheme::Md1 => md1::card_surface(variant),
-        DemoTheme::Md2 => md2::cut_card_surface(variant),
-        DemoTheme::Ios => ios::squircle_surface(variant),
-        DemoTheme::Fluent => SurfaceStyle::FLAT,
+    let mut stage_surface = if mono_mode {
+        let mv = if model.display_profile == super::DisplayProfile::Mono1BitDark {
+            liuli_themes::ThemeVariant::Dark
+        } else {
+            liuli_themes::ThemeVariant::Light
+        };
+        mono::card_surface(mv)
+    } else {
+        match active_design {
+            DemoTheme::Liuli | DemoTheme::Md3 => SurfaceStyle::FLAT,
+            DemoTheme::Md1 => md1::card_surface(variant),
+            DemoTheme::Md2 => md2::cut_card_surface(variant),
+            DemoTheme::Ios => ios::squircle_surface(variant),
+            DemoTheme::Fluent => SurfaceStyle::FLAT,
+        }
     };
     if !model.effective_reduced() && model.reveal_anim.running() {
         let p = model

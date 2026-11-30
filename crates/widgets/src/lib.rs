@@ -16,17 +16,17 @@ pub mod inputs;
 pub mod menu;
 #[cfg(feature = "menu")]
 pub use menu::{Menu, MenuItem, MenuOutcome, MenuPresentation, MenuState};
-#[cfg(feature = "design-system")]
+#[cfg(feature = "mono-design-system")]
 pub mod ink;
 pub mod numeric;
-#[cfg(feature = "design-system")]
+#[cfg(feature = "mono-design-system")]
 pub mod overlays;
-#[cfg(feature = "design-system")]
+#[cfg(feature = "mono-design-system")]
 pub mod physics;
 mod pinyin_dict;
 pub mod qrcode;
 pub mod rich_text;
-#[cfg(feature = "design-system")]
+#[cfg(feature = "mono-design-system")]
 pub mod scroll_ext;
 pub mod style;
 pub mod tabs;
@@ -69,11 +69,11 @@ pub use hmi::{
     wizard_steps,
 };
 pub use ime::{
-    DEFAULT_PINYIN_DICT, FixedTextEditor, ImeDict, ImeEvent, ImeState, InputMode, StaticPinyinDict,
-    paint_soft_keyboard, paint_text_box, soft_keyboard, soft_keyboard_on_pointer, text_box,
-    text_box_on_pointer, text_box_with_focus,
+    AsciiImeDict, DEFAULT_PINYIN_DICT, FixedTextEditor, ImeDict, ImeEvent, ImeState, InputMode,
+    StaticPinyinDict, paint_soft_keyboard, paint_text_box, soft_keyboard, soft_keyboard_on_pointer,
+    text_box, text_box_on_pointer, text_box_with_focus,
 };
-#[cfg(feature = "design-system")]
+#[cfg(feature = "mono-design-system")]
 pub use ink::{RIPPLE_PAINTER, ink_part_style, with_ink_ripple};
 pub use inputs::{
     DropdownState, MultiLineState, RollerState, checkbox, dropdown, multi_line_editor,
@@ -85,15 +85,15 @@ pub use numeric::{
     paint_hex_input, paint_ipv4_input, paint_pin_input, paint_range_slider, paint_spin_box,
     pin_input, range_slider, spin_box,
 };
-#[cfg(feature = "design-system")]
+#[cfg(feature = "mono-design-system")]
 pub use overlays::{
     BottomSheet, NavigationDrawer, anchored_dropdown, anchored_dropdown_action,
     anchored_dropdown_with_presence, anchored_popover, anchored_popover_with_policy,
 };
-#[cfg(feature = "design-system")]
-pub use physics::SwipeDismiss;
+#[cfg(feature = "mono-design-system")]
+pub use physics::{SpringCursor, SwipeDismiss};
 pub use qrcode::{QrCode, QrEcc, paint_qr_code, qr_code};
-#[cfg(feature = "design-system")]
+#[cfg(feature = "mono-design-system")]
 pub use scroll_ext::{
     CollapsingHeader, HeightCache, OverscrollGlow, PullToRefresh, paint_overscroll_glow,
     variable_virtual_list,
@@ -102,7 +102,8 @@ pub use style::{ButtonVariant, Compositor, Elevation, Material, ResolvedSurface,
 pub use theme::{Style, Theme, ThemePreset};
 pub use tokens::{
     ColorMode, ColorScheme, ComponentParts, Density, EffectTier, EffectsConfig, ElevationLevel,
-    ElevationScale, GlassStyle, InteractionStyle, Motion, PartRule, Shape, Typography,
+    ElevationScale, GlassStyle, InteractionStyle, MONO_SPRING_CURVE, Motion, PartRule, Shape,
+    Typography, U545_BOUNCY_CURVE, U545_BOUNCY_POINTS, U545_DEFAULT_CURVE, U545_DEFAULT_POINTS,
     ViewportClass, WidgetClass, contrast_ratio_x10, rgb8,
 };
 pub use transition::{
@@ -506,12 +507,17 @@ fn centered_confirm_dialog_inner(
     presence: Option<&OverlayPresence>,
     theme: Theme,
 ) -> Result<(), BuildError> {
+    let micro = theme.density.control_height <= 18;
     let panel = theme.resolve_surface(
         SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
         NodeProps {
-            width: Length::Px(204),
+            width: Length::Px(if micro { 112 } else { 204 }),
             height: Length::Content,
-            padding: EdgeInsets::all(theme.density.card_pad.saturating_add(2)),
+            padding: EdgeInsets::all(if micro {
+                4
+            } else {
+                theme.density.card_pad.saturating_add(2)
+            }),
             gap: theme.spacing,
             align_cross: Align::Stretch,
             ..NodeProps::new()
@@ -1373,6 +1379,55 @@ mod tests {
     }
 
     #[test]
+    fn ascii_ime_dict_skips_cjk_tabs_and_types_ascii() {
+        assert!(!AsciiImeDict::SUPPORTS_CJK);
+        let kb_size = Size::new(220, 120);
+        let mut ime = ImeState::new(InputMode::ZhPinyin);
+        let mut editor = FixedTextEditor::<16>::new();
+
+        assert!(ime.key_rect(&AsciiImeDict, kb_size, "Pin").is_none());
+        assert!(ime.key_rect(&AsciiImeDict, kb_size, "T9").is_none());
+        assert!(ime.key_rect(&AsciiImeDict, kb_size, "En").is_some());
+        assert!(ime.key_rect(&AsciiImeDict, kb_size, "123").is_some());
+        assert!(ime.key_rect(&AsciiImeDict, kb_size, "Sym").is_some());
+
+        let tap = |ime: &mut ImeState, editor: &mut FixedTextEditor<16>, lbl: &str| {
+            let kr = ime
+                .key_rect(&AsciiImeDict, kb_size, lbl)
+                .unwrap_or_else(|| panic!("missing key '{lbl}' in mode {:?}", ime.mode()));
+            let pt = Point::new(kr.x + kr.w as i32 / 2, kr.y + kr.h as i32 / 2);
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                let evt = soft_keyboard_on_pointer(
+                    ime,
+                    &AsciiImeDict,
+                    PointerEvent {
+                        phase,
+                        local: pt,
+                        delta: Point::new(0, 0),
+                        size: kb_size,
+                    },
+                );
+                editor.apply_ime(evt);
+            }
+        };
+
+        tap(&mut ime, &mut editor, "a");
+        tap(&mut ime, &mut editor, "ABC");
+        assert_eq!(ime.mode(), InputMode::EnUpper);
+        tap(&mut ime, &mut editor, "Q");
+        assert_eq!(ime.mode(), InputMode::EnLower);
+        tap(&mut ime, &mut editor, "123");
+        assert_eq!(ime.mode(), InputMode::Numeric);
+        assert!(ime.key_rect(&AsciiImeDict, kb_size, "Pin").is_none());
+        tap(&mut ime, &mut editor, "7");
+        tap(&mut ime, &mut editor, "Sym");
+        assert_eq!(ime.mode(), InputMode::Symbols);
+        assert!(ime.key_rect(&AsciiImeDict, kb_size, "Pin").is_none());
+        tap(&mut ime, &mut editor, "!");
+        assert_eq!(editor.text(), "aQ7!");
+    }
+
+    #[test]
     fn all_preset_color_schemes_meet_readability_contrast() {
         for preset in ThemePreset::ALL {
             for dark in [false, true] {
@@ -2174,7 +2229,7 @@ mod tests {
         assert!(closing_panel.layout_rect.w > 0 && closing_panel.layout_rect.w < full_w);
         assert!(closing_scrim.props.overlay_alpha < full_alpha);
         assert_eq!(engine.active_tree().trapping_overlay_count(), 0);
-        #[cfg(feature = "design-system")]
+        #[cfg(feature = "mono-design-system")]
         assert_eq!(
             closing_scrim.props.overlay_policy(),
             OverlayPolicy::Modeless

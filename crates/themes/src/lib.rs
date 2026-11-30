@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Complete optional UI design systems (`MD1`, `MD2`, `MD3`, `iOS`, `Fluent`) built
+//! Complete optional UI design systems (`MD1`, `MD2`, `MD3`, `iOS`, `Fluent`, `Mono`) built
 //! exclusively on the public `liuli` and `liuli-widgets` APIs.
 //!
 //! Because this crate is a pure downstream consumer, none of these theme tokens,
@@ -12,6 +12,7 @@ pub mod ios;
 pub mod md1;
 pub mod md2;
 pub mod md3;
+pub mod mono;
 pub mod showcase;
 
 pub use showcase::{ShowcaseModel, ShowcaseMsg, ShowcasePage, ThemeShowcaseApp};
@@ -29,10 +30,18 @@ pub enum DesignSystem {
     Md3 = 2,
     Ios = 3,
     Fluent = 4,
+    Mono = 5,
 }
 
 impl DesignSystem {
-    pub const ALL: [Self; 5] = [Self::Md1, Self::Md2, Self::Md3, Self::Ios, Self::Fluent];
+    pub const ALL: [Self; 6] = [
+        Self::Md1,
+        Self::Md2,
+        Self::Md3,
+        Self::Ios,
+        Self::Fluent,
+        Self::Mono,
+    ];
 
     #[inline]
     pub const fn name(self) -> &'static str {
@@ -42,6 +51,7 @@ impl DesignSystem {
             Self::Md3 => "Material 3",
             Self::Ios => "iOS",
             Self::Fluent => "Fluent",
+            Self::Mono => "Monochrome",
         }
     }
 
@@ -53,6 +63,7 @@ impl DesignSystem {
             Self::Md3 => "MD3",
             Self::Ios => "iOS",
             Self::Fluent => "Fluent",
+            Self::Mono => "Mono",
         }
     }
 
@@ -63,18 +74,20 @@ impl DesignSystem {
             Self::Md2 => Self::Md3,
             Self::Md3 => Self::Ios,
             Self::Ios => Self::Fluent,
-            Self::Fluent => Self::Md1,
+            Self::Fluent => Self::Mono,
+            Self::Mono => Self::Md1,
         }
     }
 
     #[inline]
     pub const fn prev(self) -> Self {
         match self {
-            Self::Md1 => Self::Fluent,
+            Self::Md1 => Self::Mono,
             Self::Md2 => Self::Md1,
             Self::Md3 => Self::Md2,
             Self::Ios => Self::Md3,
             Self::Fluent => Self::Ios,
+            Self::Mono => Self::Fluent,
         }
     }
 }
@@ -124,6 +137,7 @@ pub fn build_theme(
         DesignSystem::Md3 => md3::theme(md3_seed, variant, font),
         DesignSystem::Ios => ios::theme(variant, font),
         DesignSystem::Fluent => fluent::theme(variant, font),
+        DesignSystem::Mono => mono::theme(variant, font),
     }
 }
 

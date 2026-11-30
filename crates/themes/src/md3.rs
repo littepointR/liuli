@@ -194,7 +194,10 @@ fn paint_md3_soft_ripple(
     let origin = canvas.state.ink_origin(sz);
     let ink = props.overlay_color;
     let alpha = ((6 * t) / 1000).clamp(1, 6) as u8;
+    #[cfg(feature = "surfaces")]
     canvas.radial_gradient(part.bounds, origin, r, ink, alpha, ink, 0, props.radius)?;
+    #[cfg(not(feature = "surfaces"))]
+    let _ = (part, origin, r, ink, alpha);
     Ok(PaintOverride::Default)
 }
 
@@ -203,18 +206,19 @@ pub static MD3_SOFT_RIPPLE_PAINTER: PartPainter = PartPainter(paint_md3_soft_rip
 /// MD3 expressive pill button part style: morphs `radius: 20 -> 8` on press + soft radial ripple.
 #[inline]
 pub const fn pill_button_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new()
-        .with_pressed_radius(8)
-        .with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
+    let s = WidgetPartStyle::new().with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER));
+    #[cfg(feature = "surfaces")]
+    let s = s.with_pressed_radius(8);
+    s
 }
 
 /// MD3 expressive filter/toggle chip part style: morphs `12 -> 20` on check, `12 -> 6` on press.
 #[inline]
 pub const fn morph_chip_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new()
-        .with_pressed_radius(6)
-        .with_checked_radius(20)
-        .with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
+    let s = WidgetPartStyle::new().with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER));
+    #[cfg(feature = "surfaces")]
+    let s = s.with_pressed_radius(6).with_checked_radius(20);
+    s
 }
 
 const MD3_SHAPE: Shape = Shape {

@@ -65,30 +65,35 @@ fn paint_fluent_reveal(
         return Ok(PaintOverride::Default);
     }
     let sz = canvas.size();
-    let r = props.radius.min(8);
-    // Fluent 2 top-lit elevation stroke (brighter top edge -> softer lower edge).
-    let is_dark = props.bg().is_some_and(crate::is_dark_color);
-    let top_rim = if is_dark {
-        rgb8(118, 122, 130)
-    } else {
-        rgb8(255, 255, 255)
-    };
-    let bot_rim = props.border_color().unwrap_or(rgb8(140, 144, 150));
-    canvas.gradient_border(part.bounds, top_rim, bot_rim, GRADIENT_VERTICAL, r, 1, 13)?;
-
-    // Fluent Reveal proximity border & subtle spotlight driven by hover_origin.
-    if let Some(ho) = canvas.hover_origin() {
-        let glow_rim = if is_dark {
-            rgb8(255, 255, 255)
+    #[cfg(feature = "surfaces")]
+    {
+        let r = props.radius.min(8);
+        // Fluent 2 top-lit elevation stroke (brighter top edge -> softer lower edge).
+        let is_dark = props.bg().is_some_and(crate::is_dark_color);
+        let top_rim = if is_dark {
+            rgb8(118, 122, 130)
         } else {
-            props.accent
+            rgb8(255, 255, 255)
         };
-        let rim_alpha = if canvas.state.hovered { 15 } else { 12 };
-        canvas.radial_border(part.bounds, ho, 72, glow_rim, rim_alpha, r, 1)?;
-        if canvas.state.hovered {
-            canvas.radial_gradient(part.bounds, ho, 60, glow_rim, 4, glow_rim, 0, r)?;
+        let bot_rim = props.border_color().unwrap_or(rgb8(140, 144, 150));
+        canvas.gradient_border(part.bounds, top_rim, bot_rim, GRADIENT_VERTICAL, r, 1, 13)?;
+
+        // Fluent Reveal proximity border & subtle spotlight driven by hover_origin.
+        if let Some(ho) = canvas.hover_origin() {
+            let glow_rim = if is_dark {
+                rgb8(255, 255, 255)
+            } else {
+                props.accent
+            };
+            let rim_alpha = if canvas.state.hovered { 15 } else { 12 };
+            canvas.radial_border(part.bounds, ho, 72, glow_rim, rim_alpha, r, 1)?;
+            if canvas.state.hovered {
+                canvas.radial_gradient(part.bounds, ho, 60, glow_rim, 4, glow_rim, 0, r)?;
+            }
         }
     }
+    #[cfg(not(feature = "surfaces"))]
+    let _ = part;
 
     // Selected nav item / toggle gets Fluent's characteristic 3px x 16px vertical pill accent.
     if props.checked() && sz.height >= 24 {
@@ -107,24 +112,29 @@ fn paint_fluent_control_stroke(
     if part.role != WidgetPart::Foreground {
         return Ok(PaintOverride::Default);
     }
-    let is_dark = props.bg().is_some_and(crate::is_dark_color);
-    let top_rim = if canvas.state.focused {
-        props.accent
-    } else if is_dark {
-        rgb8(130, 134, 144)
-    } else {
-        rgb8(255, 255, 255)
-    };
-    let bot_rim = props.border_color().unwrap_or(rgb8(152, 152, 160));
-    canvas.gradient_border(
-        part.bounds,
-        top_rim,
-        bot_rim,
-        GRADIENT_VERTICAL,
-        props.radius.min(8),
-        1,
-        14,
-    )?;
+    #[cfg(feature = "surfaces")]
+    {
+        let is_dark = props.bg().is_some_and(crate::is_dark_color);
+        let top_rim = if canvas.state.focused {
+            props.accent
+        } else if is_dark {
+            rgb8(130, 134, 144)
+        } else {
+            rgb8(255, 255, 255)
+        };
+        let bot_rim = props.border_color().unwrap_or(rgb8(152, 152, 160));
+        canvas.gradient_border(
+            part.bounds,
+            top_rim,
+            bot_rim,
+            GRADIENT_VERTICAL,
+            props.radius.min(8),
+            1,
+            14,
+        )?;
+    }
+    #[cfg(not(feature = "surfaces"))]
+    let _ = part;
     if canvas.state.focused {
         let sz = canvas.size();
         canvas.fill(

@@ -103,7 +103,10 @@ fn paint_md1_ink(
     } else {
         ((9 * t) / 1000).clamp(1, 9) as u8
     };
+    #[cfg(feature = "surfaces")]
     canvas.radial_gradient(part.bounds, origin, r, ink, alpha, ink, 0, props.radius)?;
+    #[cfg(not(feature = "surfaces"))]
+    let _ = (part, origin, r, ink, alpha);
     Ok(PaintOverride::Default)
 }
 

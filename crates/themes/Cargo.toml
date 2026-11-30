@@ -7,12 +7,13 @@ license.workspace = true
 description = "Complete optional MD1, MD2, MD3, iOS, and Fluent design systems built purely on public liuli APIs"
 
 [dependencies]
-liuli = { workspace = true, features = ["design-system"] }
-liuli-widgets = { version = "=1.0.0", path = "../widgets", features = ["design-system"] }
+liuli = { workspace = true, features = ["mono-design-system"] }
+liuli-widgets = { version = "=1.0.0", path = "../widgets", features = ["mono-design-system"] }
 
 [features]
-default = ["layers"]
-layers = ["liuli/layers"]
+default = ["surfaces", "layers"]
+surfaces = ["liuli/surfaces", "liuli-widgets/surfaces"]
+layers = ["surfaces", "liuli/layers"]
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "design-system", "layers"] }

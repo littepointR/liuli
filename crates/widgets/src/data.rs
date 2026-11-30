@@ -52,20 +52,21 @@ pub fn data_table(
             .ok_or(BuildError::InvalidRange)?
     };
     base_key.checked_add(end).ok_or(BuildError::InvalidRange)?;
-    let rh = u32::from(row_height.max(20));
+    let rh = u32::from(row_height.max(14));
+    let cell_pad = EdgeInsets::symmetric(if rh < 20 { 4 } else { 6 }, if rh < 20 { 0 } else { 2 });
     let table_props = NodeProps::new()
         .width(Length::Fill(1))
         .height(Length::Content)
         .bg(theme.surface)
-        .border(theme.border, 1)
-        .radius(theme.radius);
+        .border(theme.border, theme.shape.border_width.max(1))
+        .radius(theme.shape.radius_md);
     ui.column(Key(base_key), table_props, |tbl| {
         tbl.row(
             Key(base_key + 1),
             NodeProps::new()
                 .width(Length::Fill(1))
                 .height(Length::Px(rh))
-                .padding(EdgeInsets::symmetric(6, 2))
+                .padding(cell_pad)
                 .gap(4)
                 .bg(theme.surface_alt)
                 .align_cross(Align::Center),
@@ -95,19 +96,24 @@ pub fn data_table(
             } else {
                 theme.surface
             };
-            let row_fg = if is_sel { theme.background } else { theme.text };
+            let row_fg = if is_sel { theme.on_accent } else { theme.text };
             let rbase = base_key + first_row + (ri as u32) * stride;
             tbl.row(
                 Key(rbase),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Px(rh))
-                    .padding(EdgeInsets::symmetric(6, 2))
-                    .gap(4)
-                    .bg(row_bg)
-                    .align_cross(Align::Center)
-                    .focusable(true)
-                    .clickable(true),
+                NodeProps {
+                    focus_color: theme.focus,
+                    focus_ring: theme.interaction.focus,
+                    ..NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Px(rh))
+                        .padding(cell_pad)
+                        .gap(4)
+                        .bg(row_bg)
+                        .align_cross(Align::Center)
+                        .checked(is_sel)
+                        .focusable(true)
+                        .clickable(true)
+                },
                 |r| {
                     for (ci, col) in cols.iter().enumerate() {
                         let cell = row_cells.get(ci).copied().unwrap_or("");
@@ -186,7 +192,9 @@ pub fn paint_gauge(
     let track = props
         .bg()
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
-    let mono_track = track == props.accent || contrast_ratio_x10(track, props.accent) < 12;
+    let mono_track = track == props.accent
+        || contrast_ratio_x10(track, props.accent) < 12
+        || crate::canvas_ext::is_high_contrast_mono(track, props.fg);
 
     if mono_track {
         canvas.circle(Point::new(cx, cy), radius, None, Some(props.fg), 1)?;
@@ -194,12 +202,10 @@ pub fn paint_gauge(
         canvas.arc(Point::new(cx, cy), radius, 135, 270, stroke_w, true, track)?;
     }
     let sweep = if props.has_state_motion() {
-        ((270 * i64::from(canvas.state.anim_progress.clamp(0, 1000)) + 500) / 1000) as i16
+        ((270 * canvas.state.anim_progress.clamp(0, 1000) + 500) / 1000) as i16
     } else {
-        let span = i64::from(spec.max)
-            .saturating_sub(i64::from(spec.min))
-            .max(1);
-        let rel = (i64::from(spec.value.clamp(spec.min, spec.max)) - i64::from(spec.min)).max(0);
+        let span = spec.max.abs_diff(spec.min).max(1) as u32;
+        let rel = spec.value.clamp(spec.min, spec.max).abs_diff(spec.min) as u32;
         ((270 * rel + span / 2) / span) as i16
     };
     if sweep > 0 {
@@ -285,11 +291,12 @@ pub fn paint_bar_chart(
     let mono_series = series.len() > 1
         && (crate::canvas_ext::is_high_contrast_mono(bg, props.fg)
             || series.windows(2).all(|w| w[0].color == w[1].color));
-    let span = i64::from(max) - i64::from(min);
+    let span = (i32::from(max) - i32::from(min)) as u32;
     let group_w = (cw as i32 / groups as i32).max(2);
     let s_count = series.len() as i32;
     let bar_w = ((group_w - 2) / s_count).max(1) as u32;
     let base_y = pad + ch as i32;
+    let ch_clamped = ch.min(u16::MAX as u32);
 
     for g in 0..groups {
         let gx = pad + (g as i32) * group_w;
@@ -297,8 +304,8 @@ pub fn paint_bar_chart(
             let Some(&val) = s.values.get(g) else {
                 continue;
             };
-            let norm = i64::from(val.clamp(min, max)) - i64::from(min);
-            let bh = ((norm * i64::from(ch)) / span).clamp(1, i64::from(ch)) as u32;
+            let norm = (i32::from(val.clamp(min, max)) - i32::from(min)) as u32;
+            let bh = ((norm * ch_clamped) / span).clamp(1, ch_clamped);
             let bx = gx + (si as i32) * (bar_w as i32);
             let r = Rect::new(bx, base_y - bh as i32, bar_w, bh);
             if mono_series && si > 0 {
@@ -371,8 +378,10 @@ pub fn paint_multi_line_chart(
 
     let mono_series =
         series.len() > 1 && (high_contrast || series.windows(2).all(|w| w[0].color == w[1].color));
-    let span = i64::from(max) - i64::from(min);
+    let span = (i32::from(max) - i32::from(min)) as u32;
     let base_y = pad + ch as i32;
+    let cw_clamped = cw.min(u16::MAX as u32);
+    let ch_clamped = ch.min(u16::MAX as u32);
     for (si, s) in series.iter().enumerate() {
         let n = s.values.len();
         if n == 0 {
@@ -392,10 +401,11 @@ pub fn paint_multi_line_chart(
             let x = if n <= 1 {
                 pad + (cw as i32) / 2
             } else {
-                pad + ((i as i64 * i64::from(cw)) / (n as i64 - 1)) as i32
+                pad + (((i.min(u16::MAX as usize) as u32) * cw_clamped)
+                    / ((n - 1).min(u16::MAX as usize) as u32)) as i32
             };
-            let norm = i64::from(s.values[i].clamp(min, max)) - i64::from(min);
-            let y_off = ((norm * i64::from(ch)) / span).clamp(0, i64::from(ch)) as i32;
+            let norm = (i32::from(s.values[i].clamp(min, max)) - i32::from(min)) as u32;
+            let y_off = ((norm * ch_clamped) / span).clamp(0, ch_clamped) as i32;
             Point::new(x, base_y - y_off)
         };
         let mut prev = point_at(0);
@@ -568,12 +578,12 @@ impl<const N: usize> Animation for AnimatedSeries<N> {
         let next_cur = if !self.playback.running() {
             self.target
         } else {
-            let eased = i64::from(self.curve.sample(self.playback.progress()));
+            let eased = i32::from(self.curve.sample(self.playback.progress()));
             let mut out = self.current;
             for i in 0..N {
-                let d = i64::from(self.target[i]) - i64::from(self.from[i]);
-                out[i] = (i64::from(self.from[i]) + d * eased / 1000)
-                    .clamp(i64::from(i16::MIN), i64::from(i16::MAX))
+                let d = i32::from(self.target[i]) - i32::from(self.from[i]);
+                out[i] = (i32::from(self.from[i]) + d * eased / 1000)
+                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
                     as i16;
             }
             out

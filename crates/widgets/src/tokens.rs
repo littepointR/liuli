@@ -495,6 +495,16 @@ pub struct Density {
     pub toggle_width: u16,
 }
 
+pub const U545_DEFAULT_POINTS: [i16; 17] = [
+    0, 88, 248, 413, 558, 675, 765, 832, 881, 916, 942, 959, 972, 981, 987, 991, 1000,
+];
+pub const U545_BOUNCY_POINTS: [i16; 17] = [
+    0, 84, 260, 466, 661, 823, 944, 1023, 1067, 1083, 1082, 1070, 1053, 1036, 1021, 1009, 1000,
+];
+pub static U545_DEFAULT_CURVE: StyleCurve = StyleCurve::Samples(&U545_DEFAULT_POINTS);
+pub static U545_BOUNCY_CURVE: StyleCurve = StyleCurve::Samples(&U545_BOUNCY_POINTS);
+pub const MONO_SPRING_CURVE: StyleCurve = StyleCurve::Samples(&U545_BOUNCY_POINTS);
+
 impl Density {
     pub const MICRO: Self = Self {
         control_height: 16,
@@ -507,6 +517,19 @@ impl Density {
         progress_height: 8,
         sparkline_height: 28,
         toggle_width: 28,
+    };
+
+    pub const MONO_COMPACT: Self = Self {
+        control_height: 24,
+        spacing: 3,
+        pad_x: 6,
+        pad_y: 2,
+        card_pad: 5,
+        title_height: 18,
+        caption_height: 14,
+        progress_height: 7,
+        sparkline_height: 52,
+        toggle_width: 36,
     };
 
     pub const COMPACT: Self = Self {
@@ -614,6 +637,14 @@ impl Shape {
     pub const SHARP: Self = Self {
         radius_sm: 0,
         radius_md: 0,
+        radius_lg: 2,
+        border_width: 1,
+        elevated_border_width: 1,
+    };
+
+    pub const MONO: Self = Self {
+        radius_sm: 0,
+        radius_md: 1,
         radius_lg: 2,
         border_width: 1,
         elevated_border_width: 1,
@@ -879,6 +910,16 @@ impl ElevationScale {
         floating: ElevationLevel::new(0, 8, 12, 14),
     };
 
+    pub const MONO_DARK: Self = Self {
+        raised: ElevationLevel::new(2, 2, 0, 15).with_shadow_color(Some(rgb8(255, 255, 255))),
+        floating: ElevationLevel::new(3, 3, 0, 15).with_shadow_color(Some(rgb8(255, 255, 255))),
+    };
+
+    pub const MONO_LIGHT: Self = Self {
+        raised: ElevationLevel::new(2, 2, 0, 15).with_shadow_color(Some(rgb8(0, 0, 0))),
+        floating: ElevationLevel::new(3, 3, 0, 15).with_shadow_color(Some(rgb8(0, 0, 0))),
+    };
+
     #[inline]
     pub const fn with_raised(mut self, level: ElevationLevel) -> Self {
         self.raised = level;
@@ -1003,6 +1044,24 @@ impl InteractionStyle {
         press_surface: PressFeedback::Darken(2),
         press_accent: PressFeedback::Darken(3),
         modal_scrim_alpha: 10,
+    };
+
+    pub const MONO: Self = Self {
+        focus: FocusRingStyle {
+            enabled: true,
+            width: 1,
+            offset: 1,
+            rounded: false,
+        },
+        #[cfg(feature = "mono-design-system")]
+        press_surface: PressFeedback::None,
+        #[cfg(feature = "mono-design-system")]
+        press_accent: PressFeedback::None,
+        #[cfg(not(feature = "mono-design-system"))]
+        press_surface: PressFeedback::AccentTint(15),
+        #[cfg(not(feature = "mono-design-system"))]
+        press_accent: PressFeedback::Darken(15),
+        modal_scrim_alpha: 0,
     };
 
     #[inline]
@@ -1146,6 +1205,33 @@ impl Motion {
         press_depth_easing: Easing::Linear,
         toast_ms: 2500,
         flip_ms: 0,
+    };
+
+    pub const MONO: Self = Self {
+        reduced: false,
+        state_ms: 220,
+        state_curve: Some(&U545_BOUNCY_CURVE),
+        page: crate::transition::TransitionStyle {
+            kind: crate::TransitionKind::SlideLeft,
+            duration_ms: 210,
+            curve: Curve::Samples(&U545_BOUNCY_POINTS),
+        },
+        entrance: crate::transition::TransitionStyle {
+            kind: crate::TransitionKind::FloatUp,
+            duration_ms: 190,
+            curve: Curve::Samples(&U545_BOUNCY_POINTS),
+        },
+        exit: crate::transition::TransitionStyle::new(
+            crate::TransitionKind::SlideDown,
+            130,
+            Easing::EaseInCubic,
+        ),
+        toggle_easing: Easing::EaseOutBack,
+        press_depth_ms: 110,
+        press_depth_scale: 30,
+        press_depth_easing: Easing::EaseOutCubic,
+        toast_ms: 1800,
+        flip_ms: 360,
     };
 
     #[inline]
@@ -1300,6 +1386,19 @@ impl EffectsConfig {
         projection_3d: true,
     };
 
+    pub const MONO: Self = Self {
+        shadows: true,
+        max_shadow_blur: 0,
+        shadow_opacity_scale: 15,
+        press_depth: true,
+        elevation_tone: false,
+        glass_blur: false,
+        max_blur_radius: 0,
+        glass_tint: false,
+        group_opacity: false,
+        projection_3d: false,
+    };
+
     #[inline]
     pub const fn from_tier(tier: EffectTier) -> Self {
         match tier {
@@ -1404,6 +1503,215 @@ pub struct ComponentParts {
     pub sparkline: WidgetPartStyle,
 }
 
+#[cfg(feature = "mono-design-system")]
+#[inline]
+fn mono_fg_bg(accent: Rgb565) -> (Rgb565, Rgb565) {
+    if relative_luminance_scaled(accent) >= 500 {
+        (rgb8(255, 255, 255), rgb8(0, 0, 0))
+    } else {
+        (rgb8(0, 0, 0), rgb8(255, 255, 255))
+    }
+}
+
+#[cfg(feature = "mono-design-system")]
+fn paint_mono_button(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role != WidgetPart::Foreground || !props.enabled() {
+        return Ok(PaintOverride::Default);
+    }
+    let raw_p = canvas.state_progress_unclamped(MotionState::Pressed);
+    let active_p = if canvas.state.pressed && raw_p <= 0 {
+        1000
+    } else {
+        raw_p
+    };
+    if active_p <= 0 {
+        return Ok(PaintOverride::Default);
+    }
+    let sz = canvas.size();
+    if sz.width < 6 || sz.height < 4 {
+        return Ok(PaintOverride::Default);
+    }
+    let max_ix = ((sz.width.saturating_sub(4)) / 2).min(4) as i32;
+    let inset_x = ((active_p.clamp(0, 2000) * max_ix + 500) / 1000).clamp(1, max_ix.max(1)) as u32;
+    let inset_y = if sz.height > 8 { 1 } else { 0 };
+    let r = Rect::new(0, 0, sz.width, sz.height).inset(inset_x, inset_y, inset_x, inset_y);
+    canvas.invert_rounded_rect(r, props.radius.min(2))?;
+    Ok(PaintOverride::Handled)
+}
+
+#[cfg(feature = "mono-design-system")]
+fn paint_mono_toggle(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role != WidgetPart::Main {
+        return Ok(PaintOverride::Default);
+    }
+    let sz = canvas.size();
+    if sz.width < 10 || sz.height < 8 {
+        return Ok(PaintOverride::Default);
+    }
+    let (fg, bg) = mono_fg_bg(props.accent);
+    let r = props.radius.min((sz.height / 2) as u8).min(3);
+    canvas.rounded_rect(Rect::new(0, 0, sz.width, sz.height), bg, r, Some(fg), 1)?;
+    let moat = Rect::new(0, 0, sz.width, sz.height).inset(2, 2, 2, 2);
+    let thumb_w = (moat.w / 2).clamp(4, moat.w) as i32;
+    let off_l = moat.x;
+    let off_r = off_l + thumb_w;
+    let on_r = moat.x.saturating_add_unsigned(moat.w);
+    let on_l = on_r - thumb_w;
+    let raw_p = if props.has_state_motion() {
+        canvas.state_progress_unclamped(MotionState::Checked)
+    } else if canvas.state.checked {
+        1000
+    } else {
+        0
+    };
+    let clamped = raw_p.clamp(0, 1000);
+    let (u_l, u_r) = if canvas.state.checked {
+        ((clamped * clamped) / 1000, raw_p)
+    } else {
+        let rem = 1000 - clamped;
+        (raw_p, 1000 - (rem * rem) / 1000)
+    };
+    let lerp = |a: i32, b: i32, u: i32| -> i32 {
+        a + ((b - a).clamp(-32767, 32767) * u.clamp(-2000, 2000) + 500) / 1000
+    };
+    let max_x = (sz.width as i32 - 1).max(2);
+    let x0 = lerp(off_l, on_l, u_l).clamp(1, max_x - 3);
+    let x1 = lerp(off_r, on_r, u_r).clamp(x0 + 3, max_x);
+    let press_y = u32::from(canvas.state.pressed && moat.h > 6);
+    let thumb = Rect::new(
+        x0,
+        moat.y + press_y as i32,
+        (x1 - x0) as u32,
+        moat.h.saturating_sub(press_y * 2),
+    );
+    let thumb_r = if thumb.h >= 6 { 1 } else { 0 };
+    if raw_p >= 500 {
+        canvas.rounded_rect(thumb, fg, thumb_r, None, 0)?;
+        if thumb.w >= 7 && thumb.h >= 6 {
+            let grip = Rect::new(thumb.x + (thumb.w as i32) / 2, thumb.y + 2, 1, thumb.h - 4);
+            canvas.fill(grip, bg)?;
+        }
+    } else {
+        canvas.rounded_rect(thumb, bg, thumb_r, Some(fg), 1)?;
+    }
+    Ok(PaintOverride::Handled)
+}
+
+#[cfg(feature = "mono-design-system")]
+fn paint_mono_slider(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role != WidgetPart::Main {
+        return Ok(PaintOverride::Default);
+    }
+    let sz = canvas.size();
+    if sz.width < 12 || sz.height < 6 {
+        return Ok(PaintOverride::Default);
+    }
+    let (fg, bg) = mono_fg_bg(props.accent);
+    let kw = (sz.width / 3).min(7).max(4);
+    let kh = sz.height.saturating_sub(4).clamp(8, 16);
+    let track_h = sz.height.saturating_sub(2).min(7).max(5);
+    let track_y = ((sz.height - track_h) / 2) as i32;
+    let pad_x = (kw / 2 + 1) as i32;
+    let usable_w = sz.width.saturating_sub(kw + 2);
+    let min = props.min;
+    let max = props.max.max(min);
+    let span = u32::from(max.abs_diff(min)).max(1);
+    let rel = u32::from(props.value.clamp(min, max).abs_diff(min));
+    let exact_pm = crate::controls::scale_permille_u32(rel, span);
+    let raw_p = if props.has_state_motion() {
+        canvas.state_progress_unclamped(MotionState::Value)
+    } else {
+        exact_pm
+    };
+    if usable_w > 0 {
+        let outer = Rect::new(pad_x, track_y, usable_w, track_h);
+        canvas.rounded_rect(outer, bg, 1, Some(fg), 1)?;
+        let inner = outer.inset(2, 2, 2, 2);
+        if !inner.is_empty() {
+            let iw = inner.w.min(u16::MAX as u32) as i32;
+            let fill_w = ((iw * raw_p.clamp(0, 1000) + 500) / 1000).clamp(0, iw) as u32;
+            if fill_w > 0 {
+                canvas.fill(Rect::new(inner.x, inner.y, fill_w, inner.h), fg)?;
+            }
+        }
+    }
+    let uw = usable_w.min(u16::MAX as u32) as i32;
+    let cx = (pad_x + ((uw * raw_p.clamp(-1000, 2000) + 500) / 1000))
+        .clamp((kw / 2) as i32, sz.width as i32 - ((kw + 1) / 2) as i32);
+    let knob = Rect::new(cx - (kw / 2) as i32, ((sz.height - kh) / 2) as i32, kw, kh);
+    let bw = if canvas.state.editing { 2 } else { 1 };
+    canvas.rounded_rect(knob, bg, 1, Some(fg), bw)?;
+    if knob.w >= 5 && knob.h >= 6 {
+        canvas.fill(Rect::new(cx, knob.y + 2, 1, knob.h - 4), fg)?;
+    }
+    Ok(PaintOverride::Handled)
+}
+
+#[cfg(feature = "mono-design-system")]
+fn paint_mono_progress(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role != WidgetPart::Main {
+        return Ok(PaintOverride::Default);
+    }
+    let sz = canvas.size();
+    if sz.width < 6 || sz.height < 4 {
+        return Ok(PaintOverride::Default);
+    }
+    let (fg, bg) = mono_fg_bg(props.accent);
+    let outer = Rect::new(0, 0, sz.width, sz.height);
+    let r = if sz.height >= 6 {
+        props.radius.min(1)
+    } else {
+        0
+    };
+    canvas.rounded_rect(outer, bg, r, Some(fg), 1)?;
+    let moat = if sz.width > 6 && sz.height > 4 { 2 } else { 1 };
+    let inner = outer.inset(moat, moat, moat, moat);
+    if !inner.is_empty() {
+        let min = props.min;
+        let max = props.max;
+        let raw_p = if min >= max {
+            1000
+        } else if props.has_state_motion() {
+            canvas.state_progress_unclamped(MotionState::Value)
+        } else {
+            let span = u32::from(max.abs_diff(min));
+            let rel = u32::from(props.value.clamp(min, max).abs_diff(min));
+            crate::controls::scale_permille_u32(rel, span)
+        };
+        let iw = inner.w.min(u16::MAX as u32) as i32;
+        let fill_w = ((iw * raw_p.clamp(0, 1000) + 500) / 1000).clamp(0, iw) as u32;
+        if fill_w > 0 {
+            canvas.fill(Rect::new(inner.x, inner.y, fill_w, inner.h), fg)?;
+        }
+    }
+    Ok(PaintOverride::Handled)
+}
+
+#[cfg(feature = "mono-design-system")]
+static MONO_BUTTON_PAINTER: PartPainter = PartPainter(paint_mono_button);
+#[cfg(feature = "mono-design-system")]
+static MONO_TOGGLE_PAINTER: PartPainter = PartPainter(paint_mono_toggle);
+#[cfg(feature = "mono-design-system")]
+static MONO_SLIDER_PAINTER: PartPainter = PartPainter(paint_mono_slider);
+#[cfg(feature = "mono-design-system")]
+static MONO_PROGRESS_PAINTER: PartPainter = PartPainter(paint_mono_progress);
+
 impl ComponentParts {
     pub const DEFAULT: Self = Self {
         rules: &[],
@@ -1415,6 +1723,76 @@ impl ComponentParts {
         scrollbar: WidgetPartStyle::ZERO,
         sparkline: WidgetPartStyle::ZERO,
     };
+
+    /// Compact, U545-inspired 1-bit monochrome part stylesheet and spring/XOR painters.
+    pub const fn mono_const(dark: bool) -> Self {
+        let fg = if dark {
+            rgb8(255, 255, 255)
+        } else {
+            rgb8(0, 0, 0)
+        };
+        let bg = if dark {
+            rgb8(0, 0, 0)
+        } else {
+            rgb8(255, 255, 255)
+        };
+        let tab = WidgetPartStyle::new()
+            .with_indicator_layout(IndicatorLayout {
+                shape: IndicatorShape::Invert,
+                span: IndicatorSpan::Control,
+                thickness: 0,
+                edge_offset: 1,
+            })
+            .with_indicator_inset(1)
+            .with_indicator_radius(1)
+            .with_track_size(1)
+            .with_indicator_color(fg)
+            .with_track_color(fg)
+            .with_indicator_motion(IndicatorMotion::Slide);
+        let button = WidgetPartStyle::new();
+        let toggle = WidgetPartStyle::new()
+            .with_track_radius(2)
+            .with_track_border(fg, 1)
+            .with_knob_color(bg)
+            .with_knob_border(fg, 1)
+            .with_knob_radius(1);
+        let slider = WidgetPartStyle::new()
+            .with_track_size(6)
+            .with_track_radius(1)
+            .with_track_border(fg, 1)
+            .with_knob_size(7, 14)
+            .with_knob_radius(1)
+            .with_knob_color(bg)
+            .with_knob_border(fg, 1);
+        let progress = WidgetPartStyle::new()
+            .with_track_radius(1)
+            .with_track_border(fg, 1)
+            .with_indicator_inset(2)
+            .with_indicator_color(fg);
+        #[cfg(feature = "mono-design-system")]
+        let (button, toggle, slider, progress) = (
+            button.with_painter(Some(&MONO_BUTTON_PAINTER)),
+            toggle.with_painter(Some(&MONO_TOGGLE_PAINTER)),
+            slider.with_painter(Some(&MONO_SLIDER_PAINTER)),
+            progress.with_painter(Some(&MONO_PROGRESS_PAINTER)),
+        );
+        Self {
+            rules: &[],
+            tab,
+            button,
+            toggle,
+            slider,
+            progress,
+            scrollbar: WidgetPartStyle::new()
+                .with_knob_size(2, 12)
+                .with_knob_radius(0)
+                .with_knob_color(fg),
+            sparkline: WidgetPartStyle::new().with_sparkline_width(1),
+        }
+    }
+
+    pub const MONO_DARK: Self = Self::mono_const(true);
+    pub const MONO_LIGHT: Self = Self::mono_const(false);
 
     /// Install a theme stylesheet. Matching rules are merged in declaration order.
     pub const fn with_rules(mut self, rules: &'static [PartRule]) -> Self {

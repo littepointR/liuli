@@ -154,8 +154,8 @@ pub fn draw_dashed_line(
     let min_cycle = ((len / 12).max(2)).min(255) as i32;
     let point_at = |t: i32| -> Point {
         Point::new(
-            p0.x + ((i64::from(dx) * i64::from(t) + i64::from(len / 2)) / i64::from(len)) as i32,
-            p0.y + ((i64::from(dy) * i64::from(t) + i64::from(len / 2)) / i64::from(len)) as i32,
+            p0.x + (dx.clamp(-32767, 32767) * t.min(32767) + len / 2) / len,
+            p0.y + (dy.clamp(-32767, 32767) * t.min(32767) + len / 2) / len,
         )
     };
 

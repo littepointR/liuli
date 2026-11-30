@@ -175,52 +175,94 @@ impl Theme {
         EffectsConfig::GLASS,
     );
 
-    pub const MONO_DARK: Self = Self::from_parts(
+    pub const MONO_DARK: Self = Self::from_parts_and_components(
         StyleSource::named("Theme::MONO_DARK"),
         ThemePreset::Industrial,
         ColorScheme::MONO_DARK,
         Density::MICRO,
         Shape::SHARP,
         Typography::COMPACT_CAPTIONS,
-        ElevationScale::DARK,
+        ElevationScale::MONO_DARK,
         GlassStyle::TINT_ONLY,
-        InteractionStyle::DARK
-            .with_press_surface(PressFeedback::None)
-            .with_press_accent(PressFeedback::None),
-        Motion::SNAPPY,
-        EffectsConfig::FLAT,
+        InteractionStyle::MONO,
+        Motion::MONO,
+        EffectsConfig::MONO,
+        ComponentParts::MONO_DARK,
     );
 
-    pub const MONO_LIGHT: Self = Self::from_parts(
+    pub const MONO_LIGHT: Self = Self::from_parts_and_components(
         StyleSource::named("Theme::MONO_LIGHT"),
         ThemePreset::Industrial,
         ColorScheme::MONO_LIGHT,
         Density::MICRO,
         Shape::SHARP,
         Typography::COMPACT_CAPTIONS,
-        ElevationScale::LIGHT,
+        ElevationScale::MONO_LIGHT,
         GlassStyle::TINT_ONLY,
-        InteractionStyle::LIGHT
-            .with_press_surface(PressFeedback::None)
-            .with_press_accent(PressFeedback::None),
-        Motion::SNAPPY,
-        EffectsConfig::FLAT,
+        InteractionStyle::MONO,
+        Motion::MONO,
+        EffectsConfig::MONO,
+        ComponentParts::MONO_LIGHT,
     );
 
-    pub const EINK_LIGHT: Self = Self::from_parts(
+    pub const MONO_COMPACT_DARK: Self = Self::from_parts_and_components(
+        StyleSource::named("Theme::MONO_COMPACT_DARK"),
+        ThemePreset::Industrial,
+        ColorScheme::MONO_DARK,
+        Density::MONO_COMPACT,
+        Shape::MONO,
+        Typography::COMPACT_CAPTIONS,
+        ElevationScale::MONO_DARK,
+        GlassStyle::TINT_ONLY,
+        InteractionStyle::MONO,
+        Motion::MONO,
+        EffectsConfig::MONO,
+        ComponentParts::MONO_DARK,
+    );
+
+    pub const MONO_COMPACT_LIGHT: Self = Self::from_parts_and_components(
+        StyleSource::named("Theme::MONO_COMPACT_LIGHT"),
+        ThemePreset::Industrial,
+        ColorScheme::MONO_LIGHT,
+        Density::MONO_COMPACT,
+        Shape::MONO,
+        Typography::COMPACT_CAPTIONS,
+        ElevationScale::MONO_LIGHT,
+        GlassStyle::TINT_ONLY,
+        InteractionStyle::MONO,
+        Motion::MONO,
+        EffectsConfig::MONO,
+        ComponentParts::MONO_LIGHT,
+    );
+
+    #[inline]
+    pub const fn mono_for_viewport(size: Size, dark: bool) -> Self {
+        if crate::ViewportClass::from_size(size).is_micro() {
+            if dark {
+                Self::MONO_DARK
+            } else {
+                Self::MONO_LIGHT
+            }
+        } else if dark {
+            Self::MONO_COMPACT_DARK
+        } else {
+            Self::MONO_COMPACT_LIGHT
+        }
+    }
+
+    pub const EINK_LIGHT: Self = Self::from_parts_and_components(
         StyleSource::named("Theme::EINK_LIGHT"),
         ThemePreset::Industrial,
         ColorScheme::MONO_LIGHT,
         Density::COMPACT,
         Shape::SHARP,
         Typography::COMPACT_CAPTIONS,
-        ElevationScale::LIGHT,
+        ElevationScale::MONO_LIGHT,
         GlassStyle::TINT_ONLY,
-        InteractionStyle::LIGHT
-            .with_press_surface(PressFeedback::None)
-            .with_press_accent(PressFeedback::None),
+        InteractionStyle::MONO,
         Motion::REDUCED,
         EffectsConfig::FLAT,
+        ComponentParts::MONO_LIGHT,
     );
 
     #[inline]
@@ -268,18 +310,24 @@ impl Theme {
                 self.with_colors(c)
             }
             ColorMode::Monochrome1Bit => {
-                let target_colors = if self.is_dark {
+                let dark = self.is_dark;
+                let target_colors = if dark {
                     ColorScheme::MONO_DARK
                 } else {
                     ColorScheme::MONO_LIGHT
                 };
+                let mut motion = Motion::MONO;
+                motion.reduced = self.motion.reduced;
                 self.with_colors(target_colors)
-                    .with_effects(EffectsConfig::FLAT)
-                    .with_interaction(
-                        self.interaction
-                            .with_press_surface(PressFeedback::None)
-                            .with_press_accent(PressFeedback::None),
-                    )
+                    .with_effects(EffectsConfig::MONO)
+                    .with_elevations(if dark {
+                        ElevationScale::MONO_DARK
+                    } else {
+                        ElevationScale::MONO_LIGHT
+                    })
+                    .with_motion(motion)
+                    .with_parts(ComponentParts::mono_const(dark))
+                    .with_interaction(InteractionStyle::MONO)
             }
         }
     }
@@ -329,6 +377,38 @@ impl Theme {
         motion: Motion,
         effects: EffectsConfig,
     ) -> Self {
+        Self::from_parts_and_components(
+            source,
+            preset,
+            colors,
+            density,
+            shape,
+            typography,
+            elevations,
+            glass,
+            interaction,
+            motion,
+            effects,
+            ComponentParts::DEFAULT,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    pub const fn from_parts_and_components(
+        source: StyleSource,
+        preset: ThemePreset,
+        colors: ColorScheme,
+        density: Density,
+        shape: Shape,
+        typography: Typography,
+        elevations: ElevationScale,
+        glass: GlassStyle,
+        interaction: InteractionStyle,
+        motion: Motion,
+        effects: EffectsConfig,
+        parts: ComponentParts,
+    ) -> Self {
         Self {
             source,
             background: colors.background,
@@ -358,7 +438,7 @@ impl Theme {
             interaction,
             motion,
             effects,
-            parts: ComponentParts::DEFAULT,
+            parts,
         }
     }
 
@@ -651,7 +731,10 @@ impl Theme {
     }
 
     fn resolved_shadow(self, height: Elevation) -> Option<Shadow> {
-        if !self.effects.shadows || self.effects.shadow_opacity_scale == 0 {
+        if !liuli::core::capacity::SHADOWS
+            || !self.effects.shadows
+            || self.effects.shadow_opacity_scale == 0
+        {
             return None;
         }
         let level = self.elevation_level(height)?;
@@ -720,7 +803,7 @@ impl Theme {
 
         let mut effect = SurfaceStyle::FLAT;
         if let Some(shadow) = spec.shadow_override {
-            if self.effects.shadows {
+            if self.effects.shadows && liuli::core::capacity::SHADOWS {
                 effect = effect.with_shadow(Shadow {
                     blur: shadow.blur.min(self.effects.max_shadow_blur),
                     opacity: ((u16::from(shadow.opacity.min(15))
@@ -899,7 +982,11 @@ impl Theme {
                 fg: self.accent,
                 border_color: Some(self.accent),
                 border_width: self.shape.border_width,
-                press_feedback: PressFeedback::AccentTint(4),
+                press_feedback: if self.is_monochrome() {
+                    self.interaction.press_surface
+                } else {
+                    PressFeedback::AccentTint(4)
+                },
                 ..base
             },
             ButtonVariant::Ghost => NodeProps {
@@ -907,7 +994,11 @@ impl Theme {
                 fg: self.text,
                 border_color: None,
                 border_width: 0,
-                press_feedback: PressFeedback::AccentTint(3),
+                press_feedback: if self.is_monochrome() {
+                    self.interaction.press_surface
+                } else {
+                    PressFeedback::AccentTint(3)
+                },
                 ..base
             },
             ButtonVariant::Danger => NodeProps {

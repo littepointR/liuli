@@ -224,3 +224,143 @@ impl Animation for SwipeDismiss {
         self.drag_offset_px = self.spring.value() as i16;
     }
 }
+
+/// Dual-edge U545 spring selection cursor (`DEFAULT` trailing edge + `BOUNCY` leading edge + inward press squeeze).
+///
+/// Tracks `start` and `end` independently so moving the cursor stretches mid-flight,
+/// bounces softly at settle, and preserves both position and velocity on rapid reversal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpringCursor {
+    start: SpringDetents<1>,
+    end: SpringDetents<1>,
+    press: SpringDetents<1>,
+}
+
+impl SpringCursor {
+    #[inline]
+    pub const fn new(initial_pos: i16, initial_len: u16) -> Self {
+        let pos = initial_pos as i32;
+        let end = pos.saturating_add(initial_len as i32);
+        Self {
+            start: SpringDetents::new([pos], 0).with_config(SpringConfig::DEFAULT),
+            end: SpringDetents::new([end], 0).with_config(SpringConfig::BOUNCY),
+            press: SpringDetents::new([0], 0).with_config(SpringConfig::DEFAULT),
+        }
+    }
+
+    /// Snap immediately without spring animation.
+    pub fn snap(&mut self, pos: i16, len: u16, now: InstantMs) {
+        let p = i32::from(pos);
+        let e = p.saturating_add(i32::from(len));
+        self.start.set_detents([p]);
+        self.start.set_drag(p);
+        self.end.set_detents([e]);
+        self.end.set_drag(e);
+        self.press.set_detents([0]);
+        self.press.set_drag(0);
+        let _ = now;
+    }
+
+    /// Retarget cursor edges smoothly (`BOUNCY` leading edge, `DEFAULT` trailing edge),
+    /// preserving live position and velocity on mid-flight reversals.
+    pub fn aim(&mut self, pos: i16, len: u16, now: InstantMs) {
+        let p = i32::from(pos);
+        let e = p.saturating_add(i32::from(len));
+        self.start.advance(now);
+        self.end.advance(now);
+        if p >= self.start.value() {
+            self.start.set_config(SpringConfig::DEFAULT);
+            self.end.set_config(SpringConfig::BOUNCY);
+        } else {
+            self.start.set_config(SpringConfig::BOUNCY);
+            self.end.set_config(SpringConfig::DEFAULT);
+        }
+        self.start.follow(p, now);
+        self.end.follow(e, now);
+    }
+
+    /// Trigger inward horizontal squeeze (`0..=4 px`) on press and spring back on release.
+    pub fn set_pressed(&mut self, pressed: bool, now: InstantMs) {
+        self.press.follow(if pressed { 4 } else { 0 }, now);
+    }
+
+    #[inline]
+    pub const fn is_settling(&self) -> bool {
+        self.start.is_settling() || self.end.is_settling() || self.press.is_settling()
+    }
+
+    /// Return current cursor `(origin, extent)` with inward press contraction applied.
+    pub fn span(&self) -> (i16, u16) {
+        let s = self.start.value();
+        let e = self.end.value();
+        let lo = s.min(e);
+        let hi = s.max(e);
+        let raw_w = (hi - lo).max(2);
+        let squeeze = self.press.value().clamp(0, (raw_w - 2) / 2);
+        let origin = lo
+            .saturating_add(squeeze)
+            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        let extent = (raw_w - squeeze * 2).clamp(2, i32::from(u16::MAX)) as u16;
+        (origin, extent)
+    }
+
+    /// Draw the live cursor onto `canvas` using bitwise XOR inversion (`INVERT_ALPHA`).
+    pub fn paint_invert(
+        &self,
+        cross_origin: i32,
+        cross_extent: u32,
+        horizontal: bool,
+        radius: u8,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        if cross_extent == 0 {
+            return Ok(());
+        }
+        let (origin, extent) = self.span();
+        let rect = if horizontal {
+            Rect::new(
+                i32::from(origin),
+                cross_origin,
+                u32::from(extent),
+                cross_extent,
+            )
+        } else {
+            Rect::new(
+                cross_origin,
+                i32::from(origin),
+                cross_extent,
+                u32::from(extent),
+            )
+        };
+        canvas.invert_rounded_rect(rect, radius)
+    }
+}
+
+impl Animation for SpringCursor {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let a = self.start.advance(now);
+        let b = self.end.advance(now);
+        let c = self.press.advance(now);
+        a || b || c
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        let mut earliest: Option<InstantMs> = None;
+        for w in [
+            self.start.next_wakeup(now),
+            self.end.next_wakeup(now),
+            self.press.next_wakeup(now),
+        ] {
+            if let NextWakeup::At(t) = w {
+                earliest = Some(earliest.map_or(t, |cur| cur.min(t)));
+            }
+        }
+        earliest.map_or(NextWakeup::OnEvent, NextWakeup::At)
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        self.start.cancel(now);
+        self.end.cancel(now);
+        self.press.cancel(now);
+    }
+}

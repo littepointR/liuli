@@ -333,7 +333,7 @@ impl OverlayPresence {
 
     const fn paired_exit_easing(enter: Easing) -> Easing {
         match enter {
-            Easing::EaseOutCubic => Easing::EaseInCubic,
+            Easing::EaseOutCubic | Easing::EaseOutBack => Easing::EaseInCubic,
             Easing::EaseOutQuad => Easing::EaseInQuad,
             Easing::EaseInCubic => Easing::EaseOutCubic,
             Easing::EaseInQuad => Easing::EaseOutQuad,

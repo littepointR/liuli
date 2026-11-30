@@ -510,3 +510,122 @@ fn keyboard_nav_and_rotary_adjust_operate_without_touch() {
     app.step(InstantMs(t), Some(RawInput::Back), true).unwrap();
     assert_eq!(app.engine().model().page, ShowcasePage::Overview);
 }
+
+#[test]
+fn mono_design_system_xor_tabs_spring_controls_and_1bit_contrast() {
+    for viewport in [Size::new(240, 536), Size::new(800, 480)] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ThemeShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::new(viewport, FontId::Body16),
+            font_set(),
+            viewport,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        app.engine_mut().set_layer_budget(2 * 1024 * 1024).unwrap();
+
+        let mut t = 10u64;
+        for variant in [ThemeVariant::Dark, ThemeVariant::Light] {
+            t += 20;
+            app.message(InstantMs(t), ShowcaseMsg::SetVariant(variant), true)
+                .unwrap();
+            t += 20;
+            app.message(
+                InstantMs(t),
+                ShowcaseMsg::SelectSystem(DesignSystem::Mono),
+                true,
+            )
+            .unwrap();
+
+            assert!(
+                app.screen()
+                    .words()
+                    .iter()
+                    .all(|&p| ((p >> 11) & 0x1F) == (p & 0x1F)),
+                "Mono {variant:?} at {viewport:?} must render zero chroma pixels"
+            );
+
+            // Press Primary button -> XOR spring squeeze alters pixels mid-press, release increments click
+            let p_btn = app
+                .engine()
+                .active_tree()
+                .node_by_key(KEY_PRIMARY_BTN)
+                .unwrap()
+                .layout_rect;
+            let before_press = app.screen().words().to_vec();
+            let before_clicks = app.engine().model().primary_clicks;
+            t += 16;
+            app.step(
+                InstantMs(t),
+                Some(RawInput::PointerDown {
+                    id: PointerId(1),
+                    pos: rect_center(p_btn),
+                }),
+                true,
+            )
+            .unwrap();
+            t += 48;
+            app.step(InstantMs(t), None, true).unwrap();
+            assert_ne!(before_press, app.screen().words());
+            t += 16;
+            app.step(
+                InstantMs(t),
+                Some(RawInput::PointerUp {
+                    id: PointerId(1),
+                    pos: rect_center(p_btn),
+                }),
+                true,
+            )
+            .unwrap();
+            assert_eq!(app.engine().model().primary_clicks, before_clicks + 1);
+            t += 240;
+            app.step(InstantMs(t), None, true).unwrap();
+
+            // Switch Overview -> Forms: IndicatorShape::Invert slides across tab labels smoothly
+            let forms_tab = app
+                .engine()
+                .active_tree()
+                .node_by_key(KEY_TAB_FORMS)
+                .unwrap()
+                .layout_rect;
+            tap(&mut app, &mut t, rect_center(forms_tab));
+            assert_eq!(app.engine().model().page, ShowcasePage::Forms);
+            t += 48;
+            app.step(InstantMs(t), None, true).unwrap();
+            let mid_slide = app.screen().words().to_vec();
+            t += 240;
+            app.step(InstantMs(t), None, true).unwrap();
+            assert_ne!(mid_slide, app.screen().words());
+
+            // Focus Slider via keyboard and step with Adjust; verify spring motion + OnEvent settle
+            let sl_r = app
+                .engine()
+                .active_tree()
+                .node_by_key(KEY_SLIDER)
+                .unwrap()
+                .layout_rect;
+            let frac = if variant.is_dark() { 4 } else { 1 };
+            let sl_target = Point::new(sl_r.x + (sl_r.w as i32 * frac / 5), rect_center(sl_r).y);
+            let old_val = app.engine().model().slider_value;
+            tap(&mut app, &mut t, sl_target);
+            assert_ne!(app.engine().model().slider_value, old_val);
+            t += 260;
+            app.step(InstantMs(t), None, true).unwrap();
+            assert_eq!(app.engine().wakeup(InstantMs(t)), NextWakeup::OnEvent);
+
+            // Switch back to Overview for clean variant loop
+            let ov_tab = app
+                .engine()
+                .active_tree()
+                .node_by_key(KEY_TAB_OVERVIEW)
+                .unwrap()
+                .layout_rect;
+            tap(&mut app, &mut t, rect_center(ov_tab));
+            t += 260;
+            app.step(InstantMs(t), None, true).unwrap();
+            assert_eq!(app.engine().wakeup(InstantMs(t)), NextWakeup::OnEvent);
+        }
+    }
+}

@@ -8,21 +8,31 @@ use crate::Theme;
 fn floating_surface(theme: Theme, corner_radii: Option<CornerRadii>) -> SurfaceStyle {
     let mut style = SurfaceStyle::FLAT;
     if liuli::core::capacity::SHADOWS && theme.effects.shadows {
-        let key_shadow = Shadow {
-            color: theme.colors.overlay,
-            x: 0,
-            y: 3,
-            blur: 8,
-            opacity: 5,
-        };
-        let ambient = Shadow {
-            color: theme.colors.overlay,
-            x: 0,
-            y: 1,
-            blur: 3,
-            opacity: 3,
-        };
-        style = style.with_dual_shadow(key_shadow, ambient);
+        if theme.is_monochrome() {
+            style = style.with_shadow(Shadow {
+                color: theme.border,
+                x: 2,
+                y: 2,
+                blur: 0,
+                opacity: 15,
+            });
+        } else {
+            let key_shadow = Shadow {
+                color: theme.colors.overlay,
+                x: 0,
+                y: 3,
+                blur: 8,
+                opacity: 5,
+            };
+            let ambient = Shadow {
+                color: theme.colors.overlay,
+                x: 0,
+                y: 1,
+                blur: 3,
+                opacity: 3,
+            };
+            style = style.with_dual_shadow(key_shadow, ambient);
+        }
     }
     let _ = corner_radii;
     style
@@ -52,7 +62,7 @@ where
         .width(Length::Content)
         .height(Length::Content)
         .enabled(enabled)
-        .padding(EdgeInsets::all(theme.density.pad_y.max(4)))
+        .padding(EdgeInsets::all(theme.density.pad_y.clamp(2, 4)))
         .gap(theme.spacing.min(6))
         .bg(theme.colors.surface_floating)
         .border(theme.colors.border_strong, theme.shape.border_width.max(1))
@@ -131,7 +141,11 @@ fn anchored_dropdown_inner(
         keys[0],
         NodeProps {
             text: current,
-            icon: IconKind::ChevronRight,
+            icon: if viewport_width < 160 {
+                IconKind::None
+            } else {
+                IconKind::ChevronRight
+            },
             text_align: TextAlign::Start,
             ..theme.button(crate::ButtonVariant::Surface)
         },
@@ -139,7 +153,7 @@ fn anchored_dropdown_inner(
 
     let mounted = state.open || presence.is_some_and(crate::OverlayPresence::is_mounted);
     if ui.optional(mounted) && !options.is_empty() {
-        let max_w = viewport_width.saturating_sub(16).clamp(120, 280);
+        let max_w = viewport_width.saturating_sub(8).clamp(64, 280);
         let anchor = AnchorSpec {
             target: keys[0],
             placement: AnchorPlacement::BottomStart,
@@ -160,13 +174,18 @@ fn anchored_dropdown_inner(
             max_w,
             theme,
             |portal| {
-                let item_h = u32::from(theme.density.control_height.saturating_sub(2).max(24));
+                let micro = theme.density.control_height <= 18;
+                let item_h = u32::from(if micro {
+                    12
+                } else {
+                    theme.density.control_height.saturating_sub(2).max(22)
+                });
                 portal.column(
                     keys[2],
                     NodeProps {
                         width: Length::Fill(1),
                         height: Length::Content,
-                        gap: 2,
+                        gap: if micro { 1 } else { 2 },
                         align_cross: Align::Stretch,
                         ..NodeProps::new()
                     },
@@ -178,17 +197,23 @@ fn anchored_dropdown_inner(
                                 NodeProps {
                                     width: Length::Fill(1),
                                     height: Length::Px(item_h),
-                                    padding: EdgeInsets::symmetric(theme.density.pad_x, 2),
+                                    padding: EdgeInsets::symmetric(
+                                        theme.density.pad_x,
+                                        if micro { 1 } else { 2 },
+                                    ),
                                     bg: Some(if is_sel {
                                         theme.accent
                                     } else {
                                         theme.colors.surface_floating
                                     }),
                                     fg: if is_sel { theme.on_accent } else { theme.text },
+                                    focus_color: theme.focus,
+                                    focus_ring: theme.interaction.focus,
                                     radius: theme.shape.radius_sm,
                                     font: theme.font,
+                                    parts: theme.parts.resolve(crate::WidgetClass::BUTTON),
                                     text: label,
-                                    icon: if is_sel {
+                                    icon: if is_sel && viewport_width >= 180 {
                                         IconKind::Check
                                     } else {
                                         IconKind::None
@@ -508,10 +533,11 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             return Ok(());
         }
         let raw_h = self.current_height();
+        let micro = theme.density.control_height <= 18;
         let min_h = u16::from(theme.density.card_pad)
             .saturating_mul(2)
-            .saturating_add(12)
-            .max(24);
+            .saturating_add(if micro { 8 } else { 12 })
+            .max(if micro { 16 } else { 24 });
         let h = u32::from(raw_h.max(min_h));
         let slide_down = (i32::from(min_h) - i32::from(raw_h)).max(0) as i16;
         let panel_w = if viewport_width >= 480 {
@@ -578,9 +604,15 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                         keys[2],
                         NodeProps {
                             width: Length::Px(44),
-                            height: Length::Px(12),
+                            height: Length::Px(if theme.is_monochrome() && h <= 54 {
+                                6
+                            } else {
+                                12
+                            }),
                             bg: Some(theme.border),
-                            radius: 6,
+                            focus_color: theme.focus,
+                            focus_ring: theme.interaction.focus,
+                            radius: if theme.is_monochrome() { 2 } else { 6 },
                             pointer_capture: PointerCaptureMode::LockY,
                             focusable: true,
                             clickable: true,
@@ -648,7 +680,7 @@ pub struct NavigationDrawer {
 impl NavigationDrawer {
     #[inline]
     pub const fn new(drawer_w: u16, breakpoint_w: u16) -> Self {
-        let w = if drawer_w < 120 { 120 } else { drawer_w };
+        let w = if drawer_w < 72 { 72 } else { drawer_w };
         Self {
             open: false,
             selected: 0,
@@ -722,7 +754,9 @@ impl NavigationDrawer {
         items: &[(Key, TextRef, IconKind)],
         theme: Theme,
     ) -> Result<(), BuildError> {
-        let item_h = u32::from(theme.density.control_height.max(32));
+        let min_h = if theme.is_monochrome() { 15 } else { 32 };
+        let item_h = u32::from(theme.density.control_height.max(min_h));
+        let py = if theme.is_monochrome() { 1 } else { 4 };
         for (i, &(key, label, icon)) in items.iter().enumerate() {
             let is_sel = i == self.selected;
             list.button(
@@ -730,9 +764,11 @@ impl NavigationDrawer {
                 NodeProps {
                     width: Length::Fill(1),
                     height: Length::Px(item_h),
-                    padding: EdgeInsets::symmetric(theme.density.pad_x, 4),
+                    padding: EdgeInsets::symmetric(theme.density.pad_x, py),
                     bg: Some(if is_sel { theme.accent } else { theme.surface }),
                     fg: if is_sel { theme.on_accent } else { theme.text },
+                    focus_color: theme.focus,
+                    focus_ring: theme.interaction.focus,
                     radius: theme.shape.radius_md,
                     font: theme.font,
                     text: label,
@@ -763,10 +799,7 @@ impl NavigationDrawer {
     where
         F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
     {
-        let panel_w = u32::from(
-            self.drawer_w
-                .min(viewport_width.saturating_sub(40).max(120)),
-        );
+        let panel_w = u32::from(self.drawer_w.min(viewport_width.saturating_sub(32).max(72)));
         if self.is_wide(viewport_width) {
             ui.row(
                 keys[0],

@@ -61,6 +61,68 @@ fn switch_tab(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u
     app.step(InstantMs(*clock), None, true).unwrap();
 }
 
+fn ensure_visible(
+    app: &mut AppSession<'_, '_, ShowcaseApp>,
+    clock: &mut u64,
+    scroller_key: u32,
+    target_key: u32,
+) -> Rect {
+    for _ in 0..8 {
+        let target = app
+            .engine()
+            .active_tree()
+            .node_by_key(Key(target_key))
+            .unwrap_or_else(|| panic!("missing key {target_key}"));
+        let Some(scroller) = app.engine().active_tree().node_by_key(Key(scroller_key)) else {
+            assert!(
+                target.visible_rect.w > 0 && target.visible_rect.h > 0,
+                "key {target_key} invisible without scroller {scroller_key}: {:?}",
+                target.visible_rect
+            );
+            return target.visible_rect;
+        };
+        let sc = scroller.visible_rect;
+        let lr = target.layout_rect;
+        let vr = target.visible_rect;
+        let full_h = lr.h.min(sc.h);
+        if vr.w > 0 && vr.h >= full_h && vr.y >= sc.y && vr.bottom64() <= sc.bottom64() {
+            return vr;
+        }
+        let scroll_down_content = lr.bottom64() > sc.bottom64();
+        let from_y = if scroll_down_content {
+            sc.bottom64() as i32 - 8
+        } else {
+            sc.y + 8
+        };
+        let drag_x = sc.x + (sc.w as i32) / 2;
+        let to_y = if scroll_down_content {
+            (from_y - 120).max(sc.y + 4)
+        } else {
+            (from_y + 120).min(sc.bottom64() as i32 - 4)
+        };
+        drag(
+            app,
+            clock,
+            Point::new(drag_x, from_y),
+            Point::new(drag_x, to_y),
+            80,
+        );
+        *clock += 200;
+        app.step(InstantMs(*clock), None, true).unwrap();
+    }
+    let vr = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(target_key))
+        .unwrap()
+        .visible_rect;
+    assert!(
+        vr.w > 0 && vr.h > 0,
+        "key {target_key} stayed invisible after scrolling {scroller_key}: {vr:?}"
+    );
+    vr
+}
+
 fn drag(
     app: &mut AppSession<'_, '_, ShowcaseApp>,
     clock: &mut u64,
@@ -2473,5 +2535,176 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
             app.engine().model().display_profile,
             DisplayProfile::FullColor
         );
+    }
+}
+
+#[test]
+fn mono_1bit_profiles_u545_animations_compact_layout_and_menu_slide_replay() {
+    for size in [Size::new(240, 536), Size::new(800, 480)] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        let full_tab_h = app.engine().model().tab_height();
+        let full_pad = app.engine().model().pad();
+        let mut now = 16u64;
+
+        // 1. Switch to Themes and enable Mono1BitDark (Key 284).
+        switch_tab(&mut app, &mut now, 12);
+        let _ = ensure_visible(&mut app, &mut now, 200, 284);
+        tap(&mut app, &mut now, 284);
+        now += 300;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(
+            app.engine().model().display_profile,
+            DisplayProfile::Mono1BitDark
+        );
+        assert!(app.engine().model().tab_height() <= full_tab_h);
+        assert!(app.engine().model().pad() <= full_pad);
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&p| is_neutral_gray_rgb565(p)),
+            "Mono1BitDark Themes initial screen must have zero chroma at {size:?}"
+        );
+
+        // 2. Press & release Mono stage button (Key 262): XOR squeeze animates, then settles.
+        let _ = ensure_visible(&mut app, &mut now, 200, 262);
+        let btn_pt = center(&app, 262);
+        let before_btn = app.screen().words().to_vec();
+        let hits_before = app.engine().model().theme_stage_hits;
+        now += 16;
+        app.step(
+            InstantMs(now),
+            Some(RawInput::PointerDown {
+                id: PointerId(1),
+                pos: btn_pt,
+            }),
+            true,
+        )
+        .unwrap();
+        now += 56;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_ne!(before_btn, app.screen().words());
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&p| is_neutral_gray_rgb565(p))
+        );
+        now += 16;
+        app.step(
+            InstantMs(now),
+            Some(RawInput::PointerUp {
+                id: PointerId(1),
+                pos: btn_pt,
+            }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(app.engine().model().theme_stage_hits, hits_before + 1);
+        now += 280;
+        app.step(InstantMs(now), None, true).unwrap();
+
+        // 3. Switch to Controls tab while capturing intermediate IndicatorShape::Invert slide frames.
+        let ctl_tab_pt = center(&app, 13);
+        tap_pos(&mut app, &mut now, ctl_tab_pt);
+        assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+        now += 48;
+        app.step(InstantMs(now), None, true).unwrap();
+        let mid_tab = app.screen().words().to_vec();
+        assert!(mid_tab.iter().all(|&p| is_neutral_gray_rgb565(p)));
+        now += 240;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_ne!(mid_tab, app.screen().words());
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&p| is_neutral_gray_rgb565(p))
+        );
+        assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
+
+        // Toggle Key(330) on Controls -> U545 dual-edge stretch frames + OnEvent settle.
+        let _ = ensure_visible(&mut app, &mut now, 299, 330);
+        let tog_was = app.engine().model().high_contrast;
+        tap(&mut app, &mut now, 330);
+        assert_ne!(app.engine().model().high_contrast, tog_was);
+        now += 56;
+        app.step(InstantMs(now), None, true).unwrap();
+        let mid_tog = app.screen().words().to_vec();
+        assert!(mid_tog.iter().all(|&p| is_neutral_gray_rgb565(p)));
+        now += 260;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_ne!(mid_tog, app.screen().words());
+        assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
+
+        // 4. Views -> Menu: verify directional SlideLeft push & SlideRight Back transition + OnEvent settle.
+        switch_tab(&mut app, &mut now, 14);
+        tap(&mut app, &mut now, 402);
+        now += 240;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(app.engine().model().view_sub, ViewSub::Menu);
+        assert_eq!(app.engine().model().menu.depth(), 0);
+        tap(&mut app, &mut now, 10016);
+        assert_eq!(app.engine().model().menu.depth(), 1);
+        now += 64;
+        app.step(InstantMs(now), None, true).unwrap();
+        let mid_push = app.screen().words().to_vec();
+        assert!(mid_push.iter().all(|&p| is_neutral_gray_rgb565(p)));
+        now += 240;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_ne!(mid_push, app.screen().words());
+
+        now += 16;
+        app.step(InstantMs(now), Some(RawInput::Back), true)
+            .unwrap();
+        assert_eq!(app.engine().model().menu.depth(), 0);
+        now += 64;
+        app.step(InstantMs(now), None, true).unwrap();
+        let mid_pop = app.screen().words().to_vec();
+        assert!(mid_pop.iter().all(|&p| is_neutral_gray_rgb565(p)));
+        now += 240;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_ne!(mid_pop, app.screen().words());
+        assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
+
+        // 5. Switch to Mono1BitLight (Key 285): verify crisp 0xFFFF background and stage toggle/press.
+        switch_tab(&mut app, &mut now, 12);
+        let _ = ensure_visible(&mut app, &mut now, 200, 285);
+        tap(&mut app, &mut now, 285);
+        now += 300;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(
+            app.engine().model().display_profile,
+            DisplayProfile::Mono1BitLight
+        );
+        assert_eq!(app.screen().pixel(1, 1), 0xFFFF);
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&p| is_neutral_gray_rgb565(p))
+        );
+        let _ = ensure_visible(&mut app, &mut now, 200, 263);
+        let st_before = app.engine().model().theme_stage_checked;
+        tap(&mut app, &mut now, 263);
+        assert_ne!(app.engine().model().theme_stage_checked, st_before);
+        now += 280;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert!(
+            app.screen()
+                .words()
+                .iter()
+                .all(|&p| is_neutral_gray_rgb565(p))
+        );
+        assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
     }
 }

@@ -1,3 +1,5 @@
+use core::borrow::Borrow;
+
 use liuli::prelude::*;
 use liuli::text::Lf4Font;
 
@@ -266,9 +268,7 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
         scroll_x: i32,
         font: Option<&Lf4Font<'_>>,
     ) -> bool {
-        let mut tmp = [0u8; MAX_DISPLAY_BYTES];
-        let (display, start, end, _) = self.format_display(&mut tmp);
-        self.place_display_cursor(local_x, scroll_x, font, display, start..end)
+        self.place_display_cursor(local_x, scroll_x, font)
     }
 
     fn place_display_cursor(
@@ -276,34 +276,46 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
         local_x: i32,
         scroll_x: i32,
         font: Option<&Lf4Font<'_>>,
-        display: &str,
-        preedit: core::ops::Range<usize>,
     ) -> bool {
         let target_x = local_x
             .saturating_sub(TEXT_BOX_PAD_X)
             .saturating_add(scroll_x)
             .max(0);
+        let text = self.text();
+        let cur = self.cursor.min(text.len());
+        let pre = self.preedit();
+        let masked = self.password;
         let mut best_pos = 0usize;
         let mut best_dist = target_x.abs();
-        let mut pen_q2 = 0i64;
+        let mut pen_q2 = 0i32;
         let mut prev: Option<char> = None;
-        let mut committed = self.text().chars();
-        let mut pos = 0;
-        for (idx, ch) in display.char_indices() {
-            pen_q2 += char_adv_q2(ch, prev, font);
-            prev = Some(ch);
-            if !preedit.contains(&idx)
-                && let Some(original) = committed.next()
-            {
-                pos += original.len_utf8();
+        let mut pos = 0usize;
+        let mut rem_budget = MAX_DISPLAY_BYTES;
+        let mut step_slice = |slice: &str, committed: bool, mask_chars: bool| {
+            for (idx, ch) in slice.char_indices() {
+                let c = if mask_chars { '*' } else { ch };
+                let cost = if mask_chars { 1 } else { ch.len_utf8() };
+                if cost > rem_budget {
+                    break;
+                }
+                rem_budget -= cost;
+                pen_q2 += char_adv_q2(c, prev, font);
+                prev = Some(c);
+                if committed {
+                    pos += ch.len_utf8();
+                }
+                let boundary_x = (pen_q2 + 2) >> 2;
+                let dist = (target_x - boundary_x).abs();
+                let is_tail = committed && idx + ch.len_utf8() == slice.len() && pre.is_empty();
+                if dist < best_dist || (is_tail && dist == best_dist) {
+                    best_dist = dist;
+                    best_pos = pos;
+                }
             }
-            let boundary_x = ((pen_q2 + 2) >> 2) as i32;
-            let dist = (target_x - boundary_x).abs();
-            if dist < best_dist || (idx + ch.len_utf8() == display.len() && dist == best_dist) {
-                best_dist = dist;
-                best_pos = pos;
-            }
-        }
+        };
+        step_slice(&text[..cur], true, masked);
+        step_slice(pre, false, false);
+        step_slice(&text[cur..], true, masked);
 
         let changed = self.cursor != best_pos || self.preedit_len > 0;
         self.cursor = best_pos;
@@ -343,19 +355,19 @@ fn utf8_prefix_len(s: &str, max_bytes: usize) -> usize {
     take
 }
 
-fn char_adv_q2(ch: char, prev: Option<char>, font: Option<&Lf4Font<'_>>) -> i64 {
+fn char_adv_q2(ch: char, prev: Option<char>, font: Option<&Lf4Font<'_>>) -> i32 {
     if let Some(f) = font {
         let (g, from_fb) = f.lookup_or_fallback(ch);
         let base = if f.advance_is_q2() {
-            i64::from(g.metrics.advance)
+            i32::from(g.metrics.advance)
         } else {
-            i64::from(g.metrics.advance) * 4
+            i32::from(g.metrics.advance) * 4
         };
         let kern = if let Some(p) = prev
             && !from_fb
             && f.has_kerning()
         {
-            let k = i64::from(f.kerning(p, ch));
+            let k = i32::from(f.kerning(p, ch));
             if f.advance_is_q2() { k } else { k * 4 }
         } else {
             0
@@ -368,16 +380,35 @@ fn char_adv_q2(ch: char, prev: Option<char>, font: Option<&Lf4Font<'_>>) -> i64 
     }
 }
 
-fn measure_prefix_px(text: &str, byte_end: usize, font: Option<&Lf4Font<'_>>, masked: bool) -> i32 {
-    let end = byte_end.min(text.len());
-    let mut pen_q2 = 0i64;
+fn measure_editor_spans<const CAP: usize>(
+    editor: &FixedTextEditor<CAP>,
+    font: Option<&Lf4Font<'_>>,
+) -> (i32, i32, i32, i32) {
+    let text = editor.text();
+    let cur = editor.cursor().min(text.len());
+    let pre = editor.preedit();
+    let masked = editor.is_password();
+    let mut pen_q2 = 0i32;
     let mut prev: Option<char> = None;
-    for ch in text[..end].chars() {
-        let c = if masked { '*' } else { ch };
-        pen_q2 += char_adv_q2(c, prev, font);
-        prev = Some(c);
-    }
-    ((pen_q2 + 2) >> 2) as i32
+    let mut rem_budget = MAX_DISPLAY_BYTES;
+    let mut advance_slice = |slice: &str, mask_chars: bool| -> i32 {
+        for ch in slice.chars() {
+            let cost = if mask_chars { 1 } else { ch.len_utf8() };
+            if cost > rem_budget {
+                break;
+            }
+            rem_budget -= cost;
+            let c = if mask_chars { '*' } else { ch };
+            pen_q2 += char_adv_q2(c, prev, font);
+            prev = Some(c);
+        }
+        (pen_q2 + 2) >> 2
+    };
+    let pre_start_x = advance_slice(&text[..cur], masked);
+    let pre_end_x = advance_slice(pre, false);
+    let caret_x = pre_end_x;
+    let total_w = advance_slice(&text[cur..], masked);
+    (total_w, pre_start_x, pre_end_x, caret_x)
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +417,9 @@ fn measure_prefix_px(text: &str, byte_end: usize, font: Option<&Lf4Font<'_>>, ma
 
 /// Pluggable candidate lookup interface for QWERTY Pinyin (`t9 = false`) and 9-key (`t9 = true`).
 pub trait ImeDict {
+    /// Whether this dictionary supports CJK composition (`ZhPinyin` / `ZhT9`).
+    const SUPPORTS_CJK: bool = true;
+
     /// Fill `out` with up to `out.len()` candidates starting at `offset`.
     /// Returns `(filled_count, has_more)`.
     fn query<'a>(
@@ -407,6 +441,24 @@ pub trait ImeDict {
     ) -> (usize, bool, usize) {
         let (n, more) = self.query(query, t9, offset, out);
         (n, more, query.len())
+    }
+}
+
+/// Zero-heap ASCII-only keyboard dictionary without CJK Pinyin/T9 lookup tables.
+#[derive(Copy, Clone, Default)]
+pub struct AsciiImeDict;
+
+impl ImeDict for AsciiImeDict {
+    const SUPPORTS_CJK: bool = false;
+
+    fn query<'a>(
+        &'a self,
+        _query: &str,
+        _t9: bool,
+        _offset: usize,
+        _out: &mut [&'a str],
+    ) -> (usize, bool) {
+        (0, false)
     }
 }
 
@@ -1162,7 +1214,7 @@ impl ImeState {
         slot_idx: usize,
         dict: &'a D,
     ) -> ImeEvent<'a> {
-        if self.code_len == 0 || !self.mode.is_chinese() {
+        if !D::SUPPORTS_CJK || self.code_len == 0 || !self.mode.is_chinese() {
             return ImeEvent::None;
         }
         let mut cands = [""; MAX_CANDS_SHOWN];
@@ -1194,7 +1246,7 @@ impl ImeState {
     }
 
     pub fn press_space<'a, D: ImeDict>(&'a mut self, dict: &'a D) -> ImeEvent<'a> {
-        if self.code_len > 0 && self.mode.is_chinese() {
+        if D::SUPPORTS_CJK && self.code_len > 0 && self.mode.is_chinese() {
             let mut probe = [""; 1];
             let offset = usize::from(self.page) * MAX_CANDS_SHOWN;
             let query = core::str::from_utf8(&self.code[..self.code_len]).unwrap_or("");
@@ -1222,7 +1274,7 @@ impl ImeState {
     }
 
     pub fn next_page<D: ImeDict>(&mut self, dict: &D) -> bool {
-        if self.code_len == 0 || !self.mode.is_chinese() {
+        if !D::SUPPORTS_CJK || self.code_len == 0 || !self.mode.is_chinese() {
             return false;
         }
         let mut cands = [""; MAX_CANDS_SHOWN];
@@ -1263,8 +1315,17 @@ impl ImeState {
     }
 
     fn apply_action<'a, D: ImeDict>(&'a mut self, act: HitAction, dict: &'a D) -> ImeEvent<'a> {
+        if !D::SUPPORTS_CJK && self.mode.is_chinese() {
+            self.mode = InputMode::EnLower;
+            self.code_len = 0;
+            self.page = 0;
+        }
         match act {
-            HitAction::Mode(m) => self.set_mode(m),
+            HitAction::Mode(m) => self.set_mode(if !D::SUPPORTS_CJK && m.is_chinese() {
+                InputMode::EnLower
+            } else {
+                m
+            }),
             HitAction::Candidate(idx) => self.select_candidate(usize::from(idx), dict),
             HitAction::PrevPage => {
                 self.prev_page();
@@ -1275,7 +1336,8 @@ impl ImeState {
                 ImeEvent::None
             }
             HitAction::Char(s) => {
-                if self.mode == InputMode::ZhT9
+                if D::SUPPORTS_CJK
+                    && self.mode == InputMode::ZhT9
                     && s.len() == 1
                     && (b'2'..=b'9').contains(&s.as_bytes()[0])
                 {
@@ -1296,7 +1358,14 @@ impl ImeState {
                 self.bump();
                 ImeEvent::Text(TextInput::Left)
             }
-            HitAction::ToggleZhEn => self.toggle_zh_en(),
+            HitAction::ToggleZhEn => {
+                if D::SUPPORTS_CJK {
+                    self.toggle_zh_en()
+                } else {
+                    self.toggle_shift();
+                    ImeEvent::None
+                }
+            }
             HitAction::Done => ImeEvent::Done,
         }
     }
@@ -1353,7 +1422,7 @@ pub fn text_box_with_focus<const CAP: usize>(
         let (disp, _, _, _) = editor.format_display(&mut tmp);
         ui.text_dyn(disp)?
     };
-    let h = u32::from(theme.density.control_height).max(28);
+    let h = u32::from(theme.density.control_height).max(16);
     ui.custom(
         key,
         NodeProps {
@@ -1366,7 +1435,7 @@ pub fn text_box_with_focus<const CAP: usize>(
             border_color: Some(theme.border),
             border_width: theme.shape.border_width,
             radius: theme.shape.radius_md,
-            font: FontId::Body16,
+            font: theme.font,
             width: Length::Fill(1),
             height: Length::Px(h),
             pointer_capture: PointerCaptureMode::Free,
@@ -1399,9 +1468,10 @@ pub fn paint_text_box<const CAP: usize>(
     } else {
         props.border_color().unwrap_or(props.accent)
     };
+    let bg = props.bg().unwrap_or(Rgb565::new(3, 5, 8));
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
-        props.bg().unwrap_or(Rgb565::new(3, 5, 8)),
+        bg,
         props.radius,
         Some(border_col),
         props.border_width.max(1),
@@ -1417,12 +1487,16 @@ pub fn paint_text_box<const CAP: usize>(
         return Ok(());
     }
 
-    let line_h = font.map_or(16, |f| f.line_height().max(12).min(inner.h));
+    let line_h = font.map_or(16, |f| f.line_height().max(8).min(inner.h));
     let text_y = inner.y + ((inner.h.saturating_sub(line_h)) / 2) as i32;
 
     canvas.push_clip(inner);
     if editor.is_empty() {
-        let placeholder_col = blend_muted(props.fg, props.bg().unwrap_or(Rgb565::new(3, 5, 8)));
+        let placeholder_col = if crate::canvas_ext::is_high_contrast_mono(bg, props.fg) {
+            props.fg
+        } else {
+            blend_muted(props.fg, bg)
+        };
         canvas.node_text(
             Rect::new(inner.x, text_y, inner.w, line_h),
             props,
@@ -1433,11 +1507,7 @@ pub fn paint_text_box<const CAP: usize>(
             canvas.fill(Rect::new(inner.x, text_y, 2, line_h.min(18)), props.accent)?;
         }
     } else {
-        let mut tmp = [0u8; MAX_DISPLAY_BYTES];
-        let (disp, pre_start, pre_end, caret_byte) = editor.format_display(&mut tmp);
-        let masked = false; // `format_display` already masked committed chars as '*'
-        let total_w = measure_prefix_px(disp, disp.len(), font, masked);
-        let caret_x = measure_prefix_px(disp, caret_byte, font, masked);
+        let (total_w, pre_start_x, pre_end_x, caret_x) = measure_editor_spans(editor, font);
         let scroll_x = (caret_x + 3 - inner.w as i32).max(0);
 
         let draw_w = (total_w.max(0) as u32).saturating_add(16).max(inner.w);
@@ -1448,9 +1518,9 @@ pub fn paint_text_box<const CAP: usize>(
             TextAlign::Start,
         )?;
 
-        if pre_end > pre_start {
-            let x0 = measure_prefix_px(disp, pre_start, font, masked) - scroll_x;
-            let x1 = measure_prefix_px(disp, pre_end, font, masked) - scroll_x;
+        if !editor.preedit().is_empty() && pre_end_x > pre_start_x {
+            let x0 = pre_start_x - scroll_x;
+            let x1 = pre_end_x - scroll_x;
             let uy = (text_y + line_h as i32).min(inner.y + inner.h as i32 - 1);
             if x1 > x0 {
                 canvas.line(
@@ -1482,11 +1552,9 @@ pub fn text_box_on_pointer<const CAP: usize>(
         return false;
     }
     let inner_w = ev.size.width.saturating_sub((TEXT_BOX_PAD_X * 2) as u32) as i32;
-    let mut tmp = [0u8; MAX_DISPLAY_BYTES];
-    let (disp, start, end, caret_byte) = editor.format_display(&mut tmp);
-    let caret_x = measure_prefix_px(disp, caret_byte, font, false);
+    let (_, _, _, caret_x) = measure_editor_spans(editor, font);
     let scroll_x = (caret_x + 3 - inner_w).max(0);
-    editor.place_display_cursor(ev.local.x, scroll_x, font, disp, start..end)
+    editor.place_display_cursor(ev.local.x, scroll_x, font)
 }
 
 #[inline]
@@ -1582,12 +1650,17 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     let row_h = ((grid_h - gap * 3) / 4).max(8);
 
     // Top bar: candidate strip when Chinese composing, otherwise quick mode switcher + OK.
+    let effective_mode = if !D::SUPPORTS_CJK && state.mode.is_chinese() {
+        InputMode::EnLower
+    } else {
+        state.mode
+    };
     let mut cands = [""; MAX_CANDS_SHOWN];
     let query = state.code();
-    let has_cands = if !query.is_empty() && state.mode.is_chinese() {
+    let has_cands = if D::SUPPORTS_CJK && !query.is_empty() && effective_mode.is_chinese() {
         let offset = usize::from(state.page) * MAX_CANDS_SHOWN;
         let (cnt, has_more, _) =
-            dict.query_with_prefix(query, state.mode == InputMode::ZhT9, offset, &mut cands);
+            dict.query_with_prefix(query, effective_mode == InputMode::ZhT9, offset, &mut cands);
         let inner_w = w - pad * 2;
         let pager_w = 20i32;
         let code_w = ((query.len() as i32) * 8 + 12).clamp(32, inner_w / 3);
@@ -1635,20 +1708,30 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     };
 
     if !has_cands {
-        let tabs: [(InputMode, &str); 5] = [
+        const CJK_TABS: [(InputMode, &str); 5] = [
             (InputMode::ZhPinyin, "Pin"),
             (InputMode::ZhT9, "T9"),
             (InputMode::EnLower, "En"),
             (InputMode::Numeric, "123"),
             (InputMode::Symbols, "Sym"),
         ];
-        let cols = 6i32;
+        const ASCII_TABS: [(InputMode, &str); 3] = [
+            (InputMode::EnLower, "En"),
+            (InputMode::Numeric, "123"),
+            (InputMode::Symbols, "Sym"),
+        ];
+        let tabs: &[(InputMode, &str)] = if D::SUPPORTS_CJK {
+            &CJK_TABS
+        } else {
+            &ASCII_TABS
+        };
+        let cols = (tabs.len() + 1) as i32;
         let avail = w - pad * 2 - gap * (cols - 1);
         let cw = (avail / cols).max(8);
         for (i, &(m, lbl)) in tabs.iter().enumerate() {
-            let active = match (m, state.mode) {
+            let active = match (m, effective_mode) {
                 (InputMode::EnLower, InputMode::EnLower | InputMode::EnUpper) => true,
-                _ => m == state.mode,
+                _ => m == effective_mode,
             };
             let x = pad + (i as i32) * (cw + gap);
             emit(HitButton {
@@ -1659,7 +1742,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 secondary: true,
             })?;
         }
-        let ok_x = pad + 5 * (cw + gap);
+        let ok_x = pad + (tabs.len() as i32) * (cw + gap);
         let ok_w = (w - pad - ok_x).max(8);
         emit(HitButton {
             rect: Rect::new(ok_x, bar_y, ok_w as u32, bar_h as u32),
@@ -1672,9 +1755,9 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
 
     let row_y = |r: i32| grid_y + r * (row_h + gap);
 
-    match state.mode {
+    match effective_mode {
         InputMode::ZhPinyin | InputMode::EnLower | InputMode::EnUpper => {
-            let upper = state.mode == InputMode::EnUpper;
+            let upper = effective_mode == InputMode::EnUpper;
             let r0 = if upper {
                 [
                     ("Q", HitAction::Char("Q"), 2, false, false),
@@ -1764,12 +1847,12 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                     ("Del", HitAction::Backspace, 3, false, true),
                 ]
             } else {
-                let first_lbl = if state.mode == InputMode::ZhPinyin {
+                let first_lbl = if D::SUPPORTS_CJK && effective_mode == InputMode::ZhPinyin {
                     "T9"
                 } else {
                     "Cap"
                 };
-                let first_act = if state.mode == InputMode::ZhPinyin {
+                let first_act = if D::SUPPORTS_CJK && effective_mode == InputMode::ZhPinyin {
                     HitAction::Mode(InputMode::ZhT9)
                 } else {
                     HitAction::Shift
@@ -1788,19 +1871,21 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
             };
             emit_key_row(w, pad, gap, row_y(2), row_h, &r2, &mut emit)?;
 
-            let r3 = [
-                ("123", HitAction::Mode(InputMode::Numeric), 3, false, true),
+            let (lang_lbl, lang_act) = if D::SUPPORTS_CJK {
                 (
-                    if state.mode == InputMode::ZhPinyin {
+                    if effective_mode == InputMode::ZhPinyin {
                         "Zh/En"
                     } else {
                         "En/Zh"
                     },
                     HitAction::ToggleZhEn,
-                    3,
-                    false,
-                    true,
-                ),
+                )
+            } else {
+                (if upper { "abc" } else { "ABC" }, HitAction::Shift)
+            };
+            let r3 = [
+                ("123", HitAction::Mode(InputMode::Numeric), 3, false, true),
+                (lang_lbl, lang_act, 3, false, true),
                 ("Space", HitAction::Space, 8, false, false),
                 ("Sym", HitAction::Mode(InputMode::Symbols), 3, false, true),
                 ("OK", HitAction::Done, 3, true, false),
@@ -1808,62 +1893,64 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
             emit_key_row(w, pad, gap, row_y(3), row_h, &r3, &mut emit)?;
         }
         InputMode::ZhT9 => {
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(0),
-                row_h,
-                &[
-                    ("1 ,.", HitAction::Char(","), 2, false, true),
-                    ("2 ABC", HitAction::Char("2"), 2, false, false),
-                    ("3 DEF", HitAction::Char("3"), 2, false, false),
-                    ("Del", HitAction::Backspace, 2, false, true),
-                ],
-                &mut emit,
-            )?;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(1),
-                row_h,
-                &[
-                    ("4 GHI", HitAction::Char("4"), 2, false, false),
-                    ("5 JKL", HitAction::Char("5"), 2, false, false),
-                    ("6 MNO", HitAction::Char("6"), 2, false, false),
-                    ("Clr", HitAction::ClearCode, 2, false, true),
-                ],
-                &mut emit,
-            )?;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(2),
-                row_h,
-                &[
-                    ("7 PQRS", HitAction::Char("7"), 2, false, false),
-                    ("8 TUV", HitAction::Char("8"), 2, false, false),
-                    ("9 WXYZ", HitAction::Char("9"), 2, false, false),
-                    ("Pin", HitAction::Mode(InputMode::ZhPinyin), 2, false, true),
-                ],
-                &mut emit,
-            )?;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(3),
-                row_h,
-                &[
-                    ("123", HitAction::Mode(InputMode::Numeric), 2, false, true),
-                    ("Space", HitAction::Space, 2, false, false),
-                    ("<", HitAction::CursorLeft, 2, false, true),
-                    ("OK", HitAction::Done, 2, true, false),
-                ],
-                &mut emit,
-            )?;
+            if D::SUPPORTS_CJK {
+                emit_key_row(
+                    w,
+                    pad,
+                    gap,
+                    row_y(0),
+                    row_h,
+                    &[
+                        ("1 ,.", HitAction::Char(","), 2, false, true),
+                        ("2 ABC", HitAction::Char("2"), 2, false, false),
+                        ("3 DEF", HitAction::Char("3"), 2, false, false),
+                        ("Del", HitAction::Backspace, 2, false, true),
+                    ],
+                    &mut emit,
+                )?;
+                emit_key_row(
+                    w,
+                    pad,
+                    gap,
+                    row_y(1),
+                    row_h,
+                    &[
+                        ("4 GHI", HitAction::Char("4"), 2, false, false),
+                        ("5 JKL", HitAction::Char("5"), 2, false, false),
+                        ("6 MNO", HitAction::Char("6"), 2, false, false),
+                        ("Clr", HitAction::ClearCode, 2, false, true),
+                    ],
+                    &mut emit,
+                )?;
+                emit_key_row(
+                    w,
+                    pad,
+                    gap,
+                    row_y(2),
+                    row_h,
+                    &[
+                        ("7 PQRS", HitAction::Char("7"), 2, false, false),
+                        ("8 TUV", HitAction::Char("8"), 2, false, false),
+                        ("9 WXYZ", HitAction::Char("9"), 2, false, false),
+                        ("Pin", HitAction::Mode(InputMode::ZhPinyin), 2, false, true),
+                    ],
+                    &mut emit,
+                )?;
+                emit_key_row(
+                    w,
+                    pad,
+                    gap,
+                    row_y(3),
+                    row_h,
+                    &[
+                        ("123", HitAction::Mode(InputMode::Numeric), 2, false, true),
+                        ("Space", HitAction::Space, 2, false, false),
+                        ("<", HitAction::CursorLeft, 2, false, true),
+                        ("OK", HitAction::Done, 2, true, false),
+                    ],
+                    &mut emit,
+                )?;
+            }
         }
         InputMode::Numeric => {
             emit_key_row(
@@ -1908,6 +1995,11 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 ],
                 &mut emit,
             )?;
+            let num_alt = if D::SUPPORTS_CJK {
+                ("Pin", HitAction::Mode(InputMode::ZhPinyin), 2, false, true)
+            } else {
+                ("En", HitAction::Mode(InputMode::EnLower), 2, false, true)
+            };
             emit_key_row(
                 w,
                 pad,
@@ -1915,7 +2007,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 row_y(3),
                 row_h,
                 &[
-                    ("Pin", HitAction::Mode(InputMode::ZhPinyin), 2, false, true),
+                    num_alt,
                     ("0", HitAction::Char("0"), 2, false, false),
                     (":", HitAction::Char(":"), 2, false, true),
                     ("OK", HitAction::Done, 2, true, false),
@@ -1974,6 +2066,11 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 ],
                 &mut emit,
             )?;
+            let sym_alt = if D::SUPPORTS_CJK {
+                ("Pin", HitAction::Mode(InputMode::ZhPinyin), 3, false, true)
+            } else {
+                ("ABC", HitAction::Mode(InputMode::EnUpper), 3, false, true)
+            };
             emit_key_row(
                 w,
                 pad,
@@ -1981,7 +2078,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 row_y(3),
                 row_h,
                 &[
-                    ("Pin", HitAction::Mode(InputMode::ZhPinyin), 3, false, true),
+                    sym_alt,
                     ("En", HitAction::Mode(InputMode::EnLower), 2, false, true),
                     ("Space", HitAction::Space, 5, false, false),
                     ("123", HitAction::Mode(InputMode::Numeric), 3, false, true),
@@ -1999,9 +2096,10 @@ pub fn paint_soft_keyboard<D: ImeDict>(
     state: &ImeState,
     dict: &D,
     _props: &StoredProps,
-    theme: Theme,
+    theme: impl Borrow<Theme>,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let sz = canvas.size();
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
@@ -2011,6 +2109,11 @@ pub fn paint_soft_keyboard<D: ImeDict>(
         theme.shape.border_width,
     )?;
 
+    let key_r = if theme.is_monochrome() {
+        theme.shape.radius_sm.min(1)
+    } else {
+        4
+    };
     emit_keyboard_layout(state, dict, sz, |btn| {
         let is_pressed = state.pressed_action == Some(btn.action);
         let (bg, fg, border) = if is_pressed {
@@ -2025,7 +2128,7 @@ pub fn paint_soft_keyboard<D: ImeDict>(
         canvas.rounded_rect(
             btn.rect,
             bg,
-            4,
+            key_r,
             border,
             if border.is_some() { 1 } else { 0 },
         )?;

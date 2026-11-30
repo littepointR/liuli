@@ -427,7 +427,11 @@ pub fn paint_date_picker(
             0,
         )?;
         let center_fg = contrast_text_on(props.accent, props.fg, bg);
-        let dim = mix_rgb565(bg, props.fg, 160);
+        let dim = if is_high_contrast_mono(bg, props.fg) {
+            props.fg
+        } else {
+            mix_rgb565(bg, props.fg, 160)
+        };
         let lh = canvas.line_height(props.font()).min(row_h);
         let voff = ((row_h.saturating_sub(lh)) / 2) as i32;
 
@@ -694,7 +698,7 @@ pub fn calendar(
             focus_ring: theme.interaction.focus,
             ..NodeProps::new()
                 .width(width)
-                .height(Length::Px(u32::from(height.max(64))))
+                .height(Length::Px(u32::from(height.max(52))))
                 .bg(theme.surface)
                 .fg(theme.text)
                 .border(theme.border, theme.shape.border_width.max(1))
@@ -716,13 +720,13 @@ pub fn paint_calendar(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    if sz.width < 56 || sz.height < 56 {
+    if sz.width < 56 || sz.height < 50 {
         return Ok(());
     }
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let border = if paint_state.focused || paint_state.editing {
+    let border = if paint_state.focused && !props.focus_ring().enabled {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
@@ -735,9 +739,18 @@ pub fn paint_calendar(
         1,
     )?;
 
-    let header_h = (sz.height / 7).clamp(16, 28);
-    let weekday_h = (sz.height / 10).clamp(10, 16);
-    let icon_sz = (header_h.saturating_sub(6)).min(12).max(8);
+    let micro_cal = sz.height < 84;
+    let header_h = if micro_cal {
+        12
+    } else {
+        (sz.height / 7).clamp(16, 28)
+    };
+    let weekday_h = if micro_cal {
+        0
+    } else {
+        (sz.height / 10).clamp(10, 16)
+    };
+    let icon_sz = (header_h.saturating_sub(4)).clamp(7, 12);
     let iy = ((header_h.saturating_sub(icon_sz)) / 2) as i32;
     canvas.icon(
         Rect::new(6, iy, icon_sz, icon_sz),
@@ -758,6 +771,7 @@ pub fn paint_calendar(
     let ym_str = core::str::from_utf8(&ym_buf[..pos]).unwrap_or("2026-01");
     let font = props.font();
     let lh = canvas.line_height(font);
+    let small_lh = canvas.line_height(FontId::Small12);
     canvas.text(
         Rect::new(
             header_h as i32,
@@ -780,20 +794,28 @@ pub fn paint_calendar(
     } else {
         &SUN_HDR
     };
-    let mut_col = mix_rgb565(bg, props.fg, 170);
-    for (c, &lbl) in hdrs.iter().enumerate() {
-        canvas.text(
-            Rect::new(
-                left_pad + (c as i32) * (cell_w as i32),
-                header_h as i32,
-                cell_w,
-                weekday_h,
-            ),
-            lbl,
-            mut_col,
-            FontId::Small12,
-            TextAlign::Center,
-        )?;
+    let is_mono = is_high_contrast_mono(bg, props.fg);
+    let mut_col = if is_mono {
+        props.fg
+    } else {
+        mix_rgb565(bg, props.fg, 170)
+    };
+    if weekday_h > 0 {
+        let wty = header_h as i32 + ((weekday_h.saturating_sub(small_lh)) / 2) as i32;
+        for (c, &lbl) in hdrs.iter().enumerate() {
+            canvas.text(
+                Rect::new(
+                    left_pad + (c as i32) * (cell_w as i32),
+                    wty,
+                    cell_w,
+                    small_lh.min(weekday_h),
+                ),
+                lbl,
+                mut_col,
+                FontId::Small12,
+                TextAlign::Center,
+            )?;
+        }
     }
 
     let grid_y0 = (header_h + weekday_h) as i32;
@@ -805,7 +827,12 @@ pub fn paint_calendar(
         first.weekday_sun0() as usize
     };
     let dim = CalendarDate::days_in_month(state.view_year, state.view_month) as usize;
-    let disabled_col = mix_rgb565(bg, props.fg, 96);
+    let disabled_col = if is_mono {
+        props.fg
+    } else {
+        mix_rgb565(bg, props.fg, 96)
+    };
+    let day_r = props.radius.min(3);
 
     for d in 1..=dim {
         let slot = lead + d - 1;
@@ -825,12 +852,12 @@ pub fn paint_calendar(
             canvas.rounded_rect(
                 Rect::new(
                     cx + 1,
-                    cy + 1,
+                    cy,
                     cell_w.saturating_sub(2),
-                    cell_h.saturating_sub(2),
+                    cell_h.saturating_sub(u32::from(!micro_cal)),
                 ),
                 props.accent,
-                3,
+                day_r,
                 if paint_state.editing {
                     Some(props.focus_color)
                 } else {
@@ -844,13 +871,13 @@ pub fn paint_calendar(
                 canvas.stroke_rounded_rect(
                     Rect::new(
                         cx + 1,
-                        cy + 1,
+                        cy,
                         cell_w.saturating_sub(2),
-                        cell_h.saturating_sub(2),
+                        cell_h.saturating_sub(u32::from(!micro_cal)),
                     ),
                     props.fg,
                     1,
-                    3,
+                    day_r,
                 )?;
             }
             if enabled { props.fg } else { disabled_col }
@@ -858,9 +885,10 @@ pub fn paint_calendar(
 
         let mut db = [0u8; 4];
         let ds = format_2d(&mut db, d as u32, 1);
-        let row_ty = cy + ((cell_h.saturating_sub(lh)) / 2) as i32;
+        let draw_h = small_lh.min(cell_h);
+        let row_ty = cy + ((cell_h.saturating_sub(draw_h)) / 2) as i32;
         canvas.text(
-            Rect::new(cx, row_ty, cell_w, lh.min(cell_h)),
+            Rect::new(cx, row_ty, cell_w, draw_h),
             ds,
             fg,
             FontId::Small12,
@@ -1099,7 +1127,11 @@ pub fn paint_time_picker(
             0,
         )?;
         let center_fg = contrast_text_on(props.accent, props.fg, bg);
-        let dim = mix_rgb565(bg, props.fg, 160);
+        let dim = if is_high_contrast_mono(bg, props.fg) {
+            props.fg
+        } else {
+            mix_rgb565(bg, props.fg, 160)
+        };
         let voff = ((row_h.saturating_sub(lh)) / 2) as i32;
         for f in 0..fc {
             let cx = (f * cw) as i32;

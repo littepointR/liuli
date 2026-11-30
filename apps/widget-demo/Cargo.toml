@@ -13,7 +13,7 @@ capacity-example = "widget-demo-capacity"
 liuli-menu-demo = { path = "../menu-demo", version = "=1.0.0" }
 liuli = { workspace = true, features = ["design-system"] }
 liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["design-system", "menu-motion"] }
-liuli-themes = { version = "=1.0.0", path = "../../crates/themes", default-features = false }
+liuli-themes = { version = "=1.0.0", path = "../../crates/themes", default-features = false, features = ["surfaces"] }
 liuli-sim = { version = "=1.0.0", path = "../../host/sim", optional = true, default-features = false }
 
 [features]

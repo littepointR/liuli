@@ -144,15 +144,18 @@ pub fn chart_index_from_x(plot: Rect, count: usize, local_x: i32) -> Option<usiz
     if count == 1 {
         return Some(0);
     }
-    let rel = (local_x - plot.x).clamp(0, plot.w as i32);
-    let idx = (i64::from(rel) * (count as i64 - 1) + i64::from(plot.w) / 2) / i64::from(plot.w);
+    let rel = (local_x - plot.x).clamp(0, plot.w as i32) as u32;
+    let max_idx = (count - 1).min(u16::MAX as usize) as u32;
+    let pw = plot.w.min(u16::MAX as u32).max(1);
+    let idx = (rel.min(pw) * max_idx + pw / 2) / pw;
     Some((idx as usize).min(count - 1))
 }
 
 fn value_to_y(plot: Rect, val: i16, min: i16, max: i16) -> i32 {
-    let span = (i64::from(max) - i64::from(min)).max(1);
-    let norm = i64::from(val.clamp(min, max)) - i64::from(min);
-    let off = (norm * i64::from(plot.h.saturating_sub(1))) / span;
+    let span = (i32::from(max) - i32::from(min)).max(1) as u32;
+    let norm = (i32::from(val.clamp(min, max)) - i32::from(min)) as u32;
+    let h_span = plot.h.saturating_sub(1).min(u16::MAX as u32);
+    let off = (norm * h_span) / span;
     plot.y + plot.h as i32 - 1 - off as i32
 }
 
@@ -160,7 +163,15 @@ fn sample_x(plot: Rect, idx: usize, total: usize) -> i32 {
     if total <= 1 {
         plot.x + (plot.w as i32) / 2
     } else {
-        plot.x + ((idx as i64 * i64::from(plot.w.saturating_sub(1))) / (total as i64 - 1)) as i32
+        let mut i = idx.min(total - 1) as u32;
+        let mut denom = (total - 1) as u32;
+        let mut w = plot.w.saturating_sub(1).min(u16::MAX as u32);
+        while i > u16::MAX as u32 || denom > u16::MAX as u32 {
+            i >>= 1;
+            denom >>= 1;
+            w = (w + 1).max(1);
+        }
+        plot.x + ((i * w) / denom.max(1)) as i32
     }
 }
 
@@ -203,6 +214,7 @@ fn draw_chart_axes_and_legend(
     mono: bool,
 ) -> Result<(), BuildError> {
     let grid_col = if mono { fg } else { mix_rgb565(bg, fg, 36) };
+    let label_col = if mono { fg } else { mix_rgb565(bg, fg, 165) };
     let ticks = axis.y_ticks.clamp(1, 5);
     if plot.w >= 4 && plot.h >= 4 {
         for r in 0..ticks {
@@ -232,7 +244,7 @@ fn draw_chart_axes_and_legend(
                 canvas.text(
                     Rect::new(2, gy - 6, (plot.x - 4) as u32, 12),
                     lbl,
-                    mix_rgb565(bg, fg, 165),
+                    label_col,
                     FontId::Small12,
                     TextAlign::End,
                 )?;
@@ -261,7 +273,7 @@ fn draw_chart_axes_and_legend(
             canvas.text(
                 Rect::new(lx, ly, lw, 12),
                 lbl,
-                mix_rgb565(bg, fg, 165),
+                label_col,
                 FontId::Small12,
                 align,
             )?;
@@ -495,13 +507,15 @@ pub fn paint_area_chart(
         let pos_q8 = if n <= 1 {
             0
         } else {
-            (((x - plot.x) as i64) * ((n - 1) as i64) * 256)
-                / i64::from(plot.w.saturating_sub(1).max(1))
+            let pw = plot.w.saturating_sub(1).max(1);
+            let rel = (x - plot.x).max(0) as u32;
+            let num = (rel.min(u16::MAX as u32) * (n.min(4096) - 1) as u32) << 8;
+            (num / pw) as i32
         };
         let i0 = ((pos_q8 >> 8) as usize).min(n - 1);
         let i1 = (i0 + 1).min(n - 1);
-        let frac = (pos_q8 & 255) as i64;
-        let v = (i64::from(series.values[i0]) * (256 - frac) + i64::from(series.values[i1]) * frac)
+        let frac = pos_q8 & 255;
+        let v = (i32::from(series.values[i0]) * (256 - frac) + i32::from(series.values[i1]) * frac)
             >> 8;
         let y_top = value_to_y(plot, v as i16, y_min, y_max);
         let h = (baseline - y_top).max(1) as u32;
@@ -566,17 +580,17 @@ pub fn paint_stacked_bar_chart(
     let slot_w = (cw as i32 / groups as i32).max(4);
     let bar_w = (slot_w - 4).max(2) as u32;
     let base_y = pad + ch as i32;
-    let span = i64::from(max_total);
+    let span = i32::from(max_total);
 
     for g in 0..groups {
         let bx = pad + (g as i32) * slot_w + 2;
         let mut cur_y = base_y;
         for (si, s) in series.iter().enumerate() {
-            let v = i64::from(s.values.get(g).copied().unwrap_or(0).max(0));
+            let v = i32::from(s.values.get(g).copied().unwrap_or(0).max(0));
             if v == 0 {
                 continue;
             }
-            let h = ((v * i64::from(ch)) / span).max(1) as i32;
+            let h = ((v * (ch.min(u16::MAX as u32) as i32)) / span).max(1);
             let top = (cur_y - h).max(pad);
             let eff_h = (cur_y - top) as u32;
             if eff_h == 0 {
@@ -654,8 +668,8 @@ pub fn paint_horizontal_bar_chart(
             FontId::Small12,
             TextAlign::Start,
         )?;
-        let bw = (((i64::from(item.value.clamp(0, max_val)) * i64::from(max_bar_w))
-            / i64::from(max_val)) as u32)
+        let bw = (((item.value.clamp(0, max_val) as u32) * max_bar_w.min(u16::MAX as u32))
+            / (max_val as u32))
             .max(1);
         let col = if is_mono { props.fg } else { item.color };
         canvas.rounded_rect(
@@ -711,7 +725,10 @@ pub fn paint_donut_chart(
     if min_dim < 20 || slices.is_empty() {
         return Ok(());
     }
-    let total: u64 = slices.iter().map(|s| u64::from(s.value)).sum();
+    let mut total: u32 = 0;
+    for s in slices {
+        total = total.saturating_add(u32::from(s.value));
+    }
     if total == 0 {
         return Ok(());
     }
@@ -726,37 +743,59 @@ pub fn paint_donut_chart(
     let ring_w = ((outer_r * u32::from(100 - pct)) / 100).clamp(3, outer_r) as u8;
     let mid_r = (outer_r.saturating_sub(u32::from(ring_w) / 2)).max(2) as u16;
 
-    let mut acc = 0u64;
+    let mut shift = 0u32;
+    while (total >> shift) > 11_000_000 {
+        shift += 1;
+    }
+    let total_scaled = (total >> shift).max(1);
+    let mut acc = 0u32;
     let mut start_deg = -90i16;
     for (idx, s) in slices.iter().enumerate() {
         if s.value == 0 {
             continue;
         }
-        acc += u64::from(s.value);
+        acc = acc.saturating_add(u32::from(s.value));
         let end_deg = if idx + 1 == slices.len() {
             270i16
         } else {
-            (-90i64 + ((acc * 360) / total) as i64) as i16
+            (-90i32 + (((acc >> shift) * 360) / total_scaled) as i32) as i16
         };
         let sweep = (end_deg - start_deg).max(1);
-        let col = if is_mono {
-            if idx % 2 == 0 {
-                props.fg
-            } else {
-                mix_rgb565(bg, props.fg, 165)
-            }
+        if is_mono && idx % 2 != 0 && ring_w >= 4 {
+            let r_outer = mid_r.saturating_add(u16::from(ring_w / 2).saturating_sub(1));
+            let r_inner = mid_r
+                .saturating_sub(u16::from(ring_w / 2).saturating_sub(1))
+                .max(2);
+            canvas.arc(
+                Point::new(cx, cy),
+                r_outer,
+                start_deg,
+                sweep,
+                1,
+                false,
+                props.fg,
+            )?;
+            canvas.arc(
+                Point::new(cx, cy),
+                r_inner,
+                start_deg,
+                sweep,
+                1,
+                false,
+                props.fg,
+            )?;
         } else {
-            s.color
-        };
-        canvas.arc(
-            Point::new(cx, cy),
-            mid_r,
-            start_deg,
-            sweep,
-            ring_w,
-            false,
-            col,
-        )?;
+            let col = if is_mono { props.fg } else { s.color };
+            canvas.arc(
+                Point::new(cx, cy),
+                mid_r,
+                start_deg,
+                sweep,
+                ring_w,
+                false,
+                col,
+            )?;
+        }
         if is_mono {
             let (sn, cs) = sin_cos_q12(i32::from(start_deg));
             let r_in = outer_r.saturating_sub(u32::from(ring_w)) as i32;
@@ -819,30 +858,22 @@ pub fn paint_segmented_arc_gauge(
     for i in 0..total {
         let start = 135i16 + i16::from(i) * step_deg;
         let lit = i < active_segments;
-        let col = if !lit {
+        let (col, seg_w) = if !lit {
             if is_mono {
-                mix_rgb565(bg, props.fg, 64)
+                (props.fg, 1)
             } else {
-                bg
+                (bg, stroke_w)
             }
         } else if is_mono {
-            props.fg
+            (props.fg, stroke_w)
         } else if i >= danger_from {
-            Rgb565::new(28, 12, 10)
+            (Rgb565::new(28, 12, 10), stroke_w)
         } else if i >= warn_from {
-            Rgb565::new(30, 44, 6)
+            (Rgb565::new(30, 44, 6), stroke_w)
         } else {
-            props.accent
+            (props.accent, stroke_w)
         };
-        canvas.arc(
-            Point::new(cx, cy),
-            rad,
-            start,
-            seg_sweep,
-            stroke_w,
-            false,
-            col,
-        )?;
+        canvas.arc(Point::new(cx, cy), rad, start, seg_sweep, seg_w, false, col)?;
     }
 
     if !label.is_empty() {
@@ -1153,7 +1184,7 @@ pub fn paint_status_grid(
     let gap = 2i32;
     let cw = ((sz.width as i32 - pad * 2 - gap * (i32::from(c) - 1)) / i32::from(c)).max(4) as u32;
     let ch = ((sz.height as i32 - pad * 2 - gap * (i32::from(r) - 1)) / i32::from(r)).max(4) as u32;
-    let span = i64::from(max) - i64::from(min);
+    let span = (i32::from(max) - i32::from(min)) as u32;
 
     for row in 0..usize::from(r) {
         for col in 0..usize::from(c) {
@@ -1164,7 +1195,8 @@ pub fn paint_status_grid(
             let x = pad + (col as i32) * (cw as i32 + gap);
             let y = pad + (row as i32) * (ch as i32 + gap);
             let cell = Rect::new(x, y, cw, ch);
-            let t255 = (((i64::from(val.clamp(min, max)) - i64::from(min)) * 255) / span) as u8;
+            let t255 =
+                ((((i32::from(val.clamp(min, max)) - i32::from(min)) as u32) * 255) / span) as u8;
             if is_mono {
                 let tier = t255 / 64; // 0..=3
                 match tier {

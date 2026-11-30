@@ -5,6 +5,7 @@ use crate::{ButtonVariant, Theme};
 pub(crate) mod direct;
 #[cfg(feature = "menu-motion")]
 use crate::{PageTransition, TransitionRole, TransitionStyle};
+use core::borrow::Borrow;
 use core::num::NonZeroU16;
 use liuli::component::{Component, Demand};
 use liuli::prelude::*;
@@ -211,9 +212,10 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
     pub fn resolve_layout<const D: usize>(
         &self,
         state: &mut MenuState<D>,
-        t: Theme,
+        t: impl Borrow<Theme>,
         cx: &mut LayoutContext<'_>,
     ) -> bool {
+        let t = t.borrow();
         let Some(node) = cx.tree.node_by_key(self.key) else {
             return false;
         };
@@ -385,18 +387,30 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         &self,
         state: &mut MenuState<D>,
         event: UiAction,
-        t: Theme,
+        t: impl Borrow<Theme>,
         now: InstantMs,
     ) -> MenuOutcome<A> {
+        let t = t.borrow();
+        let old_depth = state.depth;
         let result = self.navigate(state, event);
         #[cfg(feature = "menu-motion")]
         if matches!(result, MenuOutcome::Navigated)
+            && state.depth != old_depth
             && let Some(animation) = &mut state._animation
         {
-            animation.play_styled(t.motion, TransitionRole::Page, self.motion, now);
+            let override_motion = if state.depth < old_depth {
+                Some(
+                    self.motion
+                        .unwrap_or(t.motion.page)
+                        .with_kind(crate::TransitionKind::SlideRight),
+                )
+            } else {
+                self.motion
+            };
+            animation.play_styled(t.motion, TransitionRole::Page, override_motion, now);
         }
         #[cfg(not(feature = "menu-motion"))]
-        let _ = (t, now);
+        let _ = (t, now, old_depth);
         result
     }
 
@@ -505,10 +519,10 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         MenuOutcome::Navigated
     }
 
-    pub fn component<'s, const D: usize>(
+    pub fn component<'s, const D: usize, T: Borrow<Theme> + 's>(
         self,
         state: &'s MenuState<D>,
-        theme: Theme,
+        theme: T,
     ) -> impl Component + 's
     where
         'a: 's,
@@ -522,10 +536,10 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
     }
 }
 
-struct MenuView<'s, 'a, A, const N: usize, const H: u16, const R: u16, const D: usize> {
+struct MenuView<'s, 'a, A, T, const N: usize, const H: u16, const R: u16, const D: usize> {
     menu: Menu<'a, A, N, H, R>,
     state: &'s MenuState<D>,
-    theme: Theme,
+    theme: T,
 }
 
 /// Include both overscan rows and the worst sub-row alignment during a drag.
@@ -533,8 +547,8 @@ const fn window_bound(viewport: u16, row: u16) -> usize {
     (viewport as usize + row as usize - 1).div_ceil(row as usize) + 2
 }
 
-impl<A: Copy, const N: usize, const H: u16, const R: u16, const D: usize> Component
-    for MenuView<'_, '_, A, N, H, R, D>
+impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, const D: usize>
+    Component for MenuView<'_, '_, A, T, N, H, R, D>
 {
     const DEMAND: Demand = {
         let visible = window_bound(H, R);
@@ -544,11 +558,8 @@ impl<A: Copy, const N: usize, const H: u16, const R: u16, const D: usize> Compon
         pane.repeated(if D > 1 { 2 } else { 1 }).enclosed()
     };
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
-        let Self {
-            menu,
-            state,
-            theme: t,
-        } = self;
+        let Self { menu, state, theme } = self;
+        let t = theme.borrow();
         let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
         ui.row(menu.key, fill.gap(t.spacing), |panes| {
             for d in menu.displayed(state) {
@@ -600,7 +611,11 @@ impl<A: Copy, const N: usize, const H: u16, const R: u16, const D: usize> Compon
                         level.offset,
                         menu.body_height(state, d),
                         t.scroll_policy(ScrollPolicy::FREE),
-                        NodeProps::scroll_offset,
+                        |p, y| NodeProps {
+                            accent: t.accent,
+                            parts: t.parts.resolve(crate::WidgetClass::SCROLLBAR),
+                            ..p.scroll_offset(y)
+                        },
                         |list, index| {
                             let item = &items[index as usize];
                             let text = if let Some(value) = item.value {
