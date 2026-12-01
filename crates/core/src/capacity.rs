@@ -12,6 +12,7 @@ pub type RawSlot = u16;
 
 /// A generic arena for host-only tests mounting unrelated and intentionally faulty scenes.
 pub const HOST_TESTING: bool = cfg!(all(feature = "host-testing", not(target_os = "none")));
+pub const HAS_LAYOUT_PLUS: bool = cfg!(feature = "layout-plus");
 pub const MAX_TEXT_SLOTS: usize = if TEXT_SLOTS_LIMIT < MAX_NODES {
     TEXT_SLOTS_LIMIT
 } else {

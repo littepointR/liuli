@@ -30,13 +30,30 @@ pub(crate) struct ImeRect {
 #[allow(dead_code)]
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub(crate) enum OsEvent {
-    PointerDown { x: i32, y: i32 },
-    PointerMove { x: i32, y: i32 },
-    PointerUp { x: i32, y: i32 },
+    PointerDown {
+        x: i32,
+        y: i32,
+    },
+    PointerMove {
+        x: i32,
+        y: i32,
+    },
+    PointerUp {
+        x: i32,
+        y: i32,
+    },
     RightDown,
     RightUp,
-    Wheel { detents: i16 },
-    KeyDown { key: OsKey, repeat: bool },
+    Wheel {
+        x: Option<i32>,
+        y: Option<i32>,
+        dx: i32,
+        dy: i32,
+    },
+    KeyDown {
+        key: OsKey,
+        repeat: bool,
+    },
     KeyUp(OsKey),
     Char(char),
     ImePreedit(String),
@@ -44,7 +61,10 @@ pub(crate) enum OsEvent {
     ImeCancel,
     Paste(String),
     FocusLost,
-    Resized { width: u32, height: u32 },
+    Resized {
+        width: u32,
+        height: u32,
+    },
     RedrawRequested,
     Closed,
 }
@@ -756,10 +776,15 @@ mod imp {
             WM_MOUSEWHEEL => {
                 let delta = ((w_param >> 16) as u16) as i16 as i32;
                 state.wheel_accum += delta;
-                let detents = (state.wheel_accum / 120) as i16;
+                let detents = state.wheel_accum / 120;
                 if detents != 0 {
-                    state.wheel_accum -= i32::from(detents) * 120;
-                    state.events.push(OsEvent::Wheel { detents });
+                    state.wheel_accum -= detents * 120;
+                    state.events.push(OsEvent::Wheel {
+                        x: None,
+                        y: None,
+                        dx: 0,
+                        dy: -detents * 36,
+                    });
                 }
                 0
             }
@@ -1851,8 +1876,30 @@ mod imp {
                             match b.button {
                                 1 => out.push(OsEvent::PointerDown { x: b.x, y: b.y }),
                                 3 => out.push(OsEvent::RightDown),
-                                4 => out.push(OsEvent::Wheel { detents: 1 }),
-                                5 => out.push(OsEvent::Wheel { detents: -1 }),
+                                4 => out.push(OsEvent::Wheel {
+                                    x: Some(b.x),
+                                    y: Some(b.y),
+                                    dx: 0,
+                                    dy: -36,
+                                }),
+                                5 => out.push(OsEvent::Wheel {
+                                    x: Some(b.x),
+                                    y: Some(b.y),
+                                    dx: 0,
+                                    dy: 36,
+                                }),
+                                6 => out.push(OsEvent::Wheel {
+                                    x: Some(b.x),
+                                    y: Some(b.y),
+                                    dx: -36,
+                                    dy: 0,
+                                }),
+                                7 => out.push(OsEvent::Wheel {
+                                    x: Some(b.x),
+                                    y: Some(b.y),
+                                    dx: 36,
+                                    dy: 0,
+                                }),
                                 _ => {}
                             }
                         }
@@ -2093,7 +2140,6 @@ mod imp {
     const NS_EVENT_MASK_ANY: u64 = u64::MAX;
     const NS_WINDOW_STYLE_MASK: usize = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3);
     const NS_NOT_FOUND: usize = isize::MAX as usize;
-    const SCROLL_POINTS_PER_DETENT: f64 = 18.0;
     const MOD_SHIFT: usize = 1 << 17;
     const MOD_CTRL: usize = 1 << 18;
     const MOD_ALT: usize = 1 << 19;
@@ -2366,15 +2412,13 @@ mod imp {
     }
 
     #[inline]
-    fn accumulate_precise_scroll(accum: &mut f64, delta_y: f64) -> i16 {
-        *accum += delta_y;
-        let detents = (*accum / SCROLL_POINTS_PER_DETENT).trunc() as i32;
-        if detents != 0 {
-            *accum -= (detents as f64) * SCROLL_POINTS_PER_DETENT;
-            detents.clamp(i16::MIN as i32, i16::MAX as i32) as i16
-        } else {
-            0
+    fn accumulate_precise_scroll(accum: &mut f64, delta: f64) -> i32 {
+        *accum += delta;
+        let steps = accum.trunc() as i32;
+        if steps != 0 {
+            *accum -= steps as f64;
         }
+        steps
     }
 
     struct MacState {
@@ -2389,6 +2433,7 @@ mod imp {
         ime_handled_this_key: bool,
         marked_text: String,
         ime_area: Option<ImeRect>,
+        scroll_accum_x: f64,
         scroll_accum_y: f64,
         events: Vec<OsEvent>,
     }
@@ -3045,6 +3090,7 @@ mod imp {
                     ime_handled_this_key: false,
                     marked_text: String::new(),
                     ime_area: None,
+                    scroll_accum_x: 0.0,
                     scroll_accum_y: 0.0,
                     events: Vec::new(),
                 });
@@ -3288,17 +3334,40 @@ mod imp {
                                 st.events.push(OsEvent::PointerMove { x, y });
                             }
                             22 => {
-                                let dy = delta_fn(ev, sel(b"scrollingDeltaY\0"));
+                                let (x, y, _) =
+                                    pt_to_client(loc_fn(ev, sel(b"locationInWindow\0")));
+                                let dx_raw = delta_fn(ev, sel(b"scrollingDeltaX\0"));
+                                let dy_raw = delta_fn(ev, sel(b"scrollingDeltaY\0"));
                                 let precise = msg_bool_ret(ev, sel(b"hasPreciseScrollingDeltas\0"));
                                 if precise {
-                                    let detents =
-                                        accumulate_precise_scroll(&mut st.scroll_accum_y, dy);
-                                    if detents != 0 {
-                                        st.events.push(OsEvent::Wheel { detents });
+                                    let sx =
+                                        accumulate_precise_scroll(&mut st.scroll_accum_x, dx_raw);
+                                    let sy =
+                                        accumulate_precise_scroll(&mut st.scroll_accum_y, dy_raw);
+                                    if sx != 0 || sy != 0 {
+                                        st.events.push(OsEvent::Wheel {
+                                            x: Some(x),
+                                            y: Some(y),
+                                            dx: -sx,
+                                            dy: -sy,
+                                        });
                                     }
-                                } else if dy.abs() >= 0.1 {
+                                } else if dx_raw.abs() >= 0.1 || dy_raw.abs() >= 0.1 {
+                                    let sx = if dx_raw.abs() >= 0.1 {
+                                        -(dx_raw.signum() as i32) * 36
+                                    } else {
+                                        0
+                                    };
+                                    let sy = if dy_raw.abs() >= 0.1 {
+                                        -(dy_raw.signum() as i32) * 36
+                                    } else {
+                                        0
+                                    };
                                     st.events.push(OsEvent::Wheel {
-                                        detents: dy.signum() as i16,
+                                        x: Some(x),
+                                        y: Some(y),
+                                        dx: sx,
+                                        dy: sy,
                                     });
                                 }
                             }
@@ -3435,10 +3504,9 @@ mod imp {
             assert!(is_text_input_char(' '));
 
             let mut acc = 0.0;
-            assert_eq!(accumulate_precise_scroll(&mut acc, 6.0), 0);
-            assert_eq!(accumulate_precise_scroll(&mut acc, 6.0), 0);
-            assert_eq!(accumulate_precise_scroll(&mut acc, 8.0), 1);
-            assert_eq!(accumulate_precise_scroll(&mut acc, -25.0), -1);
+            assert_eq!(accumulate_precise_scroll(&mut acc, 0.4), 0);
+            assert_eq!(accumulate_precise_scroll(&mut acc, 0.7), 1);
+            assert_eq!(accumulate_precise_scroll(&mut acc, -3.5), -3);
         }
     }
 }

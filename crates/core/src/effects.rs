@@ -770,6 +770,14 @@ impl Effects {
         if (!crate::capacity::SHADOWS && (style.shadow.is_some() || has_amb))
             || (!crate::capacity::MASKS
                 && (has_reveal || style.composition.is_some_and(|c| c.masks_content())))
+            || (!cfg!(feature = "surfaces")
+                && style.composition.is_some_and(|c| {
+                    matches!(
+                        c.mask,
+                        crate::composition::Mask::Corners(_)
+                            | crate::composition::Mask::Circular { .. }
+                    )
+                }))
         {
             return Err(BuildError::UnsupportedEffect);
         }

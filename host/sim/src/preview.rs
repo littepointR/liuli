@@ -612,13 +612,8 @@ fn handle_connection(
                         line.push_str(&format!(" material={m}"));
                     }
                     chain.push(line);
-                    for (token, location) in liuli::core::style_source::StyleSource::TOKENS
-                        .iter()
-                        .zip(source.overrides)
-                    {
-                        if let Some(l) = location {
-                            chain.push(format!("  {token} override={l}"));
-                        }
+                    for (token, location) in source.override_entries() {
+                        chain.push(format!("  {token} override={location}"));
                     }
                 }
                 current = node.parent.get_u16();

@@ -138,6 +138,7 @@ pub trait App {
 
     /// Intrinsic content size of a custom leaf, excluding padding.
     fn measure_custom(
+        _model: &Self::Model,
         _key: Key,
         _font: FontId,
         _available: crate::geometry::Size,
@@ -147,12 +148,13 @@ pub trait App {
 
     /// Style-aware intrinsic measurement. The same resolved dimensions reach the painter.
     fn measure_custom_styled(
+        model: &Self::Model,
         key: Key,
         font: FontId,
         available: crate::geometry::Size,
         _metrics: crate::part_style::PartMetrics,
     ) -> crate::geometry::Size {
-        Self::measure_custom(key, font, available)
+        Self::measure_custom(model, key, font, available)
     }
 
     /// Emit bounded paint commands for a custom leaf. All paint dependencies
@@ -195,6 +197,7 @@ pub trait App {
 
     /// Compute custom child rectangles and container size for `NodeKind::CustomContainer`.
     fn layout_custom(
+        _model: &Self::Model,
         _key: Key,
         _child_sizes: &[Size],
         _available: Size,
@@ -883,6 +886,74 @@ impl OverlayPolicy {
     }
 }
 
+/// Container-level focus boundary & single-entry group mechanism (`0..=7`).
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+#[repr(u8)]
+pub enum FocusScope {
+    /// Ordinary pass-through container: linear and 2D directional focus move freely across boundaries.
+    #[default]
+    None = 0,
+    /// Closed focus loop inside container for both `Next/Prev` and 2D directional arrows; `Back` exits to parent entry.
+    ScopeCycle = 1,
+    /// `Next/Prev` cycles inside container; 2D directional arrows exit across container boundary when no forward candidate exists inside; `Back` exits to parent entry.
+    ScopeDirectionalExit = 2,
+    /// Pass-through boundary that remembers the last focused descendant when re-entered forward.
+    ScopeRemember = 3,
+    /// Roving single-entry group across ALL navigation directions; wraps at ends and immediately emits `Activate`.
+    GroupImmediateWrap = 4,
+    /// Roving single-entry group across ALL navigation directions; clamps at ends and immediately emits `Activate`.
+    GroupImmediateClamp = 5,
+    /// Roving single-entry group across ALL navigation directions; wraps at ends and defers `Activate` until explicit `Activate`.
+    GroupDeferredWrap = 6,
+    /// Roving single-entry group across ALL navigation directions; clamps at ends and defers `Activate` until explicit `Activate`.
+    GroupDeferredClamp = 7,
+}
+
+impl FocusScope {
+    #[inline]
+    pub const fn from_raw(raw: u8) -> Self {
+        match raw & 0b111 {
+            1 => Self::ScopeCycle,
+            2 => Self::ScopeDirectionalExit,
+            3 => Self::ScopeRemember,
+            4 => Self::GroupImmediateWrap,
+            5 => Self::GroupImmediateClamp,
+            6 => Self::GroupDeferredWrap,
+            7 => Self::GroupDeferredClamp,
+            _ => Self::None,
+        }
+    }
+
+    #[inline]
+    pub const fn is_boundary(self) -> bool {
+        matches!(self, Self::ScopeCycle | Self::ScopeDirectionalExit)
+    }
+
+    #[inline]
+    pub const fn remembers_entry(self) -> bool {
+        matches!(
+            self,
+            Self::ScopeCycle | Self::ScopeDirectionalExit | Self::ScopeRemember
+        )
+    }
+
+    #[inline]
+    pub const fn group_params(self) -> Option<(bool, bool)> {
+        match self {
+            Self::GroupImmediateWrap => Some((true, true)),
+            Self::GroupImmediateClamp => Some((false, true)),
+            Self::GroupDeferredWrap => Some((true, false)),
+            Self::GroupDeferredClamp => Some((false, false)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn is_group(self) -> bool {
+        self.group_params().is_some()
+    }
+}
+
 /// Bitmask enabling simultaneous independent state transition channels on one widget.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
 #[repr(transparent)]
@@ -1228,6 +1299,8 @@ pub struct NodeProps {
     pub justify: Justify,
     pub grid_cols: u8,
     pub overlay_policy: OverlayPolicy,
+    pub focus_scope: FocusScope,
+    pub ranged_value: bool,
     pub state_motion_mask: StateMotionMask,
     pub smooth_corners: bool,
     pub unbounded_clip: bool,
@@ -1305,6 +1378,8 @@ impl NodeProps {
             justify: Justify::Start,
             grid_cols: 0,
             overlay_policy: OverlayPolicy::Modal,
+            focus_scope: FocusScope::None,
+            ranged_value: false,
             state_motion_mask: StateMotionMask::NONE,
             smooth_corners: false,
             unbounded_clip: false,
@@ -1646,6 +1721,18 @@ impl NodeProps {
     }
 
     #[inline]
+    pub const fn focus_scope(mut self, scope: FocusScope) -> Self {
+        self.focus_scope = scope;
+        self
+    }
+
+    #[inline]
+    pub const fn ranged_value(mut self, enabled: bool) -> Self {
+        self.ranged_value = enabled;
+        self
+    }
+
+    #[inline]
     pub const fn light_dismiss(mut self, enabled: bool) -> Self {
         self.overlay_policy = if enabled {
             OverlayPolicy::LightDismiss
@@ -1692,8 +1779,6 @@ impl NodeProps {
 }
 
 #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
-const MODE_OVERLAY_POLICY_MASK: u8 = 0b11;
-#[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
 const MODE_STATE_MOTION_SHIFT: u8 = 2;
 #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
 const MODE_STATE_MOTION_MASK: u8 = 0x0F << MODE_STATE_MOTION_SHIFT;
@@ -1701,6 +1786,11 @@ const MODE_STATE_MOTION_MASK: u8 = 0x0F << MODE_STATE_MOTION_SHIFT;
 const MODE_SMOOTH_CORNERS: u8 = 1 << 6;
 #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
 const MODE_UNBOUNDED_CLIP: u8 = 1 << 7;
+
+const SCOPE_MASK: u8 = 0b111;
+const POLICY_SHIFT: u8 = 3;
+const POLICY_MASK: u8 = 0b11 << POLICY_SHIFT;
+const FLAG_RANGED_VALUE: u8 = 1 << 5;
 
 const EXT_POINTER_CAPTURE_MASK: u16 = 0b11;
 const EXT_FLAG_EDITABLE: u16 = 1 << 2;
@@ -1762,6 +1852,7 @@ pub struct StoredProps {
     pub geometry: Option<&'static crate::composition::WidgetGeometry>,
     text: TextRef,
     pub max_lines: u8,
+    scope_policy_raw: u8,
     pub value: i16,
     pub min: i16,
     pub max: i16,
@@ -1808,6 +1899,7 @@ impl StoredProps {
         geometry: None,
         text: TextRef::Dynamic(TextRange { start: 0, len: 0 }),
         max_lines: 0,
+        scope_policy_raw: 0,
         value: 0,
         min: 0,
         max: 0,
@@ -1899,10 +1991,13 @@ impl StoredProps {
         ext_flags |= ((p.stack_align as u16) << EXT_STACK_ALIGN_SHIFT) & EXT_STACK_ALIGN_MASK;
         ext_flags |= ((p.justify as u16) << EXT_JUSTIFY_SHIFT) & EXT_JUSTIFY_MASK;
         #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
-        let mode_flags = (p.overlay_policy as u8 & MODE_OVERLAY_POLICY_MASK)
-            | ((p.state_motion_mask.0 << MODE_STATE_MOTION_SHIFT) & MODE_STATE_MOTION_MASK)
+        let mode_flags = ((p.state_motion_mask.0 << MODE_STATE_MOTION_SHIFT)
+            & MODE_STATE_MOTION_MASK)
             | (u8::from(p.smooth_corners) * MODE_SMOOTH_CORNERS)
             | (u8::from(p.unbounded_clip) * MODE_UNBOUNDED_CLIP);
+        let scope_policy_raw = ((p.focus_scope as u8) & SCOPE_MASK)
+            | (((p.overlay_policy as u8) << POLICY_SHIFT) & POLICY_MASK)
+            | (u8::from(p.ranged_value) * FLAG_RANGED_VALUE);
         let press_feedback_raw =
             (p.press_feedback.to_raw() & 0x3F) | (((eff_ellipsis as u8) & 0b11) << 6);
         let mono = match p.monochrome {
@@ -1943,6 +2038,7 @@ impl StoredProps {
             } else {
                 p.max_lines
             },
+            scope_policy_raw,
             value: if scroll_view {
                 p.scroll.map_or(0, |s| s.snap_step as i16)
             } else {
@@ -2211,14 +2307,17 @@ impl StoredProps {
 
     #[inline]
     pub const fn overlay_policy(&self) -> OverlayPolicy {
-        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
-        {
-            OverlayPolicy::from_raw(self.mode_flags & MODE_OVERLAY_POLICY_MASK)
-        }
-        #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
-        {
-            OverlayPolicy::Modal
-        }
+        OverlayPolicy::from_raw((self.scope_policy_raw & POLICY_MASK) >> POLICY_SHIFT)
+    }
+
+    #[inline]
+    pub const fn focus_scope(&self) -> FocusScope {
+        FocusScope::from_raw(self.scope_policy_raw & SCOPE_MASK)
+    }
+
+    #[inline]
+    pub const fn ranged_value(&self) -> bool {
+        (self.scope_policy_raw & FLAG_RANGED_VALUE) != 0
     }
 
     #[inline]
@@ -2834,6 +2933,7 @@ impl<'a, 'b> Children<'a, 'b> {
     }
 
     /// Decorate an already declared node without changing its layout or order.
+    #[cfg_attr(feature = "inspector", track_caller)]
     pub fn decorate(
         &mut self,
         key: Key,
@@ -2844,10 +2944,16 @@ impl<'a, 'b> Children<'a, 'b> {
             .pools
             .effects
             .add(slot, style)
-            .map_err(|err| self.builder.fail(err))
+            .map_err(|err| self.builder.fail(err))?;
+        #[cfg(feature = "inspector")]
+        if let Some(insp) = self.builder.draft.inspection.as_mut() {
+            insp.record_override(key, 13, core::panic::Location::caller());
+        }
+        Ok(())
     }
 
     /// Attach or merge part-level and state-aware style overrides on an already declared node.
+    #[cfg_attr(feature = "inspector", track_caller)]
     pub fn style_parts(
         &mut self,
         key: Key,
@@ -2858,7 +2964,12 @@ impl<'a, 'b> Children<'a, 'b> {
             .pools
             .part_styles
             .merge(slot, style)
-            .map_err(|e| self.builder.fail(e))
+            .map_err(|e| self.builder.fail(e))?;
+        #[cfg(feature = "inspector")]
+        if let Some(insp) = self.builder.draft.inspection.as_mut() {
+            insp.record_override(key, 10, core::panic::Location::caller());
+        }
+        Ok(())
     }
 
     /// Apply a signed layout pixel offset on any declared child (clipped by its parent container).
@@ -2903,7 +3014,10 @@ impl<'a, 'b> Children<'a, 'b> {
         }
         #[cfg(not(feature = "layout-plus"))]
         {
-            let _ = (slot, collapse_permille);
+            let _ = slot;
+            if collapse_permille != 0 {
+                return Err(self.builder.fail(BuildError::UnsupportedEffect));
+            }
             Ok(())
         }
     }
@@ -2930,7 +3044,10 @@ impl<'a, 'b> Children<'a, 'b> {
         }
         #[cfg(not(feature = "layers"))]
         {
-            let _ = (slot, turn);
+            let _ = slot;
+            if opacity < 15 || turn != 0 || scale_permille != 1000 {
+                return Err(self.builder.fail(BuildError::UnsupportedEffect));
+            }
             Ok(())
         }
     }
@@ -3580,6 +3697,10 @@ impl<'a> ViewBuilder<'a> {
         }
 
         if kind == NodeKind::Modal {
+            if !crate::node::HAS_OVERLAY_POOL && props.overlay_policy == OverlayPolicy::LightDismiss
+            {
+                return Err(self.fail(BuildError::UnsupportedEffect));
+            }
             if crate::capacity::MAX_MODALS == 0 {
                 return Err(self.fail(BuildError::NestedModal));
             }

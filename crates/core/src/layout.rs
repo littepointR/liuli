@@ -594,7 +594,7 @@ pub(crate) fn resolve_fitted_font(
     }
     let _ = wrap;
     let base_lh = measurer.line_height(base_font);
-    let slot_cap = crate::capacity::FONT_SLOTS.min(8);
+    let slot_cap = crate::capacity::FONT_SLOTS;
     let mut best = base_font;
     let mut best_lh = 0u32;
     let mut best_tm = single_line;

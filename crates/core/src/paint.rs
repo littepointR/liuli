@@ -1364,6 +1364,7 @@ pub struct PaintFocusInfo {
     pub focused_slot: Option<u16>,
     pub ring_visible: bool,
     pub editing: bool,
+    pub edit_segment: u8,
     #[cfg(feature = "interactions")]
     pub hovered_slot: Option<u16>,
     #[cfg(feature = "interactions")]
@@ -1379,6 +1380,7 @@ impl PaintFocusInfo {
         focused_slot: None,
         ring_visible: false,
         editing: false,
+        edit_segment: 0,
         #[cfg(feature = "interactions")]
         hovered_slot: None,
         #[cfg(feature = "interactions")]
@@ -1484,6 +1486,7 @@ pub struct PaintState {
     pub pressed: bool,
     pub focused: bool,
     pub editing: bool,
+    pub edit_segment: Option<u8>,
     pub checked: bool,
     pub enabled: bool,
     #[cfg(feature = "interactions")]
@@ -3846,6 +3849,8 @@ fn emit_commands_inner(
                     pressed: node.pressed,
                     focused: is_focused && focus.ring_visible,
                     editing: is_focused && focus.editing,
+                    edit_segment: (is_focused && focus.editing && node.props.segments() > 1)
+                        .then_some(focus.edit_segment),
                     checked: node.props.checked(),
                     enabled: node.props.enabled(),
                     #[cfg(feature = "interactions")]
@@ -3905,10 +3910,9 @@ fn emit_commands_inner(
                             custom(node.key, &node.props, &mut canvas)?;
                         }
                     } else {
-                        let done = if crate::capacity::has_kind(NodeKind::Slider)
-                            && let Some(b_paint) =
-                                crate::part_style::effective_behavior(&node.props, &part)
-                                    .and_then(|b| b.paint)
+                        let done = if let Some(b_paint) =
+                            crate::part_style::effective_behavior(&node.props, &part)
+                                .and_then(|b| b.paint)
                         {
                             b_paint(&node.props, state, &mut canvas)? == PaintOverride::Handled
                         } else {
@@ -4111,6 +4115,10 @@ fn emit_commands_inner(
                             pressed: node.pressed,
                             focused: is_focused && focus.ring_visible,
                             editing: is_focused && focus.editing,
+                            edit_segment: (is_focused
+                                && focus.editing
+                                && node.props.segments() > 1)
+                                .then_some(focus.edit_segment),
                             checked: node.props.checked(),
                             enabled: node.props.enabled(),
                             #[cfg(feature = "interactions")]

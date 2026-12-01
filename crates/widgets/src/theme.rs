@@ -162,8 +162,25 @@ impl Theme {
     pub const fn spring_config(&self) -> SpringConfig {
         self.motion.spring_config()
     }
+    pub const TOKENS: [&'static str; 14] = [
+        "background",
+        "surface",
+        "border",
+        "text",
+        "accent",
+        "semantic",
+        "focus",
+        "press",
+        "font",
+        "density",
+        "shape",
+        "elevation",
+        "glass",
+        "effects",
+    ];
+
     pub const DARK: Self = Self::from_parts(
-        StyleSource::named("Theme::DARK"),
+        StyleSource::with_schema("Theme::DARK", &Self::TOKENS),
         ThemePreset::Liuli,
         ColorScheme::LIULI_DARK,
         Density::REGULAR,
@@ -177,7 +194,7 @@ impl Theme {
     );
 
     pub const LIGHT: Self = Self::from_parts(
-        StyleSource::named("Theme::LIGHT"),
+        StyleSource::with_schema("Theme::LIGHT", &Self::TOKENS),
         ThemePreset::Liuli,
         ColorScheme::LIULI_LIGHT,
         Density::REGULAR,
@@ -191,7 +208,7 @@ impl Theme {
     );
 
     pub const MONO_DARK: Self = Self::from_parts_and_components(
-        StyleSource::named("Theme::MONO_DARK"),
+        StyleSource::with_schema("Theme::MONO_DARK", &Self::TOKENS),
         ThemePreset::Industrial,
         ColorScheme::MONO_DARK,
         Density::MICRO,
@@ -206,7 +223,7 @@ impl Theme {
     );
 
     pub const MONO_LIGHT: Self = Self::from_parts_and_components(
-        StyleSource::named("Theme::MONO_LIGHT"),
+        StyleSource::with_schema("Theme::MONO_LIGHT", &Self::TOKENS),
         ThemePreset::Industrial,
         ColorScheme::MONO_LIGHT,
         Density::MICRO,
@@ -221,7 +238,7 @@ impl Theme {
     );
 
     pub const MONO_COMPACT_DARK: Self = Self::from_parts_and_components(
-        StyleSource::named("Theme::MONO_COMPACT_DARK"),
+        StyleSource::with_schema("Theme::MONO_COMPACT_DARK", &Self::TOKENS),
         ThemePreset::Industrial,
         ColorScheme::MONO_DARK,
         Density::MONO_COMPACT,
@@ -236,7 +253,7 @@ impl Theme {
     );
 
     pub const MONO_COMPACT_LIGHT: Self = Self::from_parts_and_components(
-        StyleSource::named("Theme::MONO_COMPACT_LIGHT"),
+        StyleSource::with_schema("Theme::MONO_COMPACT_LIGHT", &Self::TOKENS),
         ThemePreset::Industrial,
         ColorScheme::MONO_LIGHT,
         Density::MONO_COMPACT,
@@ -266,7 +283,7 @@ impl Theme {
     }
 
     pub const EINK_LIGHT: Self = Self::from_parts_and_components(
-        StyleSource::named("Theme::EINK_LIGHT"),
+        StyleSource::with_schema("Theme::EINK_LIGHT", &Self::TOKENS),
         ThemePreset::Industrial,
         ColorScheme::MONO_LIGHT,
         Density::COMPACT,
@@ -373,7 +390,7 @@ impl Theme {
             InteractionStyle::LIGHT
         };
         Self::from_parts(
-            StyleSource::named(preset_name(preset, dark)),
+            StyleSource::with_schema(preset_name(preset, dark), &Self::TOKENS),
             preset,
             colors,
             Density::REGULAR,

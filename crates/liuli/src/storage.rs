@@ -196,45 +196,38 @@ const _: () = {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
+    let layer_metadata = if liuli_core::effects::SurfaceStyle::has_layers_support() {
+        384
+    } else {
+        0
+    };
     assert!(core::mem::size_of::<liuli_core::paint::PaintCmd>() <= 48);
     assert!(core::mem::size_of::<liuli_core::node::RetainedNode>() <= 232);
     assert!(
         liuli_core::capacity::CUSTOM_BUDGET
-            || core::mem::size_of::<Storage>().saturating_sub(OPT_IN_FEATURE_BUDGET) <= 73_120
+            || core::mem::size_of::<Storage>().saturating_sub(OPT_IN_FEATURE_BUDGET)
+                <= 73_120 + layer_metadata
     );
 };
 
 const OPT_IN_FEATURE_BUDGET: usize = {
-    let part_styles = if cfg!(any(
-        feature = "part-painters",
-        feature = "surfaces",
-        feature = "interactions"
-    )) {
-        liuli_core::part_style::MAX_PART_STYLES
-            * 2
-            * core::mem::size_of::<liuli_core::part_style::WidgetPartStyle>().saturating_sub(52)
+    let part_styles = liuli_core::part_style::MAX_PART_STYLES
+        * 2
+        * core::mem::size_of::<liuli_core::part_style::WidgetPartStyle>().saturating_sub(52);
+    let surface_delta =
+        core::mem::size_of::<liuli_core::effects::SurfaceStyle>().saturating_sub(24);
+    let surfaces = liuli_core::effects::MAX_EFFECTS * 2 * surface_delta
+        + liuli_core::capacity::MAX_COMMANDS
+            * CMD_BUFFERS
+            * core::mem::size_of::<liuli_core::paint::PaintCmd>().saturating_sub(44);
+    let layout_extras = liuli_core::part_style::MAX_LAYOUT_EXTRAS
+        * 2
+        * core::mem::size_of::<liuli_core::part_style::LayoutExtra>().saturating_sub(4);
+    let overlays = if liuli_core::capacity::MAX_MODALS > 1 || cfg!(feature = "overlays") {
+        64
     } else {
         0
     };
-    let surfaces = if cfg!(feature = "surfaces") {
-        liuli_core::effects::MAX_EFFECTS * 2 * 16
-            + liuli_core::capacity::MAX_COMMANDS
-                * CMD_BUFFERS
-                * core::mem::size_of::<liuli_core::paint::PaintCmd>().saturating_sub(44)
-    } else {
-        0
-    };
-    let layout_extras = if cfg!(any(
-        feature = "overlays",
-        feature = "interactions",
-        feature = "layout-plus",
-        feature = "widget-behaviors"
-    )) {
-        liuli_core::part_style::MAX_LAYOUT_EXTRAS * 2 * 48
-    } else {
-        0
-    };
-    let overlays = if cfg!(feature = "overlays") { 64 } else { 0 };
     let interactions = if cfg!(feature = "interactions") {
         liuli_core::capacity::MAX_NODES * 6 + 16
     } else {
@@ -249,8 +242,9 @@ const OPT_IN_FEATURE_BUDGET: usize = {
     } else {
         0
     };
-    let layers = if cfg!(feature = "layers") {
-        liuli_core::effects::MAX_EFFECTS * 2 * 8 + 128
+    let extra_cmd_list = (CMD_BUFFERS - 1) * core::mem::size_of::<liuli_core::paint::CommandList>();
+    let layers = if liuli_core::effects::SurfaceStyle::has_layers_support() {
+        liuli_core::effects::MAX_EFFECTS * 2 * 8 + 128 + extra_cmd_list
     } else {
         0
     };

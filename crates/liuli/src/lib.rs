@@ -62,6 +62,7 @@ pub mod prelude {
         Layer, LayerBlend, PressDepth, Projection, Shadow, SurfaceStyle,
     };
     pub use liuli_core::focus::ScrollPhase;
+    pub use liuli_core::focus::hit_test_interactive;
     pub use liuli_core::geometry::{Rect, Rotation, rgb565_to_u16, u16_to_rgb565};
     pub use liuli_core::i18n::{
         LocaleId, LocaleTable, PluralForm, TemplateDisplay, TextKey, format_template, plural_cjk,
@@ -92,11 +93,11 @@ pub mod prelude {
         NextWakeup, REPEAT_DELAY_MS, REPEAT_PERIOD_MS, ScrollPhysics, Tween,
     };
     pub use liuli_core::view::{
-        Align, App, Change, Children, EdgeInsets, EllipsisMode, FocusRingStyle, FontId, IconKind,
-        Justify, Key, Length, MotionState, NodeKind, NodeProps, OverlayPolicy, PageRestore,
-        PaintMode, PressFeedback, SampleRing, ScrollAxis, ScrollPolicy, ScrollUpdate, StackAlign,
-        StateMotion, StateMotionMask, StoredProps, SubpixelOrder, TextAlign, TextGamma, TextRef,
-        TextStyleFlags, ViewBuilder, WrapMode,
+        Align, App, Change, Children, EdgeInsets, EllipsisMode, FocusRingStyle, FocusScope, FontId,
+        IconKind, Justify, Key, Length, MotionState, NodeKind, NodeProps, OverlayPolicy,
+        PageRestore, PaintMode, PressFeedback, SampleRing, ScrollAxis, ScrollPolicy, ScrollUpdate,
+        StackAlign, StateMotion, StateMotionMask, StoredProps, SubpixelOrder, TextAlign, TextGamma,
+        TextRef, TextStyleFlags, ViewBuilder, WrapMode,
     };
     pub use liuli_render::{
         AlignedBand, BandMeta, BandSlot, BufferTooSmall, ByteOrder, ByteWindowBus, ByteWindowSink,

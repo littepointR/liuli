@@ -163,10 +163,10 @@ pub(super) fn paint_sliding_indicator(
     Ok(())
 }
 
-/// Interpolate a moving selection bar with U545-style dual-edge spring stretch & overshoot:
+/// Interpolate a moving selection bar with dual-edge spring stretch & overshoot:
 /// leading edge tracks unclamped spring curve (overshooting slightly), while trailing edge
 /// follows quadratically so the highlight elongates mid-flight and settles briskly.
-fn u545_dual_edge_bounds(origin: Rect, target: Rect, raw_p: i32) -> Rect {
+fn dual_edge_stretch_bounds(origin: Rect, target: Rect, raw_p: i32) -> Rect {
     let clamped_p = raw_p.clamp(0, ANIM_SCALE);
     let u_trail = (clamped_p * clamped_p) / ANIM_SCALE;
     let u_lead = raw_p;
@@ -266,7 +266,7 @@ pub(super) fn paint_sliding_invert_indicator(
             (out_weighted[2] / out_total) as u32,
             (out_weighted[3] / out_total) as u32,
         );
-        u545_dual_edge_bounds(origin, target, raw_p)
+        dual_edge_stretch_bounds(origin, target, raw_p)
     } else {
         target
     };

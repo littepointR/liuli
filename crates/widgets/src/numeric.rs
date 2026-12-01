@@ -1662,6 +1662,7 @@ pub fn color_temp_slider(
                 .accent(theme.accent)
                 .font(theme.font)
                 .range(min_k, max_k, 100)
+                .ranged_value(true)
                 .value(kelvin.clamp(min_k, max_k.max(min_k)))
                 .input(InputSpec::SCRUB_X)
                 .state_motion(theme.motion.state(MotionState::Value, None))

@@ -2274,7 +2274,6 @@ mod tests {
         assert!(closing_panel.layout_rect.w > 0 && closing_panel.layout_rect.w < full_w);
         assert!(closing_scrim.props.overlay_alpha < full_alpha);
         assert_eq!(engine.active_tree().trapping_overlay_count(), 0);
-        #[cfg(feature = "mono-design-system")]
         assert_eq!(
             closing_scrim.props.overlay_policy(),
             OverlayPolicy::Modeless

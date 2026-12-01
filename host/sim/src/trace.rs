@@ -181,6 +181,12 @@ pub fn format_raw_input(input: RawInput) -> String {
             format!("kind=up&v={}&x={}&y={}", id.0, pos.x, pos.y)
         }
         RawInput::PointerCancel { id } => format!("kind=cancel&v={}", id.0),
+        RawInput::PointerWheel { pos, delta } => {
+            format!(
+                "kind=wheel&x={}&y={}&dx={}&dy={}",
+                pos.x, pos.y, delta.x, delta.y
+            )
+        }
     }
 }
 
@@ -213,6 +219,8 @@ fn parse_form_op(body: &str) -> Result<TraceOp, String> {
     let mut v: Option<i64> = None;
     let mut x: Option<i32> = None;
     let mut y: Option<i32> = None;
+    let mut dx: Option<i32> = None;
+    let mut dy: Option<i32> = None;
 
     for pair in body.trim().split('&') {
         if pair.is_empty() {
@@ -240,6 +248,18 @@ fn parse_form_op(body: &str) -> Result<TraceOp, String> {
                 y = Some(
                     val.parse::<i32>()
                         .map_err(|_| format!("invalid numeric field y='{val}'"))?,
+                );
+            }
+            "dx" => {
+                dx = Some(
+                    val.parse::<i32>()
+                        .map_err(|_| format!("invalid numeric field dx='{val}'"))?,
+                );
+            }
+            "dy" => {
+                dy = Some(
+                    val.parse::<i32>()
+                        .map_err(|_| format!("invalid numeric field dy='{val}'"))?,
                 );
             }
             other => return Err(format!("unknown /input field '{other}'")),
@@ -315,6 +335,13 @@ fn parse_form_op(body: &str) -> Result<TraceOp, String> {
         },
         "cancel" => RawInput::PointerCancel {
             id: parse_pointer_id(v)?,
+        },
+        "wheel" => RawInput::PointerWheel {
+            pos: Point::new(
+                x.ok_or_else(|| "missing 'x' coordinate".to_string())?,
+                y.ok_or_else(|| "missing 'y' coordinate".to_string())?,
+            ),
+            delta: Point::new(dx.unwrap_or(0), dy.unwrap_or(0)),
         },
         "focused_pressed" => {
             let raw = v.ok_or_else(|| "missing 'v' for focused_pressed".to_string())?;

@@ -1178,6 +1178,7 @@ impl App for LayoutApp {
     }
 
     fn layout_custom(
+        _: &Self::Model,
         key: Key,
         _child_sizes: &[Size],
         _available: Size,

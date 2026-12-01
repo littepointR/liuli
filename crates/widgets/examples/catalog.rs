@@ -88,7 +88,7 @@ impl App for Catalog {
             },
         )
     }
-    fn measure_custom(_: Key, _: FontId, available: Size) -> Size {
+    fn measure_custom(_: &State, _: Key, _: FontId, available: Size) -> Size {
         Size::new(available.width, 16)
     }
     fn paint_custom(_: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {

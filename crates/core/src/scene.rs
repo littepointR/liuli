@@ -104,14 +104,12 @@ mod planning {
 
     /// Evaluate every declared structural alternative, returning both tree and auxiliary pool peaks.
     pub fn capacity_full<A: App>(model: &A::Model) -> Result<FullDemand, BuildError> {
-        if let Some(bound) = A::view(model).static_full_demand() {
-            return Ok(bound);
-        }
         let mut choices = Choices::default();
         let mut draft = DraftTree::new();
         let mut pools = ScenePools::new();
-        let mut peak = Demand::EMPTY;
-        let mut aux_peak = AuxDemand::EMPTY;
+        let static_full = A::view(model).static_full_demand();
+        let mut peak = static_full.map_or(Demand::EMPTY, |b| b.tree);
+        let mut aux_peak = static_full.map_or(AuxDemand::EMPTY, |b| b.aux);
         loop {
             let mut out = ViewBuilder::new(&mut draft, &mut pools);
             out.choices = Some(&mut choices);

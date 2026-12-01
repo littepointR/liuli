@@ -278,6 +278,8 @@ pub struct FocusState {
     pub edit_segment: u8,
     modal_saved_key: Key,
     modal_saved_ring: bool,
+    scope_return_key: Key,
+    has_scope_return: bool,
     modal_stack: [(Key, u8); crate::node::OVERLAY_POOL],
     modal_stack_len: [u8; crate::node::HAS_OVERLAY_POOL as usize],
 }
@@ -294,9 +296,16 @@ impl FocusState {
         edit_segment: 0,
         modal_saved_key: Key(0),
         modal_saved_ring: false,
+        scope_return_key: Key(0),
+        has_scope_return: false,
         modal_stack: [(Key(0), 0); crate::node::OVERLAY_POOL],
         modal_stack_len: [0; crate::node::HAS_OVERLAY_POOL as usize],
     };
+
+    #[inline]
+    pub fn set_edit_segment(&mut self, seg: u8) {
+        self.edit_segment = seg;
+    }
 
     pub const fn new() -> Self {
         Self::ZERO
@@ -350,24 +359,33 @@ impl FocusState {
         let Some(slot) = self.focused_slot(tree) else {
             return;
         };
-        let Some((_, tab)) = panel_for(tree, slot) else {
+        let Some((_, scope_key)) = remembered_scope_for(tree, slot) else {
             return;
         };
         let key = tree.nodes[slot as usize].key;
         let len = self.history_len as usize;
         let pos = self.panel_history[..len]
             .iter()
-            .position(|&(id, _)| id == tab);
+            .position(|&(id, _)| id == scope_key);
         let index = pos.unwrap_or(len.min(self.panel_history.len() - 1));
         self.panel_history[..=index].rotate_right(1);
-        self.panel_history[0] = (tab, key);
+        self.panel_history[0] = (scope_key, key);
         if pos.is_none() && len < self.panel_history.len() {
             self.history_len += 1;
         }
     }
 
-    fn panel_entry(&self, tree: &RetainedTree, old: Option<u16>, target: u16) -> u16 {
-        let Some((panel, tab)) = panel_for(tree, target) else {
+    fn panel_entry(
+        &self,
+        tree: &RetainedTree,
+        old: Option<u16>,
+        target: u16,
+        forward: bool,
+    ) -> u16 {
+        if !forward {
+            return target;
+        }
+        let Some((panel, scope_key)) = remembered_scope_for(tree, target) else {
             return target;
         };
         if old.is_some_and(|s| tree.is_descendant_of(s, panel)) {
@@ -375,7 +393,7 @@ impl FocusState {
         }
         self.panel_history[..self.history_len as usize]
             .iter()
-            .find(|(id, _)| *id == tab)
+            .find(|(id, _)| *id == scope_key)
             .and_then(|(_, key)| tree.find_slot_by_key(*key))
             .filter(|&s| is_focus_eligible_in_scope(tree, s, panel))
             .unwrap_or(target)
@@ -417,24 +435,29 @@ impl FocusState {
         self.edit_segment = 0;
     }
 
-    /// When the active scope has exactly one enabled `Slider` or `editable` control (excluding `Tab`s),
-    /// focus it and immediately enter `editing = true` so rotary turns adjust it without an extra click.
+    /// When the active scope has exactly ONE eligible focusable control (after collapsing single-entry
+    /// focus groups) and it is a `Slider` or `editable` control (excluding `Tab`s), focus it and
+    /// enter `editing = true` so rotary turns adjust it without an extra click.
     pub fn maybe_auto_edit_single_in_scope(&mut self, tree: &RetainedTree) -> Option<u16> {
         let scope_root = active_scope_root(tree)?;
         let mut list = [0u16; MAX_NODES];
-        let cnt = collect_focusables_in_scope(tree, scope_root, &mut list);
-        let mut single: Option<u16> = None;
-        for &slot in &list[..cnt] {
-            let n = &tree.nodes[slot as usize];
-            if n.kind != NodeKind::Tab && (n.kind == NodeKind::Slider || n.props.editable()) {
-                if single.is_some() {
-                    return None;
-                }
-                single = Some(slot);
+        let raw_cnt = collect_focusables_in_scope(tree, scope_root, &mut list);
+        let mut target: Option<u16> = None;
+        for &slot in &list[..raw_cnt] {
+            if !is_group_entry(tree, slot) {
+                continue;
             }
+            if target.is_some() {
+                return None;
+            }
+            target = Some(slot);
         }
-        let target = single?;
-        self.set_focused_key(Some(tree.nodes[target as usize].key));
+        let target = target?;
+        let n = &tree.nodes[target as usize];
+        if n.kind == NodeKind::Tab || !(n.kind == NodeKind::Slider || n.props.editable()) {
+            return None;
+        }
+        self.set_focused_key(Some(n.key));
         self.editing = true;
         self.edit_segment = 0;
         Some(target)
@@ -787,56 +810,128 @@ pub fn collect_focusables_in_scope(
     count
 }
 
-fn panel_for(tree: &RetainedTree, slot: u16) -> Option<(u16, Key)> {
+fn remembered_scope_for(tree: &RetainedTree, slot: u16) -> Option<(u16, Key)> {
     let mut parent = tree.nodes[slot as usize].parent;
     while let Some(i) = parent.get_u16() {
         let n = &tree.nodes[i as usize];
         if let Some(tab) = n.active_tab() {
             return Some((i, tab));
         }
+        if n.props.focus_scope().remembers_entry() {
+            return Some((i, n.key));
+        }
         parent = n.parent;
     }
     None
 }
 
-fn sibling_tabs(tree: &RetainedTree, slot: u16) -> impl Iterator<Item = u16> + '_ {
-    let node = &tree.nodes[slot as usize];
-    let first = node
-        .parent
-        .get()
-        .and_then(|p| tree.nodes[p].first_child.get_u16());
-    core::iter::successors(first, |&i| tree.nodes[i as usize].next_sibling.get_u16()).filter(|&i| {
-        let n = &tree.nodes[i as usize];
-        n.kind == NodeKind::Tab && n.props.focusable() && n.props.visible() && n.props.enabled()
-    })
+#[inline]
+fn effective_group_scope(tree: &RetainedTree, parent_slot: u16) -> Option<(bool, bool)> {
+    let p = &tree.nodes[parent_slot as usize];
+    if let Some(params) = p.props.focus_scope().group_params() {
+        Some(params)
+    } else if p.kind == NodeKind::TabBar {
+        Some((true, true))
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn is_member_of_group(tree: &RetainedTree, parent_slot: u16, slot: u16) -> bool {
+    let p = &tree.nodes[parent_slot as usize];
+    let n = &tree.nodes[slot as usize];
+    if !(n.occupied && n.props.focusable() && n.props.visible() && n.props.enabled()) {
+        return false;
+    }
+    if p.kind == NodeKind::TabBar && p.props.focus_scope() == crate::view::FocusScope::None {
+        n.kind == NodeKind::Tab
+    } else {
+        true
+    }
+}
+
+fn group_members(tree: &RetainedTree, parent_slot: u16) -> impl Iterator<Item = u16> + '_ {
+    let first = tree.nodes[parent_slot as usize].first_child.get_u16();
+    core::iter::successors(first, |&i| tree.nodes[i as usize].next_sibling.get_u16())
+        .filter(move |&i| is_member_of_group(tree, parent_slot, i))
 }
 
 fn is_group_entry(tree: &RetainedTree, slot: u16) -> bool {
     let n = &tree.nodes[slot as usize];
-    n.kind != NodeKind::Tab || n.props.checked() || {
-        let mut tabs = sibling_tabs(tree, slot);
-        tabs.next() == Some(slot) && !tabs.any(|i| tree.nodes[i as usize].props.checked())
+    let Some(parent_slot) = n.parent.get_u16() else {
+        return true;
+    };
+    if effective_group_scope(tree, parent_slot).is_none()
+        || !is_member_of_group(tree, parent_slot, slot)
+    {
+        return true;
+    }
+    n.props.checked() || {
+        let mut members = group_members(tree, parent_slot);
+        members.next() == Some(slot) && !members.any(|i| tree.nodes[i as usize].props.checked())
     }
 }
 
-fn navigate_tabs(
+fn group_checked_member(tree: &RetainedTree, slot: u16) -> Option<u16> {
+    let parent_slot = tree.nodes[slot as usize].parent.get_u16()?;
+    if effective_group_scope(tree, parent_slot).is_none()
+        || !is_member_of_group(tree, parent_slot, slot)
+    {
+        return None;
+    }
+    group_members(tree, parent_slot).find(|&i| tree.nodes[i as usize].props.checked())
+}
+
+fn group_direction_matches(parent_kind: NodeKind, dir: NavDir, editing: bool) -> bool {
+    if editing {
+        return true;
+    }
+    match parent_kind {
+        NodeKind::Column | NodeKind::ScrollY => matches!(dir, NavDir::Up | NavDir::Down),
+        NodeKind::Row
+        | NodeKind::TabBar
+        | NodeKind::ScrollX
+        | NodeKind::Wrap
+        | NodeKind::CustomContainer => {
+            matches!(dir, NavDir::Left | NavDir::Right)
+        }
+        _ => matches!(dir, NavDir::Left | NavDir::Right),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn navigate_group(
     tree: &mut RetainedTree,
     focus: &mut FocusState,
     slot: u16,
+    parent_slot: u16,
     steps: i16,
+    wrap: bool,
+    immediate: bool,
+    from_arrow: bool,
     screen: Rect,
     damage: &mut DamageSet,
     scroll_log: &mut ScrollDeltaLog,
-) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
-    if !crate::capacity::has_kind(NodeKind::Tab) && !crate::capacity::has_kind(NodeKind::TabBar) {
-        return (false, None, None);
+) -> Option<(bool, Option<UiAction>, Option<(Key, PointerEvent)>)> {
+    let count = group_members(tree, parent_slot).count() as i32;
+    let index = group_members(tree, parent_slot).position(|i| i == slot)? as i32;
+    if count <= 0 {
+        return Some((false, None, None));
     }
-    let count = sibling_tabs(tree, slot).count() as i32;
-    let Some(index) = sibling_tabs(tree, slot).position(|i| i == slot) else {
-        return (false, None, None);
+    let raw = index + i32::from(steps);
+    let next = if wrap {
+        raw.rem_euclid(count) as usize
+    } else {
+        if (raw < 0 || raw >= count) && !focus.editing && from_arrow {
+            return None;
+        }
+        raw.clamp(0, count - 1) as usize
     };
-    let next = (index as i32 + i32::from(steps)).rem_euclid(count) as usize;
-    let dest = sibling_tabs(tree, slot).nth(next).unwrap_or(slot);
+    let dest = group_members(tree, parent_slot).nth(next).unwrap_or(slot);
+    if dest == slot && !wrap {
+        return Some((false, None, None));
+    }
     damage.add(tree.nodes[slot as usize].visible_rect, screen);
     let key = tree.nodes[dest as usize].key;
     focus.set_focused_key(Some(key));
@@ -844,14 +939,34 @@ fn navigate_tabs(
         damage.add(tree.nodes[s as usize].visible_rect, screen);
     }
     damage.add(tree.nodes[dest as usize].visible_rect, screen);
-    (
+    Some((
         true,
-        (!focus.editing && dest != slot).then_some(UiAction {
+        (immediate && !focus.editing && dest != slot).then_some(UiAction {
             key,
             kind: ActionKind::Activate,
         }),
         None,
-    )
+    ))
+}
+
+#[inline]
+fn enclosing_boundary_slot(tree: &RetainedTree, slot: u16, top_scope: u16) -> u16 {
+    if slot == top_scope {
+        return top_scope;
+    }
+    let mut cur = tree.nodes[slot as usize].parent.get_u16();
+    while let Some(anc) = cur {
+        if anc == top_scope || tree.nodes[anc as usize].props.focus_scope().is_boundary() {
+            return anc;
+        }
+        cur = tree.nodes[anc as usize].parent.get_u16();
+    }
+    top_scope
+}
+
+#[inline]
+fn is_ranged_value_node(node: &crate::node::RetainedNode) -> bool {
+    node.kind == NodeKind::Slider || (node.props.editable() && node.props.ranged_value())
 }
 
 fn first_focusable_in_scope(tree: &RetainedTree, scope_root: u16) -> Option<u16> {
@@ -977,20 +1092,33 @@ fn dispatch_nav_step(
     damage: &mut DamageSet,
     scroll_log: &mut ScrollDeltaLog,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
+    let mut clamped_group: Option<u16> = None;
     if let Some(slot) = focus.focused_slot(tree)
-        && tree.nodes[slot as usize].kind == NodeKind::Tab
-        && (focus.editing || matches!(dir, NavDir::Left | NavDir::Right))
+        && let Some(parent_slot) = tree.nodes[slot as usize].parent.get_u16()
+        && let Some((wrap, immediate)) = effective_group_scope(tree, parent_slot)
+        && is_member_of_group(tree, parent_slot, slot)
+        && group_direction_matches(tree.nodes[parent_slot as usize].kind, dir, focus.editing)
     {
         let forward = matches!(dir, NavDir::Next | NavDir::Right | NavDir::Down);
-        return navigate_tabs(
+        if let Some(res) = navigate_group(
             tree,
             focus,
             slot,
+            parent_slot,
             if forward { 1 } else { -1 },
+            wrap,
+            immediate,
+            matches!(
+                dir,
+                NavDir::Up | NavDir::Down | NavDir::Left | NavDir::Right
+            ),
             screen,
             damage,
             scroll_log,
-        );
+        ) {
+            return res;
+        }
+        clamped_group = Some(parent_slot);
     }
     if focus.editing
         && let Some(slot) = focus.focused_slot(tree)
@@ -1019,8 +1147,8 @@ fn dispatch_nav_step(
             NavDir::Next | NavDir::Right | NavDir::Up => 1,
             NavDir::Prev | NavDir::Left | NavDir::Down => -1,
         };
-        if node.kind == NodeKind::Slider {
-            let (c, a) = adjust_slider_by_steps(tree, focus, slot, delta, damage, screen);
+        if is_ranged_value_node(node) {
+            let (c, a) = adjust_ranged_by_steps(tree, focus, slot, delta, damage, screen);
             return (c, a, None);
         } else if node.props.editable() {
             damage.add(node.visible_rect, screen);
@@ -1035,24 +1163,30 @@ fn dispatch_nav_step(
         }
     }
 
-    let mut list = [0u16; MAX_NODES];
-    let mut cnt = collect_focusables_in_scope(tree, scope_root, &mut list);
-    if matches!(dir, NavDir::Next | NavDir::Prev) {
+    let old_slot = focus.focused_slot(tree);
+    let boundary = old_slot.map_or(scope_root, |s| enclosing_boundary_slot(tree, s, scope_root));
+
+    let collect_entries = |root: u16, exclude: Option<u16>, buf: &mut [u16; MAX_NODES]| -> usize {
+        let total = collect_focusables_in_scope(tree, root, buf);
         let mut written = 0;
-        for i in 0..cnt {
-            let slot = list[i];
-            if is_group_entry(tree, slot) {
-                list[written] = slot;
+        for i in 0..total {
+            let s = buf[i];
+            if exclude.is_some_and(|ex| tree.is_descendant_of(s, ex)) {
+                continue;
+            }
+            if is_group_entry(tree, s) {
+                buf[written] = s;
                 written += 1;
             }
         }
-        cnt = written;
-    }
+        written
+    };
+
+    let mut list = [0u16; MAX_NODES];
+    let cnt = collect_entries(boundary, clamped_group, &mut list);
     if cnt == 0 {
         return (false, None, None);
     }
-
-    let old_slot = focus.focused_slot(tree);
 
     let next_slot = match dir {
         NavDir::Next | NavDir::Prev => {
@@ -1068,15 +1202,59 @@ fn dispatch_nav_step(
             }
         }
         NavDir::Up | NavDir::Down | NavDir::Left | NavDir::Right => {
-            find_spatial_next(tree, &list[..cnt], old_slot, dir)
+            let (best_forward, best_wrap) =
+                find_spatial_pair(tree, boundary, &list[..cnt], old_slot, dir);
+            let picked = match tree.nodes[boundary as usize].props.focus_scope() {
+                crate::view::FocusScope::ScopeCycle => best_forward
+                    .or(best_wrap)
+                    .unwrap_or_else(|| old_slot.unwrap_or(list[0])),
+                crate::view::FocusScope::ScopeDirectionalExit => {
+                    if let Some(s) = best_forward {
+                        s
+                    } else if boundary != scope_root {
+                        let outer = enclosing_boundary_slot(tree, boundary, scope_root);
+                        let mut outer_list = [0u16; MAX_NODES];
+                        let outer_cnt = collect_entries(outer, Some(boundary), &mut outer_list);
+                        if outer_cnt > 0 {
+                            find_spatial_pair(tree, outer, &outer_list[..outer_cnt], old_slot, dir)
+                                .0
+                                .unwrap_or_else(|| old_slot.unwrap_or(list[0]))
+                        } else {
+                            old_slot.unwrap_or(list[0])
+                        }
+                    } else {
+                        old_slot.unwrap_or(list[0])
+                    }
+                }
+                _ if clamped_group.is_some() => {
+                    best_forward.unwrap_or_else(|| old_slot.unwrap_or(list[0]))
+                }
+                _ => best_forward
+                    .or(best_wrap)
+                    .unwrap_or_else(|| old_slot.unwrap_or(list[0])),
+            };
+            if Some(picked) == old_slot {
+                return (false, None, None);
+            }
+            picked
         }
     };
 
-    let next_slot = if matches!(dir, NavDir::Next | NavDir::Prev) {
-        focus.panel_entry(tree, old_slot, next_slot)
-    } else {
-        next_slot
-    };
+    let forward_entry = matches!(dir, NavDir::Next | NavDir::Down | NavDir::Right);
+    let next_slot = focus.panel_entry(tree, old_slot, next_slot, forward_entry);
+    if let Some(os) = old_slot {
+        let next_boundary = enclosing_boundary_slot(tree, next_slot, scope_root);
+        if next_boundary != boundary
+            && tree.nodes[next_boundary as usize]
+                .props
+                .focus_scope()
+                .is_boundary()
+            && !tree.is_descendant_of(os, next_boundary)
+        {
+            focus.scope_return_key = tree.nodes[os as usize].key;
+            focus.has_scope_return = true;
+        }
+    }
     focus.set_focused_key(Some(tree.nodes[next_slot as usize].key));
 
     if let Some(os) = old_slot
@@ -1171,13 +1349,30 @@ fn dispatch_non_pointer_input(
             let Some(slot) = focus.focused_slot(tree) else {
                 return (false, None, None);
             };
-            if focus.editing && tree.nodes[slot as usize].kind == NodeKind::Tab {
-                return navigate_tabs(tree, focus, slot, steps, screen, damage, scroll_log);
+            if focus.editing
+                && let Some(parent_slot) = tree.nodes[slot as usize].parent.get_u16()
+                && let Some((wrap, immediate)) = effective_group_scope(tree, parent_slot)
+                && is_member_of_group(tree, parent_slot, slot)
+            {
+                return navigate_group(
+                    tree,
+                    focus,
+                    slot,
+                    parent_slot,
+                    steps,
+                    wrap,
+                    immediate,
+                    false,
+                    screen,
+                    damage,
+                    scroll_log,
+                )
+                .unwrap_or((false, None, None));
             }
             if focus.editing {
                 let node = &tree.nodes[slot as usize];
-                if node.kind == NodeKind::Slider {
-                    let (c, a) = adjust_slider_by_steps(tree, focus, slot, steps, damage, screen);
+                if is_ranged_value_node(node) {
+                    let (c, a) = adjust_ranged_by_steps(tree, focus, slot, steps, damage, screen);
                     return (c, a, None);
                 } else if node.props.editable() {
                     if steps == 0 {
@@ -1204,7 +1399,13 @@ fn dispatch_non_pointer_input(
             };
             let count = steps.unsigned_abs();
             let mut consumed = false;
-            for _ in 0..count {
+            for step_idx in 0..count {
+                if step_idx > 0
+                    && let Some(cur) = focus.focused_slot(tree)
+                    && is_at_controlled_scroll_edge(tree, cur, scope_root, dir)
+                {
+                    break;
+                }
                 let (c, _, _) =
                     dispatch_nav_step(tree, focus, scope_root, dir, screen, damage, scroll_log);
                 consumed |= c;
@@ -1216,7 +1417,21 @@ fn dispatch_non_pointer_input(
                 return (false, None, None);
             };
             let node = &tree.nodes[slot as usize];
-            if node.kind == NodeKind::Tab {
+            if let Some(parent_slot) = node.parent.get_u16()
+                && let Some((_, immediate)) = effective_group_scope(tree, parent_slot)
+                && is_member_of_group(tree, parent_slot, slot)
+            {
+                if !immediate && !focus.editing && !node.props.checked() {
+                    damage.add(node.visible_rect, screen);
+                    return (
+                        true,
+                        Some(UiAction {
+                            key: node.key,
+                            kind: ActionKind::Activate,
+                        }),
+                        None,
+                    );
+                }
                 focus.editing = !focus.editing;
                 damage.add(node.visible_rect, screen);
                 return (
@@ -1292,12 +1507,7 @@ fn dispatch_non_pointer_input(
                 focus.edit_segment = 0;
                 if let Some(slot) = focus.focused_slot(tree) {
                     damage.add(tree.nodes[slot as usize].visible_rect, screen);
-                    let selected = if tree.nodes[slot as usize].kind == NodeKind::Tab {
-                        sibling_tabs(tree, slot).find(|&i| tree.nodes[i as usize].props.checked())
-                    } else {
-                        None
-                    };
-                    if let Some(i) = selected {
+                    if let Some(i) = group_checked_member(tree, slot) {
                         focus.set_focused_key(Some(tree.nodes[i as usize].key));
                         if let Some(s) = ensure_visible_logged(tree, i, screen, scroll_log) {
                             damage.add(tree.nodes[s as usize].visible_rect, screen);
@@ -1316,6 +1526,49 @@ fn dispatch_non_pointer_input(
                     }),
                     None,
                 );
+            }
+            if let Some(old_slot) = focus.focused_slot(tree) {
+                let boundary = enclosing_boundary_slot(tree, old_slot, scope_root);
+                if boundary != scope_root {
+                    let tab_ret = tree.nodes[boundary as usize]
+                        .active_tab()
+                        .or_else(|| remembered_scope_for(tree, old_slot).map(|(_, k)| k))
+                        .and_then(|k| tree.find_slot_by_key(k))
+                        .filter(|&s| {
+                            !tree.is_descendant_of(s, boundary)
+                                && is_focus_eligible_in_scope(tree, s, scope_root)
+                        });
+                    let ret_slot = tab_ret.or_else(|| {
+                        focus
+                            .has_scope_return
+                            .then_some(focus.scope_return_key)
+                            .and_then(|k| tree.find_slot_by_key(k))
+                            .filter(|&s| {
+                                !tree.is_descendant_of(s, boundary)
+                                    && is_focus_eligible_in_scope(tree, s, scope_root)
+                            })
+                    });
+                    if let Some(ret) = ret_slot {
+                        focus.has_scope_return = false;
+                        damage.add(tree.nodes[old_slot as usize].visible_rect, screen);
+                        focus.set_focused_key(Some(tree.nodes[ret as usize].key));
+                        if let Some(s) = ensure_visible_logged(tree, ret, screen, scroll_log) {
+                            damage.add(tree.nodes[s as usize].visible_rect, screen);
+                        }
+                        damage.add(tree.nodes[ret as usize].visible_rect, screen);
+                        return (true, None, None);
+                    }
+                }
+                if tree.nodes[old_slot as usize].props.swipeable() {
+                    return (
+                        false,
+                        Some(UiAction {
+                            key: tree.nodes[old_slot as usize].key,
+                            kind: ActionKind::Dismiss,
+                        }),
+                        None,
+                    );
+                }
             }
             if let Some(root_slot) = tree.root.get_u16() {
                 return (
@@ -2430,7 +2683,7 @@ pub fn adjust_slider_by_steps_pub(
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
     let dummy = FocusState::ZERO;
-    adjust_slider_by_steps(tree, &dummy, slot, steps, damage, screen)
+    adjust_ranged_by_steps(tree, &dummy, slot, steps, damage, screen)
 }
 
 pub fn pointer_hits_id_in_scope(tree: &RetainedTree, id: NodeId, pos: Point) -> bool {
@@ -2491,7 +2744,7 @@ pub fn is_valid_repeat_target(
     }
 }
 
-fn adjust_slider_by_steps(
+fn adjust_ranged_by_steps(
     tree: &mut RetainedTree,
     _focus: &FocusState,
     slot: u16,
@@ -2499,10 +2752,10 @@ fn adjust_slider_by_steps(
     damage: &mut DamageSet,
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
-    if !crate::capacity::has_kind(NodeKind::Slider) {
+    let n = &tree.nodes[slot as usize];
+    if n.kind == NodeKind::Slider && !crate::capacity::has_kind(NodeKind::Slider) {
         return (false, None);
     }
-    let n = &tree.nodes[slot as usize];
     if n.props.min >= n.props.max || n.props.step <= 0 || steps == 0 {
         return (true, None);
     }
@@ -2638,14 +2891,58 @@ fn apply_scroll_drag(
     }
 }
 
-fn find_spatial_next(
+fn is_at_controlled_scroll_edge(
     tree: &RetainedTree,
+    cur: u16,
+    scope_root: u16,
+    dir: NavDir,
+) -> bool {
+    let Some(sv) = find_scroll_ancestor(tree, cur, scope_root) else {
+        return false;
+    };
+    let sv_node = &tree.nodes[sv as usize];
+    if !sv_node.props.controls_scroll() {
+        return false;
+    }
+    let Some(limit) = sv_node.scroll_limit() else {
+        return false;
+    };
+    let can_scroll_more = match dir {
+        NavDir::Next => sv_node.scroll_y < limit,
+        NavDir::Prev => sv_node.scroll_y > 0,
+        _ => false,
+    };
+    if !can_scroll_more {
+        return false;
+    }
+    let mut sv_list = [0u16; MAX_NODES];
+    let raw = collect_focusables_in_scope(tree, sv, &mut sv_list);
+    let mut filtered = 0usize;
+    for i in 0..raw {
+        if is_group_entry(tree, sv_list[i]) {
+            sv_list[filtered] = sv_list[i];
+            filtered += 1;
+        }
+    }
+    if filtered == 0 {
+        return false;
+    }
+    match dir {
+        NavDir::Next => sv_list[filtered - 1] == cur,
+        NavDir::Prev => sv_list[0] == cur,
+        _ => false,
+    }
+}
+
+fn find_spatial_pair(
+    tree: &RetainedTree,
+    search_root: u16,
     candidates: &[u16],
     cur_slot: Option<u16>,
     dir: NavDir,
-) -> u16 {
+) -> (Option<u16>, Option<u16>) {
     let Some(cur) = cur_slot else {
-        return candidates[0];
+        return (Some(candidates[0]), Some(candidates[0]));
     };
     let rect_of = |slot: u16| -> Rect {
         let r = tree.nodes[slot as usize].layout_rect;
@@ -2669,13 +2966,45 @@ fn find_spatial_next(
         if cand == cur {
             continue;
         }
-        let (tx, ty) = center_of(rect_of(cand));
+        let (mut tx, mut ty) = center_of(rect_of(cand));
+        // Express targets outside a scrollable ancestor of `cur` in `cur`'s unscrolled content
+        // space so scrolled-off siblings remain closer than external chrome (e.g. a top TabBar).
+        let mut anc_opt = tree.nodes[cur as usize].parent.get_u16();
+        while let Some(anc) = anc_opt {
+            let anc_node = &tree.nodes[anc as usize];
+            if anc_node.kind.is_scroll_view() && !tree.is_descendant_of(cand, anc) {
+                let limit = anc_node.scroll_limit().unwrap_or(0);
+                let scroll_pos = anc_node.scroll_y.clamp(0, limit);
+                let scroll_rem = limit.saturating_sub(scroll_pos);
+                match anc_node.kind {
+                    NodeKind::ScrollY => {
+                        if ty <= anc_node.layout_rect.y {
+                            ty = ty.saturating_sub(scroll_pos);
+                        } else if i64::from(ty) >= anc_node.layout_rect.bottom64() {
+                            ty = ty.saturating_add(scroll_rem);
+                        }
+                    }
+                    NodeKind::ScrollX | NodeKind::TabBar => {
+                        if tx <= anc_node.layout_rect.x {
+                            tx = tx.saturating_sub(scroll_pos);
+                        } else if i64::from(tx) >= anc_node.layout_rect.right64() {
+                            tx = tx.saturating_add(scroll_rem);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if anc == search_root {
+                break;
+            }
+            anc_opt = anc_node.parent.get_u16();
+        }
         let (primary, cross) = match dir {
             NavDir::Right => (tx.saturating_sub(cx), ty.saturating_sub(cy).unsigned_abs()),
             NavDir::Left => (cx.saturating_sub(tx), ty.saturating_sub(cy).unsigned_abs()),
             NavDir::Down => (ty.saturating_sub(cy), tx.saturating_sub(cx).unsigned_abs()),
             NavDir::Up => (cy.saturating_sub(ty), tx.saturating_sub(cx).unsigned_abs()),
-            NavDir::Next | NavDir::Prev => return candidates[0],
+            NavDir::Next | NavDir::Prev => return (Some(candidates[0]), Some(candidates[0])),
         };
         let score = i64::from(primary) + 3 * i64::from(cross);
         if primary > 0 {
@@ -2697,10 +3026,89 @@ fn find_spatial_next(
         }
     }
 
-    best_forward
-        .or(best_wrap)
-        .map(|(_, _, slot)| slot)
-        .unwrap_or(cur)
+    (
+        best_forward.map(|(_, _, slot)| slot),
+        best_wrap.map(|(_, _, slot)| slot),
+    )
+}
+
+/// Interactive hit-test matching pointer dispatch priority (including unblocked modeless overlays & z-order).
+pub fn hit_test_interactive(tree: &RetainedTree, pos: Point) -> Option<u16> {
+    let scope_root = active_scope_root(tree)?;
+    if crate::node::HAS_OVERLAY_POOL
+        && let Some((_, hit_slot)) = hit_unblocked_modeless_overlays(tree, scope_root, pos)
+    {
+        return Some(hit_slot);
+    }
+    hit_test_in_scope(tree, scope_root, pos)
+}
+
+/// Resolve the nearest scrollable viewport (`ScrollY`, `ScrollX`, or `TabBar`) under `pos` that
+/// can advance along `delta`, walking outward at boundaries for nested scrolling.
+pub fn find_wheel_scroll_target(
+    tree: &RetainedTree,
+    pos: Point,
+    delta: Point,
+) -> Option<(u16, i32)> {
+    if delta.x == 0 && delta.y == 0 {
+        return None;
+    }
+    let scope_root = active_scope_root(tree)?;
+    let (start_scope, hit_opt) = if crate::node::HAS_OVERLAY_POOL {
+        if let Some((ov_scope, hit_slot)) = hit_unblocked_modeless_overlays(tree, scope_root, pos) {
+            (ov_scope, Some(hit_slot))
+        } else {
+            (scope_root, hit_test_in_scope(tree, scope_root, pos))
+        }
+    } else {
+        (scope_root, hit_test_in_scope(tree, scope_root, pos))
+    };
+    let start_slot = hit_opt.unwrap_or(start_scope);
+    let mut cur_opt = Some(start_slot);
+    let mut prev_child = start_slot;
+    let mut fallback: Option<(u16, i32)> = None;
+
+    while let Some(idx) = cur_opt {
+        let node = &tree.nodes[idx as usize];
+        if node.occupied
+            && node.props.enabled()
+            && node.props.visible()
+            && node.kind.is_scroll_view()
+        {
+            let step = match node.kind {
+                NodeKind::ScrollY => delta.y,
+                NodeKind::ScrollX | NodeKind::TabBar => {
+                    if delta.x != 0 {
+                        delta.x
+                    } else {
+                        delta.y
+                    }
+                }
+                _ => 0,
+            };
+            let tab_bar_ok = node.kind != NodeKind::TabBar
+                || idx == start_slot
+                || tree.nodes[prev_child as usize].kind == NodeKind::Tab;
+            if step != 0
+                && tab_bar_ok
+                && let Some(limit) = node.scroll_limit()
+                && limit > 0
+            {
+                fallback.get_or_insert((idx, step));
+                let can_move =
+                    (step > 0 && node.scroll_y < limit) || (step < 0 && node.scroll_y > 0);
+                if can_move {
+                    return Some((idx, step));
+                }
+            }
+        }
+        if idx == start_scope {
+            break;
+        }
+        prev_child = idx;
+        cur_opt = node.parent.get_u16();
+    }
+    fallback
 }
 
 pub fn is_interactive_leaf_or_row(n: &crate::node::RetainedNode) -> bool {

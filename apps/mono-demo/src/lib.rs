@@ -805,10 +805,6 @@ impl MonoDemoApp {
                 m.knob_val = v.clamp(0, 100);
                 Change::View
             }
-            (KEY_CTL_KNOB, ActionKind::Adjust(d)) => {
-                m.knob_val = (m.knob_val + d * 10).clamp(0, 100);
-                Change::View
-            }
             (KEY_CTL_CURSOR, ActionKind::Activate) => {
                 m.cursor_idx = (m.cursor_idx + 1) % 3;
                 let (cx, cw) = m.cursor_slot(m.cursor_idx);

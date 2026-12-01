@@ -38,6 +38,7 @@ const TEXT_CACHE_LINES_MASK: u16 = 0x03FF;
 pub struct TextCache {
     wrap_width: u16,
     flags_lines: u16,
+    extended_font: [u8; (crate::capacity::FONT_SLOTS > 8) as usize],
     size: crate::geometry::CompactSize,
     rel_ink: crate::geometry::CompactRect,
 }
@@ -46,6 +47,7 @@ impl TextCache {
     pub const ZERO: Self = Self {
         wrap_width: 0,
         flags_lines: 0,
+        extended_font: [0; (crate::capacity::FONT_SLOTS > 8) as usize],
         size: crate::geometry::CompactSize::ZERO,
         rel_ink: crate::geometry::CompactRect::ZERO,
     };
@@ -95,6 +97,7 @@ impl TextCache {
                 wrap_width as u16
             },
             flags_lines: valid_bit | align_bits | font_bits | packed_lines,
+            extended_font: [font.0; (crate::capacity::FONT_SLOTS > 8) as usize],
             size: crate::geometry::CompactSize::from_size(size),
             rel_ink: crate::geometry::CompactRect::from_rect(rel_ink),
         }
@@ -141,9 +144,13 @@ impl TextCache {
         fallback: crate::view::FontId,
     ) -> crate::view::FontId {
         if fit_enabled && self.valid() {
-            crate::view::FontId(
-                ((self.flags_lines & TEXT_CACHE_FONT_MASK) >> TEXT_CACHE_FONT_SHIFT) as u8,
-            )
+            if let Some(&id) = self.extended_font.first() {
+                crate::view::FontId(id)
+            } else {
+                crate::view::FontId(
+                    ((self.flags_lines & TEXT_CACHE_FONT_MASK) >> TEXT_CACHE_FONT_SHIFT) as u8,
+                )
+            }
         } else {
             fallback
         }

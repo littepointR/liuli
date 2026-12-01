@@ -215,11 +215,17 @@ pub(crate) fn root<C: Component>(
 ) -> Result<(), BuildError> {
     const {
         let d = C::DEMAND.enclosed();
+        let a = C::AUX_DEMAND;
         assert!(
             !crate::capacity::PLANNED
                 || (d.nodes <= crate::capacity::MAX_NODES
                     && d.depth <= crate::capacity::MAX_DEPTH
-                    && d.text_slots <= crate::capacity::MAX_TEXT_SLOTS),
+                    && d.text_slots <= crate::capacity::MAX_TEXT_SLOTS
+                    && a.effects <= crate::capacity::MAX_EFFECTS
+                    && a.part_styles <= crate::capacity::MAX_PART_STYLES
+                    && a.layout_extras <= crate::capacity::MAX_LAYOUT_EXTRAS
+                    && a.text_bytes <= crate::capacity::MAX_TEXT_BYTES
+                    && a.overlays <= crate::node::OVERLAY_POOL),
             "target component declaration exceeds the host capacity plan"
         );
     }
@@ -352,6 +358,14 @@ macro_rules! siblings {
 siblings!(A 0, B 1);
 siblings!(A 0, B 1, C 2);
 siblings!(A 0, B 1, C 2, D 3);
+siblings!(A 0, B 1, C 2, D 3, E 4);
+siblings!(A 0, B 1, C 2, D 3, E 4, F 5);
+siblings!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+siblings!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+siblings!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);
+siblings!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9);
+siblings!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10);
+siblings!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11);
 
 impl<C: Component> Component for Option<C> {
     const DEMAND: Demand = C::DEMAND;

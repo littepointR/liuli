@@ -688,6 +688,8 @@ impl Mask {
                 circular_reveal_coverage(Point::new(cx, cy), radius_px, p)
             }
             #[cfg(not(feature = "surfaces"))]
+            Self::Circular { radius_px: 0, .. } => 0,
+            #[cfg(not(feature = "surfaces"))]
             Self::Corners(_) | Self::Circular { .. } => 15,
         }
     }

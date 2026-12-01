@@ -89,6 +89,7 @@ pub fn arc_knob(
             height: Length::Px(diameter.into()),
             monochrome: Some(theme.is_monochrome()),
             style_source: theme.source.declared(),
+            ranged_value: true,
             ..NodeProps::new().input(InputSpec::CANVAS_2D.with_clickable(true))
         }
         .state_motion(theme.motion.state(MotionState::Value, None)),

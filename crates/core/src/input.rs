@@ -416,6 +416,7 @@ pub enum RawInput {
     PointerUp { id: PointerId, pos: Point },
     PointerCancel { id: PointerId },
     PointerHover { id: PointerId, pos: Point },
+    PointerWheel { pos: Point, delta: Point },
 }
 
 /// A timestamped contact transition, clock advance, or recovery barrier.

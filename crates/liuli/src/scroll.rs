@@ -345,6 +345,81 @@ impl TouchScroll {
         }
         next_off
     }
+
+    pub fn wheel<A: App>(
+        &mut self,
+        model: &mut A::Model,
+        id: NodeId,
+        node: &RetainedNode,
+        step_delta: i32,
+        now: InstantMs,
+    ) -> i32 {
+        let Some(limit) = node.scroll_limit() else {
+            return node.scroll_y;
+        };
+        if step_delta == 0 {
+            return node.scroll_y;
+        }
+        let prev_off = node.scroll_y;
+        if let Some(controller) = A::scroll_controller(model, node.key) {
+            controller.set_bounds(0, limit);
+            controller.set_offset(prev_off);
+        } else if self.owner == Some((id, node.key)) {
+            self.stop::<A>(model);
+        }
+        if !A::NESTED_SCROLL {
+            return prev_off.saturating_add(step_delta).clamp(0, limit);
+        }
+        let (axis, viewport_extent, content_extent) = Self::scroll_metrics(node);
+        let (raw_consumed, pre_chg) =
+            A::on_pre_scroll(model, node.key, step_delta, ScrollPhase::Move, now);
+        if pre_chg == Change::View {
+            self.pending_view = true;
+        }
+        let consumed = if step_delta >= 0 {
+            raw_consumed.clamp(0, step_delta)
+        } else {
+            raw_consumed.clamp(step_delta, 0)
+        };
+        let rem_delta = step_delta.saturating_sub(consumed);
+        let unclamped = prev_off.saturating_add(rem_delta);
+        let next_off = unclamped.clamp(0, limit);
+        let actual_delta = next_off.saturating_sub(prev_off);
+        let unconsumed = rem_delta.saturating_sub(actual_delta);
+        if let Some(controller) = A::scroll_controller(model, node.key) {
+            controller.set_offset(next_off);
+        }
+        if unconsumed != 0
+            && A::on_overscroll(
+                model,
+                node.key,
+                unconsumed,
+                unclamped > limit,
+                ScrollPhase::Move,
+                now,
+            ) == Change::View
+        {
+            self.pending_view = true;
+        }
+        if A::on_scroll_update(
+            model,
+            ScrollUpdate {
+                key: node.key,
+                axis,
+                offset: next_off,
+                max_offset: limit,
+                viewport_extent,
+                content_extent,
+                delta: next_off.saturating_sub(prev_off),
+                phase: ScrollPhase::Move,
+            },
+            now,
+        ) == Change::View
+        {
+            self.pending_view = true;
+        }
+        next_off
+    }
 }
 
 #[cfg(liuli_scroll)]
@@ -406,6 +481,16 @@ impl TouchScroll {
         id: NodeId,
         node: &RetainedNode,
         gesture: ScrollGesture,
+        now: InstantMs,
+    ) -> i32 {
+        node.scroll_y
+    }
+    pub fn wheel<A: App>(
+        &mut self,
+        model: &mut A::Model,
+        id: NodeId,
+        node: &RetainedNode,
+        step_delta: i32,
         now: InstantMs,
     ) -> i32 {
         node.scroll_y

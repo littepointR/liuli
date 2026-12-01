@@ -1034,8 +1034,23 @@ fn translate_os_events(
                 tracker.f6_down = false;
                 out.push(WindowAction::B1Raw(tracker.b1_raw_down()));
             }
-            OsEvent::Wheel { detents } => {
-                out.push(WindowAction::Input(RawInput::Adjust(*detents)));
+            OsEvent::Wheel { x, y, dx, dy } => {
+                let pos = if let (Some(cx), Some(cy)) = (x, y) {
+                    if let ClientHit::Panel(pt) = layout.hit_test(*cx, *cy) {
+                        tracker.hover_pos = Some(pt);
+                        pt
+                    } else {
+                        clamp_to_panel(layout, *cx, *cy)
+                    }
+                } else {
+                    tracker.hover_pos.unwrap_or_else(|| {
+                        Point::new((layout.panel_w / 2) as i32, (layout.panel_h / 2) as i32)
+                    })
+                };
+                out.push(WindowAction::Input(RawInput::PointerWheel {
+                    pos,
+                    delta: Point::new(*dx, *dy),
+                }));
             }
             OsEvent::KeyDown { key, repeat } => match key {
                 OsKey::F(1) if !*repeat => out.push(WindowAction::ToggleHud),

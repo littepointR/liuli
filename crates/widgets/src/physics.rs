@@ -427,11 +427,11 @@ impl SwipeDismiss {
         if p != 0 {
             ui.set_layout_motion(key, LayoutMotion::IDENTITY.with_offset(p, 0))?;
         }
-        if self.collapse_permille > 0 {
+        if liuli::core::capacity::HAS_LAYOUT_PLUS && self.collapse_permille > 0 {
             ui.set_flow_collapse_y(key, self.collapse_permille)?;
         }
         let alpha = self.opacity_alpha();
-        if alpha < 15 && !is_mono {
+        if alpha < 15 && !is_mono && SurfaceStyle::has_layers_support() {
             ui.animate_layer(key, alpha, 0)?;
         }
         Ok(())
