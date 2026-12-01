@@ -642,3 +642,162 @@ fn strip_part_receives_selected_tab_and_follows_raw_touch() {
     assert!(marked(&app, pos.x, y));
     assert!(!marked(&app, center(first).x, y));
 }
+
+#[test]
+fn selecting_rightward_tab_in_demo_peeks_next_tab_and_keeps_scrolled_tabs_stationary() {
+    use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel, ShowcaseTab};
+
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 16u64;
+
+    let tap_pos = |app: &mut AppSession<'_, '_, ShowcaseApp>, t: &mut u64, pos: Point| {
+        *t += 16;
+        app.step(
+            InstantMs(*t),
+            Some(RawInput::PointerDown {
+                id: PointerId(1),
+                pos,
+            }),
+            true,
+        )
+        .unwrap();
+        *t += 16;
+        app.step(
+            InstantMs(*t),
+            Some(RawInput::PointerUp {
+                id: PointerId(1),
+                pos,
+            }),
+            true,
+        )
+        .unwrap();
+    };
+
+    // Switch to English (`Key(8)`) on 800x480 so the top TabBar (`Key(10)`) overflows horizontally.
+    let lang_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(8))
+        .unwrap()
+        .layout_rect;
+    tap_pos(&mut app, &mut now, center(lang_r));
+    assert!(!app.engine().model().is_zh());
+
+    // Tap `Inputs` (`Key(15)`), which sits near/beyond the right edge of `TabBar(Key(10))` and has `Graphics` (`Key(16)`) to its right.
+    let inp_vis = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(15))
+        .unwrap()
+        .visible_rect;
+    assert!(inp_vis.w > 0);
+    tap_pos(&mut app, &mut now, center(inp_vis));
+    now += 320;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Inputs);
+
+    let tree = app.engine().active_tree();
+    let bar_clip = tree.node_by_key(Key(15)).unwrap().clip_rect;
+    let inp = tree.node_by_key(Key(15)).unwrap();
+    let gfx = tree.node_by_key(Key(16)).unwrap();
+    assert_eq!(inp.visible_rect, inp.layout_rect);
+    assert!(
+        inp.layout_rect.right64() < bar_clip.right64(),
+        "selecting Inputs on 800x480 EN must leave right peek for Graphics instead of pinning Inputs to right edge: inp={:?} clip={bar_clip:?}",
+        inp.layout_rect
+    );
+    assert!(
+        gfx.visible_rect.w >= gfx.layout_rect.w / 3,
+        "Graphics tab must peek visibly on the right: vis={:?} full={:?}",
+        gfx.visible_rect,
+        gfx.layout_rect
+    );
+
+    // Drag TabBar all the way right, select `Controls` (`Key(13)`), then select `Views` (`Key(14)`, right of `Controls` and comfortably visible):
+    // `TabBar.scroll_y` must remain stationary instead of snapping `Views` to the rightmost edge!
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerDown {
+            id: PointerId(2),
+            pos: Point::new(bar_clip.right64() as i32 - 8, bar_clip.y + 12),
+        }),
+        true,
+    )
+    .unwrap();
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerMove {
+            id: PointerId(2),
+            pos: Point::new(bar_clip.x + 8, bar_clip.y + 12),
+        }),
+        true,
+    )
+    .unwrap();
+    now += 200;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerUp {
+            id: PointerId(2),
+            pos: Point::new(bar_clip.x + 8, bar_clip.y + 12),
+        }),
+        true,
+    )
+    .unwrap();
+
+    let ctl_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(13))
+        .unwrap()
+        .layout_rect;
+    tap_pos(&mut app, &mut now, center(ctl_r));
+    now += 320;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Controls);
+
+    let scroll_before = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(10))
+        .unwrap()
+        .scroll_y;
+    let views_before = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(14))
+        .unwrap()
+        .layout_rect;
+    tap_pos(&mut app, &mut now, center(views_before));
+    now += 320;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().tab, ShowcaseTab::Views);
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .scroll_y,
+        scroll_before,
+        "selecting rightward Views tab when already comfortably inside TabBar must keep TabBar stationary"
+    );
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(14))
+            .unwrap()
+            .layout_rect,
+        views_before
+    );
+}

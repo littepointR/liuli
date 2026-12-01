@@ -188,6 +188,15 @@ pub fn layout_tree(
     screen: Rect,
     measurer: &dyn TextMeasurer,
 ) -> Result<u32, crate::capacity::LayoutError> {
+    layout_tree_with_reveal(tree, screen, measurer, crate::capacity::NodeMask::ZERO)
+}
+
+pub(crate) fn layout_tree_with_reveal(
+    tree: &mut RetainedTree,
+    screen: Rect,
+    measurer: &dyn TextMeasurer,
+    revealed_tab_bars: crate::capacity::NodeMask,
+) -> Result<u32, crate::capacity::LayoutError> {
     let Some(root) = tree.root.get_u16() else {
         return Err(crate::capacity::LayoutError::EmptyTree);
     };
@@ -197,10 +206,22 @@ pub fn layout_tree(
     if tree.nodes[root as usize].dirty_measure {
         let root_c = Constraints::tight(screen.w, screen.h);
         measured_nodes = measure_iterative(tree, root, root_c, measurer);
-        arrange_iterative(tree, root, screen, screen, screen, Some(measurer));
+        arrange_iterative(
+            tree,
+            root,
+            screen,
+            screen,
+            screen,
+            Some(measurer),
+            revealed_tab_bars,
+        );
         if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
-            measured_nodes =
-                measured_nodes.saturating_add(layout_portal_overlays(tree, screen, Some(measurer)));
+            measured_nodes = measured_nodes.saturating_add(layout_portal_overlays(
+                tree,
+                screen,
+                Some(measurer),
+                revealed_tab_bars,
+            ));
         }
     }
 
@@ -218,9 +239,17 @@ pub fn relayout_scroll_subtree(tree: &mut RetainedTree, scroll_slot: u16, screen
     }
     let rect = tree.nodes[scroll_slot as usize].layout_rect;
     let clip = tree.nodes[scroll_slot as usize].clip_rect;
-    arrange_iterative(tree, scroll_slot, rect, clip, screen, None);
+    arrange_iterative(
+        tree,
+        scroll_slot,
+        rect,
+        clip,
+        screen,
+        None,
+        crate::capacity::NodeMask::ZERO,
+    );
     if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
-        let _ = layout_portal_overlays(tree, screen, None);
+        let _ = layout_portal_overlays(tree, screen, None, crate::capacity::NodeMask::ZERO);
     }
 }
 
@@ -372,6 +401,7 @@ fn layout_portal_overlays(
     tree: &mut RetainedTree,
     screen: Rect,
     measurer: Option<&dyn TextMeasurer>,
+    revealed_tab_bars: crate::capacity::NodeMask,
 ) -> u32 {
     let mut measured = 0u32;
     let count = tree.overlay_len().min(crate::node::OVERLAY_POOL);
@@ -452,7 +482,15 @@ fn layout_portal_overlays(
         } else {
             arranged
         };
-        arrange_iterative(tree, slot, final_rect, screen, screen, measurer);
+        arrange_iterative(
+            tree,
+            slot,
+            final_rect,
+            screen,
+            screen,
+            measurer,
+            revealed_tab_bars,
+        );
     }
     measured
 }
@@ -2297,6 +2335,7 @@ fn arrange_iterative(
     start_clip: Rect,
     screen: Rect,
     measurer: Option<&dyn TextMeasurer>,
+    revealed_tab_bars: crate::capacity::NodeMask,
 ) {
     let mut stack = [ArrangeDepthFrame::EMPTY; MAX_DEPTH + 2];
     let mut sp = 0usize;
@@ -2330,6 +2369,7 @@ fn arrange_iterative(
 
             let kind = tree.nodes[slot as usize].kind.layout_kind();
             let prev_rect = tree.nodes[slot as usize].layout_rect;
+            let prev_content_h = tree.nodes[slot as usize].content_height;
             let rect = frame.rect_or_content;
             let own_clip = match kind {
                 NodeKind::Root | NodeKind::Modal => screen,
@@ -2575,7 +2615,10 @@ fn arrange_iterative(
                 }
                 NodeKind::TabBar if HAS_TAB_BAR => {
                     let plan = tabs::BarLayout::measure(tree, slot, content.w);
-                    plan.arrange(tree, slot, content, child_clip, prev_rect.w != rect.w);
+                    let prev_overflow = prev_content_h.saturating_sub(prev_rect.w);
+                    let force_reveal =
+                        prev_rect.w != rect.w || revealed_tab_bars.get(slot as usize);
+                    plan.arrange(tree, slot, content, child_clip, force_reveal, prev_overflow);
                     stack[top].phase = 1;
                     stack[top].next_child = first_visible_child(tree, first_child)
                         .and_then(SlotLink::from_slot_u16)
@@ -3088,7 +3131,7 @@ pub fn ensure_visible_logged(
         let offset = sv.scroll_y;
         let next = offset
             .saturating_add(if sv.kind == NodeKind::TabBar {
-                tabs::reveal_offset(tree.nodes[target_slot as usize].clip_rect, target)
+                tabs::reveal_tab_in_bar(tree, slot, target_slot, target)
             } else {
                 reveal_delta(sv, target)
             })

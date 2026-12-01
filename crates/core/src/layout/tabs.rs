@@ -163,7 +163,8 @@ impl BarLayout {
         slot: u16,
         content: Rect,
         clip: Rect,
-        resized: bool,
+        force_reveal: bool,
+        prev_overflow: u32,
     ) {
         let bar = &tree.nodes[slot as usize];
         let tools_h = self.tools_rows * (self.tools_height + self.gap);
@@ -185,18 +186,36 @@ impl BarLayout {
         } else {
             0
         };
-        let reveal = resized || bar.dirty_measure || bar.scroll_y < 0;
+        let reveal = force_reveal || prev_overflow != overflow || bar.scroll_y < 0;
         let mut offset = bar.scroll_y.clamp(0, overflow as i32);
         let mut flow = Flow::default();
         let mut tools = Flow::default();
         let (growth, mut bonus) = self.track_growth(tree, bar.first_child);
         let mut ordinal = 0;
+        let mut prev_tab_w = 0u32;
         let mut trailing_x = viewport.right64() as i32 + self.gap as i32;
         let mut child = first_visible_child(tree, bar.first_child);
         while let Some(i) = child {
             child = next_visible_sibling(tree, i);
             let size = child_outer_size(tree, i);
             let extra = tree.pools.layout_extras.get(i as usize);
+            let is_checked_tab = tree.nodes[i as usize].kind == NodeKind::Tab
+                && reveal
+                && tree.nodes[i as usize].props.checked();
+            let next_tab_w = if is_checked_tab {
+                let mut cur = child;
+                let mut nw = 0u32;
+                while let Some(j) = cur {
+                    if tree.nodes[j as usize].kind == NodeKind::Tab {
+                        nw = child_outer_size(tree, j).width.min(self.viewport);
+                        break;
+                    }
+                    cur = next_visible_sibling(tree, j);
+                }
+                nw
+            } else {
+                0
+            };
             let n = &mut tree.nodes[i as usize];
             if n.kind == NodeKind::Tab {
                 let (x, row, w) = if self.columns > 0 {
@@ -238,10 +257,16 @@ impl BarLayout {
                 let m = extra.margin;
                 let rect = rect.inset(m.left.into(), m.top.into(), m.right.into(), m.bottom.into());
                 let rect = extra.fit_slot(rect);
-                if reveal && n.props.checked() {
-                    offset = (offset + reveal_offset(viewport, rect.translate(-offset, 0)))
-                        .clamp(0, overflow as i32);
+                if is_checked_tab {
+                    let delta = reveal_offset_with_peek(
+                        viewport,
+                        rect.translate(-offset, 0),
+                        compute_peek(prev_tab_w, viewport.w),
+                        compute_peek(next_tab_w, viewport.w),
+                    );
+                    offset = (offset + delta).clamp(0, overflow as i32);
                 }
+                prev_tab_w = w;
                 n.ink_rect = rect;
                 n.clip_rect = viewport.intersect(clip);
             } else {
@@ -293,10 +318,77 @@ impl BarLayout {
     }
 }
 
-pub(super) fn reveal_offset(viewport: Rect, target: Rect) -> i32 {
-    if target.x < viewport.x {
-        target.x - viewport.x
+#[inline]
+fn compute_peek(neighbor_w: u32, viewport_w: u32) -> u32 {
+    if neighbor_w == 0 {
+        0
     } else {
-        (target.right64() - viewport.right64()).max(0) as i32
+        (neighbor_w / 2).min(viewport_w / 3)
     }
+}
+
+pub(super) fn reveal_offset_with_peek(
+    viewport: Rect,
+    target: Rect,
+    left_peek: u32,
+    right_peek: u32,
+) -> i32 {
+    if target.w >= viewport.w {
+        return target.x - viewport.x;
+    }
+    let avail = viewport.w - target.w;
+    let (lp, rp) = if left_peek.saturating_add(right_peek) <= avail {
+        (left_peek, right_peek)
+    } else {
+        let half = avail / 2;
+        if left_peek <= half {
+            (left_peek, avail - left_peek)
+        } else if right_peek <= half {
+            (avail - right_peek, right_peek)
+        } else {
+            (half, avail - half)
+        }
+    };
+    let min_x = viewport.x.saturating_add(lp as i32);
+    let max_right = viewport.right64() - i64::from(rp);
+    if target.x < min_x {
+        target.x - min_x
+    } else if target.right64() > max_right {
+        (target.right64() - max_right) as i32
+    } else {
+        0
+    }
+}
+
+pub(super) fn reveal_tab_in_bar(
+    tree: &RetainedTree,
+    bar_slot: u16,
+    tab_slot: u16,
+    target: Rect,
+) -> i32 {
+    let viewport = tree.nodes[tab_slot as usize].clip_rect;
+    let mut prev_w = 0u32;
+    let mut next_w = 0u32;
+    let mut seen_target = false;
+    let mut cur = first_visible_child(tree, tree.nodes[bar_slot as usize].first_child);
+    while let Some(i) = cur {
+        if tree.nodes[i as usize].kind == NodeKind::Tab {
+            let w = child_outer_size(tree, i).width.min(viewport.w);
+            if i == tab_slot {
+                seen_target = true;
+            } else if !seen_target {
+                prev_w = w;
+            } else {
+                next_w = w;
+                break;
+            }
+        }
+        cur = next_visible_sibling(tree, i);
+    }
+    reveal_offset_with_peek(
+        viewport,
+        target,
+        compute_peek(prev_w, viewport.w),
+        compute_peek(next_w, viewport.w),
+    )
 }

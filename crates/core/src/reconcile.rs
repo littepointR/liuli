@@ -1,7 +1,7 @@
 use crate::capacity::{BuildError, MAX_NODES, NodeMask};
 use crate::damage::DamageSet;
 use crate::geometry::Rect;
-use crate::layout::{TextMeasurer, layout_tree, refresh_node_ink_rect_with};
+use crate::layout::{TextMeasurer, layout_tree_with_reveal, refresh_node_ink_rect_with};
 use crate::node::{RetainedTree, TextCache};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp, InstantMs, TOGGLE_ANIM_DURATION_MS};
 use crate::view::{DraftTree, NodeKind, SlotLink};
@@ -784,7 +784,7 @@ pub fn reconcile_into(
         outcome.tree_changed = true;
     }
 
-    // Reveal a newly selected page once. Ordinary commits preserve manual browsing.
+    // Reveal a newly selected page once while preserving the current TabBar scroll offset.
     for i in 0..d_count {
         let slot = usize::from(draft_to_cand[i]);
         let node = &candidate.nodes[slot];
@@ -794,7 +794,6 @@ pub fn reconcile_into(
             && let Some(parent) = node.parent.get()
             && candidate.nodes[parent].kind == NodeKind::TabBar
         {
-            candidate.nodes[parent].scroll_y = -1;
             outcome.revealed_tab_bars.set(parent);
             candidate.nodes[parent].dirty_measure = true;
         }
@@ -821,7 +820,8 @@ pub fn reconcile_into(
 
     outcome.relayout_needed = candidate.nodes[root_c].dirty_measure;
     outcome.measured_nodes =
-        layout_tree(candidate, screen, measurer).map_err(BuildError::Layout)?;
+        layout_tree_with_reveal(candidate, screen, measurer, outcome.revealed_tab_bars)
+            .map_err(BuildError::Layout)?;
 
     // Update running animation dirty_rect to new visible_rect.
     let mut anim_mask = candidate.occupied_mask;

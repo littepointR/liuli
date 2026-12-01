@@ -702,3 +702,110 @@ fn mono_demo_encoder_and_keypad_edit_segmented_controls_without_helper_buttons()
     assert!(!app.engine().focus().editing);
     assert_eq!(app.engine().model().date.date.year, orig_date.year + 1);
 }
+
+#[test]
+fn mono_demo_tab_bar_keeps_visible_tabs_stationary_and_peeks_next_tab() {
+    let size = Size::new(128, 64);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<MonoDemoApp>::new(
+        &mut storage,
+        MonoDemoModel::for_size(size),
+        mono_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut t = 16u64;
+
+    // 1. Clicking SEL (right of CTL, comfortably visible) keeps TabBar stationary (`scroll_y == 0`)
+    let sel_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(MonoPage::Sel.tab_key())
+        .unwrap()
+        .visible_rect;
+    let pt = Point::new(sel_r.x + sel_r.w as i32 / 2, sel_r.y + sel_r.h as i32 / 2);
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: pt,
+        }),
+    );
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: pt,
+        }),
+    );
+    settle_all(&mut app, &mut t);
+    assert_eq!(app.engine().model().page, MonoPage::Sel);
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(KEY_TAB_BAR)
+            .unwrap()
+            .scroll_y,
+        0
+    );
+
+    // 2. Drag TabBar all the way right, then tap VIS (to the right of SEL and comfortably visible):
+    //    `scroll_y` must NOT jump back to pin VIS against the right edge!
+    drag_raw(&mut app, &mut t, Point::new(120, 6), Point::new(4, 6));
+    settle_all(&mut app, &mut t);
+    let bar_scroll_before = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_TAB_BAR)
+        .unwrap()
+        .scroll_y;
+    let vis_before = app
+        .engine()
+        .active_tree()
+        .node_by_key(MonoPage::Vis.tab_key())
+        .unwrap()
+        .layout_rect;
+    let vis_pt = Point::new(
+        vis_before.x + vis_before.w as i32 / 2,
+        vis_before.y + vis_before.h as i32 / 2,
+    );
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: vis_pt,
+        }),
+    );
+    step_raw(
+        &mut app,
+        &mut t,
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: vis_pt,
+        }),
+    );
+    settle_all(&mut app, &mut t);
+    assert_eq!(app.engine().model().page, MonoPage::Vis);
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(KEY_TAB_BAR)
+            .unwrap()
+            .scroll_y,
+        bar_scroll_before,
+        "tapping an already-comfortable rightward tab on 128x64 must keep TabBar stationary"
+    );
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(MonoPage::Vis.tab_key())
+            .unwrap()
+            .layout_rect,
+        vis_before
+    );
+}

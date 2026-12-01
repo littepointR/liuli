@@ -335,9 +335,12 @@ pub fn build(
                     .pointer_capture(PointerCaptureMode::LockX),
             )?;
             let rev = model.overview_anim.revision();
+            let loc_bit = u32::from(model.locale.0).wrapping_add(1);
             let rev120 = rev
                 .wrapping_mul(31)
                 .wrapping_add(model.chart_cursor.map_or(0, |i| i as u32 + 1))
+                .wrapping_mul(7)
+                .wrapping_add(loc_bit)
                 .max(1);
             charts.set_custom_rev(Key(120), rev120)?;
             charts.custom(
@@ -356,6 +359,8 @@ pub fn build(
             let rev121 = rev
                 .wrapping_mul(31)
                 .wrapping_add(u32::from(model.overview_chart_mode) + 1)
+                .wrapping_mul(7)
+                .wrapping_add(loc_bit)
                 .max(1);
             charts.set_custom_rev(Key(121), rev121)?;
             let _ = zh;

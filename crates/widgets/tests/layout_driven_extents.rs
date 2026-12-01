@@ -648,3 +648,252 @@ fn micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test(
     assert_eq!(multi.cursor(), "第一行中文测试\nSec".len());
 }
 
+struct TabPeekConsumerApp;
+
+struct TabPeekModel {
+    selected: u8,
+}
+
+impl App for TabPeekConsumerApp {
+    type Model = TabPeekModel;
+    type Msg = UiAction;
+
+    fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
+        Some(action)
+    }
+
+    fn update(m: &mut Self::Model, act: Self::Msg, _: InstantMs) -> Change {
+        if act.kind == ActionKind::Activate && (100..107).contains(&act.key.0) {
+            let idx = (act.key.0 - 100) as u8;
+            if m.selected != idx {
+                m.selected = idx;
+                return Change::View;
+            }
+        }
+        Change::Unchanged
+    }
+
+    fn view(m: &Self::Model) -> impl Scene {
+        const ITEMS: &[(Key, TextRef)] = &[
+            (Key(100), TextRef::Static("仪表盘")),
+            (Key(101), TextRef::Static("设置")),
+            (Key(102), TextRef::Static("诊断")),
+            (Key(103), TextRef::Static("提示音")),
+            (Key(104), TextRef::Static("刷新")),
+            (Key(105), TextRef::Static("取消")),
+            (Key(106), TextRef::Static("恢复")),
+        ];
+        let t = Theme::DARK;
+        layout(
+            Key(1),
+            NodeProps::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(t.background),
+            move |root| {
+                liuli_widgets::tabs::tab_strip(
+                    root,
+                    Key(10),
+                    ITEMS,
+                    Key(100 + u32::from(m.selected)),
+                    liuli_widgets::TabLayout::Scroll,
+                    t,
+                )
+            },
+        )
+    }
+}
+
+#[test]
+fn tab_bar_preserves_offset_for_visible_tabs_and_peeks_neighbors_at_edges() {
+    let mut storage = Storage::new();
+    let mut app = AppSession::<TabPeekConsumerApp>::new(
+        &mut storage,
+        TabPeekModel { selected: 0 },
+        app_fonts(),
+        Size::new(210, 64),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 16u64;
+
+    let tap_pt = |app: &mut AppSession<'_, '_, TabPeekConsumerApp>, t: &mut u64, pos: Point| {
+        *t += 16;
+        app.step(
+            InstantMs(*t),
+            Some(RawInput::PointerDown {
+                id: PointerId(1),
+                pos,
+            }),
+            true,
+        )
+        .unwrap();
+        *t += 16;
+        app.step(
+            InstantMs(*t),
+            Some(RawInput::PointerUp {
+                id: PointerId(1),
+                pos,
+            }),
+            true,
+        )
+        .unwrap();
+    };
+
+    // 1. Selecting an already comfortable rightward tab (`Key(101)`) from `offset = 0` keeps `scroll_y == 0`!
+    let r1 = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(101))
+        .unwrap()
+        .layout_rect;
+    tap_pt(
+        &mut app,
+        &mut now,
+        Point::new(r1.x + r1.w as i32 / 2, r1.y + r1.h as i32 / 2),
+    );
+    assert_eq!(app.engine().model().selected, 1);
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .scroll_y,
+        0
+    );
+
+    // 2. Selecting a rightward tab near/beyond the right edge (`Key(103)`) reveals `Key(103)` WITH right peek
+    //    on `Key(104)` instead of pinning `Key(103)` flush to the rightmost pixel!
+    let vis3 = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(103))
+        .unwrap()
+        .visible_rect;
+    assert!(vis3.w > 0);
+    tap_pt(
+        &mut app,
+        &mut now,
+        Point::new(vis3.x + vis3.w as i32 / 2, vis3.y + vis3.h as i32 / 2),
+    );
+    assert_eq!(app.engine().model().selected, 3);
+    let tree = app.engine().active_tree();
+    let bar_clip = tree.node_by_key(Key(103)).unwrap().clip_rect;
+    let tab3 = tree.node_by_key(Key(103)).unwrap();
+    let tab4 = tree.node_by_key(Key(104)).unwrap();
+    assert_eq!(tab3.visible_rect, tab3.layout_rect);
+    assert!(
+        tab3.layout_rect.right64() < bar_clip.right64(),
+        "selected rightward tab must leave peek margin instead of slamming to right edge: tab3={:?} clip={bar_clip:?}",
+        tab3.layout_rect
+    );
+    assert!(
+        tab4.visible_rect.w >= tab4.layout_rect.w / 3,
+        "next tab Key(104) must peek visibly on the right: vis={:?} full={:?}",
+        tab4.visible_rect,
+        tab4.layout_rect
+    );
+
+    // 3. Manually scroll all the way to the right end, then click an already-centered rightward tab:
+    //    `scroll_y` MUST stay completely stationary (never resetting to `-1 -> 0` and snapping right!).
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerDown {
+            id: PointerId(2),
+            pos: Point::new(185, 16),
+        }),
+        true,
+    )
+    .unwrap();
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerMove {
+            id: PointerId(2),
+            pos: Point::new(5, 16),
+        }),
+        true,
+    )
+    .unwrap();
+    now += 200;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerUp {
+            id: PointerId(2),
+            pos: Point::new(5, 16),
+        }),
+        true,
+    )
+    .unwrap();
+
+    let scrolled_end = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(10))
+        .unwrap()
+        .scroll_y;
+    let tab4_before = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(104))
+        .unwrap()
+        .layout_rect;
+    assert!(
+        tab4_before.x >= bar_clip.x + 20 && tab4_before.right64() <= bar_clip.right64() - 20,
+        "Key(104) should sit comfortably inside viewport after scrolling to end: {tab4_before:?}"
+    );
+    tap_pt(
+        &mut app,
+        &mut now,
+        Point::new(
+            tab4_before.x + tab4_before.w as i32 / 2,
+            tab4_before.y + tab4_before.h as i32 / 2,
+        ),
+    );
+    assert_eq!(app.engine().model().selected, 4);
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .scroll_y,
+        scrolled_end,
+        "clicking an already-comfortable rightward tab must keep TabBar stationary"
+    );
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(104))
+            .unwrap()
+            .layout_rect,
+        tab4_before
+    );
+
+    // 4. Keyboard Left navigation back toward `Key(101)` reveals a left neighbor peek (`Key(100)`),
+    //    and reaching `Key(100)` returns cleanly to `scroll_y == 0`.
+    for _ in 0..3 {
+        now += 16;
+        app.step(InstantMs(now), Some(RawInput::Nav(NavDir::Left)), true)
+            .unwrap();
+    }
+    assert_eq!(app.engine().model().selected, 1);
+    let tree = app.engine().active_tree();
+    let tab1 = tree.node_by_key(Key(101)).unwrap();
+    let tab0 = tree.node_by_key(Key(100)).unwrap();
+    assert!(tab1.layout_rect.x > bar_clip.x);
+    assert!(tab0.visible_rect.w >= tab0.layout_rect.w / 3);
+
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::Nav(NavDir::Left)), true)
+        .unwrap();
+    assert_eq!(app.engine().model().selected, 0);
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .scroll_y,
+        0
+    );
+}
