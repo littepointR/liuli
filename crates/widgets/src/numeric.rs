@@ -392,7 +392,7 @@ pub fn spin_box(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.custom(
         key,
         NodeProps {
@@ -407,7 +407,7 @@ pub fn spin_box(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
-                .font(theme.font)
+                .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(state.segment_count()))
         },
     )?;
@@ -717,7 +717,7 @@ pub fn pin_input<const N: usize>(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.custom(
         key,
         NodeProps {
@@ -732,7 +732,7 @@ pub fn pin_input<const N: usize>(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
-                .font(theme.font)
+                .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(N.clamp(1, 16) as u8))
         },
     )?;
@@ -959,7 +959,7 @@ pub fn ipv4_input(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.custom(
         key,
         NodeProps {
@@ -974,7 +974,7 @@ pub fn ipv4_input(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
-                .font(theme.font)
+                .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(4))
         },
     )?;
@@ -1210,7 +1210,7 @@ pub fn hex_input(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.custom(
         key,
         NodeProps {
@@ -1225,7 +1225,7 @@ pub fn hex_input(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
-                .font(theme.font)
+                .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(state.nibbles))
         },
     )?;
@@ -1519,7 +1519,7 @@ pub fn range_slider(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.custom(
         key,
         NodeProps {
@@ -1670,7 +1670,7 @@ pub fn color_temp_slider(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.custom(
         key,
         NodeProps {
@@ -1685,7 +1685,7 @@ pub fn color_temp_slider(
                 .fg(theme.text)
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
-                .font(theme.font)
+                .font(theme.font())
                 .range(min_k, max_k, 100)
                 .ranged_value(true)
                 .value(kelvin.clamp(min_k, max_k.max(min_k)))

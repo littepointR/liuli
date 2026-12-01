@@ -1,3 +1,5 @@
+#![cfg(feature = "showcase")]
+
 use liuli::prelude::*;
 use liuli_sim::session::AppSession;
 use liuli_themes::showcase::{

@@ -358,7 +358,7 @@ impl PullToRefresh {
                 height: Length::Px(u32::from(h.max(min_refresh_h))),
                 align_cross: Align::Center,
                 justify: Justify::Center,
-                gap: theme.spacing,
+                gap: theme.spacing(),
                 bg: Some(theme.surface_alt),
                 ..NodeProps::new()
             },
@@ -372,7 +372,7 @@ impl PullToRefresh {
                             idle_text
                         },
                         fg: theme.accent,
-                        font: theme.font,
+                        font: theme.font(),
                         ..NodeProps::new()
                     },
                 )

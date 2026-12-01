@@ -303,7 +303,14 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                 icon,
                 ..self.theme.button(variant)
             },
-        )
+        )?;
+        #[cfg(feature = "mono-design-system")]
+        if self.theme.interaction.proximity_radius > 0 {
+            let _ = self
+                .ui
+                .try_set_proximity_hover(key, self.theme.interaction.proximity_radius);
+        }
+        Ok(())
     }
 
     #[track_caller]
@@ -322,7 +329,14 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                 icon,
                 ..self.theme.button_state(variant, enabled)
             },
-        )
+        )?;
+        #[cfg(feature = "mono-design-system")]
+        if enabled && self.theme.interaction.proximity_radius > 0 {
+            let _ = self
+                .ui
+                .try_set_proximity_hover(key, self.theme.interaction.proximity_radius);
+        }
+        Ok(())
     }
 
     #[track_caller]
@@ -346,7 +360,14 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                 parts: base.parts.merge(overrides.parts),
                 ..overrides
             },
-        )
+        )?;
+        #[cfg(feature = "mono-design-system")]
+        if self.theme.interaction.proximity_radius > 0 {
+            let _ = self
+                .ui
+                .try_set_proximity_hover(key, self.theme.interaction.proximity_radius);
+        }
+        Ok(())
     }
 
     #[track_caller]
@@ -479,7 +500,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                 NodeProps {
                     text: label,
                     fg: t.text,
-                    font: t.font,
+                    font: t.font(),
                     wrap: t.typography.wrap,
                     text_gamma: t.typography.gamma,
                     subpixel: t.typography.subpixel,

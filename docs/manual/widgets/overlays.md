@@ -81,8 +81,8 @@ if let Some(modal) = model.overlay_slot.rendered() {
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `BottomSheet::<DETENTS>` / `SpringDetents` | 弹簧多停驻底部抽屉 | 支持 `from_permille` / `with_max_width` / `sync_viewport`，手柄支持 `LockY` 拖拽与 `Adjust` |
-| `NavigationDrawer` / `DrawerSide` / `SwipeDismiss` / `SwipeDirection` / `SwipeMode` | 断点侧栏（左右/起止对齐与策略开关）与滑动消除/露卡 | 宽于断点自动切换为固定侧栏；支持 `RevealActions` 露底停驻与 RTL 方向映射 |
+| `BottomSheet::<DETENTS>` / `SpringDetents` / `apply_modal_backdrop_scale` | 弹簧多停驻底部抽屉与背景缩放 | 支持 `from_permille` / `with_max_width` / `with_backdrop_scale` / `apply_backdrop_scale`，手柄支持 `LockY` 拖拽与 `Adjust` |
+| `NavigationDrawer` / `DrawerSide` / `SwipeDismiss` / `SwipeDirection` / `SwipeMode` / `SwipeBack` | 断点侧栏、滑动消除/露卡与边缘滑返控制器 | 宽于断点自动切换为固定侧栏；`SwipeBack` 支持 LTR/RTL 边缘抢占、比例阈值与未达标弹簧回弹 |
 | `anchored_popover` / `anchored_popover_with_policy` / `AnchorSpec` | 防裁切自动翻转浮窗 | 可配 `Modal` / `LightDismiss` / `Modeless` 策略 |
 | `dialog` / `dialog_with_presence` / `dialog_component` / `DialogSpec` / `DialogKeys` / `DialogOutcome` | 统一居中对话框（标题/正文/危险确认）与动作解码 | 自动夹紧至视口，声明式树使用 `dialog_component` |
 | `OverlayPresence` / `OverlaySlot::<K>` / `ToastController` / `toast` | 互斥模态排队切换与定时自动消失提示 | `OverlaySlot` 在退出过渡完成后再激活下一个模态，防 `NestedModal` |

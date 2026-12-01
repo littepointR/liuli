@@ -131,7 +131,7 @@ impl<const N: usize> FlowLayout<N> {
                 } else {
                     ui.row(
                         item.key,
-                        props.gap(t.spacing).align_cross(Align::Center),
+                        props.gap(t.spacing()).align_cross(Align::Center),
                         children,
                     )
                 }

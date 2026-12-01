@@ -22,7 +22,7 @@ use liuli_widgets::{
     TabLayout, TabPage, Tabs, Theme, TimeOfDay, TimePickerState, TransitionFrame, TransitionKind,
     WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, banner_action_triggered, chart_index_from_x,
     data_table_row_action, soft_keyboard_on_pointer, softkey_bar_action, telemetry_plot_rect,
-    text_box_on_pointer, with_ink_ripple,
+    text_box_on_pointer,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
@@ -1188,21 +1188,7 @@ impl ShowcaseModel {
     }
 
     pub(crate) fn styled_button(&self, variant: ButtonVariant, theme: Theme) -> NodeProps {
-        let base = theme.button(variant);
-        if theme.is_monochrome() {
-            return base;
-        }
-        match self.theme_style {
-            DemoTheme::Md1 | DemoTheme::Md2 | DemoTheme::Md3 => {
-                let ink = if matches!(variant, ButtonVariant::Primary | ButtonVariant::Danger) {
-                    theme.on_accent
-                } else {
-                    theme.accent
-                };
-                with_ink_ripple(base, ink, 220)
-            }
-            _ => base,
-        }
+        theme.button(variant)
     }
 
     fn set_level(&mut self, value: i16) {
@@ -1658,7 +1644,6 @@ fn build_topbar(
     };
     if model.viewport.width < 520 || model.viewport.height < 400 {
         t.typography.body = FontId::Small12;
-        t.font = FontId::Small12;
     }
 
     if model.viewport.width < 440 {

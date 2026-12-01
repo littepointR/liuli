@@ -80,7 +80,7 @@ pub fn arc_knob(
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
             geometry: Some(&ARC_KNOB_GEOMETRY),
-            font: theme.font,
+            font: theme.font(),
             min,
             max,
             step,
@@ -432,7 +432,7 @@ pub fn badge_button(
     let theme = theme.borrow();
     let mut stack_p = NodeProps::new();
     stack_p.width = Length::Fill(1);
-    stack_p.height = Length::Px(u32::from(theme.control_height).saturating_add(4));
+    stack_p.height = Length::Px(u32::from(theme.control_height()).saturating_add(4));
     stack_p.padding = EdgeInsets {
         top: 4,
         right: 4,

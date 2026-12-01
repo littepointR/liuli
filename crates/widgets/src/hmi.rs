@@ -114,7 +114,7 @@ pub fn form_row(
                             .width(Length::Fill(1))
                             .height(Length::Content)
                             .fg(theme.text)
-                            .font(theme.font)
+                            .font(theme.font())
                             .text(spec.title),
                     )?;
                     if let Some(val) = spec.value_text {
@@ -172,7 +172,7 @@ pub fn form_row(
                                     .width(Length::Fill(1))
                                     .height(Length::Content)
                                     .fg(theme.text)
-                                    .font(theme.font)
+                                    .font(theme.font())
                                     .text(spec.title),
                             )?;
                             if let Some(sub) = spec.subtitle {
@@ -237,7 +237,7 @@ pub fn accordion_header(
     } else {
         IconKind::ChevronRight
     };
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.row(
         key,
         NodeProps {
@@ -281,7 +281,7 @@ pub fn accordion_header(
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text)
-                    .font(theme.font)
+                    .font(theme.font())
                     .max_lines(1)
                     .text(title),
             )?;
@@ -387,7 +387,7 @@ pub fn tree_row(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.clamp(18, 34);
+    let h = theme.control_height().clamp(18, 34);
     let packed = (spec.depth & 0x0F)
         | (u8::from(spec.has_children) << 4)
         | (u8::from(spec.expanded) << 5)
@@ -414,7 +414,7 @@ pub fn tree_row(
                 .accent(theme.accent)
                 .border(theme.border, 1)
                 .radius(theme.shape.radius_sm)
-                .font(theme.font)
+                .font(theme.font())
                 .max_lines(1)
                 .text(spec.label)
                 .checked(spec.selected)
@@ -781,10 +781,10 @@ impl BannerKind {
     #[inline]
     pub const fn accent_color(self, theme: Theme) -> Rgb565 {
         match self {
-            Self::Info => theme.accent,
-            Self::Success => theme.success,
+            Self::Info => theme.colors.accent,
+            Self::Success => theme.colors.success,
             Self::Warning => theme.colors.warning,
-            Self::Danger => theme.danger,
+            Self::Danger => theme.colors.danger,
         }
     }
 }
@@ -844,7 +844,7 @@ pub fn banner(
                         .width(Length::Fill(1))
                         .height(Length::Content)
                         .fg(theme.text)
-                        .font(theme.font)
+                        .font(theme.font())
                         .max_lines(2)
                         .text(message)
                 },
@@ -911,7 +911,7 @@ pub fn empty_state(
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text)
-                    .font(theme.font)
+                    .font(theme.font())
                     .text_align(TextAlign::Center)
                     .text(title),
             )?;

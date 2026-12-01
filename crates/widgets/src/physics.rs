@@ -901,3 +901,207 @@ impl Animation for SpringCursor {
         self.press.cancel(now);
     }
 }
+
+/// Viewport-relative edge swipe-back navigation controller with RTL mirroring and spring rebound (`mono-design-system` feature).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwipeBack {
+    pub spring: SpringDetents<2>,
+    drag_origin_permille: i16,
+    drag_px: i16,
+    pub threshold_permille: u16,
+    pub bezel_px: u8,
+    is_rtl: bool,
+    dragging: bool,
+    reduced: bool,
+}
+
+impl Default for SwipeBack {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SwipeBack {
+    /// Create an interactive edge swipe-back controller defaulting to a `180‰` pop threshold and adaptive bezel.
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            spring: SpringDetents::new([0, 1050], 0)
+                .with_config(SpringConfig::DEFAULT.for_permille()),
+            drag_origin_permille: 0,
+            drag_px: 0,
+            threshold_permille: 180,
+            bezel_px: 0,
+            is_rtl: false,
+            dragging: false,
+            reduced: false,
+        }
+    }
+
+    #[inline]
+    pub const fn with_threshold_permille(mut self, permille: u16) -> Self {
+        self.threshold_permille = if permille < 80 {
+            80
+        } else if permille > 750 {
+            750
+        } else {
+            permille
+        };
+        self
+    }
+
+    #[inline]
+    pub const fn with_bezel_px(mut self, px: u8) -> Self {
+        self.bezel_px = px;
+        self
+    }
+
+    #[inline]
+    pub fn set_rtl(&mut self, is_rtl: bool) {
+        self.is_rtl = is_rtl;
+    }
+
+    #[inline]
+    pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
+        self.reduced = motion.reduced || motion.state_ms == 0;
+        self.spring
+            .set_config(motion.spring_config().for_permille());
+        if self.reduced && self.spring.is_settling() {
+            self.spring.cancel(now);
+        }
+    }
+
+    #[inline]
+    pub fn reset(&mut self, now: InstantMs) {
+        self.dragging = false;
+        self.drag_origin_permille = 0;
+        self.drag_px = 0;
+        self.spring.snap_to(0, now);
+    }
+
+    #[inline]
+    pub fn is_settling(&self) -> bool {
+        self.spring.is_settling()
+    }
+
+    #[inline]
+    pub const fn drag_px(&self) -> i16 {
+        self.drag_px
+    }
+
+    #[inline]
+    pub fn offset_permille(&self) -> i16 {
+        let p = self.spring.value().clamp(0, 1050) as i16;
+        if self.is_rtl { -p } else { p }
+    }
+
+    /// Process edge pointer events (`Down` / `Move` / `Up` / `Cancel`), returning `(popped, change)`.
+    pub fn handle_pointer(&mut self, ev: PointerEvent, now: InstantMs) -> (bool, Change) {
+        let ref_w = ev.size.width.max(1) as i32;
+        let raw_dx = if self.is_rtl { -ev.delta.x } else { ev.delta.x };
+        let to_permille = |dx: i32| ((i64::from(dx) * 1000) / i64::from(ref_w)) as i32;
+        match ev.phase {
+            PointerPhase::Down => {
+                let _ = self.spring.grab_at(now);
+                let origin = self.spring.value().clamp(0, 1050) as i16;
+                self.drag_origin_permille = origin;
+                self.dragging = true;
+                let p = (i32::from(origin) + to_permille(raw_dx)).clamp(0, 1050);
+                self.drag_px = ((p * ref_w) / 1000).clamp(0, i32::from(i16::MAX)) as i16;
+                self.spring.set_drag(p);
+                (false, Change::View)
+            }
+            PointerPhase::Move => {
+                let p = (i32::from(self.drag_origin_permille) + to_permille(raw_dx)).clamp(0, 1050);
+                let dx = ((p * ref_w) / 1000).clamp(0, i32::from(i16::MAX)) as i16;
+                if dx != self.drag_px || self.spring.value() != p {
+                    self.drag_px = dx;
+                    self.spring.set_drag(p);
+                    (false, Change::View)
+                } else {
+                    (false, Change::Unchanged)
+                }
+            }
+            PointerPhase::Up => {
+                let total_p =
+                    (i32::from(self.drag_origin_permille) + to_permille(raw_dx)).clamp(0, 1050);
+                self.dragging = false;
+                self.drag_origin_permille = 0;
+                self.drag_px = 0;
+                self.spring.set_drag(total_p);
+                if total_p >= i32::from(self.threshold_permille) {
+                    if self.reduced {
+                        self.spring.snap_to(1, now);
+                    } else {
+                        self.spring.release_to(1, 0, now);
+                    }
+                    (true, Change::View)
+                } else {
+                    if self.reduced {
+                        self.spring.snap_to(0, now);
+                    } else {
+                        self.spring.release_to(0, 0, now);
+                    }
+                    (false, Change::View)
+                }
+            }
+            PointerPhase::Cancel => {
+                self.dragging = false;
+                self.drag_origin_permille = 0;
+                self.drag_px = 0;
+                if self.reduced {
+                    self.spring.snap_to(0, now);
+                } else {
+                    self.spring.release_to(0, 0, now);
+                }
+                (false, Change::View)
+            }
+        }
+    }
+
+    /// Attach edge-pan preemption (`LEFT` in LTR, `RIGHT` in RTL) and live slide offset to `detail_key`.
+    pub fn attach(
+        &self,
+        ui: &mut Children<'_, '_>,
+        detail_key: Key,
+        interactive: bool,
+    ) -> Result<(), BuildError> {
+        if interactive {
+            let bezel = if self.bezel_px > 0 {
+                self.bezel_px
+            } else {
+                let vw = ui.viewport_size().width;
+                if vw > 0 {
+                    (vw / 14).clamp(10, 24) as u8
+                } else {
+                    24
+                }
+            };
+            let edge = if self.is_rtl {
+                EdgeMask::RIGHT
+            } else {
+                EdgeMask::LEFT
+            };
+            ui.set_edge_pan(detail_key, edge, bezel)?;
+        }
+        let off = self.offset_permille();
+        if off != 0 {
+            ui.set_layout_motion(detail_key, LayoutMotion::IDENTITY.with_offset(off, 0))?;
+        }
+        Ok(())
+    }
+}
+
+impl Animation for SwipeBack {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        self.spring.advance(now)
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.spring.next_wakeup(now)
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        self.spring.cancel(now);
+    }
+}

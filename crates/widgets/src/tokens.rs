@@ -631,6 +631,7 @@ pub struct Shape {
     pub radius_lg: u8,
     pub border_width: u8,
     pub elevated_border_width: u8,
+    pub smooth_corners: bool,
 }
 
 impl Shape {
@@ -640,6 +641,7 @@ impl Shape {
         radius_lg: 2,
         border_width: 1,
         elevated_border_width: 1,
+        smooth_corners: false,
     };
 
     pub const MONO: Self = Self {
@@ -648,6 +650,7 @@ impl Shape {
         radius_lg: 2,
         border_width: 1,
         elevated_border_width: 1,
+        smooth_corners: false,
     };
 
     pub const INDUSTRIAL: Self = Self {
@@ -656,6 +659,7 @@ impl Shape {
         radius_lg: 6,
         border_width: 1,
         elevated_border_width: 1,
+        smooth_corners: false,
     };
 
     pub const SOFT: Self = Self {
@@ -664,6 +668,7 @@ impl Shape {
         radius_lg: 10,
         border_width: 1,
         elevated_border_width: 1,
+        smooth_corners: false,
     };
 
     pub const ROUNDED: Self = Self {
@@ -672,6 +677,7 @@ impl Shape {
         radius_lg: 16,
         border_width: 1,
         elevated_border_width: 1,
+        smooth_corners: false,
     };
 
     #[inline]
@@ -704,6 +710,11 @@ impl Shape {
     #[inline]
     pub const fn with_elevated_border_width(mut self, w: u8) -> Self {
         self.elevated_border_width = w;
+        self
+    }
+    #[inline]
+    pub const fn with_smooth_corners(mut self, smooth: bool) -> Self {
+        self.smooth_corners = smooth;
         self
     }
 }
@@ -827,6 +838,9 @@ pub struct ElevationLevel {
     pub shadow_y: i8,
     pub shadow_blur: u8,
     pub shadow_opacity: u8,
+    pub ambient_y: i8,
+    pub ambient_blur: u8,
+    pub ambient_opacity: u8,
     pub shadow_color: Option<Rgb565>,
     pub surface_override: Option<Rgb565>,
     pub border_override: Option<Rgb565>,
@@ -843,10 +857,21 @@ impl ElevationLevel {
             } else {
                 shadow_opacity
             },
+            ambient_y: 0,
+            ambient_blur: 0,
+            ambient_opacity: 0,
             shadow_color: None,
             surface_override: None,
             border_override: None,
         }
+    }
+
+    #[inline]
+    pub const fn with_ambient(mut self, y: i8, blur: u8, opacity: u8) -> Self {
+        self.ambient_y = y;
+        self.ambient_blur = blur;
+        self.ambient_opacity = if opacity > 15 { 15 } else { opacity };
+        self
     }
 
     #[inline]
@@ -1029,6 +1054,7 @@ pub struct InteractionStyle {
     pub press_surface: PressFeedback,
     pub press_accent: PressFeedback,
     pub modal_scrim_alpha: u8,
+    pub proximity_radius: u8,
 }
 
 impl InteractionStyle {
@@ -1037,6 +1063,7 @@ impl InteractionStyle {
         press_surface: PressFeedback::Lighten(2),
         press_accent: PressFeedback::Darken(3),
         modal_scrim_alpha: 10,
+        proximity_radius: 0,
     };
 
     pub const LIGHT: Self = Self {
@@ -1044,6 +1071,7 @@ impl InteractionStyle {
         press_surface: PressFeedback::Darken(2),
         press_accent: PressFeedback::Darken(3),
         modal_scrim_alpha: 10,
+        proximity_radius: 0,
     };
 
     pub const MONO: Self = Self {
@@ -1062,6 +1090,7 @@ impl InteractionStyle {
         #[cfg(not(feature = "mono-design-system"))]
         press_accent: PressFeedback::Darken(15),
         modal_scrim_alpha: 0,
+        proximity_radius: 0,
     };
 
     #[inline]
@@ -1097,6 +1126,11 @@ impl InteractionStyle {
     #[inline]
     pub const fn with_modal_scrim_alpha(mut self, alpha: u8) -> Self {
         self.modal_scrim_alpha = if alpha > 15 { 15 } else { alpha };
+        self
+    }
+    #[inline]
+    pub const fn with_proximity_radius(mut self, radius: u8) -> Self {
+        self.proximity_radius = radius;
         self
     }
 }
@@ -1560,6 +1594,8 @@ impl WidgetClass {
     pub const MENU_BACK: Self = Self("liuli.menu.back");
     pub const CHECKBOX: Self = Self("liuli.checkbox");
     pub const RADIO: Self = Self("liuli.radio");
+    pub const TEXT_INPUT: Self = Self("liuli.text_input");
+    pub const NAV_ITEM: Self = Self("liuli.nav.item");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1579,6 +1615,7 @@ pub struct ComponentParts {
     pub progress: WidgetPartStyle,
     pub scrollbar: WidgetPartStyle,
     pub sparkline: WidgetPartStyle,
+    pub text_input: WidgetPartStyle,
 }
 
 #[cfg(feature = "mono-design-system")]
@@ -1785,6 +1822,39 @@ fn paint_mono_progress(
 }
 
 #[cfg(feature = "mono-design-system")]
+fn paint_mono_reticle_input(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role != WidgetPart::Foreground {
+        return Ok(PaintOverride::Default);
+    }
+    let sil = canvas.body_silhouette();
+    if sil.bounds.w < 10 || sil.bounds.h < 10 {
+        return Ok(PaintOverride::Default);
+    }
+    let fg = props.accent;
+    let active = canvas.state.focused || canvas.state.editing || canvas.state.checked;
+    let bw = if canvas.state.editing { 2 } else { 1 };
+    canvas.stroke_rounded_rect(sil.bounds, fg, bw, (sil.radius.min(255) as u8).min(2))?;
+    if active {
+        let tick = sil.bounds.w.min(sil.bounds.h).min(12) / 3;
+        if tick >= 2 {
+            let x0 = sil.bounds.x + 2;
+            let y0 = sil.bounds.y + 2;
+            let x1 = sil.bounds.right64() as i32 - 3;
+            let y1 = sil.bounds.bottom64() as i32 - 3;
+            canvas.fill(Rect::new(x0, y0, tick, 1), fg)?;
+            canvas.fill(Rect::new(x0, y0, 1, tick), fg)?;
+            canvas.fill(Rect::new(x1 - tick as i32 + 1, y1, tick, 1), fg)?;
+            canvas.fill(Rect::new(x1, y1 - tick as i32 + 1, 1, tick), fg)?;
+        }
+    }
+    Ok(PaintOverride::Default)
+}
+
+#[cfg(feature = "mono-design-system")]
 static MONO_BUTTON_PAINTER: PartPainter = PartPainter(paint_mono_button);
 #[cfg(feature = "mono-design-system")]
 static MONO_TOGGLE_PAINTER: PartPainter = PartPainter(paint_mono_toggle);
@@ -1792,6 +1862,8 @@ static MONO_TOGGLE_PAINTER: PartPainter = PartPainter(paint_mono_toggle);
 static MONO_SLIDER_PAINTER: PartPainter = PartPainter(paint_mono_slider);
 #[cfg(feature = "mono-design-system")]
 static MONO_PROGRESS_PAINTER: PartPainter = PartPainter(paint_mono_progress);
+#[cfg(feature = "mono-design-system")]
+static MONO_INPUT_PAINTER: PartPainter = PartPainter(paint_mono_reticle_input);
 
 impl ComponentParts {
     pub const DEFAULT: Self = Self {
@@ -1803,6 +1875,7 @@ impl ComponentParts {
         progress: WidgetPartStyle::ZERO,
         scrollbar: WidgetPartStyle::ZERO,
         sparkline: WidgetPartStyle::ZERO,
+        text_input: WidgetPartStyle::ZERO,
     };
 
     /// Compact, U545-inspired 1-bit monochrome part stylesheet and spring/XOR painters.
@@ -1850,12 +1923,14 @@ impl ComponentParts {
             .with_track_border(fg, 1)
             .with_indicator_inset(2)
             .with_indicator_color(fg);
+        let text_input = WidgetPartStyle::new();
         #[cfg(feature = "mono-design-system")]
-        let (button, toggle, slider, progress) = (
+        let (button, toggle, slider, progress, text_input) = (
             button.with_painter(Some(&MONO_BUTTON_PAINTER)),
             toggle.with_painter(Some(&MONO_TOGGLE_PAINTER)),
             slider.with_painter(Some(&MONO_SLIDER_PAINTER)),
             progress.with_painter(Some(&MONO_PROGRESS_PAINTER)),
+            text_input.with_painter(Some(&MONO_INPUT_PAINTER)),
         );
         Self {
             rules: &[],
@@ -1869,6 +1944,7 @@ impl ComponentParts {
                 .with_knob_radius(0)
                 .with_knob_color(fg),
             sparkline: WidgetPartStyle::new().with_sparkline_width(1),
+            text_input,
         }
     }
 
@@ -1890,6 +1966,7 @@ impl ComponentParts {
             WidgetClass::PROGRESS => self.progress,
             WidgetClass::SPARKLINE => self.sparkline,
             WidgetClass::TAB => self.tab,
+            WidgetClass::TEXT_INPUT => self.text_input,
             _ => WidgetPartStyle::ZERO,
         };
         self.rules
@@ -1936,6 +2013,12 @@ impl ComponentParts {
     #[inline]
     pub const fn with_sparkline(mut self, style: WidgetPartStyle) -> Self {
         self.sparkline = style;
+        self
+    }
+
+    #[inline]
+    pub const fn with_text_input(mut self, style: WidgetPartStyle) -> Self {
+        self.text_input = style;
         self
     }
 }

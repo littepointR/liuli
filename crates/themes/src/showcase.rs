@@ -5,8 +5,8 @@
 use crate::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3, mono};
 use liuli::prelude::*;
 use liuli_widgets::{
-    FixedTextEditor, TabLayout, Theme, paint_text_box, rgb8, tab_strip, text_box_on_pointer,
-    text_box_with_focus,
+    FixedTextEditor, SwipeBack, TabLayout, Theme, apply_modal_backdrop_scale, paint_text_box, rgb8,
+    tab_strip, text_box_on_pointer, text_box_with_focus,
 };
 
 pub const KEY_ROOT: Key = Key(1);
@@ -107,8 +107,7 @@ pub struct ShowcaseModel {
     pub detail_inner_taps: u16,
     pub detail_drag_x: i16,
     pub detail_edge_pops: u16,
-    detail_drag_origin: i16,
-    detail_spring: SpringDetents<2>,
+    pub swipe_back: SwipeBack,
 }
 
 impl ShowcaseModel {
@@ -132,9 +131,7 @@ impl ShowcaseModel {
             detail_inner_taps: 0,
             detail_drag_x: 0,
             detail_edge_pops: 0,
-            detail_drag_origin: 0,
-            detail_spring: SpringDetents::new([0, 1050], 0)
-                .with_config(SpringConfig::DEFAULT.for_permille()),
+            swipe_back: SwipeBack::new(),
         }
     }
 
@@ -178,8 +175,8 @@ impl App for ThemeShowcaseApp {
     }
 
     fn animations(model: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
-        if model.page == ShowcasePage::Detail || model.detail_spring.is_settling() {
-            bind(KEY_DETAIL_CONTAINER, &mut model.detail_spring);
+        if model.page == ShowcasePage::Detail || model.swipe_back.is_settling() {
+            bind(KEY_DETAIL_CONTAINER, &mut model.swipe_back);
         }
     }
 
@@ -202,54 +199,13 @@ impl App for ThemeShowcaseApp {
                 Change::View
             }
             ShowcaseMsg::Pointer(KEY_DETAIL_CONTAINER, ev) => {
-                let ref_w = ev.size.width.max(1) as i32;
-                let to_permille = |dx: i32| ((i64::from(dx) * 1000) / i64::from(ref_w)) as i32;
-                match ev.phase {
-                    PointerPhase::Down => {
-                        let _ = model.detail_spring.grab_at(now);
-                        let origin_p = model.detail_spring.value().clamp(0, 1050) as i16;
-                        model.detail_drag_origin = origin_p;
-                        let p = (i32::from(origin_p) + to_permille(ev.delta.x)).clamp(0, 1050);
-                        model.detail_drag_x =
-                            ((p * ref_w) / 1000).clamp(0, i32::from(i16::MAX)) as i16;
-                        model.detail_spring.set_drag(p);
-                        Change::View
-                    }
-                    PointerPhase::Move => {
-                        let p = (i32::from(model.detail_drag_origin) + to_permille(ev.delta.x))
-                            .clamp(0, 1050);
-                        let dx = ((p * ref_w) / 1000).clamp(0, i32::from(i16::MAX)) as i16;
-                        if dx != model.detail_drag_x || model.detail_spring.value() != p {
-                            model.detail_drag_x = dx;
-                            model.detail_spring.set_drag(p);
-                            Change::View
-                        } else {
-                            Change::Unchanged
-                        }
-                    }
-                    PointerPhase::Up => {
-                        let total_p = (i32::from(model.detail_drag_origin)
-                            + to_permille(ev.delta.x))
-                        .clamp(0, 1050);
-                        model.detail_drag_origin = 0;
-                        model.detail_drag_x = 0;
-                        model.detail_spring.set_drag(total_p);
-                        if total_p >= 180 {
-                            model.detail_spring.release_to(1, 0, now);
-                            model.page = ShowcasePage::Overview;
-                            model.detail_edge_pops += 1;
-                        } else {
-                            model.detail_spring.release_to(0, 0, now);
-                        }
-                        Change::View
-                    }
-                    PointerPhase::Cancel => {
-                        model.detail_drag_origin = 0;
-                        model.detail_drag_x = 0;
-                        model.detail_spring.release_to(0, 0, now);
-                        Change::View
-                    }
+                let (popped, ch) = model.swipe_back.handle_pointer(ev, now);
+                model.detail_drag_x = model.swipe_back.drag_px();
+                if popped {
+                    model.page = ShowcasePage::Overview;
+                    model.detail_edge_pops += 1;
                 }
+                ch
             }
             ShowcaseMsg::Pointer(KEY_TEXT_FIELD, ev) => {
                 let mut changed = text_box_on_pointer(&mut model.editor, ev, None);
@@ -361,10 +317,11 @@ impl App for ThemeShowcaseApp {
                             },
                         )?;
                         if snapshot.system == DesignSystem::Ios {
-                            ios::apply_sheet_backdrop_scale(
+                            apply_modal_backdrop_scale(
                                 st,
                                 KEY_MAIN_SHELL,
-                                snapshot.ios_sheet_open,
+                                if snapshot.ios_sheet_open { 1000 } else { 0 },
+                                920,
                             )?;
                         }
 
@@ -618,10 +575,8 @@ fn handle_action(model: &mut ShowcaseModel, act: UiAction) -> Change {
                 }
                 KEY_TAB_DETAIL | KEY_OPEN_DETAIL_BTN => {
                     model.page = ShowcasePage::Detail;
-                    model.detail_drag_origin = 0;
                     model.detail_drag_x = 0;
-                    model.detail_spring.snap_to(0, InstantMs(0));
-                    model.detail_spring.set_drag(0);
+                    model.swipe_back.reset(InstantMs(0));
                     Change::View
                 }
                 KEY_PRIMARY_BTN => {
@@ -916,8 +871,8 @@ fn build_body(
                         ShowcasePage::Detail => build_detail_page(wrap, model, theme, true)?,
                     }
                     let detail_exiting = model.page != ShowcasePage::Detail
-                        && model.detail_spring.is_settling()
-                        && model.detail_spring.active_detent() == 1;
+                        && model.swipe_back.is_settling()
+                        && model.swipe_back.spring.active_detent() == 1;
                     if wrap.optional(detail_exiting) {
                         build_detail_page(wrap, model, theme, false)?;
                     }
@@ -999,7 +954,7 @@ fn build_side_rail(
                     },
                 )?;
                 if model.system == DesignSystem::Fluent {
-                    rail.style_parts(k, fluent::reveal_button_parts())?;
+                    rail.style_parts(k, theme.parts.resolve(liuli_widgets::WidgetClass::NAV_ITEM))?;
                     rail.set_proximity_hover(k, 72)?;
                 }
             }
@@ -1031,7 +986,7 @@ fn build_overview_page(
             padding: EdgeInsets::all(if is_mono { 8 } else { 12 }),
             gap: if is_mono { 6 } else { 8 },
             radius: theme.shape.radius_lg,
-            smooth_corners: model.system == DesignSystem::Ios,
+            smooth_corners: theme.shape.smooth_corners,
             bg: Some(card_bg),
             border_color: Some(theme.border),
             border_width: if matches!(model.system, DesignSystem::Fluent | DesignSystem::Mono) {
@@ -1068,7 +1023,7 @@ fn build_overview_page(
                         width: Length::Fill(1),
                         height: Length::Px(if is_mono { 28 } else { 38 }),
                         radius: theme.shape.radius_md,
-                        smooth_corners: model.system == DesignSystem::Ios,
+                        smooth_corners: theme.shape.smooth_corners,
                         bg: Some(theme.accent),
                         fg: theme.on_accent,
                         accent: theme.accent,
@@ -1107,7 +1062,7 @@ fn build_overview_page(
                         } else {
                             theme.shape.radius_md
                         },
-                        smooth_corners: model.system == DesignSystem::Ios,
+                        smooth_corners: theme.shape.smooth_corners,
                         bg: Some(theme.surface_alt),
                         fg: theme.text,
                         accent: theme.accent,
@@ -1160,8 +1115,14 @@ fn build_overview_page(
                             brow.style_parts(KEY_SECONDARY_BTN, md3::morph_chip_parts())?;
                         }
                         DesignSystem::Fluent => {
-                            brow.style_parts(KEY_PRIMARY_BTN, fluent::reveal_button_parts())?;
-                            brow.style_parts(KEY_SECONDARY_BTN, fluent::reveal_button_parts())?;
+                            brow.style_parts(
+                                KEY_PRIMARY_BTN,
+                                fluent::reveal_button_parts_for(model.variant),
+                            )?;
+                            brow.style_parts(
+                                KEY_SECONDARY_BTN,
+                                fluent::reveal_button_parts_for(model.variant),
+                            )?;
                             brow.set_proximity_hover(KEY_PRIMARY_BTN, 72)?;
                             brow.set_proximity_hover(KEY_SECONDARY_BTN, 72)?;
                         }
@@ -1181,9 +1142,10 @@ fn build_overview_page(
         DesignSystem::Ios => {
             sc.decorate(KEY_OVERVIEW_CARD, ios::squircle_surface(model.variant))?
         }
-        DesignSystem::Fluent => {
-            sc.style_parts(KEY_OVERVIEW_CARD, fluent::top_lit_control_parts())?
-        }
+        DesignSystem::Fluent => sc.style_parts(
+            KEY_OVERVIEW_CARD,
+            fluent::top_lit_control_parts_for(model.variant),
+        )?,
         DesignSystem::Mono => sc.decorate(KEY_OVERVIEW_CARD, mono::card_surface(model.variant))?,
         DesignSystem::Md3 => {}
     }
@@ -1240,13 +1202,6 @@ fn build_forms_page(
         model.form_focused,
         theme,
     )?;
-    match model.system {
-        DesignSystem::Md1 => sc.style_parts(KEY_TEXT_FIELD, md1::input_parts())?,
-        DesignSystem::Md2 => sc.style_parts(KEY_TEXT_FIELD, md2::outlined_input_parts())?,
-        DesignSystem::Fluent => sc.style_parts(KEY_TEXT_FIELD, fluent::top_lit_control_parts())?,
-        DesignSystem::Mono => sc.style_parts(KEY_TEXT_FIELD, mono::input_parts())?,
-        DesignSystem::Md3 | DesignSystem::Ios => {}
-    }
 
     if model.system == DesignSystem::Mono {
         sc.slider(
@@ -1370,7 +1325,7 @@ fn build_detail_page(
         gap: 10,
         bg: Some(theme.surface),
         enabled: interactive,
-        smooth_corners: model.system == DesignSystem::Ios,
+        smooth_corners: theme.shape.smooth_corners,
         ..NodeProps::new()
     };
     let container_props = if interactive {
@@ -1385,7 +1340,7 @@ fn build_detail_page(
                 width: Length::Px(148),
                 height: Length::Px(38),
                 radius: theme.shape.radius_md,
-                smooth_corners: model.system == DesignSystem::Ios,
+                smooth_corners: theme.shape.smooth_corners,
                 bg: Some(theme.accent),
                 fg: theme.on_accent,
                 font: model.font,
@@ -1409,8 +1364,9 @@ fn build_detail_page(
             },
         )
     })?;
-    let drag_p = model.detail_spring.value().clamp(0, 1050) as i16;
-    ios::attach_left_edge_swipe_back_permille(wrap, KEY_DETAIL_CONTAINER, drag_p, interactive)
+    model
+        .swipe_back
+        .attach(wrap, KEY_DETAIL_CONTAINER, interactive)
 }
 
 fn build_bottom_bar(

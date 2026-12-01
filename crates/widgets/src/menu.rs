@@ -242,7 +242,7 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
             .map(u32::from)
             .unwrap_or(10 * line + 2 * u32::from(t.density.pad_x));
         let split = match self.presentation {
-            MenuPresentation::Auto => size.width >= 2 * min_width + u32::from(t.spacing),
+            MenuPresentation::Auto => size.width >= 2 * min_width + u32::from(t.spacing()),
             MenuPresentation::SinglePane => false,
             MenuPresentation::SplitPane => true,
         };
@@ -727,7 +727,7 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
         let Self { menu, state, theme } = self;
         let t = theme.borrow();
         let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
-        ui.row(menu.key, fill.gap(t.spacing), |panes| {
+        ui.row(menu.key, fill.gap(t.spacing()), |panes| {
             for d in menu.displayed(state) {
                 let items = menu.level(state, d).unwrap_or(&[]);
                 if items.len() > N {

@@ -96,24 +96,7 @@ const fn preset_name(preset: ThemePreset, dark: bool) -> &'static str {
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub source: StyleSource,
-    pub background: Rgb565,
-    pub surface: Rgb565,
-    pub surface_alt: Rgb565,
-    pub border: Rgb565,
-    pub text: Rgb565,
-    pub text_muted: Rgb565,
-    pub accent: Rgb565,
-    pub on_accent: Rgb565,
-    pub focus: Rgb565,
-    pub danger: Rgb565,
-    pub success: Rgb565,
-    pub overlay: Rgb565,
-    pub spacing: u16,
-    pub control_height: u16,
-    pub radius: u8,
-    pub font: FontId,
     pub preset: ThemePreset,
-    pub is_dark: bool,
     pub colors: ColorScheme,
     pub density: Density,
     pub shape: Shape,
@@ -124,6 +107,15 @@ pub struct Theme {
     pub motion: Motion,
     pub effects: EffectsConfig,
     pub parts: ComponentParts,
+}
+
+impl core::ops::Deref for Theme {
+    type Target = ColorScheme;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.colors
+    }
 }
 
 impl Default for Theme {
@@ -453,24 +445,7 @@ impl Theme {
     ) -> Self {
         Self {
             source,
-            background: colors.background,
-            surface: colors.surface,
-            surface_alt: colors.surface_alt,
-            border: colors.border,
-            text: colors.text,
-            text_muted: colors.text_muted,
-            accent: colors.accent,
-            on_accent: colors.on_accent,
-            focus: colors.focus,
-            danger: colors.danger,
-            success: colors.success,
-            overlay: colors.overlay,
-            spacing: density.spacing,
-            control_height: density.control_height,
-            radius: shape.radius_md,
-            font: typography.body,
             preset,
-            is_dark: colors.is_dark,
             colors,
             density,
             shape,
@@ -484,25 +459,24 @@ impl Theme {
         }
     }
 
-    const fn sync_flat(mut self) -> Self {
-        self.background = self.colors.background;
-        self.surface = self.colors.surface;
-        self.surface_alt = self.colors.surface_alt;
-        self.border = self.colors.border;
-        self.text = self.colors.text;
-        self.text_muted = self.colors.text_muted;
-        self.accent = self.colors.accent;
-        self.on_accent = self.colors.on_accent;
-        self.focus = self.colors.focus;
-        self.danger = self.colors.danger;
-        self.success = self.colors.success;
-        self.overlay = self.colors.overlay;
-        self.is_dark = self.colors.is_dark;
-        self.spacing = self.density.spacing;
-        self.control_height = self.density.control_height;
-        self.radius = self.shape.radius_md;
-        self.font = self.typography.body;
-        self
+    #[inline]
+    pub const fn spacing(&self) -> u16 {
+        self.density.spacing
+    }
+
+    #[inline]
+    pub const fn control_height(&self) -> u16 {
+        self.density.control_height
+    }
+
+    #[inline]
+    pub const fn radius(&self) -> u8 {
+        self.shape.radius_md
+    }
+
+    #[inline]
+    pub const fn font(&self) -> FontId {
+        self.typography.body
     }
 
     #[track_caller]
@@ -533,7 +507,7 @@ impl Theme {
             false,
         ]);
         self.colors = colors;
-        self.sync_flat()
+        self
     }
 
     #[track_caller]
@@ -542,7 +516,7 @@ impl Theme {
             self.source = self.source.scoped_index(9);
         }
         self.density = density;
-        self.sync_flat()
+        self
     }
 
     #[track_caller]
@@ -551,7 +525,7 @@ impl Theme {
             self.source = self.source.scoped_index(10);
         }
         self.shape = shape;
-        self.sync_flat()
+        self
     }
 
     #[track_caller]
@@ -560,7 +534,18 @@ impl Theme {
             self.source = self.source.scoped_index(8);
         }
         self.typography = typography;
-        self.sync_flat()
+        self
+    }
+
+    #[track_caller]
+    pub fn with_font(self, font: FontId) -> Self {
+        self.with_typography(Typography {
+            body: font,
+            title: font,
+            caption: font,
+            display: font,
+            ..self.typography
+        })
     }
 
     #[track_caller]
@@ -630,11 +615,22 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn with_motion(mut self, motion: Motion) -> Self {
+    pub fn with_motion(mut self, mut motion: Motion) -> Self {
+        motion.reduced |= self.motion.reduced;
         if motion != self.motion {
             self.source = self.source.scoped_index(13);
         }
         self.motion = motion;
+        self
+    }
+
+    /// Explicitly set the accessibility reduced-motion override without merging prior polarity.
+    #[track_caller]
+    pub fn with_reduced_motion(mut self, reduced: bool) -> Self {
+        if self.motion.reduced != reduced {
+            self.source = self.source.scoped_index(13);
+            self.motion.reduced = reduced;
+        }
         self
     }
 
@@ -751,6 +747,14 @@ impl Theme {
     pub fn with_accent(self, accent: Rgb565) -> Self {
         self.map_colors(|c| c.with_accent(accent))
     }
+    #[track_caller]
+    pub fn with_smooth_corners(self, smooth: bool) -> Self {
+        self.map_shape(|s| s.with_smooth_corners(smooth))
+    }
+    #[track_caller]
+    pub fn with_proximity_radius(self, radius: u8) -> Self {
+        self.map_interaction(|i| i.with_proximity_radius(radius))
+    }
 
     fn press_depth_style(&self) -> PressDepth {
         if self.effects.press_depth && !self.motion.reduced {
@@ -796,14 +800,43 @@ impl Theme {
         })
     }
 
+    fn resolved_ambient_shadow(&self, height: Elevation) -> Option<Shadow> {
+        if !liuli::core::capacity::SHADOWS
+            || !self.effects.shadows
+            || self.effects.shadow_opacity_scale == 0
+        {
+            return None;
+        }
+        let level = self.elevation_level(height)?;
+        if level.ambient_opacity == 0 {
+            return None;
+        }
+        let opacity = ((u16::from(level.ambient_opacity.min(15))
+            * u16::from(self.effects.shadow_opacity_scale.min(15))
+            + 7)
+            / 15) as u8;
+        if opacity == 0 {
+            return None;
+        }
+        Some(Shadow {
+            color: level.shadow_color.unwrap_or(self.overlay),
+            x: 0,
+            y: level.ambient_y,
+            blur: level.ambient_blur.min(self.effects.max_shadow_blur),
+            opacity,
+        })
+    }
+
     /// Surface shadow and press-depth compression for a named elevation height.
     pub fn elevation(&self, height: Elevation) -> SurfaceStyle {
         let Some(shadow) = self.resolved_shadow(height) else {
             return SurfaceStyle::FLAT;
         };
-        SurfaceStyle::FLAT
-            .with_shadow(shadow)
-            .with_press_depth(self.press_depth_style())
+        let style = match self.resolved_ambient_shadow(height) {
+            Some(amb) => SurfaceStyle::FLAT.with_dual_shadow(shadow, amb),
+            None => SurfaceStyle::FLAT.with_shadow(shadow),
+        };
+        style.with_press_depth(self.press_depth_style())
     }
 
     /// Resolve a declarative `SurfaceSpec` into `NodeProps` + `SurfaceStyle` honoring all capability gates.
@@ -859,7 +892,10 @@ impl Theme {
                 });
             }
         } else if let Some(shadow) = self.resolved_shadow(spec.elevation) {
-            effect = effect.with_shadow(shadow);
+            effect = match self.resolved_ambient_shadow(spec.elevation) {
+                Some(amb) => effect.with_dual_shadow(shadow, amb),
+                None => effect.with_shadow(shadow),
+            };
         }
         effect = effect.with_press_depth(if self.motion.reduced {
             PressDepth::OFF
@@ -937,6 +973,9 @@ impl Theme {
         }
 
         base.radius = default_radius;
+        if !base.smooth_corners {
+            base.smooth_corners = self.shape.smooth_corners;
+        }
         base.style_source = self.source.declared().with_material(material_label);
 
         let opacity = if self.effects.group_opacity {
@@ -977,10 +1016,12 @@ impl Theme {
             border_color: Some(self.border),
             border_width: self.shape.border_width,
             radius: self.shape.radius_md,
+            smooth_corners: self.shape.smooth_corners,
             padding: EdgeInsets::symmetric(self.density.pad_x, self.density.pad_y),
             fg: self.text,
             accent: self.accent,
             focus_color: self.focus,
+            overlay_color: self.overlay,
             focus_ring: self.interaction.focus,
             press_feedback: self.interaction.press_surface,
             font: self.typography.body,
@@ -998,9 +1039,16 @@ impl Theme {
 
     #[track_caller]
     pub fn button(&self, variant: ButtonVariant) -> NodeProps {
+        let neutral_ink =
+            if self.overlay != crate::rgb8(0, 0, 0) && self.overlay != crate::rgb8(255, 255, 255) {
+                self.overlay
+            } else {
+                self.accent
+            };
         let base = NodeProps {
             parts: self.parts.resolve(crate::WidgetClass::BUTTON),
             style_source: self.source.declared().with_variant(variant.name()),
+            overlay_color: neutral_ink,
             ..self.control()
         }
         .state_motion(self.motion.state(MotionState::Pressed, None));
@@ -1011,6 +1059,7 @@ impl Theme {
                 fg: self.on_accent,
                 border_color: Some(self.accent),
                 border_width: self.shape.border_width,
+                overlay_color: self.on_accent,
                 press_feedback: self.interaction.press_accent,
                 ..base
             },
@@ -1026,6 +1075,7 @@ impl Theme {
                 fg: self.accent,
                 border_color: Some(self.accent),
                 border_width: self.shape.border_width,
+                overlay_color: self.accent,
                 press_feedback: if self.is_monochrome() {
                     self.interaction.press_surface
                 } else {
@@ -1038,6 +1088,7 @@ impl Theme {
                 fg: self.text,
                 border_color: None,
                 border_width: 0,
+                overlay_color: self.accent,
                 press_feedback: if self.is_monochrome() {
                     self.interaction.press_surface
                 } else {
@@ -1050,6 +1101,7 @@ impl Theme {
                 fg: self.colors.on_danger,
                 border_color: Some(self.danger),
                 border_width: self.shape.border_width,
+                overlay_color: self.colors.on_danger,
                 press_feedback: self.interaction.press_accent,
                 ..base
             },
@@ -1116,6 +1168,7 @@ impl Theme {
             border_color: Some(self.border),
             border_width: self.shape.border_width,
             radius: self.shape.radius_md,
+            smooth_corners: self.shape.smooth_corners,
             padding: EdgeInsets::all(self.density.card_pad),
             gap: self.density.spacing,
             align_cross: Align::Stretch,
@@ -1413,6 +1466,6 @@ impl Theme {
         next.motion = motion;
         next.effects = effects;
         next.parts = parts;
-        next.sync_flat()
+        next
     }
 }

@@ -247,9 +247,9 @@ fn bar_props(t: &Theme) -> NodeProps {
         scroll: Some(t.scroll_policy(ScrollPolicy::FREE)),
         width: Length::Fill(1),
         height: Length::Content,
-        gap: t.spacing,
+        gap: t.spacing(),
         bg: Some(t.surface),
-        radius: t.radius,
+        radius: t.radius(),
         style_source: t.source.declared().with_variant("tab-bar"),
         ..NodeProps::new()
     }
@@ -287,7 +287,8 @@ fn tab_item(
         overlay_color: t.border,
         align_cross: Align::Center,
         padding: EdgeInsets::symmetric(t.density.pad_x, t.density.pad_y),
-        radius: t.radius,
+        radius: t.radius(),
+        smooth_corners: t.shape.smooth_corners,
         font: t.typography.body,
         letter_spacing: t.typography.letter_spacing,
         focus_color: t.focus,

@@ -86,7 +86,7 @@ pub fn build_view(m: &MonoDemoModel) -> impl Scene + '_ {
     let t = m.active_theme();
     let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
     let body_pad = if is_micro { 1 } else { 4 };
-    let gap = if is_micro { 1 } else { t.spacing };
+    let gap = if is_micro { 1 } else { t.spacing() };
     layout(
         KEY_ROOT,
         NodeProps::new()

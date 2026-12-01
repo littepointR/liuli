@@ -157,13 +157,6 @@ pub fn rgb565_to_rgb8(c: Rgb565) -> (u8, u8, u8) {
     )
 }
 
-/// Return `true` when `c` has low perceptual RGB brightness (suitable for white text/rims).
-#[inline]
-pub fn is_dark_color(c: Rgb565) -> bool {
-    let (r, g, b) = rgb565_to_rgb8(c);
-    (r as u16) + (g as u16) + (b as u16) < 380
-}
-
 /// Linearly blend two `Rgb565` colors with `fg_permille` in `0..=1000`.
 #[inline]
 pub fn mix_rgb565(bg: Rgb565, fg: Rgb565, fg_permille: u16) -> Rgb565 {
@@ -180,11 +173,5 @@ pub fn mix_rgb565(bg: Rgb565, fg: Rgb565, fg_permille: u16) -> Rgb565 {
 /// Attach `font` cleanly to a theme's typography roles.
 #[inline]
 pub fn with_font_id(theme: Theme, font: FontId) -> Theme {
-    let mut t = theme;
-    t.typography.title = font;
-    t.typography.body = font;
-    t.typography.caption = font;
-    t.typography.display = font;
-    t.font = font;
-    t
+    theme.with_font(font)
 }

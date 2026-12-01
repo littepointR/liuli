@@ -11,7 +11,7 @@ liuli = { workspace = true, features = ["mono-design-system"] }
 liuli-widgets = { version = "=1.0.0", path = "../widgets", features = ["mono-design-system"] }
 
 [features]
-default = ["surfaces", "layers", "showcase"]
+default = ["surfaces", "layers"]
 surfaces = ["liuli/surfaces", "liuli-widgets/surfaces"]
 layers = ["surfaces", "liuli/layers"]
 showcase = []

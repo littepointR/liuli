@@ -186,7 +186,7 @@ fn paint_md3_soft_ripple(
     let progress = canvas.state_progress(MotionState::Pressed);
     let active = canvas.state.pressed || progress > 0;
     if !active {
-        if canvas.state.hovered && props.bg().is_none() {
+        if canvas.state.hovered {
             canvas.body_overlay(ink, 2)?;
         }
         return Ok(PaintOverride::Default);
@@ -208,7 +208,43 @@ fn paint_md3_soft_ripple(
     Ok(PaintOverride::Default)
 }
 
+fn paint_md3_filled_input(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role != WidgetPart::Foreground {
+        return Ok(PaintOverride::Default);
+    }
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
+        return Ok(PaintOverride::Default);
+    }
+    let active = canvas.state.focused || canvas.state.editing || canvas.state.checked;
+    let bar_h = if active { 2u32 } else { 1u32 };
+    let color = if active {
+        props.accent
+    } else {
+        props.border_color().unwrap_or(props.overlay_color)
+    };
+    let (in_l, in_r) = sil.bottom_chord_insets(bar_h);
+    let w = sil.bounds.w.saturating_sub(in_l.saturating_add(in_r));
+    if w > 0 {
+        canvas.fill(
+            Rect::new(
+                sil.bounds.x.saturating_add_unsigned(in_l),
+                (sil.bounds.bottom64() as i32 - bar_h as i32).max(sil.bounds.y),
+                w,
+                bar_h,
+            ),
+            color,
+        )?;
+    }
+    Ok(PaintOverride::Default)
+}
+
 pub static MD3_SOFT_RIPPLE_PAINTER: PartPainter = PartPainter(paint_md3_soft_ripple);
+pub static MD3_INPUT_PAINTER: PartPainter = PartPainter(paint_md3_filled_input);
 
 /// MD3 expressive pill button part style: morphs `radius: 20 -> 8` on press + soft radial ripple.
 #[inline]
@@ -228,12 +264,35 @@ pub const fn morph_chip_parts() -> WidgetPartStyle {
     s
 }
 
+/// MD3 filled text input part style (`1px` resting / `2px` active primary indicator line).
+#[inline]
+pub const fn filled_input_parts() -> WidgetPartStyle {
+    WidgetPartStyle::new().with_painter(Some(&MD3_INPUT_PAINTER))
+}
+
+/// MD3 3px content-width pill tab indicator with soft radial ripple.
+#[inline]
+pub const fn tab_parts(scheme: Md3Scheme) -> WidgetPartStyle {
+    WidgetPartStyle::new()
+        .with_indicator_layout(IndicatorLayout {
+            shape: IndicatorShape::Bottom,
+            span: IndicatorSpan::Content,
+            thickness: 3,
+            edge_offset: 0,
+        })
+        .with_indicator_radius(3)
+        .with_indicator_motion(IndicatorMotion::Slide)
+        .with_indicator_color(scheme.primary)
+        .with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
+}
+
 const MD3_SHAPE: Shape = Shape {
     radius_sm: 8,
     radius_md: 12,
     radius_lg: 20,
     border_width: 0,
     elevated_border_width: 0,
+    smooth_corners: false,
 };
 
 /// Build a dynamic Material Design 3 `Theme` derived from `seed_rgb`.
@@ -246,6 +305,8 @@ pub fn theme(seed_rgb: Rgb565, variant: ThemeVariant, font: FontId) -> Theme {
     };
     let parts = ComponentParts {
         button: pill_button_parts(),
+        tab: tab_parts(scheme),
+        text_input: filled_input_parts(),
         ..ComponentParts::DEFAULT
     };
     let t = base

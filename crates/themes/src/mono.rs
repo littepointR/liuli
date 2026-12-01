@@ -31,7 +31,7 @@ fn paint_mono_reticle_input(
         return Ok(PaintOverride::Default);
     }
     let fg = props.accent;
-    let active = canvas.state.focused || canvas.state.editing;
+    let active = canvas.state.focused || canvas.state.editing || canvas.state.checked;
     let bw = if canvas.state.editing { 2 } else { 1 };
     canvas.stroke_rounded_rect(sil.bounds, fg, bw, (sil.radius.min(255) as u8).min(2))?;
     if active {

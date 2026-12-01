@@ -3,7 +3,7 @@
 
 use crate::{ThemeVariant, with_font_id};
 use liuli::prelude::*;
-use liuli_widgets::{ColorScheme, GlassStyle, Motion, Shape, Theme, rgb8};
+use liuli_widgets::{ColorScheme, GlassStyle, Motion, PartRule, Shape, Theme, WidgetClass, rgb8};
 
 pub const FLUENT_BLUE_LIGHT: Rgb565 = rgb8(0, 103, 192);
 pub const FLUENT_BLUE_DARK: Rgb565 = rgb8(96, 205, 255);
@@ -56,7 +56,9 @@ pub const DARK_COLORS: ColorScheme = ColorScheme {
     color_mode: liuli_widgets::ColorMode::FullColor,
 };
 
-fn paint_fluent_reveal(
+fn paint_fluent_reveal_impl(
+    is_dark: bool,
+    is_nav_item: bool,
     part: PaintPart,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
@@ -70,15 +72,16 @@ fn paint_fluent_reveal(
     }
     #[cfg(feature = "surfaces")]
     {
-        // Fluent 2 top-lit elevation stroke (brighter top edge -> softer lower edge).
-        let is_dark = props.bg().is_some_and(crate::is_dark_color);
-        let top_rim = if is_dark {
-            rgb8(118, 122, 130)
-        } else {
-            rgb8(255, 255, 255)
-        };
-        let bot_rim = props.border_color().unwrap_or(rgb8(140, 144, 150));
-        canvas.body_gradient_border(top_rim, bot_rim, GRADIENT_VERTICAL, 1, 13)?;
+        // Fluent 2 top-lit elevation stroke applies to filled controls (`bg.is_some()`), never Ghost/Outline.
+        if props.bg().is_some() {
+            let top_rim = if is_dark {
+                rgb8(118, 122, 130)
+            } else {
+                rgb8(255, 255, 255)
+            };
+            let bot_rim = props.border_color().unwrap_or(rgb8(140, 144, 150));
+            canvas.body_gradient_border(top_rim, bot_rim, GRADIENT_VERTICAL, 1, 13)?;
+        }
 
         // Fluent Reveal proximity border & subtle spotlight driven by hover_origin.
         if let Some(ho) = canvas.hover_origin() {
@@ -95,24 +98,19 @@ fn paint_fluent_reveal(
         }
     }
     #[cfg(not(feature = "surfaces"))]
-    let _ = part;
+    let _ = (is_dark, part);
 
-    // Selected start-aligned navigation item gets Fluent's 3px x 16px vertical pill accent.
-    let left_r = sil
-        .effective_corners()
-        .top_left
-        .max(sil.effective_corners().bottom_left);
-    if props.checked()
-        && props.text_align() == TextAlign::Start
-        && props.bg() != Some(props.accent)
-        && sil.bounds.h >= 24
-        && left_r <= 8
-    {
-        let pill_h = 16.min(sil.bounds.h.saturating_sub(8));
+    if is_nav_item && props.checked() && sil.bounds.h >= 16 {
+        let pill_h = 16.min(sil.bounds.h.saturating_sub(8).max(4));
         let pill_y = sil.bounds.y + ((sil.bounds.h - pill_h) / 2) as i32;
+        let pill_col = if props.bg() == Some(props.accent) {
+            props.fg
+        } else {
+            props.accent
+        };
         canvas.rounded_rect(
             Rect::new(sil.bounds.x + 2, pill_y, 3, pill_h),
-            props.accent,
+            pill_col,
             1,
             None,
             0,
@@ -121,7 +119,40 @@ fn paint_fluent_reveal(
     Ok(PaintOverride::Default)
 }
 
-fn paint_fluent_control_stroke(
+fn paint_fluent_reveal_light(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_fluent_reveal_impl(false, false, part, props, canvas)
+}
+
+fn paint_fluent_reveal_dark(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_fluent_reveal_impl(true, false, part, props, canvas)
+}
+
+fn paint_fluent_nav_item_light(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_fluent_reveal_impl(false, true, part, props, canvas)
+}
+
+fn paint_fluent_nav_item_dark(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_fluent_reveal_impl(true, true, part, props, canvas)
+}
+
+fn paint_fluent_control_impl(
+    is_dark: bool,
     part: PaintPart,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
@@ -133,10 +164,10 @@ fn paint_fluent_control_stroke(
     if sil.bounds.is_empty() {
         return Ok(PaintOverride::Default);
     }
+    let active = canvas.state.focused || canvas.state.editing || canvas.state.checked;
     #[cfg(feature = "surfaces")]
-    {
-        let is_dark = props.bg().is_some_and(crate::is_dark_color);
-        let top_rim = if canvas.state.focused {
+    if props.bg().is_some() {
+        let top_rim = if active {
             props.accent
         } else if is_dark {
             rgb8(130, 134, 144)
@@ -147,8 +178,8 @@ fn paint_fluent_control_stroke(
         canvas.body_gradient_border(top_rim, bot_rim, GRADIENT_VERTICAL, 1, 14)?;
     }
     #[cfg(not(feature = "surfaces"))]
-    let _ = part;
-    if canvas.state.focused {
+    let _ = (is_dark, part);
+    if active {
         let (in_l, in_r) = sil.bottom_chord_insets(2);
         let pad_l = in_l.max(2);
         let pad_r = in_r.max(2);
@@ -168,18 +199,112 @@ fn paint_fluent_control_stroke(
     Ok(PaintOverride::Default)
 }
 
-pub static FLUENT_REVEAL_PAINTER: PartPainter = PartPainter(paint_fluent_reveal);
-pub static FLUENT_CONTROL_PAINTER: PartPainter = PartPainter(paint_fluent_control_stroke);
+fn paint_fluent_control_light(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_fluent_control_impl(false, part, props, canvas)
+}
+
+fn paint_fluent_control_dark(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_fluent_control_impl(true, part, props, canvas)
+}
+
+pub static FLUENT_REVEAL_LIGHT_PAINTER: PartPainter = PartPainter(paint_fluent_reveal_light);
+pub static FLUENT_REVEAL_DARK_PAINTER: PartPainter = PartPainter(paint_fluent_reveal_dark);
+pub static FLUENT_NAV_ITEM_LIGHT_PAINTER: PartPainter = PartPainter(paint_fluent_nav_item_light);
+pub static FLUENT_NAV_ITEM_DARK_PAINTER: PartPainter = PartPainter(paint_fluent_nav_item_dark);
+pub static FLUENT_CONTROL_LIGHT_PAINTER: PartPainter = PartPainter(paint_fluent_control_light);
+pub static FLUENT_CONTROL_DARK_PAINTER: PartPainter = PartPainter(paint_fluent_control_dark);
+
+#[inline]
+pub const fn reveal_button_parts_for(variant: ThemeVariant) -> WidgetPartStyle {
+    let painter = if variant.is_dark() {
+        &FLUENT_REVEAL_DARK_PAINTER
+    } else {
+        &FLUENT_REVEAL_LIGHT_PAINTER
+    };
+    WidgetPartStyle::new().with_painter(Some(painter))
+}
 
 #[inline]
 pub const fn reveal_button_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&FLUENT_REVEAL_PAINTER))
+    reveal_button_parts_for(ThemeVariant::Light)
+}
+
+/// Fluent 2 navigation/list row part style (`3px x 16px` vertical accent pill when selected + Reveal hover).
+#[inline]
+pub const fn nav_item_parts(variant: ThemeVariant) -> WidgetPartStyle {
+    let painter = if variant.is_dark() {
+        &FLUENT_NAV_ITEM_DARK_PAINTER
+    } else {
+        &FLUENT_NAV_ITEM_LIGHT_PAINTER
+    };
+    WidgetPartStyle::new().with_painter(Some(painter))
+}
+
+#[inline]
+pub const fn top_lit_control_parts_for(variant: ThemeVariant) -> WidgetPartStyle {
+    let painter = if variant.is_dark() {
+        &FLUENT_CONTROL_DARK_PAINTER
+    } else {
+        &FLUENT_CONTROL_LIGHT_PAINTER
+    };
+    WidgetPartStyle::new().with_painter(Some(painter))
 }
 
 #[inline]
 pub const fn top_lit_control_parts() -> WidgetPartStyle {
-    WidgetPartStyle::new().with_painter(Some(&FLUENT_CONTROL_PAINTER))
+    top_lit_control_parts_for(ThemeVariant::Light)
 }
+
+/// Fluent 2 3px inset rounded pill tab indicator.
+#[inline]
+pub const fn tab_parts(variant: ThemeVariant) -> WidgetPartStyle {
+    let color = if variant.is_dark() {
+        FLUENT_BLUE_DARK
+    } else {
+        FLUENT_BLUE_LIGHT
+    };
+    WidgetPartStyle::new()
+        .with_indicator_layout(IndicatorLayout {
+            shape: IndicatorShape::Bottom,
+            span: IndicatorSpan::Content,
+            thickness: 3,
+            edge_offset: 0,
+        })
+        .with_indicator_inset(4)
+        .with_indicator_radius(2)
+        .with_indicator_motion(IndicatorMotion::Slide)
+        .with_indicator_color(color)
+}
+
+const FLUENT_LIGHT_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: nav_item_parts(ThemeVariant::Light),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: nav_item_parts(ThemeVariant::Light),
+    },
+];
+
+const FLUENT_DARK_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: nav_item_parts(ThemeVariant::Dark),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: nav_item_parts(ThemeVariant::Dark),
+    },
+];
 
 /// Acrylic translucent panel surface (`backdrop_radius: 16`, `saturation_q3: 10`, `noise_alpha: 3`).
 #[inline]
@@ -204,6 +329,7 @@ const FLUENT_SHAPE: Shape = Shape {
     radius_lg: 8,
     border_width: 1,
     elevated_border_width: 1,
+    smooth_corners: false,
 };
 
 pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
@@ -227,7 +353,14 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
             })
     };
     let parts = liuli_widgets::ComponentParts {
-        button: reveal_button_parts(),
+        rules: if variant.is_dark() {
+            FLUENT_DARK_RULES
+        } else {
+            FLUENT_LIGHT_RULES
+        },
+        button: reveal_button_parts_for(variant),
+        tab: tab_parts(variant),
+        text_input: top_lit_control_parts_for(variant),
         ..liuli_widgets::ComponentParts::DEFAULT
     };
     let t = base
@@ -235,6 +368,7 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         .with_shadows(false)
         .with_press_depth(false)
         .with_blur_radius(16)
+        .with_proximity_radius(72)
         .with_motion(Motion {
             state_ms: 150,
             ..Motion::STANDARD

@@ -39,7 +39,7 @@ where
         .height(Length::Content)
         .enabled(enabled)
         .padding(EdgeInsets::all(theme.density.pad_y.clamp(2, 4)))
-        .gap(theme.spacing.min(6))
+        .gap(theme.spacing().min(6))
         .bg(theme.colors.surface_floating)
         .border(theme.colors.border_strong, theme.shape.border_width.max(1))
         .radius(theme.shape.radius_md);
@@ -205,6 +205,29 @@ pub fn dropdown_with_presence<O: Copy + Into<TextRef>>(
     )
 }
 
+/// Scale `content_key` smoothly down to `min_scale_permille` (`500..=1000`) when an overlay is open (`open_permille` in `0..=1000`).
+#[cfg(feature = "surfaces")]
+#[inline]
+pub fn apply_modal_backdrop_scale(
+    ui: &mut Children<'_, '_>,
+    content_key: Key,
+    open_permille: u16,
+    min_scale_permille: u16,
+) -> Result<(), BuildError> {
+    let open_p = open_permille.min(1000);
+    let min_scale = min_scale_permille.clamp(500, 1000);
+    if min_scale >= 1000 || open_p == 0 {
+        return Ok(());
+    }
+    let span = u32::from(1000 - min_scale);
+    let scale = 1000u16.saturating_sub(((span * u32::from(open_p) + 500) / 1000) as u16);
+    if scale >= 1000 {
+        return Ok(());
+    }
+    ui.decorate(content_key, SurfaceStyle::FLAT.with_layer(Layer::OPAQUE))?;
+    ui.animate_layer_transform(content_key, 15, 0, scale)
+}
+
 /// Multi-detent spring-driven bottom sheet (`no_std`, fixed-point) supporting `Modal`,
 /// `LightDismiss`, and `Modeless` overlay policies as well as touch drag and keyboard/rotary control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +238,7 @@ pub struct BottomSheet<const DETENTS: usize> {
     pub max_width: u16,
     detent_permille: Option<[u16; DETENTS]>,
     viewport_h: u16,
+    backdrop_min_scale_permille: u16,
     drag_start_h: i32,
     drag_offset_y: i32,
     last_delta_y: i32,
@@ -239,6 +263,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             max_width: 520,
             detent_permille: None,
             viewport_h: 0,
+            backdrop_min_scale_permille: 1000,
             drag_start_h: 0,
             drag_offset_y: 0,
             last_delta_y: 0,
@@ -284,6 +309,52 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
     pub const fn with_max_width(mut self, max_width: u16) -> Self {
         self.max_width = max_width;
         self
+    }
+
+    /// Scale a sibling root content container down to `min_scale_permille` (`500..=1000`) when open.
+    #[inline]
+    pub const fn with_backdrop_scale(mut self, min_scale_permille: u16) -> Self {
+        self.backdrop_min_scale_permille = if min_scale_permille > 1000 {
+            1000
+        } else if min_scale_permille < 500 {
+            500
+        } else {
+            min_scale_permille
+        };
+        self
+    }
+
+    /// Current interpolated backdrop scale (`500..=1000` permille) from sheet opening height.
+    #[inline]
+    pub fn backdrop_scale_permille(&self) -> u16 {
+        if self.backdrop_min_scale_permille >= 1000 || !self.is_visible() {
+            return 1000;
+        }
+        let max_h = self.max_detent();
+        if max_h <= 0 {
+            return 1000;
+        }
+        let open_p =
+            ((i64::from(self.current_height()) * 1000) / i64::from(max_h)).clamp(0, 1000) as u16;
+        let span = u32::from(1000 - self.backdrop_min_scale_permille);
+        1000u16.saturating_sub(((span * u32::from(open_p) + 500) / 1000) as u16)
+    }
+
+    /// Apply this sheet's interpolated backdrop scale (`1000` -> `min_scale_permille`) to `content_key`.
+    #[cfg(feature = "surfaces")]
+    #[inline]
+    pub fn apply_backdrop_scale(
+        &self,
+        ui: &mut Children<'_, '_>,
+        content_key: Key,
+    ) -> Result<(), BuildError> {
+        if self.backdrop_min_scale_permille >= 1000 || !self.is_visible() {
+            return Ok(());
+        }
+        let max_h = self.max_detent().max(1);
+        let open_p =
+            ((i64::from(self.current_height()) * 1000) / i64::from(max_h)).clamp(0, 1000) as u16;
+        apply_modal_backdrop_scale(ui, content_key, open_p, self.backdrop_min_scale_permille)
     }
 
     /// Recompute permille detents when the viewport height changes while preserving open state and active detent.
@@ -686,7 +757,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                     width: panel_w,
                     height: Length::Px(h),
                     padding: EdgeInsets::all(theme.density.card_pad),
-                    gap: theme.spacing,
+                    gap: theme.spacing(),
                     bg: Some(theme.colors.surface_floating),
                     border_color: Some(theme.colors.border_strong),
                     border_width: theme.shape.border_width.max(1),
@@ -1163,7 +1234,7 @@ impl NavigationDrawer {
         theme: &Theme,
     ) -> Result<(), BuildError> {
         let min_h = if theme.is_monochrome() { 15 } else { 32 };
-        let font_line_h = match theme.font {
+        let font_line_h = match theme.font() {
             FontId::Display28 => 30u16,
             FontId::Title20 => 22u16,
             FontId::Body16 => 18u16,
@@ -1189,8 +1260,12 @@ impl NavigationDrawer {
                     fg: if is_sel { theme.on_accent } else { theme.text },
                     focus_color: theme.focus,
                     focus_ring: theme.interaction.focus,
+                    parts: theme.parts.resolve(crate::WidgetClass::NAV_ITEM),
+                    accent: theme.accent,
+                    overlay_color: theme.overlay,
                     radius: theme.shape.radius_md,
-                    font: theme.font,
+                    smooth_corners: theme.shape.smooth_corners,
+                    font: theme.font(),
                     text: label,
                     icon,
                     text_align: TextAlign::Start,
@@ -1198,6 +1273,10 @@ impl NavigationDrawer {
                     ..NodeProps::new().input(InputSpec::TRIGGER)
                 },
             )?;
+            #[cfg(feature = "mono-design-system")]
+            if theme.interaction.proximity_radius > 0 {
+                let _ = list.try_set_proximity_hover(key, theme.interaction.proximity_radius);
+            }
         }
         Ok(())
     }
@@ -1308,7 +1387,7 @@ impl NavigationDrawer {
                         width: Length::Px(eff_panel_w),
                         height: Length::Fill(1),
                         padding: EdgeInsets::all(theme.density.card_pad),
-                        gap: theme.spacing,
+                        gap: theme.spacing(),
                         bg: Some(theme.colors.surface_floating),
                         border_color: Some(theme.colors.border_strong),
                         border_width: theme.shape.border_width.max(1),
@@ -1365,7 +1444,7 @@ impl NavigationDrawer {
                         width: Length::Px(panel_w),
                         height: Length::Fill(1),
                         padding: EdgeInsets::all(theme.density.card_pad),
-                        gap: theme.spacing,
+                        gap: theme.spacing(),
                         bg: Some(theme.surface),
                         border_color: Some(theme.border),
                         border_width: theme.shape.border_width.max(1),

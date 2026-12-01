@@ -92,13 +92,15 @@ pub use numeric::{
     paint_hex_input, paint_ipv4_input, paint_pin_input, paint_range_slider, paint_spin_box,
     pin_input, range_slider, spin_box,
 };
+#[cfg(all(feature = "mono-design-system", feature = "surfaces"))]
+pub use overlays::apply_modal_backdrop_scale;
 #[cfg(feature = "mono-design-system")]
 pub use overlays::{
     BottomSheet, DrawerSide, NavigationDrawer, anchored_popover, anchored_popover_with_policy,
     dropdown_with_presence,
 };
 #[cfg(feature = "mono-design-system")]
-pub use physics::{SpringCursor, SwipeDirection, SwipeDismiss, SwipeMode};
+pub use physics::{SpringCursor, SwipeBack, SwipeDirection, SwipeDismiss, SwipeMode};
 pub use qrcode::{QrCode, QrEcc, paint_qr_code, qr_code};
 #[cfg(feature = "mono-design-system")]
 pub use scroll_ext::{
@@ -615,7 +617,7 @@ pub fn selector(
         key,
         NodeProps {
             width: Length::Fill(1),
-            gap: theme.spacing,
+            gap: theme.spacing(),
             ..NodeProps::new()
         },
         |choices| choice_buttons(choices, items, selected, theme),
@@ -806,7 +808,7 @@ fn dialog_inner(
             width: Length::Px(dialog_w),
             height: Length::Content,
             padding: EdgeInsets::all(pad),
-            gap: theme.spacing,
+            gap: theme.spacing(),
             align_cross: Align::Stretch,
             ..NodeProps::new()
         },
@@ -921,7 +923,7 @@ pub fn dialog_component(
             width: Length::Px(180),
             height: Length::Content,
             padding: EdgeInsets::all(theme.density.card_pad.saturating_add(2)),
-            gap: theme.spacing,
+            gap: theme.spacing(),
             align_cross: Align::Stretch,
             ..NodeProps::new()
         },
@@ -998,15 +1000,15 @@ pub fn toast(
             bg: Some(theme.surface_alt),
             border_color: Some(theme.accent),
             border_width: theme.shape.border_width,
-            radius: theme.radius,
+            radius: theme.radius(),
             fg: theme.text,
-            font: theme.font,
+            font: theme.font(),
             align_cross: Align::Center,
             text_align: TextAlign::Center,
             ..NodeProps::new()
         },
     )?;
-    ui.set_layout_constraints(key, None, None, Some(theme.control_height), None)
+    ui.set_layout_constraints(key, None, None, Some(theme.control_height()), None)
 }
 
 #[cfg(test)]
@@ -1823,10 +1825,10 @@ mod tests {
 
     #[test]
     fn legacy_theme_with_and_field_defaults_remain_compatible() {
-        assert_eq!(Theme::DARK.control_height, 32);
-        assert_eq!(Theme::DARK.spacing, 6);
-        assert_eq!(Theme::DARK.radius, 8);
-        assert_eq!(Theme::LIGHT.control_height, 32);
+        assert_eq!(Theme::DARK.control_height(), 32);
+        assert_eq!(Theme::DARK.spacing(), 6);
+        assert_eq!(Theme::DARK.radius(), 8);
+        assert_eq!(Theme::LIGHT.control_height(), 32);
 
         let custom = Theme::DARK.with(Style {
             control_height: Some(38),
@@ -1835,11 +1837,11 @@ mod tests {
             accent: Some(rgb8(255, 0, 128)),
             ..Style::default()
         });
-        assert_eq!(custom.control_height, 38);
+        assert_eq!(custom.control_height(), 38);
         assert_eq!(custom.density.control_height, 38);
-        assert_eq!(custom.spacing, 10);
+        assert_eq!(custom.spacing(), 10);
         assert_eq!(custom.density.spacing, 10);
-        assert_eq!(custom.radius, 4);
+        assert_eq!(custom.radius(), 4);
         assert_eq!(custom.shape.radius_md, 4);
         assert_eq!(custom.accent, rgb8(255, 0, 128));
         assert_eq!(custom.colors.accent, rgb8(255, 0, 128));

@@ -68,12 +68,26 @@ const MD1_SHAPE: Shape = Shape {
     radius_lg: 2,
     border_width: 0,
     elevated_border_width: 0,
+    smooth_corners: false,
 };
 
-const MD1_ELEVATIONS: ElevationScale = ElevationScale {
-    raised: ElevationLevel::new(0, 2, 3, 6),
-    floating: ElevationLevel::new(0, 6, 8, 9),
-};
+pub const MD1_ELEVATIONS: ElevationScale = elevations(ThemeVariant::Light);
+
+/// MD1 dual key+ambient elevation table tuned for Light/Dark polarity.
+#[inline]
+pub const fn elevations(variant: ThemeVariant) -> ElevationScale {
+    if variant.is_dark() {
+        ElevationScale {
+            raised: ElevationLevel::new(0, 2, 3, 9).with_ambient(1, 2, 5),
+            floating: ElevationLevel::new(0, 6, 8, 11).with_ambient(2, 4, 6),
+        }
+    } else {
+        ElevationScale {
+            raised: ElevationLevel::new(0, 2, 3, 6).with_ambient(1, 2, 3),
+            floating: ElevationLevel::new(0, 6, 8, 9).with_ambient(2, 4, 4),
+        }
+    }
+}
 
 fn paint_md1_ink(
     part: PaintPart,
@@ -129,7 +143,7 @@ fn paint_md1_underline_input(
     if sil.bounds.is_empty() {
         return Ok(PaintOverride::Default);
     }
-    let active = canvas.state.focused || canvas.state.editing;
+    let active = canvas.state.focused || canvas.state.editing || canvas.state.checked;
     let bar_h = if active { 2u32 } else { 1u32 };
     let color = if active {
         props.accent
@@ -149,14 +163,6 @@ fn paint_md1_underline_input(
             color,
         )?;
     }
-    if active {
-        // Floating label accent marker scaled proportionally to the input field width.
-        let marker_w = (sil.bounds.w / 6).clamp(12, 36).min(sil.bounds.w);
-        canvas.fill(
-            Rect::new(sil.bounds.x + 6, sil.bounds.y + 2, marker_w, 2),
-            props.accent,
-        )?;
-    }
     Ok(PaintOverride::Default)
 }
 
@@ -173,6 +179,27 @@ pub const fn raised_button_parts() -> WidgetPartStyle {
 #[inline]
 pub const fn input_parts() -> WidgetPartStyle {
     WidgetPartStyle::new().with_painter(Some(&MD1_INPUT_PAINTER))
+}
+
+/// Crisp 2dp MD1 tab indicator with quantum ink ripple.
+#[inline]
+pub const fn tab_parts(variant: ThemeVariant) -> WidgetPartStyle {
+    let color = if variant.is_dark() {
+        PINK_A100
+    } else {
+        PINK_A200
+    };
+    WidgetPartStyle::new()
+        .with_indicator_layout(IndicatorLayout {
+            shape: IndicatorShape::Bottom,
+            span: IndicatorSpan::Control,
+            thickness: 2,
+            edge_offset: 0,
+        })
+        .with_indicator_radius(0)
+        .with_indicator_motion(IndicatorMotion::Slide)
+        .with_indicator_color(color)
+        .with_painter(Some(&MD1_INK_PAINTER))
 }
 
 /// Dual-shadow MD1 surface with z-lift on press (`2dp -> 8dp`).
@@ -293,11 +320,13 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     };
     let parts = ComponentParts {
         button: raised_button_parts(),
+        tab: tab_parts(variant),
+        text_input: input_parts(),
         ..ComponentParts::DEFAULT
     };
     let t = base
         .with_shape(MD1_SHAPE)
-        .with_elevations(MD1_ELEVATIONS)
+        .with_elevations(elevations(variant))
         .with_shadows(true)
         .with_press_depth(true)
         .with_motion(Motion {

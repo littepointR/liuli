@@ -84,8 +84,8 @@ impl Motion {
             Key(405),
             NodeProps {
                 width: Length::Fill(1),
-                height: Length::Px(t.control_height.into()),
-                gap: t.spacing,
+                height: Length::Px(t.control_height().into()),
+                gap: t.spacing(),
                 ..NodeProps::new()
             },
             |row| {

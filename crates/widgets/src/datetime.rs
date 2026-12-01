@@ -569,7 +569,7 @@ pub fn date_picker(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = height.max(theme.control_height.min(20));
+    let h = height.max(theme.control_height().min(20));
     let cap = if h >= 54 {
         PointerCaptureMode::LockY
     } else {
@@ -589,7 +589,7 @@ pub fn date_picker(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
-                .font(theme.font)
+                .font(theme.font())
                 .input(
                     InputSpec::WHEEL_Y
                         .with_pointer_capture(cap)
@@ -1518,7 +1518,7 @@ pub fn time_picker(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = height.max(theme.control_height.min(20));
+    let h = height.max(theme.control_height().min(20));
     let cap = if h >= 54 {
         PointerCaptureMode::LockY
     } else {
@@ -1538,7 +1538,7 @@ pub fn time_picker(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
-                .font(theme.font)
+                .font(theme.font())
                 .input(
                     InputSpec::WHEEL_Y
                         .with_pointer_capture(cap)
@@ -2025,7 +2025,7 @@ pub fn duration_picker(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    duration_picker_sized(ui, key, state, width, theme.control_height, theme)
+    duration_picker_sized(ui, key, state, width, theme.control_height(), theme)
 }
 
 /// Declare an interactive [`DurationPickerState`] with an explicit pixel height (`>= 54` renders a 3-column roller).
@@ -2039,7 +2039,7 @@ pub fn duration_picker_sized(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = height.max(theme.control_height.min(20));
+    let h = height.max(theme.control_height().min(20));
     let cap = if h >= 54 {
         PointerCaptureMode::LockY
     } else {
@@ -2059,7 +2059,7 @@ pub fn duration_picker_sized(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
-                .font(theme.font)
+                .font(theme.font())
                 .input(
                     InputSpec::WHEEL_Y
                         .with_pointer_capture(cap)
@@ -2500,7 +2500,7 @@ pub fn weekday_repeat(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.clamp(16, 32);
+    let h = theme.control_height().clamp(16, 32);
     ui.custom(
         key,
         NodeProps {

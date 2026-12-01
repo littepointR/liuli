@@ -180,7 +180,7 @@ pub fn rich_text(
             .height(Length::Px(u32::from(min_h)))
             .fg(theme.text)
             .accent(theme.accent)
-            .font(theme.font)
+            .font(theme.font())
             .monochrome(theme.is_monochrome()),
     )
 }

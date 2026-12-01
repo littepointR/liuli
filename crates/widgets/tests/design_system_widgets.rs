@@ -257,9 +257,7 @@ impl App for WidgetSuiteApp {
     }
 
     fn view(model: &Self::Model) -> impl Scene {
-        let mut theme = Theme::DARK;
-        theme.typography.body = model.font;
-        theme.font = model.font;
+        let theme = Theme::DARK.with_font(model.font);
         let vw = model.viewport.width as u16;
         let list_vp = (model.viewport.height.saturating_sub(210)).clamp(100, 320) as u16;
         layout(
@@ -344,7 +342,7 @@ impl App for WidgetSuiteApp {
                                 height: Length::Px(34),
                                 padding: EdgeInsets::all(6),
                                 bg: Some(theme.surface_alt),
-                                radius: theme.radius,
+                                radius: theme.radius(),
                                 focusable: true,
                                 ..NodeProps::new()
                             },
@@ -354,7 +352,7 @@ impl App for WidgetSuiteApp {
                                     NodeProps {
                                         text: TextRef::Static("Swipe Item"),
                                         fg: theme.text,
-                                        font: theme.font,
+                                        font: theme.font(),
                                         ..NodeProps::new()
                                     },
                                 )
@@ -382,7 +380,7 @@ impl App for WidgetSuiteApp {
                                         },
                                         bg: Some(theme.surface),
                                         fg: theme.text,
-                                        font: theme.font,
+                                        font: theme.font(),
                                         focusable: true,
                                         clickable: true,
                                         ..NodeProps::new()
@@ -402,7 +400,7 @@ impl App for WidgetSuiteApp {
                                     NodeProps {
                                         text: TextRef::Static("Sheet Content"),
                                         fg: theme.text,
-                                        font: theme.font,
+                                        font: theme.font(),
                                         ..NodeProps::new()
                                     },
                                 )
@@ -1141,8 +1139,7 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
         }
 
         fn view(model: &Self::Model) -> impl Scene {
-            let mut pill_theme = Theme::DARK;
-            pill_theme.radius = 10;
+            let mut pill_theme = Theme::DARK.with_radius(10);
             pill_theme.parts = ComponentParts {
                 tab: WidgetPartStyle::new()
                     .with_indicator_layout(IndicatorLayout {
@@ -1157,8 +1154,7 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
                     .with_track_size(0),
                 ..ComponentParts::DEFAULT
             };
-            let mut line_theme = Theme::DARK;
-            line_theme.radius = 10;
+            let line_theme = Theme::DARK.with_radius(10);
             let m = *model;
 
             layout(
@@ -1218,7 +1214,7 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
                                     height: Length::Px(36),
                                     text: TextRef::Static("Sheet Body"),
                                     fg: pill_theme.text,
-                                    font: pill_theme.font,
+                                    font: pill_theme.font(),
                                     ..NodeProps::new()
                                 },
                             )

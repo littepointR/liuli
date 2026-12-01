@@ -125,7 +125,7 @@ pub fn checkbox(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.custom(
         key,
         NodeProps {
@@ -141,7 +141,7 @@ pub fn checkbox(
                 .bg(theme.surface_alt)
                 .fg(theme.text)
                 .accent(theme.accent)
-                .font(theme.font)
+                .font(theme.font())
                 .text(label)
                 .state_motion(theme.motion.state(MotionState::Checked, None))
                 .checked(checked)
@@ -227,7 +227,7 @@ pub fn radio(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height.max(16);
+    let h = theme.control_height().max(16);
     ui.custom(
         key,
         NodeProps {
@@ -242,7 +242,7 @@ pub fn radio(
                 .bg(theme.surface_alt)
                 .fg(theme.text)
                 .accent(theme.accent)
-                .font(theme.font)
+                .font(theme.font())
                 .text(label)
                 .state_motion(theme.motion.state(MotionState::Checked, None))
                 .checked(selected)
@@ -364,7 +364,7 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
     theme: &Theme,
 ) -> Result<(), BuildError> {
     let micro = theme.density.control_height <= 18;
-    let font_line_h = match theme.font {
+    let font_line_h = match theme.font() {
         FontId::Display28 => 30u16,
         FontId::Title20 => 22u16,
         FontId::Body16 => 18u16,
@@ -424,7 +424,7 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
                         .bg(bg)
                         .fg(if is_sel { theme.on_accent } else { theme.text })
                         .radius(theme.shape.radius_sm)
-                        .font(theme.font)
+                        .font(theme.font())
                         .text(label)
                         .icon(if floating_surface && is_sel && eff_vw >= 160 {
                             IconKind::Check
@@ -901,7 +901,7 @@ pub fn roller(
                 .accent(theme.accent)
                 .border(theme.border, theme.shape.border_width.max(1))
                 .radius(theme.shape.radius_md)
-                .font(theme.font)
+                .font(theme.font())
                 .text(text)
                 .range(0, max_idx, 1)
                 .value(cur)
@@ -1536,16 +1536,20 @@ pub fn multi_line_editor<const CAP: usize>(
     let mut props = NodeProps {
         focus_color: theme.focus,
         focus_ring: theme.interaction.focus,
+        overlay_color: theme.border,
         monochrome: Some(theme.is_monochrome()),
+        smooth_corners: theme.shape.smooth_corners,
+        style_source: theme.source.declared(),
+        parts: theme.parts.resolve(crate::WidgetClass::TEXT_INPUT),
         ..NodeProps::new()
             .width(width)
             .height(Length::Px(u32::from(height)))
             .bg(theme.surface)
             .fg(theme.text)
             .accent(theme.accent)
-            .border(theme.border, theme.shape.border_width.max(1))
+            .border(theme.border, theme.shape.border_width)
             .radius(theme.shape.radius_md)
-            .font(theme.font)
+            .font(theme.font())
             .input(InputSpec::WHEEL_Y.with_pointer_capture(cap))
     };
     if !state.text().is_empty()
@@ -1573,13 +1577,12 @@ pub fn paint_multi_line_editor<const CAP: usize>(
     } else {
         props.border_color().unwrap_or(props.fg)
     };
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        props.radius,
-        Some(border),
-        1,
-    )?;
+    let bw = if canvas.parts().has_painter() {
+        0
+    } else {
+        props.border_width
+    };
+    canvas.body_surface(Some(bg), (bw > 0).then_some(border), bw)?;
 
     let line_h = (canvas.line_height(props.font()) as i32).max(10);
     let pad = if sz.height <= 36 { 3i32 } else { 6i32 };

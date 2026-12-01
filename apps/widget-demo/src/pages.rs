@@ -27,7 +27,7 @@ pub(super) fn view(m: &Model) -> impl Scene {
     let t = m.theme();
     let full = wide(Length::Fill(1));
     let padding = EdgeInsets::all(10);
-    let gap = t.spacing;
+    let gap = t.spacing();
     layout(
         Key(1),
         NodeProps {
@@ -39,7 +39,7 @@ pub(super) fn view(m: &Model) -> impl Scene {
                 if i == 0 { Page::Home } else { PAGES[i - 1].0 }
             });
             let tabs_height = if !m.landscape && page.is_tab() {
-                t.control_height + 8
+                t.control_height() + 8
             } else {
                 0
             };
@@ -207,9 +207,9 @@ fn tape_rows(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, viewport: u16) -> Result<
         ui.raw(),
         [LIST, Key(13), Key(14)],
         m.deck.count(),
-        NonZeroU16::new(t.control_height).unwrap(),
+        NonZeroU16::new(t.control_height()).unwrap(),
         m.offset,
-        viewport.saturating_sub(t.control_height + 8),
+        viewport.saturating_sub(t.control_height() + 8),
         t.scroll_policy(ScrollPolicy::FREE),
         |rows, id| {
             let take = m.deck.row(id);
@@ -335,8 +335,8 @@ fn contents(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, page: Page) -> Result<(), 
                 ui.row(
                     Key(220 + row as u32),
                     NodeProps {
-                        gap: t.spacing,
-                        ..wide(Length::Px(t.control_height.into()))
+                        gap: t.spacing(),
+                        ..wide(Length::Px(t.control_height().into()))
                     },
                     |r| {
                         for (col, &(icon, name)) in pair.iter().enumerate() {

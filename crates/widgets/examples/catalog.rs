@@ -27,7 +27,7 @@ impl App for Catalog {
                     Key(2),
                     NodeProps {
                         width: Length::Fill(1),
-                        gap: t.spacing,
+                        gap: t.spacing(),
                         ..NodeProps::new()
                     },
                     |ui| {

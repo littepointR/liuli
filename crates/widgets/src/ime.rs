@@ -1622,28 +1622,28 @@ pub fn text_box_with_focus<const CAP: usize>(
         ui.text_dyn(disp)?
     };
     let h = u32::from(theme.density.control_height).max(16);
-    ui.custom(
-        key,
-        NodeProps {
-            text: text_ref,
-            bg: Some(theme.surface),
-            fg: theme.text,
-            accent: theme.accent,
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            border_color: Some(theme.border),
-            border_width: theme.shape.border_width,
-            radius: theme.shape.radius_md,
-            font: theme.font,
-            width: Length::Fill(1),
-            height: Length::Px(h),
-            checked: active,
-            monochrome: Some(theme.is_monochrome()),
-            style_source: theme.source.declared(),
-            ..NodeProps::new()
-                .input(InputSpec::TRIGGER.with_pointer_capture(PointerCaptureMode::Free))
-        },
-    )?;
+    let props = NodeProps {
+        text: text_ref,
+        bg: Some(theme.surface),
+        fg: theme.text,
+        accent: theme.accent,
+        focus_color: theme.focus,
+        focus_ring: theme.interaction.focus,
+        border_color: Some(theme.border),
+        border_width: theme.shape.border_width,
+        overlay_color: theme.border,
+        radius: theme.shape.radius_md,
+        smooth_corners: theme.shape.smooth_corners,
+        font: theme.font(),
+        width: Length::Fill(1),
+        height: Length::Px(h),
+        checked: active,
+        monochrome: Some(theme.is_monochrome()),
+        style_source: theme.source.declared(),
+        parts: theme.parts.resolve(crate::WidgetClass::TEXT_INPUT),
+        ..NodeProps::new().input(InputSpec::TRIGGER.with_pointer_capture(PointerCaptureMode::Free))
+    };
+    ui.custom(key, props)?;
     ui.set_custom_rev(key, editor.revision())
 }
 
@@ -1665,7 +1665,12 @@ pub fn paint_text_box<const CAP: usize>(
         props.border_color().unwrap_or(props.accent)
     };
     let bg = props.bg().unwrap_or(Rgb565::new(3, 5, 8));
-    canvas.body_surface(Some(bg), Some(border_col), props.border_width.max(1))?;
+    let bw = if canvas.parts().has_painter() {
+        0
+    } else {
+        props.border_width
+    };
+    canvas.body_surface(Some(bg), (bw > 0).then_some(border_col), bw)?;
 
     let inner = Rect::new(
         TEXT_BOX_PAD_X,

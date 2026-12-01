@@ -325,9 +325,11 @@ pub fn build(
                         |r| {
                             r.button(
                                 Key(262),
-                                with_ink_ripple(pill, theme.on_accent, 240).text(TextRef::Static(
-                                    if zh { "动态按钮" } else { "Morph Pill" },
-                                )),
+                                pill.text(TextRef::Static(if zh {
+                                    "动态按钮"
+                                } else {
+                                    "Morph Pill"
+                                })),
                             )?;
                             r.button(
                                 Key(263),
@@ -353,27 +355,19 @@ pub fn build(
                         |r| {
                             r.button(
                                 Key(262),
-                                theme
-                                    .button(ButtonVariant::Primary)
-                                    .smooth_corners(true)
-                                    .radius(14)
-                                    .text(TextRef::Static(if zh {
+                                theme.button(ButtonVariant::Primary).radius(14).text(
+                                    TextRef::Static(if zh {
                                         "高亮色块"
                                     } else {
                                         "Squircle Action"
-                                    })),
+                                    }),
+                                ),
                             )?;
                             r.button(
                                 Key(263),
-                                theme
-                                    .button(ButtonVariant::Secondary)
-                                    .smooth_corners(true)
-                                    .radius(14)
-                                    .text(TextRef::Static(if zh {
-                                        "透明状态"
-                                    } else {
-                                        "Vibrancy"
-                                    })),
+                                theme.button(ButtonVariant::Secondary).radius(14).text(
+                                    TextRef::Static(if zh { "透明状态" } else { "Vibrancy" }),
+                                ),
                             )
                         },
                     )?;

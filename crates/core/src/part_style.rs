@@ -647,6 +647,19 @@ impl WidgetPartStyle {
         self.painter
     }
 
+    /// Whether this style supplies a custom part painter.
+    #[inline]
+    pub const fn has_painter(&self) -> bool {
+        #[cfg(feature = "part-painters")]
+        {
+            self.painter.is_some()
+        }
+        #[cfg(not(feature = "part-painters"))]
+        {
+            false
+        }
+    }
+
     #[cfg(feature = "part-painters")]
     #[inline]
     pub const fn with_behavior(mut self, behavior: Option<&'static WidgetBehavior>) -> Self {

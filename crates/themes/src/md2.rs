@@ -2,7 +2,7 @@
 
 use crate::{ThemeVariant, mix_rgb565, with_font_id};
 use liuli::prelude::*;
-use liuli_widgets::{ColorScheme, ElevationScale, Shape, Theme, rgb8};
+use liuli_widgets::{ColorScheme, ComponentParts, ElevationScale, Motion, Shape, Theme, rgb8};
 
 pub const PURPLE_600: Rgb565 = rgb8(98, 0, 238);
 pub const PURPLE_200: Rgb565 = rgb8(187, 134, 252);
@@ -171,7 +171,7 @@ fn paint_md2_outlined_input(
     if sil.bounds.is_empty() {
         return Ok(PaintOverride::Default);
     }
-    let active = canvas.state.focused || canvas.state.editing;
+    let active = canvas.state.focused || canvas.state.editing || canvas.state.checked;
     let stroke = if active {
         props.accent
     } else {
@@ -180,53 +180,83 @@ fn paint_md2_outlined_input(
     let bw = if active { 2 } else { 1 };
     let r = (sil.radius.min(255) as u8).max(4);
     canvas.stroke_rounded_rect(sil.bounds, stroke, bw, r)?;
-    // Carve top-border gap for floating outline label notch scaled to field/text width.
-    if sil.bounds.w >= 48 {
-        let txt = canvas.node_text_str();
-        let measured = if !txt.is_empty() {
-            canvas
-                .measure_text_full(
-                    FontId::Small12,
-                    txt,
-                    sil.bounds.w / 2,
-                    1,
-                    EllipsisMode::End,
-                    TextAlign::Start,
-                    WrapMode::None,
-                    0,
-                    0,
-                )
-                .size
-                .width
-                .saturating_add(12)
-        } else {
-            0
-        };
-        let max_notch = sil.bounds.w.saturating_sub(24).max(16);
-        let notch_w = if measured > 0 {
-            measured.clamp(28, 72).min(max_notch)
-        } else {
-            (sil.bounds.w / 4).clamp(28, 56).min(max_notch)
-        };
-        let inner_bar = notch_w.saturating_sub(8).max(8);
-        let gap_bg = props.bg().unwrap_or(rgb8(255, 255, 255));
-        canvas.fill(
-            Rect::new(sil.bounds.x + 10, sil.bounds.y, notch_w, u32::from(bw) + 1),
-            gap_bg,
-        )?;
-        canvas.fill(
-            Rect::new(sil.bounds.x + 14, sil.bounds.y, inner_bar, u32::from(bw)),
-            stroke,
-        )?;
+    Ok(PaintOverride::Default)
+}
+
+fn paint_md2_ripple(
+    part: PaintPart,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    if part.role != WidgetPart::Foreground || !canvas.state.enabled {
+        return Ok(PaintOverride::Default);
     }
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
+        return Ok(PaintOverride::Default);
+    }
+    let ink = props.overlay_color;
+    let progress = canvas.state_progress(MotionState::Pressed);
+    let active = canvas.state.pressed || progress > 0;
+    if !active {
+        if canvas.state.hovered && props.bg().is_none() {
+            canvas.body_overlay(ink, 2)?;
+        }
+        return Ok(PaintOverride::Default);
+    }
+    let t = if canvas.state.pressed && progress == 0 {
+        600
+    } else {
+        progress.clamp(140, 1000)
+    };
+    let sz = sil.bounds.size();
+    let max_r = (sz.width.max(sz.height) as i32 * 85 / 100).max(14);
+    let r = ((max_r * t) / 1000).clamp(10, u16::MAX as i32) as u16;
+    let origin = canvas.state.ink_origin(canvas.size());
+    let alpha = if canvas.state.pressed {
+        8
+    } else {
+        ((8 * t) / 1000).clamp(1, 8) as u8
+    };
+    #[cfg(feature = "surfaces")]
+    canvas.body_radial_gradient(origin, r, ink, alpha, ink, 0)?;
+    #[cfg(not(feature = "surfaces"))]
+    let _ = (origin, r, alpha);
     Ok(PaintOverride::Default)
 }
 
 pub static MD2_OUTLINE_INPUT_PAINTER: PartPainter = PartPainter(paint_md2_outlined_input);
+pub static MD2_RIPPLE_PAINTER: PartPainter = PartPainter(paint_md2_ripple);
+
+#[inline]
+pub const fn ripple_button_parts() -> WidgetPartStyle {
+    WidgetPartStyle::new().with_painter(Some(&MD2_RIPPLE_PAINTER))
+}
 
 #[inline]
 pub const fn outlined_input_parts() -> WidgetPartStyle {
     WidgetPartStyle::new().with_painter(Some(&MD2_OUTLINE_INPUT_PAINTER))
+}
+
+/// MD2 3px content-width pill-top tab indicator with bounded radial ink ripple.
+#[inline]
+pub const fn tab_parts(variant: ThemeVariant) -> WidgetPartStyle {
+    let color = if variant.is_dark() {
+        PURPLE_200
+    } else {
+        PURPLE_600
+    };
+    WidgetPartStyle::new()
+        .with_indicator_layout(IndicatorLayout {
+            shape: IndicatorShape::Bottom,
+            span: IndicatorSpan::Content,
+            thickness: 3,
+            edge_offset: 0,
+        })
+        .with_indicator_radius(2)
+        .with_indicator_motion(IndicatorMotion::Slide)
+        .with_indicator_color(color)
+        .with_painter(Some(&MD2_RIPPLE_PAINTER))
 }
 
 #[inline]
@@ -277,6 +307,7 @@ const MD2_SHAPE: Shape = Shape {
     radius_lg: 8,
     border_width: 1,
     elevated_border_width: 0,
+    smooth_corners: false,
 };
 
 pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
@@ -285,10 +316,21 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     } else {
         Theme::LIGHT.with_colors(LIGHT_COLORS)
     };
+    let parts = ComponentParts {
+        button: ripple_button_parts(),
+        tab: tab_parts(variant),
+        text_input: outlined_input_parts(),
+        ..ComponentParts::DEFAULT
+    };
     let t = base
         .with_shape(MD2_SHAPE)
         .with_elevations(ElevationScale::SUBTLE)
         .with_shadows(!variant.is_dark())
-        .with_press_depth(true);
+        .with_press_depth(true)
+        .with_motion(Motion {
+            state_ms: 160,
+            ..Motion::STANDARD
+        })
+        .with_parts(parts);
     with_font_id(t, font)
 }

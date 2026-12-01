@@ -56,7 +56,7 @@ pub(super) fn group() -> NodeProps {
 pub(super) fn row_props(t: Theme) -> NodeProps {
     NodeProps {
         width: Length::Fill(1),
-        height: Length::Px(t.control_height.into()),
+        height: Length::Px(t.control_height().into()),
         gap: 6,
         ..NodeProps::new()
     }

@@ -3312,6 +3312,24 @@ impl<'a, 'b> Children<'a, 'b> {
             .map_err(|err| self.builder.fail(err))
     }
 
+    /// Best-effort proximity hover registration without poisoning the frame builder on capacity limits.
+    #[cfg(feature = "interactions")]
+    #[inline]
+    pub fn try_set_proximity_hover(&mut self, key: Key, radius_px: u8) -> bool {
+        let count = usize::from(self.builder.draft.count);
+        let Some(slot) = self.builder.draft.nodes[..count]
+            .iter()
+            .rposition(|n| n.key == key)
+        else {
+            return false;
+        };
+        self.builder
+            .pools
+            .layout_extras
+            .set_proximity_hover(slot, radius_px)
+            .is_ok()
+    }
+
     /// Enable container edge-pan preemption along `edges` within `width_px` (`interactions` feature).
     #[cfg(feature = "interactions")]
     #[inline]

@@ -65,5 +65,5 @@ ui.raw().button(Key(5), props)?;
 |---|---|---|
 | `ThemePreset` / `SurfaceSpec` / `ResolvedSurface` | 风格预设与表面高度、材质合成规范 | 关闭 `surfaces`/`layers` 后自动退化成实色圆角框 |
 | `Material` / `EffectTier` / `ElevationLevel` | 控制实色、毛玻璃透视与阴影层级 | `liuli_themes` 还额外附带 MD1 / MD2 / MD3 / iOS / Fluent / Mono (`liuli_themes::mono` / `DesignSystem::Mono`) |
-| `ComponentParts` / `WidgetPart` / `WidgetClass` | 按部件或类别覆写轨道色、描边、圆角等细节 | 受 `MAX_PART_STYLES` 限制，未定制节点零开销 |
-| `contrast_ratio_x10` / `Typography` / `Shape` | 对比度测量（`10..=210`）、字型与圆角规则 | 与 Figma 设计令牌离线校检规则一致 |
+| `ComponentParts` / `WidgetPart` / `WidgetClass` | 按部件或类别覆写轨道色、描边、圆角与自定义绘件（含 `WidgetClass::TEXT_INPUT` / `NAV_ITEM`、`with_text_input`） | 受 `MAX_PART_STYLES` 限制，未定制节点零开销；`Theme` 颜色通过 `Deref<Target = ColorScheme>` 与标量只读方法保持单源同步 |
+| `contrast_ratio_x10` / `Typography` / `Shape` / `InteractionStyle` | 对比度测量（`10..=210`）、平滑超椭圆圆角（`with_smooth_corners`）、邻近照明半径（`with_proximity_radius`）与双影参数 | 与 Figma 设计令牌离线校检规则一致；`Theme::with_reduced_motion` 独立保护无障碍降动效 |

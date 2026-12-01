@@ -176,7 +176,7 @@ pub fn data_table<C: Copy + Into<TextRef>>(
                             .width(col.width)
                             .height(Length::Content)
                             .fg(row_fg)
-                            .font(theme.font)
+                            .font(theme.font())
                             .text(cell)
                             .text_align(col.align)
                             .max_lines(1),
@@ -252,7 +252,7 @@ pub fn gauge(
                 .bg(theme.surface_alt)
                 .fg(theme.text)
                 .accent(theme.accent)
-                .font(theme.font)
+                .font(theme.font())
                 .text(spec.label)
                 .range(spec.min, spec.max, 1)
                 .value(spec.value.clamp(spec.min, spec.max))
