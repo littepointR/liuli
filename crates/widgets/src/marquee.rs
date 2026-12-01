@@ -19,6 +19,7 @@ pub struct Marquee {
     pub speed_px_per_sec: u16,
     focused: bool,
     hovered: bool,
+    reduced: bool,
     overflow_px: Option<u16>,
     origin_ms: Option<InstantMs>,
     last_sample_ms: Option<InstantMs>,
@@ -42,6 +43,7 @@ impl Marquee {
             speed_px_per_sec: 36,
             focused: false,
             hovered: false,
+            reduced: false,
             overflow_px: None,
             origin_ms: None,
             last_sample_ms: None,
@@ -49,6 +51,25 @@ impl Marquee {
             last_offset_px: 0,
             tick: 1,
         }
+    }
+
+    /// Honor reduced-motion / E-Ink preferences by rendering static ellipsis without timer wakeups.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        if self.reduced != reduced {
+            self.reduced = reduced;
+            if reduced {
+                self.origin_ms = None;
+                self.last_sample_ms = None;
+                self.elapsed_ms = 0;
+                self.last_offset_px = 0;
+            }
+            self.bump_tick();
+        }
+    }
+
+    #[inline]
+    pub const fn is_reduced_motion(&self) -> bool {
+        self.reduced
     }
 
     #[inline]
@@ -71,7 +92,7 @@ impl Marquee {
 
     #[inline]
     pub const fn is_active(&self) -> bool {
-        matches!(self.mode, MarqueeMode::Always) || self.focused || self.hovered
+        !self.reduced && (matches!(self.mode, MarqueeMode::Always) || self.focused || self.hovered)
     }
 
     #[inline]
@@ -167,16 +188,12 @@ impl Marquee {
         let inner_w = rect.w.saturating_sub(u32::from(pad_x).saturating_mul(2));
         let full_w = layout
             .fonts
-            .measure_text_full(
-                font,
+            .measure(
                 text,
-                u32::MAX / 4,
-                1,
-                EllipsisMode::None,
-                TextAlign::Start,
-                WrapMode::None,
-                0,
-                0,
+                TextMeasureSpec::new(font, u32::MAX / 4)
+                    .max_lines(1)
+                    .ellipsis(EllipsisMode::None)
+                    .wrap(WrapMode::None),
             )
             .size
             .width;

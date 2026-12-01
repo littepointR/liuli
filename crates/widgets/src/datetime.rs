@@ -1,7 +1,7 @@
 use liuli::prelude::*;
 
 use crate::Theme;
-use crate::canvas_ext::{contrast_text_on, is_high_contrast_mono};
+use crate::canvas_ext::contrast_text_on;
 use crate::numeric::{push_bytes, push_u32_dec};
 
 /// Pure `const` Gregorian calendar date (`1900..=2199`, validated month & leap-year day).
@@ -188,6 +188,122 @@ impl TimeOfDay {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+struct ColWheel {
+    sub_milli: i16,
+    step_accum: i32,
+    last_dy: i16,
+    last_step_dy: i16,
+    dragging: bool,
+}
+
+impl ColWheel {
+    const ZERO: Self = Self {
+        sub_milli: 0,
+        step_accum: 0,
+        last_dy: 0,
+        last_step_dy: 0,
+        dragging: false,
+    };
+
+    fn reset(&mut self) {
+        *self = Self::ZERO;
+    }
+
+    fn begin(&mut self, dy: i32) {
+        let d = dy.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        self.sub_milli = 0;
+        self.step_accum = 0;
+        self.last_dy = d;
+        self.last_step_dy = 0;
+        self.dragging = false;
+    }
+
+    fn update_drag(&mut self, dy: i32, row_h: i32, mut step_fn: impl FnMut(i32) -> bool) -> bool {
+        let d = dy.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        let step_dy = d.saturating_sub(self.last_dy);
+        if step_dy != 0 {
+            self.last_step_dy = step_dy;
+        }
+        self.last_dy = d;
+        if !self.dragging && dy.abs() < 3 {
+            return false;
+        }
+        let was_dragging = self.dragging;
+        self.dragging = true;
+        let prev_sub = self.sub_milli;
+        let total_milli = (-dy * 1000) / row_h.max(8);
+        let mut rem = total_milli - self.step_accum.saturating_mul(1000);
+        let mut stepped = false;
+        while rem >= 500 {
+            if step_fn(1) {
+                self.step_accum = self.step_accum.saturating_add(1);
+                rem -= 1000;
+                stepped = true;
+            } else {
+                rem = rem.min(350);
+                break;
+            }
+        }
+        while rem <= -500 {
+            if step_fn(-1) {
+                self.step_accum = self.step_accum.saturating_sub(1);
+                rem += 1000;
+                stepped = true;
+            } else {
+                rem = rem.max(-350);
+                break;
+            }
+        }
+        self.sub_milli = rem.clamp(-499, 499) as i16;
+        !was_dragging || stepped || self.sub_milli != prev_sub
+    }
+
+    fn finish_drag(&mut self, dy: i32, row_h: i32, mut step_fn: impl FnMut(i32) -> bool) -> bool {
+        let d = dy.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        let final_dy = d.saturating_sub(self.last_dy);
+        let sample_dy = if final_dy != 0 {
+            i32::from(final_dy)
+        } else {
+            i32::from(self.last_step_dy)
+        };
+        let fling_min = ((row_h * 3) / 4).max(12);
+        let fling_dy = if sample_dy.abs() >= fling_min {
+            sample_dy
+        } else {
+            0
+        };
+        let fling_milli = ((-fling_dy * 1500) / row_h.max(8)).clamp(-4000, 4000);
+        let projected = i32::from(self.sub_milli).saturating_add(fling_milli);
+        let extra_steps = if projected >= 0 {
+            (projected + 500) / 1000
+        } else {
+            (projected - 500) / 1000
+        };
+        if extra_steps > 0 {
+            for _ in 0..extra_steps {
+                if !step_fn(1) {
+                    break;
+                }
+            }
+        } else if extra_steps < 0 {
+            for _ in 0..(-extra_steps) {
+                if !step_fn(-1) {
+                    break;
+                }
+            }
+        }
+        let had_offset = self.dragging || self.sub_milli != 0 || extra_steps != 0;
+        self.reset();
+        had_offset
+    }
+}
+
+#[inline]
+const fn is_roller_picker(size: Size, min_w: u32) -> bool {
+    size.height >= 54 && size.width >= min_w
+}
+
 /// Interactive multi-column/inline date picker state (`Year`, `Month`, `Day`).
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub struct DatePickerState {
@@ -197,6 +313,7 @@ pub struct DatePickerState {
     /// `0 = Year`, `1 = Month`, `2 = Day`.
     pub active_field: u8,
     pointer_active: bool,
+    wheels: [ColWheel; 3],
     rev: u32,
 }
 
@@ -215,6 +332,7 @@ impl DatePickerState {
             max: CalendarDate::new(2099, 12, 31),
             active_field: 0,
             pointer_active: false,
+            wheels: [ColWheel::ZERO; 3],
             rev: 1,
         }
     }
@@ -296,6 +414,97 @@ impl DatePickerState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        if size.width == 0 || size.height == 0 {
+            return false;
+        }
+        let roller_mode = is_roller_picker(size, 120);
+        let row_h = (size.height / 3).max(16) as i32;
+        let col_at = |x: i32| -> u8 {
+            let ux = x.max(0) as u32;
+            if ux < size.width * 40 / 100 {
+                0
+            } else if ux < size.width * 70 / 100 {
+                1
+            } else {
+                2
+            }
+        };
+
+        if roller_mode {
+            match event.phase {
+                PointerPhase::Down => {
+                    self.pointer_active = true;
+                    let col = col_at(event.local.x - event.delta.x);
+                    let mut changed = self.select_field(col);
+                    let idx = usize::from(col);
+                    self.wheels[idx].begin(event.delta.y);
+                    if event.delta.y.abs() >= 3 {
+                        let mut w = self.wheels[idx];
+                        changed |= w.update_drag(event.delta.y, row_h, |d| self.step_field(d));
+                        self.wheels[idx] = w;
+                        if changed {
+                            self.rev = self.rev.wrapping_add(1).max(1);
+                        }
+                    }
+                    return changed;
+                }
+                PointerPhase::Move => {
+                    if !self.pointer_active {
+                        self.pointer_active = true;
+                        let col = col_at(event.local.x - event.delta.x);
+                        let _ = self.select_field(col);
+                        self.wheels[usize::from(col)].begin(0);
+                    }
+                    let idx = usize::from(self.active_field.min(2));
+                    let mut w = self.wheels[idx];
+                    let changed = w.update_drag(event.delta.y, row_h, |d| self.step_field(d));
+                    self.wheels[idx] = w;
+                    if changed {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed;
+                }
+                PointerPhase::Up => {
+                    let idx = usize::from(self.active_field.min(2));
+                    let was_dragging = self.wheels[idx].dragging;
+                    self.pointer_active = false;
+                    if was_dragging || event.delta.y.abs() >= 6 {
+                        let mut w = self.wheels[idx];
+                        let changed = w.finish_drag(event.delta.y, row_h, |d| self.step_field(d));
+                        self.wheels[idx] = w;
+                        if changed {
+                            self.rev = self.rev.wrapping_add(1).max(1);
+                        }
+                        return changed;
+                    }
+                    self.wheels[idx].reset();
+                    let col = col_at(event.local.x);
+                    let mut changed = self.select_field(col);
+                    let mid_y = ((size.height.saturating_sub(row_h as u32)) / 2) as i32;
+                    if event.local.y < mid_y {
+                        changed |= self.step_field(-1);
+                    } else if event.local.y >= mid_y + row_h {
+                        changed |= self.step_field(1);
+                    }
+                    return changed;
+                }
+                PointerPhase::Cancel => {
+                    self.pointer_active = false;
+                    let mut changed = false;
+                    for w in &mut self.wheels {
+                        if w.dragging || w.sub_milli != 0 {
+                            w.reset();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed;
+                }
+            }
+        }
+
         match event.phase {
             PointerPhase::Cancel => {
                 self.pointer_active = false;
@@ -312,31 +521,41 @@ impl DatePickerState {
                 self.pointer_active = true;
             }
         }
-        if size.width == 0 {
-            return false;
-        }
-        let col = if (event.local.x as u32) < (size.width * 40 / 100) {
-            0
-        } else if (event.local.x as u32) < (size.width * 70 / 100) {
-            1
-        } else {
-            2
-        };
-        let mut changed = self.select_field(col);
-        if size.height >= 48 {
-            if event.local.y < (size.height as i32) / 3 {
-                changed |= self.step_field(-1);
-            } else if event.local.y >= ((size.height as i32) * 2) / 3 {
-                changed |= self.step_field(1);
-            }
-        } else if !changed {
-            changed |= if event.local.y < (size.height as i32) / 2 {
+        let col = col_at(event.local.x);
+        let changed = self.select_field(col);
+        if !changed {
+            if event.local.y < (size.height as i32) / 2 {
                 self.step_field(1)
             } else {
                 self.step_field(-1)
-            };
+            }
+        } else {
+            true
         }
-        changed
+    }
+
+    fn col_target_and_ring(&self, col: usize) -> (i32, u16, bool) {
+        let w = self.wheels[col];
+        match col {
+            0 => (
+                i32::from(self.date.year) * 1000 + i32::from(w.sub_milli),
+                0,
+                w.dragging,
+            ),
+            1 => (
+                i32::from(self.date.month - 1) * 1000 + i32::from(w.sub_milli),
+                12,
+                w.dragging,
+            ),
+            _ => {
+                let dim = u16::from(CalendarDate::days_in_month(self.date.year, self.date.month));
+                (
+                    i32::from(self.date.day - 1) * 1000 + i32::from(w.sub_milli),
+                    dim,
+                    w.dragging,
+                )
+            }
+        }
     }
 }
 
@@ -351,12 +570,17 @@ pub fn date_picker(
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
     let h = height.max(theme.control_height.min(20));
+    let cap = if h >= 54 {
+        PointerCaptureMode::LockY
+    } else {
+        PointerCaptureMode::LockX
+    };
     ui.custom(
         key,
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
-            repeatable: true,
+            monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(width)
                 .height(Length::Px(u32::from(h)))
@@ -366,12 +590,20 @@ pub fn date_picker(
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
                 .font(theme.font)
-                .focusable(true)
-                .editable(true)
-                .pointer_capture(PointerCaptureMode::LockY)
+                .input(
+                    InputSpec::WHEEL_Y
+                        .with_pointer_capture(cap)
+                        .with_segments(3),
+                )
+                .state_motion(theme.motion.state(MotionState::Value, None))
         },
     )?;
-    ui.set_custom_rev(key, state.revision())
+    ui.set_custom_rev(key, state.revision())?;
+    for ch in 0..3u8 {
+        let (target, ring, imm) = state.col_target_and_ring(usize::from(ch));
+        ui.set_custom_target(key, ch, target, ring, imm)?;
+    }
+    Ok(())
 }
 
 fn format_2d(buf: &mut [u8; 4], v: u32, min_digits: usize) -> &str {
@@ -381,7 +613,7 @@ fn format_2d(buf: &mut [u8; 4], v: u32, min_digits: usize) -> &str {
 }
 
 /// Paint [`DatePickerState`], automatically adapting between a 3-column roller and a compact inline
-/// `[YYYY]-[MM]-[DD]` segmented editor when space is tight (`height < 72 || width < 132`).
+/// `[YYYY]-[MM]-[DD]` segmented editor when space is tight (`height < 54 || width < 120`).
 pub fn paint_date_picker(
     state: DatePickerState,
     props: &StoredProps,
@@ -417,66 +649,123 @@ pub fn paint_date_picker(
         ((y_w + m_w) as i32, d_w, 2u8),
     ];
 
-    if sz.height >= 72 && sz.width >= 132 {
-        let row_h = (sz.height / 3).max(18);
+    if is_roller_picker(sz, 120) {
+        let is_mono = canvas.is_monochrome();
+        let row_h = (sz.height / 3).max(16);
+        let row_hi = row_h as i32;
         let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
-        canvas.rounded_rect(
-            Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h),
-            props.accent,
-            4,
-            None,
-            0,
-        )?;
+        let bar_rect = Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h);
+        if !is_mono {
+            canvas.rounded_rect(bar_rect, props.accent, 4, None, 0)?;
+        }
         let center_fg = contrast_text_on(props.accent, props.fg, bg);
-        let dim = if is_high_contrast_mono(bg, props.fg) {
+        let dim = if is_mono {
             props.fg
         } else {
             mix_rgb565(bg, props.fg, 160)
         };
         let lh = canvas.line_height(props.font()).min(row_h);
         let voff = ((row_h.saturating_sub(lh)) / 2) as i32;
+        let inner_clip = Rect::new(
+            1,
+            1,
+            sz.width.saturating_sub(2),
+            sz.height.saturating_sub(2),
+        );
+        let clipped = !inner_clip.is_empty() && canvas.push_clip(inner_clip);
+        let mut res = Ok(());
 
         for (cx, cw, fid) in cols {
             if cx > 0 {
-                canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border)?;
+                let _ = canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border);
             }
             let active = (paint_state.focused || paint_state.editing) && state.active_field == fid;
-            if active {
-                canvas.fill(
+            if active && !is_mono {
+                let _ = canvas.fill(
                     Rect::new(cx + 3, mid_y + 1, cw.saturating_sub(6), 2),
                     contrast_text_on(props.accent, props.focus_color, bg),
-                )?;
+                );
             }
-            for row_off in -1i32..=1 {
-                let ry = mid_y + row_off * (row_h as i32) + voff;
-                let col_txt = if row_off == 0 { center_fg } else { dim };
+            let (fallback, _, _) = state.col_target_and_ring(usize::from(fid));
+            let pos_milli = if props.has_state_motion() {
+                canvas.custom_anim(fid).unwrap_or(fallback)
+            } else {
+                fallback
+            };
+            let nearest = if pos_milli >= 0 {
+                (pos_milli + 500) / 1000
+            } else {
+                (pos_milli - 500) / 1000
+            };
+            let frac_milli = pos_milli - nearest * 1000;
+            let shift_px = (frac_milli * row_hi) / 1000;
+            let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
+
+            for row_off in range {
+                let offset_px = row_off * row_hi - shift_px;
+                let ry = mid_y + offset_px + voff;
+                if ry + (lh as i32) <= 0 || ry >= sz.height as i32 {
+                    continue;
+                }
+                let col_txt = if is_mono {
+                    props.fg
+                } else {
+                    let dist = offset_px.abs();
+                    if dist == 0 {
+                        center_fg
+                    } else if dist >= row_hi {
+                        dim
+                    } else {
+                        let w = (((row_hi - dist) * 255) / row_hi.max(1)) as u8;
+                        mix_rgb565(dim, center_fg, w)
+                    }
+                };
+                let target_step = nearest + row_off;
                 let mut tmp = [0u8; 4];
-                let txt = match fid {
+                let txt_opt = match fid {
                     0 => {
-                        let y = (i32::from(state.date.year) + row_off)
-                            .clamp(i32::from(state.min.year), i32::from(state.max.year))
-                            as u32;
-                        format_2d(&mut tmp, y, 4)
+                        if (i32::from(state.min.year)..=i32::from(state.max.year))
+                            .contains(&target_step)
+                        {
+                            Some(format_2d(&mut tmp, target_step as u32, 4))
+                        } else {
+                            None
+                        }
                     }
                     1 => {
-                        let m = (i32::from(state.date.month) - 1 + row_off).rem_euclid(12) + 1;
-                        format_2d(&mut tmp, m as u32, 2)
+                        let m = target_step.rem_euclid(12) + 1;
+                        Some(format_2d(&mut tmp, m as u32, 2))
                     }
                     _ => {
                         let dim_days =
                             CalendarDate::days_in_month(state.date.year, state.date.month) as i32;
-                        let d = (i32::from(state.date.day) - 1 + row_off).rem_euclid(dim_days) + 1;
-                        format_2d(&mut tmp, d as u32, 2)
+                        let d = target_step.rem_euclid(dim_days) + 1;
+                        Some(format_2d(&mut tmp, d as u32, 2))
                     }
                 };
-                canvas.text(
-                    Rect::new(cx, ry, cw, lh),
-                    txt,
-                    col_txt,
-                    props.font(),
-                    TextAlign::Center,
-                )?;
+                if let Some(txt) = txt_opt
+                    && let Err(e) = canvas.text(
+                        Rect::new(cx, ry, cw, lh),
+                        txt,
+                        col_txt,
+                        props.font(),
+                        TextAlign::Center,
+                    )
+                {
+                    res = Err(e);
+                    break;
+                }
             }
+            if res.is_err() {
+                break;
+            }
+        }
+        if clipped {
+            canvas.pop_clip();
+        }
+        res?;
+        if is_mono {
+            canvas.invert_rounded_rect(bar_rect, props.radius.min(2))?;
         }
     } else {
         // Micro/inline `[YYYY]-[MM]-[DD]` fallback for <= 64px screens or single-row forms.
@@ -484,7 +773,7 @@ pub fn paint_date_picker(
             .line_height(props.font())
             .min(sz.height.saturating_sub(2));
         let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
-        let mono = is_high_contrast_mono(bg, props.fg);
+        let mono = canvas.is_monochrome();
         for (cx, cw, fid) in cols {
             let active = (paint_state.focused || paint_state.editing) && state.active_field == fid;
             let fg = if active {
@@ -632,19 +921,32 @@ impl CalendarState {
             }
             PointerPhase::Move => return false,
             PointerPhase::Up => {
-                if self.pointer_active {
-                    self.pointer_active = false;
+                let was_down = self.pointer_active;
+                self.pointer_active = false;
+                if event.delta.x.abs() >= 18 && event.delta.x.abs() > event.delta.y.abs() {
+                    self.shift_month(if event.delta.x < 0 { 1 } else { -1 });
+                    return true;
+                }
+                if was_down {
                     return false;
                 }
             }
             PointerPhase::Down => {
                 self.pointer_active = true;
+                if event.delta.x.abs() >= 6 {
+                    return false;
+                }
             }
         }
-        if size.width < 56 || size.height < 56 {
+        if size.width < 56 || size.height < 50 {
             return false;
         }
-        let header_h = (size.height / 7).clamp(16, 28) as i32;
+        let micro_cal = size.height < 84;
+        let header_h = if micro_cal {
+            12i32
+        } else {
+            (size.height / 7).clamp(16, 28) as i32
+        };
         if event.local.y < header_h {
             if event.local.x < header_h + 8 {
                 self.shift_month(-1);
@@ -656,14 +958,19 @@ impl CalendarState {
             }
             return false;
         }
-        let weekday_h = (size.height / 10).clamp(10, 16) as i32;
+        let weekday_h = if micro_cal {
+            0i32
+        } else {
+            (size.height / 10).clamp(10, 16) as i32
+        };
         let grid_y0 = header_h + weekday_h;
         if event.local.y < grid_y0 {
             return false;
         }
-        let cell_w = (size.width / 7).max(1) as i32;
-        let cell_h = ((size.height as i32 - grid_y0) / 6).max(1);
-        let col = (event.local.x / cell_w).clamp(0, 6);
+        let cell_w = (size.width / 7).max(6) as i32;
+        let left_pad = ((size.width.saturating_sub((cell_w as u32) * 7)) / 2) as i32;
+        let cell_h = ((size.height as i32 - grid_y0) / 6).max(6);
+        let col = ((event.local.x - left_pad).max(0) / cell_w).clamp(0, 6);
         let row = ((event.local.y - grid_y0) / cell_h).clamp(0, 5);
         let slot = row * 7 + col;
 
@@ -698,6 +1005,7 @@ pub fn calendar(
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(width)
                 .height(Length::Px(u32::from(height.max(52))))
@@ -707,9 +1015,7 @@ pub fn calendar(
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
                 .font(theme.typography.caption)
-                .focusable(true)
-                .editable(true)
-                .pointer_capture(PointerCaptureMode::LockX)
+                .input(InputSpec::SCRUB_X)
         },
     )?;
     ui.set_custom_rev(key, state.revision())
@@ -796,7 +1102,7 @@ pub fn paint_calendar(
     } else {
         &SUN_HDR
     };
-    let is_mono = is_high_contrast_mono(bg, props.fg);
+    let is_mono = canvas.is_monochrome();
     let mut_col = if is_mono {
         props.fg
     } else {
@@ -896,6 +1202,17 @@ pub fn paint_calendar(
             FontId::Small12,
             TextAlign::Center,
         )?;
+        if is_mono && !enabled && !is_sel {
+            canvas.fill(
+                Rect::new(
+                    cx + 2,
+                    cy + (cell_h as i32) / 2,
+                    cell_w.saturating_sub(4),
+                    1,
+                ),
+                props.fg,
+            )?;
+        }
     }
     Ok(())
 }
@@ -909,6 +1226,7 @@ pub struct TimePickerState {
     /// `0 = Hour`, `1 = Minute`, `2 = Second (or AM/PM)`.
     pub active_field: u8,
     pointer_active: bool,
+    wheels: [ColWheel; 3],
     rev: u32,
 }
 
@@ -927,6 +1245,7 @@ impl TimePickerState {
             show_seconds,
             active_field: 0,
             pointer_active: false,
+            wheels: [ColWheel::ZERO; 3],
             rev: 1,
         }
     }
@@ -957,11 +1276,17 @@ impl TimePickerState {
                 (i32::from(self.time.minute) + delta).rem_euclid(60) as u8,
                 self.time.second,
             ),
-            _ if !self.use_24h && !self.show_seconds => TimeOfDay::new(
-                (self.time.hour + 12) % 24,
-                self.time.minute,
-                self.time.second,
-            ),
+            _ if !self.use_24h && !self.show_seconds => {
+                if delta.rem_euclid(2) != 0 {
+                    TimeOfDay::new(
+                        (self.time.hour + 12) % 24,
+                        self.time.minute,
+                        self.time.second,
+                    )
+                } else {
+                    self.time
+                }
+            }
             _ => TimeOfDay::new(
                 self.time.hour,
                 self.time.minute,
@@ -1005,6 +1330,97 @@ impl TimePickerState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        if size.width == 0 || size.height == 0 {
+            return false;
+        }
+        let fc = usize::from(self.field_count());
+        let col_at =
+            |x: i32| -> u8 { ((x.max(0) as usize * fc) / (size.width as usize)).min(fc - 1) as u8 };
+        let roller_mode = is_roller_picker(size, 100);
+        let row_h = (size.height / 3).max(16) as i32;
+
+        if roller_mode {
+            match event.phase {
+                PointerPhase::Down => {
+                    self.pointer_active = true;
+                    let col = col_at(event.local.x - event.delta.x);
+                    let mut changed = col != self.active_field;
+                    self.active_field = col;
+                    let idx = usize::from(col.min(2));
+                    self.wheels[idx].begin(event.delta.y);
+                    if event.delta.y.abs() >= 3 {
+                        let mut w = self.wheels[idx];
+                        changed |= w.update_drag(event.delta.y, row_h, |d| self.step_field(d));
+                        self.wheels[idx] = w;
+                    }
+                    if changed {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed;
+                }
+                PointerPhase::Move => {
+                    if !self.pointer_active {
+                        self.pointer_active = true;
+                        let col = col_at(event.local.x - event.delta.x);
+                        self.active_field = col;
+                        self.wheels[usize::from(col.min(2))].begin(0);
+                    }
+                    let idx = usize::from(self.active_field.min(2));
+                    let mut w = self.wheels[idx];
+                    let changed = w.update_drag(event.delta.y, row_h, |d| self.step_field(d));
+                    self.wheels[idx] = w;
+                    if changed {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed;
+                }
+                PointerPhase::Up => {
+                    let idx = usize::from(self.active_field.min(2));
+                    let was_dragging = self.wheels[idx].dragging;
+                    self.pointer_active = false;
+                    if was_dragging || event.delta.y.abs() >= 6 {
+                        let mut w = self.wheels[idx];
+                        let changed = w.finish_drag(event.delta.y, row_h, |d| self.step_field(d));
+                        self.wheels[idx] = w;
+                        if changed {
+                            self.rev = self.rev.wrapping_add(1).max(1);
+                        }
+                        return changed;
+                    }
+                    self.wheels[idx].reset();
+                    let col = col_at(event.local.x);
+                    let changed_col = col != self.active_field;
+                    self.active_field = col;
+                    let mid_y = ((size.height.saturating_sub(row_h as u32)) / 2) as i32;
+                    let stepped = if event.local.y < mid_y {
+                        self.step_field(-1)
+                    } else if event.local.y >= mid_y + row_h {
+                        self.step_field(1)
+                    } else {
+                        false
+                    };
+                    if changed_col && !stepped {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed_col || stepped;
+                }
+                PointerPhase::Cancel => {
+                    self.pointer_active = false;
+                    let mut changed = false;
+                    for w in &mut self.wheels {
+                        if w.dragging || w.sub_milli != 0 {
+                            w.reset();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed;
+                }
+            }
+        }
+
         match event.phase {
             PointerPhase::Cancel => {
                 self.pointer_active = false;
@@ -1021,22 +1437,10 @@ impl TimePickerState {
                 self.pointer_active = true;
             }
         }
-        if size.width == 0 {
-            return false;
-        }
-        let fc = usize::from(self.field_count());
-        let col = ((event.local.x.max(0) as usize * fc) / (size.width as usize)).min(fc - 1) as u8;
+        let col = col_at(event.local.x);
         let changed_col = col != self.active_field;
         self.active_field = col;
-        let stepped = if size.height >= 48 {
-            if event.local.y < (size.height as i32) / 3 {
-                self.step_field(-1)
-            } else if event.local.y >= ((size.height as i32) * 2) / 3 {
-                self.step_field(1)
-            } else {
-                false
-            }
-        } else if !changed_col {
+        let stepped = if !changed_col {
             if event.local.y < (size.height as i32) / 2 {
                 self.step_field(1)
             } else {
@@ -1049,6 +1453,32 @@ impl TimePickerState {
             self.rev = self.rev.wrapping_add(1).max(1);
         }
         changed_col || stepped
+    }
+
+    fn col_target_and_ring(&self, col: usize) -> (i32, u16, bool) {
+        let w = self.wheels[col.min(2)];
+        match col {
+            0 => (
+                i32::from(self.time.hour) * 1000 + i32::from(w.sub_milli),
+                24,
+                w.dragging,
+            ),
+            1 => (
+                i32::from(self.time.minute) * 1000 + i32::from(w.sub_milli),
+                60,
+                w.dragging,
+            ),
+            _ if !self.use_24h && !self.show_seconds => (
+                i32::from(self.time.hour >= 12) * 1000 + i32::from(w.sub_milli),
+                2,
+                w.dragging,
+            ),
+            _ => (
+                i32::from(self.time.second) * 1000 + i32::from(w.sub_milli),
+                60,
+                w.dragging,
+            ),
+        }
     }
 }
 
@@ -1063,12 +1493,17 @@ pub fn time_picker(
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
     let h = height.max(theme.control_height.min(20));
+    let cap = if h >= 54 {
+        PointerCaptureMode::LockY
+    } else {
+        PointerCaptureMode::LockX
+    };
     ui.custom(
         key,
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
-            repeatable: true,
+            monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(width)
                 .height(Length::Px(u32::from(h)))
@@ -1078,12 +1513,20 @@ pub fn time_picker(
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
                 .font(theme.font)
-                .focusable(true)
-                .editable(true)
-                .pointer_capture(PointerCaptureMode::LockY)
+                .input(
+                    InputSpec::WHEEL_Y
+                        .with_pointer_capture(cap)
+                        .with_segments(state.field_count()),
+                )
+                .state_motion(theme.motion.state(MotionState::Value, None))
         },
     )?;
-    ui.set_custom_rev(key, state.revision())
+    ui.set_custom_rev(key, state.revision())?;
+    for ch in 0..state.field_count() {
+        let (target, ring, imm) = state.col_target_and_ring(usize::from(ch));
+        ui.set_custom_target(key, ch, target, ring, imm)?;
+    }
+    Ok(())
 }
 
 pub fn paint_time_picker(
@@ -1119,37 +1562,102 @@ pub fn paint_time_picker(
         .min(sz.height.saturating_sub(2));
     let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
 
-    if sz.height >= 72 && sz.width >= 100 {
-        let row_h = (sz.height / 3).max(18);
+    if is_roller_picker(sz, 100) {
+        let is_mono = canvas.is_monochrome();
+        let row_h = (sz.height / 3).max(16);
+        let row_hi = row_h as i32;
         let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
-        canvas.rounded_rect(
-            Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h),
-            props.accent,
-            4,
-            None,
-            0,
-        )?;
+        let bar_rect = Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h);
+        if !is_mono {
+            canvas.rounded_rect(bar_rect, props.accent, 4, None, 0)?;
+        }
         let center_fg = contrast_text_on(props.accent, props.fg, bg);
-        let dim = if is_high_contrast_mono(bg, props.fg) {
+        let dim = if is_mono {
             props.fg
         } else {
             mix_rgb565(bg, props.fg, 160)
         };
         let voff = ((row_h.saturating_sub(lh)) / 2) as i32;
+        let inner_clip = Rect::new(
+            1,
+            1,
+            sz.width.saturating_sub(2),
+            sz.height.saturating_sub(2),
+        );
+        let clipped = !inner_clip.is_empty() && canvas.push_clip(inner_clip);
+        let mut res = Ok(());
+
         for f in 0..fc {
             let cx = (f * cw) as i32;
-            for ro in -1i32..=1 {
+            if f > 0 {
+                let _ = canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border);
+            }
+            let active =
+                (paint_state.focused || paint_state.editing) && state.active_field == (f as u8);
+            if active && !is_mono {
+                let _ = canvas.fill(
+                    Rect::new(cx + 3, mid_y + 1, cw.saturating_sub(6), 2),
+                    contrast_text_on(props.accent, props.focus_color, bg),
+                );
+            }
+            let (fallback, _, _) = state.col_target_and_ring(f as usize);
+            let pos_milli = if props.has_state_motion() {
+                canvas.custom_anim(f as u8).unwrap_or(fallback)
+            } else {
+                fallback
+            };
+            let nearest = if pos_milli >= 0 {
+                (pos_milli + 500) / 1000
+            } else {
+                (pos_milli - 500) / 1000
+            };
+            let frac_milli = pos_milli - nearest * 1000;
+            let shift_px = (frac_milli * row_hi) / 1000;
+            let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
+
+            for ro in range {
+                let offset_px = ro * row_hi - shift_px;
+                let ry = mid_y + offset_px + voff;
+                if ry + (lh as i32) <= 0 || ry >= sz.height as i32 {
+                    continue;
+                }
+                let col = if is_mono {
+                    props.fg
+                } else {
+                    let dist = offset_px.abs();
+                    if dist == 0 {
+                        center_fg
+                    } else if dist >= row_hi {
+                        dim
+                    } else {
+                        let w = (((row_hi - dist) * 255) / row_hi.max(1)) as u8;
+                        mix_rgb565(dim, center_fg, w)
+                    }
+                };
+                let step_val = nearest + ro;
                 let mut tmp = [0u8; 4];
-                let txt = time_field_str(state, f as u8, ro, &mut tmp);
-                let col = if ro == 0 { center_fg } else { dim };
-                canvas.text(
-                    Rect::new(cx, mid_y + ro * (row_h as i32) + voff, cw, lh),
+                let txt = time_step_str(state, f as u8, step_val, &mut tmp);
+                if let Err(e) = canvas.text(
+                    Rect::new(cx, ry, cw, lh),
                     txt,
                     col,
                     props.font(),
                     TextAlign::Center,
-                )?;
+                ) {
+                    res = Err(e);
+                    break;
+                }
             }
+            if res.is_err() {
+                break;
+            }
+        }
+        if clipped {
+            canvas.pop_clip();
+        }
+        res?;
+        if is_mono {
+            canvas.invert_rounded_rect(bar_rect, props.radius.min(2))?;
         }
     } else {
         for f in 0..fc {
@@ -1188,15 +1696,15 @@ pub fn paint_time_picker(
     Ok(())
 }
 
-fn time_field_str<'a>(
+fn time_step_str<'a>(
     state: TimePickerState,
     field: u8,
-    offset: i32,
+    step_val: i32,
     buf: &'a mut [u8; 4],
 ) -> &'a str {
     match field {
         0 => {
-            let h24 = (i32::from(state.time.hour) + offset).rem_euclid(24) as u32;
+            let h24 = step_val.rem_euclid(24) as u32;
             let disp = if state.use_24h {
                 h24
             } else {
@@ -1205,19 +1713,36 @@ fn time_field_str<'a>(
             };
             format_2d(buf, disp, 2)
         }
-        1 => {
-            let m = (i32::from(state.time.minute) + offset).rem_euclid(60) as u32;
-            format_2d(buf, m, 2)
+        1 => format_2d(buf, step_val.rem_euclid(60) as u32, 2),
+        _ if !state.use_24h && !self_show_secs(state) => {
+            if step_val.rem_euclid(2) != 0 {
+                "PM"
+            } else {
+                "AM"
+            }
         }
-        _ if !state.use_24h && !state.show_seconds => {
-            let is_pm = (state.time.hour >= 12) ^ (offset.rem_euclid(2) != 0);
-            if is_pm { "PM" } else { "AM" }
-        }
-        _ => {
-            let s = (i32::from(state.time.second) + offset).rem_euclid(60) as u32;
-            format_2d(buf, s, 2)
-        }
+        _ => format_2d(buf, step_val.rem_euclid(60) as u32, 2),
     }
+}
+
+#[inline]
+const fn self_show_secs(state: TimePickerState) -> bool {
+    state.show_seconds
+}
+
+fn time_field_str<'a>(
+    state: TimePickerState,
+    field: u8,
+    offset: i32,
+    buf: &'a mut [u8; 4],
+) -> &'a str {
+    let base = match field {
+        0 => i32::from(state.time.hour),
+        1 => i32::from(state.time.minute),
+        _ if !state.use_24h && !state.show_seconds => i32::from(state.time.hour >= 12),
+        _ => i32::from(state.time.second),
+    };
+    time_step_str(state, field, base + offset, buf)
 }
 
 /// Countdown / timer duration editor state (`HH:MM:SS` up to `max_seconds`).
@@ -1226,6 +1751,8 @@ pub struct DurationPickerState {
     pub total_seconds: u32,
     pub max_seconds: u32,
     pub active_field: u8,
+    pointer_active: bool,
+    wheels: [ColWheel; 3],
     rev: u32,
 }
 
@@ -1247,6 +1774,8 @@ impl DurationPickerState {
             total_seconds: clamped,
             max_seconds,
             active_field: 1,
+            pointer_active: false,
+            wheels: [ColWheel::ZERO; 3],
             rev: 1,
         }
     }
@@ -1275,13 +1804,181 @@ impl DurationPickerState {
 
     pub fn on_action(&mut self, action: UiAction) -> bool {
         match action.kind {
+            ActionKind::Activate if self.pointer_active => {
+                self.pointer_active = false;
+                false
+            }
             ActionKind::Adjust(d) => self.step(i32::from(d)),
+            ActionKind::SwipeRight => {
+                let next = (self.active_field + 1).min(2);
+                if next != self.active_field {
+                    self.active_field = next;
+                    self.rev = self.rev.wrapping_add(1).max(1);
+                    true
+                } else {
+                    false
+                }
+            }
+            ActionKind::SwipeLeft => {
+                let next = self.active_field.saturating_sub(1);
+                if next != self.active_field {
+                    self.active_field = next;
+                    self.rev = self.rev.wrapping_add(1).max(1);
+                    true
+                } else {
+                    false
+                }
+            }
             ActionKind::Activate => {
                 self.active_field = (self.active_field + 1) % 3;
                 self.rev = self.rev.wrapping_add(1).max(1);
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Select `HH`/`MM`/`SS` column on touch down, drag vertically in roller mode, or step in upper/lower bands.
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        if size.width == 0 || size.height == 0 {
+            return false;
+        }
+        let col_at =
+            |x: i32| -> u8 { ((x.max(0) as usize * 3) / (size.width as usize)).min(2) as u8 };
+        let roller_mode = is_roller_picker(size, 100);
+        let row_h = (size.height / 3).max(16) as i32;
+
+        if roller_mode {
+            match event.phase {
+                PointerPhase::Down => {
+                    self.pointer_active = true;
+                    let col = col_at(event.local.x - event.delta.x);
+                    let mut changed = col != self.active_field;
+                    self.active_field = col;
+                    let idx = usize::from(col);
+                    self.wheels[idx].begin(event.delta.y);
+                    if event.delta.y.abs() >= 3 {
+                        let mut w = self.wheels[idx];
+                        changed |= w.update_drag(event.delta.y, row_h, |d| self.step(d));
+                        self.wheels[idx] = w;
+                    }
+                    if changed {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed;
+                }
+                PointerPhase::Move => {
+                    if !self.pointer_active {
+                        self.pointer_active = true;
+                        let col = col_at(event.local.x - event.delta.x);
+                        self.active_field = col;
+                        self.wheels[usize::from(col)].begin(0);
+                    }
+                    let idx = usize::from(self.active_field.min(2));
+                    let mut w = self.wheels[idx];
+                    let changed = w.update_drag(event.delta.y, row_h, |d| self.step(d));
+                    self.wheels[idx] = w;
+                    if changed {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed;
+                }
+                PointerPhase::Up => {
+                    let idx = usize::from(self.active_field.min(2));
+                    let was_dragging = self.wheels[idx].dragging;
+                    self.pointer_active = false;
+                    if was_dragging || event.delta.y.abs() >= 6 {
+                        let mut w = self.wheels[idx];
+                        let changed = w.finish_drag(event.delta.y, row_h, |d| self.step(d));
+                        self.wheels[idx] = w;
+                        if changed {
+                            self.rev = self.rev.wrapping_add(1).max(1);
+                        }
+                        return changed;
+                    }
+                    self.wheels[idx].reset();
+                    let col = col_at(event.local.x);
+                    let changed_col = col != self.active_field;
+                    self.active_field = col;
+                    let mid_y = ((size.height.saturating_sub(row_h as u32)) / 2) as i32;
+                    let stepped = if event.local.y < mid_y {
+                        self.step(-1)
+                    } else if event.local.y >= mid_y + row_h {
+                        self.step(1)
+                    } else {
+                        false
+                    };
+                    if changed_col && !stepped {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed_col || stepped;
+                }
+                PointerPhase::Cancel => {
+                    self.pointer_active = false;
+                    let mut changed = false;
+                    for w in &mut self.wheels {
+                        if w.dragging || w.sub_milli != 0 {
+                            w.reset();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                    }
+                    return changed;
+                }
+            }
+        }
+
+        match event.phase {
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                return false;
+            }
+            PointerPhase::Move => return false,
+            PointerPhase::Up => {
+                if self.pointer_active {
+                    self.pointer_active = false;
+                    return false;
+                }
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+            }
+        }
+        let col = col_at(event.local.x);
+        let changed_col = col != self.active_field;
+        self.active_field = col;
+        let stepped = if !changed_col {
+            if event.local.y < (size.height as i32) / 2 {
+                self.step(1)
+            } else {
+                self.step(-1)
+            }
+        } else {
+            false
+        };
+        if changed_col && !stepped {
+            self.rev = self.rev.wrapping_add(1).max(1);
+        }
+        changed_col || stepped
+    }
+
+    fn col_target_and_ring(&self, col: usize) -> (i32, u16, bool) {
+        let w = self.wheels[col.min(2)];
+        match col {
+            0 => {
+                let h = (self.total_seconds / 3600).min(99) as i32;
+                (h * 1000 + i32::from(w.sub_milli), 0, w.dragging)
+            }
+            1 => {
+                let total_m = (self.total_seconds / 60).min(5_999) as i32;
+                (total_m * 1000 + i32::from(w.sub_milli), 0, w.dragging)
+            }
+            _ => {
+                let s = self.total_seconds.min(359_999) as i32;
+                (s * 1000 + i32::from(w.sub_milli), 0, w.dragging)
+            }
         }
     }
 }
@@ -1295,20 +1992,55 @@ pub fn duration_picker(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let time = TimeOfDay::new(
-        (state.total_seconds / 3600).min(99) as u8,
-        ((state.total_seconds % 3600) / 60) as u8,
-        (state.total_seconds % 60) as u8,
-    );
-    let tp = TimePickerState {
-        time,
-        use_24h: true,
-        show_seconds: true,
-        active_field: state.active_field,
-        pointer_active: false,
-        rev: state.rev,
+    duration_picker_sized(ui, key, state, width, theme.control_height, theme)
+}
+
+/// Declare an interactive [`DurationPickerState`] with an explicit pixel height (`>= 54` renders a 3-column roller).
+#[track_caller]
+pub fn duration_picker_sized(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: DurationPickerState,
+    width: Length,
+    height: u16,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let theme = theme.borrow();
+    let h = height.max(theme.control_height.min(20));
+    let cap = if h >= 54 {
+        PointerCaptureMode::LockY
+    } else {
+        PointerCaptureMode::LockX
     };
-    time_picker(ui, key, tp, width, theme.control_height, theme)
+    ui.custom(
+        key,
+        NodeProps {
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            monochrome: Some(theme.is_monochrome()),
+            ..NodeProps::new()
+                .width(width)
+                .height(Length::Px(u32::from(h)))
+                .bg(theme.surface)
+                .fg(theme.text)
+                .border(theme.border, theme.shape.border_width.max(1))
+                .accent(theme.accent)
+                .radius(theme.shape.radius_md)
+                .font(theme.font)
+                .input(
+                    InputSpec::WHEEL_Y
+                        .with_pointer_capture(cap)
+                        .with_segments(3),
+                )
+                .state_motion(theme.motion.state(MotionState::Value, None))
+        },
+    )?;
+    ui.set_custom_rev(key, state.revision())?;
+    for ch in 0..3u8 {
+        let (target, ring, imm) = state.col_target_and_ring(usize::from(ch));
+        ui.set_custom_target(key, ch, target, ring, imm)?;
+    }
+    Ok(())
 }
 
 pub fn paint_duration_picker(
@@ -1317,19 +2049,187 @@ pub fn paint_duration_picker(
     paint_state: PaintState,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
-    let tp = TimePickerState {
-        time: TimeOfDay::new(
-            (state.total_seconds / 3600).min(23) as u8,
-            ((state.total_seconds % 3600) / 60) as u8,
-            (state.total_seconds % 60) as u8,
-        ),
-        use_24h: true,
-        show_seconds: true,
-        active_field: state.active_field,
-        pointer_active: false,
-        rev: state.rev,
+    let sz = canvas.size();
+    if sz.width < 48 || sz.height < 14 {
+        return Ok(());
+    }
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let border = if paint_state.focused || paint_state.editing {
+        props.focus_color
+    } else {
+        props.border_color().unwrap_or(props.fg)
     };
-    paint_time_picker(tp, props, paint_state, canvas)
+    canvas.rounded_rect(
+        Rect::new(0, 0, sz.width, sz.height),
+        bg,
+        props.radius,
+        Some(border),
+        if paint_state.editing { 2 } else { 1 },
+    )?;
+
+    let hours = (state.total_seconds / 3600).min(99);
+    let mins = (state.total_seconds % 3600) / 60;
+    let secs = state.total_seconds % 60;
+    let max_hours = (state.max_seconds / 3600).min(99) as i32;
+    let max_total_mins = (state.max_seconds / 60).min(5_999) as i32;
+    let max_total_secs = state.max_seconds.min(359_999) as i32;
+    let cw = (sz.width / 3).max(14);
+    let lh = canvas
+        .line_height(props.font())
+        .min(sz.height.saturating_sub(2));
+    let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+
+    if is_roller_picker(sz, 100) {
+        let is_mono = canvas.is_monochrome();
+        let row_h = (sz.height / 3).max(16);
+        let row_hi = row_h as i32;
+        let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
+        let bar_rect = Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h);
+        if !is_mono {
+            canvas.rounded_rect(bar_rect, props.accent, 4, None, 0)?;
+        }
+        let center_fg = contrast_text_on(props.accent, props.fg, bg);
+        let dim = if is_mono {
+            props.fg
+        } else {
+            mix_rgb565(bg, props.fg, 160)
+        };
+        let voff = ((row_h.saturating_sub(lh)) / 2) as i32;
+        let inner_clip = Rect::new(
+            1,
+            1,
+            sz.width.saturating_sub(2),
+            sz.height.saturating_sub(2),
+        );
+        let clipped = !inner_clip.is_empty() && canvas.push_clip(inner_clip);
+        let mut res = Ok(());
+
+        for f in 0..3u32 {
+            let cx = (f * cw) as i32;
+            if f > 0 {
+                let _ = canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border);
+            }
+            let active =
+                (paint_state.focused || paint_state.editing) && state.active_field == (f as u8);
+            if active && !is_mono {
+                let _ = canvas.fill(
+                    Rect::new(cx + 3, mid_y + 1, cw.saturating_sub(6), 2),
+                    contrast_text_on(props.accent, props.focus_color, bg),
+                );
+            }
+            let (fallback, _, _) = state.col_target_and_ring(f as usize);
+            let pos_milli = if props.has_state_motion() {
+                canvas.custom_anim(f as u8).unwrap_or(fallback)
+            } else {
+                fallback
+            };
+            let nearest = if pos_milli >= 0 {
+                (pos_milli + 500) / 1000
+            } else {
+                (pos_milli - 500) / 1000
+            };
+            let frac_milli = pos_milli - nearest * 1000;
+            let shift_px = (frac_milli * row_hi) / 1000;
+            let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
+
+            for ro in range {
+                let offset_px = ro * row_hi - shift_px;
+                let ry = mid_y + offset_px + voff;
+                if ry + (lh as i32) <= 0 || ry >= sz.height as i32 {
+                    continue;
+                }
+                let col = if is_mono {
+                    props.fg
+                } else {
+                    let dist = offset_px.abs();
+                    if dist == 0 {
+                        center_fg
+                    } else if dist >= row_hi {
+                        dim
+                    } else {
+                        let w = (((row_hi - dist) * 255) / row_hi.max(1)) as u8;
+                        mix_rgb565(dim, center_fg, w)
+                    }
+                };
+                let step_val = nearest + ro;
+                let val_opt = match f {
+                    0 => (0..=max_hours)
+                        .contains(&step_val)
+                        .then_some(step_val as u32),
+                    1 => (0..=max_total_mins)
+                        .contains(&step_val)
+                        .then_some((step_val.rem_euclid(60)) as u32),
+                    _ => (0..=max_total_secs)
+                        .contains(&step_val)
+                        .then_some((step_val.rem_euclid(60)) as u32),
+                };
+                let mut tmp = [0u8; 4];
+                if let Some(val) = val_opt
+                    && let Err(e) = canvas.text(
+                        Rect::new(cx, ry, cw, lh),
+                        format_2d(&mut tmp, val, 2),
+                        col,
+                        props.font(),
+                        TextAlign::Center,
+                    )
+                {
+                    res = Err(e);
+                    break;
+                }
+            }
+            if res.is_err() {
+                break;
+            }
+        }
+        if clipped {
+            canvas.pop_clip();
+        }
+        res?;
+        if is_mono {
+            canvas.invert_rounded_rect(bar_rect, props.radius.min(2))?;
+        }
+    } else {
+        for f in 0..3u32 {
+            let cx = (f * cw) as i32;
+            let active =
+                (paint_state.focused || paint_state.editing) && state.active_field == (f as u8);
+            let fg = if active {
+                canvas.rounded_rect(
+                    Rect::new(cx + 2, 2, cw.saturating_sub(4), sz.height.saturating_sub(4)),
+                    props.accent,
+                    2,
+                    None,
+                    0,
+                )?;
+                contrast_text_on(props.accent, props.fg, bg)
+            } else {
+                props.fg
+            };
+            let mut tmp = [0u8; 4];
+            let val = match f {
+                0 => hours,
+                1 => mins,
+                _ => secs,
+            };
+            let txt = format_2d(&mut tmp, val, 2);
+            canvas.text(
+                Rect::new(cx + 2, ty, cw.saturating_sub(4), lh),
+                txt,
+                fg,
+                props.font(),
+                TextAlign::Center,
+            )?;
+            if f < 2 {
+                let sx = cx + cw as i32 - 1;
+                let cy = (sz.height / 2) as i32;
+                canvas.fill(Rect::new(sx, cy - 3, 2, 2), props.fg)?;
+                canvas.fill(Rect::new(sx, cy + 2, 2, 2), props.fg)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Compact 7-day bitmask (`Mon = bit 0 .. Sun = bit 6`).
@@ -1356,6 +2256,17 @@ impl WeekdayRepeat {
             self
         }
     }
+
+    #[inline]
+    pub const fn with_day(self, mon0_day: u8, enabled: bool) -> Self {
+        if mon0_day >= 7 {
+            self
+        } else if enabled {
+            Self(self.0 | (1 << mon0_day))
+        } else {
+            Self(self.0 & !(1 << mon0_day))
+        }
+    }
 }
 
 /// Interactive weekday bitmask selector state (`touch` + `rotary` cursor).
@@ -1364,6 +2275,8 @@ pub struct WeekdayRepeatState {
     pub mask: WeekdayRepeat,
     pub cursor: u8,
     pointer_active: bool,
+    drag_paint: Option<bool>,
+    last_drag_day: u8,
     rev: u32,
 }
 
@@ -1380,6 +2293,8 @@ impl WeekdayRepeatState {
             mask,
             cursor: 0,
             pointer_active: false,
+            drag_paint: None,
+            last_drag_day: u8::MAX,
             rev: 1,
         }
     }
@@ -1427,27 +2342,76 @@ impl WeekdayRepeatState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
-        match event.phase {
-            PointerPhase::Cancel => {
-                self.pointer_active = false;
-                return false;
-            }
-            PointerPhase::Move => return false,
-            PointerPhase::Up => {
-                if self.pointer_active {
-                    self.pointer_active = false;
-                    return false;
-                }
-            }
-            PointerPhase::Down => {
-                self.pointer_active = true;
-            }
-        }
         if size.width == 0 {
             return false;
         }
-        let day = ((event.local.x.max(0) as usize * 7) / (size.width as usize)).min(6) as u8;
-        self.toggle(day)
+        let day_at = |x: i32| -> u8 {
+            ((x.clamp(0, size.width as i32 - 1) as usize * 7) / (size.width as usize)).min(6) as u8
+        };
+        match event.phase {
+            PointerPhase::Cancel => {
+                self.pointer_active = false;
+                self.drag_paint = None;
+                self.last_drag_day = u8::MAX;
+                false
+            }
+            PointerPhase::Down => {
+                self.pointer_active = true;
+                let day = day_at(event.local.x - event.delta.x);
+                let next_val = !self.mask.has(day);
+                self.drag_paint = Some(next_val);
+                self.last_drag_day = day;
+                let mut changed = self.toggle(day);
+                let cur_day = day_at(event.local.x);
+                if cur_day != day {
+                    self.last_drag_day = cur_day;
+                    let next_mask = self.mask.with_day(cur_day, next_val);
+                    if next_mask != self.mask || self.cursor != cur_day {
+                        self.mask = next_mask;
+                        self.cursor = cur_day;
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            PointerPhase::Move => {
+                let day = day_at(event.local.x);
+                let target_val = match self.drag_paint {
+                    Some(v) => v,
+                    None => {
+                        let start_day = day_at(event.local.x - event.delta.x);
+                        let v = !self.mask.has(start_day);
+                        self.drag_paint = Some(v);
+                        self.pointer_active = true;
+                        let _ = self.toggle(start_day);
+                        v
+                    }
+                };
+                if day != self.last_drag_day {
+                    self.last_drag_day = day;
+                    let next_mask = self.mask.with_day(day, target_val);
+                    if next_mask != self.mask || self.cursor != day {
+                        self.mask = next_mask;
+                        self.cursor = day;
+                        self.rev = self.rev.wrapping_add(1).max(1);
+                        return true;
+                    }
+                }
+                false
+            }
+            PointerPhase::Up => {
+                let was_active = self.pointer_active;
+                self.pointer_active = false;
+                self.drag_paint = None;
+                self.last_drag_day = u8::MAX;
+                if was_active {
+                    false
+                } else {
+                    self.toggle(day_at(event.local.x))
+                }
+            }
+        }
     }
 }
 
@@ -1466,6 +2430,7 @@ pub fn weekday_repeat(
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(width)
                 .height(Length::Px(u32::from(h)))
@@ -1475,9 +2440,7 @@ pub fn weekday_repeat(
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
                 .font(theme.typography.caption)
-                .focusable(true)
-                .editable(true)
-                .pointer_capture(PointerCaptureMode::LockX)
+                .input(InputSpec::SCRUB_X.with_segments(7))
         },
     )?;
     ui.set_custom_rev(key, state.revision())

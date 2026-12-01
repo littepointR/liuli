@@ -6,6 +6,14 @@ use crate::theme::{Style, Theme};
 use crate::tokens::{ComponentParts, Density, EffectsConfig, Shape};
 use crate::{centered_confirm_dialog, confirm_dialog, number_editor, selector, tabs, toast};
 
+#[inline]
+fn apply_mono(mut props: NodeProps, theme: &Theme) -> NodeProps {
+    if props.monochrome.is_none() {
+        props.monochrome = Some(theme.is_monochrome());
+    }
+    props
+}
+
 /// Stack-scoped UI builder pairing `Children` with a `Theme` for consistent styling,
 /// automatic `SurfaceSpec` material/effect resolution, and clean local theme scoping.
 pub struct ThemedUi<'a, 'b, 'p> {
@@ -105,7 +113,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
         let t = self.theme;
-        self.ui.row(key, props, |c| f(&mut ThemedUi::new(c, t)))
+        self.ui
+            .row(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
     }
 
     #[inline]
@@ -114,7 +123,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
         let t = self.theme;
-        self.ui.column(key, props, |c| f(&mut ThemedUi::new(c, t)))
+        self.ui
+            .column(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
     }
 
     #[inline]
@@ -123,7 +133,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
         let t = self.theme;
-        self.ui.stack(key, props, |c| f(&mut ThemedUi::new(c, t)))
+        self.ui
+            .stack(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
     }
 
     #[inline]
@@ -132,17 +143,20 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
         let t = self.theme;
-        let props = NodeProps {
-            scroll: props
-                .scroll
-                .or(t.motion.reduced.then_some(ScrollPolicy::DIRECT))
-                .map(|p| t.scroll_policy(p)),
-            parts: t
-                .parts
-                .resolve(crate::WidgetClass::SCROLLBAR)
-                .merge(props.parts),
-            ..props
-        };
+        let props = apply_mono(
+            NodeProps {
+                scroll: props
+                    .scroll
+                    .or(t.motion.reduced.then_some(ScrollPolicy::DIRECT))
+                    .map(|p| t.scroll_policy(p)),
+                parts: t
+                    .parts
+                    .resolve(crate::WidgetClass::SCROLLBAR)
+                    .merge(props.parts),
+                ..props
+            },
+            &t,
+        );
         self.ui
             .scroll_y(key, props, |c| f(&mut ThemedUi::new(c, t)))
     }
@@ -153,17 +167,20 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
         let t = self.theme;
-        let props = NodeProps {
-            scroll: props
-                .scroll
-                .or(t.motion.reduced.then_some(ScrollPolicy::DIRECT))
-                .map(|p| t.scroll_policy(p)),
-            parts: t
-                .parts
-                .resolve(crate::WidgetClass::SCROLLBAR)
-                .merge(props.parts),
-            ..props
-        };
+        let props = apply_mono(
+            NodeProps {
+                scroll: props
+                    .scroll
+                    .or(t.motion.reduced.then_some(ScrollPolicy::DIRECT))
+                    .map(|p| t.scroll_policy(p)),
+                parts: t
+                    .parts
+                    .resolve(crate::WidgetClass::SCROLLBAR)
+                    .merge(props.parts),
+                ..props
+            },
+            &t,
+        );
         self.ui
             .scroll_x(key, props, |c| f(&mut ThemedUi::new(c, t)))
     }
@@ -174,8 +191,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
         let t = self.theme;
-        self.ui
-            .grid(key, cols, props, |c| f(&mut ThemedUi::new(c, t)))
+        self.ui.grid(key, cols, apply_mono(props, &t), |c| {
+            f(&mut ThemedUi::new(c, t))
+        })
     }
 
     #[inline]
@@ -184,7 +202,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
         let t = self.theme;
-        self.ui.wrap(key, props, |c| f(&mut ThemedUi::new(c, t)))
+        self.ui
+            .wrap(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
     }
 
     #[inline]
@@ -199,7 +218,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     {
         let t = self.theme;
         self.ui
-            .custom_container(key, props, |c| f(&mut ThemedUi::new(c, t)))
+            .custom_container(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
     }
 
     /// Declare a themed column container with resolved `SurfaceSpec` props & effects.
@@ -407,6 +426,19 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         text: TextRef,
         marquee: &crate::Marquee,
     ) -> Result<(), BuildError> {
+        if self.theme.motion.reduced {
+            let mut st = *marquee;
+            st.set_reduced_motion(true);
+            return crate::marquee_label(
+                self.ui,
+                key,
+                NodeProps {
+                    text,
+                    ..self.theme.caption()
+                },
+                &st,
+            );
+        }
         crate::marquee_label(
             self.ui,
             key,
@@ -632,7 +664,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[inline]
     pub fn custom(&mut self, key: Key, props: NodeProps) -> Result<(), BuildError> {
-        self.ui.custom(key, props)
+        self.ui.custom(key, apply_mono(props, &self.theme))
     }
 
     #[inline]
@@ -655,6 +687,19 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         self.ui.set_custom_rev(key, rev)
     }
 
+    #[inline]
+    pub fn set_custom_target(
+        &mut self,
+        key: Key,
+        channel: u8,
+        target: i32,
+        modular_count: u16,
+        immediate: bool,
+    ) -> Result<(), BuildError> {
+        self.ui
+            .set_custom_target(key, channel, target, modular_count, immediate)
+    }
+
     #[track_caller]
     #[inline]
     pub fn checkbox(&mut self, key: Key, label: TextRef, checked: bool) -> Result<(), BuildError> {
@@ -669,15 +714,37 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     #[inline]
+    pub fn ticked_slider(
+        &mut self,
+        key: Key,
+        range: core::ops::RangeInclusive<i16>,
+        value: i16,
+        step: i16,
+        ticks: u8,
+    ) -> Result<(), BuildError> {
+        crate::controls::ticked_slider(self.ui, key, range, value, step, ticks, self.theme)
+    }
+
+    #[track_caller]
+    #[inline]
+    pub fn control<S: crate::WidgetControl>(
+        &mut self,
+        ctrl: &crate::Control<S>,
+        width: Length,
+    ) -> Result<(), BuildError> {
+        ctrl.mount(self.ui, width, self.theme)
+    }
+
+    #[track_caller]
+    #[inline]
     pub fn roller(
         &mut self,
         key: Key,
         width: Length,
         height: u16,
-        options: &[&'static str],
         state: crate::inputs::RollerState,
     ) -> Result<(), BuildError> {
-        crate::inputs::roller(self.ui, key, width, height, options, state, self.theme)
+        crate::inputs::roller(self.ui, key, width, height, state, self.theme)
     }
 
     #[track_caller]

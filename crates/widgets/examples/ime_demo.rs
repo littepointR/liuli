@@ -172,17 +172,8 @@ impl App for ImeDemoApp {
         canvas: &mut WidgetCanvas<'_>,
     ) -> Result<(), BuildError> {
         match key {
-            KEY_INPUT => paint_text_box(
-                &model.editor,
-                "Type text...",
-                props,
-                canvas.state,
-                Some(&model.font),
-                canvas,
-            ),
-            KEY_KEYBOARD => {
-                paint_soft_keyboard(&model.ime, &DEFAULT_PINYIN_DICT, props, model.theme, canvas)
-            }
+            KEY_INPUT => paint_text_box(&model.editor, props, canvas.state, canvas),
+            KEY_KEYBOARD => paint_soft_keyboard(&model.ime, &DEFAULT_PINYIN_DICT, props, canvas),
             _ => Ok(()),
         }
     }

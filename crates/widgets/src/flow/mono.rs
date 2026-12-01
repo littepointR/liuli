@@ -286,7 +286,7 @@ impl<'a, const N: usize, const D: usize, const M: usize> MonoPage<'a, N, D, M> {
                     };
                     let mut c = canvas.clipped(rect);
                     c.fill(rect, MonoInk::Clear);
-                    c.text(rect.x, rect.y, values.text(item.key), font);
+                    c.text_truncated(rect.x, rect.y, rect.w, values.text(item.key), font);
                     if self.inverted {
                         c.fill(rect, MonoInk::Invert);
                     }

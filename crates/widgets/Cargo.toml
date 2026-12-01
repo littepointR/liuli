@@ -6,7 +6,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
-liuli.workspace = true
+liuli = { workspace = true, features = ["widget-behaviors"] }
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "misc-fixed"] }

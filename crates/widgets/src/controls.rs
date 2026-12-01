@@ -3,6 +3,55 @@ use liuli::render::vector::{atan2_deg_q4, sin_cos_q12};
 
 use crate::Theme;
 
+fn paint_arc_knob_behavior(
+    props: &StoredProps,
+    state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_arc_knob(props, state, canvas)?;
+    Ok(PaintOverride::Handled)
+}
+
+fn arc_knob_on_pointer_behavior(props: &StoredProps, ev: PointerEvent) -> Option<ActionKind> {
+    if !matches!(
+        ev.phase,
+        PointerPhase::Down | PointerPhase::Move | PointerPhase::Up
+    ) {
+        return None;
+    }
+    let cx = (ev.size.width / 2) as i32;
+    let cy = (ev.size.height / 2) as i32;
+    let dx = ev.local.x - cx;
+    let dy = ev.local.y - cy;
+    // Ignore exact center singularity during continuous drags so 1px wobble never flips 180°.
+    if ev.phase == PointerPhase::Move && dx * dx + dy * dy < 16 {
+        return None;
+    }
+    let v = arc_knob_from_pointer(ev, props.min, props.max, props.step);
+    let span = i32::from(props.max) - i32::from(props.min);
+    if ev.phase == PointerPhase::Move && span > 0 {
+        // Prevent bottom dead-zone 0% <-> 100% cliff wraparound while dragging continuously.
+        if (i32::from(v) - i32::from(props.value)).abs() * 10 > span * 7 {
+            let clamped = if i32::from(props.value) - i32::from(props.min) > span / 2 {
+                props.max
+            } else {
+                props.min
+            };
+            return Some(ActionKind::SetValue(clamped));
+        }
+    }
+    Some(ActionKind::SetValue(v))
+}
+
+static ARC_KNOB_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_arc_knob_behavior),
+    on_pointer: Some(arc_knob_on_pointer_behavior),
+};
+
+static ARC_KNOB_GEOMETRY: WidgetGeometry = WidgetGeometry::DIAL.with_behavior(&ARC_KNOB_BEHAVIOR);
+
 /// Interactive 270-degree rotary dial backed by `NodeKind::Custom` with free pointer capture.
 #[track_caller]
 #[allow(clippy::too_many_arguments)]
@@ -30,7 +79,7 @@ pub fn arc_knob(
             accent: theme.accent,
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
-            geometry: Some(&WidgetGeometry::DIAL),
+            geometry: Some(&ARC_KNOB_GEOMETRY),
             font: theme.font,
             min,
             max,
@@ -38,12 +87,9 @@ pub fn arc_knob(
             value: value.clamp(min, max),
             width: Length::Px(diameter.into()),
             height: Length::Px(diameter.into()),
-            pointer_capture: PointerCaptureMode::Free,
-            editable: true,
-            clickable: true,
-            focusable: true,
+            monochrome: Some(theme.is_monochrome()),
             style_source: theme.source.declared(),
-            ..NodeProps::new()
+            ..NodeProps::new().input(InputSpec::CANVAS_2D.with_clickable(true))
         }
         .state_motion(theme.motion.state(MotionState::Value, None)),
     )
@@ -68,9 +114,9 @@ pub fn paint_arc_knob(
     let track_col = props
         .bg()
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
-    let mono_track = track_col == props.accent
-        || contrast_ratio_x10(track_col, props.accent) < 12
-        || crate::canvas_ext::is_high_contrast_mono(track_col, props.fg);
+    let mono_track = canvas.is_monochrome()
+        || track_col == props.accent
+        || contrast_ratio_x10(track_col, props.accent) < 12;
 
     if mono_track {
         // On 1-bit displays where track surface equals arc ink, render crisp outline ticks instead.
@@ -113,6 +159,7 @@ pub fn paint_arc_knob(
     let dot_x = cx + ((i32::from(radius) * cos_q12) >> 12);
     let dot_y = cy + ((i32::from(radius) * sin_q12) >> 12);
     let dot_r = u16::from(stroke_w).div_ceil(2).max(2);
+    let is_mono = canvas.is_monochrome();
     let dot_col = if state.editing {
         props.focus_color
     } else {
@@ -121,10 +168,22 @@ pub fn paint_arc_knob(
     let cutout = props.bg().unwrap_or(props.accent);
     canvas.circle(
         Point::new(dot_x, dot_y),
-        dot_r,
-        Some(dot_col),
-        Some(cutout),
-        1,
+        if is_mono && state.editing {
+            dot_r.saturating_add(1)
+        } else {
+            dot_r
+        },
+        Some(if is_mono && state.editing {
+            cutout
+        } else {
+            dot_col
+        }),
+        Some(if is_mono && state.editing {
+            dot_col
+        } else {
+            cutout
+        }),
+        if is_mono && state.editing { 2 } else { 1 },
     )?;
 
     if !matches!(props.text(), TextRef::Static("")) {
@@ -200,6 +259,61 @@ fn scale_u32_mul_div(mut rel: u32, mul: u32, mut span: u32) -> i32 {
     } else {
         ((rel * mul) / span.max(1)) as i32
     }
+}
+
+fn paint_ticked_slider_behavior(
+    props: &StoredProps,
+    state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_ticked_slider(props, state, props.series.max(2), canvas)
+}
+
+static TICKED_SLIDER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_ticked_slider_behavior),
+    on_pointer: None,
+};
+
+static TICKED_SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
+    focus: liuli::core::composition::FocusTarget::Part(&liuli::core::composition::FocusPart {
+        part: WidgetPart::Track,
+        bounds: liuli::core::composition::PartBounds::SliderTravel,
+        outline: liuli::core::composition::Outline::Surface,
+    }),
+    ..WidgetGeometry::SURFACE
+}
+.with_behavior(&TICKED_SLIDER_BEHAVIOR);
+
+/// Self-contained `NodeKind::Slider` with tick marks and circular thumb (`paint_mode: PaintMode::Override`).
+#[track_caller]
+pub fn ticked_slider(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    range: core::ops::RangeInclusive<i16>,
+    value: i16,
+    step: i16,
+    ticks: u8,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let theme = theme.borrow();
+    let (min, max) = range.into_inner();
+    if min > max || step <= 0 {
+        return Err(BuildError::InvalidRange);
+    }
+    ui.slider(
+        key,
+        NodeProps {
+            geometry: Some(&TICKED_SLIDER_GEOMETRY),
+            paint_mode: PaintMode::Override,
+            min,
+            max,
+            step,
+            series: ticks.max(2),
+            ..theme.slider(value.clamp(min, max))
+        },
+    )
 }
 
 /// Layer-2 `paint_override` helper that adds tick marks and a circular vector thumb to `NodeKind::Slider`.

@@ -622,7 +622,8 @@ pub fn qr_code(
             } else {
                 theme.text
             })
-            .border(theme.border, 1),
+            .border(theme.border, 1)
+            .monochrome(theme.is_monochrome()),
     )?;
     ui.set_custom_rev(key, qr.revision())
 }

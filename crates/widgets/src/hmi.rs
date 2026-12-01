@@ -1,7 +1,7 @@
 use liuli::prelude::*;
 
 use crate::Theme;
-use crate::canvas_ext::{FillPattern, contrast_text_on, fill_pattern_rect, is_high_contrast_mono};
+use crate::canvas_ext::{FillPattern, contrast_text_on, fill_pattern_rect};
 
 /// Declarative descriptor for a responsive settings or parameter [`form_row`].
 #[derive(Clone, Copy, Debug)]
@@ -318,6 +318,35 @@ impl TreeNodeSpec {
     }
 }
 
+fn paint_tree_row_behavior(
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    let bits = props.series;
+    let spec = TreeNodeSpec {
+        label: props.text(),
+        depth: bits & 0x0F,
+        has_children: (bits & (1 << 4)) != 0,
+        expanded: (bits & (1 << 5)) != 0,
+        selected: (bits & (1 << 6)) != 0 || props.checked(),
+        is_last_sibling: (bits & (1 << 7)) != 0,
+        icon: props.icon,
+    };
+    paint_tree_row(spec, props, paint_state, canvas)?;
+    Ok(PaintOverride::Handled)
+}
+
+static TREE_ROW_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_tree_row_behavior),
+    on_pointer: None,
+};
+
+static TREE_ROW_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&TREE_ROW_BEHAVIOR);
+
 /// Declare a clickable/focusable tree node row rendered with [`paint_tree_row`].
 #[track_caller]
 pub fn tree_row(
@@ -328,15 +357,20 @@ pub fn tree_row(
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
     let h = theme.control_height.clamp(18, 34);
-    let rev = u32::from(spec.depth)
-        | (u32::from(spec.has_children) << 8)
-        | (u32::from(spec.expanded) << 9)
-        | (u32::from(spec.selected) << 10);
+    let packed = (spec.depth & 0x0F)
+        | (u8::from(spec.has_children) << 4)
+        | (u8::from(spec.expanded) << 5)
+        | (u8::from(spec.selected) << 6)
+        | (u8::from(spec.is_last_sibling) << 7);
     ui.custom(
         key,
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            geometry: Some(&TREE_ROW_GEOMETRY),
+            monochrome: Some(theme.is_monochrome()),
+            icon: spec.icon,
+            series: packed,
             ..NodeProps::new()
                 .width(Length::Fill(1))
                 .height(Length::Px(u32::from(h)))
@@ -356,8 +390,7 @@ pub fn tree_row(
                 .focusable(true)
                 .clickable(true)
         },
-    )?;
-    ui.set_custom_rev(key, rev.max(1))
+    )
 }
 
 /// Paint indentation guide lines, caret icon, optional node icon, and label for [`tree_row`].
@@ -389,7 +422,7 @@ pub fn paint_tree_row(
     let indent_step = 14i32;
     let cy = (sz.height / 2) as i32;
     let base_x = 6 + i32::from(spec.depth.min(6)) * indent_step;
-    let guide_col = if is_high_contrast_mono(bg, ink) {
+    let guide_col = if canvas.is_monochrome() {
         ink
     } else {
         mix_rgb565(bg, ink, 110)
@@ -446,6 +479,56 @@ pub fn paint_tree_row(
     Ok(())
 }
 
+fn paint_wizard_steps_behavior(
+    props: &StoredProps,
+    _state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    let mut step_buf = [""; 6];
+    let mut count = 0usize;
+    let limit = usize::from(props.series).clamp(1, 6);
+    let current = props.value.max(0) as u8;
+    let error_mask = props.min.max(0) as u8;
+    // Copy step slices onto stack via node_text_str isn't borrow-conflicting because paint uses immutable StoredProps + split.
+    let mut text_copy = [0u8; 128];
+    let text_len = {
+        let raw = canvas.node_text_str();
+        let take = raw.len().min(text_copy.len());
+        let mut end = take;
+        while end > 0 && !raw.is_char_boundary(end) {
+            end -= 1;
+        }
+        text_copy[..end].copy_from_slice(&raw.as_bytes()[..end]);
+        end
+    };
+    let raw = core::str::from_utf8(&text_copy[..text_len]).unwrap_or("");
+    if raw.is_empty() {
+        const FALLBACK: [&str; 6] = ["1", "2", "3", "4", "5", "6"];
+        paint_wizard_steps(&FALLBACK[..limit], current, error_mask, props, canvas)?;
+    } else {
+        for part in raw.split('\n') {
+            if count < limit {
+                step_buf[count] = part;
+                count += 1;
+            }
+        }
+        if count > 0 {
+            paint_wizard_steps(&step_buf[..count], current, error_mask, props, canvas)?;
+        }
+    }
+    Ok(PaintOverride::Handled)
+}
+
+static WIZARD_STEPS_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_wizard_steps_behavior),
+    on_pointer: None,
+};
+
+static WIZARD_STEPS_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&WIZARD_STEPS_BEHAVIOR);
+
 /// Declare a multi-step wizard / pipeline progress bar rendered with [`paint_wizard_steps`].
 #[track_caller]
 pub fn wizard_steps(
@@ -457,11 +540,34 @@ pub fn wizard_steps(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let rev = (u32::from(current) << 8) | (steps.len() as u32 & 0xFF);
+    let count = steps.len().min(6);
+    let mut buf = [0u8; 128];
+    let mut len = 0usize;
+    for (i, step) in steps.iter().take(count).enumerate() {
+        if i > 0 && len < buf.len() {
+            buf[len] = b'\n';
+            len += 1;
+        }
+        let s = step.as_bytes();
+        let take = s.len().min(buf.len() - len);
+        let mut end = take;
+        while end > 0 && !step.is_char_boundary(end) {
+            end -= 1;
+        }
+        buf[len..len + end].copy_from_slice(&s[..end]);
+        len += end;
+    }
+    let joined = core::str::from_utf8(&buf[..len]).unwrap_or("");
+    let text_ref = ui.text_dyn(joined)?;
     ui.custom(
         key,
         NodeProps {
             focus_color: theme.focus,
+            geometry: Some(&WIZARD_STEPS_GEOMETRY),
+            monochrome: Some(theme.is_monochrome()),
+            value: i16::from(current),
+            min: 0,
+            series: count as u8,
             ..NodeProps::new()
                 .width(Length::Fill(1))
                 .height(Length::Px(u32::from(height.max(18))))
@@ -470,9 +576,9 @@ pub fn wizard_steps(
                 .accent(theme.accent)
                 .border(theme.border, 1)
                 .font(theme.typography.caption)
+                .text(text_ref)
         },
-    )?;
-    ui.set_custom_rev(key, rev.max(1))
+    )
 }
 
 /// Paint multi-step progress circles, checks, connecting lines, and labels (micro-compacts on `<160px`).
@@ -491,7 +597,7 @@ pub fn paint_wizard_steps(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let mono = is_high_contrast_mono(bg, props.fg);
+    let mono = canvas.is_monochrome();
     let compact = sz.width < 160 || sz.height < 32;
     let node_r = if compact { 5u16 } else { 9u16 };
     let cy = if compact {

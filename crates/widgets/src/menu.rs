@@ -424,6 +424,33 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         let items = self.level(state, depth).unwrap_or(&[]);
         let level = state.levels[depth];
         let event = match input {
+            RawInput::Adjust(steps) if steps != 0 && !items.is_empty() => {
+                let mut i = level.index.min(items.len() - 1);
+                let forward = steps > 0;
+                let count = usize::from(steps.unsigned_abs());
+                let mut moved = false;
+                for _ in 0..count {
+                    for _ in items {
+                        i = if forward {
+                            (i + 1) % items.len()
+                        } else if i == 0 {
+                            items.len() - 1
+                        } else {
+                            i - 1
+                        };
+                        if items[i].enabled {
+                            state.levels[depth].index = i;
+                            moved = true;
+                            break;
+                        }
+                    }
+                }
+                if moved {
+                    self.restore(state, items);
+                    return MenuOutcome::Navigated;
+                }
+                return MenuOutcome::Ignored;
+            }
             RawInput::Nav(dir @ (NavDir::Next | NavDir::Prev | NavDir::Up | NavDir::Down))
                 if !items.is_empty() =>
             {

@@ -29,7 +29,7 @@ pub fn paint_checkbox(
         .track_color()
         .or(canvas.background())
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
-    let is_mono = crate::canvas_ext::is_high_contrast_mono(accent, track_bg);
+    let is_mono = canvas.is_monochrome();
     let fill = if is_mono {
         if progress >= 500 { accent } else { track_bg }
     } else {
@@ -96,6 +96,25 @@ pub fn paint_checkbox(
     Ok(())
 }
 
+fn paint_checkbox_behavior(
+    props: &StoredProps,
+    state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_checkbox(props, state, canvas)?;
+    Ok(PaintOverride::Handled)
+}
+
+static CHECKBOX_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_checkbox_behavior),
+    on_pointer: None,
+};
+
+static CHECKBOX_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&CHECKBOX_BEHAVIOR);
+
 /// Declare an accessible focusable checkbox row.
 #[track_caller]
 pub fn checkbox(
@@ -113,6 +132,8 @@ pub fn checkbox(
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
             radius: theme.shape.radius_sm.min(4),
+            geometry: Some(&CHECKBOX_GEOMETRY),
+            monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .with_parts(theme.parts.resolve(crate::WidgetClass::CHECKBOX))
                 .width(Length::Fill(1))
@@ -124,11 +145,28 @@ pub fn checkbox(
                 .text(label)
                 .state_motion(theme.motion.state(MotionState::Checked, None))
                 .checked(checked)
-                .focusable(true)
-                .clickable(true)
+                .input(InputSpec::TRIGGER)
         },
     )
 }
+
+fn paint_radio_behavior(
+    props: &StoredProps,
+    state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_radio(props, state, canvas)?;
+    Ok(PaintOverride::Handled)
+}
+
+static RADIO_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_radio_behavior),
+    on_pointer: None,
+};
+
+static RADIO_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&RADIO_BEHAVIOR);
 
 /// Paint a circular radio selector indicator and label onto a `WidgetCanvas`.
 pub fn paint_radio(
@@ -140,7 +178,7 @@ pub fn paint_radio(
     let parts = *canvas.parts();
     let accent = parts.indicator_color().unwrap_or(props.accent);
     let track_bg = parts.track_color().or(canvas.background());
-    let is_mono = track_bg.is_some_and(|bg| crate::canvas_ext::is_high_contrast_mono(accent, bg));
+    let is_mono = canvas.is_monochrome();
     let rad = (sz.height.saturating_sub(4) / 2).clamp(4, 10) as u16;
     let cy = (sz.height / 2) as i32;
     let cx = i32::from(rad) + 3;
@@ -195,6 +233,8 @@ pub fn radio(
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            geometry: Some(&RADIO_GEOMETRY),
+            monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .with_parts(theme.parts.resolve(crate::WidgetClass::RADIO))
                 .width(Length::Fill(1))
@@ -206,8 +246,7 @@ pub fn radio(
                 .text(label)
                 .state_motion(theme.motion.state(MotionState::Checked, None))
                 .checked(selected)
-                .focusable(true)
-                .clickable(true)
+                .input(InputSpec::TRIGGER)
         },
     )
 }
@@ -248,6 +287,32 @@ impl DropdownState {
             }
         }
         false
+    }
+
+    /// Derive `[base, base.sub(1), base.sub(2), base.sub(3)+...]` child keys from a single `base` key.
+    #[track_caller]
+    pub fn view(
+        &self,
+        ui: &mut Children<'_, '_>,
+        base: Key,
+        options: &[&'static str],
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        dropdown(
+            ui,
+            base,
+            base.sub(1),
+            base.sub(2),
+            base.sub(3).0,
+            options,
+            *self,
+            theme,
+        )
+    }
+
+    /// Handle actions emitted from a `DropdownState::view` tree rooted at `base`.
+    pub fn handle_base_action(&mut self, key: Key, base: Key, option_count: usize) -> bool {
+        self.handle_action(key, base.sub(1), base.sub(3).0, option_count)
     }
 }
 
@@ -295,8 +360,7 @@ pub fn dropdown(
                     .font(theme.font)
                     .text(TextRef::Static(current))
                     .icon(IconKind::ChevronRight)
-                    .focusable(true)
-                    .clickable(true)
+                    .input(InputSpec::TRIGGER)
             },
         )?;
         if col.optional(state.open) && !options.is_empty() {
@@ -333,8 +397,7 @@ pub fn dropdown(
                                 .text(TextRef::Static(label))
                                 .text_align(TextAlign::Start)
                                 .checked(is_sel)
-                                .focusable(true)
-                                .clickable(true)
+                                .input(InputSpec::TRIGGER)
                         },
                     )?;
                 }
@@ -345,41 +408,327 @@ pub fn dropdown(
     })
 }
 
-/// Pure state for a vertical wheel [`roller`] picker.
+/// State and static option list for a vertical wheel [`roller`] picker.
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
 pub struct RollerState {
+    pub options: &'static [&'static str],
     pub selected: usize,
     pub wrap: bool,
+    virtual_step: i32,
+    synced_selected: u16,
+    has_virtual: bool,
+    dragging: bool,
+    pointer_down: bool,
+    drag_anchor_milli: i32,
+    drag_milli: i32,
+    last_dy: i16,
+    last_step_dy: i16,
+    rev: u32,
 }
 
 impl RollerState {
     #[inline]
-    pub const fn new(selected: usize, wrap: bool) -> Self {
-        Self { selected, wrap }
+    pub const fn new(options: &'static [&'static str], selected: usize, wrap: bool) -> Self {
+        let max_i = if options.is_empty() {
+            0
+        } else {
+            options.len() - 1
+        };
+        let sel = if selected > max_i { max_i } else { selected };
+        let synced = if sel > u16::MAX as usize {
+            u16::MAX
+        } else {
+            sel as u16
+        };
+        let milli = (sel as i32).saturating_mul(1000);
+        Self {
+            options,
+            selected: sel,
+            wrap,
+            virtual_step: sel as i32,
+            synced_selected: synced,
+            has_virtual: false,
+            dragging: false,
+            pointer_down: false,
+            drag_anchor_milli: milli,
+            drag_milli: milli,
+            last_dy: 0,
+            last_step_dy: 0,
+            rev: 1,
+        }
     }
 
-    pub fn step(&mut self, delta: i32, count: usize) -> bool {
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    #[inline]
+    pub const fn is_dragging(&self) -> bool {
+        self.dragging
+    }
+
+    fn bump_rev(&mut self) {
+        self.rev = self.rev.wrapping_add(1).max(1);
+    }
+
+    fn sync_virtual_to_selected(&mut self) {
+        let count = self.options.len();
         if count == 0 {
+            self.virtual_step = 0;
+            self.synced_selected = 0;
+            return;
+        }
+        let sel = self.selected.min(count - 1);
+        self.selected = sel;
+        let synced_u16 = sel.min(u16::MAX as usize) as u16;
+        if !self.has_virtual || self.synced_selected != synced_u16 {
+            if self.has_virtual && self.wrap && count > 1 {
+                let c = count as i32;
+                let cur_mod = self.virtual_step.rem_euclid(c);
+                let rem = (sel as i32 - cur_mod).rem_euclid(c);
+                let delta = if rem > c / 2 { rem - c } else { rem };
+                self.virtual_step = self.virtual_step.saturating_add(delta);
+            } else {
+                self.virtual_step = sel as i32;
+            }
+            self.synced_selected = synced_u16;
+            self.drag_milli = self.virtual_step.saturating_mul(1000);
+        }
+    }
+
+    pub(crate) fn resolved_milli(&self) -> (i32, u16) {
+        let count = self.options.len();
+        if count == 0 {
+            return (0, 0);
+        }
+        let sel = self.selected.min(count - 1);
+        if self.dragging {
+            return (self.drag_milli, 0);
+        }
+        let synced_u16 = sel.min(u16::MAX as usize) as u16;
+        if self.has_virtual && self.synced_selected == synced_u16 {
+            (self.virtual_step.saturating_mul(1000), 0)
+        } else {
+            let ring = if self.wrap && count > 1 {
+                count.min(u16::MAX as usize) as u16
+            } else {
+                0
+            };
+            ((sel as i32).saturating_mul(1000), ring)
+        }
+    }
+
+    fn clamp_milli(&self, milli: i32) -> i32 {
+        if self.wrap || self.options.is_empty() {
+            milli
+        } else {
+            let hi = (self.options.len().saturating_sub(1) as i32).saturating_mul(1000);
+            milli.clamp(-350, hi.saturating_add(350))
+        }
+    }
+
+    fn nearest_step_and_sel(&self, milli: i32) -> (i32, usize) {
+        let count = self.options.len();
+        if count == 0 {
+            return (0, 0);
+        }
+        let step = if milli >= 0 {
+            (milli + 500) / 1000
+        } else {
+            (milli - 500) / 1000
+        };
+        if self.wrap {
+            (step, step.rem_euclid(count as i32) as usize)
+        } else {
+            let clamped = step.clamp(0, count as i32 - 1);
+            (clamped, clamped as usize)
+        }
+    }
+
+    pub fn step(&mut self, delta: i32) -> bool {
+        let count = self.options.len();
+        if count == 0 || delta == 0 {
             return false;
         }
-        let next = if self.wrap {
-            (self.selected as isize + delta as isize).rem_euclid(count as isize) as usize
+        self.sync_virtual_to_selected();
+        let old_sel = self.selected;
+        self.dragging = false;
+        self.pointer_down = false;
+        if self.wrap {
+            let next_v = self.virtual_step.saturating_add(delta);
+            let next_sel = next_v.rem_euclid(count as i32) as usize;
+            self.virtual_step = next_v;
+            self.selected = next_sel;
+            self.synced_selected = next_sel.min(u16::MAX as usize) as u16;
+            self.has_virtual = true;
+            self.drag_milli = next_v.saturating_mul(1000);
+            if next_sel != old_sel {
+                self.bump_rev();
+                true
+            } else {
+                false
+            }
         } else {
-            (self.selected as isize + delta as isize).clamp(0, count as isize - 1) as usize
-        };
-        if next != self.selected {
-            self.selected = next;
-            true
-        } else {
-            false
+            let next_sel =
+                (old_sel as isize + delta as isize).clamp(0, count as isize - 1) as usize;
+            self.virtual_step = next_sel as i32;
+            self.selected = next_sel;
+            self.synced_selected = next_sel.min(u16::MAX as usize) as u16;
+            self.has_virtual = true;
+            self.drag_milli = (next_sel as i32).saturating_mul(1000);
+            if next_sel != old_sel {
+                self.bump_rev();
+                true
+            } else {
+                false
+            }
         }
     }
 
-    pub fn handle_action(&mut self, action: ActionKind, count: usize) -> bool {
+    pub fn handle_action(&mut self, action: ActionKind) -> bool {
         match action {
-            ActionKind::Adjust(steps) => self.step(i32::from(steps), count),
-            ActionKind::Activate => self.step(1, count),
+            ActionKind::Adjust(steps) => self.step(i32::from(steps)),
+            ActionKind::Activate if !self.pointer_down && !self.dragging => self.step(1),
             _ => false,
+        }
+    }
+
+    /// Handle vertical wheel drag, release inertia/snap, and upper/lower neighbor row taps.
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        if self.options.is_empty() || size.height == 0 {
+            return false;
+        }
+        self.sync_virtual_to_selected();
+        let row_h = (size.height / 3).max(12).min(size.height) as i32;
+        let dy_i16 = event
+            .delta
+            .y
+            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        match event.phase {
+            PointerPhase::Down => {
+                self.pointer_down = true;
+                self.drag_anchor_milli = self.virtual_step.saturating_mul(1000);
+                self.last_dy = dy_i16;
+                self.last_step_dy = 0;
+                if event.delta.y.abs() >= 3 {
+                    self.dragging = true;
+                    let delta_milli = (-event.delta.y * 1000) / row_h;
+                    let next_milli =
+                        self.clamp_milli(self.drag_anchor_milli.saturating_add(delta_milli));
+                    self.drag_milli = next_milli;
+                    let (step, sel) = self.nearest_step_and_sel(next_milli);
+                    self.virtual_step = step;
+                    self.selected = sel;
+                    self.synced_selected = sel.min(u16::MAX as usize) as u16;
+                    self.has_virtual = true;
+                    self.bump_rev();
+                    true
+                } else {
+                    self.dragging = false;
+                    self.drag_milli = self.drag_anchor_milli;
+                    false
+                }
+            }
+            PointerPhase::Move => {
+                if !self.pointer_down {
+                    self.pointer_down = true;
+                    self.drag_anchor_milli = self.virtual_step.saturating_mul(1000);
+                    self.last_dy = 0;
+                    self.last_step_dy = 0;
+                }
+                let step_dy = dy_i16.saturating_sub(self.last_dy);
+                if step_dy != 0 {
+                    self.last_step_dy = step_dy;
+                }
+                self.last_dy = dy_i16;
+                if !self.dragging && event.delta.y.abs() < 3 {
+                    return false;
+                }
+                self.dragging = true;
+                let delta_milli = (-event.delta.y * 1000) / row_h;
+                let next_milli =
+                    self.clamp_milli(self.drag_anchor_milli.saturating_add(delta_milli));
+                if next_milli != self.drag_milli {
+                    self.drag_milli = next_milli;
+                    let (step, sel) = self.nearest_step_and_sel(next_milli);
+                    self.virtual_step = step;
+                    self.selected = sel;
+                    self.synced_selected = sel.min(u16::MAX as usize) as u16;
+                    self.has_virtual = true;
+                    self.bump_rev();
+                    true
+                } else {
+                    false
+                }
+            }
+            PointerPhase::Up => {
+                let was_dragging = self.dragging;
+                self.pointer_down = false;
+                self.dragging = false;
+                if was_dragging || event.delta.y.abs() >= 6 {
+                    let delta_milli = (-event.delta.y * 1000) / row_h;
+                    let cur_milli =
+                        self.clamp_milli(self.drag_anchor_milli.saturating_add(delta_milli));
+                    let final_dy = dy_i16.saturating_sub(self.last_dy);
+                    let sample_dy = if final_dy != 0 {
+                        i32::from(final_dy)
+                    } else {
+                        i32::from(self.last_step_dy)
+                    };
+                    let fling_min = ((row_h * 3) / 4).max(12);
+                    let fling_dy = if sample_dy.abs() >= fling_min {
+                        sample_dy
+                    } else {
+                        0
+                    };
+                    let fling_milli = ((-fling_dy * 1600) / row_h).clamp(-4000, 4000);
+                    let projected = cur_milli.saturating_add(fling_milli);
+                    let (target_step, target_sel) = self.nearest_step_and_sel(projected);
+                    self.virtual_step = target_step;
+                    self.selected = target_sel;
+                    self.synced_selected = target_sel.min(u16::MAX as usize) as u16;
+                    self.has_virtual = true;
+                    self.drag_milli = target_step.saturating_mul(1000);
+                    self.last_step_dy = 0;
+                    self.bump_rev();
+                    true
+                } else {
+                    self.last_step_dy = 0;
+                    if size.height >= 36 {
+                        let mid_y = ((size.height.saturating_sub(row_h as u32)) / 2) as i32;
+                        if event.local.y < mid_y {
+                            self.step(-1)
+                        } else if event.local.y >= mid_y + row_h {
+                            self.step(1)
+                        } else {
+                            false
+                        }
+                    } else if event.local.y < (size.height as i32) / 2 {
+                        self.step(-1)
+                    } else {
+                        self.step(1)
+                    }
+                }
+            }
+            PointerPhase::Cancel => {
+                let was_dragging = self.dragging;
+                self.pointer_down = false;
+                self.dragging = false;
+                self.last_step_dy = 0;
+                if was_dragging {
+                    let (step, sel) = self.nearest_step_and_sel(self.drag_milli);
+                    self.virtual_step = step;
+                    self.selected = sel;
+                    self.synced_selected = sel.min(u16::MAX as usize) as u16;
+                    self.has_virtual = true;
+                    self.drag_milli = step.saturating_mul(1000);
+                    self.bump_rev();
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 }
@@ -391,19 +740,20 @@ pub fn roller(
     key: Key,
     width: Length,
     height: u16,
-    options: &[&'static str],
     state: RollerState,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let max_idx = options.len().saturating_sub(1).min(i16::MAX as usize) as i16;
+    let max_idx = state.options.len().saturating_sub(1).min(i16::MAX as usize) as i16;
     let cur = state.selected.min(max_idx.max(0) as usize) as i16;
-    let cur_str = options.get(cur as usize).copied().unwrap_or("");
+    let cur_str = state.options.get(cur as usize).copied().unwrap_or("");
+    let (target_milli, ring_count) = state.resolved_milli();
     ui.custom(
         key,
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(width)
                 .height(Length::Px(u32::from(height)))
@@ -416,22 +766,22 @@ pub fn roller(
                 .text(TextRef::Static(cur_str))
                 .range(0, max_idx, 1)
                 .value(cur)
-                .editable(true)
-                .focusable(true)
-                .clickable(true)
+                .input(InputSpec::WHEEL_Y)
                 .state_motion(theme.motion.state(MotionState::Value, None))
         },
-    )
+    )?;
+    ui.set_custom_rev(key, state.revision())?;
+    ui.set_custom_target(key, 0, target_milli, ring_count, state.is_dragging())
 }
 
 /// Draw a roller's previous/current/next rows and center selection highlight bar.
 pub fn paint_roller(
-    options: &[&'static str],
     state: RollerState,
     props: &StoredProps,
     paint_state: PaintState,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
+    let options = state.options;
     let sz = canvas.size();
     let lh = canvas.line_height(props.font()).max(8);
     let row_h = (sz.height / 3).max(lh + 2).min(sz.height);
@@ -439,13 +789,14 @@ pub fn paint_roller(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let is_mono = crate::canvas_ext::is_high_contrast_mono(props.accent, bg);
+    let is_mono = canvas.is_monochrome();
     let outer_r = if is_mono {
         props.radius.min(2)
     } else {
         props.radius
     };
-    let border_col = if paint_state.focused && !props.focus_ring().enabled {
+    let border_col = if (paint_state.focused && !props.focus_ring().enabled) || paint_state.editing
+    {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
@@ -455,7 +806,7 @@ pub fn paint_roller(
         bg,
         outer_r,
         Some(border_col),
-        1,
+        if paint_state.editing { 2 } else { 1 },
     )?;
     let squeeze = if is_mono && paint_state.pressed {
         2i32
@@ -474,16 +825,21 @@ pub fn paint_roller(
         return Ok(());
     }
     let count = options.len();
-    let (center_slot, shift_px) = if props.has_state_motion() && count > 1 {
-        let pos_milli =
-            paint_state.anim_progress.clamp(0, 1000) * ((count as i32 - 1).min(u16::MAX as i32));
-        let nearest = ((pos_milli + 500) / 1000).clamp(0, count as i32 - 1);
-        let frac_milli = pos_milli - nearest * 1000;
-        let shift = (frac_milli * (row_h.min(u16::MAX as u32) as i32)) / 1000;
-        (nearest as isize, shift)
+    let fallback_milli = state.resolved_milli().0;
+    let pos_milli = if props.has_state_motion() && count > 1 {
+        canvas.custom_anim(0).unwrap_or(fallback_milli)
     } else {
-        (state.selected.min(count - 1) as isize, 0)
+        fallback_milli
     };
+    let nearest = if pos_milli >= 0 {
+        (pos_milli + 500) / 1000
+    } else {
+        (pos_milli - 500) / 1000
+    };
+    let frac_milli = pos_milli - nearest * 1000;
+    let row_hi = row_h.min(u16::MAX as u32) as i32;
+    let shift_px = (frac_milli * row_hi) / 1000;
+    let center_slot = nearest as isize;
     let center_fg = crate::canvas_ext::contrast_text_on(props.accent, props.fg, bg);
     let dim = if is_mono {
         props.fg
@@ -505,16 +861,23 @@ pub fn paint_roller(
     let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
     let mut res = Ok(());
     for slot_off in range {
-        let row_y = mid_y + (slot_off as i32 * row_h as i32) - shift_px;
-        if row_y + (row_h as i32) <= 0 || row_y >= sz.height as i32 {
+        let offset_px = slot_off as i32 * row_hi - shift_px;
+        let row_y = mid_y + offset_px;
+        if row_y + row_hi <= 0 || row_y >= sz.height as i32 {
             continue;
         }
         let col = if is_mono {
             props.fg
-        } else if slot_off == 0 {
-            center_fg
         } else {
-            dim
+            let dist = offset_px.abs();
+            if dist == 0 {
+                center_fg
+            } else if dist >= row_hi {
+                dim
+            } else {
+                let w = (((row_hi - dist) * 255) / row_hi.max(1)) as u8;
+                mix_rgb565(dim, center_fg, w)
+            }
         };
         let target = center_slot + slot_off;
         let idx = if state.wrap {
@@ -739,6 +1102,92 @@ impl<const CAP: usize> MultiLineState<CAP> {
             NavDir::Down => self.move_vertical(true),
         }
     }
+
+    /// Handle rotary/keypad `Adjust` (line scroll/caret step) and `Dismiss` (`Backspace`).
+    pub fn on_action(&mut self, action: UiAction) -> bool {
+        match action.kind {
+            ActionKind::Adjust(steps) if steps > 0 => {
+                let mut changed = false;
+                for _ in 0..steps {
+                    changed |= self.move_vertical(true) || self.move_horizontal(true);
+                }
+                changed
+            }
+            ActionKind::Adjust(steps) if steps < 0 => {
+                let mut changed = false;
+                for _ in 0..steps.unsigned_abs() {
+                    changed |= self.move_vertical(false) || self.move_horizontal(false);
+                }
+                changed
+            }
+            ActionKind::Dismiss => self.backspace(),
+            _ => false,
+        }
+    }
+
+    /// Place the caret on tap or scroll visible lines on vertical drag.
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        if size.height == 0 || size.width == 0 {
+            return false;
+        }
+        let pad = if size.height <= 36 { 3i32 } else { 6i32 };
+        let line_h = 16i32;
+        let max_rows = ((size.height as i32 - pad * 2) / line_h).max(1) as usize;
+        let total_lines = self.line_count();
+        match event.phase {
+            PointerPhase::Move if total_lines > max_rows && event.delta.y.abs() >= line_h => {
+                let delta_lines = (-event.delta.y / line_h) as isize;
+                let max_scroll = total_lines.saturating_sub(max_rows);
+                let next_scroll = (self.scroll_line as isize + delta_lines.signum())
+                    .clamp(0, max_scroll as isize) as usize;
+                if next_scroll != self.scroll_line {
+                    self.scroll_line = next_scroll;
+                    self.rev = self.rev.wrapping_add(1).max(1);
+                    true
+                } else {
+                    false
+                }
+            }
+            PointerPhase::Down | PointerPhase::Up if event.delta.y.abs() < 6 => {
+                let rel_y = (event.local.y - pad).max(0);
+                let vis_row = (rel_y / line_h) as usize;
+                let target_line = (self.scroll_line + vis_row).min(total_lines.saturating_sub(1));
+                let approx_col = ((event.local.x - pad).max(0) / 8) as usize;
+                let mut idx = 0usize;
+                let mut start = 0usize;
+                for (i, &b) in self.buf[..self.len].iter().enumerate() {
+                    if b == b'\n' {
+                        if idx == target_line {
+                            let mut next = (start + approx_col).min(i);
+                            while next > start && !self.text().is_char_boundary(next) {
+                                next -= 1;
+                            }
+                            if next != self.cursor {
+                                self.cursor = next;
+                                self.rev = self.rev.wrapping_add(1).max(1);
+                                return true;
+                            }
+                            return false;
+                        }
+                        idx += 1;
+                        start = i + 1;
+                    }
+                }
+                let mut next = (start + approx_col).min(self.len);
+                while next > start && !self.text().is_char_boundary(next) {
+                    next -= 1;
+                }
+                if next != self.cursor {
+                    self.cursor = next;
+                    self.rev = self.rev.wrapping_add(1).max(1);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
 }
 
 impl<const CAP: usize> Default for MultiLineState<CAP> {
@@ -758,9 +1207,15 @@ pub fn multi_line_editor<const CAP: usize>(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
+    let cap = if state.line_count() > 2 {
+        PointerCaptureMode::LockY
+    } else {
+        PointerCaptureMode::LockX
+    };
     let mut props = NodeProps {
         focus_color: theme.focus,
         focus_ring: theme.interaction.focus,
+        monochrome: Some(theme.is_monochrome()),
         ..NodeProps::new()
             .width(width)
             .height(Length::Px(u32::from(height)))
@@ -770,10 +1225,7 @@ pub fn multi_line_editor<const CAP: usize>(
             .border(theme.border, theme.shape.border_width.max(1))
             .radius(theme.shape.radius_md)
             .font(theme.font)
-            .editable(true)
-            .focusable(true)
-            .clickable(true)
-            .pointer_capture(PointerCaptureMode::Free)
+            .input(InputSpec::WHEEL_Y.with_pointer_capture(cap))
     };
     if !state.text().is_empty()
         && let Some(txt) = ui.try_text_dyn(state.text())

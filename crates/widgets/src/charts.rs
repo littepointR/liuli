@@ -4,11 +4,11 @@ use liuli::render::vector::sin_cos_q12;
 use crate::ChartSeries;
 use crate::canvas_ext::{
     FillPattern, SeriesMarker, StrokeDash, contrast_text_on, draw_dashed_line, draw_series_marker,
-    fill_pattern_rect, is_high_contrast_mono,
+    fill_pattern_rect,
 };
 use crate::numeric::format_fixed_decimal;
 
-/// Axis, tick, legend, and monochrome configuration shared by industrial charts.
+/// Axis, tick, and legend configuration shared by industrial charts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChartAxisSpec<'a> {
     pub y_min: i16,
@@ -18,7 +18,6 @@ pub struct ChartAxisSpec<'a> {
     pub x_labels: &'a [&'a str],
     pub show_legend: bool,
     pub unit: &'a str,
-    pub mono: bool,
 }
 
 impl Default for ChartAxisSpec<'_> {
@@ -36,7 +35,6 @@ impl<'a> ChartAxisSpec<'a> {
         x_labels: &[],
         show_legend: true,
         unit: "",
-        mono: false,
     };
 
     #[inline]
@@ -62,12 +60,6 @@ impl<'a> ChartAxisSpec<'a> {
     #[inline]
     pub const fn with_unit(mut self, unit: &'a str) -> Self {
         self.unit = unit;
-        self
-    }
-
-    #[inline]
-    pub const fn with_mono(mut self, mono: bool) -> Self {
-        self.mono = mono;
         self
     }
 
@@ -403,8 +395,7 @@ pub fn paint_telemetry_chart(
         props.border_width,
     )?;
 
-    let mono = axis.mono
-        || is_high_contrast_mono(bg, props.fg)
+    let mono = canvas.is_monochrome()
         || (series.len() > 1 && series.windows(2).all(|w| w[0].color == w[1].color));
     let (y_min, y_max) = axis.resolve_range(series);
     let (plot, legend_h, _) = compute_plot_frame(sz, &axis, series.len());
@@ -541,7 +532,7 @@ pub fn paint_area_chart(
         props.border_color(),
         props.border_width,
     )?;
-    let mono = axis.mono || is_high_contrast_mono(bg, props.fg);
+    let mono = canvas.is_monochrome();
     let (y_min, y_max) = axis.resolve_range(&[series]);
     let (plot, legend_h, _) = compute_plot_frame(sz, &axis, 1);
     if plot.w < 4 || plot.h < 4 {
@@ -617,7 +608,6 @@ pub fn paint_area_chart(
 pub fn paint_stacked_bar_chart(
     series: &[ChartSeries<'_>],
     max_total: i16,
-    mono: bool,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -643,7 +633,7 @@ pub fn paint_stacked_bar_chart(
     if groups == 0 {
         return Ok(());
     }
-    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let is_mono = canvas.is_monochrome();
     let slot_w = (cw as i32 / groups as i32).max(4);
     let bar_w = (slot_w - 4).max(2) as u32;
     let base_y = pad + ch as i32;
@@ -693,7 +683,6 @@ pub fn paint_horizontal_bar_chart(
     items: &[HBarItem<'_>],
     max_val: i16,
     unit: &str,
-    mono: bool,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -712,7 +701,7 @@ pub fn paint_horizontal_bar_chart(
         props.border_width,
     )?;
 
-    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let is_mono = canvas.is_monochrome();
     let pad = 6i32;
     let inner_h = sz.height.saturating_sub((pad * 2) as u32);
     let row_h = (inner_h / (items.len() as u32)).max(10);
@@ -783,7 +772,6 @@ pub fn paint_donut_chart(
     slices: &[DonutSlice],
     inner_ratio_pct: u8,
     center_text: &str,
-    mono: bool,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -802,7 +790,7 @@ pub fn paint_donut_chart(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let is_mono = canvas.is_monochrome();
     let cx = (sz.width / 2) as i32;
     let cy = (sz.height / 2) as i32;
     let outer_r = (min_dim / 2).saturating_sub(4).max(6);
@@ -897,7 +885,6 @@ pub fn paint_segmented_arc_gauge(
     total_segments: u8,
     warn_from: u8,
     danger_from: u8,
-    mono: bool,
     label: &str,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
@@ -911,7 +898,7 @@ pub fn paint_segmented_arc_gauge(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let is_mono = canvas.is_monochrome();
     let cx = (sz.width / 2) as i32;
     let cy = (sz.height / 2) as i32;
     let stroke_w = (min_dim / 9).clamp(3, 10) as u8;
@@ -1037,7 +1024,6 @@ pub fn paint_waveform<const N: usize>(
     min: i16,
     max: i16,
     show_peak_hold: bool,
-    mono: bool,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -1055,7 +1041,7 @@ pub fn paint_waveform<const N: usize>(
         props.border_color(),
         props.border_width,
     )?;
-    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let is_mono = canvas.is_monochrome();
     let plot = Rect::new(
         4,
         4,
@@ -1120,7 +1106,6 @@ pub fn paint_vu_meter(
     peak: u16,
     segments: u8,
     vertical: bool,
-    mono: bool,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -1132,7 +1117,7 @@ pub fn paint_vu_meter(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let is_mono = canvas.is_monochrome();
     let pad = 2i32;
     let gap = 2i32;
     let lit_count = ((u32::from(level.min(max_level)) * u32::from(count)
@@ -1226,7 +1211,6 @@ pub fn paint_status_grid(
     max: i16,
     low_col: Rgb565,
     high_col: Rgb565,
-    mono: bool,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -1246,7 +1230,7 @@ pub fn paint_status_grid(
         props.border_color(),
         props.border_width,
     )?;
-    let is_mono = mono || is_high_contrast_mono(bg, props.fg);
+    let is_mono = canvas.is_monochrome();
     let pad = 4i32;
     let gap = 2i32;
     let cw = ((sz.width as i32 - pad * 2 - gap * (i32::from(c) - 1)) / i32::from(c)).max(4) as u32;

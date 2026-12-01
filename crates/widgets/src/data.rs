@@ -60,7 +60,8 @@ pub fn data_table(
         .height(Length::Content)
         .bg(theme.surface)
         .border(theme.border, theme.shape.border_width.max(1))
-        .radius(theme.shape.radius_md);
+        .radius(theme.shape.radius_md)
+        .monochrome(theme.is_monochrome());
     ui.column(Key(base_key), table_props, |tbl| {
         tbl.row(
             Key(base_key + 1),
@@ -150,6 +151,33 @@ pub struct GaugeSpec {
     pub label: TextRef,
 }
 
+fn paint_gauge_behavior(
+    props: &StoredProps,
+    _state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    let sz = canvas.size();
+    let spec = GaugeSpec {
+        min: props.min,
+        max: props.max,
+        value: props.value,
+        ticks: props.series.max(2),
+        diameter: sz.width.min(sz.height).min(u16::MAX as u32) as u16,
+        label: props.text(),
+    };
+    paint_gauge(spec, props, canvas)?;
+    Ok(PaintOverride::Handled)
+}
+
+static GAUGE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_gauge_behavior),
+    on_pointer: None,
+};
+
+static GAUGE_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&GAUGE_BEHAVIOR);
+
 /// Declare a dial gauge widget (`NodeKind::Custom`) painted with [`paint_gauge`].
 #[track_caller]
 pub fn gauge(
@@ -164,17 +192,22 @@ pub fn gauge(
     }
     ui.custom(
         key,
-        NodeProps::new()
-            .width(Length::Px(u32::from(spec.diameter)))
-            .height(Length::Px(u32::from(spec.diameter)))
-            .bg(theme.surface_alt)
-            .fg(theme.text)
-            .accent(theme.accent)
-            .font(theme.font)
-            .text(spec.label)
-            .range(spec.min, spec.max, 1)
-            .value(spec.value.clamp(spec.min, spec.max))
-            .state_motion(theme.motion.state(MotionState::Value, None)),
+        NodeProps {
+            series: spec.ticks,
+            geometry: Some(&GAUGE_GEOMETRY),
+            monochrome: Some(theme.is_monochrome()),
+            ..NodeProps::new()
+                .width(Length::Px(u32::from(spec.diameter)))
+                .height(Length::Px(u32::from(spec.diameter)))
+                .bg(theme.surface_alt)
+                .fg(theme.text)
+                .accent(theme.accent)
+                .font(theme.font)
+                .text(spec.label)
+                .range(spec.min, spec.max, 1)
+                .value(spec.value.clamp(spec.min, spec.max))
+                .state_motion(theme.motion.state(MotionState::Value, None))
+        },
     )
 }
 
@@ -196,9 +229,9 @@ pub fn paint_gauge(
     let track = props
         .bg()
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
-    let mono_track = track == props.accent
-        || contrast_ratio_x10(track, props.accent) < 12
-        || crate::canvas_ext::is_high_contrast_mono(track, props.fg);
+    let mono_track = canvas.is_monochrome()
+        || track == props.accent
+        || contrast_ratio_x10(track, props.accent) < 12;
 
     if mono_track {
         canvas.circle(Point::new(cx, cy), radius, None, Some(props.fg), 1)?;
@@ -293,8 +326,7 @@ pub fn paint_bar_chart(
         return Ok(());
     }
     let mono_series = series.len() > 1
-        && (crate::canvas_ext::is_high_contrast_mono(bg, props.fg)
-            || series.windows(2).all(|w| w[0].color == w[1].color));
+        && (canvas.is_monochrome() || series.windows(2).all(|w| w[0].color == w[1].color));
     let span = (i32::from(max) - i32::from(min)) as u32;
     let group_w = (cw as i32 / groups as i32).max(2);
     let s_count = series.len() as i32;
@@ -357,7 +389,7 @@ pub fn paint_multi_line_chart(
         props.border_width,
     )?;
 
-    let high_contrast = crate::canvas_ext::is_high_contrast_mono(bg, props.fg);
+    let high_contrast = canvas.is_monochrome();
     let grid_col = if high_contrast {
         props.fg
     } else {
@@ -428,6 +460,24 @@ pub fn paint_multi_line_chart(
     Ok(())
 }
 
+fn paint_spinner_behavior(
+    props: &StoredProps,
+    _state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_spinner_angles(props.value, props.max, props, canvas)?;
+    Ok(PaintOverride::Handled)
+}
+
+static SPINNER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_spinner_behavior),
+    on_pointer: None,
+};
+
+static SPINNER_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&SPINNER_BEHAVIOR);
+
 /// Declare an animated circular [`spinner`] backed by `NodeKind::Custom`.
 #[track_caller]
 pub fn spinner(
@@ -438,16 +488,26 @@ pub fn spinner(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let phase = (u32::from(spinner_start_deg(now)) << 8) | spinner_sweep_deg(now) as u32;
+    let (start, sweep) = if theme.motion.reduced {
+        (270i16, 240i16)
+    } else {
+        (spinner_start_deg(now) as i16, spinner_sweep_deg(now))
+    };
     ui.custom(
         key,
-        NodeProps::new()
-            .width(Length::Px(u32::from(diameter)))
-            .height(Length::Px(u32::from(diameter)))
-            .bg(theme.surface_alt)
-            .accent(theme.accent),
-    )?;
-    ui.set_custom_rev(key, phase)
+        NodeProps {
+            geometry: Some(&SPINNER_GEOMETRY),
+            monochrome: Some(theme.is_monochrome()),
+            value: start,
+            min: 0,
+            max: sweep,
+            ..NodeProps::new()
+                .width(Length::Px(u32::from(diameter)))
+                .height(Length::Px(u32::from(diameter)))
+                .bg(theme.surface_alt)
+                .accent(theme.accent)
+        },
+    )
 }
 
 /// Smooth triangle-wave sweep angle (`60..=240` deg) over a 2.88 s period.
@@ -468,6 +528,20 @@ pub fn paint_spinner(
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
+    paint_spinner_angles(
+        spinner_start_deg(now) as i16,
+        spinner_sweep_deg(now),
+        props,
+        canvas,
+    )
+}
+
+fn paint_spinner_angles(
+    start_deg: i16,
+    sweep: i16,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
     let sz = canvas.size();
     let min_dim = sz.width.min(sz.height);
     if min_dim < 8 {
@@ -480,8 +554,6 @@ pub fn paint_spinner(
     let track = props
         .bg()
         .unwrap_or_else(|| mix_rgb565(props.fg, Rgb565::new(0, 0, 0), 210));
-    let start_deg = spinner_start_deg(now);
-    let sweep = spinner_sweep_deg(now);
 
     if contrast_ratio_x10(track, props.accent) >= 12 {
         canvas.arc(Point::new(cx, cy), rad, 0, 360, stroke_w, false, track)?;
@@ -491,7 +563,7 @@ pub fn paint_spinner(
     canvas.arc(
         Point::new(cx, cy),
         rad,
-        start_deg as i16,
+        start_deg,
         sweep,
         stroke_w,
         true,

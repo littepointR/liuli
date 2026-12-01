@@ -11,11 +11,17 @@ pub struct SwipeDismiss {
     pub drag_offset_px: i16,
     drag_start_px: i16,
     last_delta_x: i32,
+    last_move_ms: InstantMs,
+    vel_px_s: i32,
     dragging: bool,
+    grabbed: bool,
+    reduced: bool,
     pub spring: SpringDetents<3>,
 }
 
 impl SwipeDismiss {
+    const RELEASE_WINDOW_MS: u64 = 100;
+
     /// Create an undismissed controller that snaps at `threshold_px` out to `±dismiss_extent_px`.
     #[inline]
     pub const fn new(threshold_px: u16, dismiss_extent_px: u16) -> Self {
@@ -32,8 +38,47 @@ impl SwipeDismiss {
             drag_offset_px: 0,
             drag_start_px: 0,
             last_delta_x: 0,
+            last_move_ms: InstantMs(0),
+            vel_px_s: 0,
             dragging: false,
+            grabbed: false,
+            reduced: false,
             spring: SpringDetents::new([-ext, 0, ext], 1),
+        }
+    }
+
+    /// Synchronize spring dynamics and reduced-motion instant settle with `motion`.
+    pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
+        self.reduced = motion.reduced || motion.state_ms == 0;
+        self.spring.set_config(motion.spring_config());
+        if self.reduced && self.spring.is_settling() {
+            self.spring.cancel(now);
+            self.drag_offset_px = self.spring.value() as i16;
+        }
+    }
+
+    #[inline]
+    fn damped_offset(raw: i32, ext: i32) -> i16 {
+        let cap = (ext / 5).max(8);
+        let v = if raw > ext {
+            ext.saturating_add(((raw - ext) / 4).min(cap))
+        } else if raw < -ext {
+            (-ext).saturating_sub(((-ext - raw) / 4).min(cap))
+        } else {
+            raw
+        };
+        v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+    }
+
+    fn settle_detent_with_vel(&mut self, idx: usize, vel: i32, now: InstantMs) {
+        let clamped = idx.min(2);
+        if self.reduced {
+            let v = self.spring.detents()[clamped];
+            self.spring.snap_to(clamped, now);
+            self.spring.set_drag(v);
+            self.drag_offset_px = v as i16;
+        } else {
+            self.spring.release_to(clamped, vel, now);
         }
     }
 
@@ -41,10 +86,12 @@ impl SwipeDismiss {
     pub fn reset(&mut self, now: InstantMs) {
         self.dismissed = false;
         self.dragging = false;
+        self.grabbed = false;
         self.drag_offset_px = 0;
         self.drag_start_px = 0;
         self.last_delta_x = 0;
-        self.spring.snap_to(1, now);
+        self.vel_px_s = 0;
+        self.settle_detent_with_vel(1, 0, now);
     }
 
     #[inline]
@@ -58,7 +105,7 @@ impl SwipeDismiss {
 
     #[inline]
     pub const fn is_fully_dismissed(&self) -> bool {
-        self.dismissed && !self.dragging && !self.spring.is_settling()
+        self.dismissed && !self.dragging && !self.grabbed && !self.spring.is_settling()
     }
 
     /// 4-bit layer opacity fading smoothly as horizontal displacement approaches `dismiss_extent_px`.
@@ -79,21 +126,64 @@ impl SwipeDismiss {
         let ext = i32::from(self.dismiss_extent_px);
         match ev.phase {
             PointerPhase::Down => {
+                let _ = self.spring.grab_at(now);
+                self.grabbed = false;
+                let start =
+                    self.spring
+                        .value()
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                 self.dragging = true;
-                self.drag_start_px = self.current_offset();
-                self.drag_offset_px = self.drag_start_px;
+                self.drag_start_px = start;
+                let next = Self::damped_offset(
+                    i32::from(self.drag_start_px).saturating_add(ev.delta.x),
+                    ext,
+                );
+                self.drag_offset_px = next;
                 self.last_delta_x = ev.delta.x;
-                (false, Change::Unchanged)
+                self.last_move_ms = now;
+                let init_vel = if ev.delta.x != 0 {
+                    ev.delta.x.saturating_mul(60)
+                } else {
+                    0
+                };
+                self.vel_px_s = init_vel;
+                self.spring.set_drag(i32::from(next));
+                (false, Change::View)
             }
             PointerPhase::Move => {
                 if !self.dragging {
+                    let _ = self.spring.grab_at(now);
                     self.dragging = true;
-                    self.drag_start_px = self.current_offset();
+                    self.grabbed = false;
+                    self.drag_start_px = self
+                        .spring
+                        .value()
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                        as i16;
                     self.last_delta_x = 0;
+                    self.last_move_ms = now;
+                    self.vel_px_s = 0;
+                }
+                let step = ev.delta.x.saturating_sub(self.last_delta_x);
+                if step != 0 {
+                    let dt = now.saturating_sub(self.last_move_ms).clamp(4, 120) as i32;
+                    let inst_vel = (step * 1000) / dt;
+                    self.vel_px_s = if self.vel_px_s == 0
+                        || now.saturating_sub(self.last_move_ms) > Self::RELEASE_WINDOW_MS
+                    {
+                        inst_vel
+                    } else {
+                        (self.vel_px_s + inst_vel * 2) / 3
+                    };
+                    self.last_move_ms = now;
+                } else if now.saturating_sub(self.last_move_ms) > Self::RELEASE_WINDOW_MS {
+                    self.vel_px_s = 0;
                 }
                 self.last_delta_x = ev.delta.x;
-                let next = (i32::from(self.drag_start_px).saturating_add(ev.delta.x))
-                    .clamp(-ext, ext) as i16;
+                let next = Self::damped_offset(
+                    i32::from(self.drag_start_px).saturating_add(ev.delta.x),
+                    ext,
+                );
                 if next != self.drag_offset_px {
                     self.drag_offset_px = next;
                     self.spring.set_drag(i32::from(next));
@@ -103,20 +193,40 @@ impl SwipeDismiss {
                 }
             }
             PointerPhase::Up => {
+                let was_dragging = self.dragging;
                 self.dragging = false;
-                let next = (i32::from(self.drag_start_px).saturating_add(ev.delta.x))
-                    .clamp(-ext, ext) as i16;
-                let step_dx = ev.delta.x.saturating_sub(self.last_delta_x);
-                self.drag_offset_px = next;
-                let off = i32::from(next);
-                let vel = step_dx.saturating_mul(60);
-                self.spring.set_drag(off);
-                let target_idx = if off.abs() >= i32::from(self.threshold_px) {
-                    if off < 0 { 0 } else { 2 }
+                self.grabbed = false;
+                let next = Self::damped_offset(
+                    i32::from(self.drag_start_px).saturating_add(ev.delta.x),
+                    ext,
+                );
+                if !was_dragging && ev.delta.x == 0 && next == 0 && !self.spring.is_settling() {
+                    return (false, Change::Unchanged);
+                }
+                let final_dx = ev.delta.x.saturating_sub(self.last_delta_x);
+                let vel = if final_dx != 0 {
+                    let dt = now.saturating_sub(self.last_move_ms).clamp(8, 120) as i32;
+                    (final_dx * 1000) / dt
+                } else if now.saturating_sub(self.last_move_ms) <= Self::RELEASE_WINDOW_MS {
+                    self.vel_px_s
                 } else {
-                    self.spring.release(vel, now)
+                    0
                 };
-                self.spring.snap_to(target_idx, now);
+                self.drag_offset_px = next;
+                self.vel_px_s = 0;
+                let off = i32::from(next);
+                self.spring.set_drag(off);
+                let fling_vel = if vel.abs() >= 180 { vel } else { 0 };
+                let projected = off.saturating_add(fling_vel * 150 / 1000);
+                let thresh = i32::from(self.threshold_px);
+                let target_idx = if projected <= -thresh {
+                    0
+                } else if projected >= thresh {
+                    2
+                } else {
+                    1
+                };
+                self.settle_detent_with_vel(target_idx, fling_vel, now);
                 let did_dismiss = target_idx != 1;
                 let newly_dismissed = did_dismiss && !self.dismissed;
                 self.dismissed = did_dismiss;
@@ -124,16 +234,19 @@ impl SwipeDismiss {
             }
             PointerPhase::Cancel => {
                 self.dragging = false;
+                self.grabbed = false;
+                self.dismissed = false;
                 self.drag_offset_px = 0;
                 self.drag_start_px = 0;
                 self.last_delta_x = 0;
-                self.spring.snap_to(1, now);
+                self.vel_px_s = 0;
+                self.settle_detent_with_vel(1, 0, now);
                 (false, Change::View)
             }
         }
     }
 
-    /// Keyboard / rotary fallback supporting `Dismiss`, `SwipeLeft`, `SwipeRight`, and `Adjust`.
+    /// Keyboard / rotary fallback supporting `Dismiss`, `SwipeLeft`, and `SwipeRight`.
     pub fn handle_action(
         &mut self,
         target_key: Key,
@@ -148,22 +261,16 @@ impl SwipeDismiss {
                 let newly = !self.dismissed;
                 self.dismissed = true;
                 self.dragging = false;
-                self.spring.snap_to(2, now);
+                self.grabbed = false;
+                self.settle_detent_with_vel(2, 0, now);
                 (newly, Change::View)
             }
             ActionKind::SwipeLeft => {
                 let newly = !self.dismissed;
                 self.dismissed = true;
                 self.dragging = false;
-                self.spring.snap_to(0, now);
-                (newly, Change::View)
-            }
-            ActionKind::Adjust(delta) if delta != 0 => {
-                let idx = if delta < 0 { 0 } else { 2 };
-                let newly = !self.dismissed;
-                self.dismissed = true;
-                self.dragging = false;
-                self.spring.snap_to(idx, now);
+                self.grabbed = false;
+                self.settle_detent_with_vel(0, 0, now);
                 (newly, Change::View)
             }
             _ => (false, Change::Unchanged),
@@ -184,10 +291,11 @@ impl SwipeDismiss {
         if !ui.optional(!self.is_fully_dismissed()) {
             return Ok(());
         }
+        let is_mono = props.monochrome == Some(true);
         ui.column(
             key,
             NodeProps {
-                pointer_capture: PointerCaptureMode::LockX,
+                pointer_capture: InputSpec::PAN_X.pointer_capture,
                 ..props
             },
             f,
@@ -197,7 +305,7 @@ impl SwipeDismiss {
             ui.set_offset(key, dx, 0)?;
         }
         let alpha = self.opacity_alpha();
-        if alpha < 15 {
+        if alpha < 15 && !is_mono {
             ui.animate_layer(key, alpha, 0)?;
         }
         Ok(())
@@ -205,10 +313,34 @@ impl SwipeDismiss {
 }
 
 impl Animation for SwipeDismiss {
+    fn grab(&mut self, now: InstantMs) -> bool {
+        if self.is_fully_dismissed() {
+            return false;
+        }
+        let changed = self.spring.grab_at(now);
+        self.grabbed = true;
+        self.drag_offset_px = self.spring.value() as i16;
+        changed
+    }
+
+    fn release_grab(&mut self, now: InstantMs) -> bool {
+        if !self.grabbed {
+            return false;
+        }
+        self.grabbed = false;
+        if self.dragging || self.spring.is_settling() {
+            return false;
+        }
+        let idx = self.spring.active_detent().min(2);
+        let prev = self.spring.value();
+        self.settle_detent_with_vel(idx, 0, now);
+        self.spring.is_settling() || self.spring.value() != prev
+    }
+
     fn advance(&mut self, now: InstantMs) -> bool {
         let prev = self.current_offset();
         let changed = self.spring.advance(now);
-        if !self.dragging {
+        if !self.dragging && !self.grabbed {
             self.drag_offset_px = self.spring.value() as i16;
         }
         changed || self.current_offset() != prev
@@ -221,6 +353,7 @@ impl Animation for SwipeDismiss {
     fn cancel(&mut self, now: InstantMs) {
         self.spring.cancel(now);
         self.dragging = false;
+        self.grabbed = false;
         self.drag_offset_px = self.spring.value() as i16;
     }
 }
@@ -234,6 +367,10 @@ pub struct SpringCursor {
     start: SpringDetents<1>,
     end: SpringDetents<1>,
     press: SpringDetents<1>,
+    trail_cfg: SpringConfig,
+    lead_cfg: SpringConfig,
+    reduced: bool,
+    rev: u32,
 }
 
 impl SpringCursor {
@@ -245,6 +382,29 @@ impl SpringCursor {
             start: SpringDetents::new([pos], 0).with_config(SpringConfig::DEFAULT),
             end: SpringDetents::new([end], 0).with_config(SpringConfig::BOUNCY),
             press: SpringDetents::new([0], 0).with_config(SpringConfig::DEFAULT),
+            trail_cfg: SpringConfig::DEFAULT,
+            lead_cfg: SpringConfig::BOUNCY,
+            reduced: false,
+            rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn revision(&self) -> u32 {
+        self.rev
+    }
+
+    /// Synchronize leading/trailing spring stiffness and reduced-motion instant settle with `motion`.
+    pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
+        self.reduced = motion.reduced || motion.state_ms == 0;
+        self.trail_cfg = motion.spring_config();
+        self.lead_cfg = motion.bouncy_spring_config();
+        self.start.set_config(self.trail_cfg);
+        self.end.set_config(self.lead_cfg);
+        self.press.set_config(self.trail_cfg);
+        if self.reduced && self.is_settling() {
+            self.cancel(now);
+            self.rev = self.rev.wrapping_add(1).max(1);
         }
     }
 
@@ -258,30 +418,43 @@ impl SpringCursor {
         self.end.set_drag(e);
         self.press.set_detents([0]);
         self.press.set_drag(0);
+        self.rev = self.rev.wrapping_add(1).max(1);
         let _ = now;
     }
 
     /// Retarget cursor edges smoothly (`BOUNCY` leading edge, `DEFAULT` trailing edge),
     /// preserving live position and velocity on mid-flight reversals.
     pub fn aim(&mut self, pos: i16, len: u16, now: InstantMs) {
+        if self.reduced {
+            self.snap(pos, len, now);
+            return;
+        }
         let p = i32::from(pos);
         let e = p.saturating_add(i32::from(len));
         self.start.advance(now);
         self.end.advance(now);
         if p >= self.start.value() {
-            self.start.set_config(SpringConfig::DEFAULT);
-            self.end.set_config(SpringConfig::BOUNCY);
+            self.start.set_config(self.trail_cfg);
+            self.end.set_config(self.lead_cfg);
         } else {
-            self.start.set_config(SpringConfig::BOUNCY);
-            self.end.set_config(SpringConfig::DEFAULT);
+            self.start.set_config(self.lead_cfg);
+            self.end.set_config(self.trail_cfg);
         }
         self.start.follow(p, now);
         self.end.follow(e, now);
+        self.rev = self.rev.wrapping_add(1).max(1);
     }
 
     /// Trigger inward horizontal squeeze (`0..=4 px`) on press and spring back on release.
     pub fn set_pressed(&mut self, pressed: bool, now: InstantMs) {
-        self.press.follow(if pressed { 4 } else { 0 }, now);
+        let target = if pressed { 4 } else { 0 };
+        if self.reduced {
+            self.press.set_detents([target]);
+            self.press.set_drag(target);
+        } else {
+            self.press.follow(target, now);
+        }
+        self.rev = self.rev.wrapping_add(1).max(1);
     }
 
     #[inline]
@@ -341,21 +514,18 @@ impl Animation for SpringCursor {
         let a = self.start.advance(now);
         let b = self.end.advance(now);
         let c = self.press.advance(now);
-        a || b || c
+        let changed = a || b || c;
+        if changed {
+            self.rev = self.rev.wrapping_add(1).max(1);
+        }
+        changed
     }
 
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
-        let mut earliest: Option<InstantMs> = None;
-        for w in [
-            self.start.next_wakeup(now),
-            self.end.next_wakeup(now),
-            self.press.next_wakeup(now),
-        ] {
-            if let NextWakeup::At(t) = w {
-                earliest = Some(earliest.map_or(t, |cur| cur.min(t)));
-            }
-        }
-        earliest.map_or(NextWakeup::OnEvent, NextWakeup::At)
+        self.start
+            .next_wakeup(now)
+            .earlier(self.end.next_wakeup(now))
+            .earlier(self.press.next_wakeup(now))
     }
 
     fn cancel(&mut self, now: InstantMs) {

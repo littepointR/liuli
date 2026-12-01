@@ -169,12 +169,14 @@ pub struct PageTransition {
     clock: Playback,
     curve: Curve,
     mapping: Option<fn(i16) -> TransitionFrame>,
+    scale_permille: i16,
 }
 impl PartialEq for PageTransition {
     fn eq(&self, other: &Self) -> bool {
         self.kind == other.kind
             && self.clock == other.clock
             && self.curve == other.curve
+            && self.scale_permille == other.scale_permille
             && match (self.mapping, other.mapping) {
                 (Some(a), Some(b)) => core::ptr::fn_addr_eq(a, b),
                 (None, None) => true,
@@ -189,6 +191,7 @@ impl PageTransition {
         clock: Playback::IDLE,
         curve: Curve::Builtin(Easing::EaseOutCubic),
         mapping: None,
+        scale_permille: 1000,
     };
     pub const fn new() -> Self {
         Self::IDLE
@@ -233,20 +236,56 @@ impl PageTransition {
     pub fn start(&mut self, kind: TransitionKind, now: InstantMs, duration_ms: u32) {
         self.play(kind, now, Timing::once(duration_ms));
     }
-    pub fn play(&mut self, kind: TransitionKind, now: InstantMs, timing: Timing) {
+    pub fn play(&mut self, kind: TransitionKind, now: InstantMs, mut timing: Timing) {
+        let mut scale = 1000i16;
+        if self.mapping.is_none()
+            && self.clock.running()
+            && !timing.reverse
+            && timing.duration_ms > 0
+        {
+            let prev_p = self.clock.progress_at(now);
+            if (1..1000).contains(&prev_p) {
+                let reversed = matches!(
+                    (self.kind, kind),
+                    (TransitionKind::SlideLeft, TransitionKind::SlideRight)
+                        | (TransitionKind::SlideRight, TransitionKind::SlideLeft)
+                        | (TransitionKind::SlideUp, TransitionKind::SlideDown)
+                        | (TransitionKind::SlideDown, TransitionKind::SlideUp)
+                );
+                if reversed {
+                    let covered = self.curve.sample(prev_p).clamp(250, 1000);
+                    scale = ((i32::from(covered) * i32::from(self.scale_permille)) / 1000)
+                        .clamp(250, 1000) as i16;
+                    timing.duration_ms = ((u64::from(timing.duration_ms) * u64::from(scale as u16))
+                        .div_ceil(1000))
+                    .max(16) as u32;
+                }
+            }
+        }
         self.kind = kind;
         self.mapping = None;
+        self.scale_permille = scale;
         self.clock.play(now, timing);
     }
     pub fn play_custom(&mut self, map: fn(i16) -> TransitionFrame, now: InstantMs, timing: Timing) {
         self.mapping = Some(map);
+        self.scale_permille = 1000;
         self.clock.play(now, timing);
     }
     fn frame_at_progress(&self, p: u16) -> TransitionFrame {
         let eased = self.curve.sample(p);
         match self.mapping {
             Some(map) => map(eased),
-            None => self.kind.frame(eased),
+            None => {
+                let mut f = self.kind.frame(eased);
+                if self.scale_permille != 1000 {
+                    f.layout.x =
+                        ((i32::from(f.layout.x) * i32::from(self.scale_permille)) / 1000) as i16;
+                    f.layout.y =
+                        ((i32::from(f.layout.y) * i32::from(self.scale_permille)) / 1000) as i16;
+                }
+                f
+            }
         }
     }
     /// Most recent engine sample. Suitable for declaring the whole animated subtree.
@@ -325,16 +364,36 @@ impl OverlayPresence {
                 exit_ms,
                 DualCurve::new(
                     Curve::Builtin(Easing::EaseOutCubic),
-                    Curve::Builtin(Easing::EaseInCubic),
+                    Curve::Builtin(Easing::SmoothStep),
                 ),
+            ),
+        }
+    }
+
+    /// Construct an initially closed [`OverlayPresence`] parameterized by [`crate::Motion`].
+    #[inline]
+    pub const fn from_motion(motion: crate::Motion) -> Self {
+        let enter_ms = motion.duration_ms(180);
+        let exit_ms = motion.duration_ms(150);
+        let enter_curve = match motion.state_curve {
+            Some(&StyleCurve::Bezier(b)) => Curve::Bezier(b),
+            Some(&StyleCurve::Samples(s)) => Curve::Samples(s),
+            None => Curve::Builtin(motion.toggle_easing),
+        };
+        let exit_curve = Curve::Builtin(Self::paired_exit_easing(motion.toggle_easing));
+        Self {
+            presence: Presence::new(
+                false,
+                enter_ms,
+                exit_ms,
+                DualCurve::new(enter_curve, exit_curve),
             ),
         }
     }
 
     const fn paired_exit_easing(enter: Easing) -> Easing {
         match enter {
-            Easing::EaseOutCubic | Easing::EaseOutBack => Easing::EaseInCubic,
-            Easing::EaseOutQuad => Easing::EaseInQuad,
+            Easing::EaseOutCubic | Easing::EaseOutBack | Easing::EaseOutQuad => Easing::SmoothStep,
             Easing::EaseInCubic => Easing::EaseOutCubic,
             Easing::EaseInQuad => Easing::EaseOutQuad,
             other => other,
@@ -349,6 +408,23 @@ impl OverlayPresence {
                 Curve::Builtin(easing),
                 Curve::Builtin(Self::paired_exit_easing(easing)),
             ),
+            now,
+        );
+    }
+
+    /// Synchronize enter/exit durations, easing/bouncy curves, and reduced-motion snap from `motion`.
+    pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
+        let enter_ms = motion.duration_ms(180);
+        let exit_ms = motion.duration_ms(150);
+        let enter_curve = match motion.state_curve {
+            Some(&curve) => Curve::from(curve),
+            None => Curve::Builtin(motion.toggle_easing),
+        };
+        let exit_curve = Curve::Builtin(Self::paired_exit_easing(motion.toggle_easing));
+        self.presence.set_timing(
+            enter_ms,
+            exit_ms,
+            DualCurve::new(enter_curve, exit_curve),
             now,
         );
     }
@@ -391,7 +467,7 @@ impl OverlayPresence {
         ((i32::from(max_alpha) * p + 500) / 1000).clamp(0, 15) as u8
     }
 
-    fn apply_motion(
+    fn emit_layout_motion(
         ui: &mut Children<'_, '_>,
         key: Key,
         motion: LayoutMotion,
@@ -413,7 +489,7 @@ impl OverlayPresence {
             y: (rem * 28 / 1000).clamp(-80, 80) as i16,
             ..LayoutMotion::IDENTITY
         };
-        Self::apply_motion(ui, panel_key, motion)
+        Self::emit_layout_motion(ui, panel_key, motion)
     }
 
     pub fn apply_popover(
@@ -438,7 +514,7 @@ impl OverlayPresence {
             ..LayoutMotion::IDENTITY
         }
         .with_pivot(500, 0);
-        Self::apply_motion(ui, portal_key, motion)
+        Self::emit_layout_motion(ui, portal_key, motion)
     }
 
     pub fn apply_toast(&self, ui: &mut Children<'_, '_>, toast_key: Key) -> Result<(), BuildError> {
@@ -448,7 +524,7 @@ impl OverlayPresence {
             y: (rem * 40 / 1000).clamp(-80, 100) as i16,
             ..LayoutMotion::IDENTITY
         };
-        Self::apply_motion(ui, toast_key, motion)
+        Self::emit_layout_motion(ui, toast_key, motion)
     }
 }
 

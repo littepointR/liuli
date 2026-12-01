@@ -3,6 +3,8 @@
 use core::num::NonZeroU16;
 use liuli::prelude::*;
 
+use crate::Theme;
+
 /// Coordinates a collapsible header with a scrollable child viewport via [`App::NESTED_SCROLL`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CollapsingHeader {
@@ -133,6 +135,7 @@ pub struct PullToRefresh {
     start_q8: i32,
     target_q8: i32,
     refreshing: bool,
+    settle_ms: u16,
     playback: Playback,
 }
 
@@ -148,7 +151,16 @@ impl PullToRefresh {
             start_q8: 0,
             target_q8: 0,
             refreshing: false,
+            settle_ms: 200,
             playback: Playback::IDLE,
+        }
+    }
+
+    /// Synchronize snap-back duration and reduced-motion instant settle with `motion`.
+    pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
+        self.settle_ms = motion.duration_ms(200).min(u32::from(u16::MAX)) as u16;
+        if self.settle_ms == 0 && self.playback.running() {
+            self.cancel(now);
         }
     }
 
@@ -173,11 +185,35 @@ impl PullToRefresh {
     fn animate_to(&mut self, target_px: u16, now: InstantMs) {
         self.start_q8 = self.pull_q8;
         self.target_q8 = i32::from(target_px.min(self.max_pull_px)) * 256;
-        if self.start_q8 == self.target_q8 {
+        if self.start_q8 == self.target_q8 || self.settle_ms == 0 {
+            self.pull_q8 = self.target_q8;
             self.playback = Playback::IDLE;
         } else {
-            self.playback.play(now, Timing::once(200));
+            self.playback
+                .play(now, Timing::once(u32::from(self.settle_ms)));
         }
+    }
+
+    /// Retract any active non-refreshing pull displacement when the user pushes back upward
+    /// (`delta > 0`) inside [`App::on_pre_scroll`] before scrolling the list content.
+    pub fn on_pre_scroll(&mut self, delta: i32, now: InstantMs) -> (i32, Change) {
+        if delta <= 0 || self.pull_q8 <= 0 || self.refreshing {
+            return (0, Change::Unchanged);
+        }
+        if self.playback.running() {
+            let _ = self.advance(now);
+            self.playback = Playback::IDLE;
+        }
+        let prev_px = self.pull_px();
+        let avail_px = i32::from(prev_px);
+        let take = delta.min(avail_px.max(1));
+        self.pull_q8 = self.pull_q8.saturating_sub(take.saturating_mul(256)).max(0);
+        let ch = if self.pull_px() != prev_px {
+            Change::View
+        } else {
+            Change::Unchanged
+        };
+        (take, ch)
     }
 
     /// Consume top overscroll delta from [`App::on_overscroll`].
@@ -191,6 +227,9 @@ impl PullToRefresh {
     ) -> (bool, Change) {
         let max_q8 = i32::from(self.max_pull_px) * 256;
         let thresh_q8 = i32::from(self.threshold_px) * 256;
+        if matches!(phase, ScrollPhase::Begin | ScrollPhase::Move) && self.playback.running() {
+            let _ = self.advance(now);
+        }
         let prev_px = self.pull_px();
         match phase {
             ScrollPhase::Begin | ScrollPhase::Move => {
@@ -209,6 +248,8 @@ impl PullToRefresh {
                         .pull_q8
                         .saturating_sub(unconsumed_delta.saturating_mul(256))
                         .max(0);
+                } else if phase == ScrollPhase::Begin && self.pull_q8 > 0 && !self.refreshing {
+                    self.playback = Playback::IDLE;
                 }
                 let changed = if self.pull_px() != prev_px {
                     Change::View
@@ -333,8 +374,35 @@ pub struct OverscrollGlow {
     bottom_permille: u16,
     start_top: u16,
     start_bottom: u16,
+    decay_ms: u16,
+    reduced: bool,
     decay: Playback,
 }
+
+fn paint_overscroll_glow_behavior(
+    props: &StoredProps,
+    _state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_overscroll_glow(
+        canvas,
+        canvas.size(),
+        props.accent,
+        props.min.max(0) as u16,
+        props.max.max(0) as u16,
+    )?;
+    Ok(PaintOverride::Handled)
+}
+
+static OVERSCROLL_GLOW_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_overscroll_glow_behavior),
+    on_pointer: None,
+};
+
+static OVERSCROLL_GLOW_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&OVERSCROLL_GLOW_BEHAVIOR);
 
 impl OverscrollGlow {
     #[inline]
@@ -344,13 +412,50 @@ impl OverscrollGlow {
             bottom_permille: 0,
             start_top: 0,
             start_bottom: 0,
+            decay_ms: 220,
+            reduced: false,
             decay: Playback::IDLE,
+        }
+    }
+
+    /// Synchronize decay duration and reduced-motion suppression with `motion`.
+    pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
+        self.reduced = motion.reduced || motion.state_ms == 0;
+        self.decay_ms = motion.duration_ms(220).min(u32::from(u16::MAX)) as u16;
+        if self.reduced {
+            self.cancel(now);
         }
     }
 
     #[inline]
     pub const fn intensity(&self) -> (u16, u16) {
         (self.top_permille, self.bottom_permille)
+    }
+
+    /// Declare a self-contained overscroll edge-glow overlay node without `App::paint_model`.
+    #[track_caller]
+    pub fn view(
+        &self,
+        ui: &mut Children<'_, '_>,
+        key: Key,
+        width: Length,
+        height: Length,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
+        ui.custom(
+            key,
+            NodeProps {
+                min: self.top_permille.min(1000) as i16,
+                max: self.bottom_permille.min(1000) as i16,
+                ..NodeProps::new()
+                    .width(width)
+                    .height(height)
+                    .accent(theme.accent)
+                    .geometry(&OVERSCROLL_GLOW_GEOMETRY)
+                    .monochrome(theme.is_monochrome())
+            },
+        )
     }
 
     /// Accumulate edge overscroll intensity and decay smoothly on release/cancel.
@@ -361,6 +466,15 @@ impl OverscrollGlow {
         phase: ScrollPhase,
         now: InstantMs,
     ) -> Change {
+        if self.reduced {
+            if self.top_permille > 0 || self.bottom_permille > 0 {
+                self.top_permille = 0;
+                self.bottom_permille = 0;
+                self.decay = Playback::IDLE;
+                return Change::View;
+            }
+            return Change::Unchanged;
+        }
         match phase {
             ScrollPhase::Begin | ScrollPhase::Move => {
                 let mag = unconsumed_delta.saturating_abs().min(80) as u16;
@@ -383,7 +497,13 @@ impl OverscrollGlow {
                 if self.top_permille > 0 || self.bottom_permille > 0 {
                     self.start_top = self.top_permille;
                     self.start_bottom = self.bottom_permille;
-                    self.decay.play(now, Timing::once(220));
+                    if self.decay_ms == 0 {
+                        self.top_permille = 0;
+                        self.bottom_permille = 0;
+                        self.decay = Playback::IDLE;
+                    } else {
+                        self.decay.play(now, Timing::once(u32::from(self.decay_ms)));
+                    }
                     Change::View
                 } else {
                     Change::Unchanged
@@ -433,19 +553,30 @@ pub fn paint_overscroll_glow(
     if size.width == 0 || size.height == 0 {
         return Ok(());
     }
+    let is_mono = canvas.is_monochrome();
     let paint_edge = |c: &mut WidgetCanvas<'_>, permille: u16, at_bottom: bool| {
         if permille == 0 {
             return Ok(());
         }
-        let max_h = (size.height / 6).clamp(4, 18);
-        let band_h = ((u32::from(permille) * max_h) / 1000).clamp(2, max_h);
-        let alpha = ((u32::from(permille) * 6 + 500) / 1000).clamp(1, 6) as u8;
+        let max_h = if is_mono {
+            (size.height / 10).clamp(2, 5)
+        } else {
+            (size.height / 6).clamp(4, 18)
+        };
+        let band_h =
+            ((u32::from(permille) * max_h) / 1000).clamp(if is_mono { 1 } else { 2 }, max_h);
         let y = if at_bottom {
             size.height.saturating_sub(band_h) as i32
         } else {
             0
         };
-        c.overlay(Rect::new(0, y, size.width, band_h), color, alpha)
+        let rect = Rect::new(0, y, size.width, band_h);
+        if is_mono {
+            c.invert_rounded_rect(rect, 0)
+        } else {
+            let alpha = ((u32::from(permille) * 6 + 500) / 1000).clamp(1, 6) as u8;
+            c.overlay(rect, color, alpha)
+        }
     };
     paint_edge(canvas, top_permille, false)?;
     paint_edge(canvas, bottom_permille, true)

@@ -229,9 +229,7 @@ fn anchored_dropdown_inner(
                                     },
                                     text_align: TextAlign::Start,
                                     checked: is_sel,
-                                    focusable: true,
-                                    clickable: true,
-                                    ..NodeProps::new()
+                                    ..NodeProps::new().input(InputSpec::TRIGGER)
                                 },
                             )?;
                         }
@@ -364,11 +362,17 @@ pub struct BottomSheet<const DETENTS: usize> {
     drag_start_h: i32,
     drag_offset_y: i32,
     last_delta_y: i32,
-    last_step_dy: i32,
+    last_move_ms: InstantMs,
+    vel_px_s: i32,
     dragging: bool,
+    grabbed: bool,
+    moved: bool,
+    reduced: bool,
 }
 
 impl<const DETENTS: usize> BottomSheet<DETENTS> {
+    const RELEASE_WINDOW_MS: u64 = 100;
+
     /// Create a closed bottom sheet whose detent heights are measured in pixels (`detents[0]` = closed `0`).
     #[inline]
     pub const fn new(detents: [i32; DETENTS], policy: OverlayPolicy) -> Self {
@@ -379,32 +383,78 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             drag_start_h: 0,
             drag_offset_y: 0,
             last_delta_y: 0,
-            last_step_dy: 0,
+            last_move_ms: InstantMs(0),
+            vel_px_s: 0,
             dragging: false,
+            grabbed: false,
+            moved: false,
+            reduced: false,
+        }
+    }
+
+    /// Synchronize detent spring stiffness and reduced-motion instant settle with `motion`.
+    pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
+        self.reduced = motion.reduced || motion.state_ms == 0;
+        self.spring.set_config(motion.spring_config());
+        if self.reduced && self.spring.is_settling() {
+            self.spring.cancel(now);
         }
     }
 
     #[inline]
-    pub fn current_height(&self) -> u16 {
-        let h = if self.dragging {
-            self.drag_start_h.saturating_sub(self.drag_offset_y)
-        } else {
-            self.spring.value()
-        };
-        let hi = self
-            .spring
+    fn max_detent(&self) -> i32 {
+        self.spring
             .detents()
             .iter()
             .copied()
             .max()
             .unwrap_or(0)
-            .max(0);
-        h.clamp(0, hi) as u16
+            .max(0)
+    }
+
+    #[inline]
+    fn damped_height(raw_h: i32, max_h: i32) -> i32 {
+        if raw_h <= 0 {
+            0
+        } else if raw_h <= max_h {
+            raw_h
+        } else {
+            let over = raw_h - max_h;
+            let cap = (max_h / 5).max(12);
+            max_h.saturating_add((over / 4).min(cap))
+        }
+    }
+
+    fn settle_detent(&mut self, idx: usize, now: InstantMs) {
+        if DETENTS == 0 {
+            return;
+        }
+        let clamped = idx.min(DETENTS - 1);
+        self.spring.snap_to(clamped, now);
+        if self.reduced {
+            self.spring.set_drag(self.spring.detents()[clamped]);
+        }
+    }
+
+    #[inline]
+    pub fn current_height(&self) -> u16 {
+        let max_h = self.max_detent();
+        let h = if self.dragging {
+            Self::damped_height(self.drag_start_h.saturating_sub(self.drag_offset_y), max_h)
+        } else {
+            let cap = max_h.saturating_add((max_h / 5).max(12));
+            self.spring.value().clamp(0, cap)
+        };
+        h.max(0) as u16
     }
 
     #[inline]
     pub const fn is_visible(&self) -> bool {
-        self.open || self.spring.is_settling() || self.spring.value() > 0
+        self.open
+            || self.dragging
+            || self.grabbed
+            || self.spring.is_settling()
+            || self.spring.value() > 0
     }
 
     pub fn open_detent(&mut self, detent_idx: usize, now: InstantMs) {
@@ -414,45 +464,67 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         let target = detent_idx.min(DETENTS - 1);
         self.open = target > 0;
         self.dragging = false;
-        self.last_step_dy = 0;
-        self.spring.snap_to(target, now);
+        self.grabbed = false;
+        self.vel_px_s = 0;
+        self.settle_detent(target, now);
     }
 
     pub fn close(&mut self, now: InstantMs) {
         self.open = false;
         self.dragging = false;
-        self.last_step_dy = 0;
-        self.spring.snap_to(0, now);
+        self.grabbed = false;
+        self.vel_px_s = 0;
+        self.settle_detent(0, now);
     }
 
-    /// Drag the sheet vertically from its top handle (`ev.delta` is cumulative relative to gesture start)
+    /// Drag the sheet vertically from its handle or body (`ev.delta` is cumulative relative to gesture start)
     /// and release onto the nearest detent with velocity.
     pub fn handle_pointer(&mut self, ev: PointerEvent, now: InstantMs) -> Change {
+        let max_h = self.max_detent();
         match ev.phase {
             PointerPhase::Down => {
+                let _ = self.spring.grab_at(now);
+                self.grabbed = false;
+                self.moved = ev.delta.y.abs() >= 4;
+                let start_h = self.spring.value().max(0);
                 self.dragging = true;
-                self.drag_start_h = i32::from(self.current_height());
+                self.drag_start_h = start_h;
                 self.drag_offset_y = ev.delta.y;
                 self.last_delta_y = ev.delta.y;
-                self.last_step_dy = 0;
-                if ev.delta.y != 0 {
-                    let h = i32::from(self.current_height());
-                    self.spring.set_drag(h);
-                    Change::View
-                } else {
-                    Change::Unchanged
-                }
+                self.last_move_ms = now;
+                self.vel_px_s = 0;
+                let h = Self::damped_height(start_h.saturating_sub(ev.delta.y), max_h);
+                self.spring.set_drag(h);
+                Change::View
             }
             PointerPhase::Move => {
                 if !self.dragging {
+                    let _ = self.spring.grab_at(now);
                     self.dragging = true;
-                    self.drag_start_h = i32::from(self.current_height());
+                    self.grabbed = false;
+                    self.moved = false;
+                    self.drag_start_h = self.spring.value().max(0);
                     self.last_delta_y = 0;
-                    self.last_step_dy = 0;
+                    self.last_move_ms = now;
+                    self.vel_px_s = 0;
+                }
+                if ev.delta.y.abs() >= 4 {
+                    self.moved = true;
                 }
                 let dy = ev.delta.y.saturating_sub(self.last_delta_y);
                 if dy != 0 {
-                    self.last_step_dy = dy;
+                    let dt = now.saturating_sub(self.last_move_ms).clamp(4, 120) as i32;
+                    let inst_vel = ((-dy) * 1000) / dt;
+                    self.vel_px_s = if self.vel_px_s == 0
+                        || now.saturating_sub(self.last_move_ms) > Self::RELEASE_WINDOW_MS
+                    {
+                        inst_vel
+                    } else {
+                        (self.vel_px_s + inst_vel * 2) / 3
+                    };
+                    self.last_move_ms = now;
+                } else if now.saturating_sub(self.last_move_ms) > Self::RELEASE_WINDOW_MS {
+                    self.vel_px_s = 0;
                 }
                 self.last_delta_y = ev.delta.y;
                 self.drag_offset_y = ev.delta.y;
@@ -461,33 +533,60 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                 Change::View
             }
             PointerPhase::Up => {
+                let was_dragging = self.dragging;
+                let was_moved = self.moved || ev.delta.y.abs() >= 4;
                 self.dragging = false;
+                self.grabbed = false;
+                self.moved = false;
+                if !was_dragging && ev.delta.y == 0 && !self.is_visible() {
+                    return Change::Unchanged;
+                }
+                if !was_moved {
+                    let idx = self.spring.active_detent();
+                    self.spring.release_to(idx, 0, now);
+                    if self.reduced {
+                        self.spring.set_drag(self.spring.detents()[idx]);
+                    }
+                    self.open = idx > 0;
+                    self.vel_px_s = 0;
+                    return Change::View;
+                }
                 let final_dy = ev.delta.y.saturating_sub(self.last_delta_y);
-                let fling_dy = if final_dy.abs() >= 4 {
-                    final_dy
-                } else if ev.delta.y.abs() >= 18 && self.last_step_dy.abs() >= 4 {
-                    self.last_step_dy
+                let vel = if final_dy != 0 {
+                    let dt = now.saturating_sub(self.last_move_ms).clamp(8, 120) as i32;
+                    ((-final_dy) * 1000) / dt
+                } else if now.saturating_sub(self.last_move_ms) <= Self::RELEASE_WINDOW_MS {
+                    self.vel_px_s
                 } else {
                     0
                 };
                 self.drag_offset_y = ev.delta.y;
-                let h = self.drag_start_h.saturating_sub(self.drag_offset_y);
+                let h = Self::damped_height(
+                    self.drag_start_h.saturating_sub(self.drag_offset_y),
+                    max_h,
+                );
                 self.spring.set_drag(h);
-                // Dragging upward (`fling_dy < 0`) increases height (`vel > 0`).
-                let vel = (-fling_dy).saturating_mul(60);
-                let idx = self.spring.release(vel, now);
-                self.spring.snap_to(idx, now);
+                let fling_vel = if vel.abs() >= 180 { vel } else { 0 };
+                let idx = self.spring.release(fling_vel, now);
+                if self.reduced {
+                    self.spring.set_drag(self.spring.detents()[idx]);
+                }
                 self.open = idx > 0;
-                self.last_step_dy = 0;
+                self.vel_px_s = 0;
                 Change::View
             }
             PointerPhase::Cancel => {
                 self.dragging = false;
+                self.grabbed = false;
                 self.drag_offset_y = 0;
                 self.last_delta_y = 0;
-                self.last_step_dy = 0;
-                let idx = self.spring.active_detent();
-                self.spring.snap_to(idx, now);
+                self.vel_px_s = 0;
+                let idx = if self.open {
+                    self.spring.active_detent().max(usize::from(DETENTS > 1))
+                } else {
+                    0
+                };
+                self.settle_detent(idx, now);
                 Change::View
             }
         }
@@ -509,20 +608,62 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                 self.close(now);
                 Change::View
             }
-            ActionKind::Activate if action.key == handle_key && self.open => {
-                let cur = self.spring.active_detent().max(1);
+            ActionKind::Activate if action.key == handle_key && self.is_visible() => {
+                let cur = if self.open {
+                    self.spring.active_detent().max(1)
+                } else {
+                    0
+                };
                 let next = if cur + 1 < DETENTS { cur + 1 } else { 1 };
                 self.open_detent(next, now);
                 Change::View
             }
-            ActionKind::Adjust(delta) if delta != 0 && self.open && action.key == handle_key => {
-                let cur = self.spring.active_detent() as isize;
+            ActionKind::Adjust(delta)
+                if delta != 0 && self.is_visible() && action.key == handle_key =>
+            {
+                let cur = if self.open {
+                    self.spring.active_detent() as isize
+                } else {
+                    0
+                };
                 let next = (cur + if delta > 0 { 1 } else { -1 }).clamp(0, DETENTS as isize - 1);
                 self.open_detent(next as usize, now);
                 Change::View
             }
             _ => Change::Unchanged,
         }
+    }
+
+    /// Convenience handle-action wrapper using `[base, base.sub(1), base.sub(2)]` keys.
+    pub fn handle_action_with_base(
+        &mut self,
+        base: Key,
+        action: UiAction,
+        now: InstantMs,
+    ) -> Change {
+        self.handle_action(base, base.sub(2), action, now)
+    }
+
+    /// Single-base-key convenience wrapper around [`BottomSheet::view`] (`base`, `base.sub(1)`, `base.sub(2)`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn view_with_base<F>(
+        &self,
+        ui: &mut Children<'_, '_>,
+        base: Key,
+        viewport_width: u16,
+        theme: impl core::borrow::Borrow<Theme>,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    {
+        self.view(
+            ui,
+            [base, base.sub(1), base.sub(2)],
+            viewport_width,
+            theme,
+            f,
+        )
     }
 
     /// Mount the sheet inside an overlay whose width adapts to narrow (`240px`) and wide (`800px`) screens.
@@ -539,15 +680,26 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
     {
         let theme = theme.borrow();
-        if !ui.optional(self.is_visible()) {
+        let visible = self.is_visible();
+        if !ui.optional(visible) {
             return Ok(());
         }
         let raw_h = self.current_height();
         let micro = theme.density.control_height <= 18;
-        let min_h = u16::from(theme.density.card_pad)
+        let pad_floor = u16::from(theme.density.card_pad)
             .saturating_mul(2)
-            .saturating_add(if micro { 8 } else { 12 })
-            .max(if micro { 16 } else { 24 });
+            .saturating_add(if micro { 12 } else { 24 });
+        let ref_h = self
+            .spring
+            .detents()
+            .get(1)
+            .copied()
+            .filter(|&d| d > 0)
+            .unwrap_or_else(|| self.max_detent().max(1));
+        // Keep a comfortable minimum card height so inner labels/buttons are never crushed while sliding off-screen.
+        let min_h = ((ref_h * 3) / 5)
+            .clamp(i32::from(pad_floor), ref_h)
+            .min(i32::from(u16::MAX)) as u16;
         let h = u32::from(raw_h.max(min_h));
         let slide_down = (i32::from(min_h) - i32::from(raw_h)).max(0) as i16;
         let panel_w = if viewport_width >= 480 {
@@ -560,22 +712,6 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         } else {
             OverlayPolicy::Modeless
         };
-        let ref_h = i32::from(
-            self.spring
-                .detents()
-                .get(1)
-                .copied()
-                .filter(|&d| d > 0)
-                .unwrap_or_else(|| {
-                    self.spring
-                        .detents()
-                        .iter()
-                        .copied()
-                        .max()
-                        .unwrap_or(1)
-                        .max(1)
-                }),
-        );
         let scrim_alpha = if matches!(self.policy, OverlayPolicy::Modeless) {
             0
         } else {
@@ -588,7 +724,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         let backdrop = NodeProps {
             width: Length::Fill(1),
             height: Length::Fill(1),
-            enabled: self.open,
+            enabled: visible,
             stack_align: StackAlign::BottomCenter,
             overlay_color: theme.overlay,
             overlay_alpha: scrim_alpha,
@@ -607,7 +743,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                     border_width: theme.shape.border_width.max(1),
                     radius: theme.shape.radius_lg,
                     align_cross: Align::Center,
-                    ..NodeProps::new()
+                    ..NodeProps::new().input(InputSpec::PAN_Y)
                 },
                 |panel| {
                     panel.button(
@@ -623,13 +759,10 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                             focus_color: theme.focus,
                             focus_ring: theme.interaction.focus,
                             radius: if theme.is_monochrome() { 2 } else { 6 },
-                            pointer_capture: PointerCaptureMode::LockY,
-                            focusable: true,
-                            clickable: true,
-                            editable: true,
-                            ..NodeProps::new()
+                            ..NodeProps::new().input(InputSpec::HANDLE_Y)
                         },
                     )?;
+                    panel.set_hit_slop(keys[2], if micro { 8 } else { 12 })?;
                     f(panel)
                 },
             )?;
@@ -654,9 +787,40 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
 }
 
 impl<const DETENTS: usize> Animation for BottomSheet<DETENTS> {
+    fn grab(&mut self, now: InstantMs) -> bool {
+        if !self.is_visible() {
+            return false;
+        }
+        let changed = self.spring.grab_at(now);
+        self.grabbed = true;
+        changed
+    }
+
+    fn release_grab(&mut self, now: InstantMs) -> bool {
+        if !self.grabbed {
+            return false;
+        }
+        self.grabbed = false;
+        if self.dragging || self.spring.is_settling() {
+            return false;
+        }
+        let idx = if self.open {
+            self.spring.active_detent().max(usize::from(DETENTS > 1))
+        } else {
+            0
+        };
+        let prev = self.spring.value();
+        self.settle_detent(idx, now);
+        self.spring.is_settling() || self.spring.value() != prev
+    }
+
     fn advance(&mut self, now: InstantMs) -> bool {
         let changed = self.spring.advance(now);
-        if !self.spring.is_settling() && self.spring.active_detent() == 0 {
+        if !self.dragging
+            && !self.grabbed
+            && !self.spring.is_settling()
+            && self.spring.active_detent() == 0
+        {
             self.open = false;
         }
         changed
@@ -669,7 +833,8 @@ impl<const DETENTS: usize> Animation for BottomSheet<DETENTS> {
     fn cancel(&mut self, now: InstantMs) {
         self.spring.cancel(now);
         self.dragging = false;
-        self.last_step_dy = 0;
+        self.grabbed = false;
+        self.vel_px_s = 0;
         if self.spring.active_detent() == 0 {
             self.open = false;
         }
@@ -685,9 +850,20 @@ pub struct NavigationDrawer {
     pub breakpoint_w: u16,
     pub drawer_w: u16,
     pub slide: SpringDetents<2>,
+    drag_start_x: i32,
+    drag_offset_x: i32,
+    last_delta_x: i32,
+    last_move_ms: InstantMs,
+    vel_px_s: i32,
+    dragging: bool,
+    grabbed: bool,
+    moved: bool,
+    reduced: bool,
 }
 
 impl NavigationDrawer {
+    const RELEASE_WINDOW_MS: u64 = 100;
+
     #[inline]
     pub const fn new(drawer_w: u16, breakpoint_w: u16) -> Self {
         let w = if drawer_w < 72 { 72 } else { drawer_w };
@@ -697,6 +873,24 @@ impl NavigationDrawer {
             breakpoint_w,
             drawer_w: w,
             slide: SpringDetents::new([0, w as i32], 0),
+            drag_start_x: 0,
+            drag_offset_x: 0,
+            last_delta_x: 0,
+            last_move_ms: InstantMs(0),
+            vel_px_s: 0,
+            dragging: false,
+            grabbed: false,
+            moved: false,
+            reduced: false,
+        }
+    }
+
+    /// Synchronize slide spring stiffness and reduced-motion instant settle with `motion`.
+    pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
+        self.reduced = motion.reduced || motion.state_ms == 0;
+        self.slide.set_config(motion.spring_config());
+        if self.reduced && self.slide.is_settling() {
+            self.slide.cancel(now);
         }
     }
 
@@ -706,13 +900,151 @@ impl NavigationDrawer {
     }
 
     #[inline]
+    pub fn current_open_px(&self) -> i32 {
+        let hi = i32::from(self.drawer_w.max(1));
+        if self.dragging {
+            (self.drag_start_x.saturating_add(self.drag_offset_x)).clamp(0, hi)
+        } else {
+            self.slide.value().clamp(0, hi)
+        }
+    }
+
+    #[inline]
     pub const fn is_visible(&self) -> bool {
-        self.open || self.slide.is_settling() || self.slide.value() > 0
+        self.open
+            || self.dragging
+            || self.grabbed
+            || self.slide.is_settling()
+            || self.slide.value() > 0
     }
 
     pub fn set_open(&mut self, open: bool, now: InstantMs) {
         self.open = open;
-        self.slide.snap_to(usize::from(open), now);
+        self.dragging = false;
+        self.grabbed = false;
+        self.vel_px_s = 0;
+        let idx = usize::from(open);
+        self.slide.snap_to(idx, now);
+        if self.reduced {
+            self.slide.set_drag(self.slide.detents()[idx]);
+        }
+    }
+
+    /// Drag the drawer horizontally (either pulling open from a left-edge pan sensor or dragging the
+    /// open/closing panel leftward) and release onto `[0, drawer_w]` with velocity.
+    pub fn handle_pointer(&mut self, ev: PointerEvent, now: InstantMs) -> Change {
+        let hi = i32::from(self.drawer_w.max(1));
+        match ev.phase {
+            PointerPhase::Down => {
+                let _ = self.slide.grab_at(now);
+                self.grabbed = false;
+                self.moved = ev.delta.x.abs() >= 4;
+                let start_x = self.slide.value().clamp(0, hi);
+                self.dragging = true;
+                self.drag_start_x = start_x;
+                self.drag_offset_x = ev.delta.x;
+                self.last_delta_x = ev.delta.x;
+                self.last_move_ms = now;
+                self.vel_px_s = 0;
+                let cur = (start_x.saturating_add(ev.delta.x)).clamp(0, hi);
+                self.slide.set_drag(cur);
+                if self.moved && cur > 0 && !self.open {
+                    self.open = true;
+                }
+                Change::View
+            }
+            PointerPhase::Move => {
+                if !self.dragging {
+                    let _ = self.slide.grab_at(now);
+                    self.dragging = true;
+                    self.grabbed = false;
+                    self.moved = false;
+                    self.drag_start_x = self.slide.value().clamp(0, hi);
+                    self.last_delta_x = 0;
+                    self.last_move_ms = now;
+                    self.vel_px_s = 0;
+                }
+                if ev.delta.x.abs() >= 4 {
+                    self.moved = true;
+                }
+                let dx = ev.delta.x.saturating_sub(self.last_delta_x);
+                if dx != 0 {
+                    let dt = now.saturating_sub(self.last_move_ms).clamp(4, 120) as i32;
+                    let inst_vel = (dx * 1000) / dt;
+                    self.vel_px_s = if self.vel_px_s == 0
+                        || now.saturating_sub(self.last_move_ms) > Self::RELEASE_WINDOW_MS
+                    {
+                        inst_vel
+                    } else {
+                        (self.vel_px_s + inst_vel * 2) / 3
+                    };
+                    self.last_move_ms = now;
+                } else if now.saturating_sub(self.last_move_ms) > Self::RELEASE_WINDOW_MS {
+                    self.vel_px_s = 0;
+                }
+                self.last_delta_x = ev.delta.x;
+                self.drag_offset_x = ev.delta.x;
+                let cur = self.current_open_px();
+                self.slide.set_drag(cur);
+                if cur > 0 && !self.open {
+                    self.open = true;
+                }
+                Change::View
+            }
+            PointerPhase::Up => {
+                let was_dragging = self.dragging;
+                let was_moved = self.moved || ev.delta.x.abs() >= 4;
+                self.dragging = false;
+                self.grabbed = false;
+                self.moved = false;
+                if !was_dragging && ev.delta.x == 0 && !self.is_visible() {
+                    return Change::Unchanged;
+                }
+                if !was_moved {
+                    let idx = self.slide.active_detent();
+                    self.slide.release_to(idx, 0, now);
+                    if self.reduced {
+                        self.slide.set_drag(self.slide.detents()[idx]);
+                    }
+                    self.open = idx > 0;
+                    self.vel_px_s = 0;
+                    return Change::View;
+                }
+                let final_dx = ev.delta.x.saturating_sub(self.last_delta_x);
+                let vel = if final_dx != 0 {
+                    let dt = now.saturating_sub(self.last_move_ms).clamp(8, 120) as i32;
+                    (final_dx * 1000) / dt
+                } else if now.saturating_sub(self.last_move_ms) <= Self::RELEASE_WINDOW_MS {
+                    self.vel_px_s
+                } else {
+                    0
+                };
+                self.drag_offset_x = ev.delta.x;
+                let cur = (self.drag_start_x.saturating_add(self.drag_offset_x)).clamp(0, hi);
+                self.slide.set_drag(cur);
+                let fling_vel = if vel.abs() >= 180 { vel } else { 0 };
+                let idx = self.slide.release(fling_vel, now);
+                if self.reduced {
+                    self.slide.set_drag(self.slide.detents()[idx]);
+                }
+                self.open = idx > 0;
+                self.vel_px_s = 0;
+                Change::View
+            }
+            PointerPhase::Cancel => {
+                self.dragging = false;
+                self.grabbed = false;
+                self.drag_offset_x = 0;
+                self.last_delta_x = 0;
+                self.vel_px_s = 0;
+                let idx = usize::from(self.open);
+                self.slide.snap_to(idx, now);
+                if self.reduced {
+                    self.slide.set_drag(self.slide.detents()[idx]);
+                }
+                Change::View
+            }
+        }
     }
 
     /// Map item activation, light-dismiss/back close, and rotary selection changes.
@@ -785,13 +1117,115 @@ impl NavigationDrawer {
                     icon,
                     text_align: TextAlign::Start,
                     checked: is_sel,
-                    focusable: true,
-                    clickable: true,
-                    ..NodeProps::new()
+                    ..NodeProps::new().input(InputSpec::TRIGGER)
                 },
             )?;
         }
         Ok(())
+    }
+
+    /// Handle actions emitted from a [`NavigationDrawer::view_with_base`] tree rooted at `base`.
+    pub fn handle_action_with_base(
+        &mut self,
+        base: Key,
+        items: &[(Key, TextRef, IconKind)],
+        action: UiAction,
+        now: InstantMs,
+    ) -> Change {
+        self.handle_action(base.sub(1), items, action, now)
+    }
+
+    /// Single-base-key convenience wrapper around [`NavigationDrawer::view`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn view_with_base<F>(
+        &self,
+        ui: &mut Children<'_, '_>,
+        base: Key,
+        items: &[(Key, TextRef, IconKind)],
+        viewport_width: u16,
+        theme: impl core::borrow::Borrow<Theme>,
+        content: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    {
+        self.view(
+            ui,
+            [base, base.sub(1), base.sub(2), base.sub(3)],
+            items,
+            viewport_width,
+            theme,
+            content,
+        )
+    }
+
+    /// Render a standalone modal navigation drawer overlay (`keys`: `[overlay_key, panel_key]`)
+    /// with horizontal drag-to-close capture, fading scrim, and mid-slide grab recovery.
+    pub fn modal_view<F>(
+        &self,
+        ui: &mut Children<'_, '_>,
+        keys: [Key; 2],
+        panel_w: u32,
+        theme: impl core::borrow::Borrow<Theme>,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    {
+        let theme = theme.borrow();
+        let show_drawer = self.is_visible();
+        if !ui.optional(show_drawer) {
+            return Ok(());
+        }
+        let drawer_max = i32::from(self.drawer_w.max(1));
+        let slide_val = self.current_open_px();
+        let open_px = (slide_val * panel_w as i32 / drawer_max).clamp(0, panel_w as i32);
+        let dx = (open_px - panel_w as i32) as i16;
+        let policy = if self.open {
+            OverlayPolicy::LightDismiss
+        } else {
+            OverlayPolicy::Modeless
+        };
+        let overlay_alpha =
+            scaled_scrim_alpha(theme.interaction.modal_scrim_alpha, slide_val, drawer_max);
+        ui.overlay(
+            keys[0],
+            policy,
+            NodeProps {
+                width: Length::Fill(1),
+                height: Length::Fill(1),
+                enabled: show_drawer,
+                stack_align: StackAlign::CenterStart,
+                overlay_color: theme.overlay,
+                overlay_alpha,
+                ..NodeProps::new()
+            },
+            |ov| {
+                ov.column(
+                    keys[1],
+                    NodeProps {
+                        width: Length::Px(panel_w),
+                        height: Length::Fill(1),
+                        padding: EdgeInsets::all(theme.density.card_pad),
+                        gap: theme.spacing,
+                        bg: Some(theme.colors.surface_floating),
+                        border_color: Some(theme.colors.border_strong),
+                        border_width: theme.shape.border_width.max(1),
+                        align_cross: Align::Stretch,
+                        ..NodeProps::new().input(InputSpec::PAN_X)
+                    },
+                    f,
+                )?;
+                if dx != 0 {
+                    ov.set_offset(keys[1], dx, 0)?;
+                }
+                let eff = floating_surface(theme, None);
+                if eff.shadow.is_some() {
+                    ov.decorate(keys[1], eff)?;
+                }
+                Ok(())
+            },
+        )
     }
 
     /// Render a responsive layout: side-by-side persistent drawer on wide viewports, or
@@ -867,72 +1301,56 @@ impl NavigationDrawer {
                         },
                         content,
                     )?;
-                    let show_drawer = self.is_visible();
-                    if stack.optional(show_drawer) {
-                        let drawer_max = i32::from(self.drawer_w.max(1));
-                        let slide_val = self.slide.value().clamp(0, drawer_max);
-                        let open_px =
-                            (slide_val * panel_w as i32 / drawer_max).clamp(0, panel_w as i32);
-                        let dx = (open_px - panel_w as i32) as i16;
-                        let policy = if self.open {
-                            OverlayPolicy::LightDismiss
-                        } else {
-                            OverlayPolicy::Modeless
-                        };
-                        let overlay_alpha = scaled_scrim_alpha(
-                            theme.interaction.modal_scrim_alpha,
-                            slide_val,
-                            drawer_max,
-                        );
-                        stack.overlay(
-                            keys[1],
-                            policy,
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Fill(1),
-                                enabled: self.open,
-                                stack_align: StackAlign::CenterStart,
-                                overlay_color: theme.overlay,
-                                overlay_alpha,
-                                ..NodeProps::new()
-                            },
-                            |ov| {
-                                ov.column(
-                                    keys[2],
-                                    NodeProps {
-                                        width: Length::Px(panel_w),
-                                        height: Length::Fill(1),
-                                        padding: EdgeInsets::all(theme.density.card_pad),
-                                        gap: theme.spacing,
-                                        bg: Some(theme.colors.surface_floating),
-                                        border_color: Some(theme.colors.border_strong),
-                                        border_width: theme.shape.border_width.max(1),
-                                        align_cross: Align::Stretch,
-                                        ..NodeProps::new()
-                                    },
-                                    |drawer| self.build_items(drawer, items, theme),
-                                )?;
-                                if dx != 0 {
-                                    ov.set_offset(keys[2], dx, 0)?;
-                                }
-                                let eff = floating_surface(theme, None);
-                                if eff.shadow.is_some() {
-                                    ov.decorate(keys[2], eff)?;
-                                }
-                                Ok(())
-                            },
-                        )?;
-                    }
-                    Ok(())
+                    self.modal_view(stack, [keys[1], keys[2]], panel_w, theme, |drawer| {
+                        self.build_items(drawer, items, theme)
+                    })
                 },
-            )
+            )?;
+            if !self.open {
+                ui.set_edge_pan(keys[0], EdgeMask::LEFT, 12)?;
+            }
+            Ok(())
         }
     }
 }
 
 impl Animation for NavigationDrawer {
+    fn grab(&mut self, now: InstantMs) -> bool {
+        if !self.is_visible() {
+            return false;
+        }
+        let changed = self.slide.grab_at(now);
+        self.grabbed = true;
+        changed
+    }
+
+    fn release_grab(&mut self, now: InstantMs) -> bool {
+        if !self.grabbed {
+            return false;
+        }
+        self.grabbed = false;
+        if self.dragging || self.slide.is_settling() {
+            return false;
+        }
+        let idx = usize::from(self.open);
+        let prev = self.slide.value();
+        self.slide.snap_to(idx, now);
+        if self.reduced {
+            self.slide.set_drag(self.slide.detents()[idx]);
+        }
+        self.slide.is_settling() || self.slide.value() != prev
+    }
+
     fn advance(&mut self, now: InstantMs) -> bool {
-        self.slide.advance(now)
+        let changed = self.slide.advance(now);
+        if !self.dragging
+            && !self.grabbed
+            && !self.slide.is_settling()
+            && self.slide.active_detent() == 0
+        {
+            self.open = false;
+        }
+        changed
     }
 
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
@@ -941,5 +1359,11 @@ impl Animation for NavigationDrawer {
 
     fn cancel(&mut self, now: InstantMs) {
         self.slide.cancel(now);
+        self.dragging = false;
+        self.grabbed = false;
+        self.vel_px_s = 0;
+        if self.slide.active_detent() == 0 {
+            self.open = false;
+        }
     }
 }

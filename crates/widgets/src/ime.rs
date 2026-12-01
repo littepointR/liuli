@@ -1,5 +1,3 @@
-use core::borrow::Borrow;
-
 use liuli::prelude::*;
 use liuli::text::Lf4Font;
 
@@ -1550,12 +1548,11 @@ pub fn text_box_with_focus<const CAP: usize>(
             font: theme.font,
             width: Length::Fill(1),
             height: Length::Px(h),
-            pointer_capture: PointerCaptureMode::Free,
             checked: active,
-            clickable: true,
-            focusable: true,
+            monochrome: Some(theme.is_monochrome()),
             style_source: theme.source.declared(),
             ..NodeProps::new()
+                .input(InputSpec::TRIGGER.with_pointer_capture(PointerCaptureMode::Free))
         },
     )?;
     ui.set_custom_rev(key, editor.revision())
@@ -1564,10 +1561,8 @@ pub fn text_box_with_focus<const CAP: usize>(
 /// Paint a `TextBox` (border, scrolled display text, preedit underline, and 2 px focus caret).
 pub fn paint_text_box<const CAP: usize>(
     editor: &FixedTextEditor<CAP>,
-    _placeholder: &str,
     props: &StoredProps,
     state: PaintState,
-    font: Option<&Lf4Font<'_>>,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
@@ -1599,12 +1594,13 @@ pub fn paint_text_box<const CAP: usize>(
         return Ok(());
     }
 
-    let line_h = font.map_or(16, |f| f.line_height().max(8).min(inner.h));
+    let font = props.font();
+    let line_h = canvas.line_height(font).max(8).min(inner.h);
     let text_y = inner.y + ((inner.h.saturating_sub(line_h)) / 2) as i32;
 
     canvas.push_clip(inner);
     if editor.is_empty() {
-        let placeholder_col = if crate::canvas_ext::is_high_contrast_mono(bg, props.fg) {
+        let placeholder_col = if canvas.is_monochrome() {
             props.fg
         } else {
             blend_muted(props.fg, bg)
@@ -1619,7 +1615,28 @@ pub fn paint_text_box<const CAP: usize>(
             canvas.fill(Rect::new(inner.x, text_y, 2, line_h.min(18)), props.accent)?;
         }
     } else {
-        let (total_w, pre_start_x, pre_end_x, caret_x) = measure_editor_spans(editor, font);
+        let mut tmp = [0u8; MAX_DISPLAY_BYTES];
+        let (disp, pre_start_b, pre_end_b, caret_b) = editor.format_display(&mut tmp);
+        let measure_span = |s: &str| -> i32 {
+            canvas
+                .measure_text_full(
+                    font,
+                    s,
+                    u32::MAX / 4,
+                    1,
+                    EllipsisMode::None,
+                    TextAlign::Start,
+                    WrapMode::None,
+                    0,
+                    0,
+                )
+                .size
+                .width as i32
+        };
+        let pre_start_x = measure_span(&disp[..pre_start_b]);
+        let pre_end_x = measure_span(&disp[..pre_end_b]);
+        let caret_x = measure_span(&disp[..caret_b]);
+        let total_w = measure_span(disp);
         let scroll_x = (caret_x + 3 - inner.w as i32).max(0);
 
         let draw_w = (total_w.max(0) as u32).saturating_add(16).max(inner.w);
@@ -1693,20 +1710,19 @@ pub fn soft_keyboard(
     ui.custom(
         key,
         NodeProps {
-            bg: Some(theme.background),
+            bg: Some(theme.surface),
             fg: theme.text,
             accent: theme.accent,
             focus_color: theme.focus,
             border_color: Some(theme.border),
-            radius: theme.shape.radius_md,
+            border_width: theme.shape.border_width,
+            radius: theme.shape.radius_sm,
             font: FontId::Small12,
             width: Length::Fill(1),
             height: Length::Px(height.into()),
-            pointer_capture: PointerCaptureMode::Free,
-            clickable: true,
-            focusable: false,
+            monochrome: Some(theme.is_monochrome()),
             style_source: theme.source.declared(),
-            ..NodeProps::new()
+            ..NodeProps::new().input(InputSpec::POINTER_FREE.with_clickable(true))
         },
     )?;
     ui.set_custom_rev(key, state.revision())
@@ -2214,35 +2230,46 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
 pub fn paint_soft_keyboard<D: ImeDict>(
     state: &ImeState,
     dict: &D,
-    _props: &StoredProps,
-    theme: impl Borrow<Theme>,
+    props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
-    let theme = theme.borrow();
     let sz = canvas.size();
+    let surface = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    let border_col = props.border_color().unwrap_or(props.fg);
+    let mono = canvas.is_monochrome();
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
-        theme.surface,
-        theme.shape.radius_sm,
-        Some(theme.border),
-        theme.shape.border_width,
+        surface,
+        props.radius,
+        props.border_color(),
+        props.border_width,
     )?;
 
-    let key_r = if theme.is_monochrome() {
-        theme.shape.radius_sm.min(1)
+    let key_r = if mono { props.radius.min(1) } else { 4 };
+    let on_accent = crate::canvas_ext::contrast_text_on(props.accent, props.fg, surface);
+    let on_focus = crate::canvas_ext::contrast_text_on(props.focus_color, surface, props.fg);
+    let secondary_bg = if mono {
+        surface
     } else {
-        4
+        mix_rgb565(surface, props.fg, 22)
+    };
+    let normal_bg = if mono {
+        surface
+    } else {
+        mix_rgb565(surface, props.fg, 44)
     };
     emit_keyboard_layout(state, dict, sz, None, |btn| {
         let is_pressed = state.pressed_action == Some(btn.action);
         let (bg, fg, border) = if is_pressed {
-            (theme.focus, theme.colors.background, Some(theme.focus))
+            (props.focus_color, on_focus, Some(props.focus_color))
         } else if btn.accent {
-            (theme.accent, theme.on_accent, None)
+            (props.accent, on_accent, None)
         } else if btn.secondary {
-            (theme.surface_alt, theme.text, Some(theme.border))
+            (secondary_bg, props.fg, Some(border_col))
         } else {
-            (theme.colors.surface_raised, theme.text, Some(theme.border))
+            (normal_bg, props.fg, Some(border_col))
         };
         canvas.rounded_rect(
             btn.rect,

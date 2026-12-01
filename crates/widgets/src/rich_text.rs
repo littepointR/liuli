@@ -1,7 +1,7 @@
 use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
 
-use crate::canvas_ext::{contrast_text_on, is_high_contrast_mono};
+use crate::canvas_ext::contrast_text_on;
 use crate::{Theme, ViewportClass};
 
 /// Inline styled fragment for [`paint_rich_text`], [`paint_rich_text_with`], and [`measure_rich_text`].
@@ -112,14 +112,13 @@ impl<'a> TextSpan<'a> {
     }
 }
 
-/// Wrapping, alignment, ellipsis, and monochrome options for [`paint_rich_text_with`] and [`measure_rich_text`].
+/// Wrapping, alignment, and ellipsis options for [`paint_rich_text_with`] and [`measure_rich_text`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct RichTextOptions {
     /// Maximum wrapped lines (`0` = unlimited).
     pub max_lines: u8,
     pub ellipsis: bool,
     pub line_gap: u8,
-    pub mono: bool,
     pub align: TextAlign,
     pub wrap: WrapMode,
 }
@@ -129,7 +128,6 @@ impl RichTextOptions {
         max_lines: 0,
         ellipsis: false,
         line_gap: 2,
-        mono: false,
         align: TextAlign::Start,
         wrap: WrapMode::Word,
     };
@@ -144,12 +142,6 @@ impl RichTextOptions {
     #[inline]
     pub const fn with_line_gap(mut self, line_gap: u8) -> Self {
         self.line_gap = line_gap;
-        self
-    }
-
-    #[inline]
-    pub const fn with_mono(mut self, mono: bool) -> Self {
-        self.mono = mono;
         self
     }
 
@@ -188,7 +180,8 @@ pub fn rich_text(
             .height(Length::Px(u32::from(min_h)))
             .fg(theme.text)
             .accent(theme.accent)
-            .font(theme.font),
+            .font(theme.font)
+            .monochrome(theme.is_monochrome()),
     )
 }
 
@@ -740,7 +733,7 @@ pub fn paint_rich_text_with(
     let container_bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let mono = opts.mono || is_high_contrast_mono(container_bg, props.fg);
+    let mono = canvas.is_monochrome();
 
     struct MetricsWrap<'a, 'b>(&'a WidgetCanvas<'b>);
     impl RichMetrics for MetricsWrap<'_, '_> {
@@ -795,7 +788,7 @@ pub fn paint_rich_text_with(
         for (pi, p) in pieces[..cnt].iter().enumerate() {
             let span = spans[usize::from(p.span_idx)];
             let font = span.font.unwrap_or(default_font);
-            let span_fg = if opts.mono {
+            let span_fg = if mono {
                 props.fg
             } else {
                 span.color.unwrap_or(props.fg)
@@ -813,19 +806,19 @@ pub fn paint_rich_text_with(
 
             let raw_txt = &span.text[usize::from(p.b_start)..usize::from(p.b_start + p.b_len)];
             let draw_fg = if p.is_pill {
-                let fill = if opts.mono {
+                let fill = if mono {
                     span.bg.map(|_| props.accent)
                 } else {
-                    span.bg.or(if mono { Some(props.accent) } else { None })
+                    span.bg
                 };
-                let b_col = if opts.mono {
+                let b_col = if mono {
                     if span.border.is_some() || span.bg.is_some() {
                         Some(props.fg)
                     } else {
                         None
                     }
                 } else {
-                    span.border.or(if mono { Some(props.fg) } else { None })
+                    span.border
                 };
                 if let Some(bg_col) = fill {
                     canvas.rounded_rect(

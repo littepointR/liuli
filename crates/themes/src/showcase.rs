@@ -5,7 +5,8 @@
 use crate::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3, mono};
 use liuli::prelude::*;
 use liuli_widgets::{
-    FixedTextEditor, Theme, paint_text_box, rgb8, tabs_in_columns, text_box_with_focus,
+    FixedTextEditor, Theme, paint_text_box, rgb8, tabs_in_columns, text_box_on_pointer,
+    text_box_with_focus,
 };
 
 pub const KEY_ROOT: Key = Key(1);
@@ -106,6 +107,8 @@ pub struct ShowcaseModel {
     pub detail_inner_taps: u16,
     pub detail_drag_x: i16,
     pub detail_edge_pops: u16,
+    detail_drag_origin: i16,
+    detail_spring: SpringDetents<2>,
 }
 
 impl ShowcaseModel {
@@ -129,6 +132,8 @@ impl ShowcaseModel {
             detail_inner_taps: 0,
             detail_drag_x: 0,
             detail_edge_pops: 0,
+            detail_drag_origin: 0,
+            detail_spring: SpringDetents::new([0, 240], 0),
         }
     }
 
@@ -171,7 +176,13 @@ impl App for ThemeShowcaseApp {
         false
     }
 
-    fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
+    fn animations(model: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+        if model.page == ShowcasePage::Detail {
+            bind(KEY_DETAIL_CONTAINER, &mut model.detail_spring);
+        }
+    }
+
+    fn update(model: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
         match msg {
             ShowcaseMsg::SelectSystem(sys) => {
                 if model.system != sys {
@@ -190,31 +201,54 @@ impl App for ThemeShowcaseApp {
                 Change::View
             }
             ShowcaseMsg::Pointer(KEY_DETAIL_CONTAINER, ev) => match ev.phase {
-                PointerPhase::Down | PointerPhase::Move => {
-                    let dx = ev.delta.x.clamp(0, i16::MAX as i32) as i16;
-                    if dx != model.detail_drag_x {
+                PointerPhase::Down => {
+                    let _ = model.detail_spring.grab_at(now);
+                    let origin = model.detail_spring.value().clamp(0, i16::MAX as i32) as i16;
+                    model.detail_drag_origin = origin;
+                    let dx = (i32::from(origin) + ev.delta.x).clamp(0, i16::MAX as i32) as i16;
+                    model.detail_drag_x = dx;
+                    model.detail_spring.set_drag(i32::from(dx));
+                    Change::View
+                }
+                PointerPhase::Move => {
+                    let dx = (i32::from(model.detail_drag_origin) + ev.delta.x)
+                        .clamp(0, i16::MAX as i32) as i16;
+                    if dx != model.detail_drag_x || model.detail_spring.value() != i32::from(dx) {
                         model.detail_drag_x = dx;
+                        model.detail_spring.set_drag(i32::from(dx));
                         Change::View
                     } else {
                         Change::Unchanged
                     }
                 }
                 PointerPhase::Up => {
+                    let total_dx = (i32::from(model.detail_drag_origin) + ev.delta.x).max(0);
+                    model.detail_drag_origin = 0;
                     model.detail_drag_x = 0;
-                    if ev.delta.x >= 44 {
+                    if total_dx >= 44 {
+                        model.detail_spring.cancel(now);
                         model.page = ShowcasePage::Overview;
                         model.detail_edge_pops += 1;
+                    } else {
+                        model.detail_spring.set_drag(total_dx);
+                        model.detail_spring.release_to(0, 0, now);
                     }
                     Change::View
                 }
                 PointerPhase::Cancel => {
+                    model.detail_drag_origin = 0;
                     model.detail_drag_x = 0;
+                    model.detail_spring.release_to(0, 0, now);
                     Change::View
                 }
             },
             ShowcaseMsg::Pointer(KEY_TEXT_FIELD, ev) => {
+                let mut changed = text_box_on_pointer(&mut model.editor, ev, None);
                 if ev.phase == PointerPhase::Down && !model.form_focused {
                     model.form_focused = true;
+                    changed = true;
+                }
+                if changed {
                     Change::View
                 } else {
                     Change::Unchanged
@@ -223,6 +257,26 @@ impl App for ThemeShowcaseApp {
             ShowcaseMsg::Pointer(..) => Change::Unchanged,
             ShowcaseMsg::Action(act) => handle_action(model, act),
         }
+    }
+
+    fn accepts_text(model: &Self::Model, key: Key) -> bool {
+        model.page == ShowcasePage::Forms && key == KEY_TEXT_FIELD
+    }
+
+    fn update_text(
+        model: &mut Self::Model,
+        key: Key,
+        input: TextInput<'_>,
+        _: InstantMs,
+    ) -> Option<Change> {
+        if key == KEY_TEXT_FIELD {
+            model.form_focused = true;
+            if model.editor.apply(input) {
+                return Some(Change::View);
+            }
+            return Some(Change::Unchanged);
+        }
+        None
     }
 
     fn on_action(_model: &Self::Model, event: UiAction) -> Option<Self::Msg> {
@@ -246,7 +300,7 @@ impl App for ThemeShowcaseApp {
         if key == KEY_TEXT_FIELD {
             let mut state = canvas.state;
             state.focused |= model.form_focused;
-            return paint_text_box(&model.editor, "Theme label", props, state, None, canvas);
+            return paint_text_box(&model.editor, props, state, canvas);
         }
         Ok(())
     }
@@ -1309,7 +1363,8 @@ fn build_detail_page(
             )
         },
     )?;
-    ios::attach_left_edge_swipe_back(wrap, KEY_DETAIL_CONTAINER, model.detail_drag_x)
+    let drag_x = model.detail_spring.value().clamp(0, i16::MAX as i32) as i16;
+    ios::attach_left_edge_swipe_back(wrap, KEY_DETAIL_CONTAINER, drag_x)
 }
 
 fn build_bottom_bar(

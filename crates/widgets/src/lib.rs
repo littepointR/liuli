@@ -4,6 +4,7 @@
 pub mod canvas_ext;
 pub mod charts;
 pub mod components;
+pub mod control;
 pub mod controls;
 pub mod data;
 pub mod datetime;
@@ -49,8 +50,10 @@ pub use charts::{
     paint_segmented_arc_gauge, paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart,
     paint_vu_meter, paint_waveform,
 };
+pub use control::{Control, InputDispatch, PaintDispatch, WidgetControl};
 pub use controls::{
     arc_knob, arc_knob_from_pointer, badge_button, paint_arc_knob, paint_ticked_slider,
+    ticked_slider,
 };
 pub use data::{
     AnimatedSeries, ChartSeries, GaugeSpec, RichTextOptions, TableColumn, TextSpan, data_table,
@@ -60,9 +63,9 @@ pub use data::{
 };
 pub use datetime::{
     CalendarDate, CalendarState, DatePickerState, DurationPickerState, TimeOfDay, TimePickerState,
-    WeekdayRepeat, WeekdayRepeatState, calendar, date_picker, duration_picker, paint_calendar,
-    paint_date_picker, paint_duration_picker, paint_time_picker, paint_weekday_repeat, time_picker,
-    weekday_repeat,
+    WeekdayRepeat, WeekdayRepeatState, calendar, date_picker, duration_picker,
+    duration_picker_sized, paint_calendar, paint_date_picker, paint_duration_picker,
+    paint_time_picker, paint_weekday_repeat, time_picker, weekday_repeat,
 };
 pub use hmi::{
     BannerKind, FormRowSpec, TreeNodeSpec, accordion_header, banner, empty_state, form_row,
@@ -82,7 +85,7 @@ pub use inputs::{
 };
 pub use marquee::{Marquee, MarqueeMode, marquee_label, paint_marquee_label};
 pub use numeric::{
-    HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxSpec, SpinBoxState,
+    HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxState,
     color_temp_slider, format_fixed_decimal, hex_input, ipv4_input, paint_color_temp_slider,
     paint_hex_input, paint_ipv4_input, paint_pin_input, paint_range_slider, paint_spin_box,
     pin_input, range_slider, spin_box,
@@ -375,6 +378,52 @@ where
     }
 }
 
+fn paint_meter_behavior(
+    props: &StoredProps,
+    _state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<PaintOverride, BuildError> {
+    paint_meter(props, canvas)?;
+    Ok(PaintOverride::Handled)
+}
+
+static METER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: None,
+    layout: None,
+    paint: Some(paint_meter_behavior),
+    on_pointer: None,
+};
+
+static METER_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&METER_BEHAVIOR);
+
+/// Declare a self-contained threshold meter (`NodeKind::Custom`) without `App::paint_model`.
+#[track_caller]
+pub fn meter(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    range: core::ops::RangeInclusive<i16>,
+    value: i16,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let theme = theme.borrow();
+    let (min, max) = range.into_inner();
+    if min > max {
+        return Err(BuildError::InvalidRange);
+    }
+    ui.custom(
+        key,
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Px(u32::from(theme.density.progress_height.max(6))))
+            .bg(theme.surface_alt)
+            .accent(theme.accent)
+            .geometry(&METER_GEOMETRY)
+            .monochrome(theme.is_monochrome())
+            .range(min, max, 1)
+            .value(value.clamp(min, max)),
+    )
+}
+
 /// A threshold meter rendered entirely through the public custom-widget API.
 pub fn paint_meter(props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     let size = canvas.size();
@@ -660,8 +709,9 @@ mod tests {
 
     #[test]
     fn component_parts_propagate_via_themed_ui_without_wasting_default_slots() {
-        let mut draft = liuli::core::view::ViewDraft::new();
-        let mut vb = ViewBuilder::new(&mut draft);
+        let mut draft = liuli::core::view::DraftTree::new();
+        let mut pools = liuli::core::node::ScenePools::new();
+        let mut vb = ViewBuilder::new(&mut draft, &mut pools);
         vb.root(Key(1), NodeProps::new(), |root| {
             let mut ui = ThemedUi::new(root, Theme::DARK);
             ui.slider(Key(2), 40)?;
@@ -680,14 +730,14 @@ mod tests {
         .unwrap();
         vb.finish().unwrap();
 
-        assert!(draft.part_style(Key(2)).is_empty());
-        assert_eq!(draft.part_style(Key(3)).knob_radius(), Some(7));
+        assert!(draft.part_style(&pools, Key(2)).is_empty());
+        assert_eq!(draft.part_style(&pools, Key(3)).knob_radius(), Some(7));
         assert_eq!(
-            draft.part_style(Key(3)).track_color(),
+            draft.part_style(&pools, Key(3)).track_color(),
             Some(rgb8(30, 40, 50))
         );
         assert_eq!(
-            draft.part_style(Key(4)).pressed_bg(),
+            draft.part_style(&pools, Key(4)).pressed_bg(),
             Some(rgb8(200, 20, 20))
         );
     }
@@ -808,13 +858,7 @@ mod tests {
                                 TextRef::Static("Vol"),
                                 theme,
                             )?;
-                            col.slider(
-                                Key(11),
-                                NodeProps {
-                                    paint_mode: PaintMode::Override,
-                                    ..theme.slider(model.slider)
-                                },
-                            )?;
+                            ticked_slider(col, Key(11), 0..=100, model.slider, 5, 5, theme)?;
                             badge_button(
                                 col,
                                 [Key(12), Key(13), Key(14)],
@@ -829,42 +873,9 @@ mod tests {
             )
         }
 
-        fn paint_custom(
-            key: Key,
-            props: &StoredProps,
-            canvas: &mut WidgetCanvas<'_>,
-        ) -> Result<(), BuildError> {
-            if key == Key(10) {
-                return paint_arc_knob(props, canvas.state, canvas);
-            }
-            Ok(())
-        }
-
-        fn paint_override(
-            _model: &Self::Model,
-            key: Key,
-            _kind: NodeKind,
-            props: &StoredProps,
-            state: PaintState,
-            canvas: &mut WidgetCanvas<'_>,
-        ) -> Result<PaintOverride, BuildError> {
-            if key == Key(11) {
-                return paint_ticked_slider(props, state, 5, canvas);
-            }
-            Ok(PaintOverride::Default)
-        }
-
-        fn on_pointer(_model: &Self::Model, key: Key, event: PointerEvent) -> Option<Self::Msg> {
-            if key == Key(10) && matches!(event.phase, PointerPhase::Down | PointerPhase::Move) {
-                return Some(ControlsDemoMsg::SetKnob(arc_knob_from_pointer(
-                    event, 0, 100, 5,
-                )));
-            }
-            None
-        }
-
         fn on_action(_model: &Self::Model, event: UiAction) -> Option<Self::Msg> {
             match (event.key, event.kind) {
+                (Key(10), ActionKind::SetValue(v)) => Some(ControlsDemoMsg::SetKnob(v)),
                 (Key(11), ActionKind::SetValue(v)) => Some(ControlsDemoMsg::SetSlider(v)),
                 (Key(13), ActionKind::Activate) => Some(ControlsDemoMsg::ClickBadge),
                 _ => None,
@@ -1138,21 +1149,8 @@ mod tests {
                 canvas: &mut WidgetCanvas<'_>,
             ) -> Result<(), BuildError> {
                 match key.0 {
-                    10 => paint_text_box(
-                        &model.editor,
-                        "Input...",
-                        props,
-                        canvas.state,
-                        Some(&model.font),
-                        canvas,
-                    ),
-                    20 => paint_soft_keyboard(
-                        &model.ime,
-                        &DEFAULT_PINYIN_DICT,
-                        props,
-                        Theme::DARK,
-                        canvas,
-                    ),
+                    10 => paint_text_box(&model.editor, props, canvas.state, canvas),
+                    20 => paint_soft_keyboard(&model.ime, &DEFAULT_PINYIN_DICT, props, canvas),
                     _ => Ok(()),
                 }
             }
@@ -1537,7 +1535,8 @@ mod tests {
 
     #[test]
     fn compositor_and_variant_buttons_honor_individual_gates() {
-        let mut draft = liuli::core::view::ViewDraft::new();
+        let mut draft = liuli::core::view::DraftTree::new();
+        let mut pools = liuli::core::node::ScenePools::new();
         let no_3d_no_opacity = Theme::DARK.with_effects(
             EffectsConfig::GLASS
                 .with_projection_3d(false)
@@ -1561,7 +1560,7 @@ mod tests {
         let theme = Theme::DARK
             .with_rounded_focus(true)
             .with_motion(Motion::SNAPPY);
-        let mut vb = ViewBuilder::new(&mut draft);
+        let mut vb = ViewBuilder::new(&mut draft, &mut pools);
         vb.root(Key(1), NodeProps::new(), |root| {
             let mut ui = ThemedUi::new(root, theme);
             ui.card(Key(2), SurfaceSpec::RAISED, |card| {
@@ -1596,8 +1595,8 @@ mod tests {
         assert!(dd.handle_action(Key(102), Key(10), 100, 3));
         assert!(!dd.open && dd.selected == 2);
 
-        let mut roller = RollerState::new(0, true);
-        assert!(roller.handle_action(ActionKind::Adjust(-1), 4));
+        let mut roller = RollerState::new(&["A", "B", "C", "D"], 0, true);
+        assert!(roller.handle_action(ActionKind::Adjust(-1)));
         assert_eq!(roller.selected, 3);
 
         let mut ml = MultiLineState::<64>::from_text("abc\ndefg");
@@ -1618,8 +1617,9 @@ mod tests {
         );
 
         // Build full widget tree using ThemedUi wrappers + custom paint and rasterize a band!
-        let mut draft = liuli::core::view::ViewDraft::new();
-        let mut vb = ViewBuilder::new(&mut draft);
+        let mut draft = liuli::core::view::DraftTree::new();
+        let mut tree = liuli::core::node::RetainedTree::new();
+        let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
         vb.root(
             Key(1),
             NodeProps::new().bg(Theme::DARK.background).gap(4),
@@ -1631,8 +1631,7 @@ mod tests {
                     Key(4),
                     Length::Px(120),
                     60,
-                    &["One", "Two", "Three"],
-                    roller,
+                    RollerState::new(&["One", "Two", "Three"], roller.selected, roller.wrap),
                 )?;
                 ui.gauge(
                     Key(5),
@@ -1687,7 +1686,6 @@ mod tests {
         vb.finish().unwrap();
 
         let prev = liuli::core::node::RetainedTree::new();
-        let mut tree = liuli::core::node::RetainedTree::new();
         let mut anims = liuli::core::time::AnimPool::new();
         let mut dmg = DamageSet::new();
         let screen = Rect::new(0, 0, 320, 480);
@@ -1748,7 +1746,12 @@ mod tests {
                 match key.0 {
                     2 => paint_checkbox(stored, ps, canvas),
                     3 => paint_radio(stored, ps, canvas),
-                    4 => paint_roller(&["One", "Two", "Three"], roller, stored, ps, canvas),
+                    4 => paint_roller(
+                        RollerState::new(&["One", "Two", "Three"], roller.selected, roller.wrap),
+                        stored,
+                        ps,
+                        canvas,
+                    ),
                     5 => paint_gauge(
                         GaugeSpec {
                             min: 0,
@@ -1914,8 +1917,7 @@ mod tests {
                                     Key(5),
                                     Length::Px(100),
                                     90,
-                                    &["A", "B", "C", "D"],
-                                    RollerState::new(sel, true),
+                                    RollerState::new(&["A", "B", "C", "D"], sel, true),
                                     Theme::DARK,
                                 )
                             },
@@ -1944,8 +1946,7 @@ mod tests {
                     ),
                     3 => paint_arc_knob(props, canvas.state, canvas),
                     5 => paint_roller(
-                        &["A", "B", "C", "D"],
-                        RollerState::new(m.sel, true),
+                        RollerState::new(&["A", "B", "C", "D"], m.sel, true),
                         props,
                         canvas.state,
                         canvas,

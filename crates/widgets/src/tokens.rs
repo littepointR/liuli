@@ -1267,6 +1267,84 @@ impl Motion {
         spec
     }
 
+    /// Scale a nominal millisecond duration by this motion profile (`0` when `reduced`).
+    #[inline]
+    pub const fn duration_ms(self, base_ms: u32) -> u32 {
+        if self.reduced || self.state_ms == 0 || base_ms == 0 {
+            return 0;
+        }
+        let scaled = (base_ms as u64 * self.state_ms as u64 + 80) / 160;
+        if scaled == 0 {
+            1
+        } else if scaled > u32::MAX as u64 {
+            u32::MAX
+        } else {
+            scaled as u32
+        }
+    }
+
+    /// Derive a critically-damped (or theme-curved) [`SpringConfig`] matching this motion profile.
+    #[inline]
+    pub const fn spring_config(self) -> SpringConfig {
+        if self.reduced || self.state_ms == 0 {
+            return SpringConfig {
+                stiffness: 1000,
+                damping: 80,
+                settle_pos_q8: i32::MAX / 2,
+                settle_vel_q8: i32::MAX / 2,
+            };
+        }
+        if self.state_curve.is_some()
+            || matches!(
+                self.toggle_easing,
+                Easing::EaseOutBack | Easing::EaseOutBounce
+            )
+        {
+            SpringConfig {
+                stiffness: 230,
+                damping: 19,
+                settle_pos_q8: 128,
+                settle_vel_q8: 512,
+            }
+        } else if self.state_ms <= 100 {
+            SpringConfig {
+                stiffness: 340,
+                damping: 36,
+                settle_pos_q8: 128,
+                settle_vel_q8: 512,
+            }
+        } else if self.state_ms >= 240 {
+            SpringConfig::GENTLE
+        } else {
+            SpringConfig::DEFAULT
+        }
+    }
+
+    /// Derive an underdamped bouncy [`SpringConfig`] matching this motion profile.
+    #[inline]
+    pub const fn bouncy_spring_config(self) -> SpringConfig {
+        if self.reduced || self.state_ms == 0 {
+            return self.spring_config();
+        }
+        if self.state_ms <= 100 {
+            SpringConfig {
+                stiffness: 360,
+                damping: 24,
+                settle_pos_q8: 128,
+                settle_vel_q8: 512,
+            }
+        } else if self.state_ms >= 240 {
+            SpringConfig {
+                stiffness: 140,
+                damping: 13,
+                settle_pos_q8: 128,
+                settle_vel_q8: 512,
+            }
+        } else {
+            SpringConfig::BOUNCY
+        }
+    }
+
     pub const fn with_toggle_easing(self, easing: Easing) -> Self {
         self.with_state_easing(easing)
     }

@@ -147,6 +147,12 @@ impl Theme {
         local.inertia &= !self.motion.reduced;
         local
     }
+
+    /// Derive a [`SpringConfig`] matching this theme's motion profile and reduced-motion preference.
+    #[inline]
+    pub const fn spring_config(&self) -> SpringConfig {
+        self.motion.spring_config()
+    }
     pub const DARK: Self = Self::from_parts(
         StyleSource::named("Theme::DARK"),
         ThemePreset::Liuli,
@@ -318,6 +324,16 @@ impl Theme {
                 };
                 let mut motion = Motion::MONO;
                 motion.reduced = self.motion.reduced;
+                if self.motion.reduced {
+                    motion.state_ms = 0;
+                    motion.press_depth_ms = 0;
+                    motion.flip_ms = 0;
+                } else if self.motion.state_ms != Motion::STANDARD.state_ms
+                    && self.motion.state_ms != 0
+                {
+                    motion.state_ms = self.motion.state_ms;
+                    motion.toast_ms = self.motion.toast_ms;
+                }
                 self.with_colors(target_colors)
                     .with_effects(EffectsConfig::MONO)
                     .with_elevations(if dark {
@@ -767,6 +783,9 @@ impl Theme {
     /// Resolve a declarative `SurfaceSpec` into `NodeProps` + `SurfaceStyle` honoring all capability gates.
     #[track_caller]
     pub fn resolve_surface(&self, spec: SurfaceSpec, mut base: NodeProps) -> ResolvedSurface {
+        if base.monochrome.is_none() {
+            base.monochrome = Some(self.is_monochrome());
+        }
         let level = self.elevation_level(spec.elevation);
         let default_surface = match spec.elevation {
             Elevation::Flat => self.surface,
@@ -946,9 +965,8 @@ impl Theme {
             line_spacing: self.typography.line_spacing,
             width: Length::Fill(1),
             height: Length::Px(self.density.control_height.into()),
-            clickable: true,
-            focusable: true,
-            ..NodeProps::new()
+            monochrome: Some(self.is_monochrome()),
+            ..NodeProps::new().input(InputSpec::TRIGGER)
         }
     }
 
@@ -1077,6 +1095,7 @@ impl Theme {
             align_cross: Align::Stretch,
             width: Length::Fill(1),
             height: Length::Content,
+            monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }
     }
@@ -1097,9 +1116,8 @@ impl Theme {
             checked,
             width: Length::Px(self.density.toggle_width.into()),
             height: Length::Px(self.density.control_height.into()),
-            clickable: true,
-            focusable: true,
-            ..NodeProps::new()
+            monochrome: Some(self.is_monochrome()),
+            ..NodeProps::new().input(InputSpec::TRIGGER)
         }
         .state_motion(self.motion.state(MotionState::Checked, None))
     }
@@ -1119,9 +1137,8 @@ impl Theme {
             value,
             width: Length::Fill(1),
             height: Length::Px(self.density.control_height.into()),
-            clickable: true,
-            focusable: true,
-            ..NodeProps::new()
+            monochrome: Some(self.is_monochrome()),
+            ..NodeProps::new().input(InputSpec::SCRUB_X.with_clickable(true))
         }
         .state_motion(self.motion.state(MotionState::Value, None))
     }
@@ -1140,6 +1157,7 @@ impl Theme {
             value,
             width: Length::Fill(1),
             height: Length::Px(self.density.progress_height.into()),
+            monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }
         .state_motion(self.motion.state(MotionState::Value, None))
@@ -1159,6 +1177,7 @@ impl Theme {
             fg: self.text,
             width: Length::Fill(1),
             height: Length::Px(self.density.sparkline_height.into()),
+            monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }
     }
@@ -1177,6 +1196,7 @@ impl Theme {
             align_cross: Align::Center,
             width: Length::Fill(1),
             height: Length::Px(self.density.title_height.into()),
+            monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }
     }
@@ -1195,6 +1215,7 @@ impl Theme {
             align_cross: Align::Center,
             width: Length::Fill(1),
             height: Length::Content,
+            monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }
     }
@@ -1214,6 +1235,7 @@ impl Theme {
             ellipsis: false,
             width: Length::Fill(1),
             height: Length::Content,
+            monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }
     }
@@ -1232,6 +1254,7 @@ impl Theme {
             align_cross: Align::Center,
             width: Length::Fill(1),
             height: Length::Px(self.density.caption_height.into()),
+            monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }
     }
