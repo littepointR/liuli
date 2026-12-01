@@ -40,32 +40,31 @@
 <div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>两侧热区按位步进</strong><span class="card-badge">触摸交互</span></div><div class="info-card-body"><p>点击左侧减区或右侧加区，即按当前选中的十进制数位增量调整。触摸命中与绘制是否显示按钮配置必须保持严格一致。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>旋钮调值与数位游走</strong><span class="card-badge">旋钮输入</span></div><div class="info-card-body"><p>旋转编码器对当前下划线标记的十进制位进行增减，按下确认键或在数字段上左右切换可在个位、十分位与百分位间游走，可选越界回绕。</p></div></div></div>
 <h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
 <div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="事件响应">事件响应</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="绘制回调">绘制回调</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// Model：24.50 V (decimals = 2, step = 10 -&gt; 0.10 V)</span>
-<span class="tok-kw">let</span> voltage = <span class="tok-ty">SpinBoxState</span>::new(<span class="tok-num">2450</span>, <span class="tok-num">0</span>, <span class="tok-num">3000</span>, <span class="tok-num">10</span>)
-    .with_decimals(<span class="tok-num">2</span>)
-    .with_digit_cursor(<span class="tok-num">1</span>);
+<span class="tok-kw">let</span> voltage = <span class="tok-ty">Control</span>::new(
+    <span class="tok-ty">Key</span>(<span class="tok-num">100</span>),
+    <span class="tok-ty">SpinBoxState</span>::new(<span class="tok-num">2450</span>, <span class="tok-num">0</span>, <span class="tok-num">3000</span>, <span class="tok-num">10</span>)
+        .with_decimals(<span class="tok-num">2</span>)
+        .with_digit_cursor(<span class="tok-num">1</span>)
+        .with_suffix(<span class="tok-str">&quot; V&quot;</span>)
+        .with_buttons(<span class="tok-kw">true</span>),
+);
 
-spin_box(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">100</span>), model.voltage, <span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>), theme)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> on_action(m: &amp;<span class="tok-ty">Model</span>, ev: <span class="tok-ty">UiAction</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
-    <span class="tok-kw">if</span> ev.key == <span class="tok-ty">Key</span>(<span class="tok-num">100</span>) {
-        <span class="tok-kw">let</span> <span class="tok-kw">mut</span> next = m.voltage;
-        <span class="tok-kw">if</span> next.on_action(ev) { <span class="tok-kw">return</span> <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Voltage</span>(next)); }
-    }
-    <span class="tok-ty">None</span>
+voltage.mount(ui.raw(), <span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>), theme)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> on_action(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, ev: <span class="tok-ty">UiAction</span>) -&gt; <span class="tok-ty">bool</span> {
+    <span class="tok-ty">InputDispatch</span>::action(ev)
+        .control(&amp;<span class="tok-kw">mut</span> m.voltage)
+        .handled()
 }
-<span class="tok-kw">fn</span> on_pointer(m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, ev: <span class="tok-ty">PointerEvent</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
-    <span class="tok-kw">if</span> k == <span class="tok-ty">Key</span>(<span class="tok-num">100</span>) {
-        <span class="tok-kw">let</span> <span class="tok-kw">mut</span> next = m.voltage;
-        <span class="tok-kw">if</span> next.on_pointer(ev.size, ev, <span class="tok-kw">true</span>) { <span class="tok-kw">return</span> <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Voltage</span>(next)); }
-    }
-    <span class="tok-ty">None</span>
-}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
-    <span class="tok-kw">if</span> key == <span class="tok-ty">Key</span>(<span class="tok-num">100</span>) {
-        <span class="tok-kw">let</span> spec = <span class="tok-ty">SpinBoxSpec</span>::DEFAULT.with_prefix(<span class="tok-str">&quot;&quot;</span>).with_suffix(<span class="tok-str">&quot; V&quot;</span>).with_buttons(<span class="tok-kw">true</span>);
-        <span class="tok-kw">return</span> paint_spin_box(m.voltage, spec, props, ps, canvas);
-    }
+<span class="tok-kw">fn</span> on_pointer(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, ev: <span class="tok-ty">PointerEvent</span>) -&gt; <span class="tok-ty">bool</span> {
+    <span class="tok-ty">InputDispatch</span>::pointer(k, ev)
+        .control(&amp;<span class="tok-kw">mut</span> m.voltage)
+        .handled()
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, _ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+    <span class="tok-ty">PaintDispatch</span>::new(key, props, canvas)
+        .control(&amp;m.voltage)?;
     <span class="tok-ty">Ok</span>(())
 }</code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
-<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>SpinBoxState::new</code></td><td>初始化定点值、闭区间与基础步长</td><td>链式支持 <code>with_decimals</code> / <code>with_digit_cursor</code> / <code>with_wrap</code></td></tr><tr data-filterable><td><code>SpinBoxSpec</code></td><td>定制前后缀文本与加减按钮显隐</td><td>提供 <code>with_prefix</code> / <code>with_suffix</code> / <code>with_buttons</code></td></tr><tr data-filterable><td><code>spin_box</code> / <code>paint_spin_box</code></td><td>声明节点与绘制回调</td><td><code>on_pointer</code> 按钮布尔值须与 <code>SpinBoxSpec</code> 一致</td></tr><tr data-filterable><td><code>format_fixed_decimal</code></td><td>零堆栈定点小数格式化</td><td>写入调用方提供的 <code>&amp;mut [u8]</code> 切片</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>SpinBoxState::new</code></td><td>初始化定点值、闭区间与基础步长</td><td>链式支持 <code>with_decimals</code> / <code>with_digit_cursor</code> / <code>with_wrap</code> / <code>with_prefix</code> / <code>with_suffix</code> / <code>with_buttons</code></td></tr><tr data-filterable><td><code>WidgetControl</code> / <code>Control&lt;S&gt;</code></td><td>零虚表有状态控件契约与 <code>Key</code> 绑定</td><td><code>Control::mount</code> 自动调用 <code>view</code> 并同步 <code>set_custom_rev</code></td></tr><tr data-filterable><td><code>PaintDispatch</code> / <code>InputDispatch</code></td><td>单态链式绘制与输入分发器</td><td>无堆、无 <code>dyn</code> 虚表分发，逐项匹配 <code>Control&lt;S&gt;</code></td></tr><tr data-filterable><td><code>spin_box</code> / <code>paint_spin_box</code></td><td>声明节点与绘制回调</td><td>前后缀与按钮显隐直接由 <code>SpinBoxState</code> 携带</td></tr><tr data-filterable><td><code>format_fixed_decimal</code></td><td>零堆栈定点小数格式化</td><td>写入调用方提供的 <code>&amp;mut [u8]</code> 切片</td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../widgets/dropdown-roller.html"><small>← 上一篇</small><div>Dropdown &amp; Roller</div></a><a data-dir="next" style="text-align:right" href="../widgets/segmented-inputs.html"><small>下一篇 →</small><div>PIN / IPv4 / Hex</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

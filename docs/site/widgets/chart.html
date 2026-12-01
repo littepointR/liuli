@@ -55,17 +55,17 @@
     }
     <span class="tok-ty">None</span>
 }</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> series = [<span class="tok-ty">ChartSeries</span> { name: <span class="tok-str">&quot;T1&quot;</span>, color: theme.accent, values: &amp;m.samples }];
-<span class="tok-kw">let</span> axis = <span class="tok-ty">ChartAxisSpec</span>::DEFAULT.with_range(<span class="tok-num">0</span>, <span class="tok-num">100</span>).with_x_labels(&amp;[<span class="tok-str">&quot;-30s&quot;</span>, <span class="tok-str">&quot;现在&quot;</span>]).with_unit(<span class="tok-str">&quot;°C&quot;</span>).with_mono(theme.is_monochrome());
+<span class="tok-kw">let</span> axis = <span class="tok-ty">ChartAxisSpec</span>::DEFAULT.with_range(<span class="tok-num">0</span>, <span class="tok-num">100</span>).with_x_labels(&amp;[<span class="tok-str">&quot;-30s&quot;</span>, <span class="tok-str">&quot;现在&quot;</span>]).with_unit(<span class="tok-str">&quot;°C&quot;</span>);
 <span class="tok-kw">let</span> band = <span class="tok-ty">ThresholdBand</span>::new(theme.danger).with_upper(<span class="tok-num">80</span>).with_lower(<span class="tok-num">15</span>);
 paint_telemetry_chart(&amp;series, axis, <span class="tok-ty">Some</span>(band), <span class="tok-ty">ChartCursor</span> { sample_index: m.cursor }, props, canvas)?;
 
-<span class="tok-com">// 同家族其它图表函数：</span>
+<span class="tok-com">// 同家族其它图表函数（单色纹理自动从 WidgetCanvas::is_monochrome 继承）：</span>
 paint_area_chart(series[<span class="tok-num">0</span>], axis, props, canvas)?;
 paint_multi_line_chart(&amp;series, <span class="tok-num">0</span>, <span class="tok-num">100</span>, props, canvas)?;
 paint_bar_chart(&amp;series, <span class="tok-num">0</span>, <span class="tok-num">100</span>, props, canvas)?;
-paint_stacked_bar_chart(&amp;series, <span class="tok-num">200</span>, mono, props, canvas)?;
-paint_horizontal_bar_chart(&amp;items, <span class="tok-num">100</span>, <span class="tok-str">&quot;%&quot;</span>, mono, props, canvas)?;
-paint_donut_chart(&amp;slices, <span class="tok-num">56</span>, <span class="tok-str">&quot;78%&quot;</span>, mono, props, canvas)?;</code></pre></div></div></div>
+paint_stacked_bar_chart(&amp;series, <span class="tok-num">200</span>, props, canvas)?;
+paint_horizontal_bar_chart(&amp;items, <span class="tok-num">100</span>, <span class="tok-str">&quot;%&quot;</span>, props, canvas)?;
+paint_donut_chart(&amp;slices, <span class="tok-num">56</span>, <span class="tok-str">&quot;78%&quot;</span>, props, canvas)?;</code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
 <div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>paint_telemetry_chart</code></td><td>全功能多线、报警带与十字游标图</td><td>搭配 <code>ChartSeries</code> / <code>ChartAxisSpec</code> / <code>ThresholdBand</code> / <code>ChartCursor</code></td></tr><tr data-filterable><td><code>paint_area_chart</code> / <code>paint_multi_line_chart</code></td><td>单序列面积与极简多线走势</td><td>单色启用 <code>StrokeDash</code>、<code>SeriesMarker</code> 与 <code>FillPattern</code></td></tr><tr data-filterable><td><code>paint_bar_chart</code> / <code>paint_stacked_bar_chart</code></td><td>分组竖柱与堆叠柱状图</td><td>支持固定量程或总值归一</td></tr><tr data-filterable><td><code>paint_horizontal_bar_chart</code> / <code>paint_donut_chart</code></td><td>横向排行条 (<code>HBarItem</code>) 与环形图 (<code>DonutSlice</code>)</td><td>中心文字可标注总占比或关键读数</td></tr><tr data-filterable><td><code>AnimatedSeries</code> / <code>chart_index_from_x</code></td><td>系列数值平滑插值与触控索引反算</td><td>无堆运行</td></tr></tbody></table></div>
 <figure class="doc-figure"><img src="../assets/hardware/widget-data.png" alt="线检与遥测折线实拍" loading="lazy" /><figcaption>线检与遥测折线实拍</figcaption></figure>

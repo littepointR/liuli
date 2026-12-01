@@ -10,7 +10,7 @@ Measured directly by `cargo test -p liuli --test capacity --locked -- --nocaptur
 |---|---|---|
 | `RetainedNode` | 224 | 64 slots inside `RetainedTree` |
 | `RetainedTree` | 15,760 | Active + candidate trees (`2 × 15,760 = 31,520 B`) |
-| `ViewDraft` | 7,312 | Single scoped builder transaction buffer |
+| `DraftTree` | ~7,300 | Node/link staging buffer sharing candidate `ScenePools` |
 | `PaintCmd` | 48 | `256` max commands per `CommandList` |
 | `CommandList` | 12,320 | Active + candidate lists (`2 × 12,320 = 24,640 B`) |
 | `Storage` (total struct) | 65,088 | Trees, commands, draft, `DamageSet`×2, `AnimPool`, focus/pointer/repeat/clock |

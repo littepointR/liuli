@@ -34,36 +34,35 @@
 @tab 声明挂载
 ```rust
 // Model：24.50 V (decimals = 2, step = 10 -> 0.10 V)
-let voltage = SpinBoxState::new(2450, 0, 3000, 10)
-    .with_decimals(2)
-    .with_digit_cursor(1);
+let voltage = Control::new(
+    Key(100),
+    SpinBoxState::new(2450, 0, 3000, 10)
+        .with_decimals(2)
+        .with_digit_cursor(1)
+        .with_suffix(" V")
+        .with_buttons(true),
+);
 
-spin_box(ui.raw(), Key(100), model.voltage, Length::Fill(1), theme)?;
+voltage.mount(ui.raw(), Length::Fill(1), theme)?;
 ```
 @tab 事件响应
 ```rust
-fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
-    if ev.key == Key(100) {
-        let mut next = m.voltage;
-        if next.on_action(ev) { return Some(Msg::Voltage(next)); }
-    }
-    None
+fn on_action(m: &mut Model, ev: UiAction) -> bool {
+    InputDispatch::action(ev)
+        .control(&mut m.voltage)
+        .handled()
 }
-fn on_pointer(m: &Model, k: Key, ev: PointerEvent) -> Option<Msg> {
-    if k == Key(100) {
-        let mut next = m.voltage;
-        if next.on_pointer(ev.size, ev, true) { return Some(Msg::Voltage(next)); }
-    }
-    None
+fn on_pointer(m: &mut Model, k: Key, ev: PointerEvent) -> bool {
+    InputDispatch::pointer(k, ev)
+        .control(&mut m.voltage)
+        .handled()
 }
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(m: &Model, key: Key, props: &StoredProps, ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    if key == Key(100) {
-        let spec = SpinBoxSpec::DEFAULT.with_prefix("").with_suffix(" V").with_buttons(true);
-        return paint_spin_box(m.voltage, spec, props, ps, canvas);
-    }
+fn paint_model(m: &Model, key: Key, props: &StoredProps, _ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    PaintDispatch::new(key, props, canvas)
+        .control(&m.voltage)?;
     Ok(())
 }
 ```
@@ -73,7 +72,8 @@ fn paint_model(m: &Model, key: Key, props: &StoredProps, ps: PaintState, canvas:
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `SpinBoxState::new` | 初始化定点值、闭区间与基础步长 | 链式支持 `with_decimals` / `with_digit_cursor` / `with_wrap` |
-| `SpinBoxSpec` | 定制前后缀文本与加减按钮显隐 | 提供 `with_prefix` / `with_suffix` / `with_buttons` |
-| `spin_box` / `paint_spin_box` | 声明节点与绘制回调 | `on_pointer` 按钮布尔值须与 `SpinBoxSpec` 一致 |
+| `SpinBoxState::new` | 初始化定点值、闭区间与基础步长 | 链式支持 `with_decimals` / `with_digit_cursor` / `with_wrap` / `with_prefix` / `with_suffix` / `with_buttons` |
+| `WidgetControl` / `Control<S>` | 零虚表有状态控件契约与 `Key` 绑定 | `Control::mount` 自动调用 `view` 并同步 `set_custom_rev` |
+| `PaintDispatch` / `InputDispatch` | 单态链式绘制与输入分发器 | 无堆、无 `dyn` 虚表分发，逐项匹配 `Control<S>` |
+| `spin_box` / `paint_spin_box` | 声明节点与绘制回调 | 前后缀与按钮显隐直接由 `SpinBoxState` 携带 |
 | `format_fixed_decimal` | 零堆栈定点小数格式化 | 写入调用方提供的 `&mut [u8]` 切片 |

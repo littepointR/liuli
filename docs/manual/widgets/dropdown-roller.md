@@ -33,7 +33,7 @@
 :::tabs
 @tab 声明挂载
 ```rust
-// Model: DropdownState::new(0), RollerState::new(1, true)
+// Model: DropdownState::new(0), RollerState::new(&["115200", "921600", "2000000"], 1, true)
 dropdown(
     ui.raw(), Key(50), Key(51), Key(52), 1000,
     &["ST7789", "ILI9341", "SSD1306"], model.dd, theme,
@@ -41,15 +41,19 @@ dropdown(
 
 roller(
     ui.raw(), Key(60), Length::Fill(1), 84,
-    &["115200", "921600", "2000000"], model.roller, theme,
+    model.roller, theme,
 )?;
 ```
 @tab 事件响应
 ```rust
+fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
+    (key == Key(60)).then_some(Msg::RollerPointer(ev)) // m.roller.on_pointer(ev.size, ev)
+}
+
 fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
     // anchored_dropdown 推荐使用：
     // let (ch, picked) = anchored_dropdown_action(&mut m.dd, ev, Key(51), Key(52), 1000, 3);
-    // Roller 推荐使用 m.roller.handle_action(ev.kind, 3) 或 step(delta, 3)
+    // Roller 同时支持 m.roller.on_pointer(ev.size, ev) 竖向跟手拖拽与 m.roller.handle_action(ev.kind) 步进
     Some(Msg::Dispatch(ev))
 }
 ```
@@ -57,7 +61,7 @@ fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
 ```rust
 fn paint_model(m: &Model, key: Key, props: &StoredProps, ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     if key == Key(60) {
-        return paint_roller(&["115200", "921600", "2000000"], m.roller, props, ps, canvas);
+        return paint_roller(m.roller, props, ps, canvas);
     }
     Ok(())
 }

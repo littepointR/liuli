@@ -50,11 +50,10 @@ fn animation_paints_only(k: Key) -> bool { k == Key(421) }
 @tab 绘制回调
 ```rust
 fn paint_model(m: &Model, k: Key, props: &StoredProps, _ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    let mono = theme.is_monochrome();
     match k {
-        Key(421) => paint_waveform(&m.scope, -100, 100, true, mono, props, canvas),
-        Key(422) => paint_vu_meter(m.db, 100, m.peak, 10, true, mono, props, canvas),
-        Key(423) => paint_status_grid(3, 6, &m.temps, 0, 100, mono, props, canvas),
+        Key(421) => paint_waveform(&m.scope, -100, 100, true, props, canvas),
+        Key(422) => paint_vu_meter(m.db, 100, m.peak, 10, true, props, canvas),
+        Key(423) => paint_status_grid(3, 6, &m.temps, 0, 100, theme.accent, theme.danger, props, canvas),
         _ => Ok(()),
     }
 }
@@ -66,7 +65,7 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, _ps: PaintState, canvas: 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `WaveformBuffer::<N>` | 环形采样缓冲区 | `.push` / `.decay_peak` / `.sample_at` / `.peak_hold` |
-| `paint_waveform` | 示波波形与峰值参考线绘制 | `(buf, min, max, show_peak_hold, mono, props, canvas)` |
-| `paint_vu_meter` | 横向或纵向分段音量电平条 | `(level, max_level, peak, segments, vertical, mono, props, canvas)` |
-| `paint_status_grid` | `rows × cols` 多通道热力矩阵 | `(rows, cols, values, min, max, mono, props, canvas)` |
+| `paint_waveform` | 示波波形与峰值参考线绘制 | `(buf, min, max, show_peak_hold, props, canvas)` |
+| `paint_vu_meter` | 横向或纵向分段音量电平条 | `(level, max_level, peak, segments, vertical, props, canvas)` |
+| `paint_status_grid` | `rows × cols` 多通道热力矩阵 | `(rows, cols, values, min, max, low_col, high_col, props, canvas)` |
 | `ThemedUi::sparkline` / `sparkline_ring` | 嵌入式极简趋势折线 | 复用核心趋势线绘制引擎 |

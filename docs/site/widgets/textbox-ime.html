@@ -54,8 +54,8 @@ multi_line_editor(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num
     other =&gt; { <span class="tok-kw">let</span> _ = model.ssid.apply_ime(other); }
 }</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
     <span class="tok-kw">match</span> k {
-        <span class="tok-ty">Key</span>(<span class="tok-num">310</span>) =&gt; paint_text_box(&amp;m.ssid, <span class="tok-str">&quot;请输入&quot;</span>, props, ps, <span class="tok-ty">Some</span>(fonts.body16()), canvas),
-        <span class="tok-ty">Key</span>(<span class="tok-num">320</span>) =&gt; paint_soft_keyboard(&amp;m.ime, &amp;DEFAULT_PINYIN_DICT, props, theme, canvas),
+        <span class="tok-ty">Key</span>(<span class="tok-num">310</span>) =&gt; paint_text_box(&amp;m.ssid, props, ps, canvas),
+        <span class="tok-ty">Key</span>(<span class="tok-num">320</span>) =&gt; paint_soft_keyboard(&amp;m.ime, &amp;DEFAULT_PINYIN_DICT, props, canvas),
         <span class="tok-ty">Key</span>(<span class="tok-num">330</span>) =&gt; paint_multi_line_editor(&amp;m.notes, props, ps, canvas),
         _ =&gt; <span class="tok-ty">Ok</span>(()),
     }

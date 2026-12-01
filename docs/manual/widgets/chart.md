@@ -57,17 +57,17 @@ fn on_pointer(m: &Model, k: Key, ev: PointerEvent) -> Option<Msg> {
 @tab 绘制回调
 ```rust
 let series = [ChartSeries { name: "T1", color: theme.accent, values: &m.samples }];
-let axis = ChartAxisSpec::DEFAULT.with_range(0, 100).with_x_labels(&["-30s", "现在"]).with_unit("°C").with_mono(theme.is_monochrome());
+let axis = ChartAxisSpec::DEFAULT.with_range(0, 100).with_x_labels(&["-30s", "现在"]).with_unit("°C");
 let band = ThresholdBand::new(theme.danger).with_upper(80).with_lower(15);
 paint_telemetry_chart(&series, axis, Some(band), ChartCursor { sample_index: m.cursor }, props, canvas)?;
 
-// 同家族其它图表函数：
+// 同家族其它图表函数（单色纹理自动从 WidgetCanvas::is_monochrome 继承）：
 paint_area_chart(series[0], axis, props, canvas)?;
 paint_multi_line_chart(&series, 0, 100, props, canvas)?;
 paint_bar_chart(&series, 0, 100, props, canvas)?;
-paint_stacked_bar_chart(&series, 200, mono, props, canvas)?;
-paint_horizontal_bar_chart(&items, 100, "%", mono, props, canvas)?;
-paint_donut_chart(&slices, 56, "78%", mono, props, canvas)?;
+paint_stacked_bar_chart(&series, 200, props, canvas)?;
+paint_horizontal_bar_chart(&items, 100, "%", props, canvas)?;
+paint_donut_chart(&slices, 56, "78%", props, canvas)?;
 ```
 :::
 

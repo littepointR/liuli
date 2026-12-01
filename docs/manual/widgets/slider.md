@@ -35,6 +35,7 @@
 ```rust
 let mut ui = ThemedUi::new(root, theme);
 ui.slider_range(Key(10), 0..=100, model.volume, 5)?;
+ui.ticked_slider(Key(13), 0..=100, model.volume, 10, 6)?;
 range_slider(ui.raw(), Key(11), model.temp_band, Length::Fill(1), theme)?;
 color_temp_slider(ui.raw(), Key(12), model.kelvin, 2700, 6500, theme)?;
 ```
@@ -70,7 +71,7 @@ fn paint_override(_m: &Model, k: Key, _: NodeKind, p: &StoredProps, s: PaintStat
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `ThemedUi::slider_range` / `slider` | 标准闭区间连续滑块 | 上下限倒置或步长非正时返回 `BuildError::InvalidRange` |
-| `paint_ticked_slider` | 为标准滑块叠加分段刻度 | 在 `paint_override` 返回 |
+| `ticked_slider` / `paint_ticked_slider` | 内置等分刻度的滑块 | 自完备行为自动叠画刻度，`paint_ticked_slider` 也可在自定义覆盖中复用 |
 | `RangeSliderState` / `range_slider` | 双游标区间滑块与状态 | `.with_active_thumb` 切换当前编辑端，`paint_range_slider` 绘图 |
 | `color_temp_slider` / `paint_color_temp_slider` | 开尔文色温调节条 | 例如传入 `2700..=6500` 区间 |
 | `ActionKind::SetValue` / `Adjust` | 滑块绝对赋值与步进动作 | 横向拖拽与编码器增量共用一套协议 |

@@ -50,7 +50,7 @@ fn animation_paints_only(k: Key) -> bool { k == Key(402) }
 fn paint_model(_m: &Model, k: Key, props: &StoredProps, _ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     match k {
         Key(400) => paint_gauge(spec, props, canvas),
-        Key(405) => paint_segmented_arc_gauge(8, 12, 7, 10, theme.is_monochrome(), props, canvas),
+        Key(405) => paint_segmented_arc_gauge(8, 12, 7, 10, "PWR", props, canvas),
         Key(402) => paint_spinner(now, props, canvas),
         _ => Ok(()),
     }
@@ -63,6 +63,7 @@ fn paint_model(_m: &Model, k: Key, props: &StoredProps, _ps: PaintState, canvas:
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `GaugeSpec` / `gauge` / `paint_gauge` | `270°` 定点 `sin_cos_q12` 指针仪表 | `min`/`max`/`value`/`ticks`/`diameter`/`label` |
-| `paint_segmented_arc_gauge` | 分段告警阈值弧形仪表 | 设定 `warn_from` 与 `danger_from` 自动分段 |
+| `meter` | 自完备极简数值条/指示表 | `range` 与 `value`，自动响应单色继承 |
+| `paint_segmented_arc_gauge` | 分段告警阈值弧形仪表 | 设定 `warn_from`、`danger_from` 与标签文字，自动读取 `canvas.is_monochrome()` |
 | `ThemedUi::progress_bar` / `progress_bar` / `progress_bar_styled` | `0..=100` 百分比进度条 | 可注入自定义前后景配色 |
 | `ThemedUi::spinner` / `spinner` / `paint_spinner` | 毫秒时间驱动加载圈 | 建议注册 `App::animation_paints_only` 配 `state_motion(MotionState::Value)` |

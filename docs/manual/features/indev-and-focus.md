@@ -1,11 +1,11 @@
 # 输入、焦点与旋钮
 
 :::lead
-将触屏手势、五向按键与机械旋转编码器统一抽象为操作语义，自动管理焦点显隐、长按连发与弹窗拦截。
+通过开放式控件输入角色、板级硬件交互档案与物理外设归一化器，将触屏手势、五向按键、单按键与机械旋转编码器正交解耦并统一仲裁。
 :::
 
 :::specs
-模块: 输入与焦点引擎 | 特性门: 默认开启 (多指/手势可选) | 连发间隔: 400 ms 起步 · 80 ms 步进
+模块: 正交三层输入与焦点引擎 | 特性门: 默认开启 (多指/手势可选) | 静态内存增量: 0 字节
 :::
 
 :::playground input-rotary-lab
@@ -13,26 +13,51 @@
 ## 工作原理
 
 :::cards
-@item 单点语义与硬件无缝互通 | 多模统一
-无论是屏幕点击、旋钮左转右转还是按键长按，底层统一归纳为激活、切换、调值、步进、返回与长按六种意图，业务层无需关心硬件来源。
-@item 触摸锁定与滚动防误触 | 碰撞仲裁
-控件可声明不独占、横向锁定、纵向锁定或全向独占四种触摸捕获模式，从而防止水平滑动条在竖向长列表中被误拖。
+@item 开放角色预设与多段巡游 | 控件输入角色
+控件通过开放结构体声明自身输入语义角色与内部子分段数，支持纯旋钮短按跳段并在末段自动完成退出，以及五向按键左右切段、上下改值。
+@item 板级硬件档案自由组合 | 板级硬件档案
+移植板子的用户通过开放结构体自由组合或微调板级内置模板，按需控制指针开关、首帧焦点环、单可编辑控件免确认直调以及防抖与连发阈值。
 :::
 
 :::steps
-### 1. 硬件采样与去抖归一化
-底板驱动上报原始坐标、方向导航或编码器刻度增量，超过拖拽死区门槛后自动取消误触按压态。
+### 1. 硬件外设归一化与去抖
+底板驱动可直接复用零堆单按键三段状态机与正交编码器脉冲分频器，过滤边沿抖动并产出统一的原始输入事件。
 
 ### 2. 弹窗作用域与焦点走位
-当确认框、底部选单或下拉列表打开时，系统自动隔离背景控件命中并将焦点环收束于浮层内部，关闭后记忆恢复原位置。
+纯电容触摸屏档案自动跳过焦点环维护，同时保留文本框点击与返回键关弹窗；旋钮档案在打开单滑块浮层时自动进入直调态。
 
-### 3. 旋钮步进与局部返回优先
-旋钮先移动高亮焦点框，按下进入编辑锁定即可连续旋转加减数值；按下返回键时允许输入栏等控件优先执行退格或退出编辑。
+### 3. 多段复合编辑与局部返回
+对声明了多个内部子段的日期滚轮、网口地址与双滑块等复合控件，确认键按序巡游全部分段并在末段退出，五向键左右切段，返回键可随时退出。
 :::
 
 ## 典型用法
 
 :::tabs
+@tab 板级档案与外设归一化
+```rust
+let profile = InputProfile {
+    drag_threshold_px: 10, // 工业戴手套电阻/电容屏自定义死区
+    ..InputProfile::TOUCH_ENCODER
+};
+let mut engine = Engine::<MyApp, _>::new_in_place_with_profile(
+    storage, model, fonts, screen, InstantMs(0), profile,
+)?;
+
+let mut b1 = SingleButton::with_config(SingleButtonConfig::DEFAULT);
+let mut wheel = RotaryDetent::new(4);
+if let Some(ev) = b1.sample(gpio_b1_high, now).or_else(|| wheel.feed(qdec_delta)) {
+    engine.dispatch(ev, now, false)?;
+}
+```
+@tab 自定义控件声明 InputSpec
+```rust
+ui.custom(
+    Key(10),
+    NodeProps::new()
+        .size(Length::Fill(1), Length::Px(32))
+        .input(InputSpec::SCRUB_X.with_segments(3).with_long_press(true)),
+)?;
+```
 @tab 旋钮与触屏共享响应逻辑
 ```rust
 fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
@@ -45,25 +70,14 @@ fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
     }
 }
 ```
-@tab 纯按键默认显示焦点 & 双指变换
-```rust
-let engine = Engine::new_in_place_with_focus(
-    storage, uninit, model, fonts, size, now,
-    InitialFocusRing::VisibleAt(Key(10)),
-)?;
-
-fn accepts_transform(_: &Model, k: Key) -> bool { k == K_CANVAS }
-fn on_transform(_: &Model, _k: Key, g: TransformGesture) -> Option<Msg> {
-    Some(Msg::Transform(g.translation, g.scale))
-}
-```
 :::
 
 ## 配置速查
 
 | 配置项 / 接口 | 默认值 | 说明 |
 |---|---|---|
-| `DRAG_THRESHOLD_PX` | `6 px` | 手指位移超出后取消按钮点击并转交滑动手势 |
-| `REPEAT_DELAY_MS` / `REPEAT_PERIOD_MS` | `400 ms` / `80 ms` | 按住 `HoldKey::{Activate, AdjustPrev, AdjustNext}` 持续触发步进 |
+| `InputProfile` (`HYBRID`/`TOUCH_ONLY`/`ENCODER`/`KEYPAD`...) | `InputProfile::HYBRID` | 开放结构体，配置 `pointer`、`focus_nav`、`direct_adjust_single_editable`、`drag_threshold_px`、`repeat_delay_ms` 等 |
+| `InputSpec` (`TRIGGER`/`STEPPER`/`SCRUB_X`/`WHEEL_Y`...) | `InputSpec::READ_ONLY` | 开放结构体，通过 `NodeProps::input(...)` 一站式声明焦点、锁轴捕获与 `segments` (`1..=16`) |
+| `SingleButton` / `SingleButtonConfig` / `RotaryDetent` | `30 / 600 / 2000 ms` | 零堆 `#![no_std]` 单按键消抖三段分类器与正交编码器脉冲分频器 |
 | `PointerCaptureMode` (`None`/`LockX`/`LockY`/`Free`) | `None` | 控制触控滑动竞争仲裁，`EdgeMask` 支持边缘侧滑返回 |
-| `App::local_back` / `InitialFocusRing` | `None` / `OnNavigation` | 拦截返回先退出子编辑，或纯硬件按键产品上电直接显示焦点框 |
+| `Engine::new_in_place_with_profile` / `set_input_profile` | `HYBRID` | 初始化或运行时热切换板级输入档案（如蓝牙键盘/外接旋钮热插拔） |

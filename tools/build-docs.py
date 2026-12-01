@@ -113,6 +113,7 @@ RUST_TYPES = {
     "ChartSeries", "ThresholdBand", "ChartCursor", "DonutSlice", "HBarItem", "GaugeSpec",
     "Navigator", "Tabs", "TabPage", "TabLayout", "Menu", "MenuState", "BottomSheet",
     "NavigationDrawer", "OverlayPresence", "PageTransition", "TransitionKind",
+    "InputSpec", "InputProfile", "SingleButton", "SingleButtonConfig", "RotaryDetent",
 }
 
 
@@ -1987,6 +1988,7 @@ def run_checks(nav: list[NavEntry], headings_by_md: dict[Path, list[tuple[int, s
         "St7789", "Ili9341", "Ili9488", "Gc9a01", "Rm67162",
         "Ssd1306", "Sh1106", "St7565", "Ssd1680", "MonoFrame",
         "Gt911Decoder", "Ft3168Decoder", "Cst816Decoder", "Xpt2046Calibrator",
+        "InputSpec", "InputProfile", "SingleButton", "SingleButtonConfig", "RotaryDetent",
     ]
     skip_subtokens = {
         "ColorScheme", "ElevationScale", "GlassStyle", "InteractionStyle", "Motion",

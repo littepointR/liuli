@@ -68,10 +68,10 @@ let forced_mono = my_theme.with_color_mode(ColorMode::Monochrome1Bit);
 ```rust
 use liuli_widgets::{
     contrast_text_on, draw_dashed_line, draw_series_marker, fill_pattern_rect,
-    is_high_contrast_mono, FillPattern, SeriesMarker, StrokeDash,
+    FillPattern, SeriesMarker, StrokeDash,
 };
 
-if is_high_contrast_mono(bg, props.fg) {
+if canvas.is_monochrome() {
     fill_pattern_rect(canvas, warn_rect, FillPattern::DiagSlash { step: 3 }, props.fg, None)?;
     draw_dashed_line(canvas, p0, p1, StrokeDash::Dashed, props.fg, 1)?;
     draw_series_marker(canvas, pt, SeriesMarker::Diamond, 3, props.fg, Some(bg))?;
@@ -100,10 +100,10 @@ python tools/build-ui.py --app apps/mono-demo/Cargo.toml --firmware boards/nucle
 | `Engine::set_focused_pressed` / `try_set_focused_pressed` | 将物理按键持续按压态注入当前聚焦节点，实时驱动单色/彩色按压内缩形变 | 单键硬件与板级长按交互 |
 | `IndicatorShape::Invert` / `INVERT_ALPHA` | 子内容之后执行的像素异或反白指示器（`*px ^= 0xFFFF`），滑过标签或图形时逐像素实时反转文字与图标 | 单色滑块式标签栏与选中条 |
 | `SpringCursor` / `U545_DEFAULT_POINTS` / `U545_DEFAULT_CURVE` / `U545_BOUNCY_POINTS` / `U545_BOUNCY_CURVE` / `MONO_SPRING_CURVE` | U545 异速双缘弹簧游标（后缘标准阻尼、前缘微过冲弹跳、按压内缩与 `invert_rounded_rect` 反白绘制） | 自定义单色列表、聚焦高亮条与面板游标 |
-| `ColorMode::Monochrome1Bit` / `contrast_text_on` | 声明单色渲染模式并反选反白内字体色（同步装配 `EffectsConfig::MONO`、`Motion::MONO` 与 1bpp 控件画笔） | 所有自绘控件与全局单色切换 |
+| `ColorMode::Monochrome1Bit` / `contrast_text_on` / `is_high_contrast_mono` | 声明单色渲染模式并反选反白内字体色（自绘控件首选 `canvas.is_monochrome()` 继承标记，`is_high_contrast_mono` 保留用于显式配色对比判断） | 所有自绘控件与全局单色切换 |
 | `FillPattern` / `StrokeDash` / `SeriesMarker` | 1bpp 斜线/网纹填充、虚线与图例点标记 | 仪表、趋势图、异常警示区 |
 | `MonoFrame<W, P>` / `Density::MICRO` | 列页打包 1bpp 帧缓冲与 `128×64` 紧致排版规范 | `< 32 KiB Flash` 极限硬件 |
 | `mono-design-system` / `AsciiImeDict`（`pinyin` 可选） | 仅装配微屏保留树必需部件并剥离彩色 `surfaces`/`layers`；默认精简 ASCII 输入词库，拼音词表通过 `pinyin` 特性按需开启 | Flash / RAM 受限的无堆单色保留树固件 |
 | `tools/build-ui.py` (`liuli-aux-v1` + `[package.metadata.liuli.capabilities]`) | 从应用 `capacity_full` 与清单裁剪声明自动收敛 `MAX_*` 池与渲染能力开关 | 与具体单色终端一并链接最小静态存储 |
 | `apps/mono-demo`（`--bin mono-showcase`） | 7 页零堆全控件单色保留树集成示例与 U545 实板双模式回归参考 | 新控件在 1bpp 微视口的整体验证 |
-| `liuli_sim::window::{DesktopWindow, DesktopBackend, DisplayFilter}` | 原生桌面模拟窗口与板级 `DisplaySink` 后端，内置 OLED/LCD/E-Ink 滤镜、F1–F12 调试快捷键与单键按压回放 | 单色交互动画调优与板机一致性验证 |
+| `liuli_sim::window::{DesktopWindow, DisplayFilter}` | 原生桌面模拟窗口，内置 OLED/LCD/E-Ink 滤镜、F1–F12 调试快捷键与单键按压回放 | 单色交互动画调优与板机一致性验证 |

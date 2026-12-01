@@ -72,8 +72,8 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, ps: PaintState, canvas: &
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `DatePickerState` / `date_picker` / `paint_date_picker` | 响应式年月日滚筒或内联选择 | `with_range` 设定可选择起止年界 |
-| `TimePickerState` / `time_picker` / `paint_time_picker` | `12h` / `24h` 及可选秒位钟表 | 支持 `.on_action` 与 `.on_pointer` |
-| `DurationPickerState` / `duration_picker` / `paint_duration_picker` | 计时长度限定选择 | 始终钳位在 `0..=max_seconds` |
-| `WeekdayRepeatState` / `weekday_repeat` / `paint_weekday_repeat` | 星期循环周期位图 | 含 `NONE` / `WEEKDAYS` / `WEEKENDS` / `EVERY_DAY` |
+| `DatePickerState` / `date_picker` / `paint_date_picker` | 响应式年月日滚筒或内联选择 | `with_range` 设定起止年界；滚筒态支持分列跟手拖拽与回弹吸附 |
+| `TimePickerState` / `time_picker` / `paint_time_picker` | `12h` / `24h` 及可选秒位钟表 | 支持分列竖向拖拽、邻行点拨、旋钮 `.on_action` 与 `.on_pointer` |
+| `DurationPickerState` / `duration_picker` / `duration_picker_sized` / `paint_duration_picker` | 计时长度限定选择 | 始终钳位在 `0..=max_seconds`；`duration_picker_sized` 可显式指定滚筒高度 |
+| `WeekdayRepeatState` / `weekday_repeat` / `paint_weekday_repeat` | 星期循环周期位图 | 支持单点切换与横向滑动连选，含 `NONE` / `WEEKDAYS` / `WEEKENDS` / `EVERY_DAY` |
 | `CalendarDate` / `TimeOfDay` / `WeekdayRepeat` | 纯整数历法与时间基础类型 | `is_leap_year` / `days_in_month` / `add_months` / `format_iso` / `total_seconds` |

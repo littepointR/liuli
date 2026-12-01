@@ -150,7 +150,7 @@ let theme = Theme::DARK.map_parts(|p| p.with_rules(RULES));
 
 **第三方控件。** 控件包可以定义 `const METER: WidgetClass = WidgetClass("vendor.meter");`。声明自绘节点时使用 `NodeProps::new().with_parts(theme.parts.resolve(METER))`。在 `App::measure_custom_styled` 中读取 `PartMetrics` 决定固有尺寸，在 `paint_custom` 中通过 `canvas.parts()`、`foreground()`、`background()` 和 `selection_indicator(control, content)` 读取相同样式和状态。颜色和指示器几何变动只需重绘，参与自绘测量的部件尺寸变动会触发重新测量。旧的 `measure_custom` 实现继续工作。
 
-每个场景最多保存 12 份不同的非空部件样式，相同样式由多个节点共用。容量耗尽通过 `BuildError::PartStyles` 报告。诊断代码通过 `ViewDraft::part_style(key)` 或 `RetainedTree::part_style(key)` 读取合并结果，替代直接访问底层 `part_styles.get(key)`。使用桌面检查器点选页签，也能查看指示器几何、颜色、过渡和分隔线厚度。
+每个场景最多保存 12 份不同的非空部件样式，相同样式由多个节点共用。容量耗尽通过 `BuildError::PartStyles` 报告。诊断代码通过 `RetainedTree::part_style(key)` 读取合并结果，替代直接访问底层 `part_styles.get(slot)`。使用桌面检查器点选页签，也能查看指示器几何、颜色、过渡和分隔线厚度。
 
 ### 控件状态动画与主题
 
@@ -312,7 +312,7 @@ tools/bin/liuli-image logo.ppm device-ui/assets/logo.l565
 
 图片工具接收二进制 RGB8 PPM（P6）。在应用里用 Bitmap::from_asset(include_bytes!("../assets/logo.l565")) 建立静态图片，在 paint_custom 里向 canvas.bitmap 传入目标矩形、旋转角和 0 到 15 的透明度。一个整圈是 256 个角度单位。样例使用的字体子集随附 OFL 许可证；替换字体时保留新字体的再分发许可。
 
-基础档可用 Lf4Font::from_bytes 和 FontSet::single 直接读取 LF4 v1。增强参考板把索引映射到地址空间，传给 Engine::present_sync_with_pixels 的 GlyphPixels 仅在字形与条带相交时读取位图。StoredFont、ReadAt、Cached 分离索引验证、按偏移读、缓存预算和调用方提供的字形缓冲区。未找到的字符、格式错误和底层读取错误分别返回。两种字体槽使用不同资源时，读取实现需按 FontId 分派。
+基础档可用 Lf4Font::from_bytes 和 FontSet::single 直接读取 LF4 v1。增强参考板把索引映射到地址空间，传给 Engine::present_with_font 的 FontProvider 仅在字形与条带相交时读取位图。StoredFont、ReadAt、Cached 分离索引验证、按偏移读、缓存预算和调用方提供的字形缓冲区。未找到的字符、格式错误和底层读取错误分别返回。两种字体槽使用不同资源时，读取实现需按 FontId 分派。
 
 ## 增强档文本框
 
