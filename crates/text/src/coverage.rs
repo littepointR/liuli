@@ -107,6 +107,16 @@ pub fn blend_rgb565_a4_u16(fg_raw: u16, bg_raw: u16, alpha_a4: u8) -> u16 {
     ((rr << 11) | (rg << 5) | rb) as u16
 }
 
+const RECIP_225: [u32; 225] = {
+    let mut table = [0u32; 225];
+    let mut d = 1usize;
+    while d < 225 {
+        table[d] = ((1u32 << 22) + (d as u32) - 1) / (d as u32);
+        d += 1;
+    }
+    table
+};
+
 /// Porter-Duff Source-Over compositing for straight RGB565 + 4-bit alpha (`0..=15`).
 #[inline(always)]
 pub fn blend_over_rgb565_a4(dst_rgb: u16, dst_a: u8, src_rgb: u16, src_a: u8) -> (u16, u8) {
@@ -129,11 +139,12 @@ pub fn blend_over_rgb565_a4(dst_rgb: u16, dst_a: u8, src_rgb: u16, src_a: u8) ->
     let w_dst = da32 * inv;
     let total = w_src + w_dst;
     let half = total >> 1;
+    let recip = RECIP_225[total as usize];
     let s = u32::from(src_rgb);
     let d = u32::from(dst_rgb);
-    let rr = ((s >> 11) * w_src + (d >> 11) * w_dst + half) / total;
-    let rg = (((s >> 5) & 63) * w_src + ((d >> 5) & 63) * w_dst + half) / total;
-    let rb = ((s & 31) * w_src + (d & 31) * w_dst + half) / total;
+    let rr = (((s >> 11) * w_src + (d >> 11) * w_dst + half) * recip) >> 22;
+    let rg = ((((s >> 5) & 63) * w_src + ((d >> 5) & 63) * w_dst + half) * recip) >> 22;
+    let rb = (((s & 31) * w_src + (d & 31) * w_dst + half) * recip) >> 22;
     (((rr << 11) | (rg << 5) | rb) as u16, out_a as u8)
 }
 
@@ -493,5 +504,38 @@ mod tests {
         .unwrap();
         assert_eq!(n, 1);
         assert_eq!(got[0], (1, [0x12, 0x34, 0x56, 0x78]));
+
+        // Exhaustive exactness check for RECIP_225 across all valid numerators and denominators.
+        for total in 29..=224u32 {
+            let max_n = 63 * total + (total >> 1);
+            let recip = RECIP_225[total as usize];
+            for num in 0..=max_n {
+                assert_eq!((num * recip) >> 22, num / total);
+            }
+        }
+        // Exhaustive check for Porter-Duff blend_over_rgb565_a4 across representative channels.
+        for sa in 1..=14u8 {
+            for da in 1..=14u8 {
+                let w_src = u32::from(sa) * 15;
+                let w_dst = u32::from(da) * (15 - u32::from(sa));
+                let total = w_src + w_dst;
+                let half = total >> 1;
+                for c in [0u16, 1, 15, 31, 63] {
+                    let s = ((c.min(31)) << 11) | (c << 5) | c.min(31);
+                    let d = ((31 - c.min(31)) << 11) | ((63 - c) << 5) | (31 - c.min(31));
+                    let (got_rgb, _) = blend_over_rgb565_a4(d, da, s, sa);
+                    let rr = ((u32::from(s) >> 11) * w_src + (u32::from(d) >> 11) * w_dst + half)
+                        / total;
+                    let rg = (((u32::from(s) >> 5) & 63) * w_src
+                        + ((u32::from(d) >> 5) & 63) * w_dst
+                        + half)
+                        / total;
+                    let rb =
+                        ((u32::from(s) & 31) * w_src + (u32::from(d) & 31) * w_dst + half) / total;
+                    let exp_rgb = ((rr << 11) | (rg << 5) | rb) as u16;
+                    assert_eq!(got_rgb, exp_rgb);
+                }
+            }
+        }
     }
 }

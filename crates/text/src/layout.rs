@@ -414,6 +414,33 @@ fn trim_end_for_ellipsis(s: &str, trim_open_punct: bool) -> usize {
     end
 }
 
+fn measure_segment_capped_q2<P: FontProvider>(
+    provider: &P,
+    slot: FontId,
+    text: &str,
+    start: usize,
+    end: usize,
+    cap_q2: Option<u64>,
+    letter_spacing: i8,
+) -> Result<(u64, Option<char>), P::Error> {
+    let mut adv_sum_q2 = 0u64;
+    let mut prev: Option<char> = None;
+    let mut idx = start;
+    while idx < end {
+        let ch = next_char(text, &mut idx);
+        let res = provider.resolve_char(slot, ch)?;
+        let adv = adv_q2_provider(provider, slot, ch, prev, &res, letter_spacing)? as u64;
+        adv_sum_q2 = adv_sum_q2.saturating_add(adv);
+        prev = Some(ch);
+        if let Some(limit) = cap_q2
+            && adv_sum_q2 > limit
+        {
+            break;
+        }
+    }
+    Ok((adv_sum_q2, prev))
+}
+
 fn measure_segment_q2<P: FontProvider>(
     provider: &P,
     slot: FontId,
@@ -673,13 +700,13 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
 
         let (mut prefix_end, mut suffix_start) = match mode {
             EllipsisMode::Start | EllipsisMode::Middle => {
-                let (full_w, _) = measure_segment_q2(
+                let (full_w, _) = measure_segment_capped_q2(
                     self.provider,
                     self.slot,
                     self.text,
                     line_start,
                     line_end,
-                    None,
+                    Some(self.max_width_q2),
                     self.letter_spacing,
                 )?;
                 if full_w <= self.max_width_q2 {
@@ -923,13 +950,13 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
             let span_start = self.byte_idx;
             let (line_end, next_line_start, ended_by_newline) =
                 find_logical_line_bounds(self.text, span_start);
-            let (full_w, _) = measure_segment_q2(
+            let (full_w, _) = measure_segment_capped_q2(
                 self.provider,
                 self.slot,
                 self.text,
                 span_start,
                 line_end,
-                None,
+                Some(self.max_width_q2),
                 self.letter_spacing,
             )?;
             let vertical_overflow =
@@ -1193,6 +1220,16 @@ pub fn visit_layout_events_provider<P: FontProvider>(
         byte_idx: 0,
     };
 
+    if let Some((vy0, _)) = style.vis_y
+        && i64::from(max_lines).saturating_mul(line_step) <= i64::from(vy0)
+    {
+        return Ok(TextMeasureOut {
+            size: Size::new(0, 0),
+            ink: Rect::ZERO,
+            lines: 0,
+        });
+    }
+
     let mut line_idx = 0u16;
     let mut max_line_w = 0u32;
     let mut ink = Rect::ZERO;
@@ -1345,10 +1382,6 @@ pub fn visit_layout_events_styled<'a>(
     style: TextLayoutStyle<'a>,
     mut on_event: impl FnMut(LayoutEvent<'a>),
 ) -> TextMeasureOut {
-    let provider = Lf4WithFallback {
-        primary: font,
-        fallback: style.fallback,
-    };
     let p_style = ProviderLayoutStyle {
         wrap: style.wrap,
         letter_spacing: style.letter_spacing,
@@ -1356,33 +1389,36 @@ pub fn visit_layout_events_styled<'a>(
         vis_y: style.vis_y,
         ellipsis_mode: style.ellipsis_mode,
     };
-    match visit_layout_events_provider(
-        &provider,
-        FontId::Body16,
-        text,
-        opts,
-        p_style,
-        |ev| match ev {
-            ProviderLayoutEvent::Glyph(pg) => {
-                let face = if pg.from_fallback {
-                    style.fallback.unwrap_or(font)
-                } else {
-                    font
-                };
-                on_event(LayoutEvent::Glyph(PositionedGlyphEx {
-                    x: pg.x,
-                    y: pg.y,
-                    line: pg.line,
-                    phase: pg.phase,
-                    format: pg.format,
-                    encoding: pg.encoding,
-                    from_fallback: pg.from_fallback,
-                    glyph: face.glyph_at(pg.metrics),
-                }));
-            }
-            ProviderLayoutEvent::Line(dec) => on_event(LayoutEvent::Line(dec)),
-        },
-    ) {
+    let emit = |ev: ProviderLayoutEvent| match ev {
+        ProviderLayoutEvent::Glyph(pg) => {
+            let face = if pg.from_fallback {
+                style.fallback.unwrap_or(font)
+            } else {
+                font
+            };
+            on_event(LayoutEvent::Glyph(PositionedGlyphEx {
+                x: pg.x,
+                y: pg.y,
+                line: pg.line,
+                phase: pg.phase,
+                format: pg.format,
+                encoding: pg.encoding,
+                from_fallback: pg.from_fallback,
+                glyph: face.glyph_at(pg.metrics),
+            }));
+        }
+        ProviderLayoutEvent::Line(dec) => on_event(LayoutEvent::Line(dec)),
+    };
+    let res = if let Some(fallback) = style.fallback {
+        let provider = Lf4WithFallback {
+            primary: font,
+            fallback: Some(fallback),
+        };
+        visit_layout_events_provider(&provider, FontId::Body16, text, opts, p_style, emit)
+    } else {
+        visit_layout_events_provider(font, FontId::Body16, text, opts, p_style, emit)
+    };
+    match res {
         Ok(out) => out,
         Err(never) => match never {},
     }
@@ -1488,12 +1524,8 @@ impl TextMeasurer for Lf4Font<'_> {
         letter_spacing: i8,
         line_spacing: i8,
     ) -> TextMeasureOut {
-        let provider = Lf4WithFallback {
-            primary: self,
-            fallback: None,
-        };
         match measure_text_provider(
-            &provider,
+            self,
             FontId::Body16,
             text,
             TextLayoutOptions {
@@ -1589,13 +1621,9 @@ impl TextMeasurer for FontSet<'_> {
         letter_spacing: i8,
         line_spacing: i8,
     ) -> TextMeasureOut {
-        let provider = Lf4WithFallback {
-            primary: self.get(font),
-            fallback: self.fallback(),
-        };
         match measure_text_provider(
-            &provider,
-            FontId::Body16,
+            self,
+            font,
             text,
             TextLayoutOptions {
                 max_width,

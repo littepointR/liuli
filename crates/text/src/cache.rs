@@ -58,8 +58,8 @@ const ZERO_METRICS: GlyphMetrics = GlyphMetrics {
 struct MetricsEntry {
     valid: bool,
     found: bool,
-    key: u64,
-    used: u64,
+    key: u32,
+    used: u32,
     metrics: GlyphMetrics,
 }
 
@@ -95,7 +95,7 @@ impl Counter {
 /// Caches both present and missing glyphs so repeated fallback scans avoid backing storage I/O.
 pub struct MetricsCache<const SLOTS: usize> {
     entries: [MetricsEntry; SLOTS],
-    clock: u64,
+    clock: u32,
     hits: Counter,
     misses: Counter,
 }
@@ -117,8 +117,20 @@ impl<const SLOTS: usize> MetricsCache<SLOTS> {
     }
 
     #[inline]
-    fn key(slot: u8, ch: char) -> u64 {
-        (u64::from(slot) << 32) | u64::from(ch as u32)
+    fn key(slot: u8, ch: char) -> u32 {
+        (u32::from(slot) << 24) | ((ch as u32) & 0x00FF_FFFF)
+    }
+
+    #[inline]
+    fn tick_clock(&mut self) -> u32 {
+        if self.clock == u32::MAX {
+            for e in &mut self.entries {
+                e.used >>= 1;
+            }
+            self.clock >>= 1;
+        }
+        self.clock += 1;
+        self.clock
     }
 
     pub fn clear(&mut self) {
@@ -140,9 +152,10 @@ impl<const SLOTS: usize> MetricsCache<SLOTS> {
             return None;
         }
         let k = Self::key(slot, ch);
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.valid && e.key == k) {
-            self.clock = self.clock.saturating_add(1);
-            entry.used = self.clock;
+        if let Some(pos) = self.entries.iter().position(|e| e.valid && e.key == k) {
+            let stamp = self.tick_clock();
+            let entry = &mut self.entries[pos];
+            entry.used = stamp;
             self.hits.increment();
             return Some(entry.found.then_some(entry.metrics));
         }
@@ -155,11 +168,11 @@ impl<const SLOTS: usize> MetricsCache<SLOTS> {
             return;
         }
         let k = Self::key(slot, ch);
-        self.clock = self.clock.saturating_add(1);
+        let stamp = self.tick_clock();
         if let Some(existing) = self.entries.iter_mut().find(|e| e.valid && e.key == k) {
             existing.found = metrics.is_some();
             existing.metrics = metrics.unwrap_or(ZERO_METRICS);
-            existing.used = self.clock;
+            existing.used = stamp;
             return;
         }
         let target = if let Some(pos) = self.entries.iter().position(|e| !e.valid) {
@@ -175,7 +188,7 @@ impl<const SLOTS: usize> MetricsCache<SLOTS> {
             valid: true,
             found: metrics.is_some(),
             key: k,
-            used: self.clock,
+            used: stamp,
             metrics: metrics.unwrap_or(ZERO_METRICS),
         };
     }
@@ -185,10 +198,10 @@ impl<const SLOTS: usize> MetricsCache<SLOTS> {
 struct PoolEntry {
     valid: bool,
     decoded: bool,
-    key: u64,
+    key: u32,
     offset: u32,
     len: u32,
-    used: u64,
+    used: u32,
 }
 
 impl PoolEntry {
@@ -208,7 +221,8 @@ pub struct GlyphPoolCache<'a, const SLOTS: usize> {
     pool: &'a mut [u8],
     entries: [PoolEntry; SLOTS],
     bump: usize,
-    clock: u64,
+    used_bytes: usize,
+    clock: u32,
     hits: Counter,
     misses: Counter,
     evictions: Counter,
@@ -221,6 +235,7 @@ impl<'a, const SLOTS: usize> GlyphPoolCache<'a, SLOTS> {
             pool,
             entries: [PoolEntry::EMPTY; SLOTS],
             bump: 0,
+            used_bytes: 0,
             clock: 0,
             hits: Counter::ZERO,
             misses: Counter::ZERO,
@@ -230,22 +245,32 @@ impl<'a, const SLOTS: usize> GlyphPoolCache<'a, SLOTS> {
     }
 
     #[inline]
-    fn key(slot: u8, ch_u32: u32) -> u64 {
-        (u64::from(slot) << 32) | u64::from(ch_u32)
+    fn key(slot: u8, ch_u32: u32) -> u32 {
+        (u32::from(slot) << 24) | (ch_u32 & 0x00FF_FFFF)
+    }
+
+    #[inline]
+    fn tick_clock(&mut self) -> u32 {
+        if self.clock == u32::MAX {
+            for e in &mut self.entries {
+                e.used >>= 1;
+            }
+            self.clock >>= 1;
+        }
+        self.clock += 1;
+        self.clock
     }
 
     pub fn clear(&mut self) {
         self.entries = [PoolEntry::EMPTY; SLOTS];
         self.bump = 0;
+        self.used_bytes = 0;
         self.clock = 0;
     }
 
-    pub fn used_bytes(&self) -> usize {
-        self.entries
-            .iter()
-            .filter(|e| e.valid)
-            .map(|e| e.len as usize)
-            .sum()
+    #[inline]
+    pub const fn used_bytes(&self) -> usize {
+        self.used_bytes
     }
 
     pub const fn capacity_bytes(&self) -> usize {
@@ -280,8 +305,8 @@ impl<'a, const SLOTS: usize> GlyphPoolCache<'a, SLOTS> {
         let k = Self::key(slot, ch_u32);
         let pos = self.entries.iter().position(|e| e.valid && e.key == k);
         if let Some(i) = pos {
-            self.clock = self.clock.saturating_add(1);
-            self.entries[i].used = self.clock;
+            let stamp = self.tick_clock();
+            self.entries[i].used = stamp;
             self.hits.increment();
             let off = self.entries[i].offset as usize;
             let len = self.entries[i].len as usize;
@@ -301,6 +326,9 @@ impl<'a, const SLOTS: usize> GlyphPoolCache<'a, SLOTS> {
         else {
             return false;
         };
+        self.used_bytes = self
+            .used_bytes
+            .saturating_sub(self.entries[victim].len as usize);
         self.entries[victim] = PoolEntry::EMPTY;
         self.evictions.increment();
         true
@@ -359,19 +387,21 @@ impl<'a, const SLOTS: usize> GlyphPoolCache<'a, SLOTS> {
     pub fn insert(&mut self, slot: u8, ch_u32: u32, data: &[u8], decoded: bool) -> Option<&[u8]> {
         let k = Self::key(slot, ch_u32);
         if let Some(i) = self.entries.iter().position(|e| e.valid && e.key == k) {
+            self.used_bytes = self.used_bytes.saturating_sub(self.entries[i].len as usize);
             self.entries[i] = PoolEntry::EMPTY;
         }
         let (slot_idx, off) = self.reserve(data.len())?;
         self.pool[off..off + data.len()].copy_from_slice(data);
         self.bump = off + data.len();
-        self.clock = self.clock.saturating_add(1);
+        self.used_bytes += data.len();
+        let stamp = self.tick_clock();
         self.entries[slot_idx] = PoolEntry {
             valid: true,
             decoded,
             key: k,
             offset: off as u32,
             len: data.len() as u32,
-            used: self.clock,
+            used: stamp,
         };
         Some(&self.pool[off..off + data.len()])
     }
@@ -386,6 +416,7 @@ impl<'a, const SLOTS: usize> GlyphPoolCache<'a, SLOTS> {
     ) -> Result<Option<&[u8]>, E> {
         let k = Self::key(slot, ch_u32);
         if let Some(i) = self.entries.iter().position(|e| e.valid && e.key == k) {
+            self.used_bytes = self.used_bytes.saturating_sub(self.entries[i].len as usize);
             self.entries[i] = PoolEntry::EMPTY;
         }
         let Some((slot_idx, off)) = self.reserve(len) else {
@@ -396,14 +427,15 @@ impl<'a, const SLOTS: usize> GlyphPoolCache<'a, SLOTS> {
             self.rle_decodes.increment();
         }
         self.bump = off + len;
-        self.clock = self.clock.saturating_add(1);
+        self.used_bytes += len;
+        let stamp = self.tick_clock();
         self.entries[slot_idx] = PoolEntry {
             valid: true,
             decoded,
             key: k,
             offset: off as u32,
             len: len as u32,
-            used: self.clock,
+            used: stamp,
         };
         Ok(Some(&self.pool[off..off + len]))
     }

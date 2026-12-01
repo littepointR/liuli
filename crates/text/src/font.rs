@@ -122,6 +122,9 @@ pub struct Lf4Font<'a> {
     bytes: &'a [u8],
     table_offset: u32,
     bitmap_offset: u32,
+    max_unicode: u32,
+    kern_min_left: u32,
+    kern_max_left: u32,
     count: u16,
     ascii_lo: u16,
     ascii_hi: u16,
@@ -216,6 +219,8 @@ impl<'a> Lf4Font<'a> {
             return Err(FontError::InvalidOffsets);
         }
 
+        let mut kern_min_left = u32::MAX;
+        let mut kern_max_left = 0u32;
         let kern_count = if kern_offset != 0 {
             if kern_offset < min_header || kern_offset.saturating_add(4) > table_offset {
                 return Err(FontError::InvalidKerningTable);
@@ -247,6 +252,10 @@ impl<'a> Lf4Font<'a> {
                 if has_prev && (l < prev_l || (l == prev_l && r <= prev_r)) {
                     return Err(FontError::InvalidKerningTable);
                 }
+                if i == 0 {
+                    kern_min_left = l;
+                }
+                kern_max_left = l;
                 prev_l = l;
                 prev_r = r;
                 has_prev = true;
@@ -352,6 +361,9 @@ impl<'a> Lf4Font<'a> {
             bytes,
             table_offset: table_offset as u32,
             bitmap_offset: bitmap_offset as u32,
+            max_unicode: if has_prev_unicode { prev_unicode } else { 0 },
+            kern_min_left,
+            kern_max_left,
             count,
             ascii_lo,
             ascii_hi,
@@ -446,12 +458,13 @@ impl<'a> Lf4Font<'a> {
 
     #[inline]
     pub fn kerning(&self, left: char, right: char) -> i16 {
-        if !self.has_kerning() {
+        let l = left as u32;
+        if !self.has_kerning() || l < self.kern_min_left || l > self.kern_max_left {
             return 0;
         }
         let kern_offset = read_u32(self.bytes, 28) as usize;
         let kern_count = read_u32(self.bytes, kern_offset) as usize;
-        let target = (left as u32, right as u32);
+        let target = (l, right as u32);
         let mut lo = 0usize;
         let mut hi = kern_count;
         while lo < hi {
@@ -469,8 +482,11 @@ impl<'a> Lf4Font<'a> {
         0
     }
 
-    pub fn lookup_exact(&self, ch: char) -> Option<GlyphBitmap<'a>> {
+    pub fn lookup_exact_entry(&self, ch: char) -> Option<GlyphMetrics> {
         let target = ch as u32;
+        if target > self.max_unicode {
+            return None;
+        }
         let compact = self.compact_index();
         let table_offset = self.table_offset as usize;
         let entry_size = if compact {
@@ -484,9 +500,11 @@ impl<'a> Lf4Font<'a> {
                 let last = first + u32::from(self.ascii_hi - self.ascii_lo) - 1;
                 if target >= first && target <= last {
                     let idx = self.ascii_lo as usize + (target - first) as usize;
-                    let entry =
-                        read_entry_mode(self.bytes, table_offset + idx * entry_size, compact);
-                    return Some(self.glyph_at(entry));
+                    return Some(read_entry_mode(
+                        self.bytes,
+                        table_offset + idx * entry_size,
+                        compact,
+                    ));
                 }
                 return None;
             }
@@ -502,15 +520,19 @@ impl<'a> Lf4Font<'a> {
                     } else if code > target {
                         hi = mid;
                     } else {
-                        let entry = read_entry_mode(self.bytes, off, compact);
-                        return Some(self.glyph_at(entry));
+                        return Some(read_entry_mode(self.bytes, off, compact));
                     }
                 }
                 return None;
             }
         }
-        let mut lo = 0usize;
-        let mut hi = self.count as usize;
+        let (mut lo, mut hi) = if target > 0x7E && self.ascii_hi > self.ascii_lo {
+            (self.ascii_hi as usize, self.count as usize)
+        } else if target < 0x20 && self.ascii_lo < self.count {
+            (0usize, self.ascii_lo as usize)
+        } else {
+            (0usize, self.count as usize)
+        };
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
             let off = table_offset + mid * entry_size;
@@ -520,11 +542,15 @@ impl<'a> Lf4Font<'a> {
             } else if code > target {
                 hi = mid;
             } else {
-                let entry = read_entry_mode(self.bytes, off, compact);
-                return Some(self.glyph_at(entry));
+                return Some(read_entry_mode(self.bytes, off, compact));
             }
         }
         None
+    }
+
+    #[inline]
+    pub fn lookup_exact(&self, ch: char) -> Option<GlyphBitmap<'a>> {
+        self.lookup_exact_entry(ch).map(|e| self.glyph_at(e))
     }
 
     pub(crate) fn fallback_glyph(&self) -> GlyphBitmap<'a> {
@@ -731,7 +757,7 @@ impl FontFace for Lf4Font<'_> {
 
     #[inline(always)]
     fn lookup_exact_metrics(&self, ch: char) -> Result<Option<GlyphMetrics>, Self::Error> {
-        Ok(self.lookup_exact(ch).map(|g| g.metrics))
+        Ok(self.lookup_exact_entry(ch))
     }
 
     #[inline(always)]
