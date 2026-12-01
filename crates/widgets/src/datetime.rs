@@ -2327,6 +2327,13 @@ impl Default for WeekdayRepeatState {
     }
 }
 
+#[inline]
+fn weekday_cell_layout(width: u32) -> (u32, u32) {
+    let gap = if width < 112 { 1u32 } else { 3u32 };
+    let cell_w = ((width.saturating_sub(gap * 6)) / 7).max(5);
+    (cell_w, gap)
+}
+
 impl WeekdayRepeatState {
     #[inline]
     pub const fn new(mask: WeekdayRepeat) -> Self {
@@ -2390,11 +2397,28 @@ impl WeekdayRepeatState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
-        if size.width == 0 {
+        if size.width < 42 || size.height < 12 {
             return false;
         }
-        let day_at = |x: i32| -> u8 {
-            ((x.clamp(0, size.width as i32 - 1) as usize * 7) / (size.width as usize)).min(6) as u8
+        let (cell_w, gap) = weekday_cell_layout(size.width);
+        let stride = cell_w + gap;
+        let total_w = cell_w * 7 + gap * 6;
+        let day_strict = |x: i32| -> Option<u8> {
+            if x < 0 || (x as u32) >= total_w {
+                return None;
+            }
+            let lx = x as u32;
+            let idx = lx / stride;
+            let off = lx % stride;
+            if idx < 7 && off < cell_w {
+                Some(idx as u8)
+            } else {
+                None
+            }
+        };
+        let day_drag = |x: i32| -> u8 {
+            let clamped = x.clamp(0, total_w.saturating_sub(1) as i32) as u32;
+            (clamped / stride).min(6) as u8
         };
         match event.phase {
             PointerPhase::Cancel => {
@@ -2404,13 +2428,15 @@ impl WeekdayRepeatState {
                 false
             }
             PointerPhase::Down => {
+                let Some(day) = day_strict(event.local.x - event.delta.x) else {
+                    return false;
+                };
                 self.pointer_active = true;
-                let day = day_at(event.local.x - event.delta.x);
                 let next_val = !self.mask.has(day);
                 self.drag_paint = Some(next_val);
                 self.last_drag_day = day;
                 let mut changed = self.toggle(day);
-                let cur_day = day_at(event.local.x);
+                let cur_day = day_strict(event.local.x).unwrap_or(day);
                 if cur_day != day {
                     self.last_drag_day = cur_day;
                     let next_mask = self.mask.with_day(cur_day, next_val);
@@ -2424,11 +2450,13 @@ impl WeekdayRepeatState {
                 changed
             }
             PointerPhase::Move => {
-                let day = day_at(event.local.x);
+                let day = day_drag(event.local.x);
                 let target_val = match self.drag_paint {
                     Some(v) => v,
                     None => {
-                        let start_day = day_at(event.local.x - event.delta.x);
+                        let Some(start_day) = day_strict(event.local.x - event.delta.x) else {
+                            return false;
+                        };
                         let v = !self.mask.has(start_day);
                         self.drag_paint = Some(v);
                         self.pointer_active = true;
@@ -2456,7 +2484,7 @@ impl WeekdayRepeatState {
                 if was_active {
                     false
                 } else {
-                    self.toggle(day_at(event.local.x))
+                    day_strict(event.local.x).is_some_and(|day| self.toggle(day))
                 }
             }
         }
@@ -2506,8 +2534,7 @@ pub fn paint_weekday_repeat(
     if sz.width < 42 || sz.height < 12 {
         return Ok(());
     }
-    let gap = if sz.width < 112 { 1u32 } else { 3u32 };
-    let cell_w = ((sz.width.saturating_sub(gap * 6)) / 7).max(5);
+    let (cell_w, gap) = weekday_cell_layout(sz.width);
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));

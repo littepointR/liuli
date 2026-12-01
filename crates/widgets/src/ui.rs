@@ -426,28 +426,13 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         text: TextRef,
         marquee: &crate::Marquee,
     ) -> Result<(), BuildError> {
-        if self.theme.motion.reduced {
-            let mut st = *marquee;
-            st.set_reduced_motion(true);
-            return crate::marquee_label(
-                self.ui,
-                key,
-                NodeProps {
-                    text,
-                    ..self.theme.caption()
-                },
-                &st,
-            );
-        }
-        crate::marquee_label(
-            self.ui,
-            key,
-            NodeProps {
-                text,
-                ..self.theme.caption()
-            },
-            marquee,
-        )
+        let mut st = *marquee;
+        st.apply_motion(self.theme.motion);
+        let mut props = self.theme.caption();
+        props.text = text;
+        props.monochrome = Some(self.theme.is_monochrome());
+        props.min = i16::from(self.theme.motion.reduced);
+        crate::marquee_label(self.ui, key, props, &st)
     }
 
     #[track_caller]

@@ -348,7 +348,10 @@ fn numeric_and_datetime_contracts_pointer_arbitration_and_micro_128x64() {
         .node_by_key(Key(11))
         .unwrap()
         .layout_rect;
-    let pin_pt = rect_mid(r_pin);
+    let pin_pt = Point::new(
+        r_pin.x + (r_pin.w as i32 / 8).max(4),
+        r_pin.y + (r_pin.h as i32 / 2),
+    );
     engine
         .dispatch(
             RawInput::PointerDown {

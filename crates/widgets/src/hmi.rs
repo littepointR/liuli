@@ -46,6 +46,12 @@ impl<'a> FormRowSpec<'a> {
     }
 
     #[inline]
+    pub const fn with_value_text(mut self, value_text: &'a str) -> Self {
+        self.value_text = Some(value_text);
+        self
+    }
+
+    #[inline]
     pub const fn with_compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self
@@ -110,7 +116,20 @@ pub fn form_row(
                             .fg(theme.text)
                             .font(theme.font)
                             .text(spec.title),
-                    )
+                    )?;
+                    if let Some(val) = spec.value_text {
+                        let val_ref = hdr.text_dyn(val)?;
+                        hdr.label(
+                            Key(base_key + 7),
+                            NodeProps::new()
+                                .width(Length::Content)
+                                .height(Length::Content)
+                                .fg(theme.text_muted)
+                                .font(theme.typography.caption)
+                                .text(val_ref),
+                        )?;
+                    }
+                    Ok(())
                 },
             )?;
             col.row(
@@ -170,6 +189,18 @@ pub fn form_row(
                             Ok(())
                         },
                     )?;
+                    if let Some(val) = spec.value_text {
+                        let val_ref = r.text_dyn(val)?;
+                        r.label(
+                            Key(base_key + 7),
+                            NodeProps::new()
+                                .width(Length::Content)
+                                .height(Length::Content)
+                                .fg(theme.text_muted)
+                                .font(theme.typography.caption)
+                                .text(val_ref),
+                        )?;
+                    }
                     trailing(r)
                 },
             )?;
@@ -571,10 +602,13 @@ pub fn wizard_steps(
         key,
         NodeProps {
             focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
             geometry: Some(&WIZARD_STEPS_GEOMETRY),
             monochrome: Some(theme.is_monochrome()),
             value: i16::from(current),
             min: 0,
+            max: (count as i16).saturating_sub(1),
+            step: 1,
             series: count as u8,
             ..NodeProps::new()
                 .width(Length::Fill(1))
@@ -585,8 +619,32 @@ pub fn wizard_steps(
                 .border(theme.border, 1)
                 .font(theme.typography.caption)
                 .text(text_ref)
+                .input(
+                    InputSpec::SCRUB_X
+                        .with_clickable(true)
+                        .with_segments(count.clamp(1, 16) as u8),
+                )
         },
     )
+}
+
+/// Handle `SetValue` (scrub/tap segment), `Adjust` (rotary step), or `Activate` actions for [`wizard_steps`].
+pub fn wizard_steps_on_action(action: UiAction, step_count: u8, current: &mut u8) -> bool {
+    let count = step_count.clamp(1, 6);
+    let next = match action.kind {
+        ActionKind::Adjust(steps) => {
+            (i32::from(*current) + i32::from(steps)).clamp(0, i32::from(count - 1)) as u8
+        }
+        ActionKind::SetValue(v) => v.clamp(0, i16::from(count - 1)) as u8,
+        ActionKind::Activate => (*current + 1) % count,
+        _ => return false,
+    };
+    if next != *current {
+        *current = next;
+        true
+    } else {
+        false
+    }
 }
 
 /// Paint multi-step progress circles, checks, connecting lines, and labels (micro-compacts on `<160px`).

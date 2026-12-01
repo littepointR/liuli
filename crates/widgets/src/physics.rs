@@ -2,7 +2,50 @@
 
 use liuli::prelude::*;
 
-/// Horizontal swipe-to-dismiss gesture controller and spring wrapper (`no_std`, fixed-point).
+/// Allowed horizontal swipe direction(s) for [`SwipeDismiss`] (`Start`/`End` mirror cleanly under RTL).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwipeDirection {
+    #[default]
+    Both,
+    Left,
+    Right,
+    Start,
+    End,
+}
+
+impl SwipeDirection {
+    #[inline]
+    pub const fn allows_left(self, is_rtl: bool) -> bool {
+        match self {
+            Self::Both | Self::Left => true,
+            Self::Right => false,
+            Self::Start => !is_rtl,
+            Self::End => is_rtl,
+        }
+    }
+
+    #[inline]
+    pub const fn allows_right(self, is_rtl: bool) -> bool {
+        match self {
+            Self::Both | Self::Right => true,
+            Self::Left => false,
+            Self::Start => is_rtl,
+            Self::End => !is_rtl,
+        }
+    }
+}
+
+/// Completion behavior when a [`SwipeDismiss`] gesture passes its threshold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwipeMode {
+    /// Slide completely offscreen (`±1120‰`) and collapse flow slot height to `0`.
+    #[default]
+    Dismiss,
+    /// Settle at a fixed reveal offset (`±reveal_px`) without dismissing or collapsing height.
+    RevealActions { reveal_px: u16 },
+}
+
+/// Horizontal swipe-to-dismiss / swipe-to-reveal gesture controller and spring wrapper (`no_std`, fixed-point).
 ///
 /// Internally normalizes horizontal displacement into permille (`-1050..=1050` of the parent
 /// viewport / laid-out card width via [`LayoutMotion`]) so dismissed items always slide 100% off
@@ -12,6 +55,10 @@ use liuli::prelude::*;
 pub struct SwipeDismiss {
     pub dismissed: bool,
     pub threshold_permille: u16,
+    pub direction: SwipeDirection,
+    pub mode: SwipeMode,
+    revealed_dir: i8,
+    is_rtl: bool,
     ref_width_px: u16,
     drag_permille: i16,
     drag_start_permille: i16,
@@ -58,6 +105,10 @@ impl SwipeDismiss {
         Self {
             dismissed: false,
             threshold_permille: th,
+            direction: SwipeDirection::Both,
+            mode: SwipeMode::Dismiss,
+            revealed_dir: 0,
+            is_rtl: false,
             ref_width_px: 160,
             drag_permille: 0,
             drag_start_permille: 0,
@@ -73,6 +124,50 @@ impl SwipeDismiss {
             spring: SpringDetents::new([-Self::EXIT_PERMILLE, 0, Self::EXIT_PERMILLE], 1)
                 .with_config(SpringConfig::DEFAULT.for_permille()),
         }
+    }
+
+    #[inline]
+    pub const fn with_direction(mut self, direction: SwipeDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    #[inline]
+    pub fn with_mode(mut self, mode: SwipeMode) -> Self {
+        self.mode = mode;
+        self.sync_detents();
+        self
+    }
+
+    #[inline]
+    pub fn set_rtl(&mut self, is_rtl: bool) {
+        self.is_rtl = is_rtl;
+    }
+
+    #[inline]
+    pub const fn is_revealed(&self) -> bool {
+        self.revealed_dir != 0
+    }
+
+    #[inline]
+    pub const fn revealed_direction(&self) -> i8 {
+        self.revealed_dir
+    }
+
+    #[inline]
+    fn effective_exit_permille(&self) -> i32 {
+        match self.mode {
+            SwipeMode::Dismiss => Self::EXIT_PERMILLE,
+            SwipeMode::RevealActions { reveal_px } => {
+                let ref_w = i64::from(self.ref_width_px.max(1));
+                ((i64::from(reveal_px.max(8)) * 1000) / ref_w).clamp(80, 850) as i32
+            }
+        }
+    }
+
+    fn sync_detents(&mut self) {
+        let ext = self.effective_exit_permille();
+        self.spring.set_detents([-ext, 0, ext]);
     }
 
     /// Create an undismissed controller from a reference `(threshold_px, reference_extent_px)` ratio.
@@ -120,10 +215,14 @@ impl SwipeDismiss {
     }
 
     #[inline]
-    fn damped_permille(raw: i32) -> i16 {
-        let ext = Self::EXIT_PERMILLE;
+    fn damped_permille_for(&self, raw: i32) -> i16 {
+        let ext = self.effective_exit_permille();
         let cap = 220;
-        let v = if raw > ext {
+        let v = if raw > 0 && !self.direction.allows_right(self.is_rtl) {
+            (raw / 5).min(60)
+        } else if raw < 0 && !self.direction.allows_left(self.is_rtl) {
+            (raw / 5).max(-60)
+        } else if raw > ext {
             ext.saturating_add(((raw - ext) / 4).min(cap))
         } else if raw < -ext {
             (-ext).saturating_sub(((-ext - raw) / 4).min(cap))
@@ -134,8 +233,10 @@ impl SwipeDismiss {
     }
 
     fn settle_detent_with_vel(&mut self, idx: usize, vel_permille_s: i32, now: InstantMs) {
+        self.sync_detents();
         let clamped = idx.min(2);
-        if clamped == 1 {
+        let is_reveal = matches!(self.mode, SwipeMode::RevealActions { .. });
+        if clamped == 1 || is_reveal {
             self.collapse = Playback::IDLE;
             self.collapse_permille = 0;
         }
@@ -144,20 +245,27 @@ impl SwipeDismiss {
             self.spring.snap_to(clamped, now);
             self.spring.set_drag(v);
             self.drag_permille = v as i16;
-            if clamped != 1 {
+            if clamped != 1 && !is_reveal {
                 self.collapse = Playback::IDLE;
                 self.collapse_permille = 1000;
             }
         } else {
             self.spring.release_to(clamped, vel_permille_s, now);
-            if clamped != 1 && self.spring.value().abs() >= Self::COLLAPSE_START_PERMILLE {
+            if clamped != 1
+                && !is_reveal
+                && self.spring.value().abs() >= Self::COLLAPSE_START_PERMILLE
+            {
                 self.start_collapse_if_needed(now);
             }
         }
     }
 
     fn start_collapse_if_needed(&mut self, now: InstantMs) {
-        if !self.dismissed || self.collapse_permille >= 1000 || self.collapse.running() {
+        if !self.dismissed
+            || matches!(self.mode, SwipeMode::RevealActions { .. })
+            || self.collapse_permille >= 1000
+            || self.collapse.running()
+        {
             return;
         }
         if self.reduced || self.collapse_ms == 0 {
@@ -172,6 +280,7 @@ impl SwipeDismiss {
     #[inline]
     pub fn reset(&mut self, now: InstantMs) {
         self.dismissed = false;
+        self.revealed_dir = 0;
         self.dragging = false;
         self.grabbed = false;
         self.drag_permille = 0;
@@ -228,7 +337,11 @@ impl SwipeDismiss {
     #[inline]
     fn observe_width(&mut self, size: Size) -> i32 {
         if size.width > 0 {
-            self.ref_width_px = size.width.min(u32::from(u16::MAX)) as u16;
+            let next = size.width.min(u32::from(u16::MAX)) as u16;
+            if next != self.ref_width_px {
+                self.ref_width_px = next;
+                self.sync_detents();
+            }
         }
         i32::from(self.ref_width_px.max(1))
     }
@@ -248,7 +361,7 @@ impl SwipeDismiss {
                         .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                 self.dragging = true;
                 self.drag_start_permille = start;
-                let next = Self::damped_permille(
+                let next = self.damped_permille_for(
                     i32::from(self.drag_start_permille).saturating_add(px_to_permille(ev.delta.x)),
                 );
                 self.drag_permille = next;
@@ -293,7 +406,7 @@ impl SwipeDismiss {
                     self.vel_px_s = 0;
                 }
                 self.last_delta_x = ev.delta.x;
-                let next = Self::damped_permille(
+                let next = self.damped_permille_for(
                     i32::from(self.drag_start_permille).saturating_add(px_to_permille(ev.delta.x)),
                 );
                 if next != self.drag_permille {
@@ -308,7 +421,7 @@ impl SwipeDismiss {
                 let was_dragging = self.dragging;
                 self.dragging = false;
                 self.grabbed = false;
-                let next = Self::damped_permille(
+                let next = self.damped_permille_for(
                     i32::from(self.drag_start_permille).saturating_add(px_to_permille(ev.delta.x)),
                 );
                 if !was_dragging
@@ -340,23 +453,40 @@ impl SwipeDismiss {
                 };
                 let projected = off_permille.saturating_add(fling_vel * 150 / 1000);
                 let thresh = i32::from(self.threshold_permille);
-                let target_idx = if projected <= -thresh {
+                let target_idx = if projected <= -thresh && self.direction.allows_left(self.is_rtl)
+                {
                     0
-                } else if projected >= thresh {
+                } else if projected >= thresh && self.direction.allows_right(self.is_rtl) {
                     2
                 } else {
                     1
                 };
-                let did_dismiss = target_idx != 1;
-                let newly_dismissed = did_dismiss && !self.dismissed;
-                self.dismissed = did_dismiss;
-                self.settle_detent_with_vel(target_idx, fling_vel, now);
-                (newly_dismissed, Change::View)
+                match self.mode {
+                    SwipeMode::Dismiss => {
+                        let did_dismiss = target_idx != 1;
+                        let newly_dismissed = did_dismiss && !self.dismissed;
+                        self.dismissed = did_dismiss;
+                        self.revealed_dir = 0;
+                        self.settle_detent_with_vel(target_idx, fling_vel, now);
+                        (newly_dismissed, Change::View)
+                    }
+                    SwipeMode::RevealActions { .. } => {
+                        self.dismissed = false;
+                        self.revealed_dir = match target_idx {
+                            0 => -1,
+                            2 => 1,
+                            _ => 0,
+                        };
+                        self.settle_detent_with_vel(target_idx, fling_vel, now);
+                        (false, Change::View)
+                    }
+                }
             }
             PointerPhase::Cancel => {
                 self.dragging = false;
                 self.grabbed = false;
                 self.dismissed = false;
+                self.revealed_dir = 0;
                 self.drag_permille = 0;
                 self.drag_start_permille = 0;
                 self.last_delta_x = 0;
@@ -369,7 +499,7 @@ impl SwipeDismiss {
         }
     }
 
-    /// Keyboard / rotary fallback supporting `Dismiss`, `SwipeLeft`, and `SwipeRight`.
+    /// Keyboard / rotary fallback supporting `Dismiss`, `SwipeLeft`, and `SwipeRight` filtered by [`SwipeDirection`] and [`SwipeMode`].
     pub fn handle_action(
         &mut self,
         target_key: Key,
@@ -379,22 +509,48 @@ impl SwipeDismiss {
         if action.key != target_key {
             return (false, Change::Unchanged);
         }
-        match action.kind {
-            ActionKind::Dismiss | ActionKind::SwipeRight => {
-                let newly = !self.dismissed;
-                self.dismissed = true;
-                self.dragging = false;
-                self.grabbed = false;
-                self.settle_detent_with_vel(2, 0, now);
-                (newly, Change::View)
+        let trigger_side = |this: &mut Self, idx: usize| -> (bool, Change) {
+            this.dragging = false;
+            this.grabbed = false;
+            match this.mode {
+                SwipeMode::Dismiss => {
+                    let newly = !this.dismissed;
+                    this.dismissed = true;
+                    this.revealed_dir = 0;
+                    this.settle_detent_with_vel(idx, 0, now);
+                    (newly, Change::View)
+                }
+                SwipeMode::RevealActions { .. } => {
+                    this.dismissed = false;
+                    let dir = if idx == 0 { -1 } else { 1 };
+                    this.revealed_dir = dir;
+                    this.settle_detent_with_vel(idx, 0, now);
+                    (false, Change::View)
+                }
             }
-            ActionKind::SwipeLeft => {
-                let newly = !self.dismissed;
-                self.dismissed = true;
-                self.dragging = false;
-                self.grabbed = false;
-                self.settle_detent_with_vel(0, 0, now);
-                (newly, Change::View)
+        };
+        match action.kind {
+            ActionKind::Dismiss => {
+                if matches!(self.mode, SwipeMode::RevealActions { .. }) && self.revealed_dir != 0 {
+                    self.revealed_dir = 0;
+                    self.dragging = false;
+                    self.grabbed = false;
+                    self.settle_detent_with_vel(1, 0, now);
+                    return (false, Change::View);
+                }
+                if self.direction.allows_right(self.is_rtl) {
+                    trigger_side(self, 2)
+                } else if self.direction.allows_left(self.is_rtl) {
+                    trigger_side(self, 0)
+                } else {
+                    (false, Change::Unchanged)
+                }
+            }
+            ActionKind::SwipeRight if self.direction.allows_right(self.is_rtl) => {
+                trigger_side(self, 2)
+            }
+            ActionKind::SwipeLeft if self.direction.allows_left(self.is_rtl) => {
+                trigger_side(self, 0)
             }
             _ => (false, Change::Unchanged),
         }

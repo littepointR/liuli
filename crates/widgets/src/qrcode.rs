@@ -529,6 +529,46 @@ const fn is_masked_or_fmt_dark(
     }
 }
 
+#[inline]
+const fn qr_module_dark(
+    grid: &[u8; 33 * 33],
+    n: usize,
+    mask: u8,
+    fmt: u16,
+    fixed: usize,
+    pos: isize,
+    horizontal: bool,
+) -> bool {
+    if pos < 0 || pos >= n as isize {
+        return false;
+    }
+    let idx = pos as usize;
+    if horizontal {
+        is_masked_or_fmt_dark(grid, n, mask, fmt, idx, fixed)
+    } else {
+        is_masked_or_fmt_dark(grid, n, mask, fmt, fixed, idx)
+    }
+}
+
+#[inline]
+const fn has_n3_core(
+    grid: &[u8; 33 * 33],
+    n: usize,
+    mask: u8,
+    fmt: u16,
+    fixed: usize,
+    start: isize,
+    horizontal: bool,
+) -> bool {
+    qr_module_dark(grid, n, mask, fmt, fixed, start, horizontal)
+        && !qr_module_dark(grid, n, mask, fmt, fixed, start + 1, horizontal)
+        && qr_module_dark(grid, n, mask, fmt, fixed, start + 2, horizontal)
+        && qr_module_dark(grid, n, mask, fmt, fixed, start + 3, horizontal)
+        && qr_module_dark(grid, n, mask, fmt, fixed, start + 4, horizontal)
+        && !qr_module_dark(grid, n, mask, fmt, fixed, start + 5, horizontal)
+        && qr_module_dark(grid, n, mask, fmt, fixed, start + 6, horizontal)
+}
+
 const fn evaluate_masked_penalty(grid: &[u8; 33 * 33], n: usize, mask: u8, fmt: u16) -> u32 {
     let mut penalty = 0u32;
     let mut dark_count = 0u32;
@@ -590,6 +630,35 @@ const fn evaluate_masked_penalty(grid: &[u8; 33 * 33], n: usize, mask: u8, fmt: 
         by += 1;
     }
 
+    // ISO/IEC 18004 N3 penalty (+40 per 1:1:3:1:1 finder-like core preceded or followed by 4 light modules).
+    let mut line = 0usize;
+    while line < n {
+        let mut start = 0usize;
+        while start + 7 <= n {
+            let s = start as isize;
+            let mut dir = 0u8;
+            while dir < 2 {
+                let horiz = dir == 0;
+                if has_n3_core(grid, n, mask, fmt, line, s, horiz) {
+                    let left_clear = !qr_module_dark(grid, n, mask, fmt, line, s - 1, horiz)
+                        && !qr_module_dark(grid, n, mask, fmt, line, s - 2, horiz)
+                        && !qr_module_dark(grid, n, mask, fmt, line, s - 3, horiz)
+                        && !qr_module_dark(grid, n, mask, fmt, line, s - 4, horiz);
+                    let right_clear = !qr_module_dark(grid, n, mask, fmt, line, s + 7, horiz)
+                        && !qr_module_dark(grid, n, mask, fmt, line, s + 8, horiz)
+                        && !qr_module_dark(grid, n, mask, fmt, line, s + 9, horiz)
+                        && !qr_module_dark(grid, n, mask, fmt, line, s + 10, horiz);
+                    if left_clear || right_clear {
+                        penalty += 40;
+                    }
+                }
+                dir += 1;
+            }
+            start += 1;
+        }
+        line += 1;
+    }
+
     let total = (n * n) as i32;
     let pct = ((dark_count as i32) * 100) / total;
     penalty + ((pct - 50).unsigned_abs() / 5) * 10
@@ -605,7 +674,7 @@ pub fn qr_code(
     theme: impl Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let min_side = u16::from(qr.size()).saturating_add(4);
+    let min_side = u16::from(qr.size()).saturating_add(6);
     let side = side_px.max(min_side);
     ui.custom(
         key,
@@ -637,10 +706,13 @@ pub fn paint_qr_code(
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
     let n = u32::from(qr.size());
-    if n == 0 || sz.width < n || sz.height < n {
+    let border_inset = u32::from(props.border_width) * 2;
+    let avail_w = sz.width.saturating_sub(border_inset);
+    let avail_h = sz.height.saturating_sub(border_inset);
+    if n == 0 || avail_w < n || avail_h < n {
         return Ok(());
     }
-    let min_dim = sz.width.min(sz.height);
+    let min_dim = avail_w.min(avail_h);
     let total_modules = n + u32::from(quiet_modules) * 2;
     let (scale, eff_q) = if min_dim >= total_modules {
         ((min_dim / total_modules).max(1), u32::from(quiet_modules))
@@ -653,8 +725,9 @@ pub fn paint_qr_code(
     canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
 
     let matrix_px = n * scale;
-    let ox = ((sz.width.saturating_sub(matrix_px)) / 2) as i32;
-    let oy = ((sz.height.saturating_sub(matrix_px)) / 2) as i32;
+    let inset = i32::from(props.border_width);
+    let ox = inset + ((avail_w.saturating_sub(matrix_px)) / 2) as i32;
+    let oy = inset + ((avail_h.saturating_sub(matrix_px)) / 2) as i32;
     let _ = eff_q;
 
     let rows_per_chunk = (168u8 / qr.size()).max(1);

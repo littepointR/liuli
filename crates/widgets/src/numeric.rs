@@ -677,10 +677,18 @@ impl<const N: usize> PinInputState<N> {
                 self.pointer_active = true;
             }
         }
-        if N == 0 || size.width == 0 {
+        let Some((cell_w, gap)) = pin_cell_layout::<N>(size.width) else {
+            return false;
+        };
+        let stride = cell_w + gap;
+        if event.local.x < 0 {
             return false;
         }
-        let slot = ((event.local.x.max(0) as usize * N) / (size.width as usize)).min(N - 1);
+        let lx = event.local.x as u32;
+        let slot = (lx / stride) as usize;
+        if slot >= N || (lx % stride) >= cell_w {
+            return false;
+        }
         if slot < self.len() {
             let next = (self.digits[slot] + 1) % 10;
             self.set_at(slot, next)
@@ -688,6 +696,16 @@ impl<const N: usize> PinInputState<N> {
             self.push_digit(self.pending_digit % 10)
         }
     }
+}
+
+#[inline]
+fn pin_cell_layout<const N: usize>(width: u32) -> Option<(u32, u32)> {
+    if N == 0 || width < (N as u32) * 8 {
+        return None;
+    }
+    let gap = if width < 96 { 2u32 } else { 6u32 };
+    let cell_w = ((width.saturating_sub(gap * (N as u32 - 1))) / (N as u32)).max(6);
+    Some((cell_w, gap))
 }
 
 #[track_caller]
@@ -732,11 +750,9 @@ pub fn paint_pin_input<const N: usize>(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    if N == 0 || sz.width < (N as u32) * 8 {
+    let Some((cell_w, gap)) = pin_cell_layout::<N>(sz.width) else {
         return Ok(());
-    }
-    let gap = if sz.width < 96 { 2u32 } else { 6u32 };
-    let cell_w = ((sz.width.saturating_sub(gap * (N as u32 - 1))) / (N as u32)).max(6);
+    };
     let cell_h = sz.height;
     let bg = props
         .bg()
@@ -1150,15 +1166,16 @@ impl HexInputState {
                 self.pointer_active = true;
             }
         }
-        if size.width <= 8 {
+        let Some((x0, cell_w)) = hex_cell_layout(size.width, self.nibbles) else {
+            return false;
+        };
+        let nib_x0 = x0 + (cell_w * 2) as i32;
+        let nib_end = nib_x0 + (cell_w * u32::from(self.nibbles)) as i32;
+        if event.local.x < nib_x0 || event.local.x >= nib_end {
             return false;
         }
-        let total_chars = 2 + usize::from(self.nibbles);
-        let cell_w = ((size.width.saturating_sub(8)) / (total_chars as u32)).max(6);
-        let x0 = 4 + ((size.width.saturating_sub(8 + cell_w * total_chars as u32)) / 2) as i32;
-        let nib_x0 = x0 + (cell_w * 2) as i32;
         let rel = event.local.x - nib_x0;
-        let idx = (rel.max(0) as u32 / cell_w).min(u32::from(self.nibbles.saturating_sub(1))) as u8;
+        let idx = (rel as u32 / cell_w).min(u32::from(self.nibbles.saturating_sub(1))) as u8;
         if idx != self.active_nibble {
             self.active_nibble = idx;
             self.rev = self.rev.wrapping_add(1).max(1);
@@ -1169,6 +1186,19 @@ impl HexInputState {
             self.step_active_nibble(-1)
         }
     }
+}
+
+#[inline]
+fn hex_cell_layout(width: u32, nibbles: u8) -> Option<(i32, u32)> {
+    if width <= 8 || nibbles == 0 {
+        return None;
+    }
+    let pad_x = (width / 16).clamp(4, 6);
+    let total_chars = 2 + usize::from(nibbles);
+    let cell_w = ((width.saturating_sub(pad_x * 2)) / (total_chars as u32)).max(6);
+    let x0 =
+        pad_x as i32 + ((width.saturating_sub(pad_x * 2 + cell_w * total_chars as u32)) / 2) as i32;
+    Some((x0, cell_w))
 }
 
 #[track_caller]
@@ -1227,17 +1257,12 @@ pub fn paint_hex_input(
         if paint_state.editing { 2 } else { 1 },
     )?;
 
-    let pad_x = u32::from((props.radius / 2).max(4));
-    let total_chars = 2 + usize::from(state.nibbles);
-    let cell_w = ((sz.width.saturating_sub(pad_x * 2)) / (total_chars as u32)).max(6);
+    let Some((x0, cell_w)) = hex_cell_layout(sz.width, state.nibbles) else {
+        return Ok(());
+    };
     let pill_r = props.radius.saturating_sub(2).clamp(2, 5);
     let lh = canvas.line_height(props.font()).min(sz.height);
     let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
-    let x0 = pad_x as i32
-        + ((sz
-            .width
-            .saturating_sub(pad_x * 2 + cell_w * total_chars as u32))
-            / 2) as i32;
     let prefix_col = if canvas.is_monochrome() {
         props.fg
     } else {

@@ -71,11 +71,13 @@ pub use hmi::{
     BannerKind, FormRowSpec, TreeNodeSpec, accordion_header, banner, banner_action_triggered,
     empty_state, empty_state_action_triggered, form_row, paint_banner_accent_stripe,
     paint_tree_row, paint_wizard_steps, softkey_bar, softkey_bar_action, tree_row, wizard_steps,
+    wizard_steps_on_action,
 };
 pub use ime::{
-    AsciiImeDict, DEFAULT_PINYIN_DICT, FixedTextEditor, ImeDict, ImeEvent, ImeState, InputMode,
-    StaticPinyinDict, paint_soft_keyboard, paint_text_box, soft_keyboard, soft_keyboard_on_pointer,
-    text_box, text_box_on_pointer, text_box_with_focus,
+    AsciiImeDict, DEFAULT_PINYIN_DICT, FixedTextEditor, ImeController, ImeDict, ImeEvent, ImeState,
+    InputMode, SoftKeyLabels, StaticPinyinDict, paint_soft_keyboard, paint_text_box, soft_keyboard,
+    soft_keyboard_on_action, soft_keyboard_on_nav, soft_keyboard_on_pointer, text_box,
+    text_box_on_pointer, text_box_on_pointer_measured, text_box_with_focus,
 };
 #[cfg(feature = "mono-design-system")]
 pub use ink::{RIPPLE_PAINTER, ink_part_style, with_ink_ripple};
@@ -92,11 +94,11 @@ pub use numeric::{
 };
 #[cfg(feature = "mono-design-system")]
 pub use overlays::{
-    BottomSheet, NavigationDrawer, anchored_popover, anchored_popover_with_policy,
+    BottomSheet, DrawerSide, NavigationDrawer, anchored_popover, anchored_popover_with_policy,
     dropdown_with_presence,
 };
 #[cfg(feature = "mono-design-system")]
-pub use physics::{SpringCursor, SwipeDismiss};
+pub use physics::{SpringCursor, SwipeDirection, SwipeDismiss, SwipeMode};
 pub use qrcode::{QrCode, QrEcc, paint_qr_code, qr_code};
 #[cfg(feature = "mono-design-system")]
 pub use scroll_ext::{

@@ -69,11 +69,11 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, ps: PaintState, canvas: &
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `FixedTextEditor` / `MultiLineState` | 定长单行与多行栈缓冲编辑器 | `apply_ime` / `apply_nav` / `with_password` |
-| `ImeState` / `InputMode` / `ImeEvent` | 软键盘输入法状态与输出事件 | 模式：`ZhPinyin`/`ZhT9`/`EnLower`/`EnUpper`/`Numeric`/`Symbols`；事件：`Text`/`CommitCompose`/`Done` |
+| `FixedTextEditor` / `MultiLineState` | 定长单行与多行栈缓冲编辑器 | `apply_ime` / `apply_nav` / `on_pointer_measured` / `preedit_range` / `with_password` |
+| `ImeController` / `ImeState` / `InputMode` / `ImeEvent` / `SoftKeyLabels` | 输入控制器、软键盘状态与可定制功能键标签 | 模式：`ZhPinyin`/`ZhT9`/`EnLower`/`EnUpper`/`Numeric`/`Symbols`；`ImeController` 同步取消 preedit |
 | `StaticPinyinDict` / `DEFAULT_PINYIN_DICT` / `ImeDict` | 内置静态词典与定制词表特性 | 不引用即零 `.rodata` 占用 |
-| `text_box_with_focus` / `text_box_on_pointer` / `paint_text_box` | 单行焦点框、真实点击定位与绘制 | 点击定位传入字体保证中英混排对齐 |
-| `soft_keyboard` / `soft_keyboard_on_pointer` / `paint_soft_keyboard` | 软键盘布局、事件分发与绘制 | `App::accepts_text` / `App::update_text` / `App::local_back` 协同 |
+| `text_box_with_focus` / `text_box_on_pointer` / `text_box_on_pointer_measured` / `paint_text_box` | 单行焦点框、真实点击定位与绘制 | 点击定位支持字体或 `TextMeasurer` 对齐中英混排 |
+| `soft_keyboard` / `soft_keyboard_on_pointer` / `soft_keyboard_on_nav` / `soft_keyboard_on_action` / `paint_soft_keyboard` | 软键盘布局、触摸/二维方向导航/编码器旋钮分发与绘制 | `App::accepts_text` / `App::update_text` / `App::local_back` 协同 |
 | `multi_line_editor` / `paint_multi_line_editor` | 多行编辑声明与绘制 | `(ui, key, width, height, state, theme)` |
 
 ![多语种混排与光标编辑实拍](../../hardware/widget-text.png)

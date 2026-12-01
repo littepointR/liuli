@@ -728,7 +728,6 @@ impl<'a> RollerState<'a> {
     pub fn handle_action(&mut self, action: ActionKind) -> bool {
         match action {
             ActionKind::Adjust(steps) => self.step(i32::from(steps)),
-            ActionKind::Activate if !self.pointer_down && !self.dragging => self.step(1),
             _ => false,
         }
     }
@@ -1063,6 +1062,8 @@ pub struct MultiLineState<const CAP: usize> {
     buf: [u8; CAP],
     len: usize,
     cursor: usize,
+    preedit_start: usize,
+    preedit_len: usize,
     scroll_line: usize,
     font: FontId,
     rev: u32,
@@ -1074,6 +1075,8 @@ impl<const CAP: usize> MultiLineState<CAP> {
             buf: [0; CAP],
             len: 0,
             cursor: 0,
+            preedit_start: 0,
+            preedit_len: 0,
             scroll_line: 0,
             font: FontId::Body16,
             rev: 1,
@@ -1133,18 +1136,58 @@ impl<const CAP: usize> MultiLineState<CAP> {
         (line, col)
     }
 
+    /// Active preedit byte span `(start, end)` inside [`Self::text`], if composing.
+    #[inline]
+    pub const fn preedit_range(&self) -> Option<(usize, usize)> {
+        if self.preedit_len > 0 {
+            Some((self.preedit_start, self.preedit_start + self.preedit_len))
+        } else {
+            None
+        }
+    }
+
+    fn strip_preedit_inner(&mut self) -> bool {
+        if self.preedit_len == 0 {
+            return false;
+        }
+        let start = self.preedit_start.min(self.len);
+        let end = (start + self.preedit_len).min(self.len);
+        self.buf.copy_within(end..self.len, start);
+        self.len -= end - start;
+        self.cursor = start;
+        self.preedit_start = 0;
+        self.preedit_len = 0;
+        true
+    }
+
+    fn cancel_preedit(&mut self) -> bool {
+        if self.strip_preedit_inner() {
+            self.rev = self.rev.wrapping_add(1).max(1);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn insert_str(&mut self, s: &str) -> bool {
+        let cleared = self.strip_preedit_inner();
         let bytes = s.as_bytes();
         let avail = CAP.saturating_sub(self.len);
         if bytes.is_empty() || avail == 0 {
-            return false;
+            if cleared {
+                self.rev = self.rev.wrapping_add(1).max(1);
+            }
+            return cleared;
         }
         let mut take = bytes.len().min(avail);
         while take > 0 && !s.is_char_boundary(take) {
             take -= 1;
         }
         if take == 0 {
-            return false;
+            if cleared {
+                self.rev = self.rev.wrapping_add(1).max(1);
+            }
+            return cleared;
         }
         self.buf
             .copy_within(self.cursor..self.len, self.cursor + take);
@@ -1155,11 +1198,46 @@ impl<const CAP: usize> MultiLineState<CAP> {
         true
     }
 
+    fn set_compose(&mut self, s: &str) -> bool {
+        let cleared = self.strip_preedit_inner();
+        let bytes = s.as_bytes();
+        let avail = CAP.saturating_sub(self.len);
+        if bytes.is_empty() || avail == 0 {
+            if cleared {
+                self.rev = self.rev.wrapping_add(1).max(1);
+            }
+            return cleared;
+        }
+        let mut take = bytes.len().min(avail);
+        while take > 0 && !s.is_char_boundary(take) {
+            take -= 1;
+        }
+        if take == 0 {
+            if cleared {
+                self.rev = self.rev.wrapping_add(1).max(1);
+            }
+            return cleared;
+        }
+        let start = self.cursor;
+        self.buf.copy_within(start..self.len, start + take);
+        self.buf[start..start + take].copy_from_slice(&bytes[..take]);
+        self.len += take;
+        self.preedit_start = start;
+        self.preedit_len = take;
+        self.cursor = start + take;
+        self.rev = self.rev.wrapping_add(1).max(1);
+        true
+    }
+
     pub fn insert_newline(&mut self) -> bool {
         self.insert_str("\n")
     }
 
     pub fn backspace(&mut self) -> bool {
+        if self.strip_preedit_inner() {
+            self.rev = self.rev.wrapping_add(1).max(1);
+            return true;
+        }
         if self.cursor == 0 {
             return false;
         }
@@ -1177,10 +1255,14 @@ impl<const CAP: usize> MultiLineState<CAP> {
     }
 
     pub fn move_horizontal(&mut self, forward: bool) -> bool {
+        let cleared = self.strip_preedit_inner();
         let s = self.text();
         if forward {
             if self.cursor >= self.len {
-                return false;
+                if cleared {
+                    self.rev = self.rev.wrapping_add(1).max(1);
+                }
+                return cleared;
             }
             let mut next = self.cursor + 1;
             while next < self.len && !s.is_char_boundary(next) {
@@ -1191,7 +1273,10 @@ impl<const CAP: usize> MultiLineState<CAP> {
             true
         } else {
             if self.cursor == 0 {
-                return false;
+                if cleared {
+                    self.rev = self.rev.wrapping_add(1).max(1);
+                }
+                return cleared;
             }
             let mut prev = self.cursor - 1;
             while prev > 0 && !s.is_char_boundary(prev) {
@@ -1204,11 +1289,15 @@ impl<const CAP: usize> MultiLineState<CAP> {
     }
 
     pub fn move_vertical(&mut self, down: bool) -> bool {
+        let cleared = self.strip_preedit_inner();
         let (cur_line, cur_col) = self.cursor_line_col();
         let target_line = if down {
             cur_line + 1
         } else if cur_line == 0 {
-            return false;
+            if cleared {
+                self.rev = self.rev.wrapping_add(1).max(1);
+            }
+            return cleared;
         } else {
             cur_line - 1
         };
@@ -1249,7 +1338,8 @@ impl<const CAP: usize> MultiLineState<CAP> {
             TextInput::Backspace => self.backspace(),
             TextInput::Left => self.move_horizontal(false),
             TextInput::Right => self.move_horizontal(true),
-            TextInput::Compose(_) | TextInput::Cancel => false,
+            TextInput::Compose(s) => self.set_compose(s),
+            TextInput::Cancel => self.cancel_preedit(),
         }
     }
 
@@ -1279,34 +1369,29 @@ impl<const CAP: usize> MultiLineState<CAP> {
                 }
                 changed
             }
-            ActionKind::Dismiss => self.backspace(),
             _ => false,
         }
     }
 
-    /// Place the caret on tap or scroll visible lines on vertical drag.
-    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
-        self.on_pointer_with_font(size, event, self.font)
-    }
-
-    /// Place the caret on tap or scroll visible lines using `font`'s nominal line height and glyph advances.
-    pub fn on_pointer_with_font(&mut self, size: Size, event: PointerEvent, font: FontId) -> bool {
+    fn on_pointer_inner(
+        &mut self,
+        size: Size,
+        event: PointerEvent,
+        line_h: i32,
+        mut measure_line_w: impl FnMut(&str) -> i32,
+    ) -> bool {
         if size.height == 0 || size.width == 0 {
             return false;
         }
+        let line_h = line_h.max(10);
         let pad = if size.height <= 36 { 3i32 } else { 6i32 };
-        let (base_lh, half_em) = match font {
-            FontId::Display28 => (30i32, 14i32),
-            FontId::Title20 => (22i32, 10i32),
-            FontId::Body16 => (18i32, 8i32),
-            _ => (14i32, 6i32),
-        };
-        let line_h = if size.height <= 36 {
-            base_lh.min(12).max(10)
-        } else {
-            base_lh.max(10)
-        };
         let max_rows = ((size.height as i32 - pad * 2) / line_h).max(1) as usize;
+        let cleared = match event.phase {
+            PointerPhase::Down | PointerPhase::Up if event.delta.y.abs() < 6 => {
+                self.strip_preedit_inner()
+            }
+            _ => false,
+        };
         let total_lines = self.line_count();
         let (cur_line, cur_col) = self.cursor_line_col();
         let first_line = self
@@ -1331,13 +1416,6 @@ impl<const CAP: usize> MultiLineState<CAP> {
                 let vis_row = (rel_y / line_h) as usize;
                 let target_line = (first_line + vis_row).min(total_lines.saturating_sub(1));
                 let inner_w = size.width.saturating_sub((pad * 2) as u32) as i32;
-                let char_adv = |ch: char| -> i32 {
-                    if ch > '\u{02FF}' {
-                        half_em * 2
-                    } else {
-                        half_em
-                    }
-                };
                 let full_txt = self.text();
                 let mut line_start = 0usize;
                 let mut line_end = full_txt.len();
@@ -1354,27 +1432,25 @@ impl<const CAP: usize> MultiLineState<CAP> {
                 }
                 let line_str = &full_txt[line_start..line_end];
                 let scroll_x = if target_line == cur_line {
-                    let prefix_w: i32 = line_str[..cur_col.min(line_str.len())]
-                        .chars()
-                        .map(char_adv)
-                        .sum();
+                    let prefix_w = measure_line_w(&line_str[..cur_col.min(line_str.len())]);
                     (prefix_w + 3 - inner_w).max(0)
                 } else {
                     0
                 };
                 let target_x = (event.local.x - pad + scroll_x).max(0);
-                let mut pen = 0i32;
-                let mut byte_in_line = line_str.len();
+                let mut best_off = 0usize;
+                let mut best_dist = target_x;
                 for (b_off, ch) in line_str.char_indices() {
-                    let adv = char_adv(ch);
-                    if target_x < pen + adv / 2 {
-                        byte_in_line = b_off;
-                        break;
+                    let end = b_off + ch.len_utf8();
+                    let w = measure_line_w(&line_str[..end]);
+                    let d = (target_x - w).abs();
+                    if d < best_dist || (end == line_str.len() && d == best_dist) {
+                        best_dist = d;
+                        best_off = end;
                     }
-                    pen += adv;
                 }
-                let next = line_start + byte_in_line;
-                if next != self.cursor {
+                let next = line_start + best_off;
+                if next != self.cursor || cleared {
                     self.cursor = next;
                     self.rev = self.rev.wrapping_add(1).max(1);
                     true
@@ -1382,8 +1458,56 @@ impl<const CAP: usize> MultiLineState<CAP> {
                     false
                 }
             }
-            _ => false,
+            _ => cleared,
         }
+    }
+
+    /// Place the caret on tap or scroll visible lines on vertical drag.
+    pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        self.on_pointer_with_font(size, event, self.font)
+    }
+
+    /// Place the caret on tap or scroll visible lines using `font`'s nominal line height and glyph advances.
+    pub fn on_pointer_with_font(&mut self, size: Size, event: PointerEvent, font: FontId) -> bool {
+        let (base_lh, half_em) = match font {
+            FontId::Display28 => (30i32, 14i32),
+            FontId::Title20 => (22i32, 10i32),
+            FontId::Body16 => (18i32, 8i32),
+            _ => (14i32, 6i32),
+        };
+        let line_h = if size.height <= 36 {
+            base_lh.min(12).max(10)
+        } else {
+            base_lh.max(10)
+        };
+        self.on_pointer_inner(size, event, line_h, |s| {
+            s.chars()
+                .map(|ch| {
+                    if ch > '\u{02FF}' {
+                        half_em * 2
+                    } else {
+                        half_em
+                    }
+                })
+                .sum()
+        })
+    }
+
+    /// Place the caret or scroll using exact [`TextMeasurer`] line height and prefix widths.
+    pub fn on_pointer_measured(
+        &mut self,
+        size: Size,
+        event: PointerEvent,
+        font: FontId,
+        measurer: &dyn liuli::core::layout::TextMeasurer,
+    ) -> bool {
+        let line_h = (measurer.line_height(font) as i32).max(10);
+        self.on_pointer_inner(size, event, line_h, |s| {
+            measurer
+                .measure_text(font, s, u32::MAX / 4, 1, false, TextAlign::Start)
+                .size
+                .width as i32
+        })
     }
 }
 
@@ -1548,6 +1672,43 @@ pub fn paint_multi_line_editor<const CAP: usize>(
                 canvas.pop_clip();
             }
             draw_res?;
+        }
+        let line_start_byte = (line.as_ptr() as usize).saturating_sub(base_ptr);
+        if let Some((ps, pe)) = state.preedit_range() {
+            let ov_s = ps.saturating_sub(line_start_byte).min(line.len());
+            let ov_e = pe.saturating_sub(line_start_byte).min(line.len());
+            if ov_e > ov_s {
+                let measure_span = |sub: &str| -> i32 {
+                    canvas
+                        .measure_text_full(
+                            font,
+                            sub,
+                            u32::MAX / 4,
+                            1,
+                            EllipsisMode::None,
+                            TextAlign::Start,
+                            WrapMode::None,
+                            0,
+                            0,
+                        )
+                        .size
+                        .width as i32
+                };
+                let ux0 = (pad + measure_span(&line[..ov_s]) - scroll_x)
+                    .clamp(pad, (sz.width as i32 - pad).max(pad));
+                let ux1 = (pad + measure_span(&line[..ov_e]) - scroll_x)
+                    .clamp(pad, (sz.width as i32 - pad).max(pad));
+                if ux1 > ux0 {
+                    let uy = (y + line_h - 1).min(sz.height as i32 - pad - 1);
+                    canvas.line(
+                        Point::new(ux0, uy),
+                        Point::new(ux1, uy),
+                        props.accent,
+                        1,
+                        false,
+                    )?;
+                }
+            }
         }
         if is_active_line {
             let cx = (pad + prefix_w - scroll_x).clamp(pad, (sz.width as i32 - pad - 2).max(pad));

@@ -323,6 +323,17 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
         }
         changed
     }
+
+    fn set_cursor_at_committed(&mut self, best_pos: usize) -> bool {
+        let clamped = best_pos.min(self.len);
+        let changed = self.cursor != clamped || self.preedit_len > 0;
+        self.cursor = clamped;
+        self.preedit_len = 0;
+        if changed {
+            self.rev = self.rev.wrapping_add(1).max(1);
+        }
+        changed
+    }
 }
 
 impl<const CAP: usize> Default for FixedTextEditor<CAP> {
@@ -1194,6 +1205,50 @@ struct HitButton<'a> {
     secondary: bool,
 }
 
+/// Customizable labels for `SoftKeyboard` functional keys.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct SoftKeyLabels<'a> {
+    pub done: &'a str,
+    pub space: &'a str,
+    pub backspace: &'a str,
+    pub clear: &'a str,
+    pub pinyin: &'a str,
+    pub t9: &'a str,
+    pub en_lower: &'a str,
+    pub en_upper: &'a str,
+    pub numeric: &'a str,
+    pub symbols: &'a str,
+    pub shift: &'a str,
+    pub shift_active: &'a str,
+    pub zh_en: &'a str,
+    pub en_zh: &'a str,
+}
+
+impl SoftKeyLabels<'static> {
+    pub const DEFAULT: Self = Self {
+        done: "OK",
+        space: "Space",
+        backspace: "Del",
+        clear: "Clr",
+        pinyin: "Pin",
+        t9: "T9",
+        en_lower: "En",
+        en_upper: "ABC",
+        numeric: "123",
+        symbols: "Sym",
+        shift: "Cap",
+        shift_active: "cap",
+        zh_en: "Zh/En",
+        en_zh: "En/Zh",
+    };
+}
+
+impl Default for SoftKeyLabels<'static> {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct ImeState {
     mode: InputMode,
@@ -1202,6 +1257,9 @@ pub struct ImeState {
     page: u8,
     shift_once: bool,
     pressed_action: Option<HitAction>,
+    cursor_idx: u16,
+    pointer_activated: bool,
+    labels: SoftKeyLabels<'static>,
     rev: u32,
 }
 
@@ -1214,8 +1272,38 @@ impl ImeState {
             page: 0,
             shift_once: false,
             pressed_action: None,
+            cursor_idx: 0,
+            pointer_activated: false,
+            labels: SoftKeyLabels::DEFAULT,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn cursor_idx(&self) -> usize {
+        self.cursor_idx as usize
+    }
+
+    #[inline]
+    pub const fn pointer_activated(&self) -> bool {
+        self.pointer_activated
+    }
+
+    #[inline]
+    pub const fn labels(&self) -> SoftKeyLabels<'static> {
+        self.labels
+    }
+
+    #[inline]
+    pub const fn with_labels(mut self, labels: SoftKeyLabels<'static>) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    #[inline]
+    pub fn set_labels(&mut self, labels: SoftKeyLabels<'static>) {
+        self.labels = labels;
+        self.bump();
     }
 
     #[inline]
@@ -1244,6 +1332,7 @@ impl ImeState {
         self.page = 0;
         self.mode = mode;
         self.shift_once = false;
+        self.cursor_idx = 0;
         self.bump();
         if cancel {
             ImeEvent::Text(TextInput::Cancel)
@@ -1680,6 +1769,159 @@ pub fn text_box_on_pointer<const CAP: usize>(
     editor.place_display_cursor(ev.local.x, scroll_x, font)
 }
 
+/// Handle touch press on `TextBox` using an arbitrary [`TextMeasurer`] for exact proportional/CJK metrics.
+pub fn text_box_on_pointer_measured<const CAP: usize>(
+    editor: &mut FixedTextEditor<CAP>,
+    ev: PointerEvent,
+    font: FontId,
+    measurer: &dyn liuli::core::layout::TextMeasurer,
+) -> bool {
+    if ev.phase != PointerPhase::Down {
+        return false;
+    }
+    let measure_w = |s: &str| -> i32 {
+        measurer
+            .measure_text(font, s, u32::MAX / 4, 1, false, TextAlign::Start)
+            .size
+            .width as i32
+    };
+    let mut tmp = [0u8; MAX_DISPLAY_BYTES];
+    let (disp, _, _, caret_b) = editor.format_display(&mut tmp);
+    let caret_x = measure_w(&disp[..caret_b]);
+    let inner_w = ev.size.width.saturating_sub((TEXT_BOX_PAD_X * 2) as u32) as i32;
+    let scroll_x = (caret_x + 3 - inner_w).max(0);
+    let target_x = ev
+        .local
+        .x
+        .saturating_sub(TEXT_BOX_PAD_X)
+        .saturating_add(scroll_x)
+        .max(0);
+
+    let text = editor.text();
+    let cur = editor.cursor().min(text.len());
+    let pre = editor.preedit();
+    let masked = editor.password;
+    let mut disp_bytes = 0usize;
+    let mut pos = 0usize;
+    let mut best_pos = 0usize;
+    let mut best_dist = target_x.abs();
+    let mut rem_budget = disp.len();
+
+    let mut step_slice = |slice: &str, committed: bool, mask_chars: bool| {
+        for (idx, ch) in slice.char_indices() {
+            let step_bytes = if mask_chars { 1 } else { ch.len_utf8() };
+            if step_bytes > rem_budget {
+                break;
+            }
+            rem_budget -= step_bytes;
+            disp_bytes += step_bytes;
+            if committed {
+                pos += ch.len_utf8();
+            }
+            let boundary_x = measure_w(&disp[..disp_bytes]);
+            let dist = (target_x - boundary_x).abs();
+            let is_tail = committed && idx + ch.len_utf8() == slice.len() && pre.is_empty();
+            if dist < best_dist || (is_tail && dist == best_dist) {
+                best_dist = dist;
+                best_pos = pos;
+            }
+        }
+    };
+    step_slice(&text[..cur], true, masked);
+    step_slice(pre, false, false);
+    step_slice(&text[cur..], true, masked);
+
+    editor.set_cursor_at_committed(best_pos)
+}
+
+/// Synchronized controller bundling [`FixedTextEditor`] + [`ImeState`] with automatic preedit sync.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct ImeController<const CAP: usize> {
+    pub editor: FixedTextEditor<CAP>,
+    pub ime: ImeState,
+}
+
+impl<const CAP: usize> ImeController<CAP> {
+    pub const fn new(mode: InputMode) -> Self {
+        Self {
+            editor: FixedTextEditor::new(),
+            ime: ImeState::new(mode),
+        }
+    }
+
+    pub const fn with_editor(mode: InputMode, editor: FixedTextEditor<CAP>) -> Self {
+        Self {
+            editor,
+            ime: ImeState::new(mode),
+        }
+    }
+
+    /// Cancel any active composing state in both [`ImeState`] and [`FixedTextEditor`].
+    pub fn cancel_preedit(&mut self) -> bool {
+        let ime_had = !self.ime.code().is_empty();
+        let _ = self.ime.clear_composing();
+        let ed_had = self.editor.apply(TextInput::Cancel);
+        ime_had || ed_had
+    }
+
+    /// Apply an [`ImeEvent`] to the editor, returning `(changed, done)`.
+    pub fn apply_event(&mut self, ev: ImeEvent<'_>) -> (bool, bool) {
+        match ev {
+            ImeEvent::None => (false, false),
+            ImeEvent::Done => (self.cancel_preedit(), true),
+            other => (self.editor.apply_ime(other), false),
+        }
+    }
+
+    /// Reposition cursor via `TextBox` pointer event and synchronize/cancel any active IME composition.
+    pub fn on_textbox_pointer(&mut self, ev: PointerEvent, font: Option<&Lf4Font<'_>>) -> bool {
+        let mut changed = text_box_on_pointer(&mut self.editor, ev, font);
+        if ev.phase == PointerPhase::Down && !self.ime.code().is_empty() {
+            let _ = self.ime.clear_composing();
+            changed = true;
+        }
+        changed
+    }
+
+    /// Reposition cursor via measured `TextBox` pointer event and cancel any active IME composition.
+    pub fn on_textbox_pointer_measured(
+        &mut self,
+        ev: PointerEvent,
+        font: FontId,
+        measurer: &dyn liuli::core::layout::TextMeasurer,
+    ) -> bool {
+        let mut changed = text_box_on_pointer_measured(&mut self.editor, ev, font, measurer);
+        if ev.phase == PointerPhase::Down && !self.ime.code().is_empty() {
+            let _ = self.ime.clear_composing();
+            changed = true;
+        }
+        changed
+    }
+
+    /// Route a pointer event on [`soft_keyboard`] into both [`ImeState`] and [`FixedTextEditor`].
+    pub fn on_keyboard_pointer<D: ImeDict>(&mut self, dict: &D, ev: PointerEvent) -> (bool, bool) {
+        match soft_keyboard_on_pointer(&mut self.ime, dict, ev) {
+            ImeEvent::None => (false, false),
+            ImeEvent::Done => (self.cancel_preedit(), true),
+            other => (self.editor.apply_ime(other), false),
+        }
+    }
+
+    /// Route 2D D-pad / tab navigation onto [`soft_keyboard`].
+    pub fn on_keyboard_nav<D: ImeDict>(&mut self, dict: &D, dir: NavDir) -> bool {
+        soft_keyboard_on_nav(&mut self.ime, dict, dir)
+    }
+
+    /// Route rotary/button [`ActionKind`] onto [`soft_keyboard`], returning `(changed, done)`.
+    pub fn on_keyboard_action<D: ImeDict>(&mut self, dict: &D, action: ActionKind) -> (bool, bool) {
+        match soft_keyboard_on_action(&mut self.ime, dict, action) {
+            ImeEvent::None => (false, false),
+            ImeEvent::Done => (self.cancel_preedit(), true),
+            other => (self.editor.apply_ime(other), false),
+        }
+    }
+}
+
 #[inline]
 fn blend_muted(fg: Rgb565, bg: Rgb565) -> Rgb565 {
     use liuli::core::geometry::{IntoStorage, RawU16};
@@ -1708,6 +1950,8 @@ pub fn soft_keyboard(
             fg: theme.text,
             accent: theme.accent,
             focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            focus_scope: FocusScope::ScopeCycle,
             border_color: Some(theme.border),
             border_width: theme.shape.border_width,
             radius: theme.shape.radius_sm,
@@ -1716,7 +1960,11 @@ pub fn soft_keyboard(
             height: Length::Px(height.into()),
             monochrome: Some(theme.is_monochrome()),
             style_source: theme.source.declared(),
-            ..NodeProps::new().input(InputSpec::POINTER_FREE.with_clickable(true))
+            ..NodeProps::new().input(
+                InputSpec::TRIGGER
+                    .with_pointer_capture(PointerCaptureMode::Free)
+                    .with_editable(true),
+            )
         },
     )?;
     ui.set_custom_rev(key, state.revision())
@@ -1842,22 +2090,23 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     };
 
     if include_top && !has_cands {
-        const CJK_TABS: [(InputMode, &str); 5] = [
-            (InputMode::ZhPinyin, "Pin"),
-            (InputMode::ZhT9, "T9"),
-            (InputMode::EnLower, "En"),
-            (InputMode::Numeric, "123"),
-            (InputMode::Symbols, "Sym"),
+        let lbls = state.labels;
+        let cjk_tabs: [(InputMode, &str); 5] = [
+            (InputMode::ZhPinyin, lbls.pinyin),
+            (InputMode::ZhT9, lbls.t9),
+            (InputMode::EnLower, lbls.en_lower),
+            (InputMode::Numeric, lbls.numeric),
+            (InputMode::Symbols, lbls.symbols),
         ];
-        const ASCII_TABS: [(InputMode, &str); 3] = [
-            (InputMode::EnLower, "En"),
-            (InputMode::Numeric, "123"),
-            (InputMode::Symbols, "Sym"),
+        let ascii_tabs: [(InputMode, &str); 3] = [
+            (InputMode::EnLower, lbls.en_lower),
+            (InputMode::Numeric, lbls.numeric),
+            (InputMode::Symbols, lbls.symbols),
         ];
         let tabs: &[(InputMode, &str)] = if D::SUPPORTS_CJK {
-            &CJK_TABS
+            &cjk_tabs
         } else {
-            &ASCII_TABS
+            &ascii_tabs
         };
         let cols = (tabs.len() + 1) as i32;
         let avail = w - pad * 2 - gap * (cols - 1);
@@ -1881,7 +2130,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
         emit(HitButton {
             rect: Rect::new(ok_x, bar_y, ok_w as u32, bar_h as u32),
             action: HitAction::Done,
-            label: "OK",
+            label: state.labels.done,
             accent: true,
             secondary: false,
         })?;
@@ -1968,9 +2217,10 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 x1 += wk + gap;
             }
 
+            let lbls = state.labels;
             let r2 = if upper {
                 [
-                    ("cap", HitAction::Shift, 3, true, true),
+                    (lbls.shift_active, HitAction::Shift, 3, true, true),
                     ("Z", HitAction::Char("Z"), 2, false, false),
                     ("X", HitAction::Char("X"), 2, false, false),
                     ("C", HitAction::Char("C"), 2, false, false),
@@ -1978,13 +2228,13 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                     ("B", HitAction::Char("B"), 2, false, false),
                     ("N", HitAction::Char("N"), 2, false, false),
                     ("M", HitAction::Char("M"), 2, false, false),
-                    ("Del", HitAction::Backspace, 3, false, true),
+                    (lbls.backspace, HitAction::Backspace, 3, false, true),
                 ]
             } else {
                 let first_lbl = if D::SUPPORTS_CJK && effective_mode == InputMode::ZhPinyin {
-                    "T9"
+                    lbls.t9
                 } else {
-                    "Cap"
+                    lbls.shift
                 };
                 let first_act = if D::SUPPORTS_CJK && effective_mode == InputMode::ZhPinyin {
                     HitAction::Mode(InputMode::ZhT9)
@@ -2000,7 +2250,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                     ("b", HitAction::Char("b"), 2, false, false),
                     ("n", HitAction::Char("n"), 2, false, false),
                     ("m", HitAction::Char("m"), 2, false, false),
-                    ("Del", HitAction::Backspace, 3, false, true),
+                    (lbls.backspace, HitAction::Backspace, 3, false, true),
                 ]
             };
             emit_key_row(w, pad, gap, row_y(2), row_h, &r2, &mut emit)?;
@@ -2008,26 +2258,42 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
             let (lang_lbl, lang_act) = if D::SUPPORTS_CJK {
                 (
                     if effective_mode == InputMode::ZhPinyin {
-                        "Zh/En"
+                        lbls.zh_en
                     } else {
-                        "En/Zh"
+                        lbls.en_zh
                     },
                     HitAction::ToggleZhEn,
                 )
             } else {
-                (if upper { "abc" } else { "ABC" }, HitAction::Shift)
+                (
+                    if upper { lbls.en_lower } else { lbls.en_upper },
+                    HitAction::Shift,
+                )
             };
             let r3 = [
-                ("123", HitAction::Mode(InputMode::Numeric), 3, false, true),
+                (
+                    lbls.numeric,
+                    HitAction::Mode(InputMode::Numeric),
+                    3,
+                    false,
+                    true,
+                ),
                 (lang_lbl, lang_act, 3, false, true),
-                ("Space", HitAction::Space, 8, false, false),
-                ("Sym", HitAction::Mode(InputMode::Symbols), 3, false, true),
-                ("OK", HitAction::Done, 3, true, false),
+                (lbls.space, HitAction::Space, 8, false, false),
+                (
+                    lbls.symbols,
+                    HitAction::Mode(InputMode::Symbols),
+                    3,
+                    false,
+                    true,
+                ),
+                (lbls.done, HitAction::Done, 3, true, false),
             ];
             emit_key_row(w, pad, gap, row_y(3), row_h, &r3, &mut emit)?;
         }
         InputMode::ZhT9 => {
             if D::SUPPORTS_CJK {
+                let lbls = state.labels;
                 emit_key_row(
                     w,
                     pad,
@@ -2038,7 +2304,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                         ("1 ,.", HitAction::Char(","), 2, false, true),
                         ("2 ABC", HitAction::Char("2"), 2, false, false),
                         ("3 DEF", HitAction::Char("3"), 2, false, false),
-                        ("Del", HitAction::Backspace, 2, false, true),
+                        (lbls.backspace, HitAction::Backspace, 2, false, true),
                     ],
                     &mut emit,
                 )?;
@@ -2052,7 +2318,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                         ("4 GHI", HitAction::Char("4"), 2, false, false),
                         ("5 JKL", HitAction::Char("5"), 2, false, false),
                         ("6 MNO", HitAction::Char("6"), 2, false, false),
-                        ("Clr", HitAction::ClearCode, 2, false, true),
+                        (lbls.clear, HitAction::ClearCode, 2, false, true),
                     ],
                     &mut emit,
                 )?;
@@ -2066,7 +2332,13 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                         ("7 PQRS", HitAction::Char("7"), 2, false, false),
                         ("8 TUV", HitAction::Char("8"), 2, false, false),
                         ("9 WXYZ", HitAction::Char("9"), 2, false, false),
-                        ("Pin", HitAction::Mode(InputMode::ZhPinyin), 2, false, true),
+                        (
+                            lbls.pinyin,
+                            HitAction::Mode(InputMode::ZhPinyin),
+                            2,
+                            false,
+                            true,
+                        ),
                     ],
                     &mut emit,
                 )?;
@@ -2077,16 +2349,23 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                     row_y(3),
                     row_h,
                     &[
-                        ("123", HitAction::Mode(InputMode::Numeric), 2, false, true),
-                        ("Space", HitAction::Space, 2, false, false),
+                        (
+                            lbls.numeric,
+                            HitAction::Mode(InputMode::Numeric),
+                            2,
+                            false,
+                            true,
+                        ),
+                        (lbls.space, HitAction::Space, 2, false, false),
                         ("<", HitAction::CursorLeft, 2, false, true),
-                        ("OK", HitAction::Done, 2, true, false),
+                        (lbls.done, HitAction::Done, 2, true, false),
                     ],
                     &mut emit,
                 )?;
             }
         }
         InputMode::Numeric => {
+            let lbls = state.labels;
             emit_key_row(
                 w,
                 pad,
@@ -2097,7 +2376,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                     ("1", HitAction::Char("1"), 2, false, false),
                     ("2", HitAction::Char("2"), 2, false, false),
                     ("3", HitAction::Char("3"), 2, false, false),
-                    ("Del", HitAction::Backspace, 2, false, true),
+                    (lbls.backspace, HitAction::Backspace, 2, false, true),
                 ],
                 &mut emit,
             )?;
@@ -2130,9 +2409,21 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 &mut emit,
             )?;
             let num_alt = if D::SUPPORTS_CJK {
-                ("Pin", HitAction::Mode(InputMode::ZhPinyin), 2, false, true)
+                (
+                    lbls.pinyin,
+                    HitAction::Mode(InputMode::ZhPinyin),
+                    2,
+                    false,
+                    true,
+                )
             } else {
-                ("En", HitAction::Mode(InputMode::EnLower), 2, false, true)
+                (
+                    lbls.en_lower,
+                    HitAction::Mode(InputMode::EnLower),
+                    2,
+                    false,
+                    true,
+                )
             };
             emit_key_row(
                 w,
@@ -2144,12 +2435,13 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                     num_alt,
                     ("0", HitAction::Char("0"), 2, false, false),
                     (":", HitAction::Char(":"), 2, false, true),
-                    ("OK", HitAction::Done, 2, true, false),
+                    (lbls.done, HitAction::Done, 2, true, false),
                 ],
                 &mut emit,
             )?;
         }
         InputMode::Symbols => {
+            let lbls = state.labels;
             emit_key_row(
                 w,
                 pad,
@@ -2196,14 +2488,26 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                     ("[", HitAction::Char("["), 2, false, false),
                     ("]", HitAction::Char("]"), 2, false, false),
                     ("~", HitAction::Char("~"), 2, false, false),
-                    ("Del", HitAction::Backspace, 4, false, true),
+                    (lbls.backspace, HitAction::Backspace, 4, false, true),
                 ],
                 &mut emit,
             )?;
             let sym_alt = if D::SUPPORTS_CJK {
-                ("Pin", HitAction::Mode(InputMode::ZhPinyin), 3, false, true)
+                (
+                    lbls.pinyin,
+                    HitAction::Mode(InputMode::ZhPinyin),
+                    3,
+                    false,
+                    true,
+                )
             } else {
-                ("ABC", HitAction::Mode(InputMode::EnUpper), 3, false, true)
+                (
+                    lbls.en_upper,
+                    HitAction::Mode(InputMode::EnUpper),
+                    3,
+                    false,
+                    true,
+                )
             };
             emit_key_row(
                 w,
@@ -2213,10 +2517,22 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 row_h,
                 &[
                     sym_alt,
-                    ("En", HitAction::Mode(InputMode::EnLower), 2, false, true),
-                    ("Space", HitAction::Space, 5, false, false),
-                    ("123", HitAction::Mode(InputMode::Numeric), 3, false, true),
-                    ("OK", HitAction::Done, 3, true, false),
+                    (
+                        lbls.en_lower,
+                        HitAction::Mode(InputMode::EnLower),
+                        2,
+                        false,
+                        true,
+                    ),
+                    (lbls.space, HitAction::Space, 5, false, false),
+                    (
+                        lbls.numeric,
+                        HitAction::Mode(InputMode::Numeric),
+                        3,
+                        false,
+                        true,
+                    ),
+                    (lbls.done, HitAction::Done, 3, true, false),
                 ],
                 &mut emit,
             )?;
@@ -2259,24 +2575,34 @@ pub fn paint_soft_keyboard<D: ImeDict>(
     } else {
         mix_rgb565(surface, props.fg, 44)
     };
+    let key_focused = canvas.state.focused || canvas.state.editing || canvas.is_focused();
+    let mut btn_idx = 0usize;
     emit_keyboard_layout(state, dict, sz, None, |btn| {
         let is_pressed = state.pressed_action == Some(btn.action);
-        let (bg, fg, border) = if is_pressed {
-            (props.focus_color, on_focus, Some(props.focus_color))
+        let is_cursor =
+            key_focused && !state.pointer_activated && btn_idx == usize::from(state.cursor_idx);
+        btn_idx += 1;
+        let (bg, fg, border, bw) = if is_pressed {
+            (props.focus_color, on_focus, Some(props.focus_color), 1u8)
+        } else if is_cursor {
+            let bw = if mono { 2 } else { 2 };
+            if mono {
+                (props.fg, surface, Some(props.focus_color), bw)
+            } else if btn.accent {
+                (props.accent, on_accent, Some(props.focus_color), bw)
+            } else if btn.secondary {
+                (secondary_bg, props.fg, Some(props.focus_color), bw)
+            } else {
+                (normal_bg, props.fg, Some(props.focus_color), bw)
+            }
         } else if btn.accent {
-            (props.accent, on_accent, None)
+            (props.accent, on_accent, None, 0u8)
         } else if btn.secondary {
-            (secondary_bg, props.fg, Some(border_col))
+            (secondary_bg, props.fg, Some(border_col), 1u8)
         } else {
-            (normal_bg, props.fg, Some(border_col))
+            (normal_bg, props.fg, Some(border_col), 1u8)
         };
-        canvas.rounded_rect(
-            btn.rect,
-            bg,
-            key_r,
-            border,
-            if border.is_some() { 1 } else { 0 },
-        )?;
+        canvas.rounded_rect(btn.rect, bg, key_r, border, bw)?;
         let th = 15i32.min(btn.rect.h as i32);
         let ty = btn.rect.y + ((btn.rect.h as i32 - th).max(0) / 2);
         let tx = btn.rect.x + 1;
@@ -2294,31 +2620,188 @@ pub fn paint_soft_keyboard<D: ImeDict>(
     })
 }
 
+fn collect_keyboard_buttons<D: ImeDict>(
+    state: &ImeState,
+    dict: &D,
+) -> ([(HitAction, Rect); 64], usize) {
+    let mut out = [(HitAction::Done, Rect::new(0, 0, 0, 0)); 64];
+    let mut n = 0usize;
+    let _ = emit_keyboard_layout(state, dict, Size::new(320, 160), None, |btn| {
+        if n < out.len() {
+            out[n] = (btn.action, btn.rect);
+            n += 1;
+        }
+        Ok(())
+    });
+    (out, n)
+}
+
+/// Navigate `SoftKeyboard` keycap focus in 2D (`Up`/`Down`/`Left`/`Right`/`Prev`/`Next`).
+/// Returns `false` when stepping past an edge so focus navigation can leave the keyboard.
+pub fn soft_keyboard_on_nav<D: ImeDict>(state: &mut ImeState, dict: &D, dir: NavDir) -> bool {
+    let (btns, count) = collect_keyboard_buttons(state, dict);
+    if count == 0 {
+        return false;
+    }
+    let cur = usize::from(state.cursor_idx).min(count - 1);
+    let cur_rect = btns[cur].1;
+    let cur_cx = cur_rect.x + (cur_rect.w as i32) / 2;
+    let next = match dir {
+        NavDir::Prev => {
+            if cur == 0 {
+                return false;
+            }
+            cur - 1
+        }
+        NavDir::Next => {
+            if cur + 1 >= count {
+                return false;
+            }
+            cur + 1
+        }
+        NavDir::Left => {
+            if cur > 0 && btns[cur - 1].1.y == cur_rect.y {
+                cur - 1
+            } else {
+                return false;
+            }
+        }
+        NavDir::Right => {
+            if cur + 1 < count && btns[cur + 1].1.y == cur_rect.y {
+                cur + 1
+            } else {
+                return false;
+            }
+        }
+        NavDir::Up => {
+            let mut target_y = None;
+            for &(_, r) in &btns[..count] {
+                if r.y < cur_rect.y && target_y.is_none_or(|ty| r.y > ty) {
+                    target_y = Some(r.y);
+                }
+            }
+            let Some(ty) = target_y else {
+                return false;
+            };
+            let mut best = cur;
+            let mut best_dist = i32::MAX;
+            for (i, &(_, r)) in btns[..count].iter().enumerate() {
+                if r.y == ty {
+                    let cx = r.x + (r.w as i32) / 2;
+                    let d = (cx - cur_cx).abs();
+                    if d < best_dist {
+                        best_dist = d;
+                        best = i;
+                    }
+                }
+            }
+            best
+        }
+        NavDir::Down => {
+            let mut target_y = None;
+            for &(_, r) in &btns[..count] {
+                if r.y > cur_rect.y && target_y.is_none_or(|ty| r.y < ty) {
+                    target_y = Some(r.y);
+                }
+            }
+            let Some(ty) = target_y else {
+                return false;
+            };
+            let mut best = cur;
+            let mut best_dist = i32::MAX;
+            for (i, &(_, r)) in btns[..count].iter().enumerate() {
+                if r.y == ty {
+                    let cx = r.x + (r.w as i32) / 2;
+                    let d = (cx - cur_cx).abs();
+                    if d < best_dist {
+                        best_dist = d;
+                        best = i;
+                    }
+                }
+            }
+            best
+        }
+    };
+    let changed = state.cursor_idx != next as u16 || state.pointer_activated;
+    state.cursor_idx = next as u16;
+    state.pointer_activated = false;
+    if changed {
+        state.bump();
+    }
+    true
+}
+
+/// Handle rotary/keypad actions (`Adjust` to move cursor, `Activate` to press focused keycap, `Dismiss` to cancel code).
+pub fn soft_keyboard_on_action<'a, D: ImeDict>(
+    state: &'a mut ImeState,
+    dict: &'a D,
+    action: ActionKind,
+) -> ImeEvent<'a> {
+    let (btns, count) = collect_keyboard_buttons(state, dict);
+    if count == 0 {
+        return ImeEvent::None;
+    }
+    let cur = usize::from(state.cursor_idx).min(count - 1);
+    match action {
+        ActionKind::Adjust(steps) => {
+            if steps != 0 {
+                let next = (cur as i32 + i32::from(steps)).rem_euclid(count as i32) as u16;
+                state.cursor_idx = next;
+            } else {
+                state.cursor_idx = cur as u16;
+            }
+            state.pointer_activated = false;
+            state.bump();
+            ImeEvent::None
+        }
+        ActionKind::Activate => {
+            state.cursor_idx = cur as u16;
+            state.pointer_activated = false;
+            state.bump();
+            let act = btns[cur].0;
+            state.apply_action(act, dict)
+        }
+        ActionKind::Dismiss => state.clear_composing(),
+        _ => ImeEvent::None,
+    }
+}
+
 /// Handle pointer events routed to `SoftKeyboard`, returning an `ImeEvent` on release.
 pub fn soft_keyboard_on_pointer<'a, D: ImeDict>(
     state: &'a mut ImeState,
     dict: &'a D,
     ev: PointerEvent,
 ) -> ImeEvent<'a> {
-    let mut hit: Option<HitAction> = None;
-    let _ = emit_keyboard_layout(state, dict, ev.size, Some(ev.local.y), |btn| {
+    let mut hit: Option<(HitAction, usize)> = None;
+    let mut idx = 0usize;
+    let _ = emit_keyboard_layout(state, dict, ev.size, None, |btn| {
         if hit.is_none() && btn.rect.contains_point(ev.local) {
-            hit = Some(btn.action);
+            hit = Some((btn.action, idx));
         }
+        idx += 1;
         Ok(())
     });
 
     match ev.phase {
         PointerPhase::Down | PointerPhase::Move => {
-            if state.pressed_action != hit {
-                state.pressed_action = hit;
+            let hit_act = hit.map(|(a, _)| a);
+            if let Some((_, bidx)) = hit {
+                state.cursor_idx = bidx as u16;
+            }
+            state.pointer_activated = true;
+            if state.pressed_action != hit_act {
+                state.pressed_action = hit_act;
                 state.bump();
             }
             ImeEvent::None
         }
         PointerPhase::Up => {
             let prev = state.pressed_action.take();
-            let target = hit.or(prev);
+            if let Some((_, bidx)) = hit {
+                state.cursor_idx = bidx as u16;
+            }
+            state.pointer_activated = true;
+            let target = hit.map(|(a, _)| a).or(prev);
             if let Some(act) = target {
                 if prev.is_some() {
                     state.bump();

@@ -1499,6 +1499,19 @@ fn dispatch_non_pointer_input(
                         None,
                     );
                 }
+                if node.props.clickable()
+                    && node.props.focus_scope() == crate::view::FocusScope::ScopeCycle
+                {
+                    damage.add(node.visible_rect, screen);
+                    return (
+                        true,
+                        Some(UiAction {
+                            key: node.key,
+                            kind: ActionKind::Activate,
+                        }),
+                        None,
+                    );
+                }
                 focus.editing = false;
                 focus.edit_segment = 0;
                 damage.add(node.visible_rect, screen);

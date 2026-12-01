@@ -788,7 +788,13 @@ pub fn paint_donut_chart(
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     let is_mono = canvas.is_monochrome();
-    let cx = (sz.width / 2) as i32;
+    let has_labels = slices.iter().any(|s| s.value > 0 && !s.label.is_empty());
+    let legend_wide = has_labels && sz.width >= min_dim + 48;
+    let cx = if legend_wide {
+        (min_dim / 2) as i32
+    } else {
+        (sz.width / 2) as i32
+    };
     let cy = (sz.height / 2) as i32;
     let outer_r = (min_dim / 2).saturating_sub(4).max(6);
     let pct = inner_ratio_pct.clamp(0, 85);
@@ -871,6 +877,92 @@ pub fn paint_donut_chart(
             FontId::Small12,
             TextAlign::Center,
         )?;
+    }
+
+    if legend_wide {
+        let lx = (min_dim as i32) + 4;
+        let lw = sz.width.saturating_sub(lx.max(0) as u32 + 2);
+        let lh = canvas.line_height(FontId::Small12).max(12);
+        let mut ly = 2i32;
+        for (idx, s) in slices.iter().enumerate() {
+            if s.value == 0 || s.label.is_empty() {
+                continue;
+            }
+            if ly + (lh as i32) > sz.height as i32 {
+                break;
+            }
+            let sw = 6u32;
+            let sw_y = ly + ((lh.saturating_sub(sw)) / 2) as i32;
+            let col = if is_mono && idx % 2 != 0 {
+                bg
+            } else if is_mono {
+                props.fg
+            } else {
+                s.color
+            };
+            canvas.rounded_rect(
+                Rect::new(lx, sw_y, sw, sw),
+                col,
+                1,
+                Some(props.fg),
+                u8::from(is_mono),
+            )?;
+            let tx = lx + sw as i32 + 4;
+            let tw = lw.saturating_sub(sw + 4);
+            if tw > 4 {
+                canvas.text_ellipsis(
+                    Rect::new(tx, ly, tw, lh),
+                    s.label,
+                    props.fg,
+                    FontId::Small12,
+                    TextAlign::Start,
+                    EllipsisMode::End,
+                )?;
+            }
+            ly += (lh + 2) as i32;
+        }
+    } else if has_labels && min_dim >= 56 {
+        let mut acc2 = 0u32;
+        let mut deg0 = -90i16;
+        let lh = canvas.line_height(FontId::Small12).max(12);
+        for (idx, s) in slices.iter().enumerate() {
+            if s.value == 0 {
+                continue;
+            }
+            acc2 = acc2.saturating_add(u32::from(s.value));
+            let deg1 = if idx + 1 == slices.len() {
+                270i16
+            } else {
+                (-90i32 + (((acc2 >> shift) * 360) / total_scaled) as i32) as i16
+            };
+            let sweep = (deg1 - deg0).max(1);
+            if !s.label.is_empty() && sweep >= 36 {
+                let mid_deg = deg0 + sweep / 2;
+                let (sn, cs) = sin_cos_q12(i32::from(mid_deg));
+                let lx = cx + (((i32::from(mid_r)) * cs) >> 12);
+                let ly = cy + (((i32::from(mid_r)) * sn) >> 12);
+                let bw = 28u32.min(sz.width);
+                let bx = (lx - (bw as i32) / 2).clamp(0, sz.width.saturating_sub(bw) as i32);
+                let by = (ly - (lh as i32) / 2).clamp(0, sz.height.saturating_sub(lh) as i32);
+                let slice_fill = if is_mono && idx % 2 != 0 {
+                    bg
+                } else if is_mono {
+                    props.fg
+                } else {
+                    s.color
+                };
+                let ink = contrast_text_on(slice_fill, props.fg, bg);
+                canvas.text_ellipsis(
+                    Rect::new(bx, by, bw, lh),
+                    s.label,
+                    ink,
+                    FontId::Small12,
+                    TextAlign::Center,
+                    EllipsisMode::End,
+                )?;
+            }
+            deg0 = deg1;
+        }
     }
     Ok(())
 }
@@ -999,8 +1091,10 @@ impl<const N: usize> WaveformBuffer<N> {
     }
 
     pub fn decay_peak(&mut self, step: i16) {
-        if self.peak_hold > i16::MIN.saturating_add(step) {
-            self.peak_hold = self.peak_hold.saturating_sub(step.max(1));
+        let next = self.peak_hold.saturating_sub(step.max(1));
+        if next != self.peak_hold {
+            self.peak_hold = next;
+            self.rev = self.rev.wrapping_add(1).max(1);
         }
     }
 

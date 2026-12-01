@@ -5,36 +5,12 @@ use liuli::prelude::*;
 use crate::Theme;
 
 #[inline]
-fn floating_surface(theme: &Theme, corner_radii: Option<CornerRadii>) -> SurfaceStyle {
+fn floating_surface(theme: &Theme, _corner_radii: Option<CornerRadii>) -> SurfaceStyle {
+    let resolved = theme.resolve_surface(crate::SurfaceSpec::FLOATING, NodeProps::new());
     let mut style = SurfaceStyle::FLAT;
-    if liuli::core::capacity::SHADOWS && theme.effects.shadows {
-        if theme.is_monochrome() {
-            style = style.with_shadow(Shadow {
-                color: theme.border,
-                x: 2,
-                y: 2,
-                blur: 0,
-                opacity: 15,
-            });
-        } else {
-            let key_shadow = Shadow {
-                color: theme.colors.overlay,
-                x: 0,
-                y: 3,
-                blur: 8,
-                opacity: 5,
-            };
-            let ambient = Shadow {
-                color: theme.colors.overlay,
-                x: 0,
-                y: 1,
-                blur: 3,
-                opacity: 3,
-            };
-            style = style.with_dual_shadow(key_shadow, ambient);
-        }
+    if let Some(shadow) = resolved.effect.shadow {
+        style = style.with_shadow(shadow);
     }
-    let _ = corner_radii;
     style
 }
 
@@ -236,6 +212,9 @@ pub struct BottomSheet<const DETENTS: usize> {
     pub open: bool,
     pub policy: OverlayPolicy,
     pub spring: SpringDetents<DETENTS>,
+    pub max_width: u16,
+    detent_permille: Option<[u16; DETENTS]>,
+    viewport_h: u16,
     drag_start_h: i32,
     drag_offset_y: i32,
     last_delta_y: i32,
@@ -257,6 +236,9 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             open: false,
             policy,
             spring: SpringDetents::new(detents, 0),
+            max_width: 520,
+            detent_permille: None,
+            viewport_h: 0,
             drag_start_h: 0,
             drag_offset_y: 0,
             last_delta_y: 0,
@@ -266,6 +248,61 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             grabbed: false,
             moved: false,
             reduced: false,
+        }
+    }
+
+    #[inline]
+    fn scale_permille_detents(permille: [u16; DETENTS], viewport_height: u16) -> [i32; DETENTS] {
+        let vh = i64::from(viewport_height.max(1));
+        let mut out = [0i32; DETENTS];
+        let mut i = 0usize;
+        while i < DETENTS {
+            out[i] = ((i64::from(permille[i]) * vh + 500) / 1000) as i32;
+            i += 1;
+        }
+        out
+    }
+
+    /// Create a responsive bottom sheet whose detents are viewport-height ratios (`0..=1000‰`, `detent_permille[0]` = `0`).
+    #[inline]
+    pub fn from_permille(
+        detent_permille: [u16; DETENTS],
+        viewport_height: u16,
+        policy: OverlayPolicy,
+    ) -> Self {
+        let mut s = Self::new(
+            Self::scale_permille_detents(detent_permille, viewport_height),
+            policy,
+        );
+        s.detent_permille = Some(detent_permille);
+        s.viewport_h = viewport_height;
+        s
+    }
+
+    /// Configure the maximum sheet panel width on wide viewports (defaults to `520`).
+    #[inline]
+    pub const fn with_max_width(mut self, max_width: u16) -> Self {
+        self.max_width = max_width;
+        self
+    }
+
+    /// Recompute permille detents when the viewport height changes while preserving open state and active detent.
+    pub fn sync_viewport(&mut self, viewport_height: u16, now: InstantMs) {
+        let Some(permille) = self.detent_permille else {
+            return;
+        };
+        if viewport_height == 0 || viewport_height == self.viewport_h {
+            return;
+        }
+        self.viewport_h = viewport_height;
+        let active = self.spring.active_detent();
+        let detents = Self::scale_permille_detents(permille, viewport_height);
+        self.spring.set_detents(detents);
+        if self.reduced {
+            self.spring.snap_to(active, now);
+            self.spring.set_drag(self.spring.detents()[active]);
+        } else if self.open && !self.dragging {
+            self.spring.release_to(active, 0, now);
         }
     }
 
@@ -481,7 +518,10 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             return Change::Unchanged;
         }
         match action.kind {
-            ActionKind::Dismiss if action.key == sheet_key || self.open => {
+            ActionKind::Dismiss
+                if self.policy != OverlayPolicy::Modeless
+                    && (self.open || action.key == sheet_key || action.key == handle_key) =>
+            {
                 self.close(now);
                 Change::View
             }
@@ -598,12 +638,14 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         };
         let slide_down =
             ((i32::from(min_h) - i32::from(raw_h)).max(0) as i16).saturating_add(shadow_clearance);
-        let panel_px_est = if eff_vw >= 480 {
-            eff_vw.saturating_sub(64).min(520)
+        let desktop_cap = self.max_width.max(120);
+        let wide_threshold = desktop_cap.saturating_sub(40);
+        let panel_px_est = if eff_vw >= wide_threshold {
+            eff_vw.saturating_sub(64).min(desktop_cap)
         } else {
             eff_vw
         };
-        let panel_w = if eff_vw >= 480 {
+        let panel_w = if eff_vw >= wide_threshold {
             Length::Px(u32::from(panel_px_est))
         } else {
             Length::Fill(1)
@@ -749,6 +791,28 @@ impl<const DETENTS: usize> Animation for BottomSheet<DETENTS> {
     }
 }
 
+/// Edge/side placement for [`NavigationDrawer`] (`Start`/`End` mirror automatically under RTL).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DrawerSide {
+    #[default]
+    Start,
+    End,
+    Left,
+    Right,
+}
+
+impl DrawerSide {
+    #[inline]
+    pub const fn is_right(self, is_rtl: bool) -> bool {
+        match self {
+            Self::Left => false,
+            Self::Right => true,
+            Self::Start => is_rtl,
+            Self::End => !is_rtl,
+        }
+    }
+}
+
 /// Responsive navigation drawer / side rail adapting between narrow modal edge drawer
 /// (`viewport_width < breakpoint_w`) and persistent inline panel (`viewport_width >= breakpoint_w`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -757,6 +821,10 @@ pub struct NavigationDrawer {
     pub selected: usize,
     pub breakpoint_w: u16,
     pub drawer_w: u16,
+    pub side: DrawerSide,
+    pub dismiss_on_scrim: bool,
+    pub close_on_select: bool,
+    is_rtl: bool,
     active_panel_w: u16,
     pub slide: SpringDetents<2>,
     drag_start_permille: i32,
@@ -781,6 +849,10 @@ impl NavigationDrawer {
             selected: 0,
             breakpoint_w,
             drawer_w: w,
+            side: DrawerSide::Start,
+            dismiss_on_scrim: true,
+            close_on_select: true,
+            is_rtl: false,
             active_panel_w: w,
             slide: SpringDetents::new([0, 1000], 0)
                 .with_config(SpringConfig::DEFAULT.for_permille()),
@@ -794,6 +866,29 @@ impl NavigationDrawer {
             moved: false,
             reduced: false,
         }
+    }
+
+    #[inline]
+    pub const fn with_side(mut self, side: DrawerSide) -> Self {
+        self.side = side;
+        self
+    }
+
+    #[inline]
+    pub const fn with_dismiss_on_scrim(mut self, dismiss_on_scrim: bool) -> Self {
+        self.dismiss_on_scrim = dismiss_on_scrim;
+        self
+    }
+
+    #[inline]
+    pub const fn with_close_on_select(mut self, close_on_select: bool) -> Self {
+        self.close_on_select = close_on_select;
+        self
+    }
+
+    #[inline]
+    pub fn set_rtl(&mut self, is_rtl: bool) {
+        self.is_rtl = is_rtl;
     }
 
     /// Update the nominal modal/inline drawer width without resetting open/selection state.
@@ -884,10 +979,16 @@ impl NavigationDrawer {
         i32::from(self.active_panel_w.max(1))
     }
 
-    /// Drag the drawer horizontally (either pulling open from a left-edge pan sensor or dragging the
-    /// open/closing panel leftward) and release onto `[0, 1000]` permille with 1:1 finger tracking.
+    /// Drag the drawer horizontally (either pulling open from the configured edge pan sensor or
+    /// dragging the open/closing panel) and release onto `[0, 1000]` permille with 1:1 finger tracking.
     pub fn handle_pointer(&mut self, ev: PointerEvent, now: InstantMs) -> Change {
         let ref_w = self.sync_drag_panel_width(ev.size);
+        let dir_sign = if self.side.is_right(self.is_rtl) {
+            -1
+        } else {
+            1
+        };
+        let signed_dx = ev.delta.x.saturating_mul(dir_sign);
         match ev.phase {
             PointerPhase::Down => {
                 let _ = self.slide.grab_at(now);
@@ -896,8 +997,8 @@ impl NavigationDrawer {
                 let start_p = self.slide.value().clamp(0, 1000);
                 self.dragging = true;
                 self.drag_start_permille = start_p;
-                self.drag_offset_x = ev.delta.x;
-                self.last_delta_x = ev.delta.x;
+                self.drag_offset_x = signed_dx;
+                self.last_delta_x = signed_dx;
                 self.last_move_ms = now;
                 self.vel_px_s = 0;
                 let cur = self.current_open_permille();
@@ -921,7 +1022,7 @@ impl NavigationDrawer {
                 if ev.delta.x.abs() >= 4 {
                     self.moved = true;
                 }
-                let dx = ev.delta.x.saturating_sub(self.last_delta_x);
+                let dx = signed_dx.saturating_sub(self.last_delta_x);
                 if dx != 0 {
                     let dt = now.saturating_sub(self.last_move_ms).clamp(4, 120) as i32;
                     let inst_vel = (dx * 1000) / dt;
@@ -936,8 +1037,8 @@ impl NavigationDrawer {
                 } else if now.saturating_sub(self.last_move_ms) > Self::RELEASE_WINDOW_MS {
                     self.vel_px_s = 0;
                 }
-                self.last_delta_x = ev.delta.x;
-                self.drag_offset_x = ev.delta.x;
+                self.last_delta_x = signed_dx;
+                self.drag_offset_x = signed_dx;
                 let cur = self.current_open_permille();
                 self.slide.set_drag(cur);
                 if cur > 0 && !self.open {
@@ -964,7 +1065,7 @@ impl NavigationDrawer {
                     self.vel_px_s = 0;
                     return Change::View;
                 }
-                let final_dx = ev.delta.x.saturating_sub(self.last_delta_x);
+                let final_dx = signed_dx.saturating_sub(self.last_delta_x);
                 let vel = if final_dx != 0 {
                     let dt = now.saturating_sub(self.last_move_ms).clamp(8, 120) as i32;
                     (final_dx * 1000) / dt
@@ -973,7 +1074,7 @@ impl NavigationDrawer {
                 } else {
                     0
                 };
-                self.drag_offset_x = ev.delta.x;
+                self.drag_offset_x = signed_dx;
                 let cur =
                     (self.drag_start_permille + (self.drag_offset_x * 1000) / ref_w).clamp(0, 1000);
                 self.slide.set_drag(cur);
@@ -1019,8 +1120,11 @@ impl NavigationDrawer {
             return Change::Unchanged;
         }
         if action.key == overlay_key && action.kind == ActionKind::Dismiss {
-            self.set_open(false, now);
-            return Change::View;
+            if self.dismiss_on_scrim {
+                self.set_open(false, now);
+                return Change::View;
+            }
+            return Change::Unchanged;
         }
         match action.kind {
             ActionKind::Dismiss if self.open => {
@@ -1030,7 +1134,9 @@ impl NavigationDrawer {
             ActionKind::Activate => {
                 if let Some(pos) = items.iter().position(|&(k, _, _)| k == action.key) {
                     self.selected = pos;
-                    self.set_open(false, now);
+                    if self.close_on_select {
+                        self.set_open(false, now);
+                    }
                     return Change::View;
                 }
             }
@@ -1167,12 +1273,16 @@ impl NavigationDrawer {
         } else {
             0
         };
-        let dx = (open_px - eff_panel_w as i32 - shadow_extra)
+        let is_right = self.side.is_right(self.is_rtl);
+        let raw_dx = (open_px - eff_panel_w as i32 - shadow_extra)
             .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-        let policy = if self.open {
+        let dx = if is_right { -raw_dx } else { raw_dx };
+        let policy = if !self.open {
+            OverlayPolicy::Modeless
+        } else if self.dismiss_on_scrim {
             OverlayPolicy::LightDismiss
         } else {
-            OverlayPolicy::Modeless
+            OverlayPolicy::Modal
         };
         let overlay_alpha = scaled_scrim_alpha(theme.interaction.modal_scrim_alpha, slide_p, 1000);
         ui.overlay(
@@ -1182,7 +1292,11 @@ impl NavigationDrawer {
                 width: Length::Fill(1),
                 height: Length::Fill(1),
                 enabled: show_drawer,
-                stack_align: StackAlign::CenterStart,
+                stack_align: if is_right {
+                    StackAlign::CenterEnd
+                } else {
+                    StackAlign::CenterStart
+                },
                 overlay_color: theme.overlay,
                 overlay_alpha,
                 ..NodeProps::new()
@@ -1236,6 +1350,7 @@ impl NavigationDrawer {
             ui.viewport_size().width.min(u32::from(u16::MAX)) as u16
         };
         let panel_w = u32::from(self.effective_panel_width(eff_vw));
+        let is_right = self.side.is_right(self.is_rtl);
         if self.is_wide(eff_vw) {
             ui.row(
                 keys[0],
@@ -1246,31 +1361,34 @@ impl NavigationDrawer {
                     ..NodeProps::new()
                 },
                 |row| {
-                    row.column(
-                        keys[2],
-                        NodeProps {
-                            width: Length::Px(panel_w),
-                            height: Length::Fill(1),
-                            padding: EdgeInsets::all(theme.density.card_pad),
-                            gap: theme.spacing,
-                            bg: Some(theme.surface),
-                            border_color: Some(theme.border),
-                            border_width: theme.shape.border_width.max(1),
-                            align_cross: Align::Stretch,
-                            ..NodeProps::new()
-                        },
-                        |drawer| self.build_items(drawer, items, theme),
-                    )?;
-                    row.column(
-                        keys[3],
-                        NodeProps {
-                            width: Length::Fill(1),
-                            height: Length::Fill(1),
-                            align_cross: Align::Stretch,
-                            ..NodeProps::new()
-                        },
-                        content,
-                    )
+                    let rail_props = NodeProps {
+                        width: Length::Px(panel_w),
+                        height: Length::Fill(1),
+                        padding: EdgeInsets::all(theme.density.card_pad),
+                        gap: theme.spacing,
+                        bg: Some(theme.surface),
+                        border_color: Some(theme.border),
+                        border_width: theme.shape.border_width.max(1),
+                        align_cross: Align::Stretch,
+                        ..NodeProps::new()
+                    };
+                    let body_props = NodeProps {
+                        width: Length::Fill(1),
+                        height: Length::Fill(1),
+                        align_cross: Align::Stretch,
+                        ..NodeProps::new()
+                    };
+                    if is_right {
+                        row.column(keys[3], body_props, content)?;
+                        row.column(keys[2], rail_props, |drawer| {
+                            self.build_items(drawer, items, theme)
+                        })
+                    } else {
+                        row.column(keys[2], rail_props, |drawer| {
+                            self.build_items(drawer, items, theme)
+                        })?;
+                        row.column(keys[3], body_props, content)
+                    }
                 },
             )
         } else {
@@ -1299,7 +1417,15 @@ impl NavigationDrawer {
             )?;
             if !self.open {
                 let edge_w = (eff_vw / 20).clamp(8, 18) as u8;
-                ui.set_edge_pan(keys[0], EdgeMask::LEFT, edge_w)?;
+                ui.set_edge_pan(
+                    keys[0],
+                    if is_right {
+                        EdgeMask::RIGHT
+                    } else {
+                        EdgeMask::LEFT
+                    },
+                    edge_w,
+                )?;
             }
             Ok(())
         }

@@ -53,6 +53,23 @@ impl Marquee {
         }
     }
 
+    /// Construct a [`Marquee`] initialized from a theme [`Motion`] policy.
+    #[inline]
+    pub const fn from_motion(motion: crate::Motion) -> Self {
+        Self::new().with_reduced_motion(motion.reduced)
+    }
+
+    #[inline]
+    pub const fn with_reduced_motion(mut self, reduced: bool) -> Self {
+        self.reduced = reduced;
+        self
+    }
+
+    /// Apply a theme [`Motion`] policy (`reduced_motion`) to this marquee state.
+    pub fn apply_motion(&mut self, motion: crate::Motion) {
+        self.set_reduced_motion(motion.reduced);
+    }
+
     /// Honor reduced-motion / E-Ink preferences by rendering static ellipsis without timer wakeups.
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         if self.reduced != reduced {
@@ -324,14 +341,27 @@ impl Animation for Marquee {
 }
 
 fn measure_marquee_label(
-    _props: &StoredProps,
+    props: &StoredProps,
     _metrics: PartMetrics,
     font: FontId,
     available: Size,
     measurer: &dyn liuli::core::layout::TextMeasurer,
 ) -> Size {
     let lh = measurer.line_height(font).max(1);
-    Size::new(available.width, lh)
+    let pad_h = props.padding.horizontal();
+    let pad_v = props.padding.vertical();
+    let content_w = match props.text() {
+        TextRef::Static(s) if !s.is_empty() => {
+            let tw = measurer
+                .measure_text(font, s, u32::MAX / 4, 1, false, TextAlign::Start)
+                .size
+                .width;
+            tw.saturating_add(pad_h).min(available.width)
+        }
+        TextRef::Static(_) => pad_h.min(available.width),
+        TextRef::Dynamic(_) => available.width,
+    };
+    Size::new(content_w, lh.saturating_add(pad_v).min(available.height))
 }
 
 static MARQUEE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
@@ -406,9 +436,11 @@ pub fn paint_marquee_label(
         .size
         .width;
     let overflow = full_w.saturating_sub(inner_w);
-    let active = marquee.is_active()
-        || (matches!(marquee.mode, MarqueeMode::OnFocus)
-            && (paint_state.focused || canvas.is_focused() || canvas.is_hovered()));
+    let reduced = marquee.is_reduced_motion() || props.min != 0;
+    let active = !reduced
+        && (marquee.is_active()
+            || (matches!(marquee.mode, MarqueeMode::OnFocus)
+                && (paint_state.focused || canvas.is_focused() || canvas.is_hovered())));
 
     if overflow == 0 || !active {
         return canvas.node_text(inner_rect, props, props.fg, props.text_align());

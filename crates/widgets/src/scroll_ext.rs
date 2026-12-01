@@ -76,6 +76,40 @@ impl CollapsingHeader {
         self.collapsed_px = if collapsed { self.range_px() } else { 0 };
     }
 
+    /// Handle keypad/rotary [`ActionKind::Activate`] (toggle expand/collapse) and [`ActionKind::Adjust`].
+    pub fn handle_action(&mut self, action: ActionKind) -> bool {
+        let range = self.range_px();
+        if range == 0 {
+            return false;
+        }
+        match action {
+            ActionKind::Activate => {
+                let next = if self.collapsed_px >= range / 2 {
+                    0
+                } else {
+                    range
+                };
+                if next != self.collapsed_px {
+                    self.collapsed_px = next;
+                    true
+                } else {
+                    false
+                }
+            }
+            ActionKind::Adjust(steps) => {
+                let next = (i32::from(self.collapsed_px) + i32::from(steps) * 8)
+                    .clamp(0, i32::from(range)) as u16;
+                if next != self.collapsed_px {
+                    self.collapsed_px = next;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// Feed incremental `delta` from [`App::on_pre_scroll`], returning `(consumed_delta, change)`.
     pub fn on_pre_scroll(&mut self, delta: i32, scroll_offset: i32) -> (i32, Change) {
         let range = i32::from(self.range_px());

@@ -72,8 +72,8 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, ps: PaintState, canvas: &
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `form_row` / `FormRowSpec` | 表单参数与开关合成行 | 从 `base_key` 起占用约 6 个槽位，相邻行间隔至少 `+10` |
+| `form_row` / `FormRowSpec` | 表单参数与开关合成行 | 从 `base_key` 起占用 8 个槽位（`value_text` 位于 `base_key + 7`），相邻行间隔至少 `+10` |
 | `accordion_header` / `tree_row` / `TreeNodeSpec` / `paint_tree_row` | 折叠头与多级缩进树 | `tree_row` 需在 `paint_model` 绑定绘制 |
-| `wizard_steps` / `paint_wizard_steps` | 进度步骤引导条 | `< 160 px` 时自动精简只显编号圆圈 |
+| `wizard_steps` / `paint_wizard_steps` / `wizard_steps_on_action` | 进度步骤引导条与多模态动作解码 | 支持 `SetValue` / `Adjust` / `Activate`；`< 160 px` 时自动精简只显编号圆圈 |
 | `banner` / `BannerKind` / `banner_action_triggered` / `paint_banner_accent_stripe` | 分级提醒横幅及动作解码 | `Info`/`Success`/`Warning`/`Danger`；动作按钮固定占 `base_key + 3` |
 | `empty_state` / `empty_state_action_triggered` / `softkey_bar` / `softkey_bar_action` | 缺省引导、硬键底栏与动作解码 | `empty_state` 按钮占 `base_key + 4`；`softkey_bar` 至多占 `base_key + 1..=4` |
