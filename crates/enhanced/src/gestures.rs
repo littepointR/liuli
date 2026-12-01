@@ -140,7 +140,7 @@ impl TouchPair {
         let delta = |a: i32, b: i32| (i64::from(b) - i64::from(a)) as f32;
         let (x0, y0) = (delta(a.origin.x, b.origin.x), delta(a.origin.y, b.origin.y));
         let (x, y) = (delta(a.pos.x, b.pos.x), delta(a.pos.y, b.pos.y));
-        let base = libm::hypotf(x0, y0);
+        let base = libm::sqrtf(x0 * x0 + y0 * y0);
         Delivery::Gesture(
             owner,
             TransformGesture {
@@ -151,7 +151,7 @@ impl TouchPair {
                     center.y.saturating_sub(origin.y),
                 ),
                 scale: if base > 0. {
-                    libm::hypotf(x, y) / base
+                    libm::sqrtf(x * x + y * y) / base
                 } else {
                     1.
                 },

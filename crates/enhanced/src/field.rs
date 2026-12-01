@@ -4,7 +4,7 @@ use crate::{
     glyphs::{GlyphCache, GlyphError, raster_glyph},
     shape_paragraph,
 };
-use alloc::{string::String, sync::Arc, vec, vec::Vec};
+use alloc::{string::String, sync::Arc, vec::Vec};
 use liuli_core::{
     bitmap::OwnedBitmap,
     capacity::BuildError,
@@ -53,6 +53,7 @@ pub struct TextField<'a> {
     revision: u16,
     cache: GlyphCache,
     shaped: Option<ShapedLine>,
+    scratch: Vec<u16>,
 }
 impl<'a> TextField<'a> {
     pub fn new(
@@ -74,7 +75,24 @@ impl<'a> TextField<'a> {
         let gamma = TextGamma::Linear;
         let mut cache = GlyphCache::new(GLYPH_CACHE_BYTES);
         let mut shaped = None;
-        let image = render(&editor, &fonts, style, gamma, &mut cache, &mut shaped)?;
+        let mut scratch = Vec::new();
+        render_into_scratch(
+            &editor,
+            &fonts,
+            style,
+            gamma,
+            &mut cache,
+            &mut shaped,
+            &mut scratch,
+        )?;
+        let image = Arc::new(
+            OwnedBitmap::new(
+                style.width,
+                style.height,
+                scratch.clone().into_boxed_slice(),
+            )
+            .ok_or(FieldError::Size)?,
+        );
         Ok(Self {
             fonts,
             editor,
@@ -85,6 +103,7 @@ impl<'a> TextField<'a> {
             revision: 0,
             cache,
             shaped,
+            scratch,
         })
     }
     pub fn editor(&self) -> &Editor {
@@ -102,20 +121,39 @@ impl<'a> TextField<'a> {
     pub fn image(&self) -> &OwnedBitmap {
         &self.image
     }
+    fn commit_scratch(&mut self, style: FieldStyle) -> Result<(), FieldError> {
+        if let Some(bmp) = Arc::get_mut(&mut self.image)
+            && bmp.width() == style.width
+            && bmp.height() == style.height
+        {
+            bmp.pixels_mut().copy_from_slice(&self.scratch);
+        } else {
+            self.image = Arc::new(
+                OwnedBitmap::new(
+                    style.width,
+                    style.height,
+                    self.scratch.clone().into_boxed_slice(),
+                )
+                .ok_or(FieldError::Size)?,
+            );
+        }
+        Ok(())
+    }
     pub fn set_gamma(&mut self, gamma: TextGamma) -> Result<(), FieldError> {
         if self.gamma == gamma {
             return Ok(());
         }
-        let image = render(
+        render_into_scratch(
             &self.editor,
             &self.fonts,
             self.style,
             gamma,
             &mut self.cache,
             &mut self.shaped,
+            &mut self.scratch,
         )?;
+        self.commit_scratch(self.style)?;
         self.gamma = gamma;
-        self.image = image;
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
@@ -128,16 +166,17 @@ impl<'a> TextField<'a> {
             background,
             ..self.style
         };
-        let image = render(
+        render_into_scratch(
             &self.editor,
             &self.fonts,
             next_style,
             self.gamma,
             &mut self.cache,
             &mut self.shaped,
+            &mut self.scratch,
         )?;
+        self.commit_scratch(next_style)?;
         self.style = next_style;
-        self.image = image;
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
@@ -170,28 +209,30 @@ impl<'a> TextField<'a> {
             TextInput::Left => next.move_visual(false),
             TextInput::Right => next.move_visual(true),
         }
-        let image = render(
+        render_into_scratch(
             &next,
             &self.fonts,
             self.style,
             self.gamma,
             &mut self.cache,
             &mut self.shaped,
+            &mut self.scratch,
         )?;
+        self.commit_scratch(self.style)?;
         self.editor = next;
-        self.image = image;
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
 }
-fn render(
+fn render_into_scratch(
     editor: &Editor,
     fonts: &[ShapingFont<'_>],
     style: FieldStyle,
     gamma: TextGamma,
     cache: &mut GlyphCache,
     shaped_cache: &mut Option<ShapedLine>,
-) -> Result<Arc<OwnedBitmap>, FieldError> {
+    pixels: &mut Vec<u16>,
+) -> Result<(), FieldError> {
     let (w, h) = (usize::from(style.width), usize::from(style.height));
     if w == 0
         || h == 0
@@ -263,7 +304,8 @@ fn render(
     let bg = style.background.into_storage();
     let fg = style.foreground.into_storage();
     let perceptual = gamma == TextGamma::Perceptual;
-    let mut pixels = vec![bg; w * h];
+    pixels.clear();
+    pixels.resize(w * h, bg);
     let baseline = (i32::from(style.height) + i32::from(style.px)) / 2 - 2;
     let mut pre_x0 = i32::MAX;
     let mut pre_x1 = i32::MIN;
@@ -342,8 +384,5 @@ fn render(
     for row in pixels.chunks_exact_mut(w) {
         row[col] = fg;
     }
-    Ok(Arc::new(
-        OwnedBitmap::new(style.width, style.height, pixels.into_boxed_slice())
-            .ok_or(FieldError::Size)?,
-    ))
+    Ok(())
 }

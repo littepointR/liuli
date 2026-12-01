@@ -1,9 +1,8 @@
-use alloc::{format, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use core::ops::Range;
-use harfrust::{Direction, FontRef, ShapeOptions, ShaperData, UnicodeBuffer};
+use harfrust::{Direction, FontRef, Script, ShapeOptions, ShaperData, UnicodeBuffer, script};
 use liuli_core::view::{EllipsisMode, WrapMode};
 use unicode_bidi::BidiInfo;
-use unicode_script::{Script, UnicodeScript};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Committed UTF-8 text and independent IME preedit. Cursor positions are byte offsets.
@@ -162,6 +161,24 @@ impl<'a> ShapingFont<'a> {
         })
     }
 }
+fn probe_cluster_script(cluster: &str, buf: &mut UnicodeBuffer) -> Option<Script> {
+    if cluster.is_ascii() {
+        return cluster
+            .bytes()
+            .any(|b| b.is_ascii_alphabetic())
+            .then_some(script::LATIN);
+    }
+    buf.clear();
+    buf.push_str(cluster);
+    buf.guess_segment_properties();
+    let s = buf.script();
+    if matches!(s, script::COMMON | script::INHERITED | script::UNKNOWN) {
+        None
+    } else {
+        Some(s)
+    }
+}
+
 /// Shape one paragraph in visual order. Positions are in caller-selected units per em.
 /// Each callback receives the font index needed for glyph-ID raster lookup.
 pub fn shape_paragraph(
@@ -172,6 +189,7 @@ pub fn shape_paragraph(
 ) {
     let Some(first) = fonts.first() else { return };
     let bidi = BidiInfo::new(text, None);
+    let mut buffer = UnicodeBuffer::new();
     for paragraph in &bidi.paragraphs {
         let (levels, runs) = bidi.visual_runs(paragraph, paragraph.range.clone());
         for range in runs {
@@ -180,14 +198,10 @@ pub fn shape_paragraph(
             }
             let rtl = levels[range.start].is_rtl();
             let mut spans: Vec<(Range<usize>, Script, usize)> = Vec::new();
-            let mut previous = Script::Common;
+            let mut previous = script::COMMON;
             for (offset, cluster) in text[range.clone()].grapheme_indices(true) {
-                let script = cluster
-                    .chars()
-                    .map(|c| c.script())
-                    .find(|s| !matches!(s, Script::Common | Script::Inherited))
-                    .unwrap_or(previous);
-                previous = script;
+                let sc = probe_cluster_script(cluster, &mut buffer).unwrap_or(previous);
+                previous = sc;
                 let start = range.start + offset;
                 let font = fonts
                     .iter()
@@ -200,12 +214,12 @@ pub fn shape_paragraph(
                     .unwrap_or(0);
                 if let Some((span, last_script, last_font)) = spans.last_mut()
                     && *last_font == font
-                    && (*last_script == script || *last_script == Script::Common)
+                    && (*last_script == sc || *last_script == script::COMMON)
                 {
-                    *last_script = script;
+                    *last_script = sc;
                     span.end = start + cluster.len();
                 } else {
-                    spans.push((start..start + cluster.len(), script, font));
+                    spans.push((start..start + cluster.len(), sc, font));
                 }
             }
             if rtl {
@@ -214,7 +228,7 @@ pub fn shape_paragraph(
             for (span, _, font_index) in spans {
                 let f = fonts.get(font_index).unwrap_or(first);
                 let shaper = f.data.shaper(&f.font).build();
-                let mut buffer = UnicodeBuffer::new();
+                buffer.clear();
                 buffer.push_str(&text[span.clone()]);
                 buffer.set_direction(if rtl {
                     Direction::RightToLeft
@@ -235,6 +249,7 @@ pub fn shape_paragraph(
                         },
                     );
                 }
+                buffer = shaped.clear();
             }
         }
     }
@@ -270,6 +285,14 @@ pub struct ShapedLineGlyph {
     pub glyph: Glyph,
 }
 
+fn shape_width_only(text: &str, fonts: &[ShapingFont<'_>], scale: i32) -> i32 {
+    let mut pen = 0i32;
+    shape_paragraph(text, fonts, scale, |_, g| {
+        pen = pen.saturating_add(g.advance);
+    });
+    pen
+}
+
 fn shape_measure_width(
     text: &str,
     fonts: &[ShapingFont<'_>],
@@ -298,12 +321,7 @@ fn choose_ellipsis_str(fonts: &[ShapingFont<'_>]) -> &'static str {
     }
 }
 
-fn find_grapheme_fit(
-    slice: &str,
-    max_width: i32,
-    fonts: &[ShapingFont<'_>],
-    scale: i32,
-) -> (Vec<(usize, usize, bool)>, usize) {
+fn grapheme_bounds(slice: &str) -> Vec<(usize, usize, bool)> {
     let mut bounds: Vec<(usize, usize, bool)> = Vec::new();
     for (start, g) in slice.grapheme_indices(true) {
         let is_brk = g == " "
@@ -313,10 +331,20 @@ fn find_grapheme_fit(
             || g.chars().next().is_some_and(|c| (c as u32) >= 0x3040);
         bounds.push((start, start + g.len(), is_brk));
     }
+    bounds
+}
+
+fn find_grapheme_fit(
+    slice: &str,
+    max_width: i32,
+    fonts: &[ShapingFont<'_>],
+    scale: i32,
+) -> (Vec<(usize, usize, bool)>, usize) {
+    let bounds = grapheme_bounds(slice);
     if bounds.is_empty() {
         return (bounds, 0);
     }
-    let full_w = shape_measure_width(slice, fonts, scale).0;
+    let full_w = shape_width_only(slice, fonts, scale);
     if full_w <= max_width {
         let len = bounds.len();
         return (bounds, len);
@@ -326,7 +354,7 @@ fn find_grapheme_fit(
     let mut best = 1usize;
     while lo <= hi {
         let mid = (lo + hi) / 2;
-        let w = shape_measure_width(&slice[..bounds[mid - 1].1], fonts, scale).0;
+        let w = shape_width_only(&slice[..bounds[mid - 1].1], fonts, scale);
         if w <= max_width {
             best = mid;
             lo = mid + 1;
@@ -340,6 +368,7 @@ fn find_grapheme_fit(
     (bounds, best)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn shape_ellipsis_line(
     slice: &str,
     mode: EllipsisMode,
@@ -348,17 +377,18 @@ fn shape_ellipsis_line(
     fonts: &[ShapingFont<'_>],
     scale: i32,
     line_byte_off: usize,
+    known_full_w: Option<i32>,
 ) -> Vec<(usize, Glyph, i32)> {
     let eff_mode = if force_end && matches!(mode, EllipsisMode::Start | EllipsisMode::Middle) {
         EllipsisMode::End
     } else {
         mode
     };
-    let (bounds, fit_cnt) = find_grapheme_fit(slice, max_width, fonts, scale);
-    if bounds.is_empty() {
-        return Vec::new();
-    }
     if !eff_mode.is_enabled() {
+        let (bounds, fit_cnt) = find_grapheme_fit(slice, max_width, fonts, scale);
+        if bounds.is_empty() {
+            return Vec::new();
+        }
         let end_b = bounds[fit_cnt.max(1) - 1].1;
         let (_, mut glyphs) = shape_measure_width(&slice[..end_b], fonts, scale);
         for (_, g, _) in &mut glyphs {
@@ -367,14 +397,21 @@ fn shape_ellipsis_line(
         return glyphs;
     }
 
+    let bounds = grapheme_bounds(slice);
+    if bounds.is_empty() {
+        return Vec::new();
+    }
     let ell = choose_ellipsis_str(fonts);
-    let ell_w = shape_measure_width(ell, fonts, scale).0;
+    let ell_w = shape_width_only(ell, fonts, scale);
     if ell_w > max_width {
         return Vec::new();
     }
-    let full_w = shape_measure_width(slice, fonts, scale).0;
+    let full_w = known_full_w.unwrap_or_else(|| shape_width_only(slice, fonts, scale));
+    let mut cand = String::with_capacity(slice.len() + ell.len());
     if force_end && full_w <= max_width {
-        let cand = format!("{}{ell}", slice.trim_end_matches([' ', '\t']));
+        cand.clear();
+        cand.push_str(slice.trim_end_matches([' ', '\t']));
+        cand.push_str(ell);
         let (w, glyphs) = shape_measure_width(&cand, fonts, scale);
         if w <= max_width {
             return glyphs;
@@ -395,8 +432,10 @@ fn shape_ellipsis_line(
                 } else {
                     slice[..bounds[mid - 1].1].trim_end_matches([' ', '\t'])
                 };
-                let cand = format!("{pre}{ell}");
-                let w = shape_measure_width(&cand, fonts, scale).0;
+                cand.clear();
+                cand.push_str(pre);
+                cand.push_str(ell);
+                let w = shape_width_only(&cand, fonts, scale);
                 if w <= max_width {
                     best_k = mid;
                     lo = mid + 1;
@@ -412,7 +451,9 @@ fn shape_ellipsis_line(
             } else {
                 slice[..bounds[best_k - 1].1].trim_end_matches([' ', '\t'])
             };
-            let cand = format!("{pre}{ell}");
+            cand.clear();
+            cand.push_str(pre);
+            cand.push_str(ell);
             shape_measure_width(&cand, fonts, scale).1
         }
         EllipsisMode::Start => {
@@ -426,8 +467,10 @@ fn shape_ellipsis_line(
                 } else {
                     slice[bounds[n - mid].0..].trim_start_matches([' ', '\t'])
                 };
-                let cand = format!("{ell}{suf}");
-                let w = shape_measure_width(&cand, fonts, scale).0;
+                cand.clear();
+                cand.push_str(ell);
+                cand.push_str(suf);
+                let w = shape_width_only(&cand, fonts, scale);
                 if w <= max_width {
                     best_k = mid;
                     lo = mid + 1;
@@ -443,7 +486,9 @@ fn shape_ellipsis_line(
             } else {
                 slice[bounds[n - best_k].0..].trim_start_matches([' ', '\t'])
             };
-            let cand = format!("{ell}{suf}");
+            cand.clear();
+            cand.push_str(ell);
+            cand.push_str(suf);
             shape_measure_width(&cand, fonts, scale).1
         }
         EllipsisMode::Middle => {
@@ -458,8 +503,10 @@ fn shape_ellipsis_line(
                 } else {
                     slice[..bounds[mid - 1].1].trim_end_matches([' ', '\t'])
                 };
-                let cand = format!("{pre}{ell}");
-                let w = shape_measure_width(&cand, fonts, scale).0;
+                cand.clear();
+                cand.push_str(pre);
+                cand.push_str(ell);
+                let w = shape_width_only(&cand, fonts, scale);
                 if w <= half_budget.max(ell_w) {
                     best_pre = mid;
                     lo = mid + 1;
@@ -486,8 +533,11 @@ fn shape_ellipsis_line(
                 } else {
                     slice[bounds[n - mid].0..].trim_start_matches([' ', '\t'])
                 };
-                let cand = format!("{pre}{ell}{suf}");
-                let w = shape_measure_width(&cand, fonts, scale).0;
+                cand.clear();
+                cand.push_str(pre);
+                cand.push_str(ell);
+                cand.push_str(suf);
+                let w = shape_width_only(&cand, fonts, scale);
                 if w <= max_width {
                     best_suf = mid;
                     lo_s = mid + 1;
@@ -503,7 +553,10 @@ fn shape_ellipsis_line(
             } else {
                 slice[bounds[n - best_suf].0..].trim_start_matches([' ', '\t'])
             };
-            let cand = format!("{pre}{ell}{suf}");
+            cand.clear();
+            cand.push_str(pre);
+            cand.push_str(ell);
+            cand.push_str(suf);
             shape_measure_width(&cand, fonts, scale).1
         }
     }
@@ -572,7 +625,7 @@ pub fn shape_paragraph_wrapped(
         while off < para_str.len() && line_idx < max_lines {
             let is_last_allowed = line_idx + 1 == max_lines;
             let rest = &para_str[off..];
-            let (full_w, _) = shape_measure_width(rest, fonts, scale);
+            let (full_w, full_glyphs) = shape_measure_width(rest, fonts, scale);
             let has_following_para = p_idx + 1 < logical_paras.len();
 
             if opts.wrap == WrapMode::None {
@@ -587,8 +640,20 @@ pub fn shape_paragraph_wrapped(
                         fonts,
                         scale,
                         p_start + off,
+                        Some(full_w),
                     );
                     for (fi, g, x) in glyphs {
+                        emit(ShapedLineGlyph {
+                            line: line_idx,
+                            x,
+                            rtl_line,
+                            font_index: fi,
+                            glyph: g,
+                        });
+                    }
+                } else if !overflow_w {
+                    for (fi, mut g, x) in full_glyphs {
+                        g.cluster += p_start + off;
                         emit(ShapedLineGlyph {
                             line: line_idx,
                             x,
@@ -620,6 +685,21 @@ pub fn shape_paragraph_wrapped(
                 break;
             }
 
+            if full_w <= opts.max_width && !(is_last_allowed && has_following_para) {
+                for (fi, mut g, x) in full_glyphs {
+                    g.cluster += p_start + off;
+                    emit(ShapedLineGlyph {
+                        line: line_idx,
+                        x,
+                        rtl_line,
+                        font_index: fi,
+                        glyph: g,
+                    });
+                }
+                line_idx += 1;
+                break;
+            }
+
             if is_last_allowed && (full_w > opts.max_width || has_following_para) {
                 let glyphs = shape_ellipsis_line(
                     rest,
@@ -629,6 +709,7 @@ pub fn shape_paragraph_wrapped(
                     fonts,
                     scale,
                     p_start + off,
+                    Some(full_w),
                 );
                 for (fi, g, x) in glyphs {
                     emit(ShapedLineGlyph {

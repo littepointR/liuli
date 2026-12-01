@@ -96,7 +96,14 @@ pub fn raster_glyph(
     let x0 = baseline.0.saturating_add(left as i32);
     let y0 = baseline.1.saturating_sub(top as i32);
     outline.raster.for_each_pixel_2d(|x, y, coverage| {
-        let a = libm::roundf(15. * coverage.clamp(0., 1.)) as u8;
+        if coverage < 0.033_333_33 {
+            return;
+        }
+        let a = if coverage >= 0.966_666_7 {
+            15
+        } else {
+            libm::roundf(15. * coverage) as u8
+        };
         if a > 0 {
             pixel(x0.saturating_add(x as i32), y0.saturating_add(y as i32), a);
         }
