@@ -387,13 +387,7 @@ pub fn paint_telemetry_chart(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        4,
-        props.border_color(),
-        props.border_width,
-    )?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
 
     let mono = canvas.is_monochrome()
         || (series.len() > 1 && series.windows(2).all(|w| w[0].color == w[1].color));
@@ -525,13 +519,7 @@ pub fn paint_area_chart(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        4,
-        props.border_color(),
-        props.border_width,
-    )?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
     let mono = canvas.is_monochrome();
     let (y_min, y_max) = axis.resolve_range(&[series]);
     let (plot, legend_h, _) = compute_plot_frame(sz, &axis, 1);
@@ -621,13 +609,7 @@ pub fn paint_stacked_bar_chart(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        4,
-        props.border_color(),
-        props.border_width,
-    )?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
 
     let groups = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
     if groups == 0 {
@@ -693,13 +675,7 @@ pub fn paint_horizontal_bar_chart(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        4,
-        props.border_color(),
-        props.border_width,
-    )?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
 
     let is_mono = canvas.is_monochrome();
     let pad = 6i32;
@@ -1034,13 +1010,7 @@ pub fn paint_waveform<const N: usize>(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        4,
-        props.border_color(),
-        props.border_width,
-    )?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
     let is_mono = canvas.is_monochrome();
     let plot = Rect::new(
         4,
@@ -1223,13 +1193,7 @@ pub fn paint_status_grid(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        4,
-        props.border_color(),
-        props.border_width,
-    )?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
     let is_mono = canvas.is_monochrome();
     let pad = 4i32;
     let gap = 2i32;

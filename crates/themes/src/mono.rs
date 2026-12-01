@@ -26,27 +26,24 @@ fn paint_mono_reticle_input(
     if part.role != WidgetPart::Foreground {
         return Ok(PaintOverride::Default);
     }
-    let sz = canvas.size();
-    if sz.width < 10 || sz.height < 10 {
+    let sil = canvas.body_silhouette();
+    if sil.bounds.w < 10 || sil.bounds.h < 10 {
         return Ok(PaintOverride::Default);
     }
     let fg = props.accent;
     let active = canvas.state.focused || canvas.state.editing;
     let bw = if canvas.state.editing { 2 } else { 1 };
-    canvas.stroke_rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        fg,
-        bw,
-        props.radius.min(2),
-    )?;
+    canvas.stroke_rounded_rect(sil.bounds, fg, bw, (sil.radius.min(255) as u8).min(2))?;
     if active {
         // Sharp corner reticle ticks inside the focused field.
-        let tick = sz.width.min(sz.height).min(12) / 3;
+        let tick = sil.bounds.w.min(sil.bounds.h).min(12) / 3;
         if tick >= 2 {
-            let x1 = sz.width as i32 - 3;
-            let y1 = sz.height as i32 - 3;
-            canvas.fill(Rect::new(2, 2, tick, 1), fg)?;
-            canvas.fill(Rect::new(2, 2, 1, tick), fg)?;
+            let x0 = sil.bounds.x + 2;
+            let y0 = sil.bounds.y + 2;
+            let x1 = sil.bounds.right64() as i32 - 3;
+            let y1 = sil.bounds.bottom64() as i32 - 3;
+            canvas.fill(Rect::new(x0, y0, tick, 1), fg)?;
+            canvas.fill(Rect::new(x0, y0, 1, tick), fg)?;
             canvas.fill(Rect::new(x1 - tick as i32 + 1, y1, tick, 1), fg)?;
             canvas.fill(Rect::new(x1, y1 - tick as i32 + 1, 1, tick), fg)?;
         }

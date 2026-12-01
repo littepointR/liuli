@@ -55,40 +55,50 @@ pub fn data_table(
     base_key.checked_add(end).ok_or(BuildError::InvalidRange)?;
     let rh = u32::from(row_height.max(14));
     let cell_pad = EdgeInsets::symmetric(if rh < 20 { 4 } else { 6 }, if rh < 20 { 0 } else { 2 });
+    let bw = theme.shape.border_width.max(1);
+    let inner_r = theme.shape.radius_md.saturating_sub(bw);
     let table_props = NodeProps::new()
         .width(Length::Fill(1))
         .height(Length::Content)
+        .padding(EdgeInsets::all(u16::from(bw)))
         .bg(theme.surface)
-        .border(theme.border, theme.shape.border_width.max(1))
+        .border(theme.border, bw)
         .radius(theme.shape.radius_md)
         .monochrome(theme.is_monochrome());
     ui.column(Key(base_key), table_props, |tbl| {
-        tbl.row(
-            Key(base_key + 1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Px(rh))
-                .padding(cell_pad)
-                .gap(4)
-                .bg(theme.surface_alt)
-                .align_cross(Align::Center),
-            |hdr| {
-                for (ci, col) in cols.iter().enumerate() {
-                    hdr.label(
-                        Key(base_key + 10 + ci as u32),
-                        NodeProps::new()
-                            .width(col.width)
-                            .height(Length::Content)
-                            .fg(theme.accent)
-                            .font(theme.typography.caption)
-                            .text(TextRef::Static(col.title))
-                            .text_align(col.align)
-                            .max_lines(1),
-                    )?;
-                }
-                Ok(())
-            },
-        )?;
+        let mut hdr_props = NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Px(rh))
+            .padding(cell_pad)
+            .gap(4)
+            .bg(theme.surface_alt)
+            .align_cross(Align::Center);
+        if rows.is_empty() {
+            hdr_props = hdr_props.radius(inner_r);
+        } else {
+            #[cfg(feature = "surfaces")]
+            {
+                hdr_props = hdr_props.with_parts(
+                    WidgetPartStyle::new().with_corner_radii(CornerRadii::top(inner_r)),
+                );
+            }
+        }
+        tbl.row(Key(base_key + 1), hdr_props, |hdr| {
+            for (ci, col) in cols.iter().enumerate() {
+                hdr.label(
+                    Key(base_key + 10 + ci as u32),
+                    NodeProps::new()
+                        .width(col.width)
+                        .height(Length::Content)
+                        .fg(theme.accent)
+                        .font(theme.typography.caption)
+                        .text(TextRef::Static(col.title))
+                        .text_align(col.align)
+                        .max_lines(1),
+                )?;
+            }
+            Ok(())
+        })?;
 
         for (ri, row_cells) in rows.iter().enumerate() {
             let is_sel = selected_row == Some(ri);
@@ -101,40 +111,45 @@ pub fn data_table(
             };
             let row_fg = if is_sel { theme.on_accent } else { theme.text };
             let rbase = base_key + first_row + (ri as u32) * stride;
-            tbl.row(
-                Key(rbase),
-                NodeProps {
-                    focus_color: theme.focus,
-                    focus_ring: theme.interaction.focus,
-                    ..NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Px(rh))
-                        .padding(cell_pad)
-                        .gap(4)
-                        .bg(row_bg)
-                        .align_cross(Align::Center)
-                        .checked(is_sel)
-                        .focusable(true)
-                        .clickable(true)
-                },
-                |r| {
-                    for (ci, col) in cols.iter().enumerate() {
-                        let cell = row_cells.get(ci).copied().unwrap_or("");
-                        r.label(
-                            Key(rbase + 1 + ci as u32),
-                            NodeProps::new()
-                                .width(col.width)
-                                .height(Length::Content)
-                                .fg(row_fg)
-                                .font(theme.font)
-                                .text(TextRef::Static(cell))
-                                .text_align(col.align)
-                                .max_lines(1),
-                        )?;
-                    }
-                    Ok(())
-                },
-            )?;
+            let row_props = NodeProps {
+                focus_color: theme.focus,
+                focus_ring: theme.interaction.focus,
+                ..NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Px(rh))
+                    .padding(cell_pad)
+                    .gap(4)
+                    .bg(row_bg)
+                    .align_cross(Align::Center)
+                    .checked(is_sel)
+                    .focusable(true)
+                    .clickable(true)
+            };
+            #[cfg(feature = "surfaces")]
+            let row_props = if ri + 1 == rows.len() && inner_r > 0 {
+                row_props.with_parts(
+                    WidgetPartStyle::new().with_corner_radii(CornerRadii::bottom(inner_r)),
+                )
+            } else {
+                row_props
+            };
+            tbl.row(Key(rbase), row_props, |r| {
+                for (ci, col) in cols.iter().enumerate() {
+                    let cell = row_cells.get(ci).copied().unwrap_or("");
+                    r.label(
+                        Key(rbase + 1 + ci as u32),
+                        NodeProps::new()
+                            .width(col.width)
+                            .height(Length::Content)
+                            .fg(row_fg)
+                            .font(theme.font)
+                            .text(TextRef::Static(cell))
+                            .text_align(col.align)
+                            .max_lines(1),
+                    )?;
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     })
@@ -176,7 +191,8 @@ static GAUGE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
-static GAUGE_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&GAUGE_BEHAVIOR);
+static GAUGE_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::new(Outline::Circle).with_behavior(&GAUGE_BEHAVIOR);
 
 /// Declare a dial gauge widget (`NodeKind::Custom`) painted with [`paint_gauge`].
 #[track_caller]
@@ -313,13 +329,7 @@ pub fn paint_bar_chart(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        4,
-        props.border_color(),
-        props.border_width,
-    )?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
 
     let groups = series.iter().map(|s| s.values.len()).max().unwrap_or(0);
     if groups == 0 {
@@ -381,13 +391,7 @@ pub fn paint_multi_line_chart(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        4,
-        props.border_color(),
-        props.border_width,
-    )?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
 
     let high_contrast = canvas.is_monochrome();
     let grid_col = if high_contrast {
@@ -476,7 +480,8 @@ static SPINNER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
-static SPINNER_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&SPINNER_BEHAVIOR);
+static SPINNER_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::new(Outline::Circle).with_behavior(&SPINNER_BEHAVIOR);
 
 /// Declare an animated circular [`spinner`] backed by `NodeKind::Custom`.
 #[track_caller]

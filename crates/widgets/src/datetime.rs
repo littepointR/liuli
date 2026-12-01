@@ -627,15 +627,13 @@ pub fn paint_date_picker(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let border = if paint_state.focused || paint_state.editing {
+    let border = if (paint_state.focused && !props.focus_ring().enabled) || paint_state.editing {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
     };
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        props.radius,
+    canvas.body_surface(
+        Some(bg),
         Some(border),
         if paint_state.editing { 2 } else { 1 },
     )?;
@@ -774,14 +772,22 @@ pub fn paint_date_picker(
             .min(sz.height.saturating_sub(2));
         let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
         let mono = canvas.is_monochrome();
+        let edge_pad = i32::from((props.radius / 3).max(2));
+        let pill_r = props.radius.saturating_sub(2).clamp(2, 6);
         for (cx, cw, fid) in cols {
             let active = (paint_state.focused || paint_state.editing) && state.active_field == fid;
             let fg = if active {
-                let fill_r =
-                    Rect::new(cx + 2, 2, cw.saturating_sub(4), sz.height.saturating_sub(4));
-                canvas.rounded_rect(fill_r, props.accent, 2, None, 0)?;
+                let pl = if fid == 0 { edge_pad } else { 2 };
+                let pr = if fid == 2 { edge_pad } else { 2 };
+                let fill_r = Rect::new(
+                    cx + pl,
+                    2,
+                    cw.saturating_sub((pl + pr) as u32),
+                    sz.height.saturating_sub(4),
+                );
+                canvas.rounded_rect(fill_r, props.accent, pill_r, None, 0)?;
                 if !mono && paint_state.editing {
-                    canvas.stroke_rounded_rect(fill_r, props.focus_color, 1, 2)?;
+                    canvas.stroke_rounded_rect(fill_r, props.focus_color, 1, pill_r)?;
                 }
                 contrast_text_on(props.accent, props.fg, bg)
             } else {
@@ -1542,15 +1548,13 @@ pub fn paint_time_picker(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let border = if paint_state.focused || paint_state.editing {
+    let border = if (paint_state.focused && !props.focus_ring().enabled) || paint_state.editing {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
     };
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        props.radius,
+    canvas.body_surface(
+        Some(bg),
         Some(border),
         if paint_state.editing { 2 } else { 1 },
     )?;
@@ -1660,15 +1664,24 @@ pub fn paint_time_picker(
             canvas.invert_rounded_rect(bar_rect, props.radius.min(2))?;
         }
     } else {
+        let edge_pad = i32::from((props.radius / 3).max(2));
+        let pill_r = props.radius.saturating_sub(2).clamp(2, 6);
         for f in 0..fc {
             let cx = (f * cw) as i32;
             let active =
                 (paint_state.focused || paint_state.editing) && state.active_field == (f as u8);
             let fg = if active {
+                let pl = if f == 0 { edge_pad } else { 2 };
+                let pr = if f + 1 == fc { edge_pad } else { 2 };
                 canvas.rounded_rect(
-                    Rect::new(cx + 2, 2, cw.saturating_sub(4), sz.height.saturating_sub(4)),
+                    Rect::new(
+                        cx + pl,
+                        2,
+                        cw.saturating_sub((pl + pr) as u32),
+                        sz.height.saturating_sub(4),
+                    ),
                     props.accent,
-                    2,
+                    pill_r,
                     None,
                     0,
                 )?;
@@ -2056,15 +2069,13 @@ pub fn paint_duration_picker(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let border = if paint_state.focused || paint_state.editing {
+    let border = if (paint_state.focused && !props.focus_ring().enabled) || paint_state.editing {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
     };
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        props.radius,
+    canvas.body_surface(
+        Some(bg),
         Some(border),
         if paint_state.editing { 2 } else { 1 },
     )?;
@@ -2191,15 +2202,24 @@ pub fn paint_duration_picker(
             canvas.invert_rounded_rect(bar_rect, props.radius.min(2))?;
         }
     } else {
+        let edge_pad = i32::from((props.radius / 3).max(2));
+        let pill_r = props.radius.saturating_sub(2).clamp(2, 6);
         for f in 0..3u32 {
             let cx = (f * cw) as i32;
             let active =
                 (paint_state.focused || paint_state.editing) && state.active_field == (f as u8);
             let fg = if active {
+                let pl = if f == 0 { edge_pad } else { 2 };
+                let pr = if f == 2 { edge_pad } else { 2 };
                 canvas.rounded_rect(
-                    Rect::new(cx + 2, 2, cw.saturating_sub(4), sz.height.saturating_sub(4)),
+                    Rect::new(
+                        cx + pl,
+                        2,
+                        cw.saturating_sub((pl + pr) as u32),
+                        sz.height.saturating_sub(4),
+                    ),
                     props.accent,
-                    2,
+                    pill_r,
                     None,
                     0,
                 )?;
@@ -2429,7 +2449,7 @@ pub fn weekday_repeat(
         key,
         NodeProps {
             focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
+            focus_ring: FocusRingStyle::OFF,
             monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(width)

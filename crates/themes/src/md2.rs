@@ -167,7 +167,10 @@ fn paint_md2_outlined_input(
     if part.role != WidgetPart::Foreground {
         return Ok(PaintOverride::Default);
     }
-    let sz = canvas.size();
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
+        return Ok(PaintOverride::Default);
+    }
     let active = canvas.state.focused || canvas.state.editing;
     let stroke = if active {
         props.accent
@@ -175,16 +178,20 @@ fn paint_md2_outlined_input(
         props.border_color().unwrap_or(props.overlay_color)
     };
     let bw = if active { 2 } else { 1 };
-    canvas.stroke_rounded_rect(
-        Rect::new(0, 4, sz.width, sz.height.saturating_sub(4)),
-        stroke,
-        4,
-        bw,
-    )?;
+    let r = (sil.radius.min(255) as u8).max(4);
+    canvas.stroke_rounded_rect(sil.bounds, stroke, bw, r)?;
     // Carve top-border gap for floating outline label notch.
-    let gap_bg = props.bg().unwrap_or(rgb8(255, 255, 255));
-    canvas.fill(Rect::new(10, 2, 46, 5), gap_bg)?;
-    canvas.fill(Rect::new(14, 3, 38, 2), stroke)?;
+    if sil.bounds.w >= 64 {
+        let gap_bg = props.bg().unwrap_or(rgb8(255, 255, 255));
+        canvas.fill(
+            Rect::new(sil.bounds.x + 10, sil.bounds.y, 46, u32::from(bw) + 1),
+            gap_bg,
+        )?;
+        canvas.fill(
+            Rect::new(sil.bounds.x + 14, sil.bounds.y, 38, u32::from(bw)),
+            stroke,
+        )?;
+    }
     Ok(PaintOverride::Default)
 }
 

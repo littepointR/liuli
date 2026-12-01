@@ -1569,20 +1569,14 @@ pub fn paint_text_box<const CAP: usize>(
     if sz.width < 8 || sz.height < 10 {
         return Ok(());
     }
-    let active = state.focused || state.checked;
+    let active = (state.focused && !props.focus_ring().enabled) || state.checked || state.editing;
     let border_col = if active {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.accent)
     };
     let bg = props.bg().unwrap_or(Rgb565::new(3, 5, 8));
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        props.radius,
-        Some(border_col),
-        props.border_width.max(1),
-    )?;
+    canvas.body_surface(Some(bg), Some(border_col), props.border_width.max(1))?;
 
     let inner = Rect::new(
         TEXT_BOX_PAD_X,

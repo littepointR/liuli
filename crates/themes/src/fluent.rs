@@ -64,10 +64,12 @@ fn paint_fluent_reveal(
     if part.role != WidgetPart::Foreground {
         return Ok(PaintOverride::Default);
     }
-    let sz = canvas.size();
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
+        return Ok(PaintOverride::Default);
+    }
     #[cfg(feature = "surfaces")]
     {
-        let r = props.radius.min(8);
         // Fluent 2 top-lit elevation stroke (brighter top edge -> softer lower edge).
         let is_dark = props.bg().is_some_and(crate::is_dark_color);
         let top_rim = if is_dark {
@@ -76,7 +78,7 @@ fn paint_fluent_reveal(
             rgb8(255, 255, 255)
         };
         let bot_rim = props.border_color().unwrap_or(rgb8(140, 144, 150));
-        canvas.gradient_border(part.bounds, top_rim, bot_rim, GRADIENT_VERTICAL, r, 1, 13)?;
+        canvas.body_gradient_border(top_rim, bot_rim, GRADIENT_VERTICAL, 1, 13)?;
 
         // Fluent Reveal proximity border & subtle spotlight driven by hover_origin.
         if let Some(ho) = canvas.hover_origin() {
@@ -86,20 +88,35 @@ fn paint_fluent_reveal(
                 props.accent
             };
             let rim_alpha = if canvas.state.hovered { 15 } else { 12 };
-            canvas.radial_border(part.bounds, ho, 72, glow_rim, rim_alpha, r, 1)?;
+            canvas.body_radial_border(ho, 72, glow_rim, rim_alpha, 1)?;
             if canvas.state.hovered {
-                canvas.radial_gradient(part.bounds, ho, 60, glow_rim, 4, glow_rim, 0, r)?;
+                canvas.body_radial_gradient(ho, 60, glow_rim, 4, glow_rim, 0)?;
             }
         }
     }
     #[cfg(not(feature = "surfaces"))]
     let _ = part;
 
-    // Selected nav item / toggle gets Fluent's characteristic 3px x 16px vertical pill accent.
-    if props.checked() && sz.height >= 24 {
-        let pill_h = 16.min(sz.height.saturating_sub(8));
-        let pill_y = ((sz.height - pill_h) / 2) as i32;
-        canvas.rounded_rect(Rect::new(2, pill_y, 3, pill_h), props.accent, 1, None, 0)?;
+    // Selected start-aligned navigation item gets Fluent's 3px x 16px vertical pill accent.
+    let left_r = sil
+        .effective_corners()
+        .top_left
+        .max(sil.effective_corners().bottom_left);
+    if props.checked()
+        && props.text_align() == TextAlign::Start
+        && props.bg() != Some(props.accent)
+        && sil.bounds.h >= 24
+        && left_r <= 8
+    {
+        let pill_h = 16.min(sil.bounds.h.saturating_sub(8));
+        let pill_y = sil.bounds.y + ((sil.bounds.h - pill_h) / 2) as i32;
+        canvas.rounded_rect(
+            Rect::new(sil.bounds.x + 2, pill_y, 3, pill_h),
+            props.accent,
+            1,
+            None,
+            0,
+        )?;
     }
     Ok(PaintOverride::Default)
 }
@@ -110,6 +127,10 @@ fn paint_fluent_control_stroke(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<PaintOverride, BuildError> {
     if part.role != WidgetPart::Foreground {
+        return Ok(PaintOverride::Default);
+    }
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
         return Ok(PaintOverride::Default);
     }
     #[cfg(feature = "surfaces")]
@@ -123,29 +144,26 @@ fn paint_fluent_control_stroke(
             rgb8(255, 255, 255)
         };
         let bot_rim = props.border_color().unwrap_or(rgb8(152, 152, 160));
-        canvas.gradient_border(
-            part.bounds,
-            top_rim,
-            bot_rim,
-            GRADIENT_VERTICAL,
-            props.radius.min(8),
-            1,
-            14,
-        )?;
+        canvas.body_gradient_border(top_rim, bot_rim, GRADIENT_VERTICAL, 1, 14)?;
     }
     #[cfg(not(feature = "surfaces"))]
     let _ = part;
     if canvas.state.focused {
-        let sz = canvas.size();
-        canvas.fill(
-            Rect::new(
-                2,
-                (sz.height as i32 - 2).max(0),
-                sz.width.saturating_sub(4),
-                2,
-            ),
-            props.accent,
-        )?;
+        let (in_l, in_r) = sil.bottom_chord_insets(2);
+        let pad_l = in_l.max(2);
+        let pad_r = in_r.max(2);
+        let w = sil.bounds.w.saturating_sub(pad_l.saturating_add(pad_r));
+        if w > 0 {
+            canvas.fill(
+                Rect::new(
+                    sil.bounds.x.saturating_add_unsigned(pad_l),
+                    (sil.bounds.bottom64() as i32 - 2).max(sil.bounds.y),
+                    w,
+                    2,
+                ),
+                props.accent,
+            )?;
+        }
     }
     Ok(PaintOverride::Default)
 }

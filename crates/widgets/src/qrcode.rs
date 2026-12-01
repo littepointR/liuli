@@ -650,7 +650,7 @@ pub fn paint_qr_code(
 
     let bg = props.bg().unwrap_or(Rgb565::new(31, 63, 31));
     let fg = contrast_text_on(bg, props.fg, Rgb565::new(0, 0, 0));
-    canvas.fill(Rect::new(0, 0, sz.width, sz.height), bg)?;
+    canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
 
     let matrix_px = n * scale;
     let ox = ((sz.width.saturating_sub(matrix_px)) / 2) as i32;

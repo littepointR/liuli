@@ -73,12 +73,23 @@ fn paint_ios_hairline_bottom(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<PaintOverride, BuildError> {
     if part.role == WidgetPart::Foreground {
-        let sz = canvas.size();
-        let line = props.border_color().unwrap_or(props.overlay_color);
-        canvas.fill(
-            Rect::new(0, (sz.height as i32 - 1).max(0), sz.width, 1),
-            line,
-        )?;
+        let sil = canvas.body_silhouette();
+        if !sil.bounds.is_empty() {
+            let (in_l, in_r) = sil.bottom_chord_insets(1);
+            let w = sil.bounds.w.saturating_sub(in_l.saturating_add(in_r));
+            if w > 0 {
+                let line = props.border_color().unwrap_or(props.overlay_color);
+                canvas.fill(
+                    Rect::new(
+                        sil.bounds.x.saturating_add_unsigned(in_l),
+                        (sil.bounds.bottom64() as i32 - 1).max(sil.bounds.y),
+                        w,
+                        1,
+                    ),
+                    line,
+                )?;
+            }
+        }
     }
     Ok(PaintOverride::Default)
 }

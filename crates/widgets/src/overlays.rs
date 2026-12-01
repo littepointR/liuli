@@ -216,6 +216,8 @@ fn anchored_dropdown_inner(
                                         theme.colors.surface_floating
                                     }),
                                     fg: if is_sel { theme.on_accent } else { theme.text },
+                                    accent: theme.accent,
+                                    overlay_color: theme.overlay,
                                     focus_color: theme.focus,
                                     focus_ring: theme.interaction.focus,
                                     radius: theme.shape.radius_sm,
@@ -731,6 +733,11 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             ..NodeProps::new()
         };
         ui.overlay(keys[0], active_policy, backdrop, |ov| {
+            #[cfg(feature = "surfaces")]
+            let sheet_parts =
+                WidgetPartStyle::new().with_corner_radii(CornerRadii::top(theme.shape.radius_lg));
+            #[cfg(not(feature = "surfaces"))]
+            let sheet_parts = WidgetPartStyle::new();
             ov.column(
                 keys[1],
                 NodeProps {
@@ -742,6 +749,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                     border_color: Some(theme.colors.border_strong),
                     border_width: theme.shape.border_width.max(1),
                     radius: theme.shape.radius_lg,
+                    parts: sheet_parts,
                     align_cross: Align::Center,
                     ..NodeProps::new().input(InputSpec::PAN_Y)
                 },

@@ -3,6 +3,7 @@
 use liuli::prelude::*;
 
 /// Integer square root rounded down (zero floating-point operations).
+#[cfg(feature = "surfaces")]
 #[inline]
 const fn isqrt_u32(n: u32) -> u32 {
     if n < 2 {
@@ -27,33 +28,45 @@ pub fn paint_ink_ripple(
     if part.role != WidgetPart::Foreground || !canvas.state.enabled {
         return Ok(PaintOverride::Default);
     }
-    let sz = canvas.size();
-    if sz.width == 0 || sz.height == 0 {
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
         return Ok(PaintOverride::Default);
     }
     let color = props.accent;
     let progress = canvas.state_progress(MotionState::Pressed);
     if progress > 0 || canvas.state.pressed {
-        let origin = canvas.state.ink_origin(sz);
-        let dx = origin.x.max(sz.width as i32 - origin.x).max(0) as u32;
-        let dy = origin.y.max(sz.height as i32 - origin.y).max(0) as u32;
-        let max_r = isqrt_u32(dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))).max(4);
         let eff_p = if canvas.state.pressed && progress == 0 {
             1000
         } else {
             progress.clamp(0, 1000) as u32
         };
-        let radius = ((max_r * eff_p) / 1000).clamp(2, u16::MAX as u32) as u16;
         let alpha = if canvas.state.pressed {
             ((eff_p * 5 + 500) / 1000).clamp(1, 5) as u8
         } else {
             ((eff_p * 4 + 500) / 1000).min(4) as u8
         };
         if alpha > 0 {
-            canvas.circle_alpha(origin, radius, Some(color), None, 0, alpha)?;
+            #[cfg(feature = "surfaces")]
+            {
+                let origin = canvas.state.ink_origin(canvas.size());
+                let dx = (origin.x - sil.bounds.x)
+                    .max(sil.bounds.right64() as i32 - origin.x)
+                    .max(0) as u32;
+                let dy = (origin.y - sil.bounds.y)
+                    .max(sil.bounds.bottom64() as i32 - origin.y)
+                    .max(0) as u32;
+                let max_r =
+                    isqrt_u32(dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy))).max(4);
+                let radius = ((max_r * eff_p) / 1000).clamp(2, u16::MAX as u32) as u16;
+                canvas.body_ink_disc(origin, radius, color, alpha)?;
+            }
+            #[cfg(not(feature = "surfaces"))]
+            {
+                canvas.body_overlay(color, alpha)?;
+            }
         }
     } else if canvas.state.hovered {
-        canvas.overlay(Rect::new(0, 0, sz.width, sz.height), color, 2)?;
+        canvas.body_overlay(color, 2)?;
     }
     Ok(PaintOverride::Default)
 }

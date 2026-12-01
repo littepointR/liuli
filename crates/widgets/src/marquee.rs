@@ -331,24 +331,11 @@ pub fn paint_marquee_label(
     if sz.width == 0 || sz.height == 0 {
         return Ok(());
     }
-    if let Some(bg) = props.bg() {
-        canvas.rounded_rect(
-            Rect::new(0, 0, sz.width, sz.height),
-            bg,
-            props.radius,
-            props.border_color(),
-            props.border_width,
-        )?;
-    } else if let Some(bc) = props.border_color()
-        && props.border_width > 0
-    {
-        canvas.stroke_rounded_rect(
-            Rect::new(0, 0, sz.width, sz.height),
-            bc,
-            props.border_width,
-            props.radius,
-        )?;
-    }
+    canvas.body_surface(
+        canvas.background(),
+        props.border_color(),
+        props.border_width,
+    )?;
 
     let pad = props.padding;
     let inner_w = sz.width.saturating_sub(pad.horizontal());

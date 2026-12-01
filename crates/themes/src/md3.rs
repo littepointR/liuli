@@ -175,12 +175,20 @@ fn paint_md3_soft_ripple(
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<PaintOverride, BuildError> {
-    if part.role != WidgetPart::Foreground {
+    if part.role != WidgetPart::Foreground || !canvas.state.enabled {
         return Ok(PaintOverride::Default);
     }
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
+        return Ok(PaintOverride::Default);
+    }
+    let ink = props.overlay_color;
     let progress = canvas.state_progress(MotionState::Pressed);
     let active = canvas.state.pressed || progress > 0;
     if !active {
+        if canvas.state.hovered && props.bg().is_none() {
+            canvas.body_overlay(ink, 2)?;
+        }
         return Ok(PaintOverride::Default);
     }
     let t = if canvas.state.pressed && progress == 0 {
@@ -188,14 +196,13 @@ fn paint_md3_soft_ripple(
     } else {
         progress.clamp(120, 1000)
     };
-    let sz = canvas.size();
+    let sz = sil.bounds.size();
     let r =
         (((sz.width.max(sz.height) as i32 * 4 / 5) * t) / 1000).clamp(12, u16::MAX as i32) as u16;
-    let origin = canvas.state.ink_origin(sz);
-    let ink = props.overlay_color;
+    let origin = canvas.state.ink_origin(canvas.size());
     let alpha = ((6 * t) / 1000).clamp(1, 6) as u8;
     #[cfg(feature = "surfaces")]
-    canvas.radial_gradient(part.bounds, origin, r, ink, alpha, ink, 0, props.radius)?;
+    canvas.body_radial_gradient(origin, r, ink, alpha, ink, 0)?;
     #[cfg(not(feature = "surfaces"))]
     let _ = (part, origin, r, ink, alpha);
     Ok(PaintOverride::Default)
@@ -239,7 +246,6 @@ pub fn theme(seed_rgb: Rgb565, variant: ThemeVariant, font: FontId) -> Theme {
     };
     let parts = ComponentParts {
         button: pill_button_parts(),
-        toggle: morph_chip_parts(),
         ..ComponentParts::DEFAULT
     };
     let t = base

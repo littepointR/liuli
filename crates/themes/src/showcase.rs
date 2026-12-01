@@ -476,6 +476,17 @@ impl App for ThemeShowcaseApp {
                                     ..NodeProps::new()
                                 },
                                 |ov| {
+                                    let sheet_parts = {
+                                        #[cfg(feature = "surfaces")]
+                                        {
+                                            WidgetPartStyle::new()
+                                                .with_corner_radii(CornerRadii::top(18))
+                                        }
+                                        #[cfg(not(feature = "surfaces"))]
+                                        {
+                                            WidgetPartStyle::ZERO
+                                        }
+                                    };
                                     ov.column(
                                         KEY_SHEET_CARD,
                                         NodeProps {
@@ -485,6 +496,7 @@ impl App for ThemeShowcaseApp {
                                             gap: 10,
                                             radius: 18,
                                             smooth_corners: true,
+                                            parts: sheet_parts,
                                             bg: Some(theme.colors.surface_floating),
                                             border_color: Some(theme.border),
                                             border_width: 1,
@@ -716,6 +728,8 @@ fn build_header(
                         radius: theme.shape.radius_sm,
                         bg: Some(if sel { theme.accent } else { theme.surface_alt }),
                         fg: if sel { theme.on_accent } else { theme.text },
+                        accent: theme.accent,
+                        overlay_color: theme.overlay,
                         border_color: Some(theme.border),
                         border_width: if mono_mode { 1 } else { 0 },
                         parts: theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON),
@@ -750,6 +764,8 @@ fn build_header(
                     radius: theme.shape.radius_sm,
                     bg: Some(theme.surface),
                     fg: theme.text,
+                    accent: theme.accent,
+                    overlay_color: theme.overlay,
                     border_color: Some(theme.border),
                     border_width: if mono_mode { 1 } else { 0 },
                     parts: theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON),
@@ -1251,17 +1267,11 @@ fn build_forms_page(
             } else {
                 row.toggle(
                     KEY_TOGGLE,
-                    NodeProps {
-                        width: Length::Px(56),
-                        height: Length::Px(30),
-                        checked: model.toggle_on,
-                        accent: theme.success,
-                        bg: Some(theme.surface_alt),
-                        fg: theme.text,
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    },
+                    theme
+                        .toggle(model.toggle_on)
+                        .width(Length::Px(56))
+                        .height(Length::Px(30))
+                        .accent(theme.success),
                 )?;
             }
             let chip_props = NodeProps {
@@ -1286,6 +1296,8 @@ fn build_forms_page(
                 } else {
                     theme.text
                 },
+                accent: theme.accent,
+                overlay_color: theme.overlay,
                 border_color: Some(theme.border),
                 border_width: if model.system == DesignSystem::Mono {
                     1

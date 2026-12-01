@@ -3090,3 +3090,131 @@ fn bottom_sheet_and_nav_drawer_support_anytime_interruption_full_panel_drag_and_
         "catching closing ShowcaseApp BottomSheet and dragging up must restore active modal"
     );
 }
+
+#[test]
+fn demo_hover_and_ripple_silhouettes_match_rounded_pill_cut_and_fluent_buttons() {
+    for size in [Size::new(800, 480), Size::new(240, 536)] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        let mut now = 10u64;
+
+        // Open Themes tab (`Key(12)`) where MD1, MD2 Cut, MD3 Morph Pill & Toggle Morph, and Fluent live.
+        switch_tab(&mut app, &mut now, 12);
+
+        // Verify MD3 ("Morph Pill" Key 262, radius 18; "Toggle Morph" Key 263, radius 12 -> 20)
+        // and MD2 ("Cut Button" Key 262) and Fluent (Key 206) via raw PointerHover & PointerDown.
+        for (selector_key, expected_theme) in [
+            (204u32, DemoTheme::Md3),
+            (203u32, DemoTheme::Md2),
+            (206u32, DemoTheme::Fluent),
+        ] {
+            let _ = ensure_visible(&mut app, &mut now, 200, selector_key);
+            tap(&mut app, &mut now, selector_key);
+            now += 260;
+            app.step(InstantMs(now), None, true).unwrap();
+            assert_eq!(app.engine().model().theme_style, expected_theme);
+
+            let btn_rect = ensure_visible(&mut app, &mut now, 200, 262);
+            // Move pointer away first so we capture exact unhovered corner pixels on the stage card.
+            now += 20;
+            app.step(
+                InstantMs(now),
+                Some(RawInput::PointerHover {
+                    id: PointerId(7),
+                    pos: Point::new(2, 2),
+                }),
+                true,
+            )
+            .unwrap();
+            let corners = [
+                (btn_rect.x, btn_rect.y),
+                (btn_rect.right64() as i32 - 1, btn_rect.y),
+                (btn_rect.x, btn_rect.bottom64() as i32 - 1),
+                (
+                    btn_rect.right64() as i32 - 1,
+                    btn_rect.bottom64() as i32 - 1,
+                ),
+            ];
+            let base_corners = corners.map(|(x, y)| app.screen().pixel(x as u32, y as u32));
+            let mid = Point::new(
+                btn_rect.x + btn_rect.w as i32 / 2,
+                btn_rect.y + btn_rect.h as i32 / 2,
+            );
+            let sample = Point::new(btn_rect.x + 10, mid.y);
+            let base_sample = app.screen().pixel(sample.x as u32, sample.y as u32);
+
+            // Raw hover directly over Key(262)
+            now += 20;
+            app.step(
+                InstantMs(now),
+                Some(RawInput::PointerHover {
+                    id: PointerId(7),
+                    pos: mid,
+                }),
+                true,
+            )
+            .unwrap();
+            let hover_corners = corners.map(|(x, y)| app.screen().pixel(x as u32, y as u32));
+            assert_eq!(
+                hover_corners, base_corners,
+                "{size:?} {expected_theme:?}: PointerHover leaked outside button corners of Key(262)"
+            );
+            if expected_theme == DemoTheme::Md3 || expected_theme == DemoTheme::Md2 {
+                assert_ne!(
+                    app.screen().pixel(sample.x as u32, sample.y as u32),
+                    base_sample,
+                    "{size:?} {expected_theme:?}: interior of Key(262) must show hover highlight"
+                );
+            }
+
+            // Raw press + ripple expansion on Key(262)
+            now += 20;
+            app.step(
+                InstantMs(now),
+                Some(RawInput::PointerDown {
+                    id: PointerId(7),
+                    pos: mid,
+                }),
+                true,
+            )
+            .unwrap();
+            now += 150;
+            app.step(InstantMs(now), None, true).unwrap();
+            let press_corners = corners.map(|(x, y)| app.screen().pixel(x as u32, y as u32));
+            if expected_theme == DemoTheme::Md2 {
+                // MD2 Cut Button has a downward drop shadow (`y: 2`) that lifts on press_depth;
+                // its top two chamfer corners sit above the shadow and must remain unblemished.
+                assert_eq!(
+                    &press_corners[..2],
+                    &base_corners[..2],
+                    "{size:?} Md2: PointerDown ripple leaked outside top chamfer corners of Key(262)"
+                );
+            } else {
+                assert_eq!(
+                    press_corners, base_corners,
+                    "{size:?} {expected_theme:?}: PointerDown ripple leaked outside button corners of Key(262)"
+                );
+            }
+            now += 20;
+            app.step(
+                InstantMs(now),
+                Some(RawInput::PointerUp {
+                    id: PointerId(7),
+                    pos: mid,
+                }),
+                true,
+            )
+            .unwrap();
+            now += 300;
+            app.step(InstantMs(now), None, true).unwrap();
+        }
+    }
+}

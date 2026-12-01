@@ -432,7 +432,7 @@ pub fn paint_spin_box(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let border = if paint_state.focused || paint_state.editing {
+    let border = if (paint_state.focused && !props.focus_ring().enabled) || paint_state.editing {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
@@ -442,30 +442,18 @@ pub fn paint_spin_box(
     } else {
         props.border_width.max(1)
     };
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        props.radius,
-        Some(border),
-        bw,
-    )?;
+    canvas.body_surface(Some(bg), Some(border), bw)?;
 
     let has_btns = state.show_buttons && sz.width >= 76;
     let btn_w = if has_btns { sz.height.clamp(16, 34) } else { 0 };
     if has_btns {
         let icon_inset = ((btn_w.saturating_sub(12)) / 2) as i32;
         let iy = ((sz.height.saturating_sub(12)) / 2) as i32;
+        let div_inset = u32::from(bw);
+        let div_h = sz.height.saturating_sub(div_inset * 2);
+        canvas.fill(Rect::new(btn_w as i32, div_inset as i32, 1, div_h), border)?;
         canvas.fill(
-            Rect::new(btn_w as i32, 1, 1, sz.height.saturating_sub(2)),
-            border,
-        )?;
-        canvas.fill(
-            Rect::new(
-                (sz.width - btn_w) as i32 - 1,
-                1,
-                1,
-                sz.height.saturating_sub(2),
-            ),
+            Rect::new((sz.width - btn_w) as i32 - 1, div_inset as i32, 1, div_h),
             border,
         )?;
         canvas.icon(Rect::new(icon_inset, iy, 12, 12), IconKind::Minus, props.fg)?;
@@ -716,7 +704,7 @@ pub fn pin_input<const N: usize>(
         key,
         NodeProps {
             focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
+            focus_ring: FocusRingStyle::OFF,
             monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(width)
@@ -994,22 +982,22 @@ pub fn paint_ipv4_input(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let border = if paint_state.focused || paint_state.editing {
+    let border = if (paint_state.focused && !props.focus_ring().enabled) || paint_state.editing {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
     };
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        props.radius,
+    canvas.body_surface(
+        Some(bg),
         Some(border),
         if paint_state.editing { 2 } else { 1 },
     )?;
 
-    let inner_x = 3i32;
-    let inner_w = sz.width.saturating_sub(6);
+    let pad_x = i32::from((props.radius / 2).max(3));
+    let inner_x = pad_x;
+    let inner_w = sz.width.saturating_sub((pad_x as u32) * 2);
     let seg_w = (inner_w / 4).max(10);
+    let pill_r = props.radius.saturating_sub(2).clamp(2, 6);
     let line_h = canvas
         .line_height(props.font())
         .min(sz.height.saturating_sub(2));
@@ -1023,7 +1011,7 @@ pub fn paint_ipv4_input(
             canvas.rounded_rect(
                 Rect::new(sx, 2, seg_w.saturating_sub(2), sz.height.saturating_sub(4)),
                 props.accent,
-                3,
+                pill_r,
                 None,
                 0,
             )?;
@@ -1228,24 +1216,28 @@ pub fn paint_hex_input(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let border = if paint_state.focused || paint_state.editing {
+    let border = if (paint_state.focused && !props.focus_ring().enabled) || paint_state.editing {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.fg)
     };
-    canvas.rounded_rect(
-        Rect::new(0, 0, sz.width, sz.height),
-        bg,
-        props.radius,
+    canvas.body_surface(
+        Some(bg),
         Some(border),
         if paint_state.editing { 2 } else { 1 },
     )?;
 
+    let pad_x = u32::from((props.radius / 2).max(4));
     let total_chars = 2 + usize::from(state.nibbles);
-    let cell_w = ((sz.width.saturating_sub(8)) / (total_chars as u32)).max(6);
+    let cell_w = ((sz.width.saturating_sub(pad_x * 2)) / (total_chars as u32)).max(6);
+    let pill_r = props.radius.saturating_sub(2).clamp(2, 5);
     let lh = canvas.line_height(props.font()).min(sz.height);
     let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
-    let x0 = 4 + ((sz.width.saturating_sub(8 + cell_w * total_chars as u32)) / 2) as i32;
+    let x0 = pad_x as i32
+        + ((sz
+            .width
+            .saturating_sub(pad_x * 2 + cell_w * total_chars as u32))
+            / 2) as i32;
     let prefix_col = if canvas.is_monochrome() {
         props.fg
     } else {
@@ -1269,7 +1261,7 @@ pub fn paint_hex_input(
             canvas.rounded_rect(
                 Rect::new(nx, 2, cell_w, sz.height.saturating_sub(4)),
                 props.accent,
-                2,
+                pill_r,
                 None,
                 0,
             )?;
@@ -1507,7 +1499,7 @@ pub fn range_slider(
         key,
         NodeProps {
             focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
+            focus_ring: FocusRingStyle::OFF,
             monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(width)
@@ -1738,20 +1730,37 @@ pub fn paint_color_temp_slider(
         let warm = Rgb565::new(31, 38, 8);
         let neutral = Rgb565::new(31, 61, 29);
         let cool = Rgb565::new(18, 52, 31);
-        canvas.gradient_rect(
-            Rect::new(pad, bar_y, half.max(1), bar_h),
-            warm,
-            neutral,
-            GRADIENT_HORIZONTAL,
-            3,
-        )?;
-        canvas.gradient_rect(
-            Rect::new(pad + half as i32, bar_y, bar_w.saturating_sub(half), bar_h),
-            neutral,
-            cool,
-            GRADIENT_HORIZONTAL,
-            3,
-        )?;
+        let left_clip = Rect::new(pad, bar_y, half.max(1), bar_h);
+        if canvas.push_clip(left_clip) {
+            let res = canvas.gradient_rect(
+                Rect::new(pad, bar_y, (half + 3).min(bar_w).max(1), bar_h),
+                warm,
+                neutral,
+                GRADIENT_HORIZONTAL,
+                3,
+            );
+            canvas.pop_clip();
+            res?;
+        }
+        let right_w = bar_w.saturating_sub(half);
+        let right_clip = Rect::new(pad + half as i32, bar_y, right_w, bar_h);
+        if right_w > 0 && canvas.push_clip(right_clip) {
+            let overlap = 3.min(half);
+            let res = canvas.gradient_rect(
+                Rect::new(
+                    pad + half as i32 - overlap as i32,
+                    bar_y,
+                    right_w + overlap,
+                    bar_h,
+                ),
+                neutral,
+                cool,
+                GRADIENT_HORIZONTAL,
+                3,
+            );
+            canvas.pop_clip();
+            res?;
+        }
         canvas.stroke_rounded_rect(
             Rect::new(pad, bar_y, bar_w, bar_h),
             props.border_color().unwrap_or(props.fg),

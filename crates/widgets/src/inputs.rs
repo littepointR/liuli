@@ -345,6 +345,8 @@ pub fn dropdown(
             NodeProps {
                 focus_color: theme.focus,
                 focus_ring: theme.interaction.focus,
+                parts: theme.parts.resolve(crate::WidgetClass::BUTTON),
+                overlay_color: theme.overlay,
                 ..NodeProps::new()
                     .width(Length::Fill(1))
                     .height(Length::Px(u32::from(theme.control_height)))
@@ -380,6 +382,9 @@ pub fn dropdown(
                         NodeProps {
                             focus_color: theme.focus,
                             focus_ring: theme.interaction.focus,
+                            parts: theme.parts.resolve(crate::WidgetClass::BUTTON),
+                            accent: theme.accent,
+                            overlay_color: theme.overlay,
                             ..NodeProps::new()
                                 .width(Length::Fill(1))
                                 .height(Length::Px(u32::from(
@@ -816,7 +821,13 @@ pub fn paint_roller(
     let bar_w = sz.width.saturating_sub(4 + (squeeze as u32) * 2).max(4);
     let bar_rect = Rect::new(2 + squeeze, mid_y, bar_w, row_h);
     if !is_mono {
-        canvas.rounded_rect(bar_rect, props.accent, outer_r.saturating_sub(1), None, 0)?;
+        canvas.rounded_rect(
+            bar_rect,
+            props.accent,
+            outer_r.saturating_sub(1).min(4),
+            None,
+            0,
+        )?;
     }
     if options.is_empty() {
         if is_mono {

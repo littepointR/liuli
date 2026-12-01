@@ -401,22 +401,22 @@ pub fn paint_tree_row(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    let bg = props
-        .bg()
+    let bg = canvas
+        .background()
+        .or_else(|| props.bg())
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    if spec.selected || paint_state.focused {
-        canvas.rounded_rect(
-            Rect::new(0, 0, sz.width, sz.height),
-            bg,
-            props.radius,
-            if paint_state.focused {
-                Some(props.focus_color)
-            } else {
-                None
-            },
-            u8::from(paint_state.focused),
-        )?;
-    }
+    let inner_focus = paint_state.focused && !props.focus_ring().enabled;
+    let border_col = if inner_focus {
+        Some(props.focus_color)
+    } else {
+        props.border_color()
+    };
+    let bw = if inner_focus {
+        props.border_width.max(1)
+    } else {
+        props.border_width
+    };
+    canvas.body_surface(Some(bg), border_col, bw)?;
 
     let ink = contrast_text_on(bg, props.fg, liuli::core::color::invert_rgb565(bg));
     let indent_step = 14i32;
@@ -427,6 +427,8 @@ pub fn paint_tree_row(
     } else {
         mix_rgb565(bg, ink, 110)
     };
+    let guide_top = i32::from(bw);
+    let guide_bot_full = (sz.height as i32 - i32::from(bw)).max(guide_top);
 
     for d in 0..i32::from(spec.depth.min(6)) {
         let gx = 6 + d * indent_step + 5;
@@ -434,9 +436,15 @@ pub fn paint_tree_row(
             let bot = if spec.is_last_sibling {
                 cy
             } else {
-                sz.height as i32
+                guide_bot_full
             };
-            canvas.line(Point::new(gx, 0), Point::new(gx, bot), guide_col, 1, false)?;
+            canvas.line(
+                Point::new(gx, guide_top),
+                Point::new(gx, bot),
+                guide_col,
+                1,
+                false,
+            )?;
             canvas.line(
                 Point::new(gx, cy),
                 Point::new(gx + 7, cy),
@@ -446,8 +454,8 @@ pub fn paint_tree_row(
             )?;
         } else {
             canvas.line(
-                Point::new(gx, 0),
-                Point::new(gx, sz.height as i32),
+                Point::new(gx, guide_top),
+                Point::new(gx, guide_bot_full),
                 guide_col,
                 1,
                 false,
@@ -597,6 +605,7 @@ pub fn paint_wizard_steps(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    canvas.body_surface(props.bg(), props.border_color(), props.border_width)?;
     let mono = canvas.is_monochrome();
     let compact = sz.width < 160 || sz.height < 32;
     let node_r = if compact { 5u16 } else { 9u16 };

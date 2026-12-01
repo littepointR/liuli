@@ -293,6 +293,7 @@ pub fn build(
                                 Key(263),
                                 theme
                                     .control()
+                                    .border(theme.border, 0)
                                     .with_parts(md2::outlined_input_parts())
                                     .text(TextRef::Static(if zh {
                                         "文本输入"

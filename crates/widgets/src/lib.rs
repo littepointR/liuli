@@ -417,6 +417,7 @@ pub fn meter(
             .height(Length::Px(u32::from(theme.density.progress_height.max(6))))
             .bg(theme.surface_alt)
             .accent(theme.accent)
+            .radius(theme.shape.radius_sm)
             .geometry(&METER_GEOMETRY)
             .monochrome(theme.is_monochrome())
             .range(min, max, 1)
@@ -426,20 +427,32 @@ pub fn meter(
 
 /// A threshold meter rendered entirely through the public custom-widget API.
 pub fn paint_meter(props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    let size = canvas.size();
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
+        return Ok(());
+    }
     let track = canvas
         .parts()
         .track_color()
         .or(canvas.background())
         .unwrap_or(props.bg_raw);
-    canvas.fill(Rect::new(0, 0, size.width, size.height), track)?;
+    canvas.body_surface(Some(track), props.border_color(), props.border_width)?;
     let range = i32::from(props.max) - i32::from(props.min);
     if range > 0 {
-        let filled = (u64::from(size.width)
+        let filled = (u64::from(sil.bounds.w)
             * (i32::from(props.value) - i32::from(props.min)).clamp(0, range) as u64
             / range as u64) as u32;
-        let color = canvas.parts().indicator_color().unwrap_or(props.accent);
-        canvas.fill(Rect::new(0, 0, filled, size.height), color)?;
+        if filled > 0 {
+            let color = canvas.parts().indicator_color().unwrap_or(props.accent);
+            let r = (sil.radius.min(255) as u8).min((filled.min(sil.bounds.h) / 2) as u8);
+            canvas.rounded_rect(
+                Rect::new(sil.bounds.x, sil.bounds.y, filled, sil.bounds.h),
+                color,
+                r,
+                None,
+                0,
+            )?;
+        }
     }
     Ok(())
 }

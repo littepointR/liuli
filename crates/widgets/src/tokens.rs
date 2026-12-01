@@ -1609,15 +1609,14 @@ fn paint_mono_button(
     if active_p <= 0 {
         return Ok(PaintOverride::Default);
     }
-    let sz = canvas.size();
-    if sz.width < 6 || sz.height < 4 {
+    let sil = canvas.body_silhouette();
+    if sil.bounds.w < 6 || sil.bounds.h < 4 {
         return Ok(PaintOverride::Default);
     }
-    let max_ix = ((sz.width.saturating_sub(4)) / 2).min(4) as i32;
+    let max_ix = ((sil.bounds.w.saturating_sub(4)) / 2).min(4) as i32;
     let inset_x = ((active_p.clamp(0, 2000) * max_ix + 500) / 1000).clamp(1, max_ix.max(1)) as u32;
-    let inset_y = if sz.height > 8 { 1 } else { 0 };
-    let r = Rect::new(0, 0, sz.width, sz.height).inset(inset_x, inset_y, inset_x, inset_y);
-    canvas.invert_rounded_rect(r, props.radius.min(2))?;
+    let inset_y = if sil.bounds.h > 8 { 1 } else { 0 };
+    canvas.body_invert(inset_x, inset_y)?;
     Ok(PaintOverride::Handled)
 }
 
@@ -1630,14 +1629,18 @@ fn paint_mono_toggle(
     if part.role != WidgetPart::Main {
         return Ok(PaintOverride::Default);
     }
-    let sz = canvas.size();
-    if sz.width < 10 || sz.height < 8 {
+    let sil = canvas.body_silhouette();
+    if sil.bounds.w < 10 || sil.bounds.h < 8 {
         return Ok(PaintOverride::Default);
     }
     let (fg, bg) = mono_fg_bg(props.accent);
-    let r = props.radius.min((sz.height / 2) as u8).min(3);
-    canvas.rounded_rect(Rect::new(0, 0, sz.width, sz.height), bg, r, Some(fg), 1)?;
-    let moat = Rect::new(0, 0, sz.width, sz.height).inset(2, 2, 2, 2);
+    let r = canvas.parts().track_radius().unwrap_or_else(|| {
+        (sil.radius.min(255) as u8)
+            .min((sil.bounds.h / 2) as u8)
+            .min(3)
+    });
+    canvas.rounded_rect(sil.bounds, bg, r, Some(fg), 1)?;
+    let moat = sil.bounds.inset(2, 2, 2, 2);
     let thumb_w = (moat.w / 2).clamp(4, moat.w) as i32;
     let off_l = moat.x;
     let off_r = off_l + thumb_w;
@@ -1660,8 +1663,8 @@ fn paint_mono_toggle(
     let lerp = |a: i32, b: i32, u: i32| -> i32 {
         a + ((b - a).clamp(-32767, 32767) * u.clamp(-2000, 2000) + 500) / 1000
     };
-    let max_x = (sz.width as i32 - 1).max(2);
-    let x0 = lerp(off_l, on_l, u_l).clamp(1, max_x - 3);
+    let max_x = (sil.bounds.right64() as i32 - 1).max(sil.bounds.x + 2);
+    let x0 = lerp(off_l, on_l, u_l).clamp(sil.bounds.x + 1, max_x - 3);
     let x1 = lerp(off_r, on_r, u_r).clamp(x0 + 3, max_x);
     let press_y = u32::from(canvas.state.pressed && moat.h > 6);
     let thumb = Rect::new(

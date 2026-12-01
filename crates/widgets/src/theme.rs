@@ -141,6 +141,15 @@ const SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
     ..WidgetGeometry::SURFACE
 };
 
+const TOGGLE_GEOMETRY: WidgetGeometry = WidgetGeometry {
+    focus: FocusTarget::Part(&FocusPart {
+        part: WidgetPart::Track,
+        bounds: PartBounds::ToggleTrack,
+        outline: Outline::Capsule,
+    }),
+    ..WidgetGeometry::SURFACE
+};
+
 impl Theme {
     /// Resolve local scroll behavior against the theme's reduced-motion preference.
     pub const fn scroll_policy(&self, mut local: ScrollPolicy) -> ScrollPolicy {
@@ -1103,6 +1112,11 @@ impl Theme {
     #[track_caller]
     pub fn toggle(&self, checked: bool) -> NodeProps {
         NodeProps {
+            geometry: if self.is_monochrome() {
+                None
+            } else {
+                Some(&TOGGLE_GEOMETRY)
+            },
             parts: self.parts.resolve(crate::WidgetClass::TOGGLE),
             style_source: self.source.declared(),
             bg: Some(self.surface_alt),

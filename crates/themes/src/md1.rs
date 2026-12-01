@@ -80,12 +80,20 @@ fn paint_md1_ink(
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<PaintOverride, BuildError> {
-    if part.role != WidgetPart::Foreground {
+    if part.role != WidgetPart::Foreground || !canvas.state.enabled {
         return Ok(PaintOverride::Default);
     }
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
+        return Ok(PaintOverride::Default);
+    }
+    let ink = props.overlay_color;
     let progress = canvas.state_progress(MotionState::Pressed);
     let active = canvas.state.pressed || progress > 0;
     if !active {
+        if canvas.state.hovered && props.bg().is_none() {
+            canvas.body_overlay(ink, 2)?;
+        }
         return Ok(PaintOverride::Default);
     }
     let t = if canvas.state.pressed && progress == 0 {
@@ -93,18 +101,17 @@ fn paint_md1_ink(
     } else {
         progress.clamp(150, 1000)
     };
-    let sz = canvas.size();
+    let sz = sil.bounds.size();
     let max_r = (sz.width.max(sz.height) as i32 * 9 / 10).max(16);
     let r = ((max_r * t) / 1000).clamp(10, u16::MAX as i32) as u16;
-    let origin = canvas.state.ink_origin(sz);
-    let ink = props.overlay_color;
+    let origin = canvas.state.ink_origin(canvas.size());
     let alpha = if canvas.state.pressed {
         9
     } else {
         ((9 * t) / 1000).clamp(1, 9) as u8
     };
     #[cfg(feature = "surfaces")]
-    canvas.radial_gradient(part.bounds, origin, r, ink, alpha, ink, 0, props.radius)?;
+    canvas.body_radial_gradient(origin, r, ink, alpha, ink, 0)?;
     #[cfg(not(feature = "surfaces"))]
     let _ = (part, origin, r, ink, alpha);
     Ok(PaintOverride::Default)
@@ -118,20 +125,36 @@ fn paint_md1_underline_input(
     if part.role != WidgetPart::Foreground {
         return Ok(PaintOverride::Default);
     }
-    let sz = canvas.size();
-    let w = sz.width;
-    let h = sz.height as i32;
+    let sil = canvas.body_silhouette();
+    if sil.bounds.is_empty() {
+        return Ok(PaintOverride::Default);
+    }
     let active = canvas.state.focused || canvas.state.editing;
-    let bar_h = if active { 2 } else { 1 };
+    let bar_h = if active { 2u32 } else { 1u32 };
     let color = if active {
         props.accent
     } else {
         props.border_color().unwrap_or(props.overlay_color)
     };
-    canvas.fill(Rect::new(0, (h - bar_h).max(0), w, bar_h as u32), color)?;
+    let (in_l, in_r) = sil.bottom_chord_insets(bar_h);
+    let w = sil.bounds.w.saturating_sub(in_l.saturating_add(in_r));
+    if w > 0 {
+        canvas.fill(
+            Rect::new(
+                sil.bounds.x.saturating_add_unsigned(in_l),
+                (sil.bounds.bottom64() as i32 - bar_h as i32).max(sil.bounds.y),
+                w,
+                bar_h,
+            ),
+            color,
+        )?;
+    }
     if active {
         // Floating label accent marker on the top-left baseline.
-        canvas.fill(Rect::new(6, 2, 18, 2), props.accent)?;
+        canvas.fill(
+            Rect::new(sil.bounds.x + 6, sil.bounds.y + 2, 18.min(sil.bounds.w), 2),
+            props.accent,
+        )?;
     }
     Ok(PaintOverride::Default)
 }
@@ -237,13 +260,20 @@ pub fn fab_props(variant: ThemeVariant, font: FontId) -> NodeProps {
     } else {
         rgb8(255, 255, 255)
     };
+    let overlay_color = if variant.is_dark() {
+        rgb8(255, 255, 255)
+    } else {
+        rgb8(0, 0, 0)
+    };
     NodeProps {
+        geometry: Some(&WidgetGeometry::DIAL),
         width: Length::Px(56),
         height: Length::Px(56),
         radius: 28,
         bg: Some(bg),
         fg,
         accent: bg,
+        overlay_color,
         font,
         text: TextRef::Static("+"),
         focusable: true,
