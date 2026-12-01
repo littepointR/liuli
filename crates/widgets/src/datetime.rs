@@ -827,6 +827,7 @@ pub struct CalendarState {
     pub min: Option<CalendarDate>,
     pub max: Option<CalendarDate>,
     pub monday_first: bool,
+    pub weekday_labels: Option<[&'static str; 7]>,
     pointer_active: bool,
     rev: u32,
 }
@@ -848,9 +849,16 @@ impl CalendarState {
             min: None,
             max: None,
             monday_first: true,
+            weekday_labels: None,
             pointer_active: false,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_weekday_labels(mut self, labels: [&'static str; 7]) -> Self {
+        self.weekday_labels = Some(labels);
+        self
     }
 
     #[inline]
@@ -1103,7 +1111,11 @@ pub fn paint_calendar(
     let left_pad = ((sz.width.saturating_sub(cell_w * 7)) / 2) as i32;
     const MON_HDR: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
     const SUN_HDR: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
-    let hdrs = if state.monday_first {
+    let custom_hdrs;
+    let hdrs = if let Some(labels) = state.weekday_labels {
+        custom_hdrs = labels;
+        &custom_hdrs
+    } else if state.monday_first {
         &MON_HDR
     } else {
         &SUN_HDR
@@ -1231,6 +1243,7 @@ pub struct TimePickerState {
     pub show_seconds: bool,
     /// `0 = Hour`, `1 = Minute`, `2 = Second (or AM/PM)`.
     pub active_field: u8,
+    pub am_pm_labels: [&'static str; 2],
     pointer_active: bool,
     wheels: [ColWheel; 3],
     rev: u32,
@@ -1250,10 +1263,17 @@ impl TimePickerState {
             use_24h,
             show_seconds,
             active_field: 0,
+            am_pm_labels: ["AM", "PM"],
             pointer_active: false,
             wheels: [ColWheel::ZERO; 3],
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_am_pm_labels(mut self, labels: [&'static str; 2]) -> Self {
+        self.am_pm_labels = labels;
+        self
     }
 
     #[inline]
@@ -1729,9 +1749,9 @@ fn time_step_str<'a>(
         1 => format_2d(buf, step_val.rem_euclid(60) as u32, 2),
         _ if !state.use_24h && !self_show_secs(state) => {
             if step_val.rem_euclid(2) != 0 {
-                "PM"
+                state.am_pm_labels[1]
             } else {
-                "AM"
+                state.am_pm_labels[0]
             }
         }
         _ => format_2d(buf, step_val.rem_euclid(60) as u32, 2),
@@ -2294,6 +2314,7 @@ impl WeekdayRepeat {
 pub struct WeekdayRepeatState {
     pub mask: WeekdayRepeat,
     pub cursor: u8,
+    pub labels: Option<[&'static str; 7]>,
     pointer_active: bool,
     drag_paint: Option<bool>,
     last_drag_day: u8,
@@ -2312,11 +2333,18 @@ impl WeekdayRepeatState {
         Self {
             mask,
             cursor: 0,
+            labels: None,
             pointer_active: false,
             drag_paint: None,
             last_drag_day: u8::MAX,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_labels(mut self, labels: [&'static str; 7]) -> Self {
+        self.labels = Some(labels);
+        self
     }
 
     #[inline]
@@ -2483,7 +2511,7 @@ pub fn paint_weekday_repeat(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    let days = labels.unwrap_or(EN_DAYS);
+    let days = labels.or(state.labels).unwrap_or(EN_DAYS);
     let lh = canvas.line_height(props.font()).min(sz.height);
     let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
 

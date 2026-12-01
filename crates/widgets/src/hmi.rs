@@ -883,12 +883,34 @@ pub fn empty_state(
     )
 }
 
+/// Check whether `action` activated the action button emitted by [`banner`].
+#[inline]
+pub fn banner_action_triggered(base_key: u32, action: UiAction) -> bool {
+    action.kind == ActionKind::Activate && base_key.checked_add(3) == Some(action.key.0)
+}
+
+/// Check whether `action` activated the optional CTA button emitted by [`empty_state`].
+#[inline]
+pub fn empty_state_action_triggered(base_key: u32, action: UiAction) -> bool {
+    action.kind == ActionKind::Activate && base_key.checked_add(4) == Some(action.key.0)
+}
+
+/// Decode a softkey press (`0..4`) emitted by [`softkey_bar`].
+#[inline]
+pub fn softkey_bar_action(base_key: u32, count: usize, action: UiAction) -> Option<usize> {
+    if action.kind != ActionKind::Activate {
+        return None;
+    }
+    let idx = action.key.0.checked_sub(base_key)?.checked_sub(1)? as usize;
+    (idx < count.min(4)).then_some(idx)
+}
+
 /// Hardware function-key legend strip (`F1..F4` or `Left / Center / Right` softkeys).
 #[track_caller]
-pub fn softkey_bar(
+pub fn softkey_bar<L: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     base_key: u32,
-    labels: &[&'static str],
+    labels: &[L],
     active_idx: Option<usize>,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
@@ -929,7 +951,7 @@ pub fn softkey_bar(
                             .radius(theme.shape.radius_sm)
                             .font(FontId::Small12)
                             .text_align(TextAlign::Center)
-                            .text(TextRef::Static(lbl))
+                            .text(lbl.into())
                             .checked(active)
                             .clickable(true)
                             .focusable(true)

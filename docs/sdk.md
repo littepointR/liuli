@@ -49,12 +49,12 @@ cargo test --offline --manifest-path liuli-alarms/Cargo.toml --release
 | 页签 | 用 `TabPage` 声明页面，`Tabs` 统一生成页签栏、选择事件和当前内容页。`ThemedUi::tab_view` 提供常用布局。 |
 | 虚拟列表 | virtual_list 接收非零行高、记录数、偏移和视口高度。为每个数据 ID 提供稳定 Key，在 App::on_scroll 中更新偏移。 |
 | 数值编辑、选择器、页签 | number_editor 产生 SetValue。selector 和 tabs 使用调用方提供的选项键。应用保存选中项。 |
-| 对话框、提示条 | confirm_dialog / centered_confirm_dialog 使用模态焦点域和 Dismiss 动作。toast 使用无焦点标签，显示时长由应用的时钟控制。 |
+| 对话框、提示条 | dialog / dialog_with_presence 使用模态焦点域和 Dismiss 动作。toast / ToastController 使用无焦点标签，显示时长由应用的时钟控制。 |
 | 自绘 | Children::custom 建立节点，App::measure_custom 给出内容尺寸，App::paint_custom 可调用 WidgetCanvas::fill 或 bitmap。绘制使用相对坐标，框架负责裁剪。 |
 
 组件本地状态可放在模型的 KeyedState<T, N> 中，按页面和稳定控件键查找。超容量返回 StateCapacity，保留旧条目。由组件在退出页面或删除数据后调用 retain 释放对应条目。
 
-复合组件可以是接收 Children、键和主题的普通 Rust 函数。liuli-widgets 中的 paint_meter、confirm_dialog 和 virtual_list 是可运行范例。为复合组件的每个子节点提供稳定键。将决定自绘内容的值保存在 NodeProps 中，框架依据提交前后的属性差异决定损伤区域。
+复合组件可以是接收 Children、键和主题的普通 Rust 函数。liuli-widgets 中的 paint_meter、dialog 和 virtual_list 是可运行范例。为复合组件的每个子节点提供稳定键。将决定自绘内容的值保存在 NodeProps 中，框架依据提交前后的属性差异决定损伤区域。
 
 ### 动画
 
@@ -73,7 +73,7 @@ tabs.view(column, [Key(10), Key(20)], model, theme)?;
 
 在 `App::on_action` 中调用 `tabs.selection(action).map(Msg::SelectPage)`，并在更新函数中保存选中的页面。分离布局可用 `header_with` 放置标题和工具，配合 `panel` 把活动页放入裁剪视口或转场容器。检查器会显示 `TabBar`、`Tab` 和 `TabPanel`，以及内容区对应的页签键。
 
-默认策略按字形、内边距、图标和触摸尺寸求宽；放不下时页签栏可以横滚。`TabLayout::Wrap { max_rows: 2 }` 按可用宽度换行，超过行数上限时回退为单行横滚。工具会按内容测量，空间紧张时页签另起一行。`tabs` 和 `tabs_in_columns` 是单独构建页签栏的兼容入口，后者保留调用方指定的列数。
+默认策略按字形、内边距、图标和触摸尺寸求宽；放不下时页签栏可以横滚。`TabLayout::Wrap { max_rows: 2 }` 按可用宽度换行，超过行数上限时回退为单行横滚。工具会按内容测量，空间紧张时页签另起一行。`tabs` 和 `tab_strip(..., TabLayout::Columns(n), ...)` 是单独构建页签栏的入口。
 
 左右键直接选择页签，顺序导航将一组页签作为一个焦点停靠点。旋钮按下后旋转预选，再按确认，返回键取消。焦点系统记住最近八个面板的子控件键，重新进入时恢复仍然有效的目标。记录和编辑值由模型保存。虚拟列表复用模型中的偏移，普通滚动视口可以用 `NodeProps::initial_scroll_offset` 恢复挂载位置。指示器使用作用域主题中的状态动效，支持本地覆盖和减少动态效果。
 

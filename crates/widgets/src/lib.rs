@@ -16,7 +16,7 @@ pub mod inputs;
 #[cfg(feature = "menu")]
 pub mod menu;
 #[cfg(feature = "menu")]
-pub use menu::{Menu, MenuItem, MenuOutcome, MenuPresentation, MenuState};
+pub use menu::{Menu, MenuController, MenuItem, MenuOutcome, MenuPresentation, MenuState};
 #[cfg(feature = "mono-design-system")]
 pub mod ink;
 pub mod marquee;
@@ -32,7 +32,7 @@ pub mod rich_text;
 pub mod scroll_ext;
 pub mod style;
 pub mod tabs;
-pub use tabs::{TabLayout, TabPage, Tabs, tab_strip, tabs, tabs_in_columns};
+pub use tabs::{FocusScope, TabActivation, TabLayout, TabPage, Tabs, TabsPolicy, tab_strip, tabs};
 pub mod theme;
 pub mod tokens;
 pub mod transition;
@@ -57,9 +57,9 @@ pub use controls::{
 };
 pub use data::{
     AnimatedSeries, ChartSeries, GaugeSpec, RichTextOptions, TableColumn, TextSpan, data_table,
-    gauge, hit_test_rich_text, measure_rich_text, paint_bar_chart, paint_gauge,
-    paint_multi_line_chart, paint_rich_text, paint_rich_text_with, paint_spinner, rich_text,
-    spinner,
+    data_table_row_action, gauge, hit_test_rich_text, measure_rich_text, paint_bar_chart,
+    paint_gauge, paint_multi_line_chart, paint_rich_text, paint_rich_text_with, paint_spinner,
+    rich_text, spinner,
 };
 pub use datetime::{
     CalendarDate, CalendarState, DatePickerState, DurationPickerState, TimeOfDay, TimePickerState,
@@ -68,9 +68,9 @@ pub use datetime::{
     paint_time_picker, paint_weekday_repeat, time_picker, weekday_repeat,
 };
 pub use hmi::{
-    BannerKind, FormRowSpec, TreeNodeSpec, accordion_header, banner, empty_state, form_row,
-    paint_banner_accent_stripe, paint_tree_row, paint_wizard_steps, softkey_bar, tree_row,
-    wizard_steps,
+    BannerKind, FormRowSpec, TreeNodeSpec, accordion_header, banner, banner_action_triggered,
+    empty_state, empty_state_action_triggered, form_row, paint_banner_accent_stripe,
+    paint_tree_row, paint_wizard_steps, softkey_bar, softkey_bar_action, tree_row, wizard_steps,
 };
 pub use ime::{
     AsciiImeDict, DEFAULT_PINYIN_DICT, FixedTextEditor, ImeDict, ImeEvent, ImeState, InputMode,
@@ -92,8 +92,8 @@ pub use numeric::{
 };
 #[cfg(feature = "mono-design-system")]
 pub use overlays::{
-    BottomSheet, NavigationDrawer, anchored_dropdown, anchored_dropdown_action,
-    anchored_dropdown_with_presence, anchored_popover, anchored_popover_with_policy,
+    BottomSheet, NavigationDrawer, anchored_popover, anchored_popover_with_policy,
+    dropdown_with_presence,
 };
 #[cfg(feature = "mono-design-system")]
 pub use physics::{SpringCursor, SwipeDismiss};
@@ -112,8 +112,8 @@ pub use tokens::{
     ViewportClass, WidgetClass, contrast_ratio_x10, rgb8,
 };
 pub use transition::{
-    OverlayPresence, PageTransition, TransitionFrame, TransitionKind, TransitionRole,
-    TransitionStyle,
+    OverlayPresence, OverlaySlot, PageTransition, ToastController, TransitionFrame, TransitionKind,
+    TransitionRole, TransitionStyle,
 };
 pub use ui::ThemedUi;
 
@@ -287,14 +287,18 @@ fn virtual_window(
         .div_ceil(h)
         .saturating_add(1)
         .min(count);
-    let props = NodeProps {
+    let mut props = NodeProps {
         scroll: Some(policy),
         width: Length::Fill(1),
         height: Length::Px(viewport.into()),
         align_cross: Align::Stretch,
         ..NodeProps::new()
     };
-    ui.scroll_y(keys[0], position(props, y as i32), |list| {
+    props = position(props, y as i32);
+    if props.focus_scope == FocusScope::None {
+        props = props.focus_scope(FocusScope::ScopeRemember);
+    }
+    ui.scroll_y(keys[0], props, |list| {
         let spacer = |height| NodeProps {
             height: Length::Px(height),
             width: Length::Px(1),
@@ -306,6 +310,111 @@ fn virtual_window(
         }
         list.label(keys[2], spacer((count - end) * h))
     })
+}
+
+/// Controller state for virtualized lists synced with engine scroll/focus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VirtualListState {
+    pub offset: i32,
+    pub focused_index: Option<u32>,
+}
+
+impl VirtualListState {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            offset: 0,
+            focused_index: None,
+        }
+    }
+
+    /// Apply a scroll offset change reported by `App::on_scroll`.
+    pub fn on_scroll(&mut self, offset: i32) -> bool {
+        if self.offset != offset {
+            self.offset = offset;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Scroll to the start of the list.
+    pub fn scroll_to_home(&mut self) -> bool {
+        if self.offset != 0 {
+            self.offset = 0;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Scroll to the end of the list.
+    pub fn scroll_to_end(&mut self, count: u32, row_height: u16, viewport: u16) -> bool {
+        let max_offset = count
+            .saturating_mul(u32::from(row_height))
+            .saturating_sub(u32::from(viewport))
+            .min(i32::MAX as u32) as i32;
+        if self.offset != max_offset {
+            self.offset = max_offset;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ensure row `index` is visible inside `[offset, offset + viewport)`.
+    pub fn scroll_to_index(
+        &mut self,
+        index: u32,
+        count: u32,
+        row_height: u16,
+        viewport: u16,
+    ) -> bool {
+        if count == 0 || row_height == 0 {
+            return self.scroll_to_home();
+        }
+        let idx = index.min(count - 1);
+        let h = i32::from(row_height);
+        let vp = i32::from(viewport);
+        let max_offset = (i64::from(count) * i64::from(h) - i64::from(vp))
+            .max(0)
+            .min(i64::from(i32::MAX)) as i32;
+        let top = (i64::from(idx) * i64::from(h)).min(i64::from(i32::MAX)) as i32;
+        let bottom = top.saturating_add(h);
+        let cur = self.offset.clamp(0, max_offset);
+        let next = if top < cur {
+            top
+        } else if bottom > cur.saturating_add(vp) {
+            bottom.saturating_sub(vp)
+        } else {
+            cur
+        }
+        .clamp(0, max_offset);
+        if next != self.offset {
+            self.offset = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Update the focused item index and keep it scrolled into view.
+    pub fn sync_focus(
+        &mut self,
+        index: Option<u32>,
+        count: u32,
+        row_height: u16,
+        viewport: u16,
+    ) -> bool {
+        let focus_changed = self.focused_index != index;
+        self.focused_index = index;
+        let scroll_changed = if let Some(idx) = index {
+            self.scroll_to_index(idx, count, row_height, viewport)
+        } else {
+            false
+        };
+        focus_changed || scroll_changed
+    }
 }
 
 /// A viewport-bounded list. The row factory describes both its shape and its rendering.
@@ -534,79 +643,167 @@ fn choice_buttons(
     }
     Ok(())
 }
-/// Modal focus and Back are managed by the engine. The application handles the two action keys.
-pub fn confirm_dialog(
-    ui: &mut Children<'_, '_>,
-    keys: [Key; 4],
-    labels: [TextRef; 2],
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let vw = ui.viewport_size().width.min(u32::from(u16::MAX)) as u16;
-    liuli::component::Component::render(confirmation(keys, labels, theme.borrow()), ui)?;
-    if vw > 0 && vw < 192 {
-        ui.set_layout_constraints(
-            keys[0],
-            None,
-            Some(vw.saturating_sub(12).max(48.min(vw))),
-            None,
-            None,
-        )?;
-    }
-    Ok(())
+/// Result of a user decision inside [`dialog`] / [`dialog_with_presence`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogOutcome {
+    Confirm,
+    Cancel,
 }
 
-/// Planned modal used by both declarative and imperative applications.
-pub fn confirmation(
-    keys: [Key; 4],
-    labels: [TextRef; 2],
-    theme: &Theme,
-) -> impl liuli::component::Component {
-    liuli::component::container(
-        keys[0],
-        NodeKind::Modal,
-        move || NodeProps {
-            width: Length::Px(180),
-            height: Length::Content,
-            padding: EdgeInsets::all(8),
-            bg: Some(theme.surface),
-            border_color: Some(theme.border),
-            border_width: theme.shape.border_width,
-            radius: theme.radius,
-            overlay_color: theme.overlay,
-            overlay_alpha: theme.interaction.modal_scrim_alpha,
-            ..NodeProps::new()
-        },
-        confirmation_actions(keys, labels, theme),
-    )
+/// Stable keys for a unified modal dialog (`overlay/modal`, `panel`, `title`, `body`, `confirm`, `cancel`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialogKeys {
+    pub modal: Key,
+    pub panel: Key,
+    pub title: Key,
+    pub body: Key,
+    pub confirm: Key,
+    pub cancel: Key,
 }
-fn centered_confirm_dialog_inner(
-    ui: &mut Children<'_, '_>,
-    keys: [Key; 4],
-    labels: [TextRef; 2],
-    presence: Option<&OverlayPresence>,
-    theme: &Theme,
-) -> Result<(), BuildError> {
-    let vw = ui.viewport_size().width.min(u32::from(u16::MAX)) as u16;
-    let micro = theme.density.control_height <= 18 || (vw > 0 && vw <= 156);
-    let max_dialog_w = if vw > 0 {
-        vw.saturating_sub(if micro { 12 } else { 24 })
-            .max(56.min(vw))
+
+impl DialogKeys {
+    /// Construct dialog keys from `[modal, panel, confirm, cancel]`.
+    #[inline]
+    pub const fn new(keys: [Key; 4]) -> Self {
+        Self {
+            modal: keys[0],
+            panel: keys[1],
+            title: Key(keys[1].0 ^ 0xD1A1_0001),
+            body: Key(keys[1].0 ^ 0xD1A1_0002),
+            confirm: keys[2],
+            cancel: keys[3],
+        }
+    }
+
+    /// Derive all 6 non-overlapping keys from a base key (`base..=base+5`).
+    #[inline]
+    pub const fn from_base(base: Key) -> Self {
+        Self {
+            modal: base,
+            panel: base.sub(1),
+            confirm: base.sub(2),
+            cancel: base.sub(3),
+            title: base.sub(4),
+            body: base.sub(5),
+        }
+    }
+
+    /// Override the optional title and body text keys.
+    #[inline]
+    pub const fn with_text_keys(mut self, title: Key, body: Key) -> Self {
+        self.title = title;
+        self.body = body;
+        self
+    }
+
+    /// Resolve a framework [`UiAction`] into a typed [`DialogOutcome`].
+    #[inline]
+    pub fn resolve(&self, action: UiAction) -> Option<DialogOutcome> {
+        match (action.key, action.kind) {
+            (k, ActionKind::Activate) if k == self.confirm => Some(DialogOutcome::Confirm),
+            (k, ActionKind::Activate) if k == self.cancel => Some(DialogOutcome::Cancel),
+            (k, ActionKind::Dismiss)
+                if k == self.modal || k == self.panel || k == self.confirm || k == self.cancel =>
+            {
+                Some(DialogOutcome::Cancel)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Content and semantic intent for a unified modal dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialogSpec {
+    pub title: Option<TextRef>,
+    pub body: Option<TextRef>,
+    pub confirm: TextRef,
+    pub cancel: Option<TextRef>,
+    pub destructive: bool,
+}
+
+impl DialogSpec {
+    /// Standard two-action confirmation dialog.
+    #[inline]
+    pub fn confirm(confirm: impl Into<TextRef>, cancel: impl Into<TextRef>) -> Self {
+        Self {
+            title: None,
+            body: None,
+            confirm: confirm.into(),
+            cancel: Some(cancel.into()),
+            destructive: false,
+        }
+    }
+
+    /// Single-action acknowledgement dialog.
+    #[inline]
+    pub fn alert(confirm: impl Into<TextRef>) -> Self {
+        Self {
+            title: None,
+            body: None,
+            confirm: confirm.into(),
+            cancel: None,
+            destructive: false,
+        }
+    }
+
+    /// Attach a dialog heading rendered above the body/actions.
+    #[inline]
+    pub fn with_title(mut self, title: impl Into<TextRef>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Attach wrapped body copy rendered above the action buttons.
+    #[inline]
+    pub fn with_body(mut self, body: impl Into<TextRef>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    /// Mark the confirm button as destructive (`ButtonVariant::Danger`).
+    #[inline]
+    pub const fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+}
+
+fn dialog_panel_layout(ui_vw: u16, theme: &Theme) -> (bool, u32, u16) {
+    let micro = theme.density.control_height <= 18 || (ui_vw > 0 && ui_vw <= 156);
+    let max_dialog_w = if ui_vw > 0 {
+        ui_vw
+            .saturating_sub(if micro { 12 } else { 24 })
+            .max(56.min(ui_vw))
     } else if micro {
         112
     } else {
         204
     };
     let dialog_w = u32::from((if micro { 112u16 } else { 204u16 }).min(max_dialog_w));
+    let pad = if micro {
+        4
+    } else {
+        theme.density.card_pad.saturating_add(2)
+    };
+    (micro, dialog_w, pad)
+}
+
+fn dialog_inner(
+    ui: &mut Children<'_, '_>,
+    keys: DialogKeys,
+    spec: DialogSpec,
+    presence: Option<&OverlayPresence>,
+    theme: &Theme,
+) -> Result<(), BuildError> {
+    let vw = ui.viewport_size().width.min(u32::from(u16::MAX)) as u16;
+    let (_, dialog_w, pad) = dialog_panel_layout(vw, theme);
     let panel = theme.resolve_surface(
         SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
         NodeProps {
             width: Length::Px(dialog_w),
             height: Length::Content,
-            padding: EdgeInsets::all(if micro {
-                4
-            } else {
-                theme.density.card_pad.saturating_add(2)
-            }),
+            padding: EdgeInsets::all(pad),
             gap: theme.spacing,
             align_cross: Align::Stretch,
             ..NodeProps::new()
@@ -618,7 +815,7 @@ fn centered_confirm_dialog_inner(
         p.scrim_alpha(theme.interaction.modal_scrim_alpha)
     });
     ui.overlay(
-        keys[0],
+        keys.modal,
         policy,
         NodeProps {
             width: Length::Fill(1),
@@ -629,74 +826,152 @@ fn centered_confirm_dialog_inner(
             ..NodeProps::new()
         },
         |modal| {
-            modal.column(keys[1], panel.props, |actions| {
+            let confirm_props = if spec.destructive {
+                theme.button(ButtonVariant::Danger)
+            } else {
+                theme.primary_button()
+            };
+            modal.column(keys.panel, panel.props, |actions| {
+                if let Some(title) = spec.title {
+                    actions.label(
+                        keys.title,
+                        NodeProps {
+                            text: title,
+                            width: Length::Fill(1),
+                            text_align: TextAlign::Center,
+                            ..theme.title()
+                        },
+                    )?;
+                }
+                if let Some(body) = spec.body {
+                    actions.label(
+                        keys.body,
+                        NodeProps {
+                            text: body,
+                            width: Length::Fill(1),
+                            wrap: WrapMode::Word,
+                            text_align: TextAlign::Center,
+                            ..theme.paragraph()
+                        },
+                    )?;
+                }
                 actions.button(
-                    keys[2],
+                    keys.confirm,
                     NodeProps {
-                        text: labels[0],
-                        ..theme.primary_button()
+                        text: spec.confirm,
+                        ..confirm_props
                     },
                 )?;
-                actions.button(
-                    keys[3],
-                    NodeProps {
-                        text: labels[1],
-                        ..theme.secondary_button()
-                    },
-                )
+                if let Some(cancel) = spec.cancel {
+                    actions.button(
+                        keys.cancel,
+                        NodeProps {
+                            text: cancel,
+                            ..theme.secondary_button()
+                        },
+                    )?;
+                }
+                Ok(())
             })?;
             if panel.effect.shadow.is_some() || panel.effect.layer().is_some() {
-                modal.decorate(keys[1], panel.effect)?;
+                modal.decorate(keys.panel, panel.effect)?;
             }
             if let Some(p) = presence {
-                p.apply_dialog(modal, keys[1])?;
+                p.apply_dialog(modal, keys.panel)?;
             }
             Ok(())
         },
     )
 }
-/// Centered modal confirmation dialog covering the viewport with a backdrop scrim.
-pub fn centered_confirm_dialog(
+
+/// Centered modal dialog (alert or confirmation) with viewport clamping and semantic confirm variant.
+pub fn dialog(
     ui: &mut Children<'_, '_>,
-    keys: [Key; 4],
-    labels: [TextRef; 2],
+    keys: DialogKeys,
+    spec: DialogSpec,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    centered_confirm_dialog_inner(ui, keys, labels, None, theme.borrow())
+    dialog_inner(ui, keys, spec, None, theme.borrow())
 }
-/// Centered modal confirmation dialog driven by [`OverlayPresence`] for smooth enter/exit transitions.
-pub fn centered_confirm_dialog_with_presence(
+
+/// Centered modal dialog driven by [`OverlayPresence`] for smooth enter/exit transitions.
+pub fn dialog_with_presence(
     ui: &mut Children<'_, '_>,
-    keys: [Key; 4],
-    labels: [TextRef; 2],
+    keys: DialogKeys,
+    spec: DialogSpec,
     presence: &OverlayPresence,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    centered_confirm_dialog_inner(ui, keys, labels, Some(presence), theme.borrow())
+    dialog_inner(ui, keys, spec, Some(presence), theme.borrow())
 }
-fn confirmation_actions(
-    keys: [Key; 4],
-    labels: [TextRef; 2],
+
+/// Declarative [`liuli::component::Component`] counterpart of [`dialog`].
+pub fn dialog_component(
+    keys: DialogKeys,
+    spec: DialogSpec,
     theme: &Theme,
 ) -> impl liuli::component::Component {
     use liuli::component::{container, leaf};
-    container(
-        keys[1],
-        NodeKind::Column,
-        move || NodeProps {
-            width: Length::Fill(1),
+    let theme = *theme;
+    let panel = theme.resolve_surface(
+        SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
+        NodeProps {
+            width: Length::Px(180),
+            height: Length::Content,
+            padding: EdgeInsets::all(theme.density.card_pad.saturating_add(2)),
             gap: theme.spacing,
+            align_cross: Align::Stretch,
             ..NodeProps::new()
         },
-        (
-            leaf(keys[2], NodeKind::Button, move || NodeProps {
-                text: labels[0],
-                ..theme.primary_button()
-            }),
-            leaf(keys[3], NodeKind::Button, move || NodeProps {
-                text: labels[1],
-                ..theme.secondary_button()
-            }),
+    );
+    let confirm_props = if spec.destructive {
+        theme.button(ButtonVariant::Danger)
+    } else {
+        theme.primary_button()
+    };
+    container(
+        keys.modal,
+        NodeKind::Modal,
+        move || NodeProps {
+            width: Length::Fill(1),
+            height: Length::Fill(1),
+            overlay_color: theme.overlay,
+            overlay_alpha: theme.interaction.modal_scrim_alpha,
+            ..NodeProps::new()
+        },
+        container(
+            keys.panel,
+            NodeKind::Column,
+            move || panel.props,
+            (
+                spec.title.map(|title| {
+                    leaf(keys.title, NodeKind::Label, move || NodeProps {
+                        text: title,
+                        width: Length::Fill(1),
+                        text_align: TextAlign::Center,
+                        ..theme.title()
+                    })
+                }),
+                spec.body.map(|body| {
+                    leaf(keys.body, NodeKind::Label, move || NodeProps {
+                        text: body,
+                        width: Length::Fill(1),
+                        wrap: WrapMode::Word,
+                        text_align: TextAlign::Center,
+                        ..theme.paragraph()
+                    })
+                }),
+                leaf(keys.confirm, NodeKind::Button, move || NodeProps {
+                    text: spec.confirm,
+                    ..confirm_props
+                }),
+                spec.cancel.map(|cancel| {
+                    leaf(keys.cancel, NodeKind::Button, move || NodeProps {
+                        text: cancel,
+                        ..theme.secondary_button()
+                    })
+                }),
+            ),
         ),
     )
 }
@@ -1625,9 +1900,31 @@ mod tests {
         assert!(props.checked && props.focusable && props.clickable);
 
         let mut dd = DropdownState::new(0);
-        assert!(dd.handle_action(Key(10), Key(10), 100, 3));
+        let (ch, picked) = dd.on_action(
+            UiAction {
+                key: Key(10),
+                kind: ActionKind::Activate,
+            },
+            Key(10),
+            Key(11),
+            100,
+            3,
+        );
+        assert_eq!(ch, Change::View);
+        assert_eq!(picked, None);
         assert!(dd.open);
-        assert!(dd.handle_action(Key(102), Key(10), 100, 3));
+        let (ch, picked) = dd.on_action(
+            UiAction {
+                key: Key(102),
+                kind: ActionKind::Activate,
+            },
+            Key(10),
+            Key(11),
+            100,
+            3,
+        );
+        assert_eq!(ch, Change::View);
+        assert_eq!(picked, Some(2));
         assert!(!dd.open && dd.selected == 2);
 
         let mut roller = RollerState::new(&["A", "B", "C", "D"], 0, true);
@@ -1693,9 +1990,7 @@ mod tests {
                     24,
                 )?;
                 ui.dropdown(
-                    Key(500),
-                    Key(501),
-                    Key(502),
+                    [Key(500), Key(501), Key(502)],
                     510,
                     &["Alpha", "Beta"],
                     DropdownState {
@@ -2145,10 +2440,10 @@ mod tests {
                             },
                         )?;
                         if root.optional(m.presence.is_mounted()) {
-                            centered_confirm_dialog_with_presence(
+                            dialog_with_presence(
                                 root,
-                                [Key(10), Key(11), Key(12), Key(13)],
-                                [TextRef::Static("Yes"), TextRef::Static("No")],
+                                DialogKeys::new([Key(10), Key(11), Key(12), Key(13)]),
+                                DialogSpec::confirm("Yes", "No"),
                                 &m.presence,
                                 Theme::DARK,
                             )?;

@@ -39,8 +39,9 @@ const PAGES: &[TabPage<TabId, MyModel>] = &[
 ];
 
 Tabs::new(PAGES, model.active_tab)?
+    .with_policy(TabsPolicy::CYCLIC_PANEL.with_activation(TabActivation::OnConfirm))
     .view(ui.raw(), [Key(1), Key(2)], model, theme)?;
-// 亦提供快捷函数：tab_strip(...) / tabs(...) / tabs_in_columns(...) / tab_panel(...)
+// 亦提供快捷函数：tab_strip(...) / tabs(...) / tab_panel(...)
 ```
 @tab 事件响应
 ```rust
@@ -67,6 +68,7 @@ model.local_state.retain(|page, _k| page == cur_page_id);
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `Tabs::new` / `.view` / `.selection` | 统一声明页签表头与惰性面板 | 不同页签共享 `id` 或 `key` 返回 `BuildError::DuplicateKey` |
-| `TabPage` / `TabLayout` / `tab_strip` / `tabs` / `tabs_in_columns` / `tab_panel` | 三模式自适应页签构建函数 | `Scroll` / `Wrap` / `Fixed` 布局及静态容量辅助 |
+| `Tabs::new` / `.with_policy` / `.view` / `.selection` | 统一声明页签表头与惰性面板 | 不同页签共享 `id` 或 `key` 返回 `BuildError::DuplicateKey` |
+| `TabsPolicy` / `TabActivation` / `FocusScope` | 页签激活时机（`Immediate`/`OnConfirm`）、边界夹紧与面板焦点域 | `CYCLIC_PANEL`、`DIRECTIONAL_PANEL` 等由产品策略显式选定 |
+| `TabPage` / `TabLayout` / `tab_strip` / `tabs` / `tab_panel` | 三模式自适应页签构建函数 | `Scroll` / `Wrap` / `Columns(n)` 布局及静态容量辅助 |
 | `Navigator::<R, N>` / `RouteReturn` / `KeyedState` | 定长零堆页面栈与页局部缓存 | 与 `App::page_id` / `is_tab_key` / `page_restore` / `on_page_committed` 联动 |

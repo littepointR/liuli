@@ -2,7 +2,82 @@
 use crate::Theme;
 use liuli::prelude::*;
 
-pub use liuli::core::view::TabLayout;
+pub use liuli::core::view::{FocusScope, TabLayout};
+
+/// Explicit product UX policy for how [`Tabs`] handles bar wrapping, activation timing, and panel focus trapping.
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub enum TabActivation {
+    /// Moving focus across tab headers immediately switches the active tab page.
+    Immediate,
+    /// Moving focus across tab headers highlights the tab and waits for explicit `Activate` to switch pages.
+    OnConfirm,
+}
+
+/// Product-level focus & activation policy for [`Tabs`].
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+pub struct TabsPolicy {
+    pub activation: TabActivation,
+    pub wrap: bool,
+    pub panel_scope: FocusScope,
+}
+
+impl TabsPolicy {
+    /// Immediate activation on arrow/rotary move, wrapping ends, pass-through panel focus.
+    pub const DEFAULT: Self = Self {
+        activation: TabActivation::Immediate,
+        wrap: true,
+        panel_scope: FocusScope::None,
+    };
+
+    /// Cyclic focus loop inside each tab panel (`Back` exits back to the active tab header).
+    pub const CYCLIC_PANEL: Self = Self {
+        activation: TabActivation::Immediate,
+        wrap: true,
+        panel_scope: FocusScope::ScopeCycle,
+    };
+
+    /// 2D arrows exit the tab panel edges while linear `Next/Prev` cycles inside the panel.
+    pub const DIRECTIONAL_PANEL: Self = Self {
+        activation: TabActivation::Immediate,
+        wrap: true,
+        panel_scope: FocusScope::ScopeDirectionalExit,
+    };
+
+    #[inline]
+    pub const fn with_activation(mut self, activation: TabActivation) -> Self {
+        self.activation = activation;
+        self
+    }
+
+    #[inline]
+    pub const fn with_wrap(mut self, wrap: bool) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    #[inline]
+    pub const fn with_panel_scope(mut self, panel_scope: FocusScope) -> Self {
+        self.panel_scope = panel_scope;
+        self
+    }
+
+    /// Map this tab-bar policy to its engine [`FocusScope`].
+    #[inline]
+    pub const fn bar_focus_scope(self) -> FocusScope {
+        match (self.wrap, self.activation) {
+            (true, TabActivation::Immediate) => FocusScope::GroupImmediateWrap,
+            (false, TabActivation::Immediate) => FocusScope::GroupImmediateClamp,
+            (true, TabActivation::OnConfirm) => FocusScope::GroupDeferredWrap,
+            (false, TabActivation::OnConfirm) => FocusScope::GroupDeferredClamp,
+        }
+    }
+}
+
+impl Default for TabsPolicy {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 pub struct TabPage<Id, M> {
     pub id: Id,
@@ -40,6 +115,8 @@ impl<Id, M> TabPage<Id, M> {
 pub struct Tabs<'a, Id, M> {
     pages: &'a [TabPage<Id, M>],
     selected: &'a TabPage<Id, M>,
+    policy: TabsPolicy,
+    bar_customize: Option<fn(NodeProps) -> NodeProps>,
 }
 impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
     pub fn new(pages: &'a [TabPage<Id, M>], selected: Id) -> Result<Self, BuildError> {
@@ -55,8 +132,36 @@ impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
             .iter()
             .find(|p| p.id == selected)
             .ok_or(BuildError::InvalidRange)?;
-        Ok(Self { pages, selected })
+        Ok(Self {
+            pages,
+            selected,
+            policy: TabsPolicy::DEFAULT,
+            bar_customize: None,
+        })
     }
+
+    #[inline]
+    pub const fn with_policy(mut self, policy: TabsPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    #[inline]
+    pub const fn with_bar_props(mut self, customize: fn(NodeProps) -> NodeProps) -> Self {
+        self.bar_customize = Some(customize);
+        self
+    }
+
+    #[inline]
+    pub fn is_tab_key(&self, key: Key) -> bool {
+        Self::contains_tab_key(self.pages, key)
+    }
+
+    #[inline]
+    pub fn contains_tab_key(pages: &[TabPage<Id, M>], key: Key) -> bool {
+        pages.iter().any(|p| p.key == key)
+    }
+
     pub fn selection(&self, event: UiAction) -> Option<Id> {
         if event.kind != ActionKind::Activate {
             return None;
@@ -102,7 +207,11 @@ impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
         trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
     ) -> Result<(), BuildError> {
         let t = t.borrow();
-        ui.tab_bar(key, layout, bar_props(t), |bar| {
+        let mut props = bar_props(t).focus_scope(self.policy.bar_focus_scope());
+        if let Some(f) = self.bar_customize {
+            props = f(props);
+        }
+        ui.tab_bar(key, layout, props, |bar| {
             leading(bar)?;
             for page in self.pages {
                 tab_item(bar, page.key, page.title, page.icon, self.selected.key, t)?;
@@ -119,8 +228,17 @@ impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
         t: impl core::borrow::Borrow<Theme>,
     ) -> Result<(), BuildError> {
         let t = *t.borrow();
+        let eff_props = if props.focus_scope == FocusScope::None
+            && self.policy.panel_scope != FocusScope::None
+        {
+            props.focus_scope(self.policy.panel_scope)
+        } else {
+            props
+        };
         let page = ui.variant_with(self.selected, self.pages.len(), |i| &self.pages[i]);
-        ui.tab_panel(key, page.key, props, |panel| (page.build)(model, t, panel))
+        ui.tab_panel(key, page.key, eff_props, |panel| {
+            (page.build)(model, t, panel)
+        })
     }
 }
 
@@ -217,21 +335,4 @@ pub fn tabs(
     t: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     tab_strip(ui, key, items, selected, TabLayout::Scroll, t)
-}
-/// Compatibility interface for applications explicitly requesting a fixed column count.
-pub fn tabs_in_columns(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    items: &[(Key, TextRef)],
-    selected: Key,
-    columns: u8,
-    t: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    let t = t.borrow();
-    ui.tab_bar(key, TabLayout::Columns(columns), bar_props(t), |bar| {
-        for &(id, title) in items {
-            tab_item(bar, id, title, IconKind::None, selected, t)?;
-        }
-        Ok(())
-    })
 }

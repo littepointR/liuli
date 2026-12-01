@@ -51,8 +51,8 @@ fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
 }
 
 fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
-    // anchored_dropdown 推荐使用：
-    // let (ch, picked) = anchored_dropdown_action(&mut m.dd, ev, Key(51), Key(52), 1000, 3);
+    // 统一浮层下拉：
+    // let (ch, picked) = m.dd.on_action(ev, Key(51), Key(52), 1000, 3);
     // Roller 同时支持 m.roller.on_pointer(ev.size, ev) 竖向跟手拖拽与 m.roller.handle_action(ev.kind) 步进
     Some(Msg::Dispatch(ev))
 }
@@ -72,7 +72,6 @@ fn paint_model(m: &Model, key: Key, props: &StoredProps, ps: PaintState, canvas:
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `DropdownState::handle_action` | 处理内联下拉开关与选项命中 | 返回 `bool` 指示选中或展开态变化 |
-| `anchored_dropdown` / `anchored_dropdown_with_presence` | 基于 `AnchorSpec` 的浮层下拉 | 不影响页面原有布局流，支持退出过渡 |
-| `anchored_dropdown_action` | 锚定下拉统一事件处理 | 返回 `(Change, Option<usize>)`，内置返回键收起 |
+| `dropdown` / `dropdown_with_presence` | 统一悬浮式可滚动下拉（长列表自动启用 `ScrollY`） | `keys: [trigger, overlay, list]`，微屏自动降级内联滚筒 |
+| `DropdownState::on_action` / `DropdownState::on_base_action` | 下拉统一事件解码 | 返回 `(Change, Option<usize>)`，同时响应 `Adjust` 与返回键收起 |
 | `RollerState` / `roller` / `paint_roller` | 垂直滚筒状态与绘制 | `.step` / `.handle_action` 支持边界夹紧或首尾循环 |

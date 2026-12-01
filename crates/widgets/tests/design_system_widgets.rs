@@ -214,8 +214,7 @@ impl App for WidgetSuiteApp {
                     model.drawer.set_open(false, now);
                     return Change::View;
                 }
-                let (c_dd, _) = anchored_dropdown_action(
-                    &mut model.dropdown,
+                let (c_dd, _) = model.dropdown.on_action(
                     act,
                     KEY_DD_TRIGGER,
                     KEY_DD_PORTAL,
@@ -318,13 +317,12 @@ impl App for WidgetSuiteApp {
                             theme,
                         )?;
 
-                        anchored_dropdown(
+                        dropdown(
                             content,
                             [KEY_DD_TRIGGER, KEY_DD_PORTAL, KEY_DD_LIST],
                             DD_ITEM_BASE,
                             DD_OPTIONS,
                             model.dropdown,
-                            vw,
                             theme,
                         )?;
 
@@ -825,14 +823,7 @@ fn presence_dropdown_bottom_sheet_and_drawer_animate_close_without_blocking() {
                     Change::View
                 }
                 ExitMsg::Action(ev) => {
-                    let (ch, _) = anchored_dropdown_action(
-                        &mut m.dropdown,
-                        ev,
-                        K_DD_TRIGGER,
-                        K_DD_PORTAL,
-                        100,
-                        3,
-                    );
+                    let (ch, _) = m.dropdown.on_action(ev, K_DD_TRIGGER, K_DD_PORTAL, 100, 3);
                     if matches!(ch, Change::View) {
                         m.dropdown_presence.set_open(m.dropdown.open, now);
                         return Change::View;
@@ -883,14 +874,13 @@ fn presence_dropdown_bottom_sheet_and_drawer_animate_close_without_blocking() {
                                 K_BG,
                                 Theme::DARK.secondary_button().text(TextRef::Static("Bg")),
                             )?;
-                            anchored_dropdown_with_presence(
+                            dropdown_with_presence(
                                 content,
                                 [K_DD_TRIGGER, K_DD_PORTAL, K_DD_LIST],
                                 100,
                                 &opts,
                                 m.dropdown,
                                 &m.dropdown_presence,
-                                320,
                                 Theme::DARK,
                             )?;
                             content.button(
@@ -1082,7 +1072,7 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
     };
     use liuli_widgets::Theme;
     use liuli_widgets::overlays::BottomSheet;
-    use liuli_widgets::tabs::tabs_in_columns;
+    use liuli_widgets::tabs::{TabLayout, tab_strip};
     use liuli_widgets::tokens::ComponentParts;
 
     #[derive(Clone, Copy)]
@@ -1191,7 +1181,7 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
                             ..NodeProps::new()
                         },
                         move |col| {
-                            tabs_in_columns(
+                            tab_strip(
                                 col,
                                 Key(100),
                                 &[
@@ -1199,10 +1189,10 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
                                     (Key(102), TextRef::Static("Beta")),
                                 ],
                                 m.tab,
-                                2,
+                                TabLayout::Columns(2),
                                 pill_theme,
                             )?;
-                            tabs_in_columns(
+                            tab_strip(
                                 col,
                                 Key(110),
                                 &[
@@ -1210,7 +1200,7 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
                                     (Key(112), TextRef::Static("Right")),
                                 ],
                                 m.underline_tab,
-                                2,
+                                TabLayout::Columns(2),
                                 line_theme,
                             )
                         },

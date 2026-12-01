@@ -175,9 +175,9 @@ pub(super) fn view(m: &Model) -> impl Scene {
                 },
             )?;
             if ui.raw().optional(m.confirm.is_some()) {
-                ui.centered_confirm_dialog(
-                    [Key(61), Key(62), Key(63), Key(64)],
-                    [TextRef::Static("Save take"), TextRef::Static("Discard")],
+                ui.dialog(
+                    liuli_widgets::DialogKeys::new([Key(61), Key(62), Key(63), Key(64)]),
+                    liuli_widgets::DialogSpec::confirm("Save take", "Discard"),
                 )?;
             }
             Ok(())

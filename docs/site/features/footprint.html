@@ -43,7 +43,7 @@ ui.variant(model.page, &amp;[<span class="tok-ty">PageId</span>::<span class="to
 
 <span class="tok-com">// 并存弹层使用 ui.optional，纳入叠加并发上限：</span>
 <span class="tok-kw">if</span> ui.optional(model.confirm_open) {
-    centered_confirm_dialog(ui, keys, labels, theme)?;
+    dialog(ui, keys, spec, theme)?;
 }</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell"><span class="tok-com"># 推导最大节点数、层级深度与文本槽位峰值
 </span>python tools/build-ui.py <span class="tok-attr">--app</span> apps/widget-demo/Cargo.toml <span class="tok-attr">--app-features</span> enhanced <span class="tok-attr">--plan-only</span> <span class="tok-attr">--offline</span>
 

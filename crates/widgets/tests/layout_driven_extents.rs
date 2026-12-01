@@ -4,9 +4,9 @@ use liuli::prelude::*;
 use liuli_settings::app_fonts;
 use liuli_sim::session::AppSession;
 use liuli_widgets::{
-    BottomSheet, CalendarState, Control, DatePickerState, DurationPickerState, MultiLineState,
-    NavigationDrawer, OverlayPresence, PaintDispatch, SpringCursor, SwipeDismiss, Theme,
-    TimePickerState, centered_confirm_dialog_with_presence, confirm_dialog, toast,
+    BottomSheet, CalendarState, Control, DatePickerState, DialogKeys, DialogSpec,
+    DurationPickerState, MultiLineState, NavigationDrawer, OverlayPresence, PaintDispatch,
+    SpringCursor, SwipeDismiss, Theme, TimePickerState, dialog, dialog_with_presence, toast,
 };
 
 const KEY_ROOT: Key = Key(1);
@@ -298,19 +298,24 @@ impl App for ConsumerApp {
                             },
                         )?;
                         if body.optional(snap.dlg_presence.is_mounted()) {
-                            centered_confirm_dialog_with_presence(
+                            dialog_with_presence(
                                 body,
-                                [KEY_DLG_MODAL, KEY_DLG_PANEL, KEY_DLG_OK, KEY_DLG_CANCEL],
-                                [TextRef::Static("OK"), TextRef::Static("Cancel")],
+                                DialogKeys::new([
+                                    KEY_DLG_MODAL,
+                                    KEY_DLG_PANEL,
+                                    KEY_DLG_OK,
+                                    KEY_DLG_CANCEL,
+                                ]),
+                                DialogSpec::confirm("OK", "Cancel"),
                                 &snap.dlg_presence,
                                 t,
                             )?;
                         }
                         if body.optional(snap.show_confirm) {
-                            confirm_dialog(
+                            dialog(
                                 body,
-                                [Key(64), Key(65), Key(66), Key(67)],
-                                [TextRef::Static("Yes"), TextRef::Static("No")],
+                                DialogKeys::new([Key(64), Key(65), Key(66), Key(67)]),
+                                DialogSpec::confirm("Yes", "No"),
                                 t,
                             )?;
                         }
@@ -541,7 +546,7 @@ fn micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test(
         .layout_rect;
     assert!(
         dlg_r.w <= 128 && dlg_r.x >= 0 && dlg_r.right64() <= 128,
-        "centered_confirm_dialog must not overflow 128px viewport: got {dlg_r:?}"
+        "dialog_with_presence must not overflow 128px viewport: got {dlg_r:?}"
     );
     app.message(InstantMs(420), ConsumerMsg::CloseSheetAndDialog, true)
         .unwrap();
@@ -556,9 +561,15 @@ fn micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test(
         .node_by_key(Key(64))
         .unwrap()
         .layout_rect;
+    let confirm_panel_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(65))
+        .unwrap()
+        .layout_rect;
     assert!(
-        confirm_r.w <= 128,
-        "confirm_dialog must clamp to 128px viewport: got {confirm_r:?}"
+        confirm_r.w <= 128 && confirm_panel_r.w <= 128,
+        "dialog must clamp to 128px viewport: got modal={confirm_r:?}, panel={confirm_panel_r:?}"
     );
     app.message(InstantMs(960), ConsumerMsg::SetConfirm(false), true)
         .unwrap();

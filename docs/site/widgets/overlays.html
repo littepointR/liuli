@@ -46,23 +46,34 @@ model.sheet.view(ui.raw(), [<span class="tok-ty">Key</span>(<span class="tok-num
 
 anchored_popover(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">720</span>), <span class="tok-ty">AnchorSpec</span>::below(<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-num">4</span>), <span class="tok-num">220</span>, theme, |p| ...)?;
 <span class="tok-com">// 自定义关闭策略：anchored_popover_with_policy(..., OverlayPolicy::Modal, ...)</span>
-toast(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">730</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;已保存出厂校准&quot;</span>), theme)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> animations(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, bind: &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">FnMut</span>(<span class="tok-ty">Key</span>, &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">Animation</span>)) {
+<span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(txt) = model.toast.current() {
+    toast(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">730</span>), txt, theme)?;
+    model.toast.presence().apply_toast(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">730</span>))?;
+}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> animations(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, bind: &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">FnMut</span>(<span class="tok-ty">Key</span>, &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">Animation</span>)) {
     bind(<span class="tok-ty">Key</span>(<span class="tok-num">700</span>), &amp;<span class="tok-kw">mut</span> m.sheet);
+    bind(<span class="tok-ty">Key</span>(<span class="tok-num">741</span>), &amp;<span class="tok-kw">mut</span> m.overlay_slot);
+    bind(<span class="tok-ty">Key</span>(<span class="tok-num">730</span>), &amp;<span class="tok-kw">mut</span> m.toast);
 }
 
 <span class="tok-kw">let</span> ch = m.sheet.handle_action(<span class="tok-ty">Key</span>(<span class="tok-num">700</span>), <span class="tok-ty">Key</span>(<span class="tok-num">702</span>), ev, now);
-<span class="tok-kw">let</span> ch2 = m.sheet.handle_pointer(ev, now); <span class="tok-com">// 当 key == Key(702)</span></code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">if</span> ui.optional(model.confirm_presence.is_visible()) {
-    centered_confirm_dialog_with_presence(
+<span class="tok-kw">let</span> ch2 = m.sheet.handle_pointer(ev, now); <span class="tok-com">// 当 key == Key(702)</span>
+<span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(outcome) = DLG_KEYS.resolve(ev) {
+    <span class="tok-com">// DialogOutcome::Confirm / DialogOutcome::Cancel</span>
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">const</span> DLG_KEYS: <span class="tok-ty">DialogKeys</span> = <span class="tok-ty">DialogKeys</span>::from_base(<span class="tok-ty">Key</span>(<span class="tok-num">740</span>));
+<span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(modal) = model.overlay_slot.rendered() {
+    dialog_with_presence(
         ui.raw(),
-        [<span class="tok-ty">Key</span>(<span class="tok-num">740</span>), <span class="tok-ty">Key</span>(<span class="tok-num">741</span>), <span class="tok-ty">Key</span>(<span class="tok-num">742</span>), <span class="tok-ty">Key</span>(<span class="tok-num">743</span>)],
-        [<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;取消&quot;</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;重启&quot;</span>)],
-        &amp;model.confirm_presence,
+        DLG_KEYS,
+        <span class="tok-ty">DialogSpec</span>::confirm(<span class="tok-str">&quot;重启&quot;</span>, <span class="tok-str">&quot;取消&quot;</span>)
+            .with_title(<span class="tok-str">&quot;恢复设置&quot;</span>)
+            .destructive(<span class="tok-kw">true</span>),
+        model.overlay_slot.presence(),
         theme,
     )?;
 }
-<span class="tok-com">// 另提供：confirm_dialog / centered_confirm_dialog / NavigationDrawer / SwipeDismiss</span></code></pre></div></div></div>
+<span class="tok-com">// 另提供：dialog / dialog_component / NavigationDrawer / SwipeDismiss</span></code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
-<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>BottomSheet::&lt;DETENTS&gt;</code> / <code>SpringDetents</code></td><td>弹簧多停驻底部抽屉</td><td>绑定动画 clock，手柄支持 <code>LockY</code> 拖拽与 <code>Adjust</code></td></tr><tr data-filterable><td><code>NavigationDrawer</code> / <code>SwipeDismiss</code></td><td>断点侧栏与左滑消除卡片</td><td>宽于断点自动切换为固定侧栏</td></tr><tr data-filterable><td><code>anchored_popover</code> / <code>anchored_popover_with_policy</code> / <code>AnchorSpec</code></td><td>防裁切自动翻转浮窗</td><td>可配 <code>Modal</code> / <code>LightDismiss</code> / <code>Modeless</code> 策略</td></tr><tr data-filterable><td><code>centered_confirm_dialog_with_presence</code> / <code>OverlayPresence</code> / <code>confirm_dialog</code> / <code>centered_confirm_dialog</code> / <code>toast</code></td><td>居中确认框与无阻提示</td><td>单活模态防 <code>NestedModal</code> 冲突</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>BottomSheet::&lt;DETENTS&gt;</code> / <code>SpringDetents</code></td><td>弹簧多停驻底部抽屉</td><td>绑定动画 clock，手柄支持 <code>LockY</code> 拖拽与 <code>Adjust</code></td></tr><tr data-filterable><td><code>NavigationDrawer</code> / <code>SwipeDismiss</code></td><td>断点侧栏与左滑消除卡片</td><td>宽于断点自动切换为固定侧栏</td></tr><tr data-filterable><td><code>anchored_popover</code> / <code>anchored_popover_with_policy</code> / <code>AnchorSpec</code></td><td>防裁切自动翻转浮窗</td><td>可配 <code>Modal</code> / <code>LightDismiss</code> / <code>Modeless</code> 策略</td></tr><tr data-filterable><td><code>dialog</code> / <code>dialog_with_presence</code> / <code>dialog_component</code> / <code>DialogSpec</code> / <code>DialogKeys</code> / <code>DialogOutcome</code></td><td>统一居中对话框（标题/正文/危险确认）与动作解码</td><td>自动夹紧至视口，声明式树使用 <code>dialog_component</code></td></tr><tr data-filterable><td><code>OverlayPresence</code> / <code>OverlaySlot::&lt;K&gt;</code> / <code>ToastController</code> / <code>toast</code></td><td>互斥模态排队切换与定时自动消失提示</td><td><code>OverlaySlot</code> 在退出过渡完成后再激活下一个模态，防 <code>NestedModal</code></td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../widgets/hmi.html"><small>← 上一篇</small><div>HMI 表单与树</div></a><a data-dir="next" style="text-align:right" href="../widgets/qrcode.html"><small>下一篇 →</small><div>QrCode 离线码</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

@@ -165,6 +165,18 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         Key(self.key.0 + 1)
     }
 
+    /// Return `true` when `key` belongs to this menu subtree (root, back button, panes, or items).
+    pub const fn contains_key(&self, key: Key) -> bool {
+        let end = self.key.0 + (65536 * 8 + 7);
+        key.0 >= self.key.0 && key.0 <= end
+    }
+
+    /// Return `true` when `key` is an active scroll viewport owned by `self`.
+    pub fn owns_scroll_key<const D: usize, T>(&self, state: &MenuState<D, T>, key: Key) -> bool {
+        self.displayed(state)
+            .any(|d| self.scroll_key(state, d) == key)
+    }
+
     fn find(items: &[MenuItem<'a, A>], level: Level) -> Option<usize> {
         let id = level.selected?;
         if items.get(level.index).is_some_and(|item| item.id == id) {
@@ -288,33 +300,53 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
             changed = true;
             break;
         }
-        // Retain an edited list's focus by identity. A row that merely left the
-        // virtual window while dragging must not pull the viewport back to it.
+        // Keep MenuState::selected() synchronized when focus moves via keyboard/encoder navigation,
+        // and retain an edited list's focus by identity.
         if state.pending_focus.is_none()
             && let Some(key) = cx.focus
-            && !cx
+        {
+            if let Some(items) = self.level(state, state.depth)
+                && let Some((idx, item)) = items
+                    .iter()
+                    .enumerate()
+                    .find(|(_, item)| item.enabled && self.item_key(item.id) == key)
+            {
+                let level = &mut state.levels[state.depth];
+                if level.selected != Some(item.id) || level.index != idx {
+                    level.selected = Some(item.id);
+                    level.index = idx;
+                }
+            }
+            if !cx
                 .tree
                 .node_by_key(key)
                 .is_some_and(|node| node.props.enabled())
-            && let Some(old) = cx.previous_tree.node_by_key(key)
-            && old.kind == NodeKind::Button
-            && let Some(parent) = old.parent.get().map(|i| &cx.previous_tree.nodes[i])
-            && parent.key == self.scroll_key(state, state.depth)
-        {
-            let old_index = ((old.layout_rect.y - parent.layout_rect.y + parent.scroll_y).max(0)
-                / i32::from(old_row)) as usize;
-            let current = items
-                .iter()
-                .position(|item| self.item_key(item.id) == key && item.enabled);
-            if current != Some(old_index) {
-                let previous_offset = state.offset();
-                state.levels[state.depth].index = current.unwrap_or(old_index);
-                self.restore(state, items);
-                changed |= previous_offset != state.offset();
+                && let Some(old) = cx.previous_tree.node_by_key(key)
+                && old.kind == NodeKind::Button
+                && let Some(parent) = old.parent.get().map(|i| &cx.previous_tree.nodes[i])
+                && parent.key == self.scroll_key(state, state.depth)
+            {
+                let old_index = ((old.layout_rect.y - parent.layout_rect.y + parent.scroll_y)
+                    .max(0)
+                    / i32::from(old_row)) as usize;
+                let current = items
+                    .iter()
+                    .position(|item| self.item_key(item.id) == key && item.enabled);
+                if current != Some(old_index) {
+                    let previous_offset = state.offset();
+                    state.levels[state.depth].index = current.unwrap_or(old_index);
+                    self.restore(state, items);
+                    changed |= previous_offset != state.offset();
+                }
             }
         }
         if let Some(k) = state.pending_focus {
             cx.requested_focus = Some(k);
+            // Auto-clear once the target node exists in this committed layout pass so callers
+            // that omit `App::layout_committed` cannot stay locked on stale `pending_focus`.
+            if !changed && cx.tree.node_by_key(k).is_some() {
+                state.pending_focus = None;
+            }
         }
         changed
     }
@@ -560,6 +592,113 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
             state,
             theme,
         }
+    }
+}
+
+/// High-cohesion controller bundling [`MenuState`] with action/scroll/layout/back/animation forwarding.
+#[derive(Clone, Default)]
+pub struct MenuController<const DEPTH: usize> {
+    pub state: MenuState<DEPTH>,
+}
+
+impl<const DEPTH: usize> MenuController<DEPTH> {
+    #[inline]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[inline]
+    pub fn selected(&self) -> Option<u16> {
+        self.state.selected()
+    }
+
+    #[inline]
+    pub fn depth(&self) -> usize {
+        self.state.depth()
+    }
+
+    #[inline]
+    pub fn is_split(&self) -> bool {
+        self.state.is_split()
+    }
+
+    #[inline]
+    pub fn offset(&self) -> i32 {
+        self.state.offset()
+    }
+
+    #[inline]
+    pub fn view<
+        's,
+        'a,
+        A: Copy + 's,
+        T: Borrow<Theme> + 's,
+        const N: usize,
+        const H: u16,
+        const R: u16,
+    >(
+        &'s self,
+        menu: Menu<'a, A, N, H, R>,
+        theme: T,
+    ) -> impl Component + 's
+    where
+        'a: 's,
+    {
+        menu.component(&self.state, theme)
+    }
+
+    #[inline]
+    pub fn resolve_layout<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &mut self,
+        menu: &Menu<'_, A, N, H, R>,
+        theme: impl Borrow<Theme>,
+        cx: &mut LayoutContext<'_>,
+    ) -> bool {
+        menu.resolve_layout(&mut self.state, theme, cx)
+    }
+
+    #[inline]
+    pub fn layout_committed(&mut self) {
+        self.state.layout_committed();
+    }
+
+    #[inline]
+    pub fn on_action<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &mut self,
+        menu: &Menu<'_, A, N, H, R>,
+        event: UiAction,
+        theme: impl Borrow<Theme>,
+        now: InstantMs,
+    ) -> MenuOutcome<A> {
+        menu.handle(&mut self.state, event, theme, now)
+    }
+
+    #[inline]
+    pub fn on_scroll<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &mut self,
+        menu: &Menu<'_, A, N, H, R>,
+        key: Key,
+        y: i32,
+    ) -> Change {
+        menu.scroll(&mut self.state, key, y)
+    }
+
+    #[inline]
+    pub fn local_back<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &self,
+        menu: &Menu<'_, A, N, H, R>,
+        focus: Option<Key>,
+    ) -> Option<UiAction> {
+        menu.can_back(&self.state, focus).then_some(UiAction {
+            key: menu.back_key(),
+            kind: ActionKind::Dismiss,
+        })
+    }
+
+    #[cfg(feature = "menu-motion")]
+    #[inline]
+    pub fn bind_animation(&mut self, key: Key, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+        self.state.bind_animation(key, bind);
     }
 }
 

@@ -15,13 +15,14 @@ pub use views::ViewSub;
 use liuli::prelude::*;
 use liuli_widgets::{
     AnimatedSeries, BottomSheet, ButtonVariant, CalendarDate, ChartAxisSpec, CollapsingHeader,
-    ColorMode, DatePickerState, DropdownState, EffectsConfig, FixedTextEditor, ImeEvent, ImeState,
-    InputMode, Ipv4InputState, MenuOutcome, MenuState, MultiLineState, NavigationDrawer,
-    OverlayPresence, OverscrollGlow, PageTransition, PullToRefresh, QrCode, QrEcc,
-    RangeSliderState, RollerState, SpinBoxState, SwipeDismiss, TabLayout, TabPage, Tabs, Theme,
-    TimeOfDay, TimePickerState, TransitionFrame, TransitionKind, WaveformBuffer, WeekdayRepeat,
-    WeekdayRepeatState, anchored_dropdown_action, chart_index_from_x, soft_keyboard_on_pointer,
-    telemetry_plot_rect, text_box_on_pointer, with_ink_ripple,
+    ColorMode, DatePickerState, DialogKeys, DialogSpec, DropdownState, EffectsConfig,
+    FixedTextEditor, ImeEvent, ImeState, InputMode, Ipv4InputState, MenuOutcome, MenuState,
+    MultiLineState, NavigationDrawer, OverlayPresence, OverscrollGlow, PageTransition,
+    PullToRefresh, QrCode, QrEcc, RangeSliderState, RollerState, SpinBoxState, SwipeDismiss,
+    TabLayout, TabPage, Tabs, Theme, TimeOfDay, TimePickerState, TransitionFrame, TransitionKind,
+    WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, banner_action_triggered, chart_index_from_x,
+    data_table_row_action, soft_keyboard_on_pointer, softkey_bar_action, telemetry_plot_rect,
+    text_box_on_pointer, with_ink_ripple,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
@@ -544,7 +545,7 @@ pub struct ShowcaseModel {
     pub shaped: Option<alloc::sync::Arc<liuli::enhanced::field::TextField<'static>>>,
     pub dropdown: DropdownState,
     pub dropdown_presence: OverlayPresence,
-    pub roller: RollerState,
+    pub roller: RollerState<'static>,
     pub editor: MultiLineState<160>,
     pub spin_box: SpinBoxState,
     pub ipv4_input: Ipv4InputState,
@@ -2925,43 +2926,59 @@ impl App for ShowcaseApp {
                                     }
                                     Change::Unchanged
                                 }
-                                ViewSub::TableFlex => match ev.key.0 {
-                                    581..=584 => {
-                                        let next =
-                                            i18n::JUSTIFY_CHOICES[(ev.key.0 - 581) as usize].0;
-                                        if next != model.justify {
-                                            model.justify = next;
-                                            model.pending_flex_flip = !model.effective_reduced();
-                                        }
-                                        Change::View
+                                ViewSub::TableFlex => {
+                                    if let Some(row) = data_table_row_action(
+                                        560,
+                                        i18n::TABLE_COLS_ZH.len(),
+                                        i18n::TABLE_ROWS_ZH.len(),
+                                        ev,
+                                    ) {
+                                        model.selected_row = Some(row);
+                                        return Change::View;
                                     }
-                                    k if k >= 660 && (k - 660).is_multiple_of(16) => {
-                                        let row = ((k - 660) / 16) as usize;
-                                        if row < i18n::TABLE_ROWS_ZH.len() {
-                                            model.selected_row = Some(row);
-                                            Change::View
-                                        } else {
-                                            Change::Unchanged
-                                        }
-                                    }
-                                    590 | 599 => {
-                                        model.hmi_stage = !model.hmi_stage;
-                                        Change::View
-                                    }
-                                    591 | 595 | 598 => {
+                                    if banner_action_triggered(592, ev) {
                                         model.set_wizard_step(model.wizard_step + 1);
-                                        Change::View
+                                        return Change::View;
                                     }
-                                    597 => {
-                                        model.set_wizard_step(model.wizard_step + 2);
-                                        Change::View
+                                    if let Some(sk) = softkey_bar_action(596, 3, ev) {
+                                        match sk {
+                                            0 => model.set_wizard_step(model.wizard_step + 2),
+                                            1 => model.set_wizard_step(model.wizard_step + 1),
+                                            2 => model.hmi_stage = !model.hmi_stage,
+                                            _ => {}
+                                        }
+                                        return Change::View;
                                     }
-                                    578 => {
-                                        model.tree_expanded = !model.tree_expanded;
-                                        Change::View
+                                    match ev.key.0 {
+                                        581..=584 => {
+                                            let next =
+                                                i18n::JUSTIFY_CHOICES[(ev.key.0 - 581) as usize].0;
+                                            if next != model.justify {
+                                                model.justify = next;
+                                                model.pending_flex_flip =
+                                                    !model.effective_reduced();
+                                            }
+                                            Change::View
+                                        }
+                                        590 | 599 => {
+                                            model.hmi_stage = !model.hmi_stage;
+                                            Change::View
+                                        }
+                                        591 | 595 | 598 => {
+                                            model.set_wizard_step(model.wizard_step + 1);
+                                            Change::View
+                                        }
+                                        597 => {
+                                            model.set_wizard_step(model.wizard_step + 2);
+                                            Change::View
+                                        }
+                                        578 => {
+                                            model.tree_expanded = !model.tree_expanded;
+                                            Change::View
+                                        }
+                                        _ => Change::Unchanged,
                                     }
-                                    _ => Change::Unchanged,
-                                },
+                                }
                             }
                         }
                         ShowcaseTab::Inputs => {
@@ -3004,8 +3021,7 @@ impl App for ShowcaseApp {
                                     _ => Change::Unchanged,
                                 },
                                 InputSub::Pickers => {
-                                    let (ch, _) = anchored_dropdown_action(
-                                        &mut model.dropdown,
+                                    let (ch, _) = model.dropdown.on_action(
                                         ev,
                                         Key(750),
                                         Key(751),
@@ -3279,13 +3295,10 @@ impl App for ShowcaseApp {
             match ui.variant_with(model.rendered_modal(), 5, ModalKind::from_idx) {
                 ModalKind::None => ui.set_edge_pan(Key(1), EdgeMask::LEFT, 7),
                 ModalKind::ThemePicker => build_theme_picker_modal(model, theme, ui),
-                ModalKind::Confirm => liuli_widgets::centered_confirm_dialog_with_presence(
+                ModalKind::Confirm => liuli_widgets::dialog_with_presence(
                     ui,
-                    [Key(930), Key(931), Key(932), Key(933)],
-                    [
-                        TextRef::Static(c.confirm_yes),
-                        TextRef::Static(c.confirm_no),
-                    ],
+                    DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]),
+                    DialogSpec::confirm(c.confirm_yes, c.confirm_no),
                     &model.modal_presence,
                     theme,
                 ),

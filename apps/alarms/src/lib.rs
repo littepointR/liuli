@@ -130,9 +130,9 @@ fn controls<const MAX_VIEWPORT: u16>(
             page,
         ),
         m.confirm.then(|| {
-            liuli_widgets::confirmation(
-                [Key(30), Key(31), Key(32), Key(33)],
-                [TextRef::Static("确认"), TextRef::Static("取消")],
+            liuli_widgets::dialog_component(
+                liuli_widgets::DialogKeys::new([Key(30), Key(31), Key(32), Key(33)]),
+                liuli_widgets::DialogSpec::confirm("确认", "取消"),
                 t,
             )
         }),

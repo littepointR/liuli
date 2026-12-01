@@ -6,7 +6,7 @@ use crate::Theme;
 /// Column descriptor for [`data_table`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableColumn {
-    pub title: &'static str,
+    pub title: TextRef,
     pub width: Length,
     pub align: TextAlign,
 }
@@ -15,6 +15,15 @@ impl TableColumn {
     #[inline]
     pub const fn new(title: &'static str, width: Length, align: TextAlign) -> Self {
         Self {
+            title: TextRef::Static(title),
+            width,
+            align,
+        }
+    }
+
+    #[inline]
+    pub const fn with_text(title: TextRef, width: Length, align: TextAlign) -> Self {
+        Self {
             title,
             width,
             align,
@@ -22,14 +31,36 @@ impl TableColumn {
     }
 }
 
+/// Decode a row-click `UiAction` from [`data_table`] into its 0-based row index.
+#[inline]
+pub fn data_table_row_action(
+    base_key: u32,
+    col_count: usize,
+    row_count: usize,
+    action: UiAction,
+) -> Option<usize> {
+    if action.kind != ActionKind::Activate || row_count == 0 {
+        return None;
+    }
+    let cols = u32::try_from(col_count).ok()?;
+    let first_row = 10u32.checked_add(cols)?.max(100);
+    let stride = cols.checked_add(1)?.max(16);
+    let rel = action.key.0.checked_sub(base_key)?.checked_sub(first_row)?;
+    if !rel.is_multiple_of(stride) {
+        return None;
+    }
+    let idx = (rel / stride) as usize;
+    (idx < row_count).then_some(idx)
+}
+
 /// Declare a structured fixed-column header + selectable striped rows table.
 #[track_caller]
 #[allow(clippy::too_many_arguments)]
-pub fn data_table(
+pub fn data_table<C: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     base_key: u32,
     cols: &[TableColumn],
-    rows: &[&[&'static str]],
+    rows: &[&[C]],
     selected_row: Option<usize>,
     row_height: u16,
     theme: impl core::borrow::Borrow<Theme>,
@@ -92,7 +123,7 @@ pub fn data_table(
                         .height(Length::Content)
                         .fg(theme.accent)
                         .font(theme.typography.caption)
-                        .text(TextRef::Static(col.title))
+                        .text(col.title)
                         .text_align(col.align)
                         .max_lines(1),
                 )?;
@@ -135,7 +166,10 @@ pub fn data_table(
             };
             tbl.row(Key(rbase), row_props, |r| {
                 for (ci, col) in cols.iter().enumerate() {
-                    let cell = row_cells.get(ci).copied().unwrap_or("");
+                    let cell = row_cells
+                        .get(ci)
+                        .copied()
+                        .map_or(TextRef::Static(""), Into::into);
                     r.label(
                         Key(rbase + 1 + ci as u32),
                         NodeProps::new()
@@ -143,7 +177,7 @@ pub fn data_table(
                             .height(Length::Content)
                             .fg(row_fg)
                             .font(theme.font)
-                            .text(TextRef::Static(cell))
+                            .text(cell)
                             .text_align(col.align)
                             .max_lines(1),
                     )?;
@@ -306,7 +340,7 @@ pub fn paint_gauge(
 /// Single series for [`paint_bar_chart`] and [`paint_multi_line_chart`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChartSeries<'a> {
-    pub name: &'static str,
+    pub name: &'a str,
     pub color: Rgb565,
     pub values: &'a [i16],
 }

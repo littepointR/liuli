@@ -206,7 +206,7 @@ pub struct DocModel {
     knob_gain: i16,
     knob_mix: i16,
     dropdown: DropdownState,
-    roller: RollerState,
+    roller: RollerState<'static>,
     roller_ptr: bool,
     spin: SpinBoxState,
     pin: PinInputState<4>,
@@ -316,7 +316,7 @@ impl DocModel {
             knob_gain: 68,
             knob_mix: 35,
             dropdown: DropdownState::new(1),
-            roller: RollerState::new(2, true),
+            roller: RollerState::new(&["48kHz", "96kHz", "192kHz", "PCM24", "DSD64", "FLAC"], 2, true),
             roller_ptr: false,
             spin: SpinBoxState::new(2450, 0, 3600, 10).with_decimals(2).with_digit_cursor(1),
             pin: {
@@ -1039,7 +1039,7 @@ impl App for DocApp {
                     } else if ev.phase == PointerPhase::Down {
                         m.roller_ptr = true;
                         let step = if ev.local.y < (ev.size.height as i32) / 3 { -1 } else { 1 };
-                        if m.roller.step(step, 6) { Change::View } else { Change::Unchanged }
+                        if m.roller.step(step) { Change::View } else { Change::Unchanged }
                     } else {
                         Change::Unchanged
                     }
@@ -1165,7 +1165,7 @@ impl App for DocApp {
                     Change::View
                 }
                 SCENE_DROPDOWN_ROLLER => {
-                    let (dd_ch, _) = anchored_dropdown_action(&mut m.dropdown, ev, Key(102), Key(103), 110, 4);
+                    let (dd_ch, _) = m.dropdown.on_action(ev, Key(102), Key(103), 110, 4);
                     if matches!(dd_ch, Change::View) {
                         return Change::View;
                     }
@@ -1174,7 +1174,7 @@ impl App for DocApp {
                             m.roller_ptr = false;
                             return Change::Unchanged;
                         }
-                        if m.roller.handle_action(ev.kind, 6) {
+                        if m.roller.handle_action(ev.kind) {
                             return Change::View;
                         }
                     }
@@ -1602,7 +1602,7 @@ impl App for DocApp {
             (SCENE_SLIDER, 103) => paint_range_slider(m.range, props, st, canvas),
             (SCENE_SLIDER, 104) => paint_color_temp_slider(props, st, canvas),
             (SCENE_ARC_KNOB, 110..=111) => paint_arc_knob(props, st, canvas),
-            (SCENE_DROPDOWN_ROLLER, 120) => paint_roller(&["48kHz", "96kHz", "192kHz", "PCM24", "DSD64", "FLAC"], m.roller, props, st, canvas),
+            (SCENE_DROPDOWN_ROLLER, 120) => paint_roller(m.roller, props, st, canvas),
             (SCENE_SPINBOX, 100) => paint_spin_box(m.spin, SpinBoxSpec::DEFAULT.with_suffix(" V").with_buttons(!m.is_micro()), props, st, canvas),
             (SCENE_SEGMENTED, 101) => paint_pin_input(&m.pin, props, st, canvas),
             (SCENE_SEGMENTED, 102) => paint_ipv4_input(m.ipv4, props, st, canvas),
@@ -1884,9 +1884,9 @@ fn view_dropdown_roller(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(
         return ui.row(Key(10), NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(4).align_cross(Align::Center), |r| {
             r.column(Key(11), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(3), |left| {
                 left.label(Key(101), t.caption().text(TextRef::Static("UART Baud")))?;
-                anchored_dropdown(left.raw(), [Key(102), Key(103), Key(104)], 110, &micro_opts, m.dropdown, m.w as u16, t)
+                dropdown(left.raw(), [Key(102), Key(103), Key(104)], 110, &micro_opts, m.dropdown, t)
             })?;
-            roller(r.raw(), Key(120), Length::Px(54), 54, &["48kHz", "96kHz", "192kHz", "PCM24", "DSD64", "FLAC"], m.roller, t)
+            roller(r.raw(), Key(120), Length::Px(54), 54, m.roller, t)
         });
     }
     let roller_w = if m.is_round() { 68 } else { 108 };
@@ -1894,9 +1894,9 @@ fn view_dropdown_roller(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(
     ui.row(Key(10), NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(if m.is_round() { 6 } else { 10 }).align_cross(Align::Center), |r| {
         r.column(Key(11), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(6), |left| {
             left.label(Key(101), t.caption().text(TextRef::Static(if m.is_round() { "UART Baud" } else { "UART Baud (Dropdown)" })))?;
-            anchored_dropdown(left.raw(), [Key(102), Key(103), Key(104)], 110, &full_opts, m.dropdown, m.w as u16, t)
+            dropdown(left.raw(), [Key(102), Key(103), Key(104)], 110, &full_opts, m.dropdown, t)
         })?;
-        roller(r.raw(), Key(120), Length::Px(roller_w), roller_h, &["48kHz", "96kHz", "192kHz", "PCM24", "DSD64", "FLAC"], m.roller, t)
+        roller(r.raw(), Key(120), Length::Px(roller_w), roller_h, m.roller, t)
     })
 }
 
@@ -2292,7 +2292,12 @@ fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                 g.raw().button(Key(104), NodeProps { width: Length::Fill(1), height: Length::Px(btn_h), padding: EdgeInsets::ZERO, text: TextRef::Static("Toast"), ..t.button(ButtonVariant::Surface) })
             })?;
             if m.overlay_mode == 1 {
-                centered_confirm_dialog(c.raw(), [Key(930), Key(933), Key(931), Key(932)], [TextRef::Static(if m.is_micro() { "OK" } else { "Confirm Save" }), TextRef::Static("Cancel")], t)?;
+                dialog(
+                    c.raw(),
+                    DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]),
+                    DialogSpec::confirm(if m.is_micro() { "OK" } else { "Confirm Save" }, "Cancel"),
+                    t,
+                )?;
             } else if m.overlay_mode == 2 {
                 m.sheet.view(c.raw(), [Key(940), Key(941), Key(942)], m.w as u16, t, |s| {
                     s.button(Key(945), NodeProps { padding: EdgeInsets::ZERO, text: TextRef::Static(if m.is_micro() { "Saved" } else { "Snapshot Saved" }), ..t.primary_button() })

@@ -414,13 +414,30 @@ impl OverlayPresence {
 
     /// Synchronize enter/exit durations, easing/bouncy curves, and reduced-motion snap from `motion`.
     pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
-        let enter_ms = motion.duration_ms(180);
-        let exit_ms = motion.duration_ms(150);
-        let enter_curve = match motion.state_curve {
-            Some(&curve) => Curve::from(curve),
-            None => Curve::Builtin(motion.toggle_easing),
+        self.sync_motion(motion, None, None, now);
+    }
+
+    /// Synchronize enter/exit durations, optional preset transition styles, and curves from `motion`.
+    pub fn sync_motion(
+        &mut self,
+        motion: crate::Motion,
+        enter: Option<TransitionStyle>,
+        exit: Option<TransitionStyle>,
+        now: InstantMs,
+    ) {
+        let enter_ms = motion.duration_ms(enter.map_or(180, |s| s.duration_ms));
+        let exit_ms = motion.duration_ms(exit.map_or(150, |s| s.duration_ms));
+        let enter_curve = match enter {
+            Some(s) => s.curve,
+            None => match motion.state_curve {
+                Some(&curve) => Curve::from(curve),
+                None => Curve::Builtin(motion.toggle_easing),
+            },
         };
-        let exit_curve = Curve::Builtin(Self::paired_exit_easing(motion.toggle_easing));
+        let exit_curve = match exit {
+            Some(s) => s.curve,
+            None => Curve::Builtin(Self::paired_exit_easing(motion.toggle_easing)),
+        };
         self.presence.set_timing(
             enter_ms,
             exit_ms,
@@ -575,6 +592,258 @@ impl Animation for OverlayPresence {
     }
 
     fn cancel(&mut self, now: InstantMs) {
+        self.presence.cancel(now);
+    }
+}
+
+/// Coordinates exclusive overlay state `K`, exit animation [`OverlayPresence`], and pointer/modal unblocking during close.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlaySlot<K: Copy + Eq> {
+    active: Option<K>,
+    closing: Option<K>,
+    queued: Option<K>,
+    presence: OverlayPresence,
+}
+
+impl<K: Copy + Eq> Default for OverlaySlot<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K: Copy + Eq> OverlaySlot<K> {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            active: None,
+            closing: None,
+            queued: None,
+            presence: OverlayPresence::IDLE,
+        }
+    }
+
+    #[inline]
+    pub const fn active(&self) -> Option<K> {
+        self.active
+    }
+
+    #[inline]
+    pub fn rendered(&self) -> Option<K> {
+        if self.active.is_some() {
+            self.active
+        } else if self.presence.is_mounted() {
+            self.closing
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn is_mounted(&self) -> bool {
+        self.rendered().is_some()
+    }
+
+    #[inline]
+    pub const fn presence(&self) -> &OverlayPresence {
+        &self.presence
+    }
+
+    #[inline]
+    pub const fn presence_mut(&mut self) -> &mut OverlayPresence {
+        &mut self.presence
+    }
+
+    /// Open `id`, queuing it behind an ongoing exit animation if another modal is currently closing.
+    pub fn open(&mut self, id: K, now: InstantMs) {
+        if self.active == Some(id) {
+            self.queued = None;
+            self.closing = None;
+            self.presence.set_open(true, now);
+            return;
+        }
+        if self.rendered().is_some() && self.rendered() != Some(id) {
+            if let Some(prev) = self.active.take() {
+                self.closing = Some(prev);
+            }
+            self.presence.set_open(false, now);
+            if self.presence.is_mounted() {
+                self.queued = Some(id);
+                return;
+            }
+        }
+        self.closing = None;
+        self.queued = None;
+        self.active = Some(id);
+        self.presence.set_open(true, now);
+    }
+
+    pub fn close(&mut self, now: InstantMs) {
+        self.queued = None;
+        if let Some(prev) = self.active.take() {
+            self.closing = Some(prev);
+            self.presence.set_open(false, now);
+            if !self.presence.is_mounted() {
+                self.closing = None;
+            }
+        }
+    }
+
+    pub fn cancel(&mut self, now: InstantMs) {
+        self.active = None;
+        self.closing = None;
+        self.queued = None;
+        self.presence.cancel(now);
+    }
+
+    pub fn sync_motion(
+        &mut self,
+        motion: crate::Motion,
+        enter: Option<TransitionStyle>,
+        exit: Option<TransitionStyle>,
+        now: InstantMs,
+    ) {
+        self.presence.sync_motion(motion, enter, exit, now);
+        if self.active.is_none() && !self.presence.is_mounted() {
+            self.closing = None;
+            if let Some(next) = self.queued.take() {
+                self.active = Some(next);
+                self.presence.set_open(true, now);
+            }
+        }
+    }
+}
+
+impl<K: Copy + Eq> Animation for OverlaySlot<K> {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let mut changed = self.presence.advance(now);
+        if self.active.is_none() && !self.presence.is_mounted() {
+            if self.closing.take().is_some() {
+                changed = true;
+            }
+            if let Some(next) = self.queued.take() {
+                self.active = Some(next);
+                self.presence.set_open(true, now);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        self.presence.next_wakeup(now)
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        OverlaySlot::cancel(self, now);
+    }
+}
+
+/// Timed ephemeral toast lifecycle combining show deadline + [`OverlayPresence`] enter/exit fade.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToastController<T: Copy = TextRef> {
+    payload: Option<T>,
+    until: Option<InstantMs>,
+    presence: OverlayPresence,
+}
+
+impl<T: Copy> Default for ToastController<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: Copy> ToastController<T> {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            payload: None,
+            until: None,
+            presence: OverlayPresence::IDLE,
+        }
+    }
+
+    pub fn show(&mut self, payload: T, duration_ms: u64, now: InstantMs) {
+        self.payload = Some(payload);
+        self.until = Some(InstantMs(now.0.saturating_add(duration_ms)));
+        self.presence.set_open(true, now);
+    }
+
+    pub fn dismiss(&mut self, now: InstantMs) {
+        self.until = None;
+        self.presence.set_open(false, now);
+        if !self.presence.is_mounted() {
+            self.payload = None;
+        }
+    }
+
+    #[inline]
+    pub fn current(&self) -> Option<T> {
+        self.presence.is_mounted().then_some(self.payload).flatten()
+    }
+
+    #[inline]
+    pub fn is_open(&self) -> bool {
+        self.presence.is_open()
+    }
+
+    #[inline]
+    pub const fn presence(&self) -> &OverlayPresence {
+        &self.presence
+    }
+
+    pub fn sync_motion(
+        &mut self,
+        motion: crate::Motion,
+        enter: Option<TransitionStyle>,
+        exit: Option<TransitionStyle>,
+        now: InstantMs,
+    ) {
+        self.presence.sync_motion(motion, enter, exit, now);
+        if !self.presence.is_mounted() {
+            self.payload = None;
+        }
+    }
+}
+
+impl<T: Copy> Animation for ToastController<T> {
+    fn advance(&mut self, now: InstantMs) -> bool {
+        let mut changed = false;
+        if let Some(deadline) = self.until
+            && now >= deadline
+        {
+            self.until = None;
+            self.presence.set_open(false, now);
+            changed = true;
+        }
+        changed |= self.presence.advance(now);
+        if !self.presence.is_mounted() && self.payload.take().is_some() {
+            changed = true;
+        }
+        changed
+    }
+
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
+        let anim_wake = self.presence.next_wakeup(now);
+        match (self.until, anim_wake) {
+            (None, w) => w,
+            (Some(t), NextWakeup::OnEvent) => {
+                if now >= t {
+                    NextWakeup::Now
+                } else {
+                    NextWakeup::At(t)
+                }
+            }
+            (Some(t), NextWakeup::Now) => {
+                let _ = t;
+                NextWakeup::Now
+            }
+            (Some(t), NextWakeup::At(a)) => NextWakeup::At(if t < a { t } else { a }),
+        }
+    }
+
+    fn cancel(&mut self, now: InstantMs) {
+        self.until = None;
+        self.payload = None;
         self.presence.cancel(now);
     }
 }

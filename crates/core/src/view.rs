@@ -378,6 +378,13 @@ impl Default for TextRef {
     }
 }
 
+impl From<&'static str> for TextRef {
+    #[inline]
+    fn from(s: &'static str) -> Self {
+        Self::Static(s)
+    }
+}
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 #[repr(u8)]
 pub enum Length {

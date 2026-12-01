@@ -40,29 +40,40 @@ model.sheet.view(ui.raw(), [Key(700), Key(701), Key(702)], viewport.width as u16
 
 anchored_popover(ui.raw(), Key(720), AnchorSpec::below(Key(10), 4), 220, theme, |p| ...)?;
 // 自定义关闭策略：anchored_popover_with_policy(..., OverlayPolicy::Modal, ...)
-toast(ui.raw(), Key(730), TextRef::Static("已保存出厂校准"), theme)?;
+if let Some(txt) = model.toast.current() {
+    toast(ui.raw(), Key(730), txt, theme)?;
+    model.toast.presence().apply_toast(ui.raw(), Key(730))?;
+}
 ```
 @tab 弹簧与事件
 ```rust
 fn animations(m: &mut Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
     bind(Key(700), &mut m.sheet);
+    bind(Key(741), &mut m.overlay_slot);
+    bind(Key(730), &mut m.toast);
 }
 
 let ch = m.sheet.handle_action(Key(700), Key(702), ev, now);
 let ch2 = m.sheet.handle_pointer(ev, now); // 当 key == Key(702)
+if let Some(outcome) = DLG_KEYS.resolve(ev) {
+    // DialogOutcome::Confirm / DialogOutcome::Cancel
+}
 ```
 @tab 确认与侧栏
 ```rust
-if ui.optional(model.confirm_presence.is_visible()) {
-    centered_confirm_dialog_with_presence(
+const DLG_KEYS: DialogKeys = DialogKeys::from_base(Key(740));
+if let Some(modal) = model.overlay_slot.rendered() {
+    dialog_with_presence(
         ui.raw(),
-        [Key(740), Key(741), Key(742), Key(743)],
-        [TextRef::Static("取消"), TextRef::Static("重启")],
-        &model.confirm_presence,
+        DLG_KEYS,
+        DialogSpec::confirm("重启", "取消")
+            .with_title("恢复设置")
+            .destructive(true),
+        model.overlay_slot.presence(),
         theme,
     )?;
 }
-// 另提供：confirm_dialog / centered_confirm_dialog / NavigationDrawer / SwipeDismiss
+// 另提供：dialog / dialog_component / NavigationDrawer / SwipeDismiss
 ```
 :::
 
@@ -73,4 +84,5 @@ if ui.optional(model.confirm_presence.is_visible()) {
 | `BottomSheet::<DETENTS>` / `SpringDetents` | 弹簧多停驻底部抽屉 | 绑定动画 clock，手柄支持 `LockY` 拖拽与 `Adjust` |
 | `NavigationDrawer` / `SwipeDismiss` | 断点侧栏与左滑消除卡片 | 宽于断点自动切换为固定侧栏 |
 | `anchored_popover` / `anchored_popover_with_policy` / `AnchorSpec` | 防裁切自动翻转浮窗 | 可配 `Modal` / `LightDismiss` / `Modeless` 策略 |
-| `centered_confirm_dialog_with_presence` / `OverlayPresence` / `confirm_dialog` / `centered_confirm_dialog` / `toast` | 居中确认框与无阻提示 | 单活模态防 `NestedModal` 冲突 |
+| `dialog` / `dialog_with_presence` / `dialog_component` / `DialogSpec` / `DialogKeys` / `DialogOutcome` | 统一居中对话框（标题/正文/危险确认）与动作解码 | 自动夹紧至视口，声明式树使用 `dialog_component` |
+| `OverlayPresence` / `OverlaySlot::<K>` / `ToastController` / `toast` | 互斥模态排队切换与定时自动消失提示 | `OverlaySlot` 在退出过渡完成后再激活下一个模态，防 `NestedModal` |

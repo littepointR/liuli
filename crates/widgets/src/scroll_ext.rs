@@ -587,11 +587,12 @@ pub fn paint_overscroll_glow(
     paint_edge(canvas, bottom_permille, true)
 }
 
-/// Fixed-capacity prefix-height cache for variable-height virtualized scroll lists (`no_std`, zero heap).
+/// Fixed-capacity Fenwick-tree (`O(log N)`) prefix-height cache for variable-height virtualized scroll lists (`no_std`, zero heap).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeightCache<const N: usize> {
     default_height: u16,
     heights: [u16; N],
+    bit: [i32; N],
 }
 
 impl<const N: usize> HeightCache<N> {
@@ -600,6 +601,7 @@ impl<const N: usize> HeightCache<N> {
         Self {
             default_height: default_height.get(),
             heights: [0; N],
+            bit: [0; N],
         }
     }
 
@@ -620,22 +622,42 @@ impl<const N: usize> HeightCache<N> {
     #[inline]
     pub fn set_height(&mut self, index: usize, height: u16) {
         if index < N {
-            self.heights[index] = height.max(1);
+            let next = height.max(1);
+            let old = i32::from(self.row_height(index));
+            self.heights[index] = next;
+            let diff = i32::from(next) - old;
+            if diff != 0 {
+                let mut i = index + 1;
+                while i <= N {
+                    self.bit[i - 1] = self.bit[i - 1].saturating_add(diff);
+                    i += i & i.wrapping_neg();
+                }
+            }
         }
     }
 
     #[inline]
     pub fn reset(&mut self) {
         self.heights.fill(0);
+        self.bit.fill(0);
     }
 
-    /// Total pixel height of `count` rows.
+    #[inline]
+    fn cached_prefix_sum(&self, cached_len: usize) -> u32 {
+        let mut delta_sum = 0i64;
+        let mut i = cached_len.min(N);
+        while i > 0 {
+            delta_sum += i64::from(self.bit[i - 1]);
+            i -= i & i.wrapping_neg();
+        }
+        let base = (cached_len.min(N) as i64) * i64::from(self.default_height);
+        (base + delta_sum).clamp(0, i64::from(u32::MAX)) as u32
+    }
+
+    /// Total pixel height of `count` rows in `O(log N)`.
     pub fn total_height(&self, count: usize) -> u32 {
         let cached = count.min(N);
-        let mut total = 0u32;
-        for i in 0..cached {
-            total = total.saturating_add(u32::from(self.row_height(i)));
-        }
+        let mut total = self.cached_prefix_sum(cached);
         if count > N {
             total = total.saturating_add(
                 (count - N)
@@ -647,31 +669,53 @@ impl<const N: usize> HeightCache<N> {
         total
     }
 
-    /// Vertical start coordinate of row `index`.
+    /// Vertical start coordinate of row `index` in `O(log N)`.
     pub fn offset_of(&self, index: usize) -> u32 {
         self.total_height(index)
     }
 
-    /// Find `(first_index, row_start_y)` covering vertical `offset` within `count` rows.
+    /// Find `(first_index, row_start_y)` covering vertical `offset` within `count` rows in `O(log N)`.
     pub fn index_at_offset(&self, offset: u32, count: usize) -> (usize, u32) {
-        let mut acc = 0u32;
+        if count == 0 {
+            return (0, 0);
+        }
         let cached = count.min(N);
-        for i in 0..cached {
-            let h = u32::from(self.row_height(i));
-            if acc.saturating_add(h) > offset {
-                return (i, acc);
+        let cached_total = self.cached_prefix_sum(cached);
+        if cached > 0 && offset < cached_total {
+            let target = i64::from(offset);
+            let mut pos = 0usize;
+            let mut acc = 0i64;
+            let mut step = 1usize << (usize::BITS - 1 - cached.leading_zeros());
+            let dh = i64::from(self.default_height);
+            while step > 0 {
+                let next = pos + step;
+                if next <= cached {
+                    let block = (step as i64) * dh + i64::from(self.bit[next - 1]);
+                    if acc + block <= target {
+                        acc += block;
+                        pos = next;
+                    }
+                }
+                step >>= 1;
             }
-            acc = acc.saturating_add(h);
+            return (pos.min(cached - 1), acc.max(0) as u32);
         }
         if count > N {
+            let total = self.total_height(count);
+            if offset >= total {
+                let last_h = u32::from(self.default_height);
+                return (count - 1, total.saturating_sub(last_h));
+            }
             let dh = u32::from(self.default_height.max(1));
-            let rem = offset.saturating_sub(acc);
+            let rem = offset.saturating_sub(cached_total);
             let extra = (rem / dh) as usize;
-            let idx = (N + extra).min(count.saturating_sub(1));
-            let start = acc.saturating_add((idx - N) as u32 * dh);
+            let idx = (N + extra).min(count - 1);
+            let start = cached_total.saturating_add((idx - N) as u32 * dh);
             return (idx, start);
         }
-        (count.saturating_sub(1), acc)
+        let last = count - 1;
+        let last_h = u32::from(self.row_height(last));
+        (last, cached_total.saturating_sub(last_h))
     }
 }
 
@@ -711,7 +755,7 @@ pub fn variable_virtual_list<const N: usize>(
     }
     let after_h = total_h.saturating_sub(cache.offset_of(end));
 
-    let list_props = NodeProps {
+    let mut list_props = NodeProps {
         scroll: Some(policy),
         width: Length::Fill(1),
         height: Length::Px(u32::from(viewport)),
@@ -719,6 +763,9 @@ pub fn variable_virtual_list<const N: usize>(
         ..NodeProps::new()
     }
     .initial_scroll_offset(y.min(i32::MAX as u32) as i32);
+    if list_props.focus_scope == FocusScope::None {
+        list_props = list_props.focus_scope(FocusScope::ScopeRemember);
+    }
 
     ui.scroll_y(keys[0], list_props, |list| {
         let spacer = |height: u32| NodeProps {

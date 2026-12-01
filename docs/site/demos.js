@@ -1752,7 +1752,7 @@
       scene: SCENES.DROPDOWN_ROLLER,
       title: "下拉菜单与居中放大滚筒",
       subtitle: "点击实屏左侧下拉或上下拨动右侧采样率滚筒",
-      code: 'dropdown(ui.raw(), Key(100), Key(102), Key(103), 110, &opts, m.dropdown, theme)?;\nroller(ui.raw(), Key(120), Length::Fill(1), 116, &items, m.roller, theme)?;',
+      code: 'dropdown(ui.raw(), [Key(102), Key(103), Key(104)], 110, &opts, m.dropdown, theme)?;\nroller(ui.raw(), Key(120), Length::Fill(1), 116, m.roller, theme)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "焦点与滚轮调节", [
           { label: "切至下项", k: 0, active: true },

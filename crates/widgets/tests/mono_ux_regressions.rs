@@ -67,9 +67,7 @@ impl App for WidgetTestModel {
                         )?;
                         dropdown(
                             c,
-                            Key(21),
-                            Key(22),
-                            Key(23),
+                            [Key(22), Key(21), Key(23)],
                             30,
                             &["One", "Two"],
                             DropdownState {
@@ -95,10 +93,10 @@ impl App for WidgetTestModel {
                 ),
                 Kind::CheckboxMicro => checkbox(ui, Key(10), TextRef::Static("TEST"), false, t),
                 Kind::CalendarMicro => calendar(ui, Key(100), cal, Length::Fill(1), 56, t),
-                Kind::DialogMicro => centered_confirm_dialog(
+                Kind::DialogMicro => dialog(
                     ui,
-                    [Key(930), Key(933), Key(931), Key(932)],
-                    [TextRef::Static("Save"), TextRef::Static("Back")],
+                    DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]),
+                    DialogSpec::confirm("Save", "Back"),
                     t,
                 ),
             },
@@ -381,9 +379,7 @@ impl App for FlushFocusModel {
                             |r| {
                                 dropdown(
                                     r,
-                                    Key(105),
-                                    Key(106),
-                                    Key(107),
+                                    [Key(106), Key(105), Key(107)],
                                     28,
                                     &["96k", "115k"],
                                     DropdownState::new(0),

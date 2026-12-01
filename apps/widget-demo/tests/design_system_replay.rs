@@ -160,14 +160,10 @@ impl App for ReplayDemoApp {
             }
             ReplayMsg::HandlePointer(ev) => model.sheet.handle_pointer(ev, now),
             ReplayMsg::Action(act) => {
-                let (c_dd, sel) = anchored_dropdown_action(
-                    &mut model.dropdown,
-                    act,
-                    K_DD_TRIG,
-                    K_DD_OV,
-                    DD_BASE,
-                    DD_OPTS.len(),
-                );
+                let (c_dd, sel) =
+                    model
+                        .dropdown
+                        .on_action(act, K_DD_TRIG, K_DD_OV, DD_BASE, DD_OPTS.len());
                 if let Some(i) = sel {
                     model.english = i == 0;
                 }
@@ -265,13 +261,12 @@ impl App for ReplayDemoApp {
                             },
                         )?;
 
-                        anchored_dropdown(
+                        dropdown(
                             body,
                             [K_DD_TRIG, K_DD_OV, K_DD_LIST],
                             DD_BASE,
                             DD_OPTS,
                             model.dropdown,
-                            vw,
                             theme,
                         )?;
 

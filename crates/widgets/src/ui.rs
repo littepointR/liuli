@@ -4,7 +4,7 @@ use liuli::prelude::*;
 use crate::style::{ButtonVariant, Elevation, SurfaceSpec};
 use crate::theme::{Style, Theme};
 use crate::tokens::{ComponentParts, Density, EffectsConfig, Shape};
-use crate::{centered_confirm_dialog, confirm_dialog, number_editor, selector, tabs, toast};
+use crate::{DialogKeys, DialogSpec, dialog, number_editor, selector, tabs, toast};
 
 #[inline]
 fn apply_mono(mut props: NodeProps, theme: &Theme) -> NodeProps {
@@ -292,14 +292,14 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     pub fn button(
         &mut self,
         key: Key,
-        label: &'static str,
+        label: impl Into<TextRef>,
         icon: IconKind,
         variant: ButtonVariant,
     ) -> Result<(), BuildError> {
         self.ui.button(
             key,
             NodeProps {
-                text: TextRef::Static(label),
+                text: label.into(),
                 icon,
                 ..self.theme.button(variant)
             },
@@ -310,7 +310,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     pub fn button_enabled(
         &mut self,
         key: Key,
-        label: &'static str,
+        label: impl Into<TextRef>,
         icon: IconKind,
         variant: ButtonVariant,
         enabled: bool,
@@ -318,7 +318,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         self.ui.button(
             key,
             NodeProps {
-                text: TextRef::Static(label),
+                text: label.into(),
                 icon,
                 ..self.theme.button_state(variant, enabled)
             },
@@ -353,7 +353,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     pub fn button_styled(
         &mut self,
         key: Key,
-        label: &'static str,
+        label: impl Into<TextRef>,
         icon: IconKind,
         variant: ButtonVariant,
         part: WidgetPartStyle,
@@ -366,7 +366,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     pub fn elevated_button(
         &mut self,
         key: Key,
-        label: &'static str,
+        label: impl Into<TextRef>,
         icon: IconKind,
         variant: ButtonVariant,
         elevation: Elevation,
@@ -608,17 +608,6 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     }
 
     #[inline]
-    pub fn tabs_in_columns(
-        &mut self,
-        key: Key,
-        items: &[(Key, TextRef)],
-        selected: Key,
-        columns: u8,
-    ) -> Result<(), BuildError> {
-        crate::tabs_in_columns(self.ui, key, items, selected, columns, self.theme)
-    }
-
-    #[inline]
     pub fn selector(
         &mut self,
         key: Key,
@@ -645,21 +634,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     }
 
     #[inline]
-    pub fn confirm_dialog(
-        &mut self,
-        keys: [Key; 4],
-        labels: [TextRef; 2],
-    ) -> Result<(), BuildError> {
-        confirm_dialog(self.ui, keys, labels, self.theme)
-    }
-
-    #[inline]
-    pub fn centered_confirm_dialog(
-        &mut self,
-        keys: [Key; 4],
-        labels: [TextRef; 2],
-    ) -> Result<(), BuildError> {
-        centered_confirm_dialog(self.ui, keys, labels, self.theme)
+    pub fn dialog(&mut self, keys: DialogKeys, spec: DialogSpec) -> Result<(), BuildError> {
+        dialog(self.ui, keys, spec, self.theme)
     }
 
     #[inline]
@@ -742,7 +718,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         key: Key,
         width: Length,
         height: u16,
-        state: crate::inputs::RollerState,
+        state: crate::inputs::RollerState<'_>,
     ) -> Result<(), BuildError> {
         crate::inputs::roller(self.ui, key, width, height, state, self.theme)
     }
@@ -779,35 +755,23 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub fn dropdown(
+    pub fn dropdown<O: Copy + Into<TextRef>>(
         &mut self,
-        wrap_key: Key,
-        trigger_key: Key,
-        list_key: Key,
+        keys: [Key; 3],
         item_base_key: u32,
-        options: &[&'static str],
+        options: &[O],
         state: crate::inputs::DropdownState,
     ) -> Result<(), BuildError> {
-        crate::inputs::dropdown(
-            self.ui,
-            wrap_key,
-            trigger_key,
-            list_key,
-            item_base_key,
-            options,
-            state,
-            self.theme,
-        )
+        crate::inputs::dropdown(self.ui, keys, item_base_key, options, state, self.theme)
     }
 
     #[track_caller]
     #[inline]
-    pub fn data_table(
+    pub fn data_table<C: Copy + Into<TextRef>>(
         &mut self,
         base_key: u32,
         cols: &[crate::data::TableColumn],
-        rows: &[&[&'static str]],
+        rows: &[&[C]],
         selected_row: Option<usize>,
         row_height: u16,
     ) -> Result<(), BuildError> {

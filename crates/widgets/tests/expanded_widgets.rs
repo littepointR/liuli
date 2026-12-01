@@ -1397,7 +1397,7 @@ impl App for MonoConsumerApp {
                         .padding(EdgeInsets::all(4))
                         .gap(3),
                     move |col| {
-                        tabs_in_columns(
+                        tab_strip(
                             col,
                             Key(10),
                             &[
@@ -1406,7 +1406,7 @@ impl App for MonoConsumerApp {
                                 (Key(13), TextRef::Static("Gamma")),
                             ],
                             Key(11 + m.tab as u32),
-                            3,
+                            TabLayout::Columns(3),
                             t,
                         )?;
                         col.button(
@@ -1788,7 +1788,7 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
     const OPTS: &[&str] = &["Slow", "Normal", "Turbo"];
 
     struct WheelTestModel {
-        roller: RollerState,
+        roller: RollerState<'static>,
         date: DatePickerState,
         time: TimePickerState,
         dur_wheel: DurationPickerState,

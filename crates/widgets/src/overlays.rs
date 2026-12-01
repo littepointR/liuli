@@ -131,26 +131,23 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn anchored_dropdown_inner(
+pub(crate) fn dropdown_inner<O: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
     item_base_key: u32,
-    options: &[TextRef],
+    options: &[O],
     state: crate::DropdownState,
     presence: Option<&crate::OverlayPresence>,
-    viewport_width: u16,
     theme: &Theme,
 ) -> Result<(), BuildError> {
-    let eff_vw = if viewport_width > 0 {
-        viewport_width
-    } else {
-        ui.viewport_size().width.min(u32::from(u16::MAX)) as u16
-    };
+    let vp = ui.viewport_size();
+    let eff_vw = vp.width.min(u32::from(u16::MAX)) as u16;
+    let eff_vh = vp.height.min(u32::from(u16::MAX)) as u16;
     let current = options
         .get(state.selected)
         .copied()
         .or_else(|| options.first().copied())
-        .unwrap_or(TextRef::Static(""));
+        .map_or(TextRef::Static(""), Into::into);
     ui.button(
         keys[0],
         NodeProps {
@@ -191,71 +188,16 @@ fn anchored_dropdown_inner(
             max_w,
             theme,
             |portal| {
-                let micro = theme.density.control_height <= 18;
-                let font_line_h = match theme.font {
-                    FontId::Display28 => 30u16,
-                    FontId::Title20 => 22u16,
-                    FontId::Body16 => 18u16,
-                    _ => 12u16,
-                };
-                let item_h = u32::from(if micro && font_line_h <= 14 {
-                    12
-                } else {
-                    theme
-                        .density
-                        .control_height
-                        .saturating_sub(2)
-                        .max(font_line_h.saturating_add(4))
-                        .max(22)
-                });
-                portal.column(
+                crate::inputs::render_dropdown_list(
+                    portal,
                     keys[2],
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Content,
-                        gap: if micro { 1 } else { 2 },
-                        align_cross: Align::Stretch,
-                        ..NodeProps::new()
-                    },
-                    |list| {
-                        for (i, &label) in options.iter().enumerate() {
-                            let is_sel = i == state.selected;
-                            list.button(
-                                Key(item_base_key + i as u32),
-                                NodeProps {
-                                    width: Length::Fill(1),
-                                    height: Length::Px(item_h),
-                                    padding: EdgeInsets::symmetric(
-                                        theme.density.pad_x,
-                                        if micro { 1 } else { 2 },
-                                    ),
-                                    bg: Some(if is_sel {
-                                        theme.accent
-                                    } else {
-                                        theme.colors.surface_floating
-                                    }),
-                                    fg: if is_sel { theme.on_accent } else { theme.text },
-                                    accent: theme.accent,
-                                    overlay_color: theme.overlay,
-                                    focus_color: theme.focus,
-                                    focus_ring: theme.interaction.focus,
-                                    radius: theme.shape.radius_sm,
-                                    font: theme.font,
-                                    parts: theme.parts.resolve(crate::WidgetClass::BUTTON),
-                                    text: label,
-                                    icon: if is_sel && eff_vw >= 160 {
-                                        IconKind::Check
-                                    } else {
-                                        IconKind::None
-                                    },
-                                    text_align: TextAlign::Start,
-                                    checked: is_sel,
-                                    ..NodeProps::new().input(InputSpec::TRIGGER)
-                                },
-                            )?;
-                        }
-                        Ok(())
-                    },
+                    item_base_key,
+                    options,
+                    state,
+                    eff_vw,
+                    eff_vh,
+                    true,
+                    theme,
                 )
             },
         )?;
@@ -266,111 +208,25 @@ fn anchored_dropdown_inner(
     Ok(())
 }
 
-/// Anchored, keyboard/rotary-accessible dropdown using [`anchored_popover`].
-///
-/// - `keys`: `[trigger_key, portal_key, list_key]`
-/// - Option buttons receive `Key(item_base_key + index)`.
-#[allow(clippy::too_many_arguments)]
-pub fn anchored_dropdown(
+/// Anchored scrollable dropdown driven by [`OverlayPresence`] so open and close both animate cleanly.
+pub fn dropdown_with_presence<O: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
     item_base_key: u32,
-    options: &[TextRef],
-    state: crate::DropdownState,
-    viewport_width: u16,
-    theme: impl core::borrow::Borrow<Theme>,
-) -> Result<(), BuildError> {
-    anchored_dropdown_inner(
-        ui,
-        keys,
-        item_base_key,
-        options,
-        state,
-        None,
-        viewport_width,
-        theme.borrow(),
-    )
-}
-
-/// Anchored dropdown driven by [`OverlayPresence`] so open and close both animate cleanly.
-#[allow(clippy::too_many_arguments)]
-pub fn anchored_dropdown_with_presence(
-    ui: &mut Children<'_, '_>,
-    keys: [Key; 3],
-    item_base_key: u32,
-    options: &[TextRef],
+    options: &[O],
     state: crate::DropdownState,
     presence: &crate::OverlayPresence,
-    viewport_width: u16,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    anchored_dropdown_inner(
+    dropdown_inner(
         ui,
         keys,
         item_base_key,
         options,
         state,
         Some(presence),
-        viewport_width,
         theme.borrow(),
     )
-}
-
-/// Apply an [`UiAction`] (touch click, `Back`/`Dismiss`, or rotary `Adjust`) to [`DropdownState`]
-/// driving an [`anchored_dropdown`]. Returns `(changed, newly_selected_index)`.
-pub fn anchored_dropdown_action(
-    state: &mut crate::DropdownState,
-    action: UiAction,
-    trigger_key: Key,
-    portal_key: Key,
-    item_base_key: u32,
-    option_count: usize,
-) -> (Change, Option<usize>) {
-    if option_count == 0 {
-        return (Change::Unchanged, None);
-    }
-    if action.key == portal_key && action.kind == ActionKind::Dismiss {
-        if state.open {
-            state.open = false;
-            return (Change::View, None);
-        }
-        return (Change::Unchanged, None);
-    }
-    match action.kind {
-        ActionKind::Activate | ActionKind::Toggle => {
-            if action.key == trigger_key {
-                state.open = !state.open;
-                return (Change::View, None);
-            }
-            if action.key.0 >= item_base_key {
-                let idx = (action.key.0 - item_base_key) as usize;
-                if idx < option_count {
-                    state.selected = idx;
-                    state.open = false;
-                    return (Change::View, Some(idx));
-                }
-            }
-        }
-        ActionKind::Dismiss if state.open => {
-            state.open = false;
-            return (Change::View, None);
-        }
-        ActionKind::Adjust(delta) if delta != 0 => {
-            let on_item = action.key.0 >= item_base_key
-                && ((action.key.0 - item_base_key) as usize) < option_count;
-            if action.key == trigger_key || (state.open && on_item) {
-                let len = option_count as isize;
-                let step = isize::from(delta).rem_euclid(len);
-                let next = ((state.selected as isize + step) % len) as usize;
-                if next != state.selected {
-                    state.selected = next;
-                    return (Change::View, Some(next));
-                }
-            }
-        }
-        _ => {}
-    }
-    (Change::Unchanged, None)
 }
 
 /// Multi-detent spring-driven bottom sheet (`no_std`, fixed-point) supporting `Modal`,

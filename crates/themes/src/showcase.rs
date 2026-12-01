@@ -5,7 +5,7 @@
 use crate::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3, mono};
 use liuli::prelude::*;
 use liuli_widgets::{
-    FixedTextEditor, Theme, paint_text_box, rgb8, tabs_in_columns, text_box_on_pointer,
+    FixedTextEditor, TabLayout, Theme, paint_text_box, rgb8, tab_strip, text_box_on_pointer,
     text_box_with_focus,
 };
 
@@ -830,7 +830,16 @@ fn build_sub_bar(
                     height: Length::Px(28),
                     ..NodeProps::new()
                 },
-                |wrap| tabs_in_columns(wrap, KEY_PAGE_TABS, PAGE_TABS, model.page.key(), 3, theme),
+                |wrap| {
+                    tab_strip(
+                        wrap,
+                        KEY_PAGE_TABS,
+                        PAGE_TABS,
+                        model.page.key(),
+                        TabLayout::Columns(3),
+                        theme,
+                    )
+                },
             )?;
             if model.system == DesignSystem::Md3 {
                 let (seed_name, seed_col) =

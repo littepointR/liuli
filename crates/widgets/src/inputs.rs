@@ -267,42 +267,73 @@ impl DropdownState {
         }
     }
 
-    pub fn handle_action(
+    pub fn on_action(
         &mut self,
-        key: Key,
+        action: UiAction,
         trigger_key: Key,
+        overlay_key: Key,
         item_base_key: u32,
         option_count: usize,
-    ) -> bool {
-        if key == trigger_key {
-            self.open = !self.open;
-            return true;
+    ) -> (Change, Option<usize>) {
+        if option_count == 0 {
+            return (Change::Unchanged, None);
         }
-        if key.0 >= item_base_key {
-            let idx = (key.0 - item_base_key) as usize;
-            if idx < option_count {
-                self.selected = idx;
+        if action.key == overlay_key && action.kind == ActionKind::Dismiss {
+            if self.open {
                 self.open = false;
-                return true;
+                return (Change::View, None);
             }
+            return (Change::Unchanged, None);
         }
-        false
+        match action.kind {
+            ActionKind::Activate | ActionKind::Toggle => {
+                if action.key == trigger_key {
+                    self.open = !self.open;
+                    return (Change::View, None);
+                }
+                if action.key.0 >= item_base_key {
+                    let idx = (action.key.0 - item_base_key) as usize;
+                    if idx < option_count {
+                        self.selected = idx;
+                        self.open = false;
+                        return (Change::View, Some(idx));
+                    }
+                }
+            }
+            ActionKind::Dismiss if self.open => {
+                self.open = false;
+                return (Change::View, None);
+            }
+            ActionKind::Adjust(delta) if delta != 0 => {
+                let on_item = action.key.0 >= item_base_key
+                    && ((action.key.0 - item_base_key) as usize) < option_count;
+                if action.key == trigger_key || (self.open && on_item) {
+                    let len = option_count as isize;
+                    let step = isize::from(delta).rem_euclid(len);
+                    let next = ((self.selected as isize + step) % len) as usize;
+                    if next != self.selected {
+                        self.selected = next;
+                        return (Change::View, Some(next));
+                    }
+                }
+            }
+            _ => {}
+        }
+        (Change::Unchanged, None)
     }
 
-    /// Derive `[base, base.sub(1), base.sub(2), base.sub(3)+...]` child keys from a single `base` key.
+    /// Derive `[base, base.sub(1), base.sub(2)]` container keys and `base.sub(3)+...` item keys.
     #[track_caller]
-    pub fn view(
+    pub fn view<O: Copy + Into<TextRef>>(
         &self,
         ui: &mut Children<'_, '_>,
         base: Key,
-        options: &[&'static str],
+        options: &[O],
         theme: impl core::borrow::Borrow<Theme>,
     ) -> Result<(), BuildError> {
         dropdown(
             ui,
-            base,
-            base.sub(1),
-            base.sub(2),
+            [base, base.sub(1), base.sub(2)],
             base.sub(3).0,
             options,
             *self,
@@ -311,112 +342,215 @@ impl DropdownState {
     }
 
     /// Handle actions emitted from a `DropdownState::view` tree rooted at `base`.
-    pub fn handle_base_action(&mut self, key: Key, base: Key, option_count: usize) -> bool {
-        self.handle_action(key, base.sub(1), base.sub(3).0, option_count)
+    pub fn on_base_action(
+        &mut self,
+        action: UiAction,
+        base: Key,
+        option_count: usize,
+    ) -> (Change, Option<usize>) {
+        self.on_action(action, base, base.sub(1), base.sub(3).0, option_count)
     }
 }
 
-/// Declare a collapsible dropdown button and expandable option list.
-#[track_caller]
-#[allow(clippy::too_many_arguments)]
-pub fn dropdown(
+pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
-    wrap_key: Key,
-    trigger_key: Key,
     list_key: Key,
     item_base_key: u32,
-    options: &[&'static str],
+    options: &[O],
+    state: DropdownState,
+    eff_vw: u16,
+    eff_vh: u16,
+    floating_surface: bool,
+    theme: &Theme,
+) -> Result<(), BuildError> {
+    let micro = theme.density.control_height <= 18;
+    let font_line_h = match theme.font {
+        FontId::Display28 => 30u16,
+        FontId::Title20 => 22u16,
+        FontId::Body16 => 18u16,
+        _ => 12u16,
+    };
+    let item_h = u32::from(if micro && font_line_h <= 14 {
+        12
+    } else {
+        theme
+            .density
+            .control_height
+            .saturating_sub(2)
+            .max(font_line_h.saturating_add(4))
+            .max(22)
+    });
+    let gap = if micro { 1u16 } else { 2u16 };
+    let count = options.len() as u32;
+    let total_list_h = count
+        .saturating_mul(item_h)
+        .saturating_add(count.saturating_sub(1).saturating_mul(u32::from(gap)));
+    let trigger_reserve = u32::from(theme.density.control_height).saturating_add(8);
+    let max_list_h = if eff_vh > 0 {
+        u32::from(eff_vh)
+            .saturating_sub(trigger_reserve)
+            .max(item_h.saturating_add(4))
+            .min(u32::from(eff_vh).saturating_mul(2) / 3)
+    } else {
+        total_list_h
+    };
+    let scrollable = total_list_h > max_list_h && max_list_h >= item_h;
+    let populate = |list: &mut Children<'_, '_>| -> Result<(), BuildError> {
+        for (i, &opt) in options.iter().enumerate() {
+            let label: TextRef = opt.into();
+            let is_sel = i == state.selected;
+            let bg = if is_sel {
+                theme.accent
+            } else if floating_surface {
+                theme.colors.surface_floating
+            } else {
+                theme.surface_alt
+            };
+            list.button(
+                Key(item_base_key + i as u32),
+                NodeProps {
+                    focus_color: theme.focus,
+                    focus_ring: theme.interaction.focus,
+                    parts: theme.parts.resolve(crate::WidgetClass::BUTTON),
+                    accent: theme.accent,
+                    overlay_color: theme.overlay,
+                    ..NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Px(item_h))
+                        .padding(EdgeInsets::symmetric(
+                            theme.density.pad_x,
+                            if micro { 1 } else { 2 },
+                        ))
+                        .bg(bg)
+                        .fg(if is_sel { theme.on_accent } else { theme.text })
+                        .radius(theme.shape.radius_sm)
+                        .font(theme.font)
+                        .text(label)
+                        .icon(if floating_surface && is_sel && eff_vw >= 160 {
+                            IconKind::Check
+                        } else {
+                            IconKind::None
+                        })
+                        .text_align(TextAlign::Start)
+                        .checked(is_sel)
+                        .input(InputSpec::TRIGGER)
+                },
+            )?;
+        }
+        Ok(())
+    };
+    let mut base_props = NodeProps::new()
+        .width(Length::Fill(1))
+        .gap(gap)
+        .align_cross(Align::Stretch)
+        .focus_scope(FocusScope::ScopeRemember);
+    if !floating_surface {
+        base_props = base_props
+            .padding(EdgeInsets::all(4))
+            .bg(theme.surface)
+            .border(theme.accent, theme.shape.border_width.max(1))
+            .radius(theme.shape.radius_md);
+    }
+    if scrollable {
+        let step = item_h.saturating_add(u32::from(gap));
+        let sel_top =
+            (state.selected.min(options.len().saturating_sub(1)) as u32).saturating_mul(step);
+        let init_off = sel_top
+            .saturating_sub(max_list_h / 2)
+            .min(total_list_h.saturating_sub(max_list_h)) as i32;
+        ui.scroll_y(
+            list_key,
+            base_props
+                .height(Length::Px(max_list_h))
+                .accent(theme.accent)
+                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE))
+                .initial_scroll_offset(init_off),
+            populate,
+        )
+    } else {
+        ui.column(list_key, base_props.height(Length::Content), populate)
+    }
+}
+
+/// Unified, scrollable, keyboard/rotary-accessible dropdown control.
+///
+/// - `keys`: `[trigger_key, overlay_or_wrap_key, list_key]`
+/// - Option buttons receive `Key(item_base_key + index)`.
+#[track_caller]
+pub fn dropdown<O: Copy + Into<TextRef>>(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    item_base_key: u32,
+    options: &[O],
     state: DropdownState,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    let theme = theme.borrow();
-    let current = options
-        .get(state.selected)
-        .copied()
-        .or_else(|| options.first().copied())
-        .unwrap_or("");
-    let col_props = NodeProps::new()
-        .width(Length::Fill(1))
-        .height(Length::Content)
-        .gap(4);
-    ui.column(wrap_key, col_props, |col| {
-        col.button(
-            trigger_key,
-            NodeProps {
-                focus_color: theme.focus,
-                focus_ring: theme.interaction.focus,
-                parts: theme.parts.resolve(crate::WidgetClass::BUTTON),
-                overlay_color: theme.overlay,
-                ..NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Px(u32::from(theme.control_height)))
-                    .padding(EdgeInsets::symmetric(
-                        theme.density.pad_x,
-                        theme.density.pad_y,
-                    ))
-                    .bg(theme.surface_alt)
-                    .fg(theme.text)
-                    .accent(theme.accent)
-                    .border(theme.border, theme.shape.border_width.max(1))
-                    .radius(theme.shape.radius_md)
-                    .font(theme.font)
-                    .text(TextRef::Static(current))
-                    .icon(IconKind::ChevronRight)
-                    .input(InputSpec::TRIGGER)
-            },
-        )?;
-        if col.optional(state.open) && !options.is_empty() {
-            let panel = NodeProps::new()
+    #[cfg(feature = "mono-design-system")]
+    {
+        crate::overlays::dropdown_inner(
+            ui,
+            keys,
+            item_base_key,
+            options,
+            state,
+            None,
+            theme.borrow(),
+        )
+    }
+    #[cfg(not(feature = "mono-design-system"))]
+    {
+        let theme = theme.borrow();
+        let vp = ui.viewport_size();
+        let eff_vw = vp.width.min(u32::from(u16::MAX)) as u16;
+        let eff_vh = vp.height.min(u32::from(u16::MAX)) as u16;
+        let current = options
+            .get(state.selected)
+            .copied()
+            .or_else(|| options.first().copied())
+            .map_or(TextRef::Static(""), Into::into);
+        ui.column(
+            keys[1],
+            NodeProps::new()
                 .width(Length::Fill(1))
                 .height(Length::Content)
-                .padding(EdgeInsets::all(4))
-                .gap(2)
-                .bg(theme.surface)
-                .border(theme.accent, theme.shape.border_width.max(1))
-                .radius(theme.shape.radius_md);
-            col.column(list_key, panel, |list| {
-                for (i, &label) in options.iter().enumerate() {
-                    let is_sel = i == state.selected;
-                    list.button(
-                        Key(item_base_key + i as u32),
-                        NodeProps {
-                            focus_color: theme.focus,
-                            focus_ring: theme.interaction.focus,
-                            parts: theme.parts.resolve(crate::WidgetClass::BUTTON),
-                            accent: theme.accent,
-                            overlay_color: theme.overlay,
-                            ..NodeProps::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Px(u32::from(
-                                    theme.control_height.saturating_sub(2).max(14),
-                                )))
-                                .padding(EdgeInsets::symmetric(theme.density.pad_x, 0))
-                                .bg(if is_sel {
-                                    theme.accent
-                                } else {
-                                    theme.surface_alt
-                                })
-                                .fg(if is_sel { theme.on_accent } else { theme.text })
-                                .radius(theme.shape.radius_sm)
-                                .font(theme.font)
-                                .text(TextRef::Static(label))
-                                .text_align(TextAlign::Start)
-                                .checked(is_sel)
-                                .input(InputSpec::TRIGGER)
+                .gap(4),
+            |col| {
+                col.button(
+                    keys[0],
+                    NodeProps {
+                        text: current,
+                        icon: if eff_vw > 0 && eff_vw < 136 {
+                            IconKind::None
+                        } else {
+                            IconKind::ChevronRight
                         },
+                        text_align: TextAlign::Start,
+                        ..theme.button(crate::ButtonVariant::Surface)
+                    },
+                )?;
+                if col.optional(state.open) && !options.is_empty() {
+                    render_dropdown_list(
+                        col,
+                        keys[2],
+                        item_base_key,
+                        options,
+                        state,
+                        eff_vw,
+                        eff_vh,
+                        false,
+                        theme,
                     )?;
                 }
                 Ok(())
-            })?;
-        }
-        Ok(())
-    })
+            },
+        )
+    }
 }
 
-/// State and static option list for a vertical wheel [`roller`] picker.
+/// State and option slice for a vertical wheel [`roller`] picker.
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
-pub struct RollerState {
-    pub options: &'static [&'static str],
+pub struct RollerState<'a> {
+    pub options: &'a [&'a str],
     pub selected: usize,
     pub wrap: bool,
     virtual_step: i32,
@@ -431,9 +565,9 @@ pub struct RollerState {
     rev: u32,
 }
 
-impl RollerState {
+impl<'a> RollerState<'a> {
     #[inline]
-    pub const fn new(options: &'static [&'static str], selected: usize, wrap: bool) -> Self {
+    pub const fn new(options: &'a [&'a str], selected: usize, wrap: bool) -> Self {
         let max_i = if options.is_empty() {
             0
         } else {
@@ -745,13 +879,14 @@ pub fn roller(
     key: Key,
     width: Length,
     height: u16,
-    state: RollerState,
+    state: RollerState<'_>,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
     let max_idx = state.options.len().saturating_sub(1).min(i16::MAX as usize) as i16;
     let cur = state.selected.min(max_idx.max(0) as usize) as i16;
     let cur_str = state.options.get(cur as usize).copied().unwrap_or("");
+    let text = ui.text_dyn(cur_str)?;
     let (target_milli, ring_count) = state.resolved_milli();
     ui.custom(
         key,
@@ -768,7 +903,7 @@ pub fn roller(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .radius(theme.shape.radius_md)
                 .font(theme.font)
-                .text(TextRef::Static(cur_str))
+                .text(text)
                 .range(0, max_idx, 1)
                 .value(cur)
                 .input(InputSpec::WHEEL_Y)
@@ -781,7 +916,7 @@ pub fn roller(
 
 /// Draw a roller's previous/current/next rows and center selection highlight bar.
 pub fn paint_roller(
-    state: RollerState,
+    state: RollerState<'_>,
     props: &StoredProps,
     paint_state: PaintState,
     canvas: &mut WidgetCanvas<'_>,

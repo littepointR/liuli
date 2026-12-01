@@ -53,8 +53,8 @@ roller(
 }
 
 <span class="tok-kw">fn</span> on_action(m: &amp;<span class="tok-ty">Model</span>, ev: <span class="tok-ty">UiAction</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
-    <span class="tok-com">// anchored_dropdown 推荐使用：</span>
-    <span class="tok-com">// let (ch, picked) = anchored_dropdown_action(&amp;mut m.dd, ev, Key(51), Key(52), 1000, 3);</span>
+    <span class="tok-com">// 统一浮层下拉：</span>
+    <span class="tok-com">// let (ch, picked) = m.dd.on_action(ev, Key(51), Key(52), 1000, 3);</span>
     <span class="tok-com">// Roller 同时支持 m.roller.on_pointer(ev.size, ev) 竖向跟手拖拽与 m.roller.handle_action(ev.kind) 步进</span>
     <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Dispatch</span>(ev))
 }</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
@@ -64,7 +64,7 @@ roller(
     <span class="tok-ty">Ok</span>(())
 }</code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
-<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>DropdownState::handle_action</code></td><td>处理内联下拉开关与选项命中</td><td>返回 <code>bool</code> 指示选中或展开态变化</td></tr><tr data-filterable><td><code>anchored_dropdown</code> / <code>anchored_dropdown_with_presence</code></td><td>基于 <code>AnchorSpec</code> 的浮层下拉</td><td>不影响页面原有布局流，支持退出过渡</td></tr><tr data-filterable><td><code>anchored_dropdown_action</code></td><td>锚定下拉统一事件处理</td><td>返回 <code>(Change, Option&lt;usize&gt;)</code>，内置返回键收起</td></tr><tr data-filterable><td><code>RollerState</code> / <code>roller</code> / <code>paint_roller</code></td><td>垂直滚筒状态与绘制</td><td><code>.step</code> / <code>.handle_action</code> 支持边界夹紧或首尾循环</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>dropdown</code> / <code>dropdown_with_presence</code></td><td>统一悬浮式可滚动下拉（长列表自动启用 <code>ScrollY</code>）</td><td><code>keys: [trigger, overlay, list]</code>，微屏自动降级内联滚筒</td></tr><tr data-filterable><td><code>DropdownState::on_action</code> / <code>DropdownState::on_base_action</code></td><td>下拉统一事件解码</td><td>返回 <code>(Change, Option&lt;usize&gt;)</code>，同时响应 <code>Adjust</code> 与返回键收起</td></tr><tr data-filterable><td><code>RollerState</code> / <code>roller</code> / <code>paint_roller</code></td><td>垂直滚筒状态与绘制</td><td><code>.step</code> / <code>.handle_action</code> 支持边界夹紧或首尾循环</td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../widgets/arc-knob.html"><small>← 上一篇</small><div>ArcKnob 弧形旋钮</div></a><a data-dir="next" style="text-align:right" href="../widgets/spinbox.html"><small>下一篇 →</small><div>SpinBox 定点数字</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

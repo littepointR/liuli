@@ -42,17 +42,15 @@ pub fn selector<const OPTIONS: usize>(
     })
 }
 
-pub fn dropdown<const OPTIONS: usize>(
+pub fn dropdown<'a, const OPTIONS: usize, O: Copy + Into<TextRef>>(
     keys: [Key; 3],
     item_base: u32,
-    options: &[&'static str],
+    options: &'a [O],
     state: DropdownState,
     theme: Theme,
-) -> impl Component {
+) -> impl Component + 'a {
     Choices::<OPTIONS, _, true>(keys[0], options.len(), move |ui: &mut Children<'_, '_>| {
-        crate::dropdown(
-            ui, keys[0], keys[1], keys[2], item_base, options, state, theme,
-        )
+        crate::dropdown(ui, keys, item_base, options, state, theme)
     })
 }
 
@@ -84,15 +82,17 @@ pub fn tab_panel(
     Panel(key, selected, props, page)
 }
 
-struct Table<'a, const ROWS: usize, const COLS: usize> {
+struct Table<'a, C, const ROWS: usize, const COLS: usize> {
     key: Key,
     cols: &'a [TableColumn; COLS],
-    rows: &'a [&'a [&'static str]],
+    rows: &'a [&'a [C]],
     selected: Option<usize>,
     height: u16,
     theme: Theme,
 }
-impl<const ROWS: usize, const COLS: usize> Component for Table<'_, ROWS, COLS> {
+impl<C: Copy + Into<TextRef>, const ROWS: usize, const COLS: usize> Component
+    for Table<'_, C, ROWS, COLS>
+{
     const DEMAND: Demand = Demand::LEAF
         .repeated(COLS)
         .enclosed()
@@ -114,15 +114,15 @@ impl<const ROWS: usize, const COLS: usize> Component for Table<'_, ROWS, COLS> {
     }
 }
 /// Columns follow the supplied array; only the business row limit needs a value.
-pub fn data_table<'a, const ROWS: usize, const COLS: usize>(
+pub fn data_table<'a, C: Copy + Into<TextRef>, const ROWS: usize, const COLS: usize>(
     key: Key,
     cols: &'a [TableColumn; COLS],
-    rows: &'a [&'a [&'static str]],
+    rows: &'a [&'a [C]],
     selected: Option<usize>,
     height: u16,
     theme: Theme,
-) -> impl Component {
-    Table::<ROWS, COLS> {
+) -> impl Component + 'a {
+    Table::<C, ROWS, COLS> {
         key,
         cols,
         rows,

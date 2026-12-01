@@ -373,7 +373,7 @@ pub struct MonoDemoModel {
     pub checked: bool,
     pub radio_idx: usize,
     pub dropdown: DropdownState,
-    pub roller: RollerState,
+    pub roller: RollerState<'static>,
     pub swipe: SwipeDismiss,
     pub swipe_resets: u16,
     pub header: CollapsingHeader,
@@ -838,26 +838,20 @@ impl MonoDemoApp {
                 m.swipe_resets = m.swipe_resets.saturating_add(1);
                 Change::View
             }
-            (KEY_SEL_DROPDOWN_TRIG, ActionKind::Adjust(d)) if !m.dropdown.open && d != 0 => {
-                m.dropdown.selected =
-                    (m.dropdown.selected as isize + d as isize).rem_euclid(3) as usize;
-                Change::View
-            }
-            (k, ActionKind::Activate | ActionKind::Dismiss)
+            (k, _)
                 if k == KEY_SEL_DROPDOWN_TRIG
                     || k == KEY_SEL_DROPDOWN_WRAP
                     || (SEL_DROPDOWN_ITEM_BASE..SEL_DROPDOWN_ITEM_BASE + 3).contains(&k.0) =>
             {
-                if m.dropdown.handle_action(
-                    act.key,
-                    KEY_SEL_DROPDOWN_TRIG,
-                    SEL_DROPDOWN_ITEM_BASE,
-                    3,
-                ) {
-                    Change::View
-                } else {
-                    Change::Unchanged
-                }
+                m.dropdown
+                    .on_action(
+                        act,
+                        KEY_SEL_DROPDOWN_TRIG,
+                        KEY_SEL_DROPDOWN_WRAP,
+                        SEL_DROPDOWN_ITEM_BASE,
+                        3,
+                    )
+                    .0
             }
 
             (KEY_NUM_MODE, ActionKind::Activate) => {
@@ -951,11 +945,8 @@ impl MonoDemoApp {
                 m.wave.push(sample as i16);
                 Change::View
             }
-            (k, ActionKind::Activate)
-                if (VIS_TABLE_BASE + 100..VIS_TABLE_BASE + 164).contains(&k.0) =>
-            {
-                let idx = ((k.0 - VIS_TABLE_BASE - 100) / 16) as usize;
-                m.table_sel = Some(idx);
+            _ if liuli_widgets::data_table_row_action(VIS_TABLE_BASE, 2, 2, act).is_some() => {
+                m.table_sel = liuli_widgets::data_table_row_action(VIS_TABLE_BASE, 2, 2, act);
                 Change::View
             }
 
@@ -997,15 +988,17 @@ impl MonoDemoApp {
                 m.wizard_step = (m.wizard_step + 1) % 3;
                 Change::View
             }
-            (k, ActionKind::Activate) if (SOFTKEY_BASE + 1..=SOFTKEY_BASE + 3).contains(&k.0) => {
-                m.softkey_sel = (k.0 - SOFTKEY_BASE - 1) as usize;
+            _ if liuli_widgets::softkey_bar_action(SOFTKEY_BASE, 3, act).is_some() => {
+                if let Some(idx) = liuli_widgets::softkey_bar_action(SOFTKEY_BASE, 3, act) {
+                    m.softkey_sel = idx;
+                }
                 Change::View
             }
-            (k, ActionKind::Activate) if k == Key(EMPTY_BASE + 4) => {
+            _ if liuli_widgets::empty_state_action_triggered(EMPTY_BASE, act) => {
                 m.wizard_step = 0;
                 Change::View
             }
-            (k, ActionKind::Activate) if k == Key(BANNER_BASE + 3) => {
+            _ if liuli_widgets::banner_action_triggered(BANNER_BASE, act) => {
                 m.progress_val = 100;
                 Change::View
             }
@@ -1100,6 +1093,10 @@ impl App for MonoDemoApp {
     fn on_scroll_update(m: &mut Self::Model, update: ScrollUpdate, _now: InstantMs) -> Change {
         if update.key == KEY_SEL_SCROLL {
             m.sel_scroll_y = update.offset;
+        } else if m.page == MonoPage::Nav && m.nav_sub == 0 {
+            return with_nav_menu(m.progress_val, m.variant, |menu| {
+                menu.scroll(&mut m.menu, update.key, update.offset)
+            });
         }
         Change::Unchanged
     }

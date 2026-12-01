@@ -1,12 +1,11 @@
 use super::{ShowcaseModel, i18n};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, InputMode, TabLayout, TabPage, Tabs, Theme, anchored_dropdown_with_presence,
-    color_temp_slider, date_picker, ipv4_input, multi_line_editor, paint_date_picker,
-    paint_ipv4_input, paint_multi_line_editor, paint_range_slider, paint_roller,
-    paint_soft_keyboard, paint_spin_box, paint_text_box, paint_time_picker, paint_weekday_repeat,
-    range_slider, roller, soft_keyboard, spin_box, text_box_with_focus, time_picker,
-    weekday_repeat,
+    ButtonVariant, InputMode, TabLayout, TabPage, Tabs, Theme, color_temp_slider, date_picker,
+    dropdown_with_presence, ipv4_input, multi_line_editor, paint_date_picker, paint_ipv4_input,
+    paint_multi_line_editor, paint_range_slider, paint_roller, paint_soft_keyboard, paint_spin_box,
+    paint_text_box, paint_time_picker, paint_weekday_repeat, range_slider, roller, soft_keyboard,
+    spin_box, text_box_with_focus, time_picker, weekday_repeat,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -208,7 +207,6 @@ fn build_pickers_inner(
         TextRef::Static(i18n::BAUD_OPTIONS[2]),
         TextRef::Static(i18n::BAUD_OPTIONS[3]),
     ];
-    let viewport_w = model.content_width().max(180) as u16;
     let roller_h = (model.viewport.height / 5).clamp(72, 112) as u16;
     let editor_h = (model.viewport.height * 28 / 100).clamp(84, 180) as u16;
     super::sections(
@@ -227,14 +225,13 @@ fn build_pickers_inner(
                     .height(Length::Content)
                     .gap(6),
                 |col| {
-                    anchored_dropdown_with_presence(
+                    dropdown_with_presence(
                         col,
                         [Key(750), Key(751), Key(752)],
                         755,
                         &baud_refs,
                         model.dropdown,
                         &model.dropdown_presence,
-                        viewport_w,
                         theme,
                     )
                 },

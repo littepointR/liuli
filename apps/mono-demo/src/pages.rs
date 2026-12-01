@@ -362,9 +362,11 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                             )?;
                             dropdown(
                                 col,
-                                KEY_SEL_DROPDOWN_WRAP,
-                                KEY_SEL_DROPDOWN_TRIG,
-                                KEY_SEL_DROPDOWN_LIST,
+                                [
+                                    KEY_SEL_DROPDOWN_TRIG,
+                                    KEY_SEL_DROPDOWN_WRAP,
+                                    KEY_SEL_DROPDOWN_LIST,
+                                ],
                                 SEL_DROPDOWN_ITEM_BASE,
                                 DROPDOWN_OPTS,
                                 m.dropdown,

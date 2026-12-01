@@ -1,6 +1,8 @@
 use liuli::prelude::*;
 use liuli_sim::{preview::PreviewServer, session::AppSession};
-use liuli_widgets::{Theme, confirm_dialog, number_editor, paint_meter, selector, tabs, toast};
+use liuli_widgets::{
+    DialogKeys, DialogSpec, Theme, dialog, number_editor, paint_meter, selector, tabs, toast,
+};
 struct Catalog;
 struct State {
     tab: Key,
@@ -77,10 +79,10 @@ impl App for Catalog {
                     },
                 )?;
                 if root.optional(m.confirm) {
-                    confirm_dialog(
+                    dialog(
                         root,
-                        [Key(20), Key(21), Key(22), Key(23)],
-                        [TextRef::Static("Confirm"), TextRef::Static("Cancel")],
+                        DialogKeys::new([Key(20), Key(21), Key(22), Key(23)]),
+                        DialogSpec::confirm("Confirm", "Cancel"),
                         t,
                     )?;
                 }

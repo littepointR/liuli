@@ -7,11 +7,11 @@ use liuli_mono_demo::{
     KEY_CTL_PRI, KEY_CTL_SLIDER, KEY_CTL_TICKED, KEY_CTL_TOGGLE, KEY_NAV_ACCORDION, KEY_NAV_MENU,
     KEY_NAV_MODE, KEY_NAV_OPEN_DRAWER, KEY_NAV_OPEN_SHEET, KEY_NAV_OPEN_TOAST, KEY_NAV_SHEET_CLOSE,
     KEY_NAV_TOAST_BTN, KEY_NAV_TREE, KEY_NAV_WIZARD, KEY_NUM_HEX, KEY_NUM_IPV4, KEY_NUM_KELVIN,
-    KEY_NUM_MODE, KEY_NUM_PIN, KEY_NUM_RANGE, KEY_NUM_SEG, KEY_NUM_SPIN, KEY_PAGE_SCROLL,
-    KEY_SEL_CHECK, KEY_SEL_DROPDOWN_TRIG, KEY_SEL_RADIO_B, KEY_SEL_ROLLER, KEY_SEL_SCROLL,
-    KEY_SEL_SWIPE, KEY_TAB_BAR, KEY_TXT_BOX, KEY_TXT_KBD, KEY_TXT_KBD_BTN, KEY_TXT_MULTI,
-    KEY_TXT_RICH, KEY_VIS_MODE, KEY_VIS_PULSE, MonoDemoApp, MonoDemoModel, MonoPage,
-    SEL_DROPDOWN_ITEM_BASE, VIS_TABLE_BASE, mono_fonts,
+    KEY_NUM_MODE, KEY_NUM_PIN, KEY_NUM_RANGE, KEY_NUM_SEG, KEY_NUM_SPIN, KEY_SEL_CHECK,
+    KEY_SEL_DROPDOWN_TRIG, KEY_SEL_RADIO_B, KEY_SEL_ROLLER, KEY_SEL_SCROLL, KEY_SEL_SWIPE,
+    KEY_TAB_BAR, KEY_TXT_BOX, KEY_TXT_KBD, KEY_TXT_KBD_BTN, KEY_TXT_MULTI, KEY_TXT_RICH,
+    KEY_VIS_MODE, KEY_VIS_PULSE, MonoDemoApp, MonoDemoModel, MonoPage, SEL_DROPDOWN_ITEM_BASE,
+    VIS_TABLE_BASE, mono_fonts,
 };
 use liuli_sim::session::AppSession;
 use liuli_themes::ThemeVariant;
@@ -139,17 +139,23 @@ fn ensure_visible(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64, k
                 continue;
             }
         } else {
-            let sc_key = if app
-                .engine()
-                .active_tree()
-                .node_by_key(KEY_SEL_SCROLL)
-                .is_some()
-            {
-                KEY_SEL_SCROLL
-            } else {
-                KEY_PAGE_SCROLL
-            };
-            if let Some(sv) = app.engine().active_tree().node_by_key(sc_key) {
+            let tree = app.engine().active_tree();
+            let mut cur = tree
+                .find_slot_by_key(key)
+                .and_then(|s| tree.nodes[s as usize].parent.get_u16());
+            let mut enclosing_scroll = None;
+            while let Some(s) = cur {
+                let n = &tree.nodes[s as usize];
+                if n.kind == NodeKind::ScrollY {
+                    enclosing_scroll = Some(n);
+                    break;
+                }
+                if matches!(n.kind, NodeKind::Modal | NodeKind::Root) {
+                    break;
+                }
+                cur = n.parent.get_u16();
+            }
+            if let Some(sv) = enclosing_scroll {
                 let sc = sv.visible_rect;
                 if vr.w > 0
                     && vr.h >= lr.h.min(sc.h)

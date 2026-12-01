@@ -40,7 +40,7 @@ ui.variant(model.page, &[PageId::Dash, PageId::Settings, PageId::Diag]);
 
 // 并存弹层使用 ui.optional，纳入叠加并发上限：
 if ui.optional(model.confirm_open) {
-    centered_confirm_dialog(ui, keys, labels, theme)?;
+    dialog(ui, keys, spec, theme)?;
 }
 ```
 @tab 离线自动规划编译常量

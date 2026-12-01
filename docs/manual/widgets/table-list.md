@@ -71,6 +71,6 @@ data_table(ui.raw(), 800, &cols, rows_slice, model.selected_row, 28, theme)?;
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `virtual_list` / `virtual_list_with_policy` | 固定行高千条列表虚化 | 静态容量由 `VirtualRows::<RECORDS, HEIGHT, VIEWPORT>` 推导 |
-| `variable_virtual_list` / `HeightCache` | 支持不等高条目的流式虚化 | 配合 `App::on_scroll` 与 `App::on_scroll_update` (`ScrollPhysics`) |
-| `data_table` / `TableColumn` | 多列表头与斑马行表格 | 为表头和各行保留连续 `base_key + stride * row` 区间 |
+| `virtual_list` / `virtual_list_with_policy` / `VirtualListState` | 固定行高千条列表虚化与滚动/焦点状态器 | 静态容量由 `VirtualRows::<RECORDS, HEIGHT, VIEWPORT>` 推导，`ScopeRemember` 记住表项焦点 |
+| `variable_virtual_list` / `HeightCache` | 支持不等高条目的 $O(\log N)$ Fenwick 树虚化 | 配合 `App::on_scroll` 与 `App::on_scroll_update` (`ScrollPhysics`) |
+| `data_table` / `TableColumn` / `data_table_row_action` | 多列表头、斑马行表格与行激活解码 | 为表头和各行保留连续 `base_key + stride * row` 区间，`data_table_row_action` 解码行索引 |
