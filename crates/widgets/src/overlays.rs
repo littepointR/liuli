@@ -5,7 +5,7 @@ use liuli::prelude::*;
 use crate::Theme;
 
 #[inline]
-fn floating_surface(theme: Theme, corner_radii: Option<CornerRadii>) -> SurfaceStyle {
+fn floating_surface(theme: &Theme, corner_radii: Option<CornerRadii>) -> SurfaceStyle {
     let mut style = SurfaceStyle::FLAT;
     if liuli::core::capacity::SHADOWS && theme.effects.shadows {
         if theme.is_monochrome() {
@@ -52,7 +52,7 @@ fn anchored_popover_inner<F>(
     enabled: bool,
     anchor: AnchorSpec,
     max_width: u16,
-    theme: Theme,
+    theme: &Theme,
     f: F,
 ) -> Result<(), BuildError>
 where
@@ -88,13 +88,22 @@ pub fn anchored_popover_with_policy<F>(
     policy: OverlayPolicy,
     anchor: AnchorSpec,
     max_width: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
     f: F,
 ) -> Result<(), BuildError>
 where
     F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 {
-    anchored_popover_inner(ui, portal_key, policy, true, anchor, max_width, theme, f)
+    anchored_popover_inner(
+        ui,
+        portal_key,
+        policy,
+        true,
+        anchor,
+        max_width,
+        theme.borrow(),
+        f,
+    )
 }
 
 /// Mount a light-dismiss anchored popover portal positioning cleanly around `anchor.target`
@@ -104,7 +113,7 @@ pub fn anchored_popover<F>(
     portal_key: Key,
     anchor: AnchorSpec,
     max_width: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
     f: F,
 ) -> Result<(), BuildError>
 where
@@ -116,7 +125,7 @@ where
         OverlayPolicy::LightDismiss,
         anchor,
         max_width,
-        theme,
+        theme.borrow(),
         f,
     )
 }
@@ -130,7 +139,7 @@ fn anchored_dropdown_inner(
     state: crate::DropdownState,
     presence: Option<&crate::OverlayPresence>,
     viewport_width: u16,
-    theme: Theme,
+    theme: &Theme,
 ) -> Result<(), BuildError> {
     let current = options
         .get(state.selected)
@@ -250,7 +259,7 @@ pub fn anchored_dropdown(
     options: &[TextRef],
     state: crate::DropdownState,
     viewport_width: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     anchored_dropdown_inner(
         ui,
@@ -260,7 +269,7 @@ pub fn anchored_dropdown(
         state,
         None,
         viewport_width,
-        theme,
+        theme.borrow(),
     )
 }
 
@@ -274,7 +283,7 @@ pub fn anchored_dropdown_with_presence(
     state: crate::DropdownState,
     presence: &crate::OverlayPresence,
     viewport_width: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     anchored_dropdown_inner(
         ui,
@@ -284,7 +293,7 @@ pub fn anchored_dropdown_with_presence(
         state,
         Some(presence),
         viewport_width,
-        theme,
+        theme.borrow(),
     )
 }
 
@@ -523,12 +532,13 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         ui: &mut Children<'_, '_>,
         keys: [Key; 3], // [overlay_key, panel_key, handle_key]
         viewport_width: u16,
-        theme: Theme,
+        theme: impl core::borrow::Borrow<Theme>,
         f: F,
     ) -> Result<(), BuildError>
     where
         F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
     {
+        let theme = theme.borrow();
         if !ui.optional(self.is_visible()) {
             return Ok(());
         }
@@ -752,7 +762,7 @@ impl NavigationDrawer {
         &self,
         list: &mut Children<'_, '_>,
         items: &[(Key, TextRef, IconKind)],
-        theme: Theme,
+        theme: &Theme,
     ) -> Result<(), BuildError> {
         let min_h = if theme.is_monochrome() { 15 } else { 32 };
         let item_h = u32::from(theme.density.control_height.max(min_h));
@@ -793,12 +803,13 @@ impl NavigationDrawer {
         keys: [Key; 4], // [row_or_stack_key, overlay_key, panel_key, content_key]
         items: &[(Key, TextRef, IconKind)],
         viewport_width: u16,
-        theme: Theme,
+        theme: impl core::borrow::Borrow<Theme>,
         content: F,
     ) -> Result<(), BuildError>
     where
         F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
     {
+        let theme = theme.borrow();
         let panel_w = u32::from(self.drawer_w.min(viewport_width.saturating_sub(32).max(72)));
         if self.is_wide(viewport_width) {
             ui.row(

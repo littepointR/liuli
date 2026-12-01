@@ -339,8 +339,9 @@ pub fn spin_box(
     key: Key,
     state: SpinBoxState,
     width: Length,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.max(16);
     ui.custom(
         key,
@@ -653,8 +654,9 @@ pub fn pin_input<const N: usize>(
     key: Key,
     state: &PinInputState<N>,
     width: Length,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.max(16);
     ui.custom(
         key,
@@ -893,8 +895,9 @@ pub fn ipv4_input(
     key: Key,
     state: Ipv4InputState,
     width: Length,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.max(16);
     ui.custom(
         key,
@@ -1083,8 +1086,9 @@ pub fn hex_input(
     key: Key,
     state: HexInputState,
     width: Length,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.max(16);
     ui.custom(
         key,
@@ -1358,8 +1362,9 @@ pub fn range_slider(
     key: Key,
     state: RangeSliderState,
     width: Length,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.max(16);
     ui.custom(
         key,
@@ -1447,8 +1452,9 @@ pub fn color_temp_slider(
     kelvin: i16,
     min_k: i16,
     max_k: i16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.max(16);
     ui.custom(
         key,

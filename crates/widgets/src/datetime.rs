@@ -347,8 +347,9 @@ pub fn date_picker(
     state: DatePickerState,
     width: Length,
     height: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = height.max(theme.control_height.min(20));
     ui.custom(
         key,
@@ -689,8 +690,9 @@ pub fn calendar(
     state: CalendarState,
     width: Length,
     height: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     ui.custom(
         key,
         NodeProps {
@@ -1057,8 +1059,9 @@ pub fn time_picker(
     state: TimePickerState,
     width: Length,
     height: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = height.max(theme.control_height.min(20));
     ui.custom(
         key,
@@ -1289,8 +1292,9 @@ pub fn duration_picker(
     key: Key,
     state: DurationPickerState,
     width: Length,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let time = TimeOfDay::new(
         (state.total_seconds / 3600).min(99) as u8,
         ((state.total_seconds % 3600) / 60) as u8,
@@ -1453,8 +1457,9 @@ pub fn weekday_repeat(
     key: Key,
     state: WeekdayRepeatState,
     width: Length,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.clamp(16, 32);
     ui.custom(
         key,

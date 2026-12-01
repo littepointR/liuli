@@ -58,9 +58,10 @@ pub fn form_row(
     ui: &mut Children<'_, '_>,
     base_key: u32,
     spec: FormRowSpec<'_>,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
     trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let has_err = spec.error.is_some();
     let border_col = if has_err { theme.danger } else { theme.border };
     let border_w = if has_err && theme.is_monochrome() {
@@ -197,8 +198,9 @@ pub fn accordion_header(
     title: TextRef,
     summary: Option<TextRef>,
     expanded: bool,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let icon = if expanded {
         IconKind::ChevronDown
     } else {
@@ -322,8 +324,9 @@ pub fn tree_row(
     ui: &mut Children<'_, '_>,
     key: Key,
     spec: TreeNodeSpec,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.clamp(18, 34);
     let rev = u32::from(spec.depth)
         | (u32::from(spec.has_children) << 8)
@@ -451,8 +454,9 @@ pub fn wizard_steps(
     steps: &[&str],
     current: u8,
     height: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let rev = (u32::from(current) << 8) | (steps.len() as u32 & 0xFF);
     ui.custom(
         key,
@@ -621,9 +625,10 @@ pub fn banner(
     kind: BannerKind,
     message: TextRef,
     action_label: Option<TextRef>,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    let tone = kind.accent_color(theme);
+    let theme = theme.borrow();
+    let tone = kind.accent_color(*theme);
     let mono = theme.is_monochrome();
     let row_bg = if mono {
         theme.surface
@@ -702,8 +707,9 @@ pub fn empty_state(
     title: TextRef,
     subtitle: TextRef,
     action_label: Option<TextRef>,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     ui.column(
         Key(base_key),
         NodeProps::new()
@@ -769,8 +775,9 @@ pub fn softkey_bar(
     base_key: u32,
     labels: &[&'static str],
     active_idx: Option<usize>,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     if labels.is_empty() {
         return Ok(());
     }

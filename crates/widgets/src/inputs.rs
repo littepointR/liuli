@@ -103,8 +103,9 @@ pub fn checkbox(
     key: Key,
     label: TextRef,
     checked: bool,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.max(16);
     ui.custom(
         key,
@@ -185,8 +186,9 @@ pub fn radio(
     key: Key,
     label: TextRef,
     selected: bool,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let h = theme.control_height.max(16);
     ui.custom(
         key,
@@ -260,8 +262,9 @@ pub fn dropdown(
     item_base_key: u32,
     options: &[&'static str],
     state: DropdownState,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let current = options
         .get(state.selected)
         .copied()
@@ -390,8 +393,9 @@ pub fn roller(
     height: u16,
     options: &[&'static str],
     state: RollerState,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let max_idx = options.len().saturating_sub(1).min(i16::MAX as usize) as i16;
     let cur = state.selected.min(max_idx.max(0) as usize) as i16;
     let cur_str = options.get(cur as usize).copied().unwrap_or("");
@@ -751,28 +755,32 @@ pub fn multi_line_editor<const CAP: usize>(
     width: Length,
     height: u16,
     state: &MultiLineState<CAP>,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(height)))
-                .bg(theme.surface)
-                .fg(theme.text)
-                .accent(theme.accent)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .radius(theme.shape.radius_md)
-                .font(theme.font)
-                .editable(true)
-                .focusable(true)
-                .clickable(true)
-                .pointer_capture(PointerCaptureMode::Free)
-        },
-    )?;
+    let theme = theme.borrow();
+    let mut props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: theme.interaction.focus,
+        ..NodeProps::new()
+            .width(width)
+            .height(Length::Px(u32::from(height)))
+            .bg(theme.surface)
+            .fg(theme.text)
+            .accent(theme.accent)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .radius(theme.shape.radius_md)
+            .font(theme.font)
+            .editable(true)
+            .focusable(true)
+            .clickable(true)
+            .pointer_capture(PointerCaptureMode::Free)
+    };
+    if !state.text().is_empty()
+        && let Some(txt) = ui.try_text_dyn(state.text())
+    {
+        props = props.text(txt);
+    }
+    ui.custom(key, props)?;
     ui.set_custom_rev(key, state.revision())
 }
 

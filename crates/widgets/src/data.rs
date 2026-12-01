@@ -32,8 +32,9 @@ pub fn data_table(
     rows: &[&[&'static str]],
     selected_row: Option<usize>,
     row_height: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let columns = u32::try_from(cols.len()).map_err(|_| BuildError::InvalidRange)?;
     let header_end = 10u32.checked_add(columns).ok_or(BuildError::InvalidRange)?;
     let first_row = header_end.max(100);
@@ -155,8 +156,9 @@ pub fn gauge(
     ui: &mut Children<'_, '_>,
     key: Key,
     spec: GaugeSpec,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     if spec.min > spec.max {
         return Err(BuildError::InvalidRange);
     }
@@ -433,8 +435,9 @@ pub fn spinner(
     key: Key,
     diameter: u16,
     now: InstantMs,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let phase = (u32::from(spinner_start_deg(now)) << 8) | spinner_sweep_deg(now) as u32;
     ui.custom(
         key,

@@ -710,7 +710,7 @@ impl Theme {
         self.map_colors(|c| c.with_accent(accent))
     }
 
-    fn press_depth_style(self) -> PressDepth {
+    fn press_depth_style(&self) -> PressDepth {
         if self.effects.press_depth && !self.motion.reduced {
             PressDepth::custom(
                 self.motion.press_depth_ms,
@@ -722,7 +722,7 @@ impl Theme {
         }
     }
 
-    fn elevation_level(self, height: Elevation) -> Option<ElevationLevel> {
+    fn elevation_level(&self, height: Elevation) -> Option<ElevationLevel> {
         match height {
             Elevation::Flat => None,
             Elevation::Raised => Some(self.elevations.raised),
@@ -730,7 +730,7 @@ impl Theme {
         }
     }
 
-    fn resolved_shadow(self, height: Elevation) -> Option<Shadow> {
+    fn resolved_shadow(&self, height: Elevation) -> Option<Shadow> {
         if !liuli::core::capacity::SHADOWS
             || !self.effects.shadows
             || self.effects.shadow_opacity_scale == 0
@@ -755,7 +755,7 @@ impl Theme {
     }
 
     /// Surface shadow and press-depth compression for a named elevation height.
-    pub fn elevation(self, height: Elevation) -> SurfaceStyle {
+    pub fn elevation(&self, height: Elevation) -> SurfaceStyle {
         let Some(shadow) = self.resolved_shadow(height) else {
             return SurfaceStyle::FLAT;
         };
@@ -766,7 +766,7 @@ impl Theme {
 
     /// Resolve a declarative `SurfaceSpec` into `NodeProps` + `SurfaceStyle` honoring all capability gates.
     #[track_caller]
-    pub fn resolve_surface(self, spec: SurfaceSpec, mut base: NodeProps) -> ResolvedSurface {
+    pub fn resolve_surface(&self, spec: SurfaceSpec, mut base: NodeProps) -> ResolvedSurface {
         let level = self.elevation_level(spec.elevation);
         let default_surface = match spec.elevation {
             Elevation::Flat => self.surface,
@@ -925,7 +925,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn control(self) -> NodeProps {
+    pub fn control(&self) -> NodeProps {
         NodeProps {
             style_source: self.source.declared().with_variant("control"),
             bg: Some(self.surface),
@@ -953,7 +953,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn button(self, variant: ButtonVariant) -> NodeProps {
+    pub fn button(&self, variant: ButtonVariant) -> NodeProps {
         let base = NodeProps {
             parts: self.parts.resolve(crate::WidgetClass::BUTTON),
             style_source: self.source.declared().with_variant(variant.name()),
@@ -1013,7 +1013,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn button_state(self, variant: ButtonVariant, enabled: bool) -> NodeProps {
+    pub fn button_state(&self, variant: ButtonVariant, enabled: bool) -> NodeProps {
         if enabled {
             self.button(variant)
         } else {
@@ -1025,32 +1025,32 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn primary_button(self) -> NodeProps {
+    pub fn primary_button(&self) -> NodeProps {
         self.button(ButtonVariant::Primary)
     }
 
     #[track_caller]
-    pub fn secondary_button(self) -> NodeProps {
+    pub fn secondary_button(&self) -> NodeProps {
         self.button(ButtonVariant::Secondary)
     }
 
     #[track_caller]
-    pub fn outline_button(self) -> NodeProps {
+    pub fn outline_button(&self) -> NodeProps {
         self.button(ButtonVariant::Outline)
     }
 
     #[track_caller]
-    pub fn ghost_button(self) -> NodeProps {
+    pub fn ghost_button(&self) -> NodeProps {
         self.button(ButtonVariant::Ghost)
     }
 
     #[track_caller]
-    pub fn danger_button(self) -> NodeProps {
+    pub fn danger_button(&self) -> NodeProps {
         self.button(ButtonVariant::Danger)
     }
 
     #[track_caller]
-    pub fn disabled_button(self) -> NodeProps {
+    pub fn disabled_button(&self) -> NodeProps {
         NodeProps {
             parts: self.parts.resolve(crate::WidgetClass::BUTTON),
             style_source: self.source.declared().with_variant("disabled"),
@@ -1065,7 +1065,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn card(self) -> NodeProps {
+    pub fn card(&self) -> NodeProps {
         NodeProps {
             style_source: self.source.declared(),
             bg: Some(self.surface),
@@ -1082,7 +1082,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn toggle(self, checked: bool) -> NodeProps {
+    pub fn toggle(&self, checked: bool) -> NodeProps {
         NodeProps {
             parts: self.parts.resolve(crate::WidgetClass::TOGGLE),
             style_source: self.source.declared(),
@@ -1105,7 +1105,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn slider(self, value: i16) -> NodeProps {
+    pub fn slider(&self, value: i16) -> NodeProps {
         NodeProps {
             geometry: Some(&SLIDER_GEOMETRY),
             parts: self.parts.resolve(crate::WidgetClass::SLIDER),
@@ -1127,7 +1127,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn progress_bar(self, value: i16) -> NodeProps {
+    pub fn progress_bar(&self, value: i16) -> NodeProps {
         NodeProps {
             parts: self.parts.resolve(crate::WidgetClass::PROGRESS),
             style_source: self.source.declared(),
@@ -1146,7 +1146,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn sparkline(self) -> NodeProps {
+    pub fn sparkline(&self) -> NodeProps {
         NodeProps {
             parts: self.parts.resolve(crate::WidgetClass::SPARKLINE),
             style_source: self.source.declared(),
@@ -1164,7 +1164,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn title(self) -> NodeProps {
+    pub fn title(&self) -> NodeProps {
         NodeProps {
             style_source: self.source.declared(),
             fg: self.text,
@@ -1182,7 +1182,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn display(self) -> NodeProps {
+    pub fn display(&self) -> NodeProps {
         NodeProps {
             style_source: self.source.declared(),
             fg: self.text,
@@ -1200,7 +1200,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn paragraph(self) -> NodeProps {
+    pub fn paragraph(&self) -> NodeProps {
         NodeProps {
             style_source: self.source.declared(),
             fg: self.text,
@@ -1219,7 +1219,7 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn caption(self) -> NodeProps {
+    pub fn caption(&self) -> NodeProps {
         NodeProps {
             style_source: self.source.declared(),
             fg: self.text_muted,

@@ -14,8 +14,9 @@ pub fn arc_knob(
     value: i16,
     step: i16,
     label: TextRef,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let (min, max) = range.into_inner();
     if min > max || step <= 0 {
         return Err(BuildError::InvalidRange);
@@ -311,8 +312,9 @@ pub fn badge_button(
     label: TextRef,
     badge_text: TextRef,
     badge_bg: Rgb565,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let mut stack_p = NodeProps::new();
     stack_p.width = Length::Fill(1);
     stack_p.height = Length::Px(u32::from(theme.control_height).saturating_add(4));

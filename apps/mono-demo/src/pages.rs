@@ -111,7 +111,7 @@ pub fn build_view(m: &MonoDemoModel) -> impl Scene + '_ {
                         TABS,
                         m.page.tab_key(),
                         liuli_widgets::TabLayout::Scroll,
-                        *t,
+                        t,
                     )?;
                     shell.stack(
                         KEY_PAGE_BODY,
@@ -231,7 +231,7 @@ fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             TextRef::Static("Hit Badge"),
             badge_s,
             t.accent,
-            *t,
+            t,
         )?;
         col.row(KEY_CTL_ROW3, row_props, |r| {
             r.slider(
@@ -250,11 +250,11 @@ fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 m.knob_val,
                 5,
                 TextRef::Static("K"),
-                *t,
+                t,
             )
         })?;
         col.row(KEY_CTL_ROW4, row_props, |r| {
-            spinner(r, KEY_CTL_SPINNER, 22, m.spinner_phase_ms(), *t)?;
+            spinner(r, KEY_CTL_SPINNER, 22, m.spinner_phase_ms(), t)?;
             gauge(
                 r,
                 KEY_CTL_GAUGE,
@@ -266,7 +266,7 @@ fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                     diameter: 30,
                     label: TextRef::Static("G"),
                 },
-                *t,
+                t,
             )?;
             r.label(KEY_CTL_STATUS_LBL, t.caption().text(status_s))
         })
@@ -307,7 +307,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                 KEY_SEL_PULL_LBL,
                                 TextRef::Static("Pull"),
                                 TextRef::Static("Sync"),
-                                *t,
+                                t,
                             )?;
                             m.header.view(
                                 col,
@@ -326,7 +326,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                 KEY_SEL_CHECK,
                                 TextRef::Static("1-bit Mode"),
                                 m.checked,
-                                *t,
+                                t,
                             )?;
                             col.row(
                                 KEY_SEL_RADIO_ROW,
@@ -346,7 +346,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                                 KEY_SEL_RADIO_A,
                                                 TextRef::Static("R1"),
                                                 m.radio_idx == 0,
-                                                *t,
+                                                t,
                                             )
                                         },
                                     )?;
@@ -361,7 +361,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                                 KEY_SEL_RADIO_B,
                                                 TextRef::Static("R2"),
                                                 m.radio_idx == 1,
-                                                *t,
+                                                t,
                                             )
                                         },
                                     )
@@ -375,7 +375,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                 SEL_DROPDOWN_ITEM_BASE,
                                 DROPDOWN_OPTS,
                                 m.dropdown,
-                                *t,
+                                t,
                             )?;
                             roller(
                                 col,
@@ -384,7 +384,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                 36,
                                 ROLLER_MODES,
                                 m.roller,
-                                *t,
+                                t,
                             )?;
                             m.swipe.view(
                                 col,
@@ -458,13 +458,13 @@ fn build_num(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             },
         )?;
         if m.num_sub == 0 {
-            spin_box(col, KEY_NUM_SPIN, m.spin, Length::Fill(1), *t)?;
-            range_slider(col, KEY_NUM_RANGE, m.range, Length::Fill(1), *t)?;
-            color_temp_slider(col, KEY_NUM_KELVIN, m.kelvin, 2700, 6500, *t)
+            spin_box(col, KEY_NUM_SPIN, m.spin, Length::Fill(1), t)?;
+            range_slider(col, KEY_NUM_RANGE, m.range, Length::Fill(1), t)?;
+            color_temp_slider(col, KEY_NUM_KELVIN, m.kelvin, 2700, 6500, t)
         } else {
-            pin_input(col, KEY_NUM_PIN, &m.pin, Length::Fill(1), *t)?;
-            ipv4_input(col, KEY_NUM_IPV4, m.ipv4, Length::Fill(1), *t)?;
-            hex_input(col, KEY_NUM_HEX, m.hex, Length::Fill(1), *t)
+            pin_input(col, KEY_NUM_PIN, &m.pin, Length::Fill(1), t)?;
+            ipv4_input(col, KEY_NUM_IPV4, m.ipv4, Length::Fill(1), t)?;
+            hex_input(col, KEY_NUM_HEX, m.hex, Length::Fill(1), t)
         }
     })
 }
@@ -497,12 +497,12 @@ fn build_clk(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             },
         )?;
         if m.clk_sub == 0 {
-            date_picker(col, KEY_CLK_DATE, m.date, Length::Fill(1), picker_h, *t)?;
-            time_picker(col, KEY_CLK_TIME, m.time, Length::Fill(1), picker_h, *t)?;
-            duration_picker(col, KEY_CLK_DUR, m.dur, Length::Fill(1), *t)?;
-            weekday_repeat(col, KEY_CLK_REPEAT, m.repeat, Length::Fill(1), *t)
+            date_picker(col, KEY_CLK_DATE, m.date, Length::Fill(1), picker_h, t)?;
+            time_picker(col, KEY_CLK_TIME, m.time, Length::Fill(1), picker_h, t)?;
+            duration_picker(col, KEY_CLK_DUR, m.dur, Length::Fill(1), t)?;
+            weekday_repeat(col, KEY_CLK_REPEAT, m.repeat, Length::Fill(1), t)
         } else {
-            calendar(col, KEY_CLK_CAL, m.cal, Length::Fill(1), cal_h, *t)
+            calendar(col, KEY_CLK_CAL, m.cal, Length::Fill(1), cal_h, t)
         }
     })
 }
@@ -523,7 +523,7 @@ fn build_txt(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         .width(Length::Fill(1))
                         .height(Length::Content),
                     |c| {
-                        text_box_with_focus(c, KEY_TXT_BOX, &m.editor, "Type...", m.kbd_open, *t)?;
+                        text_box_with_focus(c, KEY_TXT_BOX, &m.editor, "Type...", m.kbd_open, t)?;
                         c.style_parts(KEY_TXT_BOX, mono::input_parts())
                     },
                 )?;
@@ -539,10 +539,10 @@ fn build_txt(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
         )?;
         if col.optional(m.kbd_open) {
             let kbd_h = if m.viewport.height <= 96 { 46 } else { 112 };
-            soft_keyboard(col, KEY_TXT_KBD, &m.ime, kbd_h, *t)?;
+            soft_keyboard(col, KEY_TXT_KBD, &m.ime, kbd_h, t)?;
         }
-        multi_line_editor(col, KEY_TXT_MULTI, Length::Fill(1), 28, &m.multi, *t)?;
-        rich_text(col, KEY_TXT_RICH, Length::Fill(1), 16, *t)
+        multi_line_editor(col, KEY_TXT_MULTI, Length::Fill(1), 28, &m.multi, t)?;
+        rich_text(col, KEY_TXT_RICH, Length::Fill(1), 16, t)
     })
 }
 
@@ -737,7 +737,7 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                     &[&["SPI1", "40MHz"], &["I2C1", "400k"]],
                     m.table_sel,
                     14,
-                    *t,
+                    t,
                 )
             }
             _ => col.row(
@@ -775,7 +775,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
         ],
         drawer_items(),
         m.viewport.width as u16,
-        *t,
+        t,
         |content| {
             content.row(
                 KEY_NAV_HDR,
@@ -826,13 +826,13 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         BannerKind::Warning,
                         TextRef::Static("I2C Sync"),
                         Some(TextRef::Static("Max")),
-                        *t,
+                        t,
                     )?;
                     form_row(
                         col,
                         FORM_BASE,
                         FormRowSpec::new(TextRef::Static("Turbo")).with_compact(true),
-                        *t,
+                        t,
                         |r| r.toggle(KEY_NAV_FORM_TOGGLE, t.toggle(m.form_opt)),
                     )?;
                     accordion_header(
@@ -841,7 +841,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         TextRef::Static("Bus Tree"),
                         Some(TextRef::Static("2 ch")),
                         m.accordion_open,
-                        *t,
+                        t,
                     )?;
                     if col.optional(m.accordion_open) {
                         col.label(
@@ -855,15 +855,15 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         TreeNodeSpec::new(TextRef::Static("SSD1306"), 1)
                             .with_children(true, m.tree_expanded)
                             .with_selected(true),
-                        *t,
+                        t,
                     )?;
-                    wizard_steps(col, KEY_NAV_WIZARD, &["1", "2", "3"], m.wizard_step, 18, *t)?;
+                    wizard_steps(col, KEY_NAV_WIZARD, &["1", "2", "3"], m.wizard_step, 18, t)?;
                     softkey_bar(
                         col,
                         SOFTKEY_BASE,
                         &["F1", "Ok", "Esc"],
                         Some(m.softkey_sel),
-                        *t,
+                        t,
                     )?;
                     empty_state(
                         col,
@@ -872,7 +872,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         TextRef::Static("Idle"),
                         TextRef::Static("Ready"),
                         Some(TextRef::Static("Step0")),
-                        *t,
+                        t,
                     )
                 })?;
             }
@@ -881,7 +881,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 content,
                 [KEY_NAV_SHEET_OV, KEY_NAV_SHEET_PANEL, KEY_NAV_SHEET_HANDLE],
                 m.viewport.width as u16,
-                *t,
+                t,
                 |panel| {
                     let s = panel.text_fmt(format_args!("Sheet Lvl {}%", m.progress_val))?;
                     panel.label(KEY_NAV_SHEET_VAL, t.caption().text(s))?;

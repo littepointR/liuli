@@ -15,8 +15,11 @@ pub struct ThemedUi<'a, 'b, 'p> {
 
 impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     #[inline]
-    pub fn new(ui: &'p mut Children<'a, 'b>, theme: Theme) -> Self {
-        Self { ui, theme }
+    pub fn new(ui: &'p mut Children<'a, 'b>, theme: impl core::borrow::Borrow<Theme>) -> Self {
+        Self {
+            ui,
+            theme: *theme.borrow(),
+        }
     }
 
     #[inline]
@@ -32,10 +35,10 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     #[inline]
     pub fn with_theme<R>(
         &mut self,
-        theme: Theme,
+        theme: impl core::borrow::Borrow<Theme>,
         f: impl FnOnce(&mut ThemedUi<'a, '_, '_>) -> R,
     ) -> R {
-        let mut theme = theme;
+        let mut theme = *theme.borrow();
         theme.motion.reduced |= self.theme.motion.reduced;
         let mut child = ThemedUi { ui: self.ui, theme };
         f(&mut child)

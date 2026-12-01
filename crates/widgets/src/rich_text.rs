@@ -2,7 +2,6 @@ use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
 
 use crate::canvas_ext::{contrast_text_on, is_high_contrast_mono};
-use crate::numeric::paint_chunked_text;
 use crate::{Theme, ViewportClass};
 
 /// Inline styled fragment for [`paint_rich_text`], [`paint_rich_text_with`], and [`measure_rich_text`].
@@ -174,8 +173,9 @@ pub fn rich_text(
     key: Key,
     width: Length,
     height: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let min_h = if ViewportClass::from_size(Size::new(320, u32::from(height))).is_micro() {
         16
     } else {
@@ -365,72 +365,98 @@ fn next_wrap_segment_bytes(
         return (len, len);
     }
     let bytes = s.as_bytes();
-    let mut best_fit = 0usize;
-    let mut i = 0usize;
-    let mut prev: Option<char> = None;
+    let nl_end = bytes
+        .iter()
+        .position(|&b| b == b'\n')
+        .unwrap_or(bytes.len());
+    if wrap == WrapMode::None {
+        return (nl_end, nl_end);
+    }
     let limit = avail_w.max(8);
+    if nl_end == 0 {
+        return (0, 0);
+    }
+    if m.measure(font, &s[..nl_end], max_w) <= limit {
+        return (nl_end, nl_end);
+    }
 
-    while i < bytes.len() {
-        if bytes[i] == b'\n' {
-            break;
+    // Binary search longest UTF-8 char boundary in `0..=nl_end` fitting within `limit`.
+    let mut lo_ch = 0usize;
+    let mut lo_b = 0usize;
+    let mut char_bounds = [0usize; 256];
+    let mut ch_len = 0usize;
+    if bytes.len() <= 256 {
+        for (idx, ch) in s[..nl_end].char_indices() {
+            char_bounds[ch_len] = idx + ch.len_utf8();
+            ch_len += 1;
         }
-        let ch = s[i..].chars().next().unwrap_or(' ');
-        let next_i = i + ch.len_utf8();
-        let w = m.measure(font, &s[..next_i], max_w);
-        if w > limit && i > 0 {
-            break;
+        let mut lo = 0usize;
+        let mut hi = ch_len;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let end = char_bounds[mid];
+            if m.measure(font, &s[..end], max_w) <= limit {
+                lo_b = end;
+                lo_ch = mid + 1;
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
         }
-        match wrap {
-            WrapMode::Word => {
-                let cjk_ok = is_cjk_char(ch)
-                    && !no_line_start(ch)
-                    && prev.is_none_or(|p| !no_line_end(p) && p != ' ' && p != '\t');
-                let next_no_start = s[next_i..].chars().next().is_some_and(no_line_start);
-                let is_break = matches!(ch, ' ' | '\t' | '-' | '/')
-                    || (cjk_ok && !next_no_start)
-                    || next_i == bytes.len()
-                    || bytes.get(next_i) == Some(&b'\n');
-                if is_break {
-                    best_fit = next_i;
+        let _ = lo_ch;
+    } else {
+        let mut lo = 0usize;
+        let mut hi = nl_end;
+        while lo < hi {
+            let mid_raw = lo + (hi - lo).div_ceil(2);
+            let mut end = mid_raw.min(nl_end);
+            while end > lo && !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end == lo {
+                end = mid_raw.min(nl_end);
+                while end < hi && !s.is_char_boundary(end) {
+                    end += 1;
                 }
             }
-            WrapMode::Char | WrapMode::None => {
-                best_fit = next_i;
+            if m.measure(font, &s[..end], max_w) <= limit {
+                lo_b = end;
+                lo = end;
+            } else {
+                hi = end.saturating_sub(1);
+                while hi > lo && !s.is_char_boundary(hi) {
+                    hi -= 1;
+                }
             }
         }
-        if w > limit {
-            return (next_i, next_i);
-        }
-        prev = Some(ch);
-        i = next_i;
     }
-
-    if best_fit > 0 {
-        return (best_fit, best_fit);
-    }
-
-    // Single long token wider than `avail_w`: split character-by-character within `avail_w`.
-    let mut fit = 0usize;
-    for (idx, ch) in s.char_indices() {
-        if ch == '\n' {
-            break;
-        }
-        let end = idx + ch.len_utf8();
-        let w = m.measure(font, &s[..end], max_w);
-        if w > limit && idx > 0 {
-            break;
-        }
-        fit = end;
-        if w >= limit {
-            break;
-        }
-    }
-    if fit == 0
-        && let Some(ch) = s.chars().next()
+    if lo_b == 0
+        && let Some(ch) = s[..nl_end].chars().next()
     {
-        fit = ch.len_utf8();
+        return (ch.len_utf8(), ch.len_utf8());
     }
-    (fit, fit)
+
+    if matches!(wrap, WrapMode::Word) {
+        let mut cur = lo_b;
+        while cur > 0 {
+            let prev_end = cur;
+            let ch = s[..cur].chars().next_back().unwrap_or(' ');
+            cur -= ch.len_utf8();
+            let prev = s[..cur].chars().next_back();
+            let cjk_ok = is_cjk_char(ch)
+                && !no_line_start(ch)
+                && prev.is_none_or(|p| !no_line_end(p) && p != ' ' && p != '\t');
+            let next_no_start = s[prev_end..].chars().next().is_some_and(no_line_start);
+            let is_break = matches!(ch, ' ' | '\t' | '-' | '/')
+                || (cjk_ok && !next_no_start)
+                || prev_end == bytes.len()
+                || bytes.get(prev_end) == Some(&b'\n');
+            if is_break {
+                return (prev_end, prev_end);
+            }
+        }
+    }
+    (lo_b, lo_b)
 }
 
 #[derive(Clone, Copy)]
@@ -892,14 +918,7 @@ pub fn paint_rich_text_with(
                     && (cur.span_idx < spans.len() || height_clamped || clipped_ellipsis)
                     && avail_space >= tw.saturating_add(ell_w);
                 if fits_trailing_ell {
-                    paint_chunked_text(
-                        canvas,
-                        text_rect,
-                        raw_txt,
-                        draw_fg,
-                        font,
-                        TextAlign::Start,
-                    )?;
+                    canvas.text(text_rect, raw_txt, draw_fg, font, TextAlign::Start)?;
                     canvas.text(
                         Rect::new(tx + tw as i32, ty, ell_w + 4, u32::from(p.height)),
                         ell_str,
@@ -912,8 +931,20 @@ pub fn paint_rich_text_with(
                     let budget = tw.min(avail_space).saturating_sub(ell_w);
                     let mut keep_end = 0usize;
                     let mut pre_w = 0u32;
-                    for (bidx, ch) in raw_txt.char_indices() {
-                        let end = bidx + ch.len_utf8();
+                    let mut lo = 0usize;
+                    let mut hi = raw_txt.len();
+                    while lo < hi {
+                        let mid_raw = lo + (hi - lo).div_ceil(2);
+                        let mut end = mid_raw.min(raw_txt.len());
+                        while end > lo && !raw_txt.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        if end == lo {
+                            end = mid_raw.min(raw_txt.len());
+                            while end < hi && !raw_txt.is_char_boundary(end) {
+                                end += 1;
+                            }
+                        }
                         let cand_w = canvas
                             .measure_text_full(
                                 font,
@@ -928,11 +959,16 @@ pub fn paint_rich_text_with(
                             )
                             .size
                             .width;
-                        if cand_w > budget {
-                            break;
+                        if cand_w <= budget {
+                            keep_end = end;
+                            pre_w = cand_w;
+                            lo = end;
+                        } else {
+                            hi = end.saturating_sub(1);
+                            while hi > lo && !raw_txt.is_char_boundary(hi) {
+                                hi -= 1;
+                            }
                         }
-                        keep_end = end;
-                        pre_w = cand_w;
                     }
                     let trimmed_len = raw_txt[..keep_end].trim_end_matches([' ', '\t']).len();
                     if trimmed_len < keep_end {
@@ -953,8 +989,7 @@ pub fn paint_rich_text_with(
                             .width;
                     }
                     if keep_end > 0 {
-                        paint_chunked_text(
-                            canvas,
+                        canvas.text(
                             Rect::new(tx, ty, pre_w.max(1), u32::from(p.height)),
                             &raw_txt[..keep_end],
                             draw_fg,
@@ -974,10 +1009,9 @@ pub fn paint_rich_text_with(
                     drawn_w = pre_w.saturating_add(ell_w).min(tw.max(avail_space));
                 }
             } else {
-                paint_chunked_text(canvas, text_rect, raw_txt, draw_fg, font, TextAlign::Start)?;
+                canvas.text(text_rect, raw_txt, draw_fg, font, TextAlign::Start)?;
                 if span.bold {
-                    paint_chunked_text(
-                        canvas,
+                    canvas.text(
                         Rect::new(tx + 1, ty, tw.max(1), u32::from(p.height)),
                         raw_txt,
                         draw_fg,

@@ -402,9 +402,12 @@ pub fn number_editor(
     range: core::ops::RangeInclusive<i16>,
     value: i16,
     step: i16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    liuli::component::Component::render(numeric_control(key, range, value, step, &theme), ui)
+    liuli::component::Component::render(
+        numeric_control(key, range, value, step, theme.borrow()),
+        ui,
+    )
 }
 pub fn numeric_control(
     key: Key,
@@ -432,8 +435,9 @@ pub fn selector(
     key: Key,
     items: &[(Key, TextRef)],
     selected: Key,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     ui.column(
         key,
         NodeProps {
@@ -448,7 +452,7 @@ fn choice_buttons(
     ui: &mut Children<'_, '_>,
     items: &[(Key, TextRef)],
     selected: Key,
-    theme: Theme,
+    theme: &Theme,
 ) -> Result<(), BuildError> {
     for &(key, text) in items {
         let chosen = key == selected;
@@ -473,9 +477,9 @@ pub fn confirm_dialog(
     ui: &mut Children<'_, '_>,
     keys: [Key; 4],
     labels: [TextRef; 2],
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    liuli::component::Component::render(confirmation(keys, labels, &theme), ui)
+    liuli::component::Component::render(confirmation(keys, labels, theme.borrow()), ui)
 }
 
 /// Planned modal used by both declarative and imperative applications.
@@ -507,7 +511,7 @@ fn centered_confirm_dialog_inner(
     keys: [Key; 4],
     labels: [TextRef; 2],
     presence: Option<&OverlayPresence>,
-    theme: Theme,
+    theme: &Theme,
 ) -> Result<(), BuildError> {
     let micro = theme.density.control_height <= 18;
     let panel = theme.resolve_surface(
@@ -573,9 +577,9 @@ pub fn centered_confirm_dialog(
     ui: &mut Children<'_, '_>,
     keys: [Key; 4],
     labels: [TextRef; 2],
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    centered_confirm_dialog_inner(ui, keys, labels, None, theme)
+    centered_confirm_dialog_inner(ui, keys, labels, None, theme.borrow())
 }
 /// Centered modal confirmation dialog driven by [`OverlayPresence`] for smooth enter/exit transitions.
 pub fn centered_confirm_dialog_with_presence(
@@ -583,9 +587,9 @@ pub fn centered_confirm_dialog_with_presence(
     keys: [Key; 4],
     labels: [TextRef; 2],
     presence: &OverlayPresence,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    centered_confirm_dialog_inner(ui, keys, labels, Some(presence), theme)
+    centered_confirm_dialog_inner(ui, keys, labels, Some(presence), theme.borrow())
 }
 fn confirmation_actions(
     keys: [Key; 4],
@@ -618,8 +622,9 @@ pub fn toast(
     ui: &mut Children<'_, '_>,
     key: Key,
     text: TextRef,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     ui.label(
         key,
         NodeProps {
@@ -1253,7 +1258,8 @@ mod tests {
 
         // Every syllable must yield >= 1 exact match.
         let mut syl_chars = BTreeSet::new();
-        for &(syl, chars) in DEFAULT_SYLLABLES {
+        for entry in DEFAULT_SYLLABLES {
+            let (syl, chars) = entry.pair();
             let mut out = [""; 4];
             let (n, _, consumed) = DEFAULT_PINYIN_DICT.query_with_prefix(syl, false, 0, &mut out);
             assert!(n >= 1, "syllable '{syl}' returned 0 candidates");
@@ -1293,7 +1299,8 @@ mod tests {
         assert!(out[..n].contains(&"设备"));
 
         // Every phrase char must exist in DEFAULT_SYLLABLES and fit within InlineText (<= 12 bytes).
-        for &(py, phrase) in DEFAULT_PHRASES {
+        for entry in DEFAULT_PHRASES {
+            let (py, phrase) = entry.pair();
             assert!(
                 phrase.len() <= 12,
                 "phrase '{phrase}' ({py}) exceeds 12 UTF-8 bytes"

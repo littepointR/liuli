@@ -69,8 +69,9 @@ impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
         ui: &mut Children<'_, '_>,
         keys: [Key; 2],
         model: &M,
-        t: Theme,
+        t: impl core::borrow::Borrow<Theme>,
     ) -> Result<(), BuildError> {
+        let t = t.borrow();
         self.header(ui, keys[0], TabLayout::Scroll, t)?;
         self.panel(
             ui,
@@ -86,7 +87,7 @@ impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
         ui: &mut Children<'_, '_>,
         key: Key,
         layout: TabLayout,
-        t: Theme,
+        t: impl core::borrow::Borrow<Theme>,
     ) -> Result<(), BuildError> {
         self.header_with(ui, key, layout, t, |_| Ok(()), |_| Ok(()))
     }
@@ -96,10 +97,11 @@ impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
         ui: &mut Children<'_, '_>,
         key: Key,
         layout: TabLayout,
-        t: Theme,
+        t: impl core::borrow::Borrow<Theme>,
         leading: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
         trailing: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
     ) -> Result<(), BuildError> {
+        let t = t.borrow();
         ui.tab_bar(key, layout, bar_props(t), |bar| {
             leading(bar)?;
             for page in self.pages {
@@ -114,14 +116,15 @@ impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
         key: Key,
         props: NodeProps,
         model: &M,
-        t: Theme,
+        t: impl core::borrow::Borrow<Theme>,
     ) -> Result<(), BuildError> {
+        let t = *t.borrow();
         let page = ui.variant_with(self.selected, self.pages.len(), |i| &self.pages[i]);
         ui.tab_panel(key, page.key, props, |panel| (page.build)(model, t, panel))
     }
 }
 
-fn bar_props(t: Theme) -> NodeProps {
+fn bar_props(t: &Theme) -> NodeProps {
     NodeProps {
         scroll: Some(t.scroll_policy(ScrollPolicy::FREE)),
         width: Length::Fill(1),
@@ -139,7 +142,7 @@ fn tab_item(
     title: TextRef,
     icon: IconKind,
     selected: Key,
-    t: Theme,
+    t: &Theme,
 ) -> Result<(), BuildError> {
     let checked = key == selected;
     let tab_parts = t.parts.resolve(crate::WidgetClass::TAB);
@@ -196,8 +199,9 @@ pub fn tab_strip(
     items: &[(Key, TextRef)],
     selected: Key,
     layout: TabLayout,
-    t: Theme,
+    t: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let t = t.borrow();
     ui.tab_bar(key, layout, bar_props(t), |bar| {
         for &(id, title) in items {
             tab_item(bar, id, title, IconKind::None, selected, t)?;
@@ -210,7 +214,7 @@ pub fn tabs(
     key: Key,
     items: &[(Key, TextRef)],
     selected: Key,
-    t: Theme,
+    t: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     tab_strip(ui, key, items, selected, TabLayout::Scroll, t)
 }
@@ -221,8 +225,9 @@ pub fn tabs_in_columns(
     items: &[(Key, TextRef)],
     selected: Key,
     columns: u8,
-    t: Theme,
+    t: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let t = t.borrow();
     ui.tab_bar(key, TabLayout::Columns(columns), bar_props(t), |bar| {
         for &(id, title) in items {
             tab_item(bar, id, title, IconKind::None, selected, t)?;

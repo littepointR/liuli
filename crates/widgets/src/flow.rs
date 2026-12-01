@@ -89,9 +89,9 @@ impl<const N: usize> FlowLayout<N> {
         values: &impl FlowValues,
         menu: Menu<'_, A, I, H, R>,
         state: &MenuState<D>,
-        theme: Theme,
+        theme: impl core::borrow::Borrow<Theme>,
     ) -> Result<(), BuildError> {
-        self.mount_item(0, ui, values, menu, state, theme)
+        self.mount_item(0, ui, values, menu, state, theme.borrow())
     }
     fn mount_item<A: Copy, const D: usize, const I: usize, const H: u16, const R: u16>(
         &self,
@@ -100,7 +100,7 @@ impl<const N: usize> FlowLayout<N> {
         values: &impl FlowValues,
         menu: Menu<'_, A, I, H, R>,
         state: &MenuState<D>,
-        t: Theme,
+        t: &Theme,
     ) -> Result<(), BuildError> {
         let item = self.items[index];
         let fill = Length::Fill(1);

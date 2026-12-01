@@ -4,7 +4,7 @@ use liuli::prelude::*;
 use liuli::text::Lf4Font;
 
 use crate::Theme;
-use crate::pinyin_dict::{DEFAULT_PHRASES, DEFAULT_SYLLABLES};
+use crate::pinyin_dict::{DEFAULT_PHRASES, DEFAULT_SYLLABLES, PackedDictEntry};
 
 const TEXT_BOX_PAD_X: i32 = 8;
 use liuli::core::capacity::IME_DISPLAY_BYTES as MAX_DISPLAY_BYTES;
@@ -462,19 +462,80 @@ impl ImeDict for AsciiImeDict {
     }
 }
 
+#[derive(Copy, Clone)]
+enum DictSource {
+    Slice(&'static [(&'static str, &'static str)]),
+    Packed {
+        entries: &'static [PackedDictEntry],
+        sorted_keys: bool,
+    },
+}
+
+impl DictSource {
+    #[inline]
+    fn len(self) -> usize {
+        match self {
+            Self::Slice(s) => s.len(),
+            Self::Packed { entries, .. } => entries.len(),
+        }
+    }
+
+    #[inline]
+    fn get(self, idx: usize) -> (&'static str, &'static str) {
+        match self {
+            Self::Slice(s) => s[idx],
+            Self::Packed { entries, .. } => entries[idx].pair(),
+        }
+    }
+
+    #[inline]
+    fn exact_range(self, query: &str, t9: bool) -> core::ops::Range<usize> {
+        if !t9
+            && let Self::Packed {
+                entries,
+                sorted_keys: true,
+            } = self
+        {
+            return match entries.binary_search_by(|e| e.pair().0.cmp(query)) {
+                Ok(idx) => idx..idx + 1,
+                Err(_) => 0..0,
+            };
+        }
+        0..self.len()
+    }
+
+    #[inline]
+    fn prefix_range(self, query: &str, t9: bool) -> core::ops::Range<usize> {
+        if !t9
+            && let Self::Packed {
+                entries,
+                sorted_keys: true,
+            } = self
+        {
+            let lo = entries.partition_point(|e| e.pair().0 < query);
+            let mut hi = lo;
+            while hi < entries.len() && entries[hi].pair().0.starts_with(query) {
+                hi += 1;
+            }
+            return lo..hi;
+        }
+        0..self.len()
+    }
+}
+
 /// Zero-heap static `.rodata` Pinyin/T9 dictionary combining syllable entries and phrases.
 #[derive(Copy, Clone)]
 pub struct StaticPinyinDict {
-    phrases: &'static [(&'static str, &'static str)],
-    syllables: &'static [(&'static str, &'static str)],
+    phrases: DictSource,
+    syllables: DictSource,
 }
 
 impl StaticPinyinDict {
     /// Wrap a flat phrase/entry slice (`pinyin -> candidate`) without a separate syllable table.
     pub const fn new(entries: &'static [(&'static str, &'static str)]) -> Self {
         Self {
-            phrases: entries,
-            syllables: &[],
+            phrases: DictSource::Slice(entries),
+            syllables: DictSource::Slice(&[]),
         }
     }
 
@@ -483,7 +544,10 @@ impl StaticPinyinDict {
         phrases: &'static [(&'static str, &'static str)],
         syllables: &'static [(&'static str, &'static str)],
     ) -> Self {
-        Self { phrases, syllables }
+        Self {
+            phrases: DictSource::Slice(phrases),
+            syllables: DictSource::Slice(syllables),
+        }
     }
 
     fn exact_only_query<'a>(
@@ -498,6 +562,8 @@ impl StaticPinyinDict {
         }
         let mut matched_idx = 0usize;
         let mut filled = 0usize;
+        let phr_len = self.phrases.len();
+        let syl_range = self.syllables.exact_range(query, t9);
 
         macro_rules! push_cand {
             ($cand:expr) => {{
@@ -514,30 +580,33 @@ impl StaticPinyinDict {
         }
 
         // Exact phrases
-        for (i, &(py, word)) in self.phrases.iter().enumerate() {
+        for i in 0..phr_len {
+            let (py, word) = self.phrases.get(i);
             if !pinyin_matches(py, query, t9, true) {
                 continue;
             }
-            if self.phrases[..i]
-                .iter()
-                .any(|&(p2, w2)| w2 == word && pinyin_matches(p2, query, t9, true))
-            {
+            if (0..i).any(|j| {
+                let (p2, w2) = self.phrases.get(j);
+                w2 == word && pinyin_matches(p2, query, t9, true)
+            }) {
                 continue;
             }
             push_cand!(word);
         }
 
         // Stage 1: first char of each exact syllable
-        for (i, &(py, chars)) in self.syllables.iter().enumerate() {
+        for i in syl_range.clone() {
+            let (py, chars) = self.syllables.get(i);
             if !pinyin_matches(py, query, t9, true) {
                 continue;
             }
             if let Some(ch) = chars.chars().next() {
                 let word = &chars[..ch.len_utf8()];
                 if self.exact_phrase_has(query, t9, word)
-                    || self.syllables[..i]
-                        .iter()
-                        .any(|&(p2, c2)| pinyin_matches(p2, query, t9, true) && c2.starts_with(ch))
+                    || (syl_range.start..i).any(|j| {
+                        let (p2, c2) = self.syllables.get(j);
+                        pinyin_matches(p2, query, t9, true) && c2.starts_with(ch)
+                    })
                 {
                     continue;
                 }
@@ -546,7 +615,8 @@ impl StaticPinyinDict {
         }
 
         // Stage 2: remaining chars of each exact syllable
-        for (i, &(py, chars)) in self.syllables.iter().enumerate() {
+        for i in syl_range.clone() {
+            let (py, chars) = self.syllables.get(i);
             if !pinyin_matches(py, query, t9, true) {
                 continue;
             }
@@ -557,7 +627,8 @@ impl StaticPinyinDict {
                 let word = &chars[b..b + ch.len_utf8()];
                 if self.exact_phrase_has(query, t9, word)
                     || self.exact_first_char_has(query, t9, ch)
-                    || self.syllables[..i].iter().any(|&(p2, c2)| {
+                    || (syl_range.start..i).any(|j| {
+                        let (p2, c2) = self.syllables.get(j);
                         pinyin_matches(p2, query, t9, true) && tail_contains(c2, ch)
                     })
                 {
@@ -571,33 +642,42 @@ impl StaticPinyinDict {
     }
 
     fn exact_phrase_has(&self, query: &str, t9: bool, word: &str) -> bool {
-        self.phrases
-            .iter()
-            .any(|&(py, w)| w == word && pinyin_matches(py, query, t9, true))
+        (0..self.phrases.len()).any(|i| {
+            let (py, w) = self.phrases.get(i);
+            w == word && pinyin_matches(py, query, t9, true)
+        })
     }
 
     fn exact_first_char_has(&self, query: &str, t9: bool, ch: char) -> bool {
-        self.syllables
-            .iter()
-            .any(|&(py, chars)| pinyin_matches(py, query, t9, true) && chars.starts_with(ch))
+        let mut range = self.syllables.exact_range(query, t9);
+        range.any(|i| {
+            let (py, chars) = self.syllables.get(i);
+            pinyin_matches(py, query, t9, true) && chars.starts_with(ch)
+        })
     }
 
     fn exact_any_char_has(&self, query: &str, t9: bool, ch: char) -> bool {
-        self.syllables
-            .iter()
-            .any(|&(py, chars)| pinyin_matches(py, query, t9, true) && chars.contains(ch))
+        let mut range = self.syllables.exact_range(query, t9);
+        range.any(|i| {
+            let (py, chars) = self.syllables.get(i);
+            pinyin_matches(py, query, t9, true) && chars.contains(ch)
+        })
     }
 
     fn prefix_first_char_has(&self, query: &str, t9: bool, ch: char) -> bool {
-        self.syllables
-            .iter()
-            .any(|&(py, chars)| pinyin_matches(py, query, t9, false) && chars.starts_with(ch))
+        let mut range = self.syllables.prefix_range(query, t9);
+        range.any(|i| {
+            let (py, chars) = self.syllables.get(i);
+            pinyin_matches(py, query, t9, false) && chars.starts_with(ch)
+        })
     }
 
     fn prefix_phrase_has(&self, query: &str, t9: bool, word: &str, limit: usize) -> bool {
         let mut seen = 0usize;
+        let phr_len = self.phrases.len();
         for boundary in [true, false] {
-            for (i, &(py, w)) in self.phrases.iter().enumerate() {
+            for i in 0..phr_len {
+                let (py, w) = self.phrases.get(i);
                 if !pinyin_matches(py, query, t9, false)
                     || (pinyin_first_syllable_exact(py, query, t9) != boundary)
                 {
@@ -607,12 +687,14 @@ impl StaticPinyinDict {
                     || (w.chars().count() == 1
                         && self.exact_first_char_has(query, t9, w.chars().next().unwrap()))
                     || (!boundary
-                        && self.phrases.iter().any(|&(pa, wa)| {
+                        && (0..phr_len).any(|j| {
+                            let (pa, wa) = self.phrases.get(j);
                             wa == w
                                 && pinyin_matches(pa, query, t9, false)
                                 && pinyin_first_syllable_exact(pa, query, t9)
                         }))
-                    || self.phrases[..i].iter().any(|&(p2, w2)| {
+                    || (0..i).any(|j| {
+                        let (p2, w2) = self.phrases.get(j);
                         w2 == w
                             && pinyin_matches(p2, query, t9, false)
                             && (pinyin_first_syllable_exact(p2, query, t9) == boundary)
@@ -742,6 +824,9 @@ impl ImeDict for StaticPinyinDict {
         }
         let mut matched_idx = 0usize;
         let mut filled = 0usize;
+        let phr_len = self.phrases.len();
+        let exact_syls = self.syllables.exact_range(query, t9);
+        let prefix_syls = self.syllables.prefix_range(query, t9);
 
         macro_rules! push_cand {
             ($cand:expr) => {{
@@ -758,30 +843,33 @@ impl ImeDict for StaticPinyinDict {
         }
 
         // Pass 1: exact phrases
-        for (i, &(py, word)) in self.phrases.iter().enumerate() {
+        for i in 0..phr_len {
+            let (py, word) = self.phrases.get(i);
             if !pinyin_matches(py, query, t9, true) {
                 continue;
             }
-            if self.phrases[..i]
-                .iter()
-                .any(|&(p2, w2)| w2 == word && pinyin_matches(p2, query, t9, true))
-            {
+            if (0..i).any(|j| {
+                let (p2, w2) = self.phrases.get(j);
+                w2 == word && pinyin_matches(p2, query, t9, true)
+            }) {
                 continue;
             }
             push_cand!(word);
         }
 
         // Pass 2: first char of each exact syllable
-        for (i, &(py, chars)) in self.syllables.iter().enumerate() {
+        for i in exact_syls.clone() {
+            let (py, chars) = self.syllables.get(i);
             if !pinyin_matches(py, query, t9, true) {
                 continue;
             }
             if let Some(ch) = chars.chars().next() {
                 let word = &chars[..ch.len_utf8()];
                 if self.exact_phrase_has(query, t9, word)
-                    || self.syllables[..i]
-                        .iter()
-                        .any(|&(p2, c2)| pinyin_matches(p2, query, t9, true) && c2.starts_with(ch))
+                    || (exact_syls.start..i).any(|j| {
+                        let (p2, c2) = self.syllables.get(j);
+                        pinyin_matches(p2, query, t9, true) && c2.starts_with(ch)
+                    })
                 {
                     continue;
                 }
@@ -791,18 +879,20 @@ impl ImeDict for StaticPinyinDict {
 
         // Pass 3: up to 2 strict-prefix phrases (prioritizing exact first-syllable boundary matches)
         let mut prefix_phrase_emitted = 0usize;
-        let mut a_resume = self.phrases.len();
+        let mut a_resume = phr_len;
         let mut b_resume = 0usize;
-        for (i, &(py, word)) in self.phrases.iter().enumerate() {
+        for i in 0..phr_len {
+            let (py, word) = self.phrases.get(i);
             if !pinyin_first_syllable_exact(py, query, t9) {
                 continue;
             }
             if self.exact_phrase_has(query, t9, word)
                 || (word.chars().count() == 1
                     && self.exact_first_char_has(query, t9, word.chars().next().unwrap()))
-                || self.phrases[..i]
-                    .iter()
-                    .any(|&(p2, w2)| w2 == word && pinyin_first_syllable_exact(p2, query, t9))
+                || (0..i).any(|j| {
+                    let (p2, w2) = self.phrases.get(j);
+                    w2 == word && pinyin_first_syllable_exact(p2, query, t9)
+                })
             {
                 continue;
             }
@@ -814,8 +904,9 @@ impl ImeDict for StaticPinyinDict {
             }
         }
         if prefix_phrase_emitted < 2 {
-            b_resume = self.phrases.len();
-            for (i, &(py, word)) in self.phrases.iter().enumerate() {
+            b_resume = phr_len;
+            for i in 0..phr_len {
+                let (py, word) = self.phrases.get(i);
                 if !pinyin_matches(py, query, t9, false)
                     || pinyin_first_syllable_exact(py, query, t9)
                 {
@@ -824,11 +915,12 @@ impl ImeDict for StaticPinyinDict {
                 if self.exact_phrase_has(query, t9, word)
                     || (word.chars().count() == 1
                         && self.exact_first_char_has(query, t9, word.chars().next().unwrap()))
-                    || self
-                        .phrases
-                        .iter()
-                        .any(|&(pa, wa)| wa == word && pinyin_first_syllable_exact(pa, query, t9))
-                    || self.phrases[..i].iter().any(|&(p2, w2)| {
+                    || (0..phr_len).any(|j| {
+                        let (pa, wa) = self.phrases.get(j);
+                        wa == word && pinyin_first_syllable_exact(pa, query, t9)
+                    })
+                    || (0..i).any(|j| {
+                        let (p2, w2) = self.phrases.get(j);
                         w2 == word
                             && pinyin_matches(p2, query, t9, false)
                             && !pinyin_first_syllable_exact(p2, query, t9)
@@ -846,7 +938,8 @@ impl ImeDict for StaticPinyinDict {
         }
 
         // Pass 4: remaining chars of exact syllables
-        for (i, &(py, chars)) in self.syllables.iter().enumerate() {
+        for i in exact_syls.clone() {
+            let (py, chars) = self.syllables.get(i);
             if !pinyin_matches(py, query, t9, true) {
                 continue;
             }
@@ -858,7 +951,8 @@ impl ImeDict for StaticPinyinDict {
                 if self.exact_phrase_has(query, t9, word)
                     || self.exact_first_char_has(query, t9, ch)
                     || self.prefix_phrase_has(query, t9, word, 2)
-                    || self.syllables[..i].iter().any(|&(p2, c2)| {
+                    || (exact_syls.start..i).any(|j| {
+                        let (p2, c2) = self.syllables.get(j);
                         pinyin_matches(p2, query, t9, true) && tail_contains(c2, ch)
                     })
                 {
@@ -869,33 +963,37 @@ impl ImeDict for StaticPinyinDict {
         }
 
         // Pass 5: remaining strict-prefix phrases (remaining exact-boundary first, then partial-boundary)
-        for (i, &(py, word)) in self.phrases.iter().enumerate().skip(a_resume) {
+        for i in a_resume..phr_len {
+            let (py, word) = self.phrases.get(i);
             if !pinyin_first_syllable_exact(py, query, t9) {
                 continue;
             }
             if self.exact_phrase_has(query, t9, word)
                 || (word.chars().count() == 1
                     && self.exact_any_char_has(query, t9, word.chars().next().unwrap()))
-                || self.phrases[..i]
-                    .iter()
-                    .any(|&(p2, w2)| w2 == word && pinyin_first_syllable_exact(p2, query, t9))
+                || (0..i).any(|j| {
+                    let (p2, w2) = self.phrases.get(j);
+                    w2 == word && pinyin_first_syllable_exact(p2, query, t9)
+                })
             {
                 continue;
             }
             push_cand!(word);
         }
-        for (i, &(py, word)) in self.phrases.iter().enumerate().skip(b_resume) {
+        for i in b_resume..phr_len {
+            let (py, word) = self.phrases.get(i);
             if !pinyin_matches(py, query, t9, false) || pinyin_first_syllable_exact(py, query, t9) {
                 continue;
             }
             if self.exact_phrase_has(query, t9, word)
                 || (word.chars().count() == 1
                     && self.exact_any_char_has(query, t9, word.chars().next().unwrap()))
-                || self
-                    .phrases
-                    .iter()
-                    .any(|&(pa, wa)| wa == word && pinyin_first_syllable_exact(pa, query, t9))
-                || self.phrases[..i].iter().any(|&(p2, w2)| {
+                || (0..phr_len).any(|j| {
+                    let (pa, wa) = self.phrases.get(j);
+                    wa == word && pinyin_first_syllable_exact(pa, query, t9)
+                })
+                || (0..i).any(|j| {
+                    let (p2, w2) = self.phrases.get(j);
                     w2 == word
                         && pinyin_matches(p2, query, t9, false)
                         && !pinyin_first_syllable_exact(p2, query, t9)
@@ -907,7 +1005,8 @@ impl ImeDict for StaticPinyinDict {
         }
 
         // Pass 6: first char of each strict-prefix syllable
-        for (i, &(py, chars)) in self.syllables.iter().enumerate() {
+        for i in prefix_syls.clone() {
+            let (py, chars) = self.syllables.get(i);
             if !pinyin_matches(py, query, t9, false) {
                 continue;
             }
@@ -916,9 +1015,10 @@ impl ImeDict for StaticPinyinDict {
                 if self.exact_any_char_has(query, t9, ch)
                     || self.exact_phrase_has(query, t9, word)
                     || self.prefix_phrase_has(query, t9, word, usize::MAX)
-                    || self.syllables[..i]
-                        .iter()
-                        .any(|&(p2, c2)| pinyin_matches(p2, query, t9, false) && c2.starts_with(ch))
+                    || (prefix_syls.start..i).any(|j| {
+                        let (p2, c2) = self.syllables.get(j);
+                        pinyin_matches(p2, query, t9, false) && c2.starts_with(ch)
+                    })
                 {
                     continue;
                 }
@@ -927,7 +1027,8 @@ impl ImeDict for StaticPinyinDict {
         }
 
         // Pass 7: remaining chars of strict-prefix syllables
-        for (i, &(py, chars)) in self.syllables.iter().enumerate() {
+        for i in prefix_syls.clone() {
+            let (py, chars) = self.syllables.get(i);
             if !pinyin_matches(py, query, t9, false) {
                 continue;
             }
@@ -940,7 +1041,8 @@ impl ImeDict for StaticPinyinDict {
                     || self.prefix_first_char_has(query, t9, ch)
                     || self.exact_phrase_has(query, t9, word)
                     || self.prefix_phrase_has(query, t9, word, usize::MAX)
-                    || self.syllables[..i].iter().any(|&(p2, c2)| {
+                    || (prefix_syls.start..i).any(|j| {
+                        let (p2, c2) = self.syllables.get(j);
                         pinyin_matches(p2, query, t9, false) && tail_contains(c2, ch)
                     })
                 {
@@ -952,14 +1054,15 @@ impl ImeDict for StaticPinyinDict {
 
         // Pass 8: phrase initials (简拼), e.g. "nh" -> "你好", "sb" -> "设备"
         if matched_idx == 0 && query.len() >= 2 {
-            for (i, &(py, word)) in self.phrases.iter().enumerate() {
+            for i in 0..phr_len {
+                let (py, word) = self.phrases.get(i);
                 if !initials_match(py, query, t9) {
                     continue;
                 }
-                if self.phrases[..i]
-                    .iter()
-                    .any(|&(p2, w2)| w2 == word && initials_match(p2, query, t9))
-                {
+                if (0..i).any(|j| {
+                    let (p2, w2) = self.phrases.get(j);
+                    w2 == word && initials_match(p2, query, t9)
+                }) {
                     continue;
                 }
                 push_cand!(word);
@@ -1009,8 +1112,16 @@ impl ImeDict for StaticPinyinDict {
 }
 
 /// Built-in 411-syllable Mandarin Pinyin/T9 dictionary + common phrases in `.rodata`.
-pub const DEFAULT_PINYIN_DICT: StaticPinyinDict =
-    StaticPinyinDict::with_syllables(DEFAULT_PHRASES, DEFAULT_SYLLABLES);
+pub const DEFAULT_PINYIN_DICT: StaticPinyinDict = StaticPinyinDict {
+    phrases: DictSource::Packed {
+        entries: DEFAULT_PHRASES,
+        sorted_keys: false,
+    },
+    syllables: DictSource::Packed {
+        entries: DEFAULT_SYLLABLES,
+        sorted_keys: true,
+    },
+};
 
 // ---------------------------------------------------------------------------
 // 3. ImeState — Multi-mode keyboard state machine
@@ -1373,7 +1484,7 @@ impl ImeState {
     /// Lookup the widget-local rectangle of the keycap or candidate chip matching `label`.
     pub fn key_rect(&self, dict: &impl ImeDict, size: Size, label: &str) -> Option<Rect> {
         let mut found = None;
-        let _ = emit_keyboard_layout(self, dict, size, |btn| {
+        let _ = emit_keyboard_layout(self, dict, size, None, |btn| {
             if found.is_none() && btn.label == label {
                 found = Some(btn.rect);
             }
@@ -1400,7 +1511,7 @@ pub fn text_box<const CAP: usize>(
     key: Key,
     editor: &FixedTextEditor<CAP>,
     placeholder: &str,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     text_box_with_focus(ui, key, editor, placeholder, true, theme)
 }
@@ -1413,8 +1524,9 @@ pub fn text_box_with_focus<const CAP: usize>(
     editor: &FixedTextEditor<CAP>,
     placeholder: &str,
     active: bool,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     let text_ref = if editor.is_empty() {
         ui.text_dyn(placeholder)?
     } else {
@@ -1575,8 +1687,9 @@ pub fn soft_keyboard(
     key: Key,
     state: &ImeState,
     height: u16,
-    theme: Theme,
+    theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    let theme = theme.borrow();
     ui.custom(
         key,
         NodeProps {
@@ -1634,6 +1747,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     state: &'a ImeState,
     dict: &'a D,
     size: Size,
+    hit_y: Option<i32>,
     mut emit: impl FnMut(HitButton<'a>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let w = size.width as i32;
@@ -1655,9 +1769,14 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     } else {
         state.mode
     };
+    let include_top = hit_y.is_none_or(|y| y <= bar_y + bar_h);
     let mut cands = [""; MAX_CANDS_SHOWN];
     let query = state.code();
-    let has_cands = if D::SUPPORTS_CJK && !query.is_empty() && effective_mode.is_chinese() {
+    let has_cands = if include_top
+        && D::SUPPORTS_CJK
+        && !query.is_empty()
+        && effective_mode.is_chinese()
+    {
         let offset = usize::from(state.page) * MAX_CANDS_SHOWN;
         let (cnt, has_more, _) =
             dict.query_with_prefix(query, effective_mode == InputMode::ZhT9, offset, &mut cands);
@@ -1707,7 +1826,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
         false
     };
 
-    if !has_cands {
+    if include_top && !has_cands {
         const CJK_TABS: [(InputMode, &str); 5] = [
             (InputMode::ZhPinyin, "Pin"),
             (InputMode::ZhT9, "T9"),
@@ -2114,7 +2233,7 @@ pub fn paint_soft_keyboard<D: ImeDict>(
     } else {
         4
     };
-    emit_keyboard_layout(state, dict, sz, |btn| {
+    emit_keyboard_layout(state, dict, sz, None, |btn| {
         let is_pressed = state.pressed_action == Some(btn.action);
         let (bg, fg, border) = if is_pressed {
             (theme.focus, theme.colors.background, Some(theme.focus))
@@ -2156,7 +2275,7 @@ pub fn soft_keyboard_on_pointer<'a, D: ImeDict>(
     ev: PointerEvent,
 ) -> ImeEvent<'a> {
     let mut hit: Option<HitAction> = None;
-    let _ = emit_keyboard_layout(state, dict, ev.size, |btn| {
+    let _ = emit_keyboard_layout(state, dict, ev.size, Some(ev.local.y), |btn| {
         if hit.is_none() && btn.rect.contains_point(ev.local) {
             hit = Some(btn.action);
         }

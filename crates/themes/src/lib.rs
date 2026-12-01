@@ -13,8 +13,10 @@ pub mod md1;
 pub mod md2;
 pub mod md3;
 pub mod mono;
+#[cfg(feature = "showcase")]
 pub mod showcase;
 
+#[cfg(feature = "showcase")]
 pub use showcase::{ShowcaseModel, ShowcaseMsg, ShowcasePage, ThemeShowcaseApp};
 
 use liuli::prelude::*;

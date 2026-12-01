@@ -264,8 +264,9 @@ impl PullToRefresh {
         label_key: Key,
         idle_text: TextRef,
         refreshing_text: TextRef,
-        theme: crate::Theme,
+        theme: impl core::borrow::Borrow<crate::Theme>,
     ) -> Result<(), BuildError> {
+        let theme = theme.borrow();
         let h = self.pull_px();
         if h == 0 && !self.refreshing {
             return Ok(());

@@ -11,9 +11,10 @@ liuli = { workspace = true, features = ["mono-design-system"] }
 liuli-widgets = { version = "=1.0.0", path = "../widgets", features = ["mono-design-system"] }
 
 [features]
-default = ["surfaces", "layers"]
+default = ["surfaces", "layers", "showcase"]
 surfaces = ["liuli/surfaces", "liuli-widgets/surfaces"]
 layers = ["surfaces", "liuli/layers"]
+showcase = []
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "design-system", "layers"] }

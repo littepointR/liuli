@@ -188,11 +188,12 @@ const fn push_bits(buf: &mut [u8; 100], bi: &mut usize, val: u32, width: usize) 
     }
 }
 
-/// Zero-heap ISO/IEC 18004 QR Code matrix (`Version 1..=4`, `21x21 .. 33x33` modules, `139 B`).
+/// Zero-heap ISO/IEC 18004 QR Code matrix (`Version 1..=4`, `21x21 .. 33x33` modules, `144 B`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct QrCode {
     version: u8,
     size: u8,
+    rev: u32,
     modules: [u8; 137],
 }
 
@@ -222,15 +223,9 @@ impl QrCode {
     }
 
     /// Derive a stable 32-bit revision tag for retained `NodeKind::Custom` updates.
+    #[inline]
     pub const fn revision(&self) -> u32 {
-        let mut h = 0x811c_9dc5u32 ^ (self.size as u32);
-        let mut i = 0usize;
-        while i < self.modules.len() {
-            h ^= self.modules[i] as u32;
-            h = h.wrapping_mul(0x0100_0193);
-            i += 1;
-        }
-        if h == 0 { 1 } else { h }
+        self.rev
     }
 
     /// Encode UTF-8 / binary `payload` into a `Version 1..=4` QR matrix with zero heap allocation.
@@ -460,9 +455,19 @@ impl QrCode {
             y += 1;
         }
 
+        let mut h = 0x811c_9dc5u32 ^ (spec.size as u32);
+        let mut i = 0usize;
+        while i < packed.len() {
+            h ^= packed[i] as u32;
+            h = h.wrapping_mul(0x0100_0193);
+            i += 1;
+        }
+        let rev = if h == 0 { 1 } else { h };
+
         Some(Self {
             version: spec.version,
             size: spec.size,
+            rev,
             modules: packed,
         })
     }
@@ -651,29 +656,28 @@ pub fn paint_qr_code(
     let oy = ((sz.height.saturating_sub(matrix_px)) / 2) as i32;
     let _ = eff_q;
 
-    for row in 0..qr.size() {
-        let mut col = 0u8;
-        let y = oy + i32::from(row) * (scale as i32);
-        while col < qr.size() {
-            if !qr.module(col, row) {
-                col += 1;
-                continue;
+    let rows_per_chunk = (168u8 / qr.size()).max(1);
+    let mut row0 = 0u8;
+    while row0 < qr.size() {
+        let rows = (qr.size() - row0).min(rows_per_chunk);
+        let mut bits = [0u8; 21];
+        for r in 0..rows {
+            for col in 0..qr.size() {
+                if qr.module(col, row0 + r) {
+                    let idx = usize::from(r) * usize::from(qr.size()) + usize::from(col);
+                    bits[idx >> 3] |= 1u8 << (idx & 7);
+                }
             }
-            let start = col;
-            while col < qr.size() && qr.module(col, row) {
-                col += 1;
-            }
-            let run = u32::from(col - start);
-            canvas.fill(
-                Rect::new(
-                    ox + i32::from(start) * (scale as i32),
-                    y,
-                    run * scale,
-                    scale,
-                ),
-                fg,
-            )?;
         }
+        canvas.bit_matrix_chunk(
+            Point::new(ox, oy + i32::from(row0) * (scale as i32)),
+            qr.size(),
+            rows,
+            scale.min(u32::from(u8::MAX)) as u8,
+            fg,
+            bits,
+        )?;
+        row0 += rows;
     }
     Ok(())
 }
