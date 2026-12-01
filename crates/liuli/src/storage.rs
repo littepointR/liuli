@@ -8,21 +8,21 @@ use liuli_core::view::DraftTree;
 pub const CMD_BUFFERS: usize = if cfg!(feature = "layers") { 2 } else { 1 };
 
 pub struct Storage {
-    pub trees: [RetainedTree; 2],
-    pub active_tree_idx: u8,
-    pub cmds: [CommandList; CMD_BUFFERS],
-    pub active_cmd_idx: u8,
-    pub draft: DraftTree,
-    pub damage: DamageSet,
-    pub cand_damage: DamageSet,
-    pub anims: AnimPool,
+    pub(crate) trees: [RetainedTree; 2],
+    pub(crate) active_tree_idx: u8,
+    pub(crate) cmds: [CommandList; CMD_BUFFERS],
+    pub(crate) active_cmd_idx: u8,
+    pub(crate) draft: DraftTree,
+    pub(crate) damage: DamageSet,
+    pub(crate) cand_damage: DamageSet,
+    pub(crate) anims: AnimPool,
     pub(crate) cand_anims: AnimPool,
-    pub focus: FocusState,
+    pub(crate) focus: FocusState,
     #[cfg(liuli_pointer)]
-    pub pointer: PointerState,
+    pub(crate) pointer: PointerState,
     #[cfg(liuli_repeat)]
-    pub repeat: RepeatState,
-    pub clock: ClockTracker,
+    pub(crate) repeat: RepeatState,
+    pub(crate) clock: ClockTracker,
 }
 
 impl Storage {
@@ -141,6 +141,11 @@ impl Storage {
         self.clock = ClockTracker::ZERO;
     }
 
+    #[cfg(feature = "inspector")]
+    pub fn enable_inspection(&mut self) {
+        self.draft.enable_inspection();
+    }
+
     #[inline]
     pub fn active_tree(&self) -> &RetainedTree {
         &self.trees[self.active_tree_idx as usize]
@@ -149,6 +154,19 @@ impl Storage {
     #[inline]
     pub fn active_cmds(&self) -> &CommandList {
         &self.cmds[self.active_cmd_idx as usize]
+    }
+
+    #[inline]
+    pub(crate) fn tree_pair_mut(
+        trees: &mut [RetainedTree; 2],
+        active_idx: u8,
+    ) -> (&RetainedTree, &mut RetainedTree) {
+        let (pair_a, pair_b) = trees.split_at_mut(1);
+        if active_idx == 0 {
+            (&pair_a[0], &mut pair_b[0])
+        } else {
+            (&pair_b[0], &mut pair_a[0])
+        }
     }
 }
 
@@ -209,9 +227,10 @@ const OPT_IN_FEATURE_BUDGET: usize = {
     let layout_extras = if cfg!(any(
         feature = "overlays",
         feature = "interactions",
-        feature = "layout-plus"
+        feature = "layout-plus",
+        feature = "widget-behaviors"
     )) {
-        liuli_core::part_style::MAX_LAYOUT_EXTRAS * 2 * 28
+        liuli_core::part_style::MAX_LAYOUT_EXTRAS * 2 * 48
     } else {
         0
     };

@@ -132,7 +132,7 @@ impl BarLayout {
             .filter(|&i| tree.nodes[usize::from(i)].kind == NodeKind::Tab)
             .map(|i| {
                 let n = &tree.nodes[usize::from(i)];
-                let max = tree.layout_extras.get(n.key).max_w;
+                let max = tree.layout_extras.get(usize::from(i)).max_w;
                 if max == 0 {
                     u32::MAX
                 } else {
@@ -196,8 +196,8 @@ impl BarLayout {
         while let Some(i) = child {
             child = next_visible_sibling(tree, i);
             let size = child_outer_size(tree, i);
+            let extra = tree.pools.layout_extras.get(i as usize);
             let n = &mut tree.nodes[i as usize];
-            let extra = tree.layout_extras.get(n.key);
             if n.kind == NodeKind::Tab {
                 let (x, row, w) = if self.columns > 0 {
                     let col = ordinal % self.columns;

@@ -404,31 +404,39 @@ impl<T> EgDisplaySink<T> {
     }
 }
 
+pub(crate) fn flush_eg_rect<T: DrawTarget<Color = Rgb565>>(
+    target: &mut T,
+    rect: Rect,
+    pixels: &[u16],
+) -> Result<(), T::Error> {
+    let target_bb = Rect::from_eg(target.bounding_box());
+    let phys_rect = rect.translate(target_bb.x, target_bb.y);
+    let vis_phys = phys_rect.intersect(target_bb);
+    if vis_phys.is_empty() {
+        return Ok(());
+    }
+
+    let skip_x = (vis_phys.x - phys_rect.x) as usize;
+    let skip_y = (vis_phys.y - phys_rect.y) as usize;
+    let stride = rect.w as usize;
+    let vis_w = vis_phys.w as usize;
+    let vis_h = vis_phys.h as usize;
+
+    let color_iter = (0..vis_h).flat_map(|ry| {
+        let row_start = (skip_y + ry) * stride + skip_x;
+        pixels[row_start..row_start + vis_w]
+            .iter()
+            .map(|&w| u16_to_rgb565(w))
+    });
+
+    target.fill_contiguous(&vis_phys.to_eg(), color_iter)
+}
+
 impl<T: DrawTarget<Color = Rgb565>> DisplaySink for EgDisplaySink<T> {
     type Error = T::Error;
 
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
-        let target_bb = Rect::from_eg(self.0.bounding_box());
-        let phys_rect = rect.translate(target_bb.x, target_bb.y);
-        let vis_phys = phys_rect.intersect(target_bb);
-        if vis_phys.is_empty() {
-            return Ok(());
-        }
-
-        let skip_x = (vis_phys.x - phys_rect.x) as usize;
-        let skip_y = (vis_phys.y - phys_rect.y) as usize;
-        let stride = rect.w as usize;
-        let vis_w = vis_phys.w as usize;
-        let vis_h = vis_phys.h as usize;
-
-        let color_iter = (0..vis_h).flat_map(|ry| {
-            let row_start = (skip_y + ry) * stride + skip_x;
-            pixels[row_start..row_start + vis_w]
-                .iter()
-                .map(|&w| u16_to_rgb565(w))
-        });
-
-        self.0.fill_contiguous(&vis_phys.to_eg(), color_iter)
+        flush_eg_rect(&mut self.0, rect, pixels)
     }
 }
 

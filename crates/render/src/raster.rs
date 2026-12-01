@@ -9,10 +9,10 @@ use liuli_core::view::{
     EllipsisMode, FontId, IconKind, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags,
 };
 use liuli_text::{
-    FontProvider, FontSet, GlyphEncoding, GlyphFormat, LayoutEvent, LineDecor, ProviderLayoutEvent,
-    ProviderLayoutStyle, TextLayoutOptions, TextLayoutStyle, a2_pixel, blend_rgb565_a4_u16,
-    blend_rgb565_a8_u16, blend_rgb565_lcd_a4_u16, gamma_remap_a4, gamma_remap_a8, lcd_rgb_pixel,
-    visit_layout_events_provider, visit_layout_events_styled,
+    FontProvider, FontSet, GlyphEncoding, GlyphFormat, LineDecor, ProviderLayoutEvent,
+    ProviderLayoutStyle, TextLayoutOptions, a2_pixel, blend_rgb565_a4_u16, blend_rgb565_a8_u16,
+    blend_rgb565_lcd_a4_u16, gamma_remap_a4, gamma_remap_a8, lcd_rgb_pixel,
+    visit_layout_events_provider,
 };
 
 use crate::band::BandTarget;
@@ -199,19 +199,7 @@ where
     R: SceneResources + ?Sized,
 {
     let mut accel = crate::accel::SoftAccel;
-    match render_range(
-        target,
-        cmds,
-        resources,
-        blend,
-        &mut accel,
-        &mut LegacyTextSource {
-            fonts,
-            glyphs: &mut liuli_text::storage::InlinePixels,
-        },
-        0..cmds.count,
-        cmds.root_bg,
-    ) {
+    match render_band_with_provider_accel(target, cmds, resources, fonts, blend, &mut accel) {
         Ok(count) => count,
         Err(err) => match err {
             GlyphReadError::Source(never) => match never {},
@@ -232,19 +220,7 @@ where
     R: SceneResources + ?Sized,
     A: crate::accel::DrawAccel,
 {
-    match render_range(
-        target,
-        cmds,
-        resources,
-        blend_solid,
-        accel,
-        &mut LegacyTextSource {
-            fonts,
-            glyphs: &mut liuli_text::storage::InlinePixels,
-        },
-        0..cmds.count,
-        cmds.root_bg,
-    ) {
+    match render_band_with_provider_accel(target, cmds, resources, fonts, blend_solid, accel) {
         Ok(count) => count,
         Err(err) => match err {
             GlyphReadError::Source(never) => match never {},
@@ -259,37 +235,13 @@ pub enum GlyphReadError<E> {
     Short { needed: usize, actual: usize },
 }
 
-pub fn render_band_with_pixels<'f, R, G: liuli_text::storage::GlyphPixels>(
-    target: &mut BandTarget<'_>,
-    cmds: &CommandList,
-    resources: &R,
-    fonts: &FontSet<'f>,
-    blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
-    glyphs: &mut G,
-) -> Result<u32, GlyphReadError<G::Error>>
-where
-    R: SceneResources + ?Sized,
-{
-    let mut accel = crate::accel::SoftAccel;
-    render_range(
-        target,
-        cmds,
-        resources,
-        blend,
-        &mut accel,
-        &mut LegacyTextSource { fonts, glyphs },
-        0..cmds.count,
-        cmds.root_bg,
-    )
-}
-
 pub fn render_band_with_provider<R, F: FontProvider>(
     target: &mut BandTarget<'_>,
     cmds: &CommandList,
     resources: &R,
     fonts: &F,
     blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
-) -> Result<u32, F::Error>
+) -> Result<u32, GlyphReadError<F::Error>>
 where
     R: SceneResources + ?Sized,
 {
@@ -310,7 +262,7 @@ pub fn render_band_with_provider_accel<R, F: FontProvider>(
     fonts: &F,
     blend: impl Fn(&mut [u16], Rgb565, u8) + Copy,
     accel: &mut impl crate::accel::DrawAccel,
-) -> Result<u32, F::Error>
+) -> Result<u32, GlyphReadError<F::Error>>
 where
     R: SceneResources + ?Sized,
 {
@@ -351,152 +303,12 @@ trait BandTextSource {
     ) -> Result<(), Self::Error>;
 }
 
-struct LegacyTextSource<'a, 'f, G> {
-    fonts: &'a FontSet<'f>,
-    glyphs: &'a mut G,
-}
-
-impl<G: liuli_text::storage::GlyphPixels> BandTextSource for LegacyTextSource<'_, '_, G> {
-    type Error = GlyphReadError<G::Error>;
-
-    fn begin_band(&mut self, band: Rect) {
-        self.glyphs.begin_band(band);
-    }
-
-    fn draw_text(
-        &mut self,
-        target: &mut BandTarget<'_>,
-        band_rect: Rect,
-        stride: usize,
-        width_limit_clip: Rect,
-        pos: Point,
-        s: &str,
-        fg_raw: u16,
-        wrap_width: u32,
-        max_lines: u8,
-        ellipsis: EllipsisMode,
-        font_id: FontId,
-        align: TextAlign,
-        style: TextStyleFlags,
-        letter_spacing: i8,
-        line_spacing: i8,
-        vis_y: Option<(i32, i32)>,
-    ) -> Result<(), Self::Error> {
-        let font = self.fonts.get(font_id);
-        let fallback_face = self.fonts.fallback();
-        let draw_decor = style.underline() || style.strikethrough();
-        let perceptual = style.gamma() == TextGamma::Perceptual;
-        let subpixel = style.subpixel();
-        let mut resource_error: Option<Self::Error> = None;
-
-        visit_layout_events_styled(
-            font,
-            s,
-            TextLayoutOptions {
-                max_width: wrap_width,
-                max_lines,
-                ellipsis: ellipsis.is_enabled(),
-                align,
-            },
-            TextLayoutStyle {
-                wrap: style.wrap(),
-                letter_spacing,
-                line_spacing,
-                fallback: fallback_face,
-                vis_y,
-                ellipsis_mode: Some(ellipsis),
-            },
-            |ev| match ev {
-                LayoutEvent::Glyph(pg) => {
-                    if resource_error.is_some() {
-                        return;
-                    }
-                    let gx = pos.x.saturating_add(pg.x);
-                    let gy = pos.y.saturating_add(pg.y);
-                    let gw = pg.glyph.metrics.width;
-                    let gh = pg.glyph.metrics.height;
-                    if gw == 0 || gh == 0 {
-                        return;
-                    }
-                    let g_rect = Rect::new(gx, gy, gw as u32, gh as u32);
-                    let vis = g_rect.intersect(width_limit_clip);
-                    if vis.is_empty() {
-                        return;
-                    }
-                    let data = if pg.from_fallback {
-                        pg.glyph.data
-                    } else {
-                        match self.glyphs.pixels(font_id, pg.glyph) {
-                            Ok(bytes) => {
-                                let needed = if pg.encoding == GlyphEncoding::Rle {
-                                    1
-                                } else {
-                                    pg.format.row_bytes(gw)
-                                        * usize::from(gh)
-                                        * usize::from(font.subpixel_phases())
-                                };
-                                if bytes.len() < needed {
-                                    resource_error = Some(GlyphReadError::Short {
-                                        needed,
-                                        actual: bytes.len(),
-                                    });
-                                    return;
-                                }
-                                bytes
-                            }
-                            Err(e) => {
-                                resource_error = Some(GlyphReadError::Source(e));
-                                return;
-                            }
-                        }
-                    };
-                    blit_decoded_glyph(
-                        target,
-                        band_rect,
-                        stride,
-                        vis,
-                        gx,
-                        gy,
-                        gw,
-                        gh,
-                        pg.phase,
-                        pg.format,
-                        pg.encoding,
-                        subpixel,
-                        fg_raw,
-                        perceptual,
-                        data,
-                    );
-                }
-                LayoutEvent::Line(dec) => {
-                    if resource_error.is_none() && draw_decor {
-                        draw_line_decor(
-                            target,
-                            pos,
-                            width_limit_clip,
-                            band_rect,
-                            stride,
-                            fg_raw,
-                            style,
-                            dec,
-                        );
-                    }
-                }
-            },
-        );
-        if let Some(e) = resource_error {
-            return Err(e);
-        }
-        Ok(())
-    }
-}
-
 struct ProviderTextSource<'a, F> {
     fonts: &'a F,
 }
 
 impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
-    type Error = F::Error;
+    type Error = GlyphReadError<F::Error>;
 
     fn begin_band(&mut self, band: Rect) {
         self.fonts.begin_band(band);
@@ -524,7 +336,7 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
         let draw_decor = style.underline() || style.strikethrough();
         let perceptual = style.gamma() == TextGamma::Perceptual;
         let subpixel = style.subpixel();
-        let mut fetch_err: Option<F::Error> = None;
+        let mut resource_error: Option<Self::Error> = None;
 
         visit_layout_events_provider(
             self.fonts,
@@ -545,7 +357,7 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
             },
             |ev| match ev {
                 ProviderLayoutEvent::Glyph(pg) => {
-                    if fetch_err.is_some() {
+                    if resource_error.is_some() {
                         return;
                     }
                     let gx = pos.x.saturating_add(pg.x);
@@ -565,17 +377,31 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
                         pg.from_fallback,
                         pg.metrics,
                         |data, enc| {
+                            let needed = if enc == GlyphEncoding::Rle {
+                                1
+                            } else {
+                                pg.format.row_bytes(gw)
+                                    * usize::from(gh)
+                                    * usize::from(pg.phases.max(1))
+                            };
+                            if data.len() < needed {
+                                resource_error = Some(GlyphReadError::Short {
+                                    needed,
+                                    actual: data.len(),
+                                });
+                                return;
+                            }
                             blit_decoded_glyph(
                                 target, band_rect, stride, vis, gx, gy, gw, gh, pg.phase,
                                 pg.format, enc, subpixel, fg_raw, perceptual, data,
                             );
                         },
                     ) {
-                        fetch_err = Some(e);
+                        resource_error = Some(GlyphReadError::Source(e));
                     }
                 }
                 ProviderLayoutEvent::Line(dec) => {
-                    if fetch_err.is_none() && draw_decor {
+                    if resource_error.is_none() && draw_decor {
                         draw_line_decor(
                             target,
                             pos,
@@ -589,8 +415,9 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
                     }
                 }
             },
-        )?;
-        if let Some(e) = fetch_err {
+        )
+        .map_err(GlyphReadError::Source)?;
+        if let Some(e) = resource_error {
             return Err(e);
         }
         Ok(())

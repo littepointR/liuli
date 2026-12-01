@@ -419,15 +419,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::view::ViewDraft;
+    use crate::node::ScenePools;
+    use crate::view::DraftTree;
     #[test]
     fn custom_container_rejects_first_visible_child_above_its_budget() {
         use crate::capacity::{MAX_CUSTOM_CHILDREN, MAX_NODES};
         if MAX_CUSTOM_CHILDREN + 3 > MAX_NODES {
             return;
         }
-        let mut draft = ViewDraft::new();
-        let mut builder = ViewBuilder::new(&mut draft);
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
+        let mut builder = ViewBuilder::new(&mut draft, &mut pools);
         let result = builder.root(Key(0), NodeProps::new(), |ui| {
             ui.custom_container(Key(1), NodeProps::new(), |c| {
                 for i in 0..=MAX_CUSTOM_CHILDREN {

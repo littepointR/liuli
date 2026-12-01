@@ -493,16 +493,73 @@ pub(crate) const OVERLAY_POOL: usize =
     };
 pub(crate) const HAS_OVERLAY_POOL: bool = OVERLAY_POOL > 0;
 
-pub struct RetainedTree {
+/// All auxiliary per-node scene pools decoupled from node slot stability.
+pub struct ScenePools {
     pub(crate) curves: crate::view::CurvePalette,
     pub effects: crate::effects::Effects,
     pub part_styles: crate::part_style::PartStyles,
     pub layout_extras: crate::part_style::LayoutExtras,
-    pub(crate) text_geometry: TextGeometry,
-    pub nodes: [RetainedNode; MAX_NODES],
     pub text_buf: [u8; MAX_TEXT_BYTES],
     pub text_len: u16,
     pub sparklines: SparklinePool,
+}
+
+impl ScenePools {
+    pub const ZERO: Self = Self {
+        curves: [None; crate::capacity::MAX_ANIMATIONS],
+        effects: crate::effects::Effects::EMPTY,
+        part_styles: crate::part_style::PartStyles::EMPTY,
+        layout_extras: crate::part_style::LayoutExtras::EMPTY,
+        text_buf: [0; MAX_TEXT_BYTES],
+        text_len: 0,
+        sparklines: SparklinePool::ZERO,
+    };
+
+    pub const fn new() -> Self {
+        Self::ZERO
+    }
+
+    pub fn reset(&mut self) {
+        self.text_len = 0;
+        self.sparklines.reset();
+        self.effects = crate::effects::Effects::EMPTY;
+        self.curves = [None; crate::capacity::MAX_ANIMATIONS];
+        self.part_styles = crate::part_style::PartStyles::EMPTY;
+        self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
+    }
+
+    pub fn text_str(&self, text: TextRef) -> &str {
+        match text {
+            TextRef::Static(s) => s,
+            TextRef::Dynamic(r) => {
+                let start = r.start as usize;
+                let end = start.saturating_add(r.len as usize);
+                if end <= self.text_len as usize {
+                    core::str::from_utf8(&self.text_buf[start..end]).unwrap_or("")
+                } else {
+                    ""
+                }
+            }
+        }
+    }
+
+    pub(crate) fn remap_bindings_in_place(&mut self, draft_to_cand: &[crate::capacity::RawSlot]) {
+        self.part_styles.remap_bindings_in_place(draft_to_cand);
+        self.effects.remap_bindings_in_place(draft_to_cand);
+        self.layout_extras.remap_bindings_in_place(draft_to_cand);
+    }
+}
+
+impl Default for ScenePools {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub struct RetainedTree {
+    pub pools: ScenePools,
+    pub(crate) text_geometry: TextGeometry,
+    pub nodes: [RetainedNode; MAX_NODES],
     pub root: SlotLink,
     pub modal: SlotLink,
     pub overlays: [SlotLink; OVERLAY_POOL],
@@ -518,20 +575,35 @@ pub struct RetainedTree {
     pub generation_hwm: [u32; MAX_NODES],
 }
 
+impl core::ops::Deref for RetainedTree {
+    type Target = ScenePools;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.pools
+    }
+}
+
+impl core::ops::DerefMut for RetainedTree {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.pools
+    }
+}
+
 impl RetainedTree {
     #[cfg(any(feature = "overlays", feature = "layout-plus"))]
     #[inline]
-    pub(crate) fn child_effective_z(&self, parent_kind: NodeKind, cn: &RetainedNode) -> i16 {
+    pub(crate) fn child_effective_z(&self, parent_kind: NodeKind, slot: usize) -> i16 {
         #[cfg(feature = "overlays")]
-        let explicit = self.layout_extras.z_index(cn.key);
+        let explicit = self.layout_extras.z_index(slot);
         #[cfg(not(feature = "overlays"))]
         let explicit = 0i8;
         #[cfg(feature = "layout-plus")]
-        if explicit == 0 && parent_kind == NodeKind::ScrollY && self.layout_extras.is_sticky(cn.key)
-        {
+        if explicit == 0 && parent_kind == NodeKind::ScrollY && self.layout_extras.is_sticky(slot) {
             return 1;
         }
-        let _ = parent_kind;
+        let _ = (parent_kind, slot);
         i16::from(explicit)
     }
 
@@ -605,6 +677,13 @@ impl RetainedTree {
             })
     }
 
+    pub fn surface_style(&self, key: Key) -> crate::effects::SurfaceStyle {
+        self.find_slot_by_key(key)
+            .map_or(crate::effects::SurfaceStyle::FLAT, |i| {
+                self.effects.get(usize::from(i))
+            })
+    }
+
     /// Focus geometry in layout coordinates before ancestor projections. Includes the resolved
     /// part, available clearance and outer bounds used for damage and painting.
     pub fn focus_outline(&self, key: Key) -> Option<crate::composition::FocusOutline> {
@@ -615,7 +694,7 @@ impl RetainedTree {
         }
         Some(node.focus_outline(
             self.part_styles.get(slot),
-            &self.effects.get(key),
+            &self.effects.get(slot),
             node.clip_rect,
         ))
     }
@@ -632,54 +711,36 @@ impl RetainedTree {
         } else {
             n.visible_rect
         };
-        for &(key, style) in self.effects.iter() {
-            let Some(shadow) = style.shadow else { continue };
-            let caster = if key == n.key {
-                n
-            } else if style
-                .composition
-                .is_some_and(|c| c.shadow_source == crate::composition::ShadowSource::Content)
+        if n.props.visible() {
+            let style = self.effects.get(i);
+            output = output.union(
+                crate::effects::effect_ink_bounds(n.layout_rect, &style).intersect(n.clip_rect),
+            );
+        }
+        let (slots, styles) = self.effects.slots_and_styles();
+        for (&slot, &style) in slots.iter().zip(styles) {
+            let caster_idx = usize::from(slot);
+            if caster_idx == i
+                || !style
+                    .composition
+                    .is_some_and(|c| c.shadow_source == crate::composition::ShadowSource::Content)
             {
-                let Some(slot) = self.find_slot_by_key(key) else {
-                    continue;
-                };
-                if !self.is_descendant_of(i as u16, slot) {
-                    continue;
-                }
-                &self.nodes[usize::from(slot)]
-            } else {
                 continue;
-            };
+            }
+            if !self.is_descendant_of(i as u16, u16::from(slot)) {
+                continue;
+            }
+            let caster = &self.nodes[caster_idx];
             if caster.props.visible() {
-                if let Some(layer) = style.layer()
-                    && layer.scale_permille != 1000
-                {
-                    output = output.union(
-                        layer
-                            .output_bounds(caster.layout_rect)
-                            .intersect(caster.clip_rect),
-                    );
-                }
-                let eff_shadow = if style.press_depth.is_enabled() && style.press_depth.is_lift() {
-                    shadow.apply_press_depth(15, style.press_depth)
-                } else {
-                    shadow
-                };
                 output = output.union(
-                    eff_shadow
-                        .bounds(caster.layout_rect)
+                    crate::effects::effect_ink_bounds(caster.layout_rect, &style)
                         .intersect(caster.clip_rect),
                 );
-                #[cfg(feature = "surfaces")]
-                if let Some(amb) = style.ambient_shadow {
-                    output =
-                        output.union(amb.bounds(caster.layout_rect).intersect(caster.clip_rect));
-                }
             }
         }
         #[cfg(feature = "interactions")]
         {
-            let overflow = self.layout_extras.paint_overflow(n.key);
+            let overflow = self.layout_extras.paint_overflow(i);
             if overflow > 0 {
                 output = output.union(
                     n.layout_rect
@@ -733,7 +794,20 @@ impl RetainedTree {
             if !n.occupied {
                 continue;
             }
-            if n.motion.state() != MotionState::None {
+            #[cfg(feature = "widget-behaviors")]
+            let has_custom_channels = if self.layout_extras.has_custom_targets(i) {
+                let damage = self.style_bounds(i);
+                for ch in 0..3u8 {
+                    anims.update_rect(n.key, AnimProp::custom(ch), damage);
+                }
+                true
+            } else {
+                false
+            };
+            #[cfg(not(feature = "widget-behaviors"))]
+            let has_custom_channels = false;
+
+            if n.motion.state() != MotionState::None && !has_custom_channels {
                 let target = n.motion_target(focused == Some(i as u16));
                 // Once a drag wins, the slider must track the finger and losing buttons must release immediately.
                 let direct = match (capture, n.motion.state()) {
@@ -915,15 +989,9 @@ impl RetainedTree {
     }
 
     pub const ZERO: Self = Self {
-        effects: crate::effects::Effects::EMPTY,
-        curves: [None; crate::capacity::MAX_ANIMATIONS],
-        part_styles: crate::part_style::PartStyles::EMPTY,
-        layout_extras: crate::part_style::LayoutExtras::EMPTY,
+        pools: ScenePools::ZERO,
         text_geometry: TextGeometry::EMPTY,
         nodes: [RetainedNode::EMPTY; MAX_NODES],
-        text_buf: [0; MAX_TEXT_BYTES],
-        text_len: 0,
-        sparklines: SparklinePool::ZERO,
         root: SlotLink::NONE,
         modal: SlotLink::NONE,
         overlays: [SlotLink::NONE; OVERLAY_POOL],
@@ -944,12 +1012,7 @@ impl RetainedTree {
     }
 
     pub fn reset_pools(&mut self) {
-        self.text_len = 0;
-        self.sparklines.reset();
-        self.effects = crate::effects::Effects::EMPTY;
-        self.curves = [None; crate::capacity::MAX_ANIMATIONS];
-        self.part_styles = crate::part_style::PartStyles::EMPTY;
-        self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
+        self.pools.reset();
     }
 
     pub fn reset_nodes_preserving_pools(&mut self) {
@@ -985,21 +1048,6 @@ impl RetainedTree {
     pub fn reset(&mut self) {
         self.reset_pools();
         self.reset_nodes_preserving_pools();
-    }
-
-    pub fn text_str(&self, text: TextRef) -> &str {
-        match text {
-            TextRef::Static(s) => s,
-            TextRef::Dynamic(r) => {
-                let start = r.start as usize;
-                let end = start.saturating_add(r.len as usize);
-                if end <= self.text_len as usize {
-                    core::str::from_utf8(&self.text_buf[start..end]).unwrap_or("")
-                } else {
-                    ""
-                }
-            }
-        }
     }
 
     pub fn find_slot_by_key(&self, key: Key) -> Option<u16> {

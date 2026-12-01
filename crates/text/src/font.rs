@@ -1298,86 +1298,35 @@ impl<S: FontFace> liuli_core::layout::TextMeasurer for HybridFontSet<'_, S> {
         FontProvider::ascent(self, font).max(0) as u16
     }
 
-    fn measure_text(
+    fn measure(
         &self,
-        font: FontId,
         text: &str,
-        max_width: u32,
-        max_lines: u8,
-        ellipsis: bool,
-        align: liuli_core::view::TextAlign,
-    ) -> liuli_core::layout::TextMeasureOut {
-        self.measure_text_styled(
-            font,
-            text,
-            max_width,
-            max_lines,
-            ellipsis,
-            align,
-            liuli_core::view::WrapMode::Char,
-            0,
-            0,
-        )
-    }
-
-    fn measure_text_styled(
-        &self,
-        font: FontId,
-        text: &str,
-        max_width: u32,
-        max_lines: u8,
-        ellipsis: bool,
-        align: liuli_core::view::TextAlign,
-        wrap: liuli_core::view::WrapMode,
-        letter_spacing: i8,
-        line_spacing: i8,
-    ) -> liuli_core::layout::TextMeasureOut {
-        self.measure_text_full(
-            font,
-            text,
-            max_width,
-            max_lines,
-            liuli_core::view::EllipsisMode::from_bool(ellipsis),
-            align,
-            wrap,
-            letter_spacing,
-            line_spacing,
-        )
-    }
-
-    fn measure_text_full(
-        &self,
-        font: FontId,
-        text: &str,
-        max_width: u32,
-        max_lines: u8,
-        ellipsis: liuli_core::view::EllipsisMode,
-        align: liuli_core::view::TextAlign,
-        wrap: liuli_core::view::WrapMode,
-        letter_spacing: i8,
-        line_spacing: i8,
+        spec: liuli_core::layout::TextMeasureSpec,
     ) -> liuli_core::layout::TextMeasureOut {
         match crate::layout::measure_text_provider(
             self,
-            font,
+            spec.font,
             text,
             crate::layout::TextLayoutOptions {
-                max_width,
-                max_lines,
-                ellipsis: ellipsis.is_enabled(),
-                align,
+                max_width: spec.max_width,
+                max_lines: spec.max_lines,
+                ellipsis: spec.ellipsis.is_enabled(),
+                align: spec.align,
             },
             crate::layout::ProviderLayoutStyle {
-                wrap,
-                letter_spacing,
-                line_spacing,
+                wrap: spec.wrap,
+                letter_spacing: spec.letter_spacing,
+                line_spacing: spec.line_spacing,
                 vis_y: None,
-                ellipsis_mode: Some(ellipsis),
+                ellipsis_mode: Some(spec.ellipsis),
             },
         ) {
             Ok(out) => out,
             Err(_) => liuli_core::layout::TextMeasureOut {
-                size: liuli_core::geometry::Size::new(0, FontProvider::line_height(self, font)),
+                size: liuli_core::geometry::Size::new(
+                    0,
+                    FontProvider::line_height(self, spec.font),
+                ),
                 ink: liuli_core::geometry::Rect::ZERO,
                 lines: 1,
             },

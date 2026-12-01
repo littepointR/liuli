@@ -4,7 +4,7 @@ use crate::geometry::Rect;
 use crate::layout::{TextMeasurer, layout_tree, refresh_node_ink_rect_with};
 use crate::node::{RetainedTree, TextCache};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp, InstantMs, TOGGLE_ANIM_DURATION_MS};
-use crate::view::{DraftTree, NodeKind, SlotLink, ViewDraft};
+use crate::view::{DraftTree, NodeKind, SlotLink};
 
 const NO_MAP: crate::capacity::RawSlot = crate::capacity::RawSlot::MAX;
 const _: () = assert!(MAX_NODES < NO_MAP as usize);
@@ -21,85 +21,12 @@ pub struct ReconcileOutcome {
     pub revealed_tab_bars: NodeMask,
 }
 
+/// Reconciles a [`DraftTree`] against `active` directly into `candidate` whose [`crate::node::ScenePools`]
+/// were populated by [`crate::view::ViewBuilder::new`].
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub fn reconcile_into(
-    draft: &ViewDraft,
-    active: &RetainedTree,
-    candidate: &mut RetainedTree,
-    screen: Rect,
-    measurer: &dyn TextMeasurer,
-    anims: &mut AnimPool,
-    focused_slot: Option<u16>,
-    captured_slot: Option<u16>,
-    now: InstantMs,
-    damage: &mut DamageSet,
-) -> Result<ReconcileOutcome, BuildError> {
-    if draft.root.is_none() {
-        return Err(BuildError::NoRoot);
-    }
-    candidate.reset_nodes_preserving_pools();
-    candidate.effects = draft.effects;
-    candidate.curves = draft.curves;
-    candidate.layout_extras = draft.layout_extras;
-    let tlen = draft.text_len as usize;
-    candidate.text_buf[..tlen].copy_from_slice(&draft.text_buf[..tlen]);
-    candidate.text_len = draft.text_len;
-    candidate.sparklines = draft.sparklines;
-    reconcile_inner(
-        &draft.tree,
-        Some(&draft.part_styles),
-        active,
-        candidate,
-        screen,
-        measurer,
-        anims,
-        focused_slot,
-        captured_slot,
-        now,
-        damage,
-    )
-}
-
-/// Reconcile a [`DraftTree`] whose 6 auxiliary pools were already written directly into `candidate`
-/// via [`crate::view::ViewBuilder::with_candidate_pools`].
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-pub fn reconcile_into_prepared(
     draft: &DraftTree,
-    active: &RetainedTree,
-    candidate: &mut RetainedTree,
-    screen: Rect,
-    measurer: &dyn TextMeasurer,
-    anims: &mut AnimPool,
-    focused_slot: Option<u16>,
-    captured_slot: Option<u16>,
-    now: InstantMs,
-    damage: &mut DamageSet,
-) -> Result<ReconcileOutcome, BuildError> {
-    if draft.root.is_none() {
-        return Err(BuildError::NoRoot);
-    }
-    candidate.reset_nodes_preserving_pools();
-    reconcile_inner(
-        draft,
-        None,
-        active,
-        candidate,
-        screen,
-        measurer,
-        anims,
-        focused_slot,
-        captured_slot,
-        now,
-        damage,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn reconcile_inner(
-    draft: &DraftTree,
-    draft_part_styles: Option<&crate::part_style::PartStyles>,
     active: &RetainedTree,
     candidate: &mut RetainedTree,
     screen: Rect,
@@ -113,6 +40,7 @@ fn reconcile_inner(
     let Some(draft_root) = draft.root.get() else {
         return Err(BuildError::NoRoot);
     };
+    candidate.reset_nodes_preserving_pools();
     let has_active = active.root.is_some();
 
     candidate.generation_hwm = active.generation_hwm;
@@ -180,15 +108,9 @@ fn reconcile_inner(
         }
     }
 
-    if let Some(dps) = draft_part_styles {
-        candidate
-            .part_styles
-            .copy_from_draft(dps, &draft_to_cand[..d_count]);
-    } else {
-        candidate
-            .part_styles
-            .remap_bindings_in_place(&draft_to_cand[..d_count]);
-    }
+    candidate
+        .pools
+        .remap_bindings_in_place(&draft_to_cand[..d_count]);
 
     // Track deleted or kind-changed nodes for damage, animation cleanup, and focus/capture cleanup.
     let mut outcome = ReconcileOutcome::default();
@@ -252,16 +174,27 @@ fn reconcile_inner(
             text_count += 1;
         }
         candidate.occupied_mask.set(c_slot);
-        let has_motion = d.motion.state() != crate::view::MotionState::None || {
-            #[cfg(feature = "interactions")]
-            {
-                !d.props.state_motion_mask().is_empty()
+        let has_motion = d.motion.state() != crate::view::MotionState::None
+            || {
+                #[cfg(feature = "interactions")]
+                {
+                    !d.props.state_motion_mask().is_empty()
+                }
+                #[cfg(not(feature = "interactions"))]
+                {
+                    false
+                }
             }
-            #[cfg(not(feature = "interactions"))]
-            {
-                false
-            }
-        };
+            || {
+                #[cfg(feature = "widget-behaviors")]
+                {
+                    candidate.pools.layout_extras.has_custom_targets(c_slot)
+                }
+                #[cfg(not(feature = "widget-behaviors"))]
+                {
+                    false
+                }
+            };
         if has_motion {
             candidate.motion_nodes.set(c_slot);
         }
@@ -352,13 +285,45 @@ fn reconcile_inner(
             || old_last_key != new_last_key;
 
         let old_part = active.part_styles.get(usize::from(old_slot));
-        let new_part = candidate.part_styles.get(c_idx);
-        let old_effect = active.effects.get(old.key);
-        let new_effect = candidate.effects.get(node.key);
+        let new_part = candidate.pools.part_styles.get(c_idx);
+        let old_effect = active.effects.get(usize::from(old_slot));
+        let new_effect = candidate.pools.effects.get(c_idx);
         let part_changed = old_part != new_part;
         let part_btn_measure = old_part.affects_button_measure(new_part);
-        let old_extra = active.layout_extras.get(node.key);
-        let new_extra = candidate.layout_extras.get(node.key);
+        let old_extra = active.layout_extras.get(usize::from(old_slot));
+        #[allow(unused_mut)]
+        let mut new_extra = candidate.pools.layout_extras.get(c_idx);
+        #[cfg(feature = "widget-behaviors")]
+        {
+            let cmask = new_extra.custom_mask & 0x07;
+            if cmask != 0 {
+                for ch in 0..3u8 {
+                    let bit = 1u8 << ch;
+                    if (cmask & bit) == 0 || (old_extra.custom_mask & bit) == 0 {
+                        continue;
+                    }
+                    let idx = usize::from(ch);
+                    let ring_count = new_extra.custom_ring[idx];
+                    if ring_count > 1 {
+                        let prev = old_extra.custom_targets[idx];
+                        let raw = new_extra.custom_targets[idx];
+                        let span = i64::from(ring_count) * 1000;
+                        let rem = (i64::from(raw) - i64::from(prev)).rem_euclid(span);
+                        let delta = if rem > span / 2 { rem - span } else { rem };
+                        let resolved = (i64::from(prev) + delta)
+                            .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+                            as i32;
+                        if resolved != raw {
+                            new_extra.custom_targets[idx] = resolved;
+                            candidate
+                                .pools
+                                .layout_extras
+                                .resolve_custom_target(c_idx, ch, resolved);
+                        }
+                    }
+                }
+            }
+        }
         let button_part_measure =
             matches!(node.kind, NodeKind::Button | NodeKind::Tab) && part_btn_measure;
 
@@ -370,7 +335,7 @@ fn reconcile_inner(
             || op.height != np.height
             || op.padding != np.padding
             || op.gap != np.gap
-            || op.align_cross != np.align_cross
+            || op.align_cross() != np.align_cross()
             || op.max_lines != np.max_lines
             || op.ellipsis() != np.ellipsis()
             || op.ellipsis_mode() != np.ellipsis_mode()
@@ -420,18 +385,12 @@ fn reconcile_inner(
                 }
             }
             || button_part_measure
-            || (node.kind == NodeKind::Custom
-                && part_changed
-                && (old_part.metrics() != new_part.metrics() || {
-                    #[cfg(feature = "part-painters")]
-                    {
-                        old_part.behavior() != new_part.behavior()
-                    }
-                    #[cfg(not(feature = "part-painters"))]
-                    {
-                        false
-                    }
-                }));
+            || (matches!(node.kind, NodeKind::Custom | NodeKind::CustomContainer)
+                && (crate::part_style::effective_behavior(op, &old_part)
+                    != crate::part_style::effective_behavior(np, &new_part)
+                    || (node.kind == NodeKind::Custom
+                        && part_changed
+                        && old_part.metrics() != new_part.metrics())));
 
         let mut text_changed_measure = false;
         let old_text = active.text_str(op.text());
@@ -496,16 +455,15 @@ fn reconcile_inner(
                 {
                     tm
                 } else {
-                    measurer.measure_text_full(
-                        eff_font,
+                    measurer.measure(
                         new_text,
-                        wrap_w,
-                        eff_max_lines,
-                        ellipsis,
-                        align,
-                        np.wrap(),
-                        np.letter_spacing,
-                        np.line_spacing,
+                        crate::layout::TextMeasureSpec::new(eff_font, wrap_w)
+                            .max_lines(eff_max_lines)
+                            .ellipsis(ellipsis)
+                            .align(align)
+                            .wrap(np.wrap())
+                            .letter_spacing(np.letter_spacing)
+                            .line_spacing(np.line_spacing),
                     )
                 };
                 let size_same = new_tm.size == old_cache.size();
@@ -574,9 +532,11 @@ fn reconcile_inner(
             || old.motion.state() != node.motion.state()
             || timing_changed
             || op.checked() != np.checked()
+            || (node.kind == NodeKind::Slider && op.series != np.series)
             || op.enabled() != np.enabled()
             || op.focusable() != np.focusable()
             || op.clickable() != np.clickable()
+            || op.monochrome() != np.monochrome()
             || old_effect != new_effect
             || op.focus_ring_raw != np.focus_ring_raw
             || op.geometry != np.geometry
@@ -589,6 +549,17 @@ fn reconcile_inner(
             || op.mode_bits() != np.mode_bits()
             || part_changed
             || old_extra.custom_rev != new_extra.custom_rev
+            || {
+                #[cfg(feature = "widget-behaviors")]
+                {
+                    old_extra.custom_mask != new_extra.custom_mask
+                        || old_extra.custom_targets != new_extra.custom_targets
+                }
+                #[cfg(not(feature = "widget-behaviors"))]
+                {
+                    false
+                }
+            }
             || overflow_or_slop_changed
             || sparkline_changed;
 
@@ -602,8 +573,9 @@ fn reconcile_inner(
         let new_checked = np.checked();
         let anim_easing = np.anim_easing();
         let focus_lost = focused_slot == Some(old_slot as u16)
-            && (!np.enabled() || !np.visible() || !np.focusable());
-        let cap_lost = captured_slot == Some(old_slot as u16) && (!np.enabled() || !np.visible());
+            && (!candidate.is_effectively_enabled_and_visible(c_idx as u16) || !np.focusable());
+        let cap_lost = captured_slot == Some(old_slot as u16)
+            && !candidate.is_effectively_enabled_and_visible(c_idx as u16);
 
         let focus_ink_changed = op.focus_ring_raw != np.focus_ring_raw
             || op.focusable() != np.focusable()
@@ -612,7 +584,10 @@ fn reconcile_inner(
             || old_effect != new_effect
             || overflow_or_slop_changed
             || op.unbounded_clip() != np.unbounded_clip()
-            || (np.geometry.is_some() && (part_changed || op != np));
+            || (np
+                .geometry
+                .is_some_and(|g| !matches!(g.focus, crate::composition::FocusTarget::Main))
+                && (part_changed || op != np));
         #[cfg(feature = "interactions")]
         let (old_mask, new_mask) = (op.state_motion_mask(), np.state_motion_mask());
         let c_node = &mut candidate.nodes[c_idx];
@@ -636,10 +611,9 @@ fn reconcile_inner(
             outcome.tree_changed = true;
             c_node.dirty_paint = true;
         }
-        let depth = candidate.effects.get(node_key);
-        if depth.shadow.is_none()
-            || !depth.press_depth.is_enabled()
-            || depth.press_depth.duration_ms() == 0
+        if new_effect.shadow.is_none()
+            || !new_effect.press_depth.is_enabled()
+            || new_effect.press_depth.duration_ms() == 0
         {
             anims.clear_property(node_key, AnimProp::PressDepth);
         }
@@ -701,7 +675,7 @@ fn reconcile_inner(
                 c_node.motion_ms.into(),
                 old_vis_rect,
                 anim_easing,
-                c_node.motion.curve(&candidate.curves),
+                c_node.motion.curve(&candidate.pools.curves),
             );
         }
         #[cfg(feature = "interactions")]
@@ -722,8 +696,54 @@ fn reconcile_inner(
                         c_node.motion_ms.into(),
                         old_vis_rect,
                         anim_easing,
-                        c_node.motion.curve(&candidate.curves),
+                        c_node.motion.curve(&candidate.pools.curves),
                     );
+                }
+            }
+        }
+        #[cfg(feature = "widget-behaviors")]
+        {
+            let cmask = new_extra.custom_mask & 0x07;
+            let omask = old_extra.custom_mask & 0x07;
+            if (cmask | omask) != 0 {
+                let curve = c_node.motion.curve(&candidate.pools.curves);
+                for ch in 0..3u8 {
+                    let bit = 1u8 << ch;
+                    let prop = AnimProp::custom(ch);
+                    if (cmask & bit) == 0 {
+                        if (omask & bit) != 0 {
+                            anims.clear_property(node_key, prop);
+                        }
+                        continue;
+                    }
+                    let idx = usize::from(ch);
+                    let resolved = new_extra.custom_targets[idx];
+                    let immediate = (new_extra.custom_mask & (1u8 << (ch + 4))) != 0;
+                    if (omask & bit) == 0 || c_node.motion_ms == 0 || immediate {
+                        anims.clear_property(node_key, prop);
+                    } else {
+                        let prev = old_extra.custom_targets[idx];
+                        if resolved != prev
+                            || (timing_changed
+                                && anims.active_cached_value(node_key, prop).is_some())
+                        {
+                            let cur_val = anims
+                                .active_cached_value(node_key, prop)
+                                .and_then(|_| anims.current_value(node_key, prop, now))
+                                .unwrap_or(prev);
+                            anims.start_transient_with_curve(
+                                node_key,
+                                prop,
+                                cur_val,
+                                resolved,
+                                now,
+                                c_node.motion_ms.into(),
+                                old_vis_rect,
+                                anim_easing,
+                                curve,
+                            );
+                        }
+                    }
                 }
             }
         }

@@ -628,11 +628,91 @@ impl AnimPool {
         }
     }
 
-    pub fn cached_value(&self, key: Key, prop: AnimProp) -> Option<i32> {
+    #[cfg(feature = "widget-behaviors")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_transient_with_curve(
+        &mut self,
+        key: Key,
+        prop: AnimProp,
+        start_val: i32,
+        end_val: i32,
+        now: InstantMs,
+        duration_ms: u32,
+        dirty_rect: Rect,
+        easing: Easing,
+        curve: Option<&'static crate::animation::StyleCurve>,
+    ) -> Option<Rect> {
+        let current = if self.active_cached_value(key, prop).is_some() {
+            self.current_value(key, prop, now).unwrap_or(start_val)
+        } else {
+            start_val
+        };
+
+        if duration_ms == 0 || current == end_val {
+            self.clear_property(key, prop);
+            return if current != end_val {
+                Some(dirty_rect)
+            } else {
+                None
+            };
+        }
+
+        let compact_dur = duration_ms.min(u32::from(u16::MAX)) as u16;
+        let compact_rect = crate::geometry::CompactRect::from_rect(dirty_rect);
+
+        for (i, t) in self.tracks.iter_mut().enumerate() {
+            if t.active && t.key == key && t.prop == prop {
+                self.curves[i] = curve;
+                t.easing = easing;
+                t.start_val = current;
+                t.end_val = end_val;
+                t.current_val = current;
+                t.start_ms = now;
+                t.duration_ms = compact_dur;
+                t.last_sample_ms = now;
+                t.dirty_rect = compact_rect;
+                return Some(dirty_rect);
+            }
+        }
+
+        for (i, t) in self.tracks.iter_mut().enumerate() {
+            if !t.active {
+                self.curves[i] = curve;
+                for n in &mut self.active_count {
+                    *n += 1;
+                }
+                *t = AnimTrack {
+                    active: true,
+                    easing,
+                    key,
+                    prop,
+                    start_val: current,
+                    end_val: end_val,
+                    current_val: current,
+                    start_ms: now,
+                    duration_ms: compact_dur,
+                    last_sample_ms: now,
+                    dirty_rect: compact_rect,
+                };
+                return Some(dirty_rect);
+            }
+        }
+
+        Some(dirty_rect)
+    }
+
+    pub fn active_cached_value(&self, key: Key, prop: AnimProp) -> Option<i32> {
         for t in &self.tracks {
             if t.active && t.key == key && t.prop == prop {
                 return Some(t.current_val);
             }
+        }
+        None
+    }
+
+    pub fn cached_value(&self, key: Key, prop: AnimProp) -> Option<i32> {
+        if let Some(v) = self.active_cached_value(key, prop) {
+            return Some(v);
         }
         self.override_slot(key, prop).map(|i| self.overrides[i].1)
     }
@@ -703,7 +783,13 @@ impl AnimPool {
                 for n in &mut self.active_count {
                     *n -= 1;
                 }
-                self.set_override(key, prop, end_val);
+                if !matches!(
+                    prop,
+                    AnimProp::Custom0 | AnimProp::Custom1 | AnimProp::Custom2
+                ) || self.override_slot(key, prop).is_some()
+                {
+                    self.set_override(key, prop, end_val);
+                }
             }
         }
         changed

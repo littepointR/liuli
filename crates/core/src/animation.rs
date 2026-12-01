@@ -6,6 +6,15 @@ pub trait Animation {
     fn sync_state(&mut self, _focused: bool, _hovered: bool, _now: InstantMs) -> bool {
         false
     }
+    /// Freeze in-flight motion at `now` when pointer contact lands on this widget's subtree.
+    /// Returns `true` if sampled visual state changed.
+    fn grab(&mut self, _now: InstantMs) -> bool {
+        false
+    }
+    /// Resume settling if a prior [`Animation::grab`] was released without an explicit drag/action.
+    fn release_grab(&mut self, _now: InstantMs) -> bool {
+        false
+    }
     fn advance(&mut self, now: InstantMs) -> bool;
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup;
     fn cancel(&mut self, now: InstantMs);
@@ -394,7 +403,21 @@ impl HeroTransition {
         duration_ms: u32,
         forward: bool,
     ) {
-        self.from = from;
+        let start_from = if self.playback.running() {
+            let p = self
+                .curve
+                .sample(self.playback.progress_at(now), self.forward);
+            let lerp = |a: i32, b: i32| a + ((b - a) * i32::from(p)) / 1000;
+            crate::geometry::Rect::new(
+                lerp(self.from.x, self.to.x),
+                lerp(self.from.y, self.to.y),
+                lerp(self.from.w as i32, self.to.w as i32).max(0) as u32,
+                lerp(self.from.h as i32, self.to.h as i32).max(0) as u32,
+            )
+        } else {
+            from
+        };
+        self.from = start_from;
         self.to = to;
         self.forward = forward;
         self.playback.play(now, Timing::once(duration_ms));
@@ -504,19 +527,42 @@ impl Presence {
     }
 
     pub fn set_timing(&mut self, enter_ms: u32, exit_ms: u32, curves: DualCurve, now: InstantMs) {
+        let current = self.sample(self.playback.progress_at(now));
         self.enter_ms = enter_ms;
         self.exit_ms = exit_ms;
         self.curves = curves;
         match self.phase {
-            PresencePhase::Entering if enter_ms == 0 => {
-                self.phase = PresencePhase::Visible;
-                self.origin = 1000;
-                self.playback.cancel(now);
+            PresencePhase::Entering => {
+                if enter_ms == 0 {
+                    self.phase = PresencePhase::Visible;
+                    self.origin = 1000;
+                    self.playback.cancel(now);
+                } else if self.playback.running() {
+                    self.origin = current;
+                    let duration = Self::remaining_ms(enter_ms, 1000 - i32::from(current));
+                    if duration == 0 {
+                        self.phase = PresencePhase::Visible;
+                        self.playback = Playback::IDLE;
+                    } else {
+                        self.playback.play(now, Timing::once(duration));
+                    }
+                }
             }
-            PresencePhase::Exiting if exit_ms == 0 => {
-                self.phase = PresencePhase::Hidden;
-                self.origin = 0;
-                self.playback.cancel(now);
+            PresencePhase::Exiting => {
+                if exit_ms == 0 {
+                    self.phase = PresencePhase::Hidden;
+                    self.origin = 0;
+                    self.playback.cancel(now);
+                } else if self.playback.running() {
+                    self.origin = current;
+                    let duration = Self::remaining_ms(exit_ms, i32::from(current));
+                    if duration == 0 {
+                        self.phase = PresencePhase::Hidden;
+                        self.playback = Playback::IDLE;
+                    } else {
+                        self.playback.play(now, Timing::once(duration));
+                    }
+                }
             }
             _ => {}
         }
@@ -544,13 +590,7 @@ impl Presence {
                     self.playback = Playback::IDLE;
                 } else {
                     self.phase = PresencePhase::Exiting;
-                    self.playback.play(
-                        now,
-                        Timing {
-                            reverse: true,
-                            ..Timing::once(duration)
-                        },
-                    );
+                    self.playback.play(now, Timing::once(duration));
                 }
             }
             _ => {}
@@ -588,7 +628,7 @@ impl Presence {
                     .clamp(i16::MIN.into(), i16::MAX.into()) as i16
             }
             PresencePhase::Exiting => {
-                (origin * i32::from(self.curves.sample(progress, false)) / 1000)
+                (origin - origin * i32::from(self.curves.sample(progress, false)) / 1000)
                     .clamp(i16::MIN.into(), i16::MAX.into()) as i16
             }
         }
@@ -739,8 +779,13 @@ fn release_detent_slice(
     }
     *target_idx = best_i.min(u8::MAX as usize) as u8;
     *vel_q8 = velocity_px_per_s.saturating_mul(256);
-    *running = true;
-    *last_ms = now;
+    let target_q8 = i64::from(detents[best_i]) * 256;
+    if i64::from(pos_q8) == target_q8 && *vel_q8 == 0 {
+        *running = false;
+    } else {
+        *running = true;
+        *last_ms = now;
+    }
     best_i
 }
 
@@ -833,8 +878,13 @@ impl<const N: usize> SpringDetents<N> {
 
     pub fn set_detents(&mut self, detents: [i32; N]) {
         self.detents = detents;
-        if N > 0 && usize::from(self.target_idx) >= N {
-            self.target_idx = (N - 1).min(u8::MAX as usize) as u8;
+        if N > 0 {
+            if usize::from(self.target_idx) >= N {
+                self.target_idx = (N - 1).min(u8::MAX as usize) as u8;
+            }
+            if !self.running {
+                self.pos_q8 = self.detents[usize::from(self.target_idx)].saturating_mul(256);
+            }
         }
     }
 
@@ -844,9 +894,31 @@ impl<const N: usize> SpringDetents<N> {
         self.running = false;
     }
 
+    /// Advance to `now` and freeze velocity in-place for immediate pointer catch.
+    pub fn grab_at(&mut self, now: InstantMs) -> bool {
+        let mut changed = self.advance(now);
+        if self.running || self.vel_q8 != 0 {
+            self.vel_q8 = 0;
+            self.running = false;
+            changed = true;
+        }
+        changed
+    }
+
     pub fn snap_to(&mut self, idx: usize, now: InstantMs) {
         self.advance(now);
         self.aim(idx, now);
+    }
+
+    /// Aim at an explicit detent `idx` while preserving release `velocity_px_per_s`.
+    pub fn release_to(&mut self, idx: usize, velocity_px_per_s: i32, now: InstantMs) {
+        if N == 0 {
+            return;
+        }
+        self.advance(now);
+        let clamped = idx.min(N - 1);
+        self.vel_q8 = velocity_px_per_s.saturating_mul(256);
+        self.aim(clamped, now);
     }
 
     fn aim(&mut self, idx: usize, now: InstantMs) {
@@ -863,6 +935,7 @@ impl<const N: usize> SpringDetents<N> {
     }
 
     pub fn release(&mut self, velocity_px_per_s: i32, now: InstantMs) -> usize {
+        self.advance(now);
         release_detent_slice(
             &self.detents,
             &mut self.target_idx,
@@ -920,9 +993,14 @@ impl<const N: usize> Animation for SpringDetents<N> {
         )
     }
 
-    fn next_wakeup(&self, _now: InstantMs) -> NextWakeup {
+    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
         if self.running {
-            NextWakeup::At(self.last_ms.saturating_add(ANIM_SAMPLE_INTERVAL_MS))
+            let due = self.last_ms.saturating_add(ANIM_SAMPLE_INTERVAL_MS);
+            if due <= now {
+                NextWakeup::Now
+            } else {
+                NextWakeup::At(due)
+            }
         } else {
             NextWakeup::OnEvent
         }

@@ -172,8 +172,7 @@ impl VisualState {
     }
 }
 
-/// Extensible measure/layout/paint/pointer behavior bundle attached via `WidgetPartStyle::with_behavior`.
-#[cfg(feature = "part-painters")]
+/// Extensible measure/layout/paint/pointer behavior bundle attached via `WidgetGeometry::with_behavior` or `WidgetPartStyle::with_behavior`.
 #[derive(Copy, Clone, Debug)]
 pub struct WidgetBehavior {
     pub measure: Option<
@@ -200,7 +199,6 @@ pub struct WidgetBehavior {
         ) -> Option<crate::input::ActionKind>,
     >,
 }
-#[cfg(feature = "part-painters")]
 impl WidgetBehavior {
     pub const EMPTY: Self = Self {
         measure: None,
@@ -209,13 +207,11 @@ impl WidgetBehavior {
         on_pointer: None,
     };
 }
-#[cfg(feature = "part-painters")]
 impl Default for WidgetBehavior {
     fn default() -> Self {
         Self::EMPTY
     }
 }
-#[cfg(feature = "part-painters")]
 impl PartialEq for WidgetBehavior {
     fn eq(&self, rhs: &Self) -> bool {
         self.measure.map(|f| f as usize) == rhs.measure.map(|f| f as usize)
@@ -224,8 +220,29 @@ impl PartialEq for WidgetBehavior {
             && self.on_pointer.map(|f| f as usize) == rhs.on_pointer.map(|f| f as usize)
     }
 }
-#[cfg(feature = "part-painters")]
 impl Eq for WidgetBehavior {}
+
+#[inline]
+pub fn effective_behavior(
+    props: &crate::view::StoredProps,
+    part: &WidgetPartStyle,
+) -> Option<&'static WidgetBehavior> {
+    #[cfg(feature = "part-painters")]
+    if let Some(behavior) = part.behavior() {
+        return Some(behavior);
+    }
+    #[cfg(not(feature = "part-painters"))]
+    let _ = part;
+    #[cfg(feature = "widget-behaviors")]
+    {
+        props.geometry.and_then(|g| g.behavior)
+    }
+    #[cfg(not(feature = "widget-behaviors"))]
+    {
+        let _ = props;
+        None
+    }
+}
 
 /// Icon placement inside `NodeKind::Button`.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
@@ -1245,18 +1262,6 @@ impl PartStyles {
         *packed = (*packed & !(15 << shift)) | (id << shift);
     }
 
-    pub(crate) fn copy_from_draft(&mut self, draft: &Self, slots: &[crate::capacity::RawSlot]) {
-        if MAX_PART_STYLES == 0 {
-            return;
-        }
-        self.styles = draft.styles;
-        self.references = draft.references;
-        self.bindings.fill(0);
-        for (i, &slot) in slots.iter().enumerate() {
-            self.bind(usize::from(slot), draft.id(i));
-        }
-    }
-
     pub(crate) fn remap_bindings_in_place(&mut self, slots: &[crate::capacity::RawSlot]) {
         if MAX_PART_STYLES == 0 {
             return;
@@ -1492,6 +1497,12 @@ pub struct LayoutExtra {
     pub aspect: AspectRatio,
     #[cfg(feature = "layout-plus")]
     pub sticky: bool,
+    #[cfg(feature = "widget-behaviors")]
+    pub custom_targets: [i32; 3],
+    #[cfg(feature = "widget-behaviors")]
+    pub custom_ring: [u16; 3],
+    #[cfg(feature = "widget-behaviors")]
+    pub custom_mask: u8,
 }
 
 impl LayoutExtra {
@@ -1543,6 +1554,12 @@ impl LayoutExtra {
         aspect: AspectRatio::ZERO,
         #[cfg(feature = "layout-plus")]
         sticky: false,
+        #[cfg(feature = "widget-behaviors")]
+        custom_targets: [0; 3],
+        #[cfg(feature = "widget-behaviors")]
+        custom_ring: [0; 3],
+        #[cfg(feature = "widget-behaviors")]
+        custom_mask: 0,
     };
 
     #[inline]
@@ -1567,6 +1584,10 @@ impl LayoutExtra {
         }
         #[cfg(feature = "layout-plus")]
         if self.aspect.num != 0 || self.aspect.den != 0 || self.sticky {
+            return false;
+        }
+        #[cfg(feature = "widget-behaviors")]
+        if self.custom_mask != 0 {
             return false;
         }
         self.offset_x == 0
@@ -1621,6 +1642,12 @@ struct PackedLayoutExtra {
     aspect: [u16; 2],
     #[cfg(feature = "layout-plus")]
     sticky: u8,
+    #[cfg(feature = "widget-behaviors")]
+    custom_targets: [[u16; 2]; 3],
+    #[cfg(feature = "widget-behaviors")]
+    custom_ring: [u16; 3],
+    #[cfg(feature = "widget-behaviors")]
+    custom_mask: u8,
 }
 impl PackedLayoutExtra {
     const fn new(v: LayoutExtra) -> Self {
@@ -1635,6 +1662,10 @@ impl PackedLayoutExtra {
             ),
             None => ([0, 0], 0, 0),
         };
+        #[cfg(feature = "widget-behaviors")]
+        const fn pack_i32(x: i32) -> [u16; 2] {
+            [x as u16, (x as u32 >> 16) as u16]
+        }
         Self {
             offset: (v.offset_x, v.offset_y),
             motion_base: [v.motion.x, v.motion.y, v.motion.grow],
@@ -1671,6 +1702,16 @@ impl PackedLayoutExtra {
             aspect: [v.aspect.num, v.aspect.den],
             #[cfg(feature = "layout-plus")]
             sticky: if v.sticky { 1 } else { 0 },
+            #[cfg(feature = "widget-behaviors")]
+            custom_targets: [
+                pack_i32(v.custom_targets[0]),
+                pack_i32(v.custom_targets[1]),
+                pack_i32(v.custom_targets[2]),
+            ],
+            #[cfg(feature = "widget-behaviors")]
+            custom_ring: v.custom_ring,
+            #[cfg(feature = "widget-behaviors")]
+            custom_mask: v.custom_mask,
         }
     }
     fn unpack(self) -> LayoutExtra {
@@ -1695,6 +1736,8 @@ impl PackedLayoutExtra {
         );
         #[cfg(not(feature = "layout-plus"))]
         let (grow_x, grow_y, pivot_dx, pivot_dy) = (0, 0, 0, 0);
+        #[cfg(feature = "widget-behaviors")]
+        let unpack_i32 = |pair: [u16; 2]| (u32::from(pair[0]) | (u32::from(pair[1]) << 16)) as i32;
         LayoutExtra {
             offset_x: self.offset.0,
             offset_y: self.offset.1,
@@ -1731,19 +1774,35 @@ impl PackedLayoutExtra {
             aspect: AspectRatio::new(self.aspect[0], self.aspect[1]),
             #[cfg(feature = "layout-plus")]
             sticky: self.sticky != 0,
+            #[cfg(feature = "widget-behaviors")]
+            custom_targets: [
+                unpack_i32(self.custom_targets[0]),
+                unpack_i32(self.custom_targets[1]),
+                unpack_i32(self.custom_targets[2]),
+            ],
+            #[cfg(feature = "widget-behaviors")]
+            custom_ring: self.custom_ring,
+            #[cfg(feature = "widget-behaviors")]
+            custom_mask: self.custom_mask,
         }
     }
 }
+const EXTRAS_BINDING_BYTES: usize = match MAX_LAYOUT_EXTRAS {
+    0 => 0,
+    1..=15 => MAX_NODES.div_ceil(2),
+    _ => MAX_NODES,
+};
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct LayoutExtras {
-    keys: [Key; MAX_LAYOUT_EXTRAS],
+    bindings: [u8; EXTRAS_BINDING_BYTES],
     items: [PackedLayoutExtra; MAX_LAYOUT_EXTRAS],
     len: [u8; (MAX_LAYOUT_EXTRAS != 0) as usize],
 }
 
 impl LayoutExtras {
     pub const EMPTY: Self = Self {
-        keys: [Key(0); MAX_LAYOUT_EXTRAS],
+        bindings: [0; EXTRAS_BINDING_BYTES],
         items: [PackedLayoutExtra::new(LayoutExtra::ZERO); MAX_LAYOUT_EXTRAS],
         len: [0; (MAX_LAYOUT_EXTRAS != 0) as usize],
     };
@@ -1759,16 +1818,56 @@ impl LayoutExtras {
     }
 
     #[inline]
-    pub fn get(&self, key: Key) -> LayoutExtra {
-        self.keys[..usize::from(self.len.first().copied().unwrap_or(0))]
-            .iter()
-            .position(|&k| k == key)
-            .map_or(LayoutExtra::ZERO, |i| self.items[i].unpack())
+    fn id(&self, node: usize) -> u8 {
+        match MAX_LAYOUT_EXTRAS {
+            0 => 0,
+            1..=15 => (self.bindings[node / 2] >> ((node % 2) * 4)) & 15,
+            _ => self.bindings[node],
+        }
     }
 
-    fn upsert(&mut self, key: Key, f: impl FnOnce(&mut LayoutExtra)) -> Result<(), BuildError> {
-        let used = usize::from(self.len.first().copied().unwrap_or(0));
-        if let Some(i) = self.keys[..used].iter().position(|&k| k == key) {
+    #[inline]
+    fn bind(&mut self, node: usize, id: u8) {
+        if MAX_LAYOUT_EXTRAS == 0 {
+            return;
+        }
+        if MAX_LAYOUT_EXTRAS > 15 {
+            self.bindings[node] = id;
+            return;
+        }
+        let shift = (node % 2) * 4;
+        let packed = &mut self.bindings[node / 2];
+        *packed = (*packed & !(15 << shift)) | (id << shift);
+    }
+
+    pub(crate) fn remap_bindings_in_place(&mut self, slots: &[crate::capacity::RawSlot]) {
+        if MAX_LAYOUT_EXTRAS == 0 || self.is_empty() {
+            return;
+        }
+        let draft_bindings = self.bindings;
+        self.bindings.fill(0);
+        for (i, &slot) in slots.iter().enumerate() {
+            let id = match MAX_LAYOUT_EXTRAS {
+                0 => 0,
+                1..=15 => (draft_bindings[i / 2] >> ((i % 2) * 4)) & 15,
+                _ => draft_bindings[i],
+            };
+            if id != 0 {
+                self.bind(usize::from(slot), id);
+            }
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, node: usize) -> LayoutExtra {
+        self.id(node)
+            .checked_sub(1)
+            .map_or(LayoutExtra::ZERO, |i| self.items[usize::from(i)].unpack())
+    }
+
+    fn upsert(&mut self, node: usize, f: impl FnOnce(&mut LayoutExtra)) -> Result<(), BuildError> {
+        if let Some(idx) = self.id(node).checked_sub(1) {
+            let i = usize::from(idx);
             let mut value = self.items[i].unpack();
             f(&mut value);
             self.items[i] = PackedLayoutExtra::new(value);
@@ -1779,35 +1878,96 @@ impl LayoutExtras {
         if next.is_zero() {
             return Ok(());
         }
+        let used = self.len();
         let entry = self.items.get_mut(used).ok_or(BuildError::LayoutExtras)?;
-        self.keys[used] = key;
         *entry = PackedLayoutExtra::new(next);
+        self.bind(node, (used + 1) as u8);
         if let Some(n) = self.len.first_mut() {
             *n += 1;
         }
         Ok(())
     }
 
-    pub fn set_offset(&mut self, key: Key, dx: i16, dy: i16) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_offset(&mut self, node: usize, dx: i16, dy: i16) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.offset_x = dx;
             e.offset_y = dy;
         })
     }
 
-    pub fn set_motion(&mut self, key: Key, motion: LayoutMotion) -> Result<(), BuildError> {
-        self.upsert(key, |e| e.motion = motion)
+    pub fn set_motion(&mut self, node: usize, motion: LayoutMotion) -> Result<(), BuildError> {
+        self.upsert(node, |e| e.motion = motion)
     }
 
-    pub fn set_custom_rev(&mut self, key: Key, rev: u32) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_custom_rev(&mut self, node: usize, rev: u32) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.custom_rev = rev;
         })
     }
 
+    #[cfg(feature = "widget-behaviors")]
+    pub fn set_custom_target(
+        &mut self,
+        node: usize,
+        channel: u8,
+        target: i32,
+        modular_count: u16,
+        immediate: bool,
+    ) -> Result<(), BuildError> {
+        let ch = usize::from(channel).min(2);
+        self.upsert(node, |e| {
+            e.custom_targets[ch] = target;
+            e.custom_ring[ch] = modular_count;
+            let bit = 1u8 << ch;
+            let imm = 1u8 << (ch + 4);
+            e.custom_mask |= bit;
+            if immediate {
+                e.custom_mask |= imm;
+            } else {
+                e.custom_mask &= !imm;
+            }
+        })
+    }
+
+    #[cfg(feature = "widget-behaviors")]
+    #[inline]
+    pub fn has_custom_targets(&self, node: usize) -> bool {
+        self.id(node)
+            .checked_sub(1)
+            .is_some_and(|i| (self.items[usize::from(i)].custom_mask & 0x07) != 0)
+    }
+
+    #[cfg(feature = "widget-behaviors")]
+    #[inline]
+    pub fn custom_target(&self, node: usize, channel: u8) -> Option<i32> {
+        if channel >= 3 {
+            return None;
+        }
+        let idx = usize::from(self.id(node).checked_sub(1)?);
+        let item = &self.items[idx];
+        if (item.custom_mask & (1u8 << channel)) == 0 {
+            return None;
+        }
+        let pair = item.custom_targets[usize::from(channel)];
+        Some((u32::from(pair[0]) | (u32::from(pair[1]) << 16)) as i32)
+    }
+
+    #[cfg(feature = "widget-behaviors")]
+    #[inline]
+    pub(crate) fn resolve_custom_target(&mut self, node: usize, channel: u8, resolved: i32) {
+        if channel >= 3 {
+            return;
+        }
+        if let Some(idx) = self.id(node).checked_sub(1) {
+            let u = resolved as u32;
+            self.items[usize::from(idx)].custom_targets[usize::from(channel)] =
+                [u as u16, (u >> 16) as u16];
+        }
+    }
+
     pub fn set_constraints(
         &mut self,
-        key: Key,
+        node: usize,
         min_w: Option<u16>,
         max_w: Option<u16>,
         min_h: Option<u16>,
@@ -1816,7 +1976,7 @@ impl LayoutExtras {
         if min_w.is_none() && max_w.is_none() && min_h.is_none() && max_h.is_none() {
             return Ok(());
         }
-        self.upsert(key, |e| {
+        self.upsert(node, |e| {
             if let Some(v) = min_w {
                 e.min_w = v;
             }
@@ -1834,109 +1994,89 @@ impl LayoutExtras {
 
     pub fn set_margin(
         &mut self,
-        key: Key,
+        node: usize,
         margin: crate::view::EdgeInsets,
     ) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+        self.upsert(node, |e| {
             e.margin = margin;
         })
     }
 
     #[cfg(feature = "overlays")]
-    pub fn set_anchor(&mut self, key: Key, anchor: AnchorSpec) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_anchor(&mut self, node: usize, anchor: AnchorSpec) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.anchor = Some(anchor);
         })
     }
 
     #[cfg(feature = "overlays")]
-    pub fn set_z_index(&mut self, key: Key, z_index: i8) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_z_index(&mut self, node: usize, z_index: i8) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.z_index = z_index;
         })
     }
 
     #[cfg(feature = "overlays")]
     #[inline]
-    pub fn z_index(&self, key: Key) -> i8 {
-        let used = usize::from(self.len.first().copied().unwrap_or(0));
-        if used == 0 {
-            return 0;
-        }
-        self.keys[..used]
-            .iter()
-            .position(|&k| k == key)
-            .map_or(0, |i| self.items[i].z_index)
+    pub fn z_index(&self, node: usize) -> i8 {
+        self.id(node)
+            .checked_sub(1)
+            .map_or(0, |i| self.items[usize::from(i)].z_index)
     }
 
     #[cfg(feature = "interactions")]
-    pub fn set_hit_slop(&mut self, key: Key, slop_px: u8) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_hit_slop(&mut self, node: usize, slop_px: u8) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.hit_slop = slop_px;
         })
     }
 
     #[cfg(feature = "interactions")]
     #[inline]
-    pub fn hit_slop(&self, key: Key) -> u8 {
-        let used = usize::from(self.len.first().copied().unwrap_or(0));
-        if used == 0 {
-            return 0;
-        }
-        self.keys[..used]
-            .iter()
-            .position(|&k| k == key)
-            .map_or(0, |i| self.items[i].hit_slop)
+    pub fn hit_slop(&self, node: usize) -> u8 {
+        self.id(node)
+            .checked_sub(1)
+            .map_or(0, |i| self.items[usize::from(i)].hit_slop)
     }
 
     #[cfg(feature = "interactions")]
-    pub fn set_paint_overflow(&mut self, key: Key, overflow_px: u8) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_paint_overflow(&mut self, node: usize, overflow_px: u8) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.paint_overflow = overflow_px;
         })
     }
 
     #[cfg(feature = "interactions")]
     #[inline]
-    pub fn paint_overflow(&self, key: Key) -> u8 {
-        let used = usize::from(self.len.first().copied().unwrap_or(0));
-        if used == 0 {
-            return 0;
-        }
-        self.keys[..used]
-            .iter()
-            .position(|&k| k == key)
-            .map_or(0, |i| self.items[i].paint_overflow)
+    pub fn paint_overflow(&self, node: usize) -> u8 {
+        self.id(node)
+            .checked_sub(1)
+            .map_or(0, |i| self.items[usize::from(i)].paint_overflow)
     }
 
     #[cfg(feature = "interactions")]
-    pub fn set_proximity_hover(&mut self, key: Key, radius_px: u8) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_proximity_hover(&mut self, node: usize, radius_px: u8) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.proximity_radius = radius_px;
         })
     }
 
     #[cfg(feature = "interactions")]
     #[inline]
-    pub fn proximity_hover(&self, key: Key) -> u8 {
-        let used = usize::from(self.len.first().copied().unwrap_or(0));
-        if used == 0 {
-            return 0;
-        }
-        self.keys[..used]
-            .iter()
-            .position(|&k| k == key)
-            .map_or(0, |i| self.items[i].proximity_radius)
+    pub fn proximity_hover(&self, node: usize) -> u8 {
+        self.id(node)
+            .checked_sub(1)
+            .map_or(0, |i| self.items[usize::from(i)].proximity_radius)
     }
 
     #[cfg(feature = "interactions")]
     pub fn set_edge_pan(
         &mut self,
-        key: Key,
+        node: usize,
         edges: crate::input::EdgeMask,
         width_px: u8,
     ) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+        self.upsert(node, |e| {
             e.edge_pan_edges = edges.0;
             e.edge_pan_width = width_px;
         })
@@ -1944,13 +2084,9 @@ impl LayoutExtras {
 
     #[cfg(feature = "interactions")]
     #[inline]
-    pub fn edge_pan(&self, key: Key) -> Option<(crate::input::EdgeMask, u8)> {
-        let used = usize::from(self.len.first().copied().unwrap_or(0));
-        if used == 0 {
-            return None;
-        }
-        let i = self.keys[..used].iter().position(|&k| k == key)?;
-        let item = &self.items[i];
+    pub fn edge_pan(&self, node: usize) -> Option<(crate::input::EdgeMask, u8)> {
+        let idx = self.id(node).checked_sub(1)?;
+        let item = &self.items[usize::from(idx)];
         let mask = crate::input::EdgeMask(item.edge_pan_edges);
         if mask.is_empty() || item.edge_pan_width == 0 {
             None
@@ -1960,44 +2096,33 @@ impl LayoutExtras {
     }
 
     #[cfg(feature = "layout-plus")]
-    pub fn set_aspect_ratio(&mut self, key: Key, aspect: AspectRatio) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_aspect_ratio(&mut self, node: usize, aspect: AspectRatio) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.aspect = aspect;
         })
     }
 
     #[cfg(feature = "layout-plus")]
     #[inline]
-    pub fn aspect_ratio(&self, key: Key) -> AspectRatio {
-        let used = usize::from(self.len.first().copied().unwrap_or(0));
-        if used == 0 {
-            return AspectRatio::ZERO;
-        }
-        self.keys[..used]
-            .iter()
-            .position(|&k| k == key)
-            .map_or(AspectRatio::ZERO, |i| {
-                AspectRatio::new(self.items[i].aspect[0], self.items[i].aspect[1])
-            })
+    pub fn aspect_ratio(&self, node: usize) -> AspectRatio {
+        self.id(node).checked_sub(1).map_or(AspectRatio::ZERO, |i| {
+            let item = &self.items[usize::from(i)];
+            AspectRatio::new(item.aspect[0], item.aspect[1])
+        })
     }
 
     #[cfg(feature = "layout-plus")]
-    pub fn set_sticky(&mut self, key: Key, sticky: bool) -> Result<(), BuildError> {
-        self.upsert(key, |e| {
+    pub fn set_sticky(&mut self, node: usize, sticky: bool) -> Result<(), BuildError> {
+        self.upsert(node, |e| {
             e.sticky = sticky;
         })
     }
 
     #[cfg(feature = "layout-plus")]
     #[inline]
-    pub fn is_sticky(&self, key: Key) -> bool {
-        let used = usize::from(self.len.first().copied().unwrap_or(0));
-        if used == 0 {
-            return false;
-        }
-        self.keys[..used]
-            .iter()
-            .position(|&k| k == key)
-            .is_some_and(|i| self.items[i].sticky != 0)
+    pub fn is_sticky(&self, node: usize) -> bool {
+        self.id(node)
+            .checked_sub(1)
+            .is_some_and(|i| self.items[usize::from(i)].sticky != 0)
     }
 }

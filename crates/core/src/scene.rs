@@ -63,7 +63,8 @@ where
 #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
 mod planning {
     use super::*;
-    use crate::view::{App, ViewDraft};
+    use crate::node::ScenePools;
+    use crate::view::{App, DraftTree};
     use alloc::vec::Vec;
 
     /// Mixed-radix traversal of the alternatives encountered on this path.
@@ -107,11 +108,12 @@ mod planning {
             return Ok(bound);
         }
         let mut choices = Choices::default();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         let mut peak = Demand::EMPTY;
         let mut aux_peak = AuxDemand::EMPTY;
         loop {
-            let mut out = ViewBuilder::new(&mut draft);
+            let mut out = ViewBuilder::new(&mut draft, &mut pools);
             out.choices = Some(&mut choices);
             A::view(model).build(&mut out)?;
             out.finish()?;
@@ -144,24 +146,24 @@ mod planning {
             current.text_slots += choices.reserved.text_slots;
             current.depth = current.depth.max(choices.reserved.depth);
             let current_aux = AuxDemand {
-                effects: draft
+                effects: pools
                     .effects
                     .len()
                     .saturating_add(choices.reserved_aux.effects),
-                part_styles: draft
+                part_styles: pools
                     .part_styles
                     .used_count()
                     .saturating_add(choices.reserved_aux.part_styles),
-                layout_extras: draft
+                layout_extras: pools
                     .layout_extras
                     .len()
                     .saturating_add(choices.reserved_aux.layout_extras),
                 overlays: draft
                     .overlay_count()
                     .saturating_add(choices.reserved_aux.overlays),
-                text_bytes: usize::from(draft.text_len)
+                text_bytes: usize::from(pools.text_len)
                     .saturating_add(choices.reserved_aux.text_bytes),
-                sparklines: usize::from(draft.sparklines.count())
+                sparklines: usize::from(pools.sparklines.count())
                     .saturating_add(choices.reserved_aux.sparklines),
                 node_kinds_mask: node_kinds_mask | choices.reserved_aux.node_kinds_mask,
                 uses_icons: uses_icons || choices.reserved_aux.uses_icons,

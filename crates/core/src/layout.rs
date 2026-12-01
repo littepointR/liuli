@@ -67,6 +67,71 @@ pub struct TextMeasureOut {
     pub lines: u16,
 }
 
+/// Compact specification for measuring a single string with [`TextMeasurer::measure`].
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct TextMeasureSpec {
+    pub font: FontId,
+    pub max_width: u32,
+    pub max_lines: u8,
+    pub ellipsis: crate::view::EllipsisMode,
+    pub align: TextAlign,
+    pub wrap: crate::view::WrapMode,
+    pub letter_spacing: i8,
+    pub line_spacing: i8,
+}
+
+impl TextMeasureSpec {
+    #[inline]
+    pub const fn new(font: FontId, max_width: u32) -> Self {
+        Self {
+            font,
+            max_width,
+            max_lines: 0,
+            ellipsis: crate::view::EllipsisMode::None,
+            align: TextAlign::Start,
+            wrap: crate::view::WrapMode::Char,
+            letter_spacing: 0,
+            line_spacing: 0,
+        }
+    }
+
+    #[inline]
+    pub const fn max_lines(mut self, max_lines: u8) -> Self {
+        self.max_lines = max_lines;
+        self
+    }
+
+    #[inline]
+    pub const fn ellipsis(mut self, ellipsis: crate::view::EllipsisMode) -> Self {
+        self.ellipsis = ellipsis;
+        self
+    }
+
+    #[inline]
+    pub const fn align(mut self, align: TextAlign) -> Self {
+        self.align = align;
+        self
+    }
+
+    #[inline]
+    pub const fn wrap(mut self, wrap: crate::view::WrapMode) -> Self {
+        self.wrap = wrap;
+        self
+    }
+
+    #[inline]
+    pub const fn letter_spacing(mut self, letter_spacing: i8) -> Self {
+        self.letter_spacing = letter_spacing;
+        self
+    }
+
+    #[inline]
+    pub const fn line_spacing(mut self, line_spacing: i8) -> Self {
+        self.line_spacing = line_spacing;
+        self
+    }
+}
+
 pub trait TextMeasurer {
     fn custom_size(&self, _key: crate::view::Key, _font: FontId, _available: Size) -> Size {
         Size::zero()
@@ -96,6 +161,9 @@ pub trait TextMeasurer {
     fn ascent(&self, font: FontId) -> u16 {
         ((self.line_height(font) * 4) / 5).min(u16::MAX as u32) as u16
     }
+
+    fn measure(&self, text: &str, spec: TextMeasureSpec) -> TextMeasureOut;
+
     fn measure_text(
         &self,
         font: FontId,
@@ -104,47 +172,13 @@ pub trait TextMeasurer {
         max_lines: u8,
         ellipsis: bool,
         align: TextAlign,
-    ) -> TextMeasureOut;
-
-    #[allow(clippy::too_many_arguments)]
-    fn measure_text_styled(
-        &self,
-        font: FontId,
-        text: &str,
-        max_width: u32,
-        max_lines: u8,
-        ellipsis: bool,
-        align: TextAlign,
-        _wrap: crate::view::WrapMode,
-        _letter_spacing: i8,
-        _line_spacing: i8,
     ) -> TextMeasureOut {
-        self.measure_text(font, text, max_width, max_lines, ellipsis, align)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn measure_text_full(
-        &self,
-        font: FontId,
-        text: &str,
-        max_width: u32,
-        max_lines: u8,
-        ellipsis: crate::view::EllipsisMode,
-        align: TextAlign,
-        wrap: crate::view::WrapMode,
-        letter_spacing: i8,
-        line_spacing: i8,
-    ) -> TextMeasureOut {
-        self.measure_text_styled(
-            font,
+        self.measure(
             text,
-            max_width,
-            max_lines,
-            ellipsis.is_enabled(),
-            align,
-            wrap,
-            letter_spacing,
-            line_spacing,
+            TextMeasureSpec::new(font, max_width)
+                .max_lines(max_lines)
+                .ellipsis(crate::view::EllipsisMode::from_bool(ellipsis))
+                .align(align),
         )
     }
 }
@@ -360,7 +394,7 @@ fn layout_portal_overlays(
             measured = measured.saturating_add(measure_iterative(tree, slot, ch_c, m));
         }
         let cn = &tree.nodes[slot as usize];
-        let extra = tree.layout_extras.get(cn.key);
+        let extra = tree.layout_extras.get(slot as usize);
         let m = extra.margin;
         let outer_w = if matches!(cn.props.width_len(), Length::Fill(_)) {
             screen.w
@@ -396,7 +430,7 @@ fn layout_portal_overlays(
                 .parent
                 .get()
                 .filter(|&p| tree.nodes[p].kind == NodeKind::Root)
-                .map_or(Align::Start, |p| tree.nodes[p].props.align_cross);
+                .map_or(Align::Start, |p| tree.nodes[p].props.align_cross());
             stack_child_origin(
                 screen,
                 outer_w,
@@ -508,16 +542,13 @@ pub(crate) fn resolve_fitted_font(
     if !fit_enabled || text.is_empty() || wrap_w == 0 || eff_max_lines > 1 {
         return (base_font, None);
     }
-    let single_line = measurer.measure_text_full(
-        base_font,
+    let single_line = measurer.measure(
         text,
-        u32::MAX / 4,
-        1,
-        crate::view::EllipsisMode::None,
-        TextAlign::Start,
-        crate::view::WrapMode::None,
-        letter_spacing,
-        line_spacing,
+        TextMeasureSpec::new(base_font, u32::MAX / 4)
+            .max_lines(1)
+            .wrap(crate::view::WrapMode::None)
+            .letter_spacing(letter_spacing)
+            .line_spacing(line_spacing),
     );
     if single_line.size.width <= wrap_w && !text.contains(['\r', '\n']) {
         let reuse = (align == TextAlign::Start).then_some(single_line);
@@ -545,16 +576,13 @@ pub(crate) fn resolve_fitted_font(
             smallest = cand;
             smallest_lh = lh;
         }
-        let m = measurer.measure_text_full(
-            cand,
+        let m = measurer.measure(
             text,
-            u32::MAX / 4,
-            1,
-            crate::view::EllipsisMode::None,
-            TextAlign::Start,
-            crate::view::WrapMode::None,
-            letter_spacing,
-            line_spacing,
+            TextMeasureSpec::new(cand, u32::MAX / 4)
+                .max_lines(1)
+                .wrap(crate::view::WrapMode::None)
+                .letter_spacing(letter_spacing)
+                .line_spacing(line_spacing),
         );
         if m.size.width <= wrap_w && lh > best_lh {
             best = cand;
@@ -642,16 +670,15 @@ fn measure_leaf(
             {
                 tm
             } else {
-                measurer.measure_text_full(
-                    eff_font,
+                measurer.measure(
                     text_str,
-                    wrap_w,
-                    eff_max_lines,
-                    ellipsis,
-                    measure_align,
-                    wrap,
-                    letter_spacing,
-                    line_spacing,
+                    TextMeasureSpec::new(eff_font, wrap_w)
+                        .max_lines(eff_max_lines)
+                        .ellipsis(ellipsis)
+                        .align(measure_align)
+                        .wrap(wrap)
+                        .letter_spacing(letter_spacing)
+                        .line_spacing(line_spacing),
                 )
             };
             tree.text_geometry.set(
@@ -706,16 +733,15 @@ fn measure_leaf(
             let tm = if let Some(tm) = precomputed {
                 tm
             } else {
-                measurer.measure_text_full(
-                    eff_font,
+                measurer.measure(
                     text_str,
-                    wrap_w,
-                    eff_max_lines,
-                    ellipsis,
-                    measure_align,
-                    wrap,
-                    letter_spacing,
-                    line_spacing,
+                    TextMeasureSpec::new(eff_font, wrap_w)
+                        .max_lines(eff_max_lines)
+                        .ellipsis(ellipsis)
+                        .align(measure_align)
+                        .wrap(wrap)
+                        .letter_spacing(letter_spacing)
+                        .line_spacing(line_spacing),
                 )
             };
             tree.text_geometry.set(
@@ -769,16 +795,13 @@ fn measure_leaf(
         NodeKind::Custom if has_kind(NodeKind::Custom) => {
             let avail = Size::new(c.max_w.saturating_sub(pad_w), c.max_h.saturating_sub(pad_h));
             let part = tree.part_styles.get(usize::from(slot));
-            #[cfg(feature = "part-painters")]
-            let content = if let Some(b) = part.behavior()
+            let content = if let Some(b) = crate::part_style::effective_behavior(&n.props, &part)
                 && let Some(measure_fn) = b.measure
             {
                 measure_fn(&n.props, part.metrics(), font, avail, measurer)
             } else {
                 measurer.custom_size_styled(n.key, font, avail, part.metrics())
             };
-            #[cfg(not(feature = "part-painters"))]
-            let content = measurer.custom_size_styled(n.key, font, avail, part.metrics());
             let w = resolve_axis_size(width_prop, content.width.saturating_add(pad_w), c.max_w);
             let h = resolve_axis_size(height_prop, content.height.saturating_add(pad_h), c.max_h);
             c.clamp_size(Size::new(w, h))
@@ -802,7 +825,7 @@ fn measure_leaf(
 #[cfg(feature = "layout-plus")]
 fn apply_node_aspect(tree: &mut RetainedTree, slot: u16, c: Constraints) {
     let n = &tree.nodes[slot as usize];
-    let ratio = tree.layout_extras.aspect_ratio(n.key);
+    let ratio = tree.layout_extras.aspect_ratio(slot as usize);
     if !ratio.is_active() {
         return;
     }
@@ -833,7 +856,7 @@ fn child_baseline_in_outer(
     measurer: Option<&dyn TextMeasurer>,
 ) -> u32 {
     let cn = &tree.nodes[slot as usize];
-    let m = tree.layout_extras.get(cn.key).margin;
+    let m = tree.layout_extras.get(slot as usize).margin;
     let pad_top = u32::from(cn.props.padding.top);
     let pad_v = cn.props.padding.vertical();
     let base_in_box = match cn.kind {
@@ -851,7 +874,7 @@ fn child_baseline_in_outer(
             let inner_h = cn.measured_size.height.saturating_sub(pad_v);
             let text_top = if tc.valid() {
                 let text_h = tc.size().height;
-                match cn.props.align_cross {
+                match cn.props.align_cross() {
                     Align::Center if inner_h > text_h => (inner_h - text_h) / 2,
                     Align::End if inner_h > text_h => inner_h - text_h,
                     _ => 0,
@@ -963,8 +986,7 @@ fn measure_iterative(
         }
 
         if stack[top].phase == 0 {
-            let n_key = tree.nodes[slot as usize].key;
-            let extra = tree.layout_extras.get(n_key);
+            let extra = tree.layout_extras.get(slot as usize);
             let c = if extra.is_zero() {
                 c
             } else {
@@ -993,7 +1015,7 @@ fn measure_iterative(
             let pad_h = tree.nodes[slot as usize].props.padding.vertical();
             let width_prop = tree.nodes[slot as usize].props.width_len();
             let height_prop = tree.nodes[slot as usize].props.height_len();
-            let align_cross = tree.nodes[slot as usize].props.align_cross;
+            let align_cross = tree.nodes[slot as usize].props.align_cross();
             let gap = tree.nodes[slot as usize].props.gap;
             let first_child = tree.nodes[slot as usize].first_child;
 
@@ -1012,7 +1034,7 @@ fn measure_iterative(
                 let cn = &tree.nodes[ch_idx as usize];
                 if let Some(w) = is_main_fill(n_kind, cn.props.width_len(), cn.props.height_len()) {
                     total_fill_weight += w as u32;
-                    let c_extra = tree.layout_extras.get(cn.key);
+                    let c_extra = tree.layout_extras.get(ch_idx as usize);
                     let c_min = if n_kind == NodeKind::Row {
                         u32::from(c_extra.min_w).saturating_add(c_extra.margin.horizontal())
                     } else {
@@ -1219,7 +1241,7 @@ fn measure_iterative(
                 stack[top].non_fill_used = stack[top].non_fill_used.saturating_add(prev_sz.width);
                 stack[top].cross_max = stack[top].cross_max.max(prev_sz.height);
                 #[cfg(feature = "layout-plus")]
-                if tree.nodes[slot as usize].props.align_cross == Align::Baseline {
+                if tree.nodes[slot as usize].props.align_cross() == Align::Baseline {
                     let base =
                         child_baseline_in_outer(tree, prev, Some(measurer)).min(prev_sz.height);
                     let desc = prev_sz.height.saturating_sub(base);
@@ -1242,7 +1264,7 @@ fn measure_iterative(
 
             let width_prop = tree.nodes[slot as usize].props.width_len();
             let height_prop = tree.nodes[slot as usize].props.height_len();
-            let align_cross = tree.nodes[slot as usize].props.align_cross;
+            let align_cross = tree.nodes[slot as usize].props.align_cross();
             let gap = tree.nodes[slot as usize].props.gap;
             let first_child = tree.nodes[slot as usize].first_child;
 
@@ -1357,7 +1379,7 @@ fn measure_iterative(
                         stack[top].fill_used = stack[top].fill_used.saturating_add(prev_sz.width);
                         stack[top].cross_max = stack[top].cross_max.max(prev_sz.height);
                         #[cfg(feature = "layout-plus")]
-                        if tree.nodes[slot as usize].props.align_cross == Align::Baseline {
+                        if tree.nodes[slot as usize].props.align_cross() == Align::Baseline {
                             let base = child_baseline_in_outer(tree, prev, Some(measurer))
                                 .min(prev_sz.height);
                             let desc = prev_sz.height.saturating_sub(base);
@@ -1376,7 +1398,7 @@ fn measure_iterative(
                         let remaining = stack[top].remaining_fill;
                         let width_prop = tree.nodes[slot as usize].props.width_len();
                         let height_prop = tree.nodes[slot as usize].props.height_len();
-                        let align_cross = tree.nodes[slot as usize].props.align_cross;
+                        let align_cross = tree.nodes[slot as usize].props.align_cross();
                         let cn = &tree.nodes[nf as usize];
                         let weight =
                             is_main_fill(n_kind, cn.props.width_len(), cn.props.height_len())
@@ -1721,7 +1743,7 @@ fn apply_extra_to_constraints(
 #[inline]
 fn child_outer_size(tree: &RetainedTree, slot: u16) -> Size {
     let n = &tree.nodes[slot as usize];
-    let m = tree.layout_extras.get(n.key).margin;
+    let m = tree.layout_extras.get(slot as usize).margin;
     Size::new(
         n.measured_size.width.saturating_add(m.horizontal()),
         n.measured_size.height.saturating_add(m.vertical()),
@@ -1930,12 +1952,10 @@ fn finalize_custom_measure(
         ch = next_visible_sibling(tree, idx);
     }
     let content_sz = {
-        #[cfg(feature = "part-painters")]
-        if let Some(layout_fn) = tree
-            .part_styles
-            .get(usize::from(slot))
-            .behavior()
-            .and_then(|b| b.layout)
+        let part = tree.part_styles.get(usize::from(slot));
+        if let Some(layout_fn) =
+            crate::part_style::effective_behavior(&tree.nodes[slot as usize].props, &part)
+                .and_then(|b| b.layout)
         {
             layout_fn(
                 &tree.nodes[slot as usize].props,
@@ -1944,10 +1964,6 @@ fn finalize_custom_measure(
                 &mut out_rects[..count],
             )
         } else {
-            measurer.layout_custom(key, &child_sizes[..count], avail, &mut out_rects[..count])
-        }
-        #[cfg(not(feature = "part-painters"))]
-        {
             measurer.layout_custom(key, &child_sizes[..count], avail, &mut out_rects[..count])
         }
     };
@@ -1969,16 +1985,11 @@ fn arrange_custom_children(
     measurer: Option<&dyn TextMeasurer>,
 ) {
     let first_child = tree.nodes[slot as usize].first_child;
-    #[cfg(feature = "part-painters")]
-    let behavior_layout = tree
-        .part_styles
-        .get(usize::from(slot))
-        .behavior()
-        .and_then(|b| b.layout);
-    #[cfg(not(feature = "part-painters"))]
-    let behavior_layout: Option<
-        fn(&crate::view::StoredProps, &[Size], Size, &mut [Rect]) -> Size,
-    > = None;
+    let behavior_layout = {
+        let part = tree.part_styles.get(usize::from(slot));
+        crate::part_style::effective_behavior(&tree.nodes[slot as usize].props, &part)
+            .and_then(|b| b.layout)
+    };
     if measurer.is_none() && behavior_layout.is_none() {
         let padding = tree.nodes[slot as usize].props.padding;
         let dx = content.x - prev_rect.x - padding.left as i32;
@@ -2081,7 +2092,7 @@ fn finalize_flex_measure(tree: &mut RetainedTree, slot: u16, frame: &MeasureFram
 
     let row_cross_content = {
         #[cfg(feature = "layout-plus")]
-        if n.props.align_cross == Align::Baseline {
+        if n.props.align_cross() == Align::Baseline {
             frame
                 .cross_max
                 .max(frame.base_max.saturating_add(frame.descent_max))
@@ -2223,12 +2234,10 @@ fn arrange_iterative(
             let gap = tree.nodes[slot as usize].props.gap;
 
             {
-                let style = tree.effects.get(tree.nodes[slot as usize].key);
-                let part = tree.part_styles.get(slot as usize);
+                let style = tree.pools.effects.get(slot as usize);
+                let part = tree.pools.part_styles.get(slot as usize);
                 #[cfg(feature = "interactions")]
-                let paint_overflow = tree
-                    .layout_extras
-                    .paint_overflow(tree.nodes[slot as usize].key);
+                let paint_overflow = tree.pools.layout_extras.paint_overflow(slot as usize);
                 #[cfg(not(feature = "interactions"))]
                 let paint_overflow = 0u8;
                 let n = &mut tree.nodes[slot as usize];
@@ -2347,7 +2356,7 @@ fn arrange_iterative(
 
                     #[cfg(feature = "layout-plus")]
                     let row_baseline = if is_row
-                        && tree.nodes[slot as usize].props.align_cross == Align::Baseline
+                        && tree.nodes[slot as usize].props.align_cross() == Align::Baseline
                     {
                         let mut base_max = 0u32;
                         let mut bch = first_visible_child(tree, first_child);
@@ -2480,7 +2489,7 @@ fn arrange_iterative(
                 .unwrap_or(SlotLink::NONE);
 
             let kind = tree.nodes[slot as usize].kind.layout_kind();
-            let align_cross = tree.nodes[slot as usize].props.align_cross;
+            let align_cross = tree.nodes[slot as usize].props.align_cross();
             let gap = tree.nodes[slot as usize].props.gap as i64;
             let content = frame.rect_or_content;
             let child_clip = frame.clip;
@@ -2489,7 +2498,7 @@ fn arrange_iterative(
                 NodeKind::Row | NodeKind::Column if HAS_FLEX => {
                     let is_row = kind == NodeKind::Row;
                     let cn = &tree.nodes[ch as usize];
-                    let m = tree.layout_extras.get(cn.key).margin;
+                    let m = tree.layout_extras.get(ch as usize).margin;
                     let (m_main, m_cross) = if is_row {
                         (m.horizontal(), m.vertical())
                     } else {
@@ -2588,7 +2597,7 @@ fn arrange_iterative(
                 }
                 NodeKind::ScrollY if HAS_SCROLL => {
                     let cn = &tree.nodes[ch as usize];
-                    let m = tree.layout_extras.get(cn.key).margin;
+                    let m = tree.layout_extras.get(ch as usize).margin;
                     let outer_w = if matches!(cn.props.width_len(), Length::Fill(_)) {
                         content.w
                     } else {
@@ -2610,15 +2619,15 @@ fn arrange_iterative(
                     #[allow(unused_mut)]
                     let mut final_y = raw_y;
                     #[cfg(feature = "layout-plus")]
-                    if tree.layout_extras.is_sticky(cn.key) && raw_y < i64::from(content.y) {
+                    if tree.layout_extras.is_sticky(ch as usize) && raw_y < i64::from(content.y) {
                         let mut scan_cursor =
                             frame.cursor + ch_h as i64 + m.vertical() as i64 + gap;
                         let mut next_sticky_y = i64::MAX;
                         let mut sib = next_visible_sibling(tree, ch);
                         while let Some(sib_idx) = sib {
                             let sn = &tree.nodes[sib_idx as usize];
-                            let sm = tree.layout_extras.get(sn.key).margin;
-                            if tree.layout_extras.is_sticky(sn.key) {
+                            let sm = tree.layout_extras.get(sib_idx as usize).margin;
+                            if tree.layout_extras.is_sticky(sib_idx as usize) {
                                 next_sticky_y = scan_cursor + i64::from(sm.top);
                                 break;
                             }
@@ -2640,7 +2649,7 @@ fn arrange_iterative(
                 }
                 NodeKind::ScrollX if HAS_SCROLL => {
                     let cn = &tree.nodes[ch as usize];
-                    let m = tree.layout_extras.get(cn.key).margin;
+                    let m = tree.layout_extras.get(ch as usize).margin;
                     let outer_h = if align_cross == Align::Stretch
                         || matches!(cn.props.height_len(), Length::Fill(_))
                     {
@@ -2672,7 +2681,7 @@ fn arrange_iterative(
                 }
                 NodeKind::Grid if HAS_GRID => {
                     let cn = &tree.nodes[ch as usize];
-                    let m = tree.layout_extras.get(cn.key).margin;
+                    let m = tree.layout_extras.get(ch as usize).margin;
                     let cols = u32::from(frame.grid_cols.max(1));
                     let col = u32::from(frame.grid_col);
                     let col_gap = gap.max(0) as u32;
@@ -2726,7 +2735,7 @@ fn arrange_iterative(
                 }
                 NodeKind::Wrap if HAS_WRAP => {
                     let cn = &tree.nodes[ch as usize];
-                    let m = tree.layout_extras.get(cn.key).margin;
+                    let m = tree.layout_extras.get(ch as usize).margin;
                     let cw = cn.measured_size.width;
                     let ch_h = cn.measured_size.height;
                     let outer_w = cw.saturating_add(m.horizontal());
@@ -2768,7 +2777,7 @@ fn arrange_iterative(
                 }
                 _ => {
                     let cn = &tree.nodes[ch as usize];
-                    let m = tree.layout_extras.get(cn.key).margin;
+                    let m = tree.layout_extras.get(ch as usize).margin;
                     let outer_w = if matches!(cn.props.width_len(), Length::Fill(_)) {
                         content.w
                     } else {
@@ -2805,7 +2814,7 @@ fn arrange_iterative(
                 }
             };
 
-            let child_extra = tree.layout_extras.get(tree.nodes[ch as usize].key);
+            let child_extra = tree.layout_extras.get(ch as usize);
             let child_rect = child_extra
                 .motion
                 .arrange(child_extra.fit_slot(child_rect), content);
@@ -2838,7 +2847,73 @@ fn arrange_iterative(
     }
 }
 
+const SCROLL_LOG_CAP: usize = MAX_DEPTH * (crate::capacity::SCROLL as usize);
+
+/// Compact stack-only journal recording the pre-mutation `scroll_y` of any scroll view touched
+/// during an input transaction so rollbacks never touch the backup tree.
+pub struct ScrollDeltaLog {
+    slots: [crate::capacity::RawSlot; SCROLL_LOG_CAP],
+    prev_y: [i32; SCROLL_LOG_CAP],
+    len: [u8; crate::capacity::SCROLL as usize],
+}
+
+impl ScrollDeltaLog {
+    pub const fn new() -> Self {
+        Self {
+            slots: [0; SCROLL_LOG_CAP],
+            prev_y: [0; SCROLL_LOG_CAP],
+            len: [0; crate::capacity::SCROLL as usize],
+        }
+    }
+
+    #[inline]
+    pub fn record(&mut self, slot: u16, prev: i32) {
+        if SCROLL_LOG_CAP == 0 {
+            return;
+        }
+        let raw = slot as crate::capacity::RawSlot;
+        let used = usize::from(self.len[0]);
+        if self.slots[..used].contains(&raw) {
+            return;
+        }
+        if used < SCROLL_LOG_CAP {
+            self.slots[used] = raw;
+            self.prev_y[used] = prev;
+            self.len[0] = (used + 1) as u8;
+        }
+    }
+
+    #[inline]
+    pub fn entries(&self) -> (&[crate::capacity::RawSlot], &[i32]) {
+        let used = self.len.first().copied().unwrap_or(0) as usize;
+        (&self.slots[..used], &self.prev_y[..used])
+    }
+
+    #[inline]
+    pub fn prev_of(&self, slot: usize) -> Option<i32> {
+        let (slots, prevs) = self.entries();
+        let raw = slot as crate::capacity::RawSlot;
+        slots.iter().position(|&s| s == raw).map(|i| prevs[i])
+    }
+}
+
+impl Default for ScrollDeltaLog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub fn ensure_visible(tree: &mut RetainedTree, target_slot: u16, screen: Rect) -> Option<u16> {
+    let mut log = ScrollDeltaLog::new();
+    ensure_visible_logged(tree, target_slot, screen, &mut log)
+}
+
+pub fn ensure_visible_logged(
+    tree: &mut RetainedTree,
+    target_slot: u16,
+    screen: Rect,
+    scroll_log: &mut ScrollDeltaLog,
+) -> Option<u16> {
     if !crate::capacity::SCROLL || !tree.nodes[target_slot as usize].occupied {
         return None;
     }
@@ -2853,7 +2928,7 @@ pub fn ensure_visible(tree: &mut RetainedTree, target_slot: u16, screen: Rect) -
         target = target.union(
             n.focus_outline(
                 tree.part_styles.get(usize::from(target_slot)),
-                &tree.effects.get(n.key),
+                &tree.effects.get(usize::from(target_slot)),
                 available,
             )
             .bounds,
@@ -2877,6 +2952,7 @@ pub fn ensure_visible(tree: &mut RetainedTree, target_slot: u16, screen: Rect) -
             })
             .clamp(0, limit);
         if next != offset {
+            scroll_log.record(slot, offset);
             tree.nodes[slot as usize].scroll_y = next;
             relayout_scroll_subtree(tree, slot, screen);
             let movement = offset - next;
@@ -2933,9 +3009,9 @@ pub fn compute_text_origin(node: &RetainedNode, cache: &TextCache) -> Point {
     let mut text_y = inner.y;
     if cache.valid() {
         let text_size = cache.size();
-        if node.props.align_cross == Align::Center && inner.h > text_size.height {
+        if node.props.align_cross() == Align::Center && inner.h > text_size.height {
             text_y += ((inner.h - text_size.height) / 2) as i32;
-        } else if node.props.align_cross == Align::End && inner.h > text_size.height {
+        } else if node.props.align_cross() == Align::End && inner.h > text_size.height {
             text_y += (inner.h - text_size.height) as i32;
         }
     }
@@ -2974,7 +3050,7 @@ pub(crate) fn refresh_node_ink_rect_with(
         ink = ink.expand(u32::from(paint_overflow));
     }
     #[cfg(feature = "interactions")]
-    if node.props.unbounded_clip() && paint_overflow == 0 {
+    if node.props.unbounded_clip() {
         ink = ink.union(node.clip_rect);
     }
     #[cfg(not(feature = "interactions"))]

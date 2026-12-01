@@ -69,16 +69,17 @@ pub mod prelude {
     };
     pub use liuli_core::input::TextInput;
     pub use liuli_core::input::{
-        ActionKind, EdgeMask, GesturePhase, HoldKey, NavDir, PointerCaptureMode, PointerEvent,
-        PointerId, PointerPhase, RawInput, TouchPoint, TouchTracker, TransformGesture, UiAction,
+        ActionKind, EdgeMask, GesturePhase, HoldKey, InputProfile, InputSpec, NavDir,
+        PointerCaptureMode, PointerEvent, PointerId, PointerPhase, RawInput, RotaryDetent,
+        SingleButton, SingleButtonConfig, TouchPoint, TouchTracker, TransformGesture, UiAction,
     };
+    pub use liuli_core::layout::TextMeasureSpec;
     pub use liuli_core::paint::{
         GRADIENT_DIAGONAL, GRADIENT_HORIZONTAL, GRADIENT_VERTICAL, INVERT_ALPHA, PaintOverride,
         PaintState, SceneResources, SliceSceneResources, TextId, WidgetCanvas,
     };
     #[cfg(feature = "part-painters")]
     pub use liuli_core::paint::{PaintPart, PartPainter};
-    #[cfg(feature = "part-painters")]
     pub use liuli_core::part_style::WidgetBehavior;
     pub use liuli_core::part_style::{
         AnchorPlacement, AnchorSpec, AspectRatio, IconPosition, IndicatorLayout, IndicatorMotion,
@@ -109,7 +110,7 @@ pub mod prelude {
         TypedBandTarget, Xpt2046Calibrator, byte_order_to_pixel_format, encode_rgb565,
         encode_rgb565_in_place, encode_rgb565_row, encode_rgb565_words, render_band_with_accel,
     };
-    pub use liuli_text::storage::{GlyphPixels, InlinePixels, IoMetrics};
+    pub use liuli_text::storage::IoMetrics;
     pub use liuli_text::{
         BlockCache, FontCacheStats, FontFace, FontProvider, FontSet, FontSlot, GlyphPoolCache,
         HybridFontSet, Lf4Font, MetricsCache, ReadAt, ReadError, SparseIndex, StoredFont,

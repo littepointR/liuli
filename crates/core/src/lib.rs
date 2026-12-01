@@ -49,12 +49,12 @@ mod tests {
     use crate::geometry::{Point, Rect, Size};
     use crate::input::{ActionKind, NavDir, PointerId, RawInput};
     use crate::layout::{TextMeasureOut, TextMeasurer};
-    use crate::node::RetainedTree;
+    use crate::node::{RetainedTree, ScenePools};
     use crate::reconcile::reconcile_into;
     use crate::time::{ANIM_SCALE, AnimPool, AnimProp, ClockTracker, InstantMs};
     use crate::view::{
-        Align, EdgeInsets, Key, Length, NodeKind, NodeProps, SlotLink, StoredProps, ViewBuilder,
-        ViewDraft,
+        Align, DraftTree, EdgeInsets, Key, Length, NodeKind, NodeProps, SlotLink, StoredProps,
+        ViewBuilder,
     };
 
     struct FixedMeasurer;
@@ -70,38 +70,30 @@ mod tests {
             }
         }
 
-        fn measure_text(
-            &self,
-            font: crate::view::FontId,
-            text: &str,
-            max_width: u32,
-            _max_lines: u8,
-            _ellipsis: bool,
-            align: crate::view::TextAlign,
-        ) -> TextMeasureOut {
-            let cw = match font {
+        fn measure(&self, text: &str, spec: crate::layout::TextMeasureSpec) -> TextMeasureOut {
+            let cw = match spec.font {
                 crate::view::FontId::Body16 => 8,
                 crate::view::FontId::Small12 => 6,
                 crate::view::FontId::Title20 => 10,
                 crate::view::FontId::Display28 => 14,
                 _ => 8,
             };
-            let lh = self.line_height(font);
+            let lh = self.line_height(spec.font);
             let chars = text.chars().count() as u32;
             let raw_w = chars * cw;
-            let w = raw_w.min(max_width);
+            let w = raw_w.min(spec.max_width);
             let lines = if raw_w == 0 {
                 0
-            } else if max_width == 0 {
+            } else if spec.max_width == 0 {
                 1
             } else {
-                raw_w.div_ceil(max_width.max(cw)).max(1)
+                raw_w.div_ceil(spec.max_width.max(cw)).max(1)
             };
             let h = lines * lh;
-            let x_off = match align {
+            let x_off = match spec.align {
                 crate::view::TextAlign::Start => 0,
-                crate::view::TextAlign::Center => max_width.saturating_sub(w) as i32 / 2,
-                crate::view::TextAlign::End => max_width.saturating_sub(w) as i32,
+                crate::view::TextAlign::Center => spec.max_width.saturating_sub(w) as i32 / 2,
+                crate::view::TextAlign::End => spec.max_width.saturating_sub(w) as i32,
             };
             TextMeasureOut {
                 size: Size::new(w, h),
@@ -170,9 +162,10 @@ mod tests {
 
     #[test]
     fn builder_rejects_errors_atomically() {
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             vb.leaf(Key(2), NodeKind::Label, NodeProps::new()).unwrap();
             assert_eq!(
@@ -183,7 +176,7 @@ mod tests {
 
         // ScrollY rejecting Fill height on child
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             vb.begin(Key(2), NodeKind::ScrollY, NodeProps::new())
                 .unwrap();
@@ -197,7 +190,7 @@ mod tests {
 
         // Modal / overlay pool capacity limit rejected
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             for i in 0..crate::capacity::MAX_MODALS {
                 vb.begin(Key(2 + i as u32), NodeKind::Modal, NodeProps::new())
@@ -215,13 +208,13 @@ mod tests {
 
         // Unmatched end rejected
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             assert_eq!(vb.end(), Err(BuildError::UnmatchedEnd));
         }
 
         // Unclosed container rejected on finish
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             assert_eq!(vb.finish(), Err(BuildError::UnclosedContainer));
         }
@@ -232,13 +225,13 @@ mod tests {
         let screen = Rect::new(0, 0, 320, 240);
         let mut t1 = RetainedTree::new();
         let mut t2 = RetainedTree::new();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
 
         // Build initial tree: Root -> Row(10) + Label(20)
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             vb.begin(
                 Key(10),
@@ -296,7 +289,7 @@ mod tests {
         // wait: here reorder WILL relayout, so first test pure same-width text update!
         dmg.clear();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t1.pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             vb.begin(
                 Key(10),
@@ -355,7 +348,7 @@ mod tests {
 
         // Now reorder 30 before 20: NodeId of 30 MUST still be identical!
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             vb.begin(
                 Key(10),
@@ -415,12 +408,12 @@ mod tests {
         let screen = Rect::new(0, 0, 320, 240);
         let mut t1 = RetainedTree::new();
         let mut t2 = RetainedTree::new();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
 
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             for i in 2..=MAX_NODES as u32 {
                 vb.leaf(Key(i), NodeKind::Label, NodeProps::new()).unwrap();
@@ -445,7 +438,7 @@ mod tests {
 
         // Replace all 63 children with completely new Keys (1002..=1064)
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t1.pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             for i in 2..=MAX_NODES as u32 {
                 vb.leaf(Key(1000 + i), NodeKind::Label, NodeProps::new())
@@ -477,12 +470,12 @@ mod tests {
         let screen = Rect::new(0, 0, 320, 240);
         let t1 = RetainedTree::new();
         let mut t2 = RetainedTree::new();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
 
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             vb.begin(
                 Key(2),
@@ -732,11 +725,12 @@ mod tests {
 
     #[test]
     fn builder_latches_first_error_and_validates_kinds_roots_and_ranges() {
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
 
         // First error latches across subsequent errors until finish()
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             vb.leaf(Key(2), NodeKind::Label, NodeProps::new()).unwrap();
             assert_eq!(
@@ -750,7 +744,7 @@ mod tests {
 
         // begin() rejects non-containers, leaf() rejects containers
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.begin(Key(1), NodeKind::Root, NodeProps::new()).unwrap();
             assert_eq!(
                 vb.begin(Key(2), NodeKind::Label, NodeProps::new()),
@@ -765,7 +759,7 @@ mod tests {
 
         // Second root fails with MultipleRoots
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(Key(1), NodeProps::new(), |_| Ok(())).unwrap();
             assert_eq!(
                 vb.root(Key(2), NodeProps::new(), |_| Ok(())),
@@ -776,7 +770,7 @@ mod tests {
 
         // Slider range validation: min > max or step <= 0 rejected with InvalidRange
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             let mut bad_range = NodeProps::new();
             bad_range.min = 50;
             bad_range.max = 10;
@@ -785,7 +779,7 @@ mod tests {
             assert_eq!(err, Err(BuildError::InvalidRange));
             assert_eq!(vb.finish(), Err(BuildError::InvalidRange));
 
-            let mut vb2 = ViewBuilder::new(&mut draft);
+            let mut vb2 = ViewBuilder::new(&mut draft, &mut pools);
             let mut bad_step = NodeProps::new();
             bad_step.min = 0;
             bad_step.max = 100;
@@ -795,7 +789,7 @@ mod tests {
                 Err(BuildError::InvalidRange)
             );
             bad_step.step = -5;
-            let mut vb3 = ViewBuilder::new(&mut draft);
+            let mut vb3 = ViewBuilder::new(&mut draft, &mut pools);
             assert_eq!(
                 vb3.root(Key(1), NodeProps::new(), |ui| ui.slider(Key(2), bad_step)),
                 Err(BuildError::InvalidRange)
@@ -804,7 +798,7 @@ mod tests {
 
         // Unwinding inside vb.root when inner closure fails keeps depth balanced
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             let err = vb.root(Key(1), NodeProps::new(), |ui| {
                 ui.column(Key(2), NodeProps::new(), |ui| {
                     ui.label(Key(1), NodeProps::new())
@@ -821,7 +815,7 @@ mod tests {
 
         let mut prev = RetainedTree::new();
         let mut tree = RetainedTree::new();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
         let mut cmds = CommandList::new();
@@ -832,7 +826,7 @@ mod tests {
                 for checked in [false, true] {
                     prev.reset();
                     dmg.clear();
-                    let mut vb = ViewBuilder::new(&mut draft);
+                    let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
                     vb.root(
                         Key(1),
                         NodeProps {
@@ -874,7 +868,7 @@ mod tests {
                 {
                     prev.reset();
                     dmg.clear();
-                    let mut vb = ViewBuilder::new(&mut draft);
+                    let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
                     vb.root(
                         Key(1),
                         NodeProps {
@@ -919,7 +913,7 @@ mod tests {
                 if w >= 7 {
                     prev.reset();
                     dmg.clear();
-                    let mut vb = ViewBuilder::new(&mut draft);
+                    let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
                     vb.root(
                         Key(1),
                         NodeProps {
@@ -976,7 +970,7 @@ mod tests {
         let screen = Rect::new(0, 0, 200, 40);
         let mut prev = RetainedTree::new();
         let mut tree = RetainedTree::new();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
         let mut cmds = CommandList::new();
@@ -984,7 +978,7 @@ mod tests {
         let mut pointer = PointerState::new();
 
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
             vb.root(
                 Key(1),
                 NodeProps {
@@ -1085,7 +1079,7 @@ mod tests {
 
         // Degenerate min == max slider returns (true, None) and paints cleanly
         prev.reset();
-        let mut vb2 = ViewBuilder::new(&mut draft);
+        let mut vb2 = ViewBuilder::new(&mut draft, &mut tree.pools);
         vb2.root(
             Key(1),
             NodeProps {
@@ -1149,7 +1143,7 @@ mod tests {
         let screen = Rect::new(0, 0, 120, 80);
         let mut t1 = RetainedTree::new();
         let mut t2 = RetainedTree::new();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
         let mut focus = FocusState::new();
@@ -1157,7 +1151,7 @@ mod tests {
 
         // Build initial tree with Button Key(10)
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t1.pools);
             vb.root(
                 Key(1),
                 NodeProps {
@@ -1212,7 +1206,7 @@ mod tests {
 
         // Replace Key(10) with Button Key(20) in the same recycled slot with bumped generation
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
             vb.root(
                 Key(1),
                 NodeProps {
@@ -1291,7 +1285,7 @@ mod tests {
         // Modal opening behind an active capture must block activation and clear pressed
         let mut t_modal = RetainedTree::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t_modal.pools);
             vb.root(
                 Key(1),
                 NodeProps {
@@ -1364,14 +1358,14 @@ mod tests {
         let screen = Rect::new(0, 0, 120, 40);
         let mut t1 = RetainedTree::new();
         let mut t2 = RetainedTree::new();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
         let mut cmds = CommandList::new();
 
         // min > max rejected with InvalidRange
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t1.pools);
             let mut bad = NodeProps::new();
             bad.min = 50;
             bad.max = 10;
@@ -1382,8 +1376,13 @@ mod tests {
             assert_eq!(vb.finish(), Err(BuildError::InvalidRange));
         }
 
-        let build_bar = |draft: &mut ViewDraft, w: u32, min: i16, max: i16, val: i16| {
-            let mut vb = ViewBuilder::new(draft);
+        let build_bar = |draft: &mut DraftTree,
+                         pools: &mut ScenePools,
+                         w: u32,
+                         min: i16,
+                         max: i16,
+                         val: i16| {
+            let mut vb = ViewBuilder::new(draft, pools);
             vb.root(
                 Key(1),
                 NodeProps {
@@ -1412,7 +1411,7 @@ mod tests {
         };
 
         // 0% -> track only (no fill command)
-        build_bar(&mut draft, 100, 0, 100, 0);
+        build_bar(&mut draft, &mut t1.pools, 100, 0, 100, 0);
         reconcile_into(
             &draft,
             &RetainedTree::new(),
@@ -1436,7 +1435,7 @@ mod tests {
         );
 
         // 50% -> track + 50px fill, AND zero measured nodes on value change
-        build_bar(&mut draft, 100, 0, 100, 50);
+        build_bar(&mut draft, &mut t2.pools, 100, 0, 100, 50);
         dmg.clear();
         let out = reconcile_into(
             &draft,
@@ -1477,7 +1476,7 @@ mod tests {
             (100, 42, 42, 42, Some(100)),
             (1, 0, 100, 100, Some(1)),
         ] {
-            build_bar(&mut draft, w, min, max, val);
+            build_bar(&mut draft, &mut t1.pools, w, min, max, val);
             reconcile_into(
                 &draft,
                 &RetainedTree::new(),
@@ -1524,9 +1523,10 @@ mod tests {
         assert_eq!(out2, [5, 6]);
 
         // 2. MAX_SPARKLINES = 2 allowed, 3rd fails with Sparklines, min > max fails with InvalidRange
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             let res = vb.root(Key(1), NodeProps::new(), |ui| {
                 for i in 0..MAX_SPARKLINES {
                     ui.sparkline_ring(Key(10 + i as u32), &ring, NodeProps::new())?;
@@ -1536,7 +1536,7 @@ mod tests {
             assert_eq!(res, Err(BuildError::Sparklines));
             assert_eq!(vb.finish(), Err(BuildError::Sparklines));
 
-            let mut vb_rng = ViewBuilder::new(&mut draft);
+            let mut vb_rng = ViewBuilder::new(&mut draft, &mut pools);
             let mut bad_p = NodeProps::new();
             bad_p.min = 10;
             bad_p.max = 5;
@@ -1556,63 +1556,64 @@ mod tests {
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
 
-        let build_scroll_with_spark = |draft: &mut ViewDraft, s_vis: &[i16], s_off: &[i16]| {
-            let mut vb = ViewBuilder::new(draft);
-            vb.root(
-                Key(1),
-                NodeProps {
-                    width: Length::Px(120),
-                    height: Length::Px(60),
-                    ..NodeProps::new()
-                },
-                |ui| {
-                    ui.scroll_y(
-                        Key(2),
-                        NodeProps {
-                            width: Length::Fill(1),
-                            height: Length::Fill(1),
-                            ..NodeProps::new()
-                        },
-                        |ui| {
-                            ui.sparkline(
-                                Key(10),
-                                s_vis,
-                                NodeProps {
-                                    width: Length::Px(100),
-                                    height: Length::Px(40),
-                                    min: 0,
-                                    max: 100,
-                                    ..NodeProps::new()
-                                },
-                            )?;
-                            ui.label(
-                                Key(11),
-                                NodeProps {
-                                    width: Length::Px(100),
-                                    height: Length::Px(80),
-                                    ..NodeProps::new()
-                                },
-                            )?;
-                            ui.sparkline(
-                                Key(12),
-                                s_off,
-                                NodeProps {
-                                    width: Length::Px(100),
-                                    height: Length::Px(40),
-                                    min: 0,
-                                    max: 100,
-                                    ..NodeProps::new()
-                                },
-                            )
-                        },
-                    )
-                },
-            )
-            .unwrap();
-            vb.finish().unwrap();
-        };
+        let build_scroll_with_spark =
+            |draft: &mut DraftTree, pools: &mut ScenePools, s_vis: &[i16], s_off: &[i16]| {
+                let mut vb = ViewBuilder::new(draft, pools);
+                vb.root(
+                    Key(1),
+                    NodeProps {
+                        width: Length::Px(120),
+                        height: Length::Px(60),
+                        ..NodeProps::new()
+                    },
+                    |ui| {
+                        ui.scroll_y(
+                            Key(2),
+                            NodeProps {
+                                width: Length::Fill(1),
+                                height: Length::Fill(1),
+                                ..NodeProps::new()
+                            },
+                            |ui| {
+                                ui.sparkline(
+                                    Key(10),
+                                    s_vis,
+                                    NodeProps {
+                                        width: Length::Px(100),
+                                        height: Length::Px(40),
+                                        min: 0,
+                                        max: 100,
+                                        ..NodeProps::new()
+                                    },
+                                )?;
+                                ui.label(
+                                    Key(11),
+                                    NodeProps {
+                                        width: Length::Px(100),
+                                        height: Length::Px(80),
+                                        ..NodeProps::new()
+                                    },
+                                )?;
+                                ui.sparkline(
+                                    Key(12),
+                                    s_off,
+                                    NodeProps {
+                                        width: Length::Px(100),
+                                        height: Length::Px(40),
+                                        min: 0,
+                                        max: 100,
+                                        ..NodeProps::new()
+                                    },
+                                )
+                            },
+                        )
+                    },
+                )
+                .unwrap();
+                vb.finish().unwrap();
+            };
 
-        build_scroll_with_spark(&mut draft, &[10, 20, 30], &[5, 15, 25]);
+        build_scroll_with_spark(&mut draft, &mut t1.pools, &[10, 20, 30], &[5, 15, 25]);
         reconcile_into(
             &draft,
             &RetainedTree::new(),
@@ -1631,7 +1632,7 @@ mod tests {
 
         // Visible sample update => measured_nodes == 0 and damage == visible sparkline rect
         dmg.clear();
-        build_scroll_with_spark(&mut draft, &[10, 80, 30], &[5, 15, 25]);
+        build_scroll_with_spark(&mut draft, &mut t2.pools, &[10, 80, 30], &[5, 15, 25]);
         let out_vis = reconcile_into(
             &draft,
             &t1,
@@ -1653,7 +1654,7 @@ mod tests {
 
         // Off-screen sample update => measured_nodes == 0 and dmg is empty!
         dmg.clear();
-        build_scroll_with_spark(&mut draft, &[10, 80, 30], &[99, 1, 50]);
+        build_scroll_with_spark(&mut draft, &mut t1.pools, &[10, 80, 30], &[99, 1, 50]);
         let out_off = reconcile_into(
             &draft,
             &t2,
@@ -1780,9 +1781,10 @@ mod tests {
         );
     }
 
-    fn reconcile_fresh(draft: &ViewDraft, screen: Rect) -> RetainedTree {
+    fn reconcile_fresh(draft: &DraftTree, pools: &mut ScenePools, screen: Rect) -> RetainedTree {
         let prev = RetainedTree::new();
         let mut next = RetainedTree::new();
+        next.pools = core::mem::take(pools);
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
         reconcile_into(
@@ -1807,9 +1809,10 @@ mod tests {
 
         let screen = Rect::new(0, 0, 200, 60);
         let run = |justify: Justify| -> [i32; 3] {
-            let mut draft = ViewDraft::new();
+            let mut draft = DraftTree::new();
+            let mut pools = ScenePools::new();
             {
-                let mut vb = ViewBuilder::new(&mut draft);
+                let mut vb = ViewBuilder::new(&mut draft, &mut pools);
                 let mut row_props = NodeProps::new();
                 row_props.width = Length::Fill(1);
                 row_props.height = Length::Fill(1);
@@ -1828,7 +1831,7 @@ mod tests {
                 .unwrap();
                 vb.finish().unwrap();
             }
-            let tree = reconcile_fresh(&draft, screen);
+            let tree = reconcile_fresh(&draft, &mut pools, screen);
             [
                 tree.nodes[tree.find_slot_by_key(Key(10)).unwrap() as usize]
                     .layout_rect
@@ -1856,9 +1859,10 @@ mod tests {
     #[test]
     fn grid_arranges_columns_and_row_heights_with_remainder_distribution() {
         let screen = Rect::new(0, 0, 100, 120);
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             let mut gprops = NodeProps::new();
             gprops.width = Length::Fill(1);
             gprops.height = Length::Content;
@@ -1880,7 +1884,7 @@ mod tests {
             .unwrap();
             vb.finish().unwrap();
         }
-        let tree = reconcile_fresh(&draft, screen);
+        let tree = reconcile_fresh(&draft, &mut pools, screen);
 
         let r = |k: u32| tree.nodes[tree.find_slot_by_key(Key(k)).unwrap() as usize].layout_rect;
         assert_eq!(r(20), Rect::new(0, 0, 30, 16));
@@ -1896,8 +1900,9 @@ mod tests {
     #[test]
     fn slider_touch_style_and_rotary_share_stops() {
         let screen = Rect::new(0, 0, 200, 40);
-        let mut draft = ViewDraft::new();
-        let mut vb = ViewBuilder::new(&mut draft);
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
+        let mut vb = ViewBuilder::new(&mut draft, &mut pools);
         vb.root(Key(1), NodeProps::new(), |ui| {
             ui.slider(
                 Key(2),
@@ -1919,7 +1924,7 @@ mod tests {
         })
         .unwrap();
         vb.finish().unwrap();
-        let mut tree = reconcile_fresh(&draft, screen);
+        let mut tree = reconcile_fresh(&draft, &mut pools, screen);
         let mut focus = FocusState::new();
         let mut pointer = PointerState::new();
         let mut damage = DamageSet::new();
@@ -1962,8 +1967,9 @@ mod tests {
     #[test]
     fn nested_scroll_routes_drag_and_focus_to_the_required_axes() {
         let screen = Rect::new(0, 0, 120, 60);
-        let mut draft = ViewDraft::new();
-        let mut vb = ViewBuilder::new(&mut draft);
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
+        let mut vb = ViewBuilder::new(&mut draft, &mut pools);
         vb.root(Key(1), NodeProps::new(), |ui| {
             ui.scroll_y(
                 Key(2),
@@ -1996,7 +2002,7 @@ mod tests {
         })
         .unwrap();
         vb.finish().unwrap();
-        let mut tree = reconcile_fresh(&draft, screen);
+        let mut tree = reconcile_fresh(&draft, &mut pools, screen);
         let mut focus = FocusState::new();
         let mut pointer = PointerState::new();
         let mut damage = DamageSet::new();
@@ -2026,7 +2032,7 @@ mod tests {
         }
         assert_eq!(tree.node_by_key(Key(2)).unwrap().scroll_y, 35);
         assert_eq!(tree.node_by_key(Key(4)).unwrap().scroll_y, 0);
-        let mut tree = reconcile_fresh(&draft, screen);
+        let mut tree = reconcile_fresh(&draft, &mut pools, screen);
         focus.set_focused_key(Some(Key(6)));
         dispatch_input(
             &mut tree,
@@ -2049,8 +2055,9 @@ mod tests {
         let screen = Rect::new(0, 0, 120, 60);
 
         // Reject horizontal Fill width directly inside ScrollX
-        let mut bad_draft = ViewDraft::new();
-        let mut vb = ViewBuilder::new(&mut bad_draft);
+        let mut bad_draft = DraftTree::new();
+        let mut bad_pools = ScenePools::new();
+        let mut vb = ViewBuilder::new(&mut bad_draft, &mut bad_pools);
         let mut sp = NodeProps::new();
         sp.width = Length::Fill(1);
         let err = vb.root(Key(1), NodeProps::new(), |ui| {
@@ -2063,9 +2070,10 @@ mod tests {
         assert_eq!(err, Err(BuildError::InvalidScrollFill));
 
         // Valid ScrollX with 3 60px buttons + gap 10 = 200px total in 120px viewport
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(Key(1), NodeProps::new(), |ui| {
                 let mut sxp = NodeProps::new();
                 sxp.width = Length::Fill(1);
@@ -2086,7 +2094,7 @@ mod tests {
             .unwrap();
             vb.finish().unwrap();
         }
-        let mut tree = reconcile_fresh(&draft, screen);
+        let mut tree = reconcile_fresh(&draft, &mut pools, screen);
 
         let sx_slot = tree.find_slot_by_key(Key(2)).unwrap();
         assert_eq!(tree.nodes[sx_slot as usize].content_height, 200);
@@ -2145,9 +2153,10 @@ mod tests {
     #[test]
     fn layout_extra_constraints_and_margins_affect_box_and_neighbors() {
         let screen = Rect::new(0, 0, 200, 100);
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(Key(1), NodeProps::new(), |ui| {
                 let mut rp = NodeProps::new();
                 rp.width = Length::Fill(1);
@@ -2175,7 +2184,7 @@ mod tests {
             .unwrap();
             vb.finish().unwrap();
         }
-        let tree = reconcile_fresh(&draft, screen);
+        let tree = reconcile_fresh(&draft, &mut pools, screen);
 
         let r10 = tree.nodes[tree.find_slot_by_key(Key(10)).unwrap() as usize].layout_rect;
         let r11 = tree.nodes[tree.find_slot_by_key(Key(11)).unwrap() as usize].layout_rect;
@@ -2188,9 +2197,10 @@ mod tests {
     #[test]
     fn spatial_nav_2d_moves_and_wraps_along_axes() {
         let screen = Rect::new(0, 0, 200, 120);
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(Key(1), NodeProps::new(), |ui| {
                 let mut gp = NodeProps::new();
                 gp.width = Length::Fill(1);
@@ -2210,7 +2220,7 @@ mod tests {
             .unwrap();
             vb.finish().unwrap();
         }
-        let mut tree = reconcile_fresh(&draft, screen);
+        let mut tree = reconcile_fresh(&draft, &mut pools, screen);
 
         let mut focus = FocusState::new();
         let mut ptr = PointerState::new();
@@ -2299,9 +2309,10 @@ mod tests {
     #[test]
     fn set_offset_applies_to_all_containers_and_overwrites_zero() {
         let screen = Rect::new(0, 0, 240, 180);
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(Key(1), NodeProps::new(), |ui| {
                 let mut col_p = NodeProps::new();
                 col_p.width = Length::Fill(1);
@@ -2365,7 +2376,7 @@ mod tests {
             .unwrap();
             vb.finish().unwrap();
         }
-        let tree = reconcile_fresh(&draft, screen);
+        let tree = reconcile_fresh(&draft, &mut pools, screen);
 
         let r10 = tree.nodes[tree.find_slot_by_key(Key(10)).unwrap() as usize].layout_rect;
         assert_eq!(r10, Rect::new(14, 6, 120, 24));
@@ -2429,7 +2440,7 @@ mod tests {
 
         let screen = Rect::new(0, 0, 200, 60);
         let mut t = RetainedTree::new();
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
         let mut cmds = CommandList::new();
@@ -2449,7 +2460,7 @@ mod tests {
             .with_track_size(0);
 
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut t.pools);
             vb.root(
                 Key(1),
                 NodeProps {
@@ -2573,11 +2584,12 @@ mod tests {
         use crate::input::{PointerCaptureMode, PointerPhase, UiAction};
 
         let screen = Rect::new(0, 0, 240, 240);
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         let mut anims = AnimPool::new();
         let mut dmg = DamageSet::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(
                 Key(1),
                 NodeProps {
@@ -2602,7 +2614,7 @@ mod tests {
             .unwrap();
             vb.finish().unwrap();
         }
-        let mut t = reconcile_fresh(&draft, screen);
+        let mut t = reconcile_fresh(&draft, &mut pools, screen);
         anims.advance(InstantMs(0), |_| {});
         let mut focus = FocusState::new();
         let mut pointer = PointerState::new();
@@ -2711,10 +2723,11 @@ mod tests {
         use crate::view::{Align, Justify, OverlayPolicy, TextRef};
 
         let screen = Rect::new(0, 0, 240, 240);
-        let mut draft = ViewDraft::new();
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
         let mut dmg = DamageSet::new();
         {
-            let mut vb = ViewBuilder::new(&mut draft);
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(
                 Key(1),
                 NodeProps {
@@ -2764,7 +2777,7 @@ mod tests {
             .unwrap();
             vb.finish().unwrap();
         }
-        let mut t = reconcile_fresh(&draft, screen);
+        let mut t = reconcile_fresh(&draft, &mut pools, screen);
         let mut focus = FocusState::new();
         let mut pointer = PointerState::new();
 

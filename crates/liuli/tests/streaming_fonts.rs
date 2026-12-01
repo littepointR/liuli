@@ -203,7 +203,7 @@ fn engine_streaming_matches_xip_and_recovers_from_io_fault() {
     fail_io.set(true);
     let mut stream_target = BufferTarget::new(160, 96);
     let err = engine
-        .present_sync_streaming(&mut stream_target, &mut scratch)
+        .present_sync_provider(&mut stream_target, &mut scratch)
         .unwrap_err();
     assert!(matches!(err, FrameError::Font(ReadError::Io(()))));
     assert!(!engine.damage().is_empty());
@@ -212,7 +212,7 @@ fn engine_streaming_matches_xip_and_recovers_from_io_fault() {
     fail_io.set(false);
     assert_eq!(
         engine
-            .present_sync_streaming(&mut stream_target, &mut scratch)
+            .present_sync_provider(&mut stream_target, &mut scratch)
             .unwrap(),
         PresentStatus::Presented
     );
@@ -224,7 +224,7 @@ fn engine_streaming_matches_xip_and_recovers_from_io_fault() {
     engine.invalidate_screen().unwrap();
     assert_eq!(
         engine
-            .present_sync_streaming(&mut stream_target, &mut scratch)
+            .present_sync_provider(&mut stream_target, &mut scratch)
             .unwrap(),
         PresentStatus::Presented
     );
@@ -300,7 +300,7 @@ fn engine_reload_fonts_remeasures_and_redraws() {
     .unwrap();
     let mut target = BufferTarget::new(160, 96);
     engine
-        .present_sync_streaming(&mut target, &mut scratch)
+        .present_sync_provider(&mut target, &mut scratch)
         .unwrap();
     let before = target.pixels.clone();
 
@@ -309,7 +309,7 @@ fn engine_reload_fonts_remeasures_and_redraws() {
     engine.reload_fonts(updated, InstantMs(10)).unwrap();
     assert!(!engine.damage().is_empty());
     engine
-        .present_sync_streaming(&mut target, &mut scratch)
+        .present_sync_provider(&mut target, &mut scratch)
         .unwrap();
     assert_ne!(target.pixels, before);
     assert_eq!(target.pixels, expected_target.pixels);

@@ -1,14 +1,12 @@
 use core::fmt::{self, Write};
 
-use crate::capacity::{
-    BuildError, MAX_DEPTH, MAX_NODES, MAX_SPARKLINE_SAMPLES, MAX_SPARKLINES, MAX_TEXT_BYTES,
-};
+use crate::capacity::{BuildError, MAX_DEPTH, MAX_NODES, MAX_SPARKLINE_SAMPLES, MAX_SPARKLINES};
 
 pub const BUTTON_ICON_SIZE: u32 = 14;
 pub const BUTTON_ICON_GAP: u32 = 4;
 pub const BUTTON_ICON_SPAN: u32 = BUTTON_ICON_SIZE + BUTTON_ICON_GAP;
 use crate::geometry::{Rect, Rgb565, Size};
-use crate::input::{PointerCaptureMode, PointerEvent, UiAction};
+use crate::input::{InputSpec, PointerCaptureMode, PointerEvent, UiAction};
 use crate::paint::{PaintOverride, PaintState};
 use crate::time::{Easing, InstantMs};
 
@@ -20,6 +18,14 @@ pub enum Change {
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default)]
 pub struct Key(pub u32);
+
+impl Key {
+    /// Derive a stable child or part key at `self.0 + offset`.
+    #[inline]
+    pub const fn sub(self, offset: u32) -> Self {
+        Self(self.0.wrapping_add(offset))
+    }
+}
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct PageRestore {
@@ -427,6 +433,19 @@ pub enum Align {
     End = 2,
     Stretch = 3,
     Baseline = 4,
+}
+
+impl Align {
+    #[inline]
+    pub const fn from_raw(raw: u8) -> Self {
+        match raw & 0x07 {
+            1 => Self::Center,
+            2 => Self::End,
+            3 => Self::Stretch,
+            4 => Self::Baseline,
+            _ => Self::Start,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
@@ -1203,6 +1222,7 @@ pub struct NodeProps {
     pub long_press: bool,
     pub pointer_capture: PointerCaptureMode,
     pub editable: bool,
+    pub segments: u8,
     pub paint_mode: PaintMode,
     pub stack_align: StackAlign,
     pub justify: Justify,
@@ -1211,6 +1231,7 @@ pub struct NodeProps {
     pub state_motion_mask: StateMotionMask,
     pub smooth_corners: bool,
     pub unbounded_clip: bool,
+    pub monochrome: Option<bool>,
 }
 
 impl Default for NodeProps {
@@ -1278,6 +1299,7 @@ impl NodeProps {
             long_press: false,
             pointer_capture: PointerCaptureMode::None,
             editable: false,
+            segments: 1,
             paint_mode: PaintMode::Default,
             stack_align: StackAlign::TopStart,
             justify: Justify::Start,
@@ -1286,6 +1308,7 @@ impl NodeProps {
             state_motion_mask: StateMotionMask::NONE,
             smooth_corners: false,
             unbounded_clip: false,
+            monochrome: None,
         }
     }
 
@@ -1364,6 +1387,13 @@ impl NodeProps {
     #[inline]
     pub const fn align_cross(mut self, align: Align) -> Self {
         self.align_cross = align;
+        self
+    }
+
+    /// Explicit 1-bit monochrome hint (`None` inherits from parent node).
+    #[inline]
+    pub const fn monochrome(mut self, monochrome: bool) -> Self {
+        self.monochrome = Some(monochrome);
         self
     }
 
@@ -1581,6 +1611,34 @@ impl NodeProps {
         self
     }
 
+    /// Set the number of internal editable segments (`1..=16`) for keyboard/encoder cycling.
+    #[inline]
+    pub const fn segments(mut self, segments: u8) -> Self {
+        self.segments = if segments < 1 {
+            1
+        } else if segments > 16 {
+            16
+        } else {
+            segments
+        };
+        self
+    }
+
+    /// Apply an open [`InputSpec`] role preset (`focusable`, `clickable`, `editable`, `repeatable`,
+    /// `long_press`, `swipeable`, `pointer_capture`, and `segments`) in one declaration.
+    #[inline]
+    pub const fn input(mut self, spec: InputSpec) -> Self {
+        self.focusable = spec.focusable;
+        self.clickable = spec.clickable;
+        self.editable = spec.editable;
+        self.repeatable = spec.repeatable;
+        self.long_press = spec.long_press;
+        self.swipeable = spec.swipeable;
+        self.pointer_capture = spec.pointer_capture;
+        self.segments = spec.normalized_segments();
+        self
+    }
+
     #[inline]
     pub const fn overlay_policy(mut self, policy: OverlayPolicy) -> Self {
         self.overlay_policy = policy;
@@ -1673,13 +1731,17 @@ const FLAG_LONG_PRESS: u16 = 1 << 15;
 const FLAG_REPEATABLE: u16 = 1 << 13;
 
 /// Zero-initializable node property representation stored in static pools (`Storage`).
+const ALIGN_CROSS_MASK: u8 = 0x07;
+const ALIGN_MONOCHROME_BIT: u8 = 0x08;
+const ALIGN_SEGMENTS_SHIFT: u8 = 4;
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct StoredProps {
     pub width: PackedLength,
     pub height: PackedLength,
     pub padding: EdgeInsets,
     pub gap: u16,
-    pub align_cross: Align,
+    align_raw: u8,
     pub border_width: u8,
     pub radius: u8,
     pub focus_ring_raw: u8,
@@ -1725,7 +1787,7 @@ impl StoredProps {
         height: PackedLength::ZERO,
         padding: EdgeInsets::ZERO,
         gap: 0,
-        align_cross: Align::Start,
+        align_raw: 0,
         border_width: 0,
         radius: 0,
         focus_ring_raw: 0,
@@ -1758,9 +1820,9 @@ impl StoredProps {
     };
 
     pub fn from_props(p: NodeProps) -> Self {
-        Self::pack(&p, false)
+        Self::pack(&p, false, false)
     }
-    fn pack(p: &NodeProps, scroll_view: bool) -> Self {
+    fn pack(p: &NodeProps, scroll_view: bool, inherited_mono: bool) -> Self {
         let mut flags = if p.motion_state == MotionState::None {
             0
         } else {
@@ -1843,12 +1905,20 @@ impl StoredProps {
             | (u8::from(p.unbounded_clip) * MODE_UNBOUNDED_CLIP);
         let press_feedback_raw =
             (p.press_feedback.to_raw() & 0x3F) | (((eff_ellipsis as u8) & 0b11) << 6);
+        let mono = match p.monochrome {
+            Some(v) => v,
+            None => inherited_mono,
+        };
+        let seg_minus_one = p.segments.clamp(1, 16) - 1;
+        let align_raw = ((p.align_cross as u8) & ALIGN_CROSS_MASK)
+            | if mono { ALIGN_MONOCHROME_BIT } else { 0 }
+            | (seg_minus_one << ALIGN_SEGMENTS_SHIFT);
         Self {
             width: PackedLength::pack(p.width),
             height: PackedLength::pack(p.height),
             padding: p.padding,
             gap: p.gap,
-            align_cross: p.align_cross,
+            align_raw,
             border_width: p.border_width,
             radius: p.radius,
             focus_ring_raw: p.focus_ring.to_raw(),
@@ -1890,6 +1960,35 @@ impl StoredProps {
             theme_id: p.theme_id,
             flags,
             ext_flags,
+        }
+    }
+
+    #[inline]
+    pub const fn align_cross(&self) -> Align {
+        Align::from_raw(self.align_raw & ALIGN_CROSS_MASK)
+    }
+
+    #[inline]
+    pub const fn monochrome(&self) -> bool {
+        (self.align_raw & ALIGN_MONOCHROME_BIT) != 0
+    }
+
+    #[inline]
+    pub const fn segments(&self) -> u8 {
+        ((self.align_raw >> ALIGN_SEGMENTS_SHIFT) & 0x0F) + 1
+    }
+
+    #[inline]
+    pub const fn input_spec(&self) -> InputSpec {
+        InputSpec {
+            focusable: self.focusable(),
+            clickable: self.clickable(),
+            editable: self.editable(),
+            repeatable: self.repeatable(),
+            long_press: self.long_press(),
+            swipeable: self.swipeable(),
+            pointer_capture: self.pointer_capture(),
+            segments: self.segments(),
         }
     }
 
@@ -2419,6 +2518,26 @@ impl DraftTree {
         &self.overlays[..self.overlay_count().min(crate::node::OVERLAY_POOL)]
     }
 
+    pub fn part_style<'p>(
+        &self,
+        pools: &'p crate::node::ScenePools,
+        key: Key,
+    ) -> &'p crate::part_style::WidgetPartStyle {
+        self.nodes[..usize::from(self.count)]
+            .iter()
+            .position(|n| n.key == key)
+            .map_or(&crate::part_style::WidgetPartStyle::ZERO, |i| {
+                pools.part_styles.get(i)
+            })
+    }
+
+    #[cfg(feature = "inspector")]
+    pub fn enable_inspection(&mut self) {
+        if self.inspection.is_none() {
+            self.inspection = Some(alloc::boxed::Box::default());
+        }
+    }
+
     pub const ZERO: Self = Self {
         #[cfg(feature = "inspector")]
         inspection: None,
@@ -2453,90 +2572,6 @@ impl Default for DraftTree {
     }
 }
 
-pub struct ViewDraft {
-    pub tree: DraftTree,
-    pub(crate) curves: crate::view::CurvePalette,
-    pub effects: crate::effects::Effects,
-    pub part_styles: crate::part_style::PartStyles,
-    pub layout_extras: crate::part_style::LayoutExtras,
-    pub text_buf: [u8; MAX_TEXT_BYTES],
-    pub text_len: u16,
-    pub sparklines: SparklinePool,
-}
-
-impl core::ops::Deref for ViewDraft {
-    type Target = DraftTree;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.tree
-    }
-}
-
-impl core::ops::DerefMut for ViewDraft {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.tree
-    }
-}
-
-impl ViewDraft {
-    pub fn part_style(&self, key: Key) -> &crate::part_style::WidgetPartStyle {
-        self.nodes[..usize::from(self.count)]
-            .iter()
-            .position(|n| n.key == key)
-            .map_or(&crate::part_style::WidgetPartStyle::ZERO, |i| {
-                self.part_styles.get(i)
-            })
-    }
-
-    pub const ZERO: Self = Self {
-        tree: DraftTree::ZERO,
-        effects: crate::effects::Effects::EMPTY,
-        curves: [None; crate::capacity::MAX_ANIMATIONS],
-        part_styles: crate::part_style::PartStyles::EMPTY,
-        layout_extras: crate::part_style::LayoutExtras::EMPTY,
-        text_buf: [0; MAX_TEXT_BYTES],
-        text_len: 0,
-        sparklines: SparklinePool::ZERO,
-    };
-
-    pub const fn new() -> Self {
-        Self::ZERO
-    }
-
-    pub fn reset(&mut self) {
-        self.tree.reset();
-        self.text_len = 0;
-        self.sparklines.reset();
-        self.effects = crate::effects::Effects::EMPTY;
-        self.curves = [None; crate::capacity::MAX_ANIMATIONS];
-        self.part_styles = crate::part_style::PartStyles::EMPTY;
-        self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
-    }
-
-    pub fn text_str(&self, text: TextRef) -> &str {
-        match text {
-            TextRef::Static(s) => s,
-            TextRef::Dynamic(r) => {
-                let start = r.start as usize;
-                let end = start.saturating_add(r.len as usize);
-                if end <= self.text_len as usize {
-                    core::str::from_utf8(&self.text_buf[start..end]).unwrap_or("")
-                } else {
-                    ""
-                }
-            }
-        }
-    }
-}
-
-impl Default for ViewDraft {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 struct DraftTextWriter<'a> {
     buf: &'a mut [u8],
     len: usize,
@@ -2559,17 +2594,38 @@ impl Write for DraftTextWriter<'_> {
     }
 }
 
+#[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+#[derive(Copy, Clone)]
+struct PoolCheckpoint {
+    nodes: usize,
+    effects: usize,
+    part_styles: usize,
+    layout_extras: usize,
+    overlays: usize,
+    text_bytes: u16,
+    sparklines: u8,
+}
+
+#[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+impl PoolCheckpoint {
+    fn capture(draft: &DraftTree, pools: &crate::node::ScenePools) -> Self {
+        Self {
+            nodes: usize::from(draft.count),
+            effects: pools.effects.len(),
+            part_styles: pools.part_styles.used_count(),
+            layout_extras: pools.layout_extras.len(),
+            overlays: draft.overlay_count(),
+            text_bytes: pools.text_len,
+            sparklines: pools.sparklines.count(),
+        }
+    }
+}
+
 pub struct ViewBuilder<'a> {
     #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
     pub(crate) choices: Option<&'a mut crate::scene::Choices>,
     draft: &'a mut DraftTree,
-    curves: &'a mut crate::view::CurvePalette,
-    effects: &'a mut crate::effects::Effects,
-    part_styles: &'a mut crate::part_style::PartStyles,
-    layout_extras: &'a mut crate::part_style::LayoutExtras,
-    text_buf: &'a mut [u8; MAX_TEXT_BYTES],
-    text_len: &'a mut u16,
-    sparklines: &'a mut SparklinePool,
+    pools: &'a mut crate::node::ScenePools,
     stack: [SlotLink; MAX_DEPTH],
     depth: usize,
     text_count: usize,
@@ -2580,10 +2636,12 @@ pub struct ViewBuilder<'a> {
 /// Scoped child builder passed into container closures.
 ///
 /// ```
-/// use liuli_core::view::{Key, NodeProps, ViewBuilder, ViewDraft};
+/// use liuli_core::node::ScenePools;
+/// use liuli_core::view::{DraftTree, Key, NodeProps, ViewBuilder};
 ///
-/// let mut draft = ViewDraft::new();
-/// let mut vb = ViewBuilder::new(&mut draft);
+/// let mut draft = DraftTree::new();
+/// let mut pools = ScenePools::new();
+/// let mut vb = ViewBuilder::new(&mut draft, &mut pools);
 /// vb.root(Key(1), NodeProps::new(), |ui| {
 ///     ui.column(Key(2), NodeProps::new(), |ui| {
 ///         ui.label(Key(3), NodeProps::new())?;
@@ -2594,20 +2652,24 @@ pub struct ViewBuilder<'a> {
 /// ```
 ///
 /// ```compile_fail
-/// use liuli_core::view::{Key, NodeProps, ViewBuilder, ViewDraft};
+/// use liuli_core::node::ScenePools;
+/// use liuli_core::view::{DraftTree, Key, NodeProps, ViewBuilder};
 ///
-/// let mut draft = ViewDraft::new();
-/// let mut vb = ViewBuilder::new(&mut draft);
+/// let mut draft = DraftTree::new();
+/// let mut pools = ScenePools::new();
+/// let mut vb = ViewBuilder::new(&mut draft, &mut pools);
 /// let _ = vb.root(Key(1), NodeProps::new(), |ui| {
 ///     ui.end()
 /// });
 /// ```
 ///
 /// ```compile_fail
-/// use liuli_core::view::{Key, NodeProps, ViewBuilder, ViewDraft};
+/// use liuli_core::node::ScenePools;
+/// use liuli_core::view::{DraftTree, Key, NodeProps, ViewBuilder};
 ///
-/// let mut draft = ViewDraft::new();
-/// let mut vb = ViewBuilder::new(&mut draft);
+/// let mut draft = DraftTree::new();
+/// let mut pools = ScenePools::new();
+/// let mut vb = ViewBuilder::new(&mut draft, &mut pools);
 /// let _ = vb.root(Key(1), NodeProps::new(), |ui| {
 ///     ui.finish()
 /// });
@@ -2622,43 +2684,46 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn show<C: crate::component::Component>(&mut self, child: C) -> Result<(), BuildError> {
         #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
         if self.builder.choices.is_some() {
-            let start = self.builder.draft.count as usize;
-            let start_eff = self.builder.effects.len();
-            let start_parts = self.builder.part_styles.used_count();
-            let start_extras = self.builder.layout_extras.len();
-            let start_overlays = self.builder.draft.overlay_count();
-            let start_text_bytes = *self.builder.text_len;
-            let start_sparklines = self.builder.sparklines.count();
+            let start = PoolCheckpoint::capture(self.builder.draft, self.builder.pools);
             let choices = self.builder.choices.take();
             let result = child.render(self);
             self.builder.choices = choices;
             result?;
-            let added = &self.builder.draft.nodes[start..usize::from(self.builder.draft.count)];
+            let added =
+                &self.builder.draft.nodes[start.nodes..usize::from(self.builder.draft.count)];
             let texts = added.iter().filter(|n| n.kind.uses_text_slot()).count();
             let bound = C::DEMAND;
             let aux = C::AUX_DEMAND;
-            let added_eff = self.builder.effects.len().saturating_sub(start_eff);
+            let added_eff = self
+                .builder
+                .pools
+                .effects
+                .len()
+                .saturating_sub(start.effects);
             let added_parts = self
                 .builder
+                .pools
                 .part_styles
                 .used_count()
-                .saturating_sub(start_parts);
+                .saturating_sub(start.part_styles);
             let added_extras = self
                 .builder
+                .pools
                 .layout_extras
                 .len()
-                .saturating_sub(start_extras);
+                .saturating_sub(start.layout_extras);
             let added_overlays = self
                 .builder
                 .draft
                 .overlay_count()
-                .saturating_sub(start_overlays);
-            let added_text_bytes = (*self.builder.text_len).saturating_sub(start_text_bytes);
+                .saturating_sub(start.overlays);
+            let added_text_bytes = self.builder.pools.text_len.saturating_sub(start.text_bytes);
             let added_sparklines = self
                 .builder
+                .pools
                 .sparklines
                 .count()
-                .saturating_sub(start_sparklines);
+                .saturating_sub(start.sparklines);
             let ch_mut = self.builder.choices.as_mut().unwrap();
             let extra = &mut ch_mut.reserved;
             extra.nodes += bound
@@ -2752,16 +2817,13 @@ impl<'a, 'b> Children<'a, 'b> {
     }
 
     #[inline]
-    fn ensure_key(&mut self, key: Key) -> Result<(), BuildError> {
+    fn resolve_slot(&mut self, key: Key) -> Result<usize, BuildError> {
         let b = &mut self.builder;
         b.operation_key = Some(key);
-        if !b.draft.nodes[..usize::from(b.draft.count)]
+        b.draft.nodes[..usize::from(b.draft.count)]
             .iter()
-            .any(|n| n.key == key)
-        {
-            return Err(b.fail(BuildError::InvalidRange));
-        }
-        Ok(())
+            .rposition(|n| n.key == key)
+            .ok_or_else(|| b.fail(BuildError::InvalidRange))
     }
 
     /// Decorate an already declared node without changing its layout or order.
@@ -2770,10 +2832,11 @@ impl<'a, 'b> Children<'a, 'b> {
         key: Key,
         style: crate::effects::SurfaceStyle,
     ) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .effects
-            .add(key, style)
+            .add(slot, style)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2783,23 +2846,21 @@ impl<'a, 'b> Children<'a, 'b> {
         key: Key,
         style: crate::part_style::WidgetPartStyle,
     ) -> Result<(), BuildError> {
-        let b = &mut self.builder;
-        b.operation_key = Some(key);
-        let Some(i) = b.draft.nodes[..usize::from(b.draft.count)]
-            .iter()
-            .position(|n| n.key == key)
-        else {
-            return Err(b.fail(BuildError::InvalidRange));
-        };
-        b.part_styles.merge(i, style).map_err(|e| b.fail(e))
+        let slot = self.resolve_slot(key)?;
+        self.builder
+            .pools
+            .part_styles
+            .merge(slot, style)
+            .map_err(|e| self.builder.fail(e))
     }
 
     /// Apply a signed layout pixel offset on any declared child (clipped by its parent container).
     pub fn set_offset(&mut self, key: Key, dx: i16, dy: i16) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_offset(key, dx, dy)
+            .set_offset(slot, dx, dy)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2809,10 +2870,11 @@ impl<'a, 'b> Children<'a, 'b> {
         key: Key,
         motion: crate::part_style::LayoutMotion,
     ) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_motion(key, motion)
+            .set_motion(slot, motion)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2824,20 +2886,21 @@ impl<'a, 'b> Children<'a, 'b> {
         turn: u8,
         scale_permille: u16,
     ) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         if opacity > 15 || !(250..=2000).contains(&scale_permille) {
             return Err(self.builder.fail(BuildError::InvalidRange));
         }
         #[cfg(feature = "layers")]
         {
             self.builder
+                .pools
                 .effects
-                .animate_layer_transform(key, opacity, turn, scale_permille)
+                .animate_layer_transform(slot, opacity, turn, scale_permille)
                 .map_err(|err| self.builder.fail(err))
         }
         #[cfg(not(feature = "layers"))]
         {
-            let _ = turn;
+            let _ = (slot, turn);
             Ok(())
         }
     }
@@ -2849,10 +2912,29 @@ impl<'a, 'b> Children<'a, 'b> {
 
     /// Set a clean invalidation revision token for custom/overridden widgets.
     pub fn set_custom_rev(&mut self, key: Key, rev: u32) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_custom_rev(key, rev)
+            .set_custom_rev(slot, rev)
+            .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Drive custom animation channel `0..=2` toward `target` (optionally unwrapping modulo `modular_count * 1000`).
+    #[cfg(feature = "widget-behaviors")]
+    pub fn set_custom_target(
+        &mut self,
+        key: Key,
+        channel: u8,
+        target: i32,
+        modular_count: u16,
+        immediate: bool,
+    ) -> Result<(), BuildError> {
+        let slot = self.resolve_slot(key)?;
+        self.builder
+            .pools
+            .layout_extras
+            .set_custom_target(slot, channel, target, modular_count, immediate)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2865,19 +2947,21 @@ impl<'a, 'b> Children<'a, 'b> {
         min_h: Option<u16>,
         max_h: Option<u16>,
     ) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_constraints(key, min_w, max_w, min_h, max_h)
+            .set_constraints(slot, min_w, max_w, min_h, max_h)
             .map_err(|err| self.builder.fail(err))
     }
 
     /// Attach outer margins around an already declared node.
     pub fn set_margin(&mut self, key: Key, margin: EdgeInsets) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_margin(key, margin)
+            .set_margin(slot, margin)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2888,20 +2972,22 @@ impl<'a, 'b> Children<'a, 'b> {
         key: Key,
         aspect: crate::part_style::AspectRatio,
     ) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_aspect_ratio(key, aspect)
+            .set_aspect_ratio(slot, aspect)
             .map_err(|err| self.builder.fail(err))
     }
 
     /// Pin a direct child of `ScrollY` to the viewport top while scrolling past its band.
     #[cfg(feature = "layout-plus")]
     pub fn set_sticky(&mut self, key: Key, sticky: bool) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_sticky(key, sticky)
+            .set_sticky(slot, sticky)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2912,20 +2998,22 @@ impl<'a, 'b> Children<'a, 'b> {
         key: Key,
         anchor: crate::part_style::AnchorSpec,
     ) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_anchor(key, anchor)
+            .set_anchor(slot, anchor)
             .map_err(|err| self.builder.fail(err))
     }
 
     /// Set intra-parent paint & hit z-order tier (`-128..=127`) for an already declared node.
     #[cfg(feature = "overlays")]
     pub fn set_z_index(&mut self, key: Key, z_index: i8) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_z_index(key, z_index)
+            .set_z_index(slot, z_index)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2933,10 +3021,11 @@ impl<'a, 'b> Children<'a, 'b> {
     #[cfg(feature = "interactions")]
     #[inline]
     pub fn set_hit_slop(&mut self, key: Key, slop_px: u8) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_hit_slop(key, slop_px)
+            .set_hit_slop(slot, slop_px)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2944,10 +3033,11 @@ impl<'a, 'b> Children<'a, 'b> {
     #[cfg(feature = "interactions")]
     #[inline]
     pub fn set_paint_overflow(&mut self, key: Key, overflow_px: u8) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_paint_overflow(key, overflow_px)
+            .set_paint_overflow(slot, overflow_px)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2955,10 +3045,11 @@ impl<'a, 'b> Children<'a, 'b> {
     #[cfg(feature = "interactions")]
     #[inline]
     pub fn set_proximity_hover(&mut self, key: Key, radius_px: u8) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_proximity_hover(key, radius_px)
+            .set_proximity_hover(slot, radius_px)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -2971,10 +3062,11 @@ impl<'a, 'b> Children<'a, 'b> {
         edges: crate::input::EdgeMask,
         width_px: u8,
     ) -> Result<(), BuildError> {
-        self.ensure_key(key)?;
+        let slot = self.resolve_slot(key)?;
         self.builder
+            .pools
             .layout_extras
-            .set_edge_pan(key, edges, width_px)
+            .set_edge_pan(slot, edges, width_px)
             .map_err(|err| self.builder.fail(err))
     }
 
@@ -3192,44 +3284,14 @@ impl<'a, 'b> Children<'a, 'b> {
 }
 
 impl<'a> ViewBuilder<'a> {
-    pub fn new(draft: &'a mut ViewDraft) -> Self {
+    pub fn new(draft: &'a mut DraftTree, pools: &'a mut crate::node::ScenePools) -> Self {
         draft.reset();
-        Self {
-            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
-            choices: None,
-            draft: &mut draft.tree,
-            curves: &mut draft.curves,
-            effects: &mut draft.effects,
-            part_styles: &mut draft.part_styles,
-            layout_extras: &mut draft.layout_extras,
-            text_buf: &mut draft.text_buf,
-            text_len: &mut draft.text_len,
-            sparklines: &mut draft.sparklines,
-            stack: [SlotLink::NONE; MAX_DEPTH],
-            depth: 0,
-            text_count: 0,
-            first_error: None,
-            operation_key: None,
-        }
-    }
-
-    pub fn with_candidate_pools(
-        draft: &'a mut DraftTree,
-        candidate: &'a mut crate::node::RetainedTree,
-    ) -> Self {
-        draft.reset();
-        candidate.reset_pools();
+        pools.reset();
         Self {
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
             choices: None,
             draft,
-            curves: &mut candidate.curves,
-            effects: &mut candidate.effects,
-            part_styles: &mut candidate.part_styles,
-            layout_extras: &mut candidate.layout_extras,
-            text_buf: &mut candidate.text_buf,
-            text_len: &mut candidate.text_len,
-            sparklines: &mut candidate.sparklines,
+            pools,
             stack: [SlotLink::NONE; MAX_DEPTH],
             depth: 0,
             text_count: 0,
@@ -3303,9 +3365,9 @@ impl<'a> ViewBuilder<'a> {
         if self.first_error.is_none() {
             self.operation_key = self.current_container();
         }
-        let start = *self.text_len as usize;
+        let start = self.pools.text_len as usize;
         let mut writer = DraftTextWriter {
-            buf: self.text_buf,
+            buf: &mut self.pools.text_buf,
             len: start,
             overflow: false,
         };
@@ -3314,7 +3376,7 @@ impl<'a> ViewBuilder<'a> {
         }
         let end = writer.len;
         let len = end - start;
-        *self.text_len = end as u16;
+        self.pools.text_len = end as u16;
         Ok(TextRef::Dynamic(TextRange {
             start: start as u16,
             len: len as u16,
@@ -3325,13 +3387,13 @@ impl<'a> ViewBuilder<'a> {
         if self.first_error.is_none() {
             self.operation_key = self.current_container();
         }
-        let start = *self.text_len as usize;
+        let start = self.pools.text_len as usize;
         let bytes = s.as_bytes();
-        if start + bytes.len() > self.text_buf.len() {
+        if start + bytes.len() > self.pools.text_buf.len() {
             return Err(self.fail(BuildError::TextBytes));
         }
-        self.text_buf[start..start + bytes.len()].copy_from_slice(bytes);
-        *self.text_len = (start + bytes.len()) as u16;
+        self.pools.text_buf[start..start + bytes.len()].copy_from_slice(bytes);
+        self.pools.text_len = (start + bytes.len()) as u16;
         Ok(TextRef::Dynamic(TextRange {
             start: start as u16,
             len: bytes.len() as u16,
@@ -3340,13 +3402,13 @@ impl<'a> ViewBuilder<'a> {
 
     /// Best-effort append of dynamic UTF-8 text into the scratch arena without failing the frame when full.
     pub fn try_text_dyn(&mut self, s: &str) -> Option<TextRef> {
-        let start = *self.text_len as usize;
+        let start = self.pools.text_len as usize;
         let bytes = s.as_bytes();
-        if start.checked_add(bytes.len())? > self.text_buf.len() {
+        if start.checked_add(bytes.len())? > self.pools.text_buf.len() {
             return None;
         }
-        self.text_buf[start..start + bytes.len()].copy_from_slice(bytes);
-        *self.text_len = (start + bytes.len()) as u16;
+        self.pools.text_buf[start..start + bytes.len()].copy_from_slice(bytes);
+        self.pools.text_len = (start + bytes.len()) as u16;
         Some(TextRef::Dynamic(TextRange {
             start: start as u16,
             len: bytes.len() as u16,
@@ -3391,7 +3453,7 @@ impl<'a> ViewBuilder<'a> {
         if props.min > props.max {
             return Err(self.fail(BuildError::InvalidRange));
         }
-        match self.sparklines.push_slice(samples) {
+        match self.pools.sparklines.push_slice(samples) {
             Ok(series) => {
                 props.series = series;
                 self.leaf(key, NodeKind::Sparkline, props)
@@ -3409,7 +3471,7 @@ impl<'a> ViewBuilder<'a> {
         if props.min > props.max {
             return Err(self.fail(BuildError::InvalidRange));
         }
-        match self.sparklines.push_ring(ring) {
+        match self.pools.sparklines.push_ring(ring) {
             Ok(series) => {
                 props.series = series;
                 self.leaf(key, NodeKind::Sparkline, props)
@@ -3539,7 +3601,7 @@ impl<'a> ViewBuilder<'a> {
             && props.motion_ms > 0
             && let Some(curve) = props.motion_curve
         {
-            let curves = &mut *self.curves;
+            let curves = &mut self.pools.curves;
             let Some(i) = curves
                 .iter()
                 .position(|c| *c == Some(curve))
@@ -3550,13 +3612,17 @@ impl<'a> ViewBuilder<'a> {
             curves[i] = Some(curve);
             curve_slot = i as u8 + 1;
         }
-        self.part_styles
+        self.pools
+            .part_styles
             .merge(count, props.parts)
             .map_err(|e| self.fail(e))?;
         // All fallible work is complete. Populate the reserved slot directly to
         // keep an extra draft node off the MCU builder's call stack.
+        let inherited_mono = parent_link
+            .get()
+            .is_some_and(|p| self.draft.nodes[p].props.monochrome());
         let node = &mut self.draft.nodes[count];
-        node.props = StoredProps::pack(props, kind.is_scroll_view());
+        node.props = StoredProps::pack(props, kind.is_scroll_view(), inherited_mono);
         node.motion = MotionBinding::new(props.motion_state, curve_slot);
         node.motion_ms = props.motion_ms;
         node.key = key;

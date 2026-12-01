@@ -209,7 +209,11 @@ impl TouchScroll {
         }
         let step_delta = gesture.offset.saturating_sub(self.last_gesture_offset);
         self.last_gesture_offset = gesture.offset;
-        let pressed_at = self.pressed_at;
+        let pressed_at = if now.saturating_sub(self.pressed_at) <= 120 {
+            self.pressed_at
+        } else {
+            InstantMs(now.0.saturating_sub(32))
+        };
         if !A::NESTED_SCROLL {
             let Some((motion, origin)) = self.controller::<A>(model, id, node.key) else {
                 return node.scroll_y;

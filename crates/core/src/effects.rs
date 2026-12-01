@@ -1,10 +1,9 @@
 //! Effects are attached to stable keys and never change measurement or stacking order.
 use crate::{
-    capacity::BuildError,
+    capacity::{BuildError, MAX_NODES, RawSlot},
     geometry::{Point, Rect, Rgb565},
     node::RetainedTree,
     time::Easing,
-    view::Key,
 };
 
 /// Logical pixel offsets, falloff width and 4-bit opacity.
@@ -656,14 +655,25 @@ impl SurfaceStyle {
 }
 
 pub use crate::capacity::MAX_EFFECTS;
+
+const EFFECTS_BINDING_BYTES: usize = match MAX_EFFECTS {
+    0 => 0,
+    1..=15 => MAX_NODES.div_ceil(2),
+    _ => MAX_NODES,
+};
+
 #[derive(Clone, Copy)]
 pub struct Effects {
-    items: [(Key, SurfaceStyle); MAX_EFFECTS],
+    bindings: [u8; EFFECTS_BINDING_BYTES],
+    slots: [RawSlot; MAX_EFFECTS],
+    items: [SurfaceStyle; MAX_EFFECTS],
     len: [u8; (MAX_EFFECTS != 0) as usize],
 }
 impl Effects {
     pub const EMPTY: Self = Self {
-        items: [(Key(0), SurfaceStyle::FLAT); MAX_EFFECTS],
+        bindings: [0; EFFECTS_BINDING_BYTES],
+        slots: [0; MAX_EFFECTS],
+        items: [SurfaceStyle::FLAT; MAX_EFFECTS],
         len: [0; (MAX_EFFECTS != 0) as usize],
     };
     #[inline]
@@ -674,16 +684,62 @@ impl Effects {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub fn iter(&self) -> &[(Key, SurfaceStyle)] {
+    #[inline]
+    fn id(&self, node: usize) -> u8 {
+        match MAX_EFFECTS {
+            0 => 0,
+            1..=15 => (self.bindings[node / 2] >> ((node % 2) * 4)) & 15,
+            _ => self.bindings[node],
+        }
+    }
+    #[inline]
+    fn bind(&mut self, node: usize, id: u8) {
+        if MAX_EFFECTS == 0 {
+            return;
+        }
+        if MAX_EFFECTS > 15 {
+            self.bindings[node] = id;
+            return;
+        }
+        let shift = (node % 2) * 4;
+        let packed = &mut self.bindings[node / 2];
+        *packed = (*packed & !(15 << shift)) | (id << shift);
+    }
+    pub(crate) fn remap_bindings_in_place(&mut self, draft_to_cand: &[RawSlot]) {
+        if MAX_EFFECTS == 0 || self.is_empty() {
+            return;
+        }
+        let draft_bindings = self.bindings;
+        self.bindings.fill(0);
+        for (i, &slot) in draft_to_cand.iter().enumerate() {
+            let id = match MAX_EFFECTS {
+                0 => 0,
+                1..=15 => (draft_bindings[i / 2] >> ((i % 2) * 4)) & 15,
+                _ => draft_bindings[i],
+            };
+            if id != 0 {
+                self.bind(usize::from(slot), id);
+            }
+        }
+        let len = self.len();
+        for slot in &mut self.slots[..len] {
+            *slot = draft_to_cand[usize::from(*slot)];
+        }
+    }
+    pub fn styles(&self) -> &[SurfaceStyle] {
         &self.items[..self.len()]
     }
-    pub fn get(&self, key: Key) -> SurfaceStyle {
-        self.iter()
-            .iter()
-            .find(|item| item.0 == key)
-            .map_or(SurfaceStyle::FLAT, |item| item.1)
+    pub fn slots_and_styles(&self) -> (&[RawSlot], &[SurfaceStyle]) {
+        let len = self.len();
+        (&self.slots[..len], &self.items[..len])
     }
-    pub(crate) fn add(&mut self, key: Key, style: SurfaceStyle) -> Result<(), BuildError> {
+    #[inline]
+    pub fn get(&self, node: usize) -> SurfaceStyle {
+        self.id(node)
+            .checked_sub(1)
+            .map_or(SurfaceStyle::FLAT, |i| self.items[usize::from(i)])
+    }
+    pub(crate) fn add(&mut self, node: usize, style: SurfaceStyle) -> Result<(), BuildError> {
         #[cfg(feature = "surfaces")]
         let amb_bad = style.ambient_shadow.is_some_and(|s| s.alpha() > 15);
         #[cfg(not(feature = "surfaces"))]
@@ -725,7 +781,7 @@ impl Effects {
         {
             return Err(BuildError::UnsupportedEffect);
         }
-        if self.iter().iter().any(|i| i.0 == key) {
+        if self.id(node) != 0 {
             return Err(BuildError::DuplicateKey);
         }
         if style.composition.is_none()
@@ -736,11 +792,11 @@ impl Effects {
         {
             return Ok(());
         }
-        let entry = self
-            .items
-            .get_mut(usize::from(self.len.first().copied().unwrap_or(0)))
-            .ok_or(BuildError::Effects)?;
-        *entry = (key, style);
+        let used = self.len();
+        let entry = self.items.get_mut(used).ok_or(BuildError::Effects)?;
+        *entry = style;
+        self.slots[used] = node as RawSlot;
+        self.bind(node, (used + 1) as u8);
         if let Some(n) = self.len.first_mut() {
             *n += 1;
         }
@@ -749,7 +805,7 @@ impl Effects {
     #[cfg(feature = "layers")]
     pub(crate) fn animate_layer_transform(
         &mut self,
-        key: Key,
+        node: usize,
         opacity: u8,
         turn: u8,
         scale_permille: u16,
@@ -760,7 +816,7 @@ impl Effects {
         if opacity == 15 && turn == 0 && scale_permille == 1000 {
             return Ok(());
         }
-        let mut style = self.get(key);
+        let mut style = self.get(node);
         let mut layer = style.layer.unwrap_or(Layer::OPAQUE);
         layer.opacity = ((u16::from(layer.opacity) * u16::from(opacity) + 7) / 15) as u8;
         layer.projection.0 = layer.projection.0.wrapping_add(turn);
@@ -768,59 +824,60 @@ impl Effects {
             (((u32::from(layer.scale_permille) * u32::from(scale_permille) + 500) / 1000) as u16)
                 .clamp(250, 2000);
         style.layer = Some(layer);
-        if let Some(entry) = self.items[..usize::from(self.len.first().copied().unwrap_or(0))]
-            .iter_mut()
-            .find(|e| e.0 == key)
-        {
-            entry.1 = style;
+        if let Some(i) = self.id(node).checked_sub(1) {
+            self.items[usize::from(i)] = style;
             Ok(())
         } else {
-            self.add(key, style)
+            self.add(node, style)
         }
     }
 }
+
+#[inline]
+pub(crate) fn effect_ink_bounds(rect: Rect, style: &SurfaceStyle) -> Rect {
+    let mut output = if let Some(layer) = style.layer() {
+        rect.union(layer.output_bounds(rect))
+    } else {
+        rect
+    };
+    if let Some(shadow) = style.shadow {
+        let eff = if cfg!(feature = "surfaces")
+            && style.press_depth.is_enabled()
+            && style.press_depth.is_lift()
+        {
+            shadow.apply_press_depth(15, style.press_depth)
+        } else {
+            shadow
+        };
+        output = output.union(eff.bounds(rect));
+    }
+    #[cfg(feature = "surfaces")]
+    if let Some(amb) = style.ambient_shadow {
+        output = output.union(amb.bounds(rect));
+    }
+    output
+}
+
 impl RetainedTree {
     /// Propagate local invalidation through effects, including a filter's sampling halo.
     pub fn expand_effect_damage(&self, damage: &mut crate::damage::DamageSet, screen: Rect) {
         if damage.is_empty() || damage.is_full_screen() {
             return;
         }
+        let (slots, styles) = self.effects.slots_and_styles();
         let mut expanded = [0u64; MAX_EFFECTS.div_ceil(64)];
-        for _ in 0..self.effects.iter().len() {
+        for _ in 0..styles.len() {
             let previous = expanded;
-            for (i, &(key, style)) in self.effects.iter().iter().enumerate() {
+            for (i, (&slot, &style)) in slots.iter().zip(styles).enumerate() {
                 let (word, bit) = (i >> 6, 1u64 << (i & 63));
                 if expanded[word] & bit != 0 {
                     continue;
                 }
-                let Some(node) = self.node_by_key(key) else {
-                    continue;
-                };
-                if !node.props.visible() {
+                let node = &self.nodes[usize::from(slot)];
+                if !node.occupied || !node.props.visible() {
                     continue;
                 }
-                let rect = node.layout_rect;
-                let mut output = if let Some(layer) = style.layer() {
-                    rect.union(layer.output_bounds(rect))
-                } else {
-                    rect
-                };
-                if let Some(shadow) = style.shadow {
-                    let eff = if cfg!(feature = "surfaces")
-                        && style.press_depth.is_enabled()
-                        && style.press_depth.is_lift()
-                    {
-                        shadow.apply_press_depth(15, style.press_depth)
-                    } else {
-                        shadow
-                    };
-                    output = output.union(eff.bounds(rect));
-                }
-                #[cfg(feature = "surfaces")]
-                if let Some(amb) = style.ambient_shadow {
-                    output = output.union(amb.bounds(rect));
-                }
-                let output = output.intersect(node.clip_rect);
+                let output = effect_ink_bounds(node.layout_rect, &style).intersect(node.clip_rect);
                 let input =
                     output.expand(style.layer().map_or(0, |s| u32::from(s.backdrop_radius)));
                 if damage.as_slice().iter().any(|r| r.intersects(input)) {
@@ -841,7 +898,8 @@ impl RetainedTree {
     }
     pub fn sync_press_depth(&self, anims: &mut crate::time::AnimPool, now: crate::time::InstantMs) {
         use crate::time::AnimProp::PressDepth;
-        if self.effects.iter().is_empty() {
+        let (slots, styles) = self.effects.slots_and_styles();
+        if styles.is_empty() {
             return;
         }
         let mut mask = crate::capacity::NodeMask::ZERO;
@@ -850,22 +908,25 @@ impl RetainedTree {
                 mask.set(i);
             }
         }
-        for &(key, style) in self.effects.iter() {
+        for (&raw_slot, &style) in slots.iter().zip(styles) {
             if style.shadow.is_none()
                 || !style.press_depth.is_enabled()
                 || style.press_depth.duration_ms() == 0
             {
                 continue;
             }
-            let Some(slot) = self.find_slot_by_key(key) else {
+            let slot = u16::from(raw_slot);
+            let node = &self.nodes[usize::from(raw_slot)];
+            if !node.occupied {
                 continue;
-            };
+            }
+            let key = node.key;
             let target = if self.subtree_pressed(slot, mask) {
                 15
             } else {
                 0
             };
-            let rect = self.nodes[usize::from(slot)].visible_rect;
+            let rect = node.visible_rect;
             if target != anims.target_value(key, PressDepth).unwrap_or(0) {
                 anims.start_with_easing(
                     key,
@@ -903,7 +964,7 @@ impl RetainedTree {
     }
     fn map_point(&self, slot: u16, point: Point, for_hit: bool) -> Option<Point> {
         use crate::composition::{HitArea, body_outline};
-        if self.effects.iter().is_empty() {
+        if self.effects.is_empty() {
             if for_hit {
                 let mut current = Some(slot);
                 while let Some(index) = current {
@@ -929,8 +990,9 @@ impl RetainedTree {
         }
         let mut p = point;
         for &index in chain[..count].iter().rev() {
-            let n = &self.nodes[usize::from(index)];
-            let effect = self.effects.get(n.key);
+            let slot_idx = usize::from(index);
+            let n = &self.nodes[slot_idx];
+            let effect = self.effects.get(slot_idx);
             if let Some(layer) = effect.layer() {
                 if layer.opacity == 0 || !n.clip_rect.contains_point(p) {
                     return None;

@@ -1,4 +1,5 @@
 use crate::geometry::{Point, Size};
+use crate::time::{InstantMs, NextWakeup};
 use crate::view::Key;
 
 /// Phase of a continuous single-pointer gesture routed to an interactive widget.
@@ -40,6 +41,312 @@ impl PointerCaptureMode {
             3 => Self::LockY,
             _ => Self::None,
         }
+    }
+}
+
+/// Open per-control interaction role specification compiled directly into `NodeProps` bitfields (`0` extra bytes in `StoredProps`).
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub struct InputSpec {
+    pub focusable: bool,
+    pub clickable: bool,
+    pub editable: bool,
+    pub repeatable: bool,
+    pub long_press: bool,
+    pub swipeable: bool,
+    pub pointer_capture: PointerCaptureMode,
+    /// Number of internal editable segments (`1` = scalar value; `2..=16` = multi-segment control).
+    pub segments: u8,
+}
+
+impl Default for InputSpec {
+    fn default() -> Self {
+        Self::READ_ONLY
+    }
+}
+
+impl InputSpec {
+    /// Passive display node: non-focusable, non-clickable, transparent to ancestor scroll/pan containers.
+    pub const READ_ONLY: Self = Self {
+        focusable: false,
+        clickable: false,
+        editable: false,
+        repeatable: false,
+        long_press: false,
+        swipeable: false,
+        pointer_capture: PointerCaptureMode::None,
+        segments: 1,
+    };
+
+    /// Standard trigger control (`Button`, `Toggle`, `Tab`, checkbox, radio).
+    pub const TRIGGER: Self = Self {
+        focusable: true,
+        clickable: true,
+        ..Self::READ_ONLY
+    };
+
+    /// Auto-repeating step trigger (`+/-` button, pager button) firing periodic `Activate` while held.
+    pub const STEPPER: Self = Self {
+        repeatable: true,
+        ..Self::TRIGGER
+    };
+
+    /// Hold-to-confirm trigger emitting `ActionKind::LongPress` after hold delay.
+    pub const HOLD_CONFIRM: Self = Self {
+        long_press: true,
+        ..Self::TRIGGER
+    };
+
+    /// Tappable item that also emits `SwipeLeft` / `SwipeRight` on horizontal flicks.
+    pub const SWIPE_ITEM: Self = Self {
+        swipeable: true,
+        ..Self::TRIGGER
+    };
+
+    /// Horizontal continuous or stepped adjuster (`Slider`, `SpinBox`, Kelvin bar, segmented digits).
+    pub const SCRUB_X: Self = Self {
+        focusable: true,
+        editable: true,
+        pointer_capture: PointerCaptureMode::LockX,
+        ..Self::READ_ONLY
+    };
+
+    /// Vertical wheel / roller / multi-line scroller (`Roller`, `DatePicker`, `TimePicker`, `MultiLineEditor`).
+    pub const WHEEL_Y: Self = Self {
+        focusable: true,
+        editable: true,
+        pointer_capture: PointerCaptureMode::LockY,
+        ..Self::READ_ONLY
+    };
+
+    /// Focusable 2D pointer-captured control (`arc_knob`, XY pad, interactive chart).
+    pub const CANVAS_2D: Self = Self {
+        focusable: true,
+        editable: true,
+        pointer_capture: PointerCaptureMode::Free,
+        ..Self::READ_ONLY
+    };
+
+    /// Non-focusable 2D pointer surface (such as an on-screen `soft_keyboard`).
+    pub const POINTER_FREE: Self = Self {
+        pointer_capture: PointerCaptureMode::Free,
+        ..Self::READ_ONLY
+    };
+
+    /// Container horizontal drag lock (`NavigationDrawer` panel, `SwipeDismiss` card).
+    pub const PAN_X: Self = Self {
+        pointer_capture: PointerCaptureMode::LockX,
+        ..Self::READ_ONLY
+    };
+
+    /// Container vertical drag lock (`BottomSheet` panel).
+    pub const PAN_Y: Self = Self {
+        pointer_capture: PointerCaptureMode::LockY,
+        ..Self::READ_ONLY
+    };
+
+    /// Tappable, rotary-adjustable, and vertically draggable grab handle (`BottomSheet` handle bar).
+    pub const HANDLE_Y: Self = Self {
+        focusable: true,
+        clickable: true,
+        editable: true,
+        pointer_capture: PointerCaptureMode::LockY,
+        ..Self::READ_ONLY
+    };
+
+    #[inline]
+    pub const fn normalized_segments(&self) -> u8 {
+        if self.segments < 1 {
+            1
+        } else if self.segments > 16 {
+            16
+        } else {
+            self.segments
+        }
+    }
+
+    #[inline]
+    pub const fn with_segments(mut self, segments: u8) -> Self {
+        self.segments = if segments < 1 {
+            1
+        } else if segments > 16 {
+            16
+        } else {
+            segments
+        };
+        self
+    }
+
+    #[inline]
+    pub const fn with_focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
+        self
+    }
+
+    #[inline]
+    pub const fn with_clickable(mut self, clickable: bool) -> Self {
+        self.clickable = clickable;
+        self
+    }
+
+    #[inline]
+    pub const fn with_editable(mut self, editable: bool) -> Self {
+        self.editable = editable;
+        self
+    }
+
+    #[inline]
+    pub const fn with_repeatable(mut self, repeatable: bool) -> Self {
+        self.repeatable = repeatable;
+        self
+    }
+
+    #[inline]
+    pub const fn with_long_press(mut self, long_press: bool) -> Self {
+        self.long_press = long_press;
+        self
+    }
+
+    #[inline]
+    pub const fn with_swipeable(mut self, swipeable: bool) -> Self {
+        self.swipeable = swipeable;
+        self
+    }
+
+    #[inline]
+    pub const fn with_pointer_capture(mut self, mode: PointerCaptureMode) -> Self {
+        self.pointer_capture = mode;
+        self
+    }
+}
+
+/// Open board/host hardware interaction profile configured on `Engine` by the BSP or host application.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct InputProfile {
+    /// Enable pointer (`PointerDown/Move/Up/Hover/Cancel`) hit-testing and drag arbitration.
+    pub pointer: bool,
+    /// Enable discrete focus navigation (`Nav`, focused `Activate`/`Adjust`, automatic startup/modal focus).
+    /// When `false`, skips automatic focus walks and focus-ring repaints while preserving touch `text_target()` binding and `Back` modal dismissal.
+    pub focus_nav: bool,
+    /// Show the focus ring immediately on frame 0 before any navigation input arrives.
+    pub initial_focus_ring: bool,
+    /// Keep the focus ring visible when pointer touches arrive (dual keypad + touch industrial panels).
+    pub keep_focus_ring_on_pointer: bool,
+    /// Automatically focus and enter `editing = true` when entering a page or modal containing a single enabled editable/slider control.
+    pub direct_adjust_single_editable: bool,
+    /// Arm periodic repeat when holding `KeyDown(HoldKey::AdjustPrev | AdjustNext)` or directional step keys while editing.
+    pub auto_repeat_editable: bool,
+    /// Movement threshold in pixels before a press promotes to scroll, axis-locked drag, or edge-pan.
+    pub drag_threshold_px: u16,
+    /// Initial hold delay in milliseconds before repeat or `LongPress` fires.
+    pub repeat_delay_ms: u16,
+    /// Repeat interval in milliseconds between subsequent repeat ticks while held.
+    pub repeat_period_ms: u16,
+}
+
+impl Default for InputProfile {
+    fn default() -> Self {
+        Self::HYBRID
+    }
+}
+
+impl InputProfile {
+    /// Default mixed touch/mouse + keyboard/encoder profile.
+    pub const HYBRID: Self = Self {
+        pointer: true,
+        focus_nav: true,
+        initial_focus_ring: false,
+        keep_focus_ring_on_pointer: false,
+        direct_adjust_single_editable: false,
+        auto_repeat_editable: true,
+        drag_threshold_px: crate::capacity::DRAG_THRESHOLD_PX as u16,
+        repeat_delay_ms: crate::capacity::REPEAT_DELAY_MS as u16,
+        repeat_period_ms: crate::capacity::REPEAT_PERIOD_MS as u16,
+    };
+
+    /// Pure capacitive touch screen without physical navigation keys or rotary encoder.
+    pub const TOUCH_ONLY: Self = Self {
+        focus_nav: false,
+        drag_threshold_px: 8,
+        ..Self::HYBRID
+    };
+
+    /// Rotary encoder + confirm/back (or single momentary button) without touch screen.
+    pub const ENCODER: Self = Self {
+        pointer: false,
+        initial_focus_ring: true,
+        direct_adjust_single_editable: true,
+        ..Self::HYBRID
+    };
+
+    /// Capacitive touch screen paired with a side rotary crown / encoder.
+    pub const TOUCH_ENCODER: Self = Self {
+        direct_adjust_single_editable: true,
+        drag_threshold_px: 8,
+        ..Self::HYBRID
+    };
+
+    /// 5-way directional keypad / industrial membrane matrix without touch screen.
+    pub const KEYPAD: Self = Self {
+        pointer: false,
+        initial_focus_ring: true,
+        repeat_delay_ms: 320,
+        repeat_period_ms: 65,
+        ..Self::HYBRID
+    };
+
+    /// Precision mouse or resistive stylus paired with keyboard navigation.
+    pub const DESKTOP: Self = Self {
+        drag_threshold_px: 4,
+        ..Self::HYBRID
+    };
+
+    #[inline]
+    pub const fn with_pointer(mut self, pointer: bool) -> Self {
+        self.pointer = pointer;
+        self
+    }
+
+    #[inline]
+    pub const fn with_focus_nav(mut self, focus_nav: bool) -> Self {
+        self.focus_nav = focus_nav;
+        self
+    }
+
+    #[inline]
+    pub const fn with_initial_focus_ring(mut self, visible: bool) -> Self {
+        self.initial_focus_ring = visible;
+        self
+    }
+
+    #[inline]
+    pub const fn with_keep_focus_ring_on_pointer(mut self, keep: bool) -> Self {
+        self.keep_focus_ring_on_pointer = keep;
+        self
+    }
+
+    #[inline]
+    pub const fn with_direct_adjust_single_editable(mut self, enabled: bool) -> Self {
+        self.direct_adjust_single_editable = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn with_auto_repeat_editable(mut self, enabled: bool) -> Self {
+        self.auto_repeat_editable = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn with_drag_threshold_px(mut self, px: u16) -> Self {
+        self.drag_threshold_px = if px < 1 { 1 } else { px };
+        self
+    }
+
+    #[inline]
+    pub const fn with_repeat_timing(mut self, delay_ms: u16, period_ms: u16) -> Self {
+        self.repeat_delay_ms = if delay_ms < 1 { 1 } else { delay_ms };
+        self.repeat_period_ms = if period_ms < 1 { 1 } else { period_ms };
+        self
     }
 }
 
@@ -439,6 +746,244 @@ pub fn snap_stepped_value(min: i16, max: i16, step: i16, value: i16) -> i16 {
     }
 }
 
+/// Timing & mapping configuration for [`SingleButton`] momentary-switch normalization.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct SingleButtonConfig {
+    pub debounce_ms: u16,
+    pub short_max_ms: u16,
+    pub mid_max_ms: u16,
+    pub short_input: RawInput,
+    pub mid_input: RawInput,
+    pub long_input: RawInput,
+}
+
+impl Default for SingleButtonConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl SingleButtonConfig {
+    /// Standard 1-button HMI mapping (`< 600ms` -> `Nav(Next)`, `600..2000ms` -> `Activate`, `>= 2000ms` -> `Back`).
+    pub const DEFAULT: Self = Self {
+        debounce_ms: 30,
+        short_max_ms: 600,
+        mid_max_ms: 2000,
+        short_input: RawInput::Nav(NavDir::Next),
+        mid_input: RawInput::Activate,
+        long_input: RawInput::Back,
+    };
+
+    #[inline]
+    pub const fn with_debounce_ms(mut self, debounce_ms: u16) -> Self {
+        self.debounce_ms = debounce_ms;
+        self
+    }
+
+    #[inline]
+    pub const fn with_short_max_ms(mut self, short_max_ms: u16) -> Self {
+        self.short_max_ms = short_max_ms;
+        self
+    }
+
+    #[inline]
+    pub const fn with_mid_max_ms(mut self, mid_max_ms: u16) -> Self {
+        self.mid_max_ms = mid_max_ms;
+        self
+    }
+
+    #[inline]
+    pub const fn with_short_input(mut self, input: RawInput) -> Self {
+        self.short_input = input;
+        self
+    }
+
+    #[inline]
+    pub const fn with_mid_input(mut self, input: RawInput) -> Self {
+        self.mid_input = input;
+        self
+    }
+
+    #[inline]
+    pub const fn with_long_input(mut self, input: RawInput) -> Self {
+        self.long_input = input;
+        self
+    }
+}
+
+/// Zero-heap debounced momentary single-button state machine classifying release duration into `RawInput`.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct SingleButton {
+    pub config: SingleButtonConfig,
+    raw_down: bool,
+    pressed_debounced: bool,
+    edge_at: Option<InstantMs>,
+    press_edge_at: InstantMs,
+    down_at: Option<InstantMs>,
+}
+
+impl Default for SingleButton {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SingleButton {
+    #[inline]
+    pub const fn new() -> Self {
+        Self::with_config(SingleButtonConfig::DEFAULT)
+    }
+
+    #[inline]
+    pub const fn with_config(config: SingleButtonConfig) -> Self {
+        Self {
+            config,
+            raw_down: false,
+            pressed_debounced: false,
+            edge_at: None,
+            press_edge_at: InstantMs(0),
+            down_at: None,
+        }
+    }
+
+    #[inline]
+    pub const fn is_pressed(&self) -> bool {
+        self.pressed_debounced
+    }
+
+    #[inline]
+    pub const fn is_debouncing(&self) -> bool {
+        self.edge_at.is_some()
+    }
+
+    /// Sample raw active-high level at `now`, returning `(debounced_press_edge, classified_release_input)`.
+    pub fn sample_transition(
+        &mut self,
+        raw_pressed: bool,
+        now: InstantMs,
+    ) -> (Option<bool>, Option<RawInput>) {
+        if raw_pressed != self.raw_down {
+            self.raw_down = raw_pressed;
+            self.edge_at = Some(now);
+        }
+        let mut press_changed = None;
+        let mut action = None;
+        let debounce = u64::from(self.config.debounce_ms);
+        if let Some(edge) = self.edge_at
+            && now.0.saturating_sub(edge.0) >= debounce
+        {
+            self.edge_at = None;
+            if self.raw_down && !self.pressed_debounced {
+                self.pressed_debounced = true;
+                self.press_edge_at = edge;
+                self.down_at = Some(now);
+                press_changed = Some(true);
+            } else if !self.raw_down && self.pressed_debounced {
+                self.pressed_debounced = false;
+                self.down_at = None;
+                press_changed = Some(false);
+                let held = edge.0.saturating_sub(self.press_edge_at.0);
+                action = Some(if held < u64::from(self.config.short_max_ms) {
+                    self.config.short_input
+                } else if held < u64::from(self.config.mid_max_ms) {
+                    self.config.mid_input
+                } else {
+                    self.config.long_input
+                });
+            }
+        }
+        (press_changed, action)
+    }
+
+    /// Convenience wrapper returning only the classified `RawInput` on debounced release.
+    #[inline]
+    pub fn sample(&mut self, raw_pressed: bool, now: InstantMs) -> Option<RawInput> {
+        self.sample_transition(raw_pressed, now).1
+    }
+
+    #[inline]
+    pub fn next_deadline(&self) -> NextWakeup {
+        match self.edge_at {
+            Some(edge) => NextWakeup::At(edge.saturating_add(u64::from(self.config.debounce_ms))),
+            None => NextWakeup::OnEvent,
+        }
+    }
+
+    #[inline]
+    pub fn hold_duration_ms(&self, now: InstantMs) -> Option<u64> {
+        if self.pressed_debounced {
+            self.down_at.map(|d| now.0.saturating_sub(d.0))
+        } else {
+            None
+        }
+    }
+}
+
+/// Zero-heap quadrature / high-PPR rotary encoder pulse divider emitting detented `RawInput::Adjust(steps)`.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct RotaryDetent {
+    pub pulses_per_detent: u8,
+    pub invert: bool,
+    accum: i16,
+}
+
+impl Default for RotaryDetent {
+    fn default() -> Self {
+        Self::new(4)
+    }
+}
+
+impl RotaryDetent {
+    #[inline]
+    pub const fn new(pulses_per_detent: u8) -> Self {
+        Self {
+            pulses_per_detent: if pulses_per_detent < 1 {
+                1
+            } else {
+                pulses_per_detent
+            },
+            invert: false,
+            accum: 0,
+        }
+    }
+
+    #[inline]
+    pub const fn with_invert(mut self, invert: bool) -> Self {
+        self.invert = invert;
+        self
+    }
+
+    #[inline]
+    pub fn reset(&mut self) {
+        self.accum = 0;
+    }
+
+    /// Accumulate raw encoder pulse delta and emit `RawInput::Adjust(steps)` once full detents are crossed.
+    pub fn feed(&mut self, raw_pulses: i16) -> Option<RawInput> {
+        if raw_pulses == 0 {
+            return None;
+        }
+        let signed = if self.invert {
+            raw_pulses.saturating_neg()
+        } else {
+            raw_pulses
+        };
+        // Reversing direction clears partial sub-detent backlash immediately.
+        if (self.accum > 0 && signed < 0) || (self.accum < 0 && signed > 0) {
+            self.accum = 0;
+        }
+        self.accum = self.accum.saturating_add(signed);
+        let div = i16::from(self.pulses_per_detent.max(1));
+        let steps = self.accum / div;
+        if steps != 0 {
+            self.accum %= div;
+            Some(RawInput::Adjust(steps))
+        } else {
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate alloc;
@@ -579,5 +1124,121 @@ mod tests {
                 pos: Point::new(10, 20),
             }]
         );
+    }
+
+    #[test]
+    fn input_spec_packs_into_stored_props_with_zero_size_bloat() {
+        use crate::view::{Align, NodeProps, StoredProps};
+
+        let presets = [
+            InputSpec::READ_ONLY,
+            InputSpec::TRIGGER,
+            InputSpec::STEPPER,
+            InputSpec::HOLD_CONFIRM,
+            InputSpec::SWIPE_ITEM,
+            InputSpec::SCRUB_X,
+            InputSpec::WHEEL_Y,
+            InputSpec::CANVAS_2D,
+            InputSpec::POINTER_FREE,
+            InputSpec::PAN_X,
+            InputSpec::PAN_Y,
+            InputSpec::HANDLE_Y,
+        ];
+        let base_size = core::mem::size_of::<StoredProps>();
+        assert!(base_size <= 80);
+
+        for spec in presets {
+            for seg in [1u8, 2, 3, 4, 7, 8, 16] {
+                let expected = spec.with_segments(seg);
+                for align in [Align::Start, Align::Center, Align::End, Align::Stretch] {
+                    for mono in [false, true] {
+                        let mut p = NodeProps::new().align_cross(align).input(expected);
+                        p.monochrome = Some(mono);
+                        let stored = StoredProps::from_props(p);
+                        assert_eq!(stored.input_spec(), expected);
+                        assert_eq!(stored.segments(), seg);
+                        assert_eq!(stored.align_cross(), align);
+                        assert_eq!(stored.monochrome(), mono);
+                    }
+                }
+            }
+        }
+
+        // Out-of-range segment counts clamp cleanly to 1..=16.
+        assert_eq!(
+            StoredProps::from_props(NodeProps::new().segments(0)).segments(),
+            1
+        );
+        assert_eq!(
+            StoredProps::from_props(NodeProps::new().segments(99)).segments(),
+            16
+        );
+    }
+
+    #[test]
+    fn single_button_debounces_edges_classifies_thresholds_and_supports_custom_config() {
+        for (duration, expected) in [
+            (20u64, None),
+            (599, Some(RawInput::Nav(NavDir::Next))),
+            (600, Some(RawInput::Activate)),
+            (1999, Some(RawInput::Activate)),
+            (2000, Some(RawInput::Back)),
+        ] {
+            let mut btn = SingleButton::new();
+            for t in 0..duration + 80 {
+                let bouncing =
+                    matches!(t, 0 | 2 | 4) || (t >= duration && matches!(t - duration, 0 | 2 | 4));
+                let raw = (t < duration) ^ bouncing;
+                let (edge, ev) = btn.sample_transition(raw, InstantMs(t));
+                if duration >= 30 && t == 35 {
+                    assert_eq!(edge, Some(true));
+                    assert!(btn.is_pressed());
+                    assert_eq!(btn.hold_duration_ms(InstantMs(50)), Some(15));
+                }
+                if t == duration + 35 {
+                    assert_eq!(ev, expected, "duration={duration}");
+                    if duration >= 30 {
+                        assert_eq!(edge, Some(false));
+                    }
+                } else {
+                    assert_eq!(ev, None, "duration={duration}, t={t}");
+                }
+            }
+            assert_eq!(btn.next_deadline(), NextWakeup::OnEvent);
+        }
+
+        let custom = SingleButtonConfig::DEFAULT
+            .with_debounce_ms(10)
+            .with_short_max_ms(250)
+            .with_mid_max_ms(800)
+            .with_short_input(RawInput::Activate)
+            .with_mid_input(RawInput::Nav(NavDir::Prev));
+        let mut btn = SingleButton::with_config(custom);
+        assert_eq!(btn.sample(true, InstantMs(0)), None);
+        assert_eq!(btn.next_deadline(), NextWakeup::At(InstantMs(10)));
+        assert_eq!(btn.sample(true, InstantMs(10)), None);
+        assert_eq!(btn.sample(false, InstantMs(120)), None);
+        assert_eq!(btn.sample(false, InstantMs(130)), Some(RawInput::Activate));
+    }
+
+    #[test]
+    fn rotary_detent_accumulates_pulses_clears_backlash_and_inverts_direction() {
+        let mut qdec = RotaryDetent::new(4);
+        assert_eq!(qdec.feed(1), None);
+        assert_eq!(qdec.feed(1), None);
+        assert_eq!(qdec.feed(1), None);
+        assert_eq!(qdec.feed(1), Some(RawInput::Adjust(1)));
+
+        // Halfway CW (+2), then immediate CCW reversal (-1..-4) must not require 6 pulses.
+        assert_eq!(qdec.feed(2), None);
+        assert_eq!(qdec.feed(-1), None);
+        assert_eq!(qdec.feed(-3), Some(RawInput::Adjust(-1)));
+
+        // Multi-detent burst preserves remainder.
+        assert_eq!(qdec.feed(9), Some(RawInput::Adjust(2)));
+        assert_eq!(qdec.feed(3), Some(RawInput::Adjust(1)));
+
+        let mut inv = RotaryDetent::new(2).with_invert(true);
+        assert_eq!(inv.feed(2), Some(RawInput::Adjust(-1)));
     }
 }

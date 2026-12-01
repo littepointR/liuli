@@ -43,8 +43,8 @@ pub use pixel::{PixelArgb8888, PixelRgb565, SurfacePixel, TypedBandTarget};
 pub use raster::{draw_eg, render_band, render_band_with_accel, render_band_with_provider};
 pub use spi::{RECOMMENDED_SPI_CHUNK_BYTES, SpiWindowBus, SpiWindowTarget};
 pub use sync::{
-    FrameError, present_sink, present_sink_with_blend, present_sink_with_pixels, present_sync,
-    present_sync_with, present_sync_with_provider,
+    FrameError, present_sink, present_sink_with_blend, present_sync, present_sync_with,
+    present_sync_with_provider,
 };
 pub use wire::{
     BufferTooSmall, ByteOrder, byte_order_to_pixel_format, encode_rgb565, encode_rgb565_in_place,

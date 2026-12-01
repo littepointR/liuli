@@ -1,10 +1,10 @@
 use core::mem::size_of;
 
-use liuli::core::node::{RetainedNode, RetainedTree};
+use liuli::core::node::{RetainedNode, RetainedTree, ScenePools};
 use liuli::core::paint::{CommandList, PaintCmd};
 use liuli::core::reconcile::reconcile_into;
 use liuli::core::time::AnimPool;
-use liuli::core::view::{ViewBuilder, ViewDraft};
+use liuli::core::view::{DraftTree, ViewBuilder};
 use liuli::prelude::*;
 
 const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
@@ -16,11 +16,11 @@ fn static_ram_sizes_fit_128_kib_budget() {
     let total_core = storage_sz + dma_bands_sz;
 
     println!(
-        "size_of(Storage)={} B, size_of(RetainedTree)={} B, size_of(RetainedNode)={} B, size_of(ViewDraft)={} B, size_of(CommandList)={} B, size_of(PaintCmd)={} B, 2xDMA={} B, total={} B",
+        "size_of(Storage)={} B, size_of(RetainedTree)={} B, size_of(RetainedNode)={} B, size_of(DraftTree)={} B, size_of(CommandList)={} B, size_of(PaintCmd)={} B, 2xDMA={} B, total={} B",
         storage_sz,
         size_of::<RetainedTree>(),
         size_of::<RetainedNode>(),
-        size_of::<ViewDraft>(),
+        size_of::<DraftTree>(),
         size_of::<CommandList>(),
         size_of::<PaintCmd>(),
         dma_bands_sz,
@@ -39,12 +39,12 @@ fn capacity_profile_scales_max_nodes_beyond_64() {
     let screen = Rect::new(0, 0, 320, 240);
     let mut t1 = Box::new(RetainedTree::new());
     let mut t2 = Box::new(RetainedTree::new());
-    let mut draft = Box::new(ViewDraft::new());
+    let mut draft = Box::new(DraftTree::new());
     let mut anims = AnimPool::new();
     let mut dmg = DamageSet::new();
 
     {
-        let mut vb = ViewBuilder::new(&mut draft);
+        let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
         let target_children = MAX_NODES - 4;
         vb.root(Key(1), NodeProps::new(), |ui| {
             for i in 0..target_children {
@@ -88,7 +88,7 @@ fn generation_exhausted_returns_err_without_wraparound() {
     let screen = Rect::new(0, 0, 100, 100);
     let mut t1 = Box::new(RetainedTree::new());
     let mut t2 = Box::new(RetainedTree::new());
-    let mut draft = Box::new(ViewDraft::new());
+    let mut draft = Box::new(DraftTree::new());
     let mut anims = AnimPool::new();
     let mut dmg = DamageSet::new();
 
@@ -96,7 +96,7 @@ fn generation_exhausted_returns_err_without_wraparound() {
     t1.generation_hwm[1] = u32::MAX;
 
     {
-        let mut vb = ViewBuilder::new(&mut draft);
+        let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
         vb.root(Key(1), NodeProps::new(), |ui| {
             ui.label(Key(2), NodeProps::new())?;
             Ok(())
@@ -124,6 +124,17 @@ fn generation_exhausted_returns_err_without_wraparound() {
     // Exhaust every free slot -> must fail cleanly with BuildError::GenerationExhausted.
     t1.generation_hwm = [u32::MAX; liuli::core::capacity::MAX_NODES];
     dmg.clear();
+    let mut pools = Box::new(ScenePools::new());
+    {
+        let mut vb = ViewBuilder::new(&mut draft, &mut pools);
+        vb.root(Key(1), NodeProps::new(), |ui| {
+            ui.label(Key(2), NodeProps::new())?;
+            Ok(())
+        })
+        .unwrap();
+        vb.finish().unwrap();
+    }
+    t2.pools = *pools;
     let res = reconcile_into(
         &draft,
         &t1,

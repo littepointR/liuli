@@ -339,6 +339,7 @@ pub struct WidgetGeometry {
     pub outline: Outline,
     pub focus: FocusTarget,
     pub hit: HitArea,
+    pub behavior: Option<&'static crate::part_style::WidgetBehavior>,
 }
 impl WidgetGeometry {
     pub const fn new(outline: Outline) -> Self {
@@ -346,7 +347,15 @@ impl WidgetGeometry {
             outline,
             focus: FocusTarget::Main,
             hit: HitArea::Inherit,
+            behavior: None,
         }
+    }
+    pub const fn with_behavior(
+        mut self,
+        behavior: &'static crate::part_style::WidgetBehavior,
+    ) -> Self {
+        self.behavior = Some(behavior);
+        self
     }
     pub const SURFACE: Self = Self::new(Outline::Surface);
     pub const DIAL: Self = Self {

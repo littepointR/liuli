@@ -83,7 +83,7 @@ pub(super) fn paint_sliding_indicator(
         let content_bounds = control_content(n, part, tree.text_cache(i)).bounds;
         tab_surface(
             n,
-            tree.effects.get(n.key).composition,
+            tree.effects.get(i).composition,
             part,
             content_bounds,
             root_bg,
@@ -420,7 +420,10 @@ fn tab_surface(
     let shape = part.indicator_layout().shape;
     if shape == IndicatorShape::Fill
         && part.corner_radii().is_none()
-        && node.props.geometry.is_none()
+        && node
+            .props
+            .geometry
+            .is_none_or(|g| g.outline == crate::composition::Outline::Surface)
         && composition.is_none()
     {
         super::emit_surface(node, None, part, None, anims, is_focused_ring, out)?;

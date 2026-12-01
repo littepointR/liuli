@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use liuli_core::layout::TextMeasurer;
-use liuli_core::view::{FontId, TextAlign, WrapMode};
+use liuli_core::view::{FontId, TextAlign};
 use liuli_text::cache::{GlyphPoolCache, MetricsCache, StreamingFont};
 use liuli_text::font::{
     FontFace, FontProvider, GlyphEncoding, GlyphFormat, HybridFontSet, Lf4Font,
@@ -276,16 +276,11 @@ fn streaming_font_l0_l1_l2_rle_decode_once_and_sd_vs_nor_modes() {
 
     // Repeat identical text 4 more times: L1 metrics + L2 decoded bitmaps hit 100% -> 0 new I/O reads, 0 RLE decodes!
     for _ in 0..4 {
-        let _ = stream_nor.measure_text_styled(
-            FontId::Body16,
+        let _ = stream_nor.measure(
             sample,
-            120,
-            2,
-            false,
-            TextAlign::Start,
-            WrapMode::Char,
-            0,
-            0,
+            liuli_core::layout::TextMeasureSpec::new(FontId::Body16, 120)
+                .max_lines(2)
+                .align(TextAlign::Start),
         );
         let _ = visit_layout_glyphs_provider(
             &stream_nor,

@@ -8,7 +8,7 @@ use crate::font::{FaceInfo, FontFace, GlyphEncoding, GlyphFormat, GlyphMetrics};
 use crate::layout::{ProviderLayoutStyle, TextLayoutOptions, measure_text_provider};
 use crate::storage::{BlockCache, ReadAt, ReadError, SparseIndex, StoredFont};
 use liuli_core::layout::{TextMeasureOut, TextMeasurer};
-use liuli_core::view::{FontId, TextAlign, WrapMode};
+use liuli_core::view::FontId;
 
 /// Unified cache observability counters across metrics lookup, glyph bitmap pool, and backing I/O.
 #[derive(Copy, Clone, Default, Eq, PartialEq, Debug)]
@@ -773,81 +773,23 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
         FontFace::ascent(self).max(0) as u16
     }
 
-    fn measure_text(
-        &self,
-        font: FontId,
-        text: &str,
-        max_width: u32,
-        max_lines: u8,
-        ellipsis: bool,
-        align: TextAlign,
-    ) -> TextMeasureOut {
-        self.measure_text_styled(
-            font,
-            text,
-            max_width,
-            max_lines,
-            ellipsis,
-            align,
-            WrapMode::Char,
-            0,
-            0,
-        )
-    }
-
-    fn measure_text_styled(
-        &self,
-        font: FontId,
-        text: &str,
-        max_width: u32,
-        max_lines: u8,
-        ellipsis: bool,
-        align: TextAlign,
-        wrap: WrapMode,
-        letter_spacing: i8,
-        line_spacing: i8,
-    ) -> TextMeasureOut {
-        self.measure_text_full(
-            font,
-            text,
-            max_width,
-            max_lines,
-            liuli_core::view::EllipsisMode::from_bool(ellipsis),
-            align,
-            wrap,
-            letter_spacing,
-            line_spacing,
-        )
-    }
-
-    fn measure_text_full(
-        &self,
-        font: FontId,
-        text: &str,
-        max_width: u32,
-        max_lines: u8,
-        ellipsis: liuli_core::view::EllipsisMode,
-        align: TextAlign,
-        wrap: WrapMode,
-        letter_spacing: i8,
-        line_spacing: i8,
-    ) -> TextMeasureOut {
+    fn measure(&self, text: &str, spec: liuli_core::layout::TextMeasureSpec) -> TextMeasureOut {
         match measure_text_provider(
             self,
-            font,
+            spec.font,
             text,
             TextLayoutOptions {
-                max_width,
-                max_lines,
-                ellipsis: ellipsis.is_enabled(),
-                align,
+                max_width: spec.max_width,
+                max_lines: spec.max_lines,
+                ellipsis: spec.ellipsis.is_enabled(),
+                align: spec.align,
             },
             ProviderLayoutStyle {
-                wrap,
-                letter_spacing,
-                line_spacing,
+                wrap: spec.wrap,
+                letter_spacing: spec.letter_spacing,
+                line_spacing: spec.line_spacing,
                 vis_y: None,
-                ellipsis_mode: Some(ellipsis),
+                ellipsis_mode: Some(spec.ellipsis),
             },
         ) {
             Ok(out) => out,

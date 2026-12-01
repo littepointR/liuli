@@ -826,7 +826,14 @@ impl<'a> DmaCoordinator<'a> {
                     Err(err) => {
                         self.slots[free_idx] = Some(free);
                         self.abort_keep_damage(live_damage);
-                        return Err(crate::sync::FrameError::Font(err));
+                        return Err(match err {
+                            crate::raster::GlyphReadError::Source(e) => {
+                                crate::sync::FrameError::Font(e)
+                            }
+                            crate::raster::GlyphReadError::Short { needed, actual } => {
+                                crate::sync::FrameError::ShortGlyph { needed, actual }
+                            }
+                        });
                     }
                 }
                 if let Some(order) = self.wire_order {

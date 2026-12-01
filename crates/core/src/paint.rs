@@ -1390,7 +1390,7 @@ fn min_child_z(tree: &RetainedTree, parent_kind: NodeKind, first_child: SlotLink
             && cn.props.visible()
             && (!crate::node::HAS_OVERLAY_POOL || cn.kind != NodeKind::Modal)
         {
-            best = best.min(tree.child_effective_z(parent_kind, cn));
+            best = best.min(tree.child_effective_z(parent_kind, idx));
         }
         link = cn.next_sibling;
     }
@@ -1427,7 +1427,7 @@ fn next_portal_overlay_slot(tree: &RetainedTree, done: &mut u16) -> Option<u16> 
             continue;
         }
         #[cfg(feature = "overlays")]
-        let z = i16::from(tree.layout_extras.z_index(n.key));
+        let z = i16::from(tree.layout_extras.z_index(slot));
         #[cfg(not(feature = "overlays"))]
         let z = 0i16;
         if best.is_none_or(|(bz, _, _)| z < bz) {
@@ -1643,6 +1643,31 @@ pub struct WidgetCanvas<'a> {
 }
 
 impl WidgetCanvas<'_> {
+    /// Whether this node or an ancestor declared 1-bit monochrome presentation.
+    #[inline]
+    pub const fn is_monochrome(&self) -> bool {
+        self.ctx.node.props.monochrome()
+    }
+
+    /// Read the current value of custom animation channel `0..=3` for this node, if active or cached.
+    #[inline]
+    pub fn custom_anim(&self, channel: u8) -> Option<i32> {
+        let prop = AnimProp::custom(channel);
+        if let Some(v) = self.ctx.anims.active_cached_value(self.ctx.node.key, prop) {
+            return Some(v);
+        }
+        #[cfg(feature = "widget-behaviors")]
+        if let Some(target) = self
+            .ctx
+            .tree
+            .layout_extras
+            .custom_target(usize::from(self.slot), channel)
+        {
+            return Some(target);
+        }
+        self.ctx.anims.cached_value(self.ctx.node.key, prop)
+    }
+
     #[inline]
     pub fn size(&self) -> crate::geometry::Size {
         self.bounds.size()
@@ -2495,16 +2520,11 @@ impl WidgetCanvas<'_> {
         if s.is_empty() {
             return 0;
         }
-        self.measure_text_full(
-            font,
+        self.measure_spec(
             s,
-            u32::MAX / 4,
-            1,
-            EllipsisMode::None,
-            TextAlign::Start,
-            WrapMode::None,
-            0,
-            0,
+            crate::layout::TextMeasureSpec::new(font, u32::MAX / 4)
+                .max_lines(1)
+                .wrap(WrapMode::None),
         )
         .size
         .width
@@ -2674,16 +2694,12 @@ impl WidgetCanvas<'_> {
 
         let full_w = self.measure_single_line_px(font, line);
         let vis_w = if ellipsis.is_enabled() && full_w > g.w {
-            self.measure_text_full(
-                font,
+            self.measure_spec(
                 line,
-                g.w,
-                1,
-                ellipsis,
-                TextAlign::Start,
-                WrapMode::None,
-                0,
-                0,
+                crate::layout::TextMeasureSpec::new(font, g.w)
+                    .max_lines(1)
+                    .ellipsis(ellipsis)
+                    .wrap(WrapMode::None),
             )
             .size
             .width
@@ -2704,16 +2720,12 @@ impl WidgetCanvas<'_> {
 
         let probe_ell = self.measure_single_line_px(font, "a\u{2026}");
         let probe_auto = self
-            .measure_text_full(
-                font,
+            .measure_spec(
                 "a\nb",
-                64,
-                1,
-                EllipsisMode::End,
-                TextAlign::Start,
-                WrapMode::None,
-                0,
-                0,
+                crate::layout::TextMeasureSpec::new(font, 64)
+                    .max_lines(1)
+                    .ellipsis(EllipsisMode::End)
+                    .wrap(WrapMode::None),
             )
             .size
             .width;
@@ -2864,40 +2876,24 @@ impl WidgetCanvas<'_> {
 
     pub fn measure_text(&self, font: FontId, s: &str, max_w: u32) -> Size {
         if let Some(m) = self.ctx.measurer {
-            m.measure_text(font, s, max_w, 0, false, TextAlign::Start)
+            m.measure(s, crate::layout::TextMeasureSpec::new(font, max_w))
                 .size
         } else {
             Size::new((s.chars().count() as u32).saturating_mul(8).min(max_w), 16)
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn measure_text_styled(
+    pub fn measure_spec(
         &self,
-        font: FontId,
         s: &str,
-        max_w: u32,
-        max_lines: u8,
-        ellipsis: bool,
-        align: TextAlign,
-        wrap: WrapMode,
-        letter_spacing: i8,
-        line_spacing: i8,
+        spec: crate::layout::TextMeasureSpec,
     ) -> crate::layout::TextMeasureOut {
         if let Some(m) = self.ctx.measurer {
-            m.measure_text_styled(
-                font,
-                s,
-                max_w,
-                max_lines,
-                ellipsis,
-                align,
-                wrap,
-                letter_spacing,
-                line_spacing,
-            )
+            m.measure(s, spec)
         } else {
-            let w = (s.chars().count() as u32).saturating_mul(8).min(max_w);
+            let w = (s.chars().count() as u32)
+                .saturating_mul(8)
+                .min(spec.max_width);
             crate::layout::TextMeasureOut {
                 size: Size::new(w, 16),
                 ink: Rect::new(0, 0, w, 16),
@@ -2919,26 +2915,16 @@ impl WidgetCanvas<'_> {
         letter_spacing: i8,
         line_spacing: i8,
     ) -> crate::layout::TextMeasureOut {
-        if let Some(m) = self.ctx.measurer {
-            m.measure_text_full(
-                font,
-                s,
-                max_w,
-                max_lines,
-                ellipsis,
-                align,
-                wrap,
-                letter_spacing,
-                line_spacing,
-            )
-        } else {
-            let w = (s.chars().count() as u32).saturating_mul(8).min(max_w);
-            crate::layout::TextMeasureOut {
-                size: Size::new(w, 16),
-                ink: Rect::new(0, 0, w, 16),
-                lines: u16::from(!s.is_empty()),
-            }
-        }
+        self.measure_spec(
+            s,
+            crate::layout::TextMeasureSpec::new(font, max_w)
+                .max_lines(max_lines)
+                .ellipsis(ellipsis)
+                .align(align)
+                .wrap(wrap)
+                .letter_spacing(letter_spacing)
+                .line_spacing(line_spacing),
+        )
     }
 
     #[inline]
@@ -3257,7 +3243,7 @@ fn emit_commands_inner(
             continue;
         }
 
-        let effect = tree.effects.get(node.key);
+        let effect = tree.effects.get(frame.slot as usize);
         let outline = crate::composition::body_outline(node.props.geometry, effect.composition);
         let projected_outline = effect.layer().is_some_and(|l| l.projection.0 != 0)
             && matches!(
@@ -3578,21 +3564,34 @@ fn emit_commands_inner(
                 {
                     let mut canvas = ctx.canvas(rect, node.clip_rect, out.reborrow());
                     if node.kind == NodeKind::Custom {
-                        #[cfg(feature = "part-painters")]
-                        let done = if let Some(b_paint) = part.behavior().and_then(|b| b.paint) {
+                        let done = if crate::capacity::has_kind(NodeKind::Custom)
+                            && let Some(b_paint) =
+                                crate::part_style::effective_behavior(&node.props, &part)
+                                    .and_then(|b| b.paint)
+                        {
                             b_paint(&node.props, state, &mut canvas)? == PaintOverride::Handled
                         } else {
                             false
                         };
-                        #[cfg(not(feature = "part-painters"))]
-                        let done = false;
                         if !done {
                             custom(node.key, &node.props, &mut canvas)?;
                         }
-                    } else if override_cb(node.key, node.kind, &node.props, state, &mut canvas)?
-                        == PaintOverride::Default
-                    {
-                        paint_builtin_node(ctx, out)?;
+                    } else {
+                        let done = if crate::capacity::has_kind(NodeKind::Slider)
+                            && let Some(b_paint) =
+                                crate::part_style::effective_behavior(&node.props, &part)
+                                    .and_then(|b| b.paint)
+                        {
+                            b_paint(&node.props, state, &mut canvas)? == PaintOverride::Handled
+                        } else {
+                            false
+                        };
+                        if !done
+                            && override_cb(node.key, node.kind, &node.props, state, &mut canvas)?
+                                == PaintOverride::Default
+                        {
+                            paint_builtin_node(ctx, out)?;
+                        }
                     }
                 } else {
                     paint_builtin_node(ctx, out)?;
@@ -3622,7 +3621,7 @@ fn emit_commands_inner(
                 {
                     #[cfg(any(feature = "overlays", feature = "layout-plus"))]
                     {
-                        let cz = tree.child_effective_z(node.kind, cn);
+                        let cz = tree.child_effective_z(node.kind, ch_idx);
                         if cz == frame.cur_z {
                             found = Some((ch_idx, cn.next_sibling));
                             break;
@@ -3849,7 +3848,7 @@ fn emit_commands_inner(
                 // the next overlay sibling (for example a toast or a modal).
                 let mut layer = frame.slot;
                 while let Some(parent) = tree.nodes[usize::from(layer)].parent.get_u16() {
-                    let boundary = tree.effects.get(tree.nodes[usize::from(layer)].key);
+                    let boundary = tree.effects.get(usize::from(layer));
                     if boundary.layer().is_some()
                         || boundary.composition.is_some_and(|c| c.masks_content())
                         || matches!(
@@ -3869,7 +3868,7 @@ fn emit_commands_inner(
             {
                 let focused = &tree.nodes[usize::from(slot)];
                 let part = tree.part_styles.get(usize::from(slot));
-                let focused_effect = tree.effects.get(focused.key);
+                let focused_effect = tree.effects.get(usize::from(slot));
                 #[cfg(feature = "part-painters")]
                 let ring_handled = if part.painter().is_some() {
                     let r_clip = focused.clip_rect.intersect(screen);
@@ -4077,9 +4076,9 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             let mut text_clip = clip;
             if ctx.text.valid() {
                 let text_size = ctx.text.size();
-                if node.props.align_cross == Align::Center && inner.h > text_size.height {
+                if node.props.align_cross() == Align::Center && inner.h > text_size.height {
                     text_y += ((inner.h - text_size.height) / 2) as i32;
-                } else if node.props.align_cross == Align::End && inner.h > text_size.height {
+                } else if node.props.align_cross() == Align::End && inner.h > text_size.height {
                     text_y += (inner.h - text_size.height) as i32;
                 }
                 if ctx.text.align() == align
@@ -4100,14 +4099,18 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             if !text_clip.is_empty() {
                 let eff_max_lines =
                     if ctx.text.valid() && node.props.max_lines == 0 && ellipsis.is_enabled() {
-                        let lh = ctx.measurer.map_or(16, |m| m.line_height(font).max(1));
-                        crate::layout::resolve_effective_max_lines(
-                            node.props.max_lines,
-                            ellipsis,
-                            inner.h,
-                            lh,
-                            node.props.line_spacing,
-                        )
+                        let lines = u32::from(ctx.text.lines());
+                        if lines > 0 {
+                            let step = (ctx.text.size().height / lines).max(1);
+                            let trail = node.props.line_spacing.max(0) as u32;
+                            inner
+                                .h
+                                .saturating_add(trail)
+                                .saturating_div(step)
+                                .clamp(1, 255) as u8
+                        } else {
+                            1
+                        }
                     } else {
                         node.props.max_lines
                     };
@@ -5061,7 +5064,7 @@ fn node_hover_origin(
     node: &RetainedNode,
     rect: Rect,
 ) -> Option<Point> {
-    let prox_r = tree.layout_extras.proximity_hover(node.key);
+    let prox_r = tree.layout_extras.proximity_hover(usize::from(slot));
     if prox_r == 0 {
         return None;
     }
