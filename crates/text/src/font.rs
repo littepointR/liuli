@@ -628,7 +628,9 @@ impl<'a> FontSet<'a> {
 
     #[inline]
     pub const fn with_slot(mut self, id: FontId, font: Lf4Font<'a>) -> Self {
-        self.slots[id.0 as usize] = font;
+        if (id.0 as usize) < FONT_SLOTS {
+            self.slots[id.0 as usize] = font;
+        }
         self
     }
 
@@ -1174,7 +1176,9 @@ impl<'a, S> HybridFontSet<'a, S> {
     }
 
     pub const fn with_slot(mut self, id: FontId, slot: FontSlot<'a, S>) -> Self {
-        self.slots[id.0 as usize] = slot;
+        if (id.0 as usize) < FONT_SLOTS {
+            self.slots[id.0 as usize] = slot;
+        }
         self
     }
 
@@ -1329,6 +1333,7 @@ impl<S: FontFace> liuli_core::layout::TextMeasurer for HybridFontSet<'_, S> {
                 ),
                 ink: liuli_core::geometry::Rect::ZERO,
                 lines: 1,
+                cacheable: false,
             },
         }
     }

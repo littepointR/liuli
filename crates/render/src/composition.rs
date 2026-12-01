@@ -42,10 +42,9 @@ pub(crate) fn draw_path(
             );
             let start = (y - band.y) as usize * band.w as usize + (x - band.x) as usize;
             if is_invert {
-                let words = target.words_mut();
                 for (i, &cov) in alpha[..n].iter().enumerate() {
                     if cov >= 8 {
-                        words[start + i] ^= 0xFFFF;
+                        target.invert_pixel(start + i);
                     }
                 }
                 continue;

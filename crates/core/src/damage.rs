@@ -276,6 +276,17 @@ impl DamageSet {
         }
         self.normalize();
     }
+    #[inline]
+    pub fn align_y(&mut self, quantum: u32, screen: Rect) {
+        if let Some(y_step) = u16::try_from(quantum)
+            .ok()
+            .and_then(core::num::NonZeroU16::new)
+            && y_step.get() > 1
+        {
+            self.align_windows(screen, core::num::NonZeroU16::MIN, y_step);
+        }
+    }
+
     pub fn as_slice(&self) -> &[Rect] {
         &self.rects[..usize::from(self.count)]
     }

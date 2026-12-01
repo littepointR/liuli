@@ -102,15 +102,19 @@ pub mod prelude {
     };
     pub use liuli_render::{
         AlignedBand, BandMeta, BandSlot, BufferTooSmall, ByteOrder, ByteWindowBus, ByteWindowSink,
-        CACHE_LINE_BYTES, Cst816Decoder, DisplayCmdBus, DisplaySink, DmaCacheOps, DmaCoordinator,
-        DmaSink, DrawAccel, EgDisplaySink, EpdRefreshMode, FrameError, FreeBand, Ft3168Decoder,
-        Gc9a01, Gt911Decoder, Ili9341, Ili9488, InFlightBand, NoCacheOps, PanelConfig,
-        PixelArgb8888, PixelRgb565, PollOutcome, RECOMMENDED_SPI_CHUNK_BYTES,
-        RECOMMENDED_WIRE_CHUNK_BYTES, ReadyBand, Rm67162, RotatedDisplaySink, SealError, Sh1106,
-        SoftAccel, SpiWindowBus, SpiWindowTarget, Ssd1306, Ssd1680, St7565, St7789, StartOutcome,
+        CACHE_LINE_BYTES, DisplaySink, DmaCacheOps, DmaCoordinator, DmaSink, DrawAccel,
+        EgDisplaySink, FrameError, FreeBand, InFlightBand, NoCacheOps, PixelArgb8888, PixelRgb565,
+        PollOutcome, RECOMMENDED_SPI_CHUNK_BYTES, RECOMMENDED_WIRE_CHUNK_BYTES, ReadyBand,
+        RotatedDisplaySink, SealError, SoftAccel, SpiWindowBus, SpiWindowTarget, StartOutcome,
         StoredBitmap, StoredBitmapError, SurfacePixel, TeError, TeGate, TeMode, TeWait,
-        TypedBandTarget, Xpt2046Calibrator, byte_order_to_pixel_format, encode_rgb565,
-        encode_rgb565_in_place, encode_rgb565_row, encode_rgb565_words, render_band_with_accel,
+        TypedBandTarget, byte_order_to_pixel_format, encode_rgb565, encode_rgb565_in_place,
+        encode_rgb565_row, encode_rgb565_words, render_band_with_accel,
+    };
+    #[cfg(feature = "drivers")]
+    pub use liuli_render::{
+        Cst816Decoder, DisplayCmdBus, EpdRefreshMode, Ft3168Decoder, Gc9a01, Gt911Decoder, Ili9341,
+        Ili9488, PagedMonoSink, PanelConfig, Rm67162, Sh1106, Ssd1306, Ssd1680, St7565, St7789,
+        Xpt2046Calibrator,
     };
     pub use liuli_text::storage::IoMetrics;
     pub use liuli_text::{

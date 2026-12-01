@@ -599,7 +599,7 @@ mod layers {
             }
             let kept = h - omitted.len();
             if radius > 0 {
-                let r = usize::from(radius);
+                let r = usize::from(radius).min(BLUR_RECIP.len() - 1);
                 for y in 0..kept {
                     blur_line(plane, y * w, 1, w, r);
                 }
@@ -625,7 +625,7 @@ mod layers {
             return;
         }
         let pixels = &mut plane.contiguous_mut().unwrap()[..w * h];
-        let r = usize::from(radius);
+        let r = usize::from(radius).min(BLUR_RECIP.len() - 1);
         if w == 0 || h == 0 {
             tint(0, pixels);
             return;
@@ -1635,5 +1635,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(feature = "layers")]
+    #[test]
+    fn filter_backdrop_clamps_oversized_radius_without_panic() {
+        let mut backdrop = liuli_core::layers::Backdrop {
+            pixels: liuli_core::surface::Plane::from(alloc::vec![0x4210u16; 8 * 8]),
+            clear: None,
+            grade: (None, 8, 0),
+        };
+        filter_backdrop(&mut backdrop, Rect::new(0, 0, 8, 8), 40, 8..8, |_, _| {});
     }
 }

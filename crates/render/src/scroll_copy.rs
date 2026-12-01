@@ -292,7 +292,25 @@ fn equivalent(a: PaintCmd, b: PaintCmd, from: Rect, to: Rect) -> bool {
             | Circle { .. }
             | Arc { .. }
             | Bitmap { .. }
+            | InlineText { .. }
             | AlphaMask { .. } => cmd.relative_to(area.top_left(), Some(area)),
+            GradientRect { start, end, .. } => {
+                if start != end
+                    && ((to.x - from.x).rem_euclid(4) != 0 || (to.y - from.y).rem_euclid(4) != 0)
+                {
+                    return None;
+                }
+                cmd.relative_to(area.top_left(), Some(area))
+            }
+            Shadow { shadow, .. } | WideRoundShadow { shadow, .. } => {
+                if cfg!(feature = "surfaces")
+                    && shadow.dither()
+                    && ((to.x - from.x).rem_euclid(4) != 0 || (to.y - from.y).rem_euclid(4) != 0)
+                {
+                    return None;
+                }
+                cmd.relative_to(area.top_left(), Some(area))
+            }
             #[cfg(feature = "surfaces")]
             SmoothRoundedRect { alpha, .. } if alpha != liuli_core::paint::INVERT_ALPHA => {
                 cmd.relative_to(area.top_left(), Some(area))

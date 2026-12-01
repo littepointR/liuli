@@ -224,7 +224,19 @@ fn read_pixel_as_rgb565(
             let off = index * 2;
             rgb565_swap_rb(u16::from_be_bytes([*src.get(off)?, *src.get(off + 1)?]))
         }
-        PixelFormat::Rgb666 | PixelFormat::Rgb888 => {
+        PixelFormat::Rgb666 => {
+            let off = index * 3;
+            let expand6 = |v: u8| (v & 0xFC) | (v >> 6);
+            quantize_rgb888(
+                expand6(*src.get(off)?),
+                expand6(*src.get(off + 1)?),
+                expand6(*src.get(off + 2)?),
+                x,
+                y,
+                dither,
+            )
+        }
+        PixelFormat::Rgb888 => {
             let off = index * 3;
             quantize_rgb888(
                 *src.get(off)?,

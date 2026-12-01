@@ -377,6 +377,10 @@ impl<'a> BitmapView<'a> {
 
     #[inline]
     pub const fn mask_a4_bytes(&self) -> Option<&'a [u8]> {
+        #[cfg(feature = "surfaces")]
+        if self.crop_x != 0 || self.crop_y != 0 || self.stride != self.width {
+            return None;
+        }
         match self.pixels {
             Pixels::MaskA4(bytes) => Some(bytes),
             _ => None,

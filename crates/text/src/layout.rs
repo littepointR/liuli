@@ -235,6 +235,11 @@ fn next_char(s: &str, idx: &mut usize) -> char {
 }
 
 #[inline]
+fn is_combining_zero_adv(ch: char, raw_adv_q2: i64) -> bool {
+    raw_adv_q2 == 0 && (ch as u32) >= 0x0300
+}
+
+#[inline]
 fn adv_q2_provider<P: FontProvider>(
     provider: &P,
     slot: FontId,
@@ -257,7 +262,7 @@ fn adv_q2_provider<P: FontProvider>(
     } else {
         0
     };
-    let ls = if prev.is_some() {
+    let ls = if prev.is_some() && !is_combining_zero_adv(ch, base) {
         i64::from(letter_spacing) * 4
     } else {
         0
@@ -334,7 +339,13 @@ fn pair_delta_q2_provider<P: FontProvider>(
     } else {
         0
     };
-    Ok(kern + i64::from(letter_spacing) * 4)
+    let base = glyph_raw_adv_q2(res);
+    let ls = if is_combining_zero_adv(ch, base) {
+        0
+    } else {
+        i64::from(letter_spacing) * 4
+    };
+    Ok(kern + ls)
 }
 
 #[derive(Copy, Clone)]
@@ -935,12 +946,18 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
             first_char = Some(ch);
             first_res = Some(res);
         }
-        let non_ws = slice[suf_start..]
-            .char_indices()
-            .find(|&(_, c)| c != ' ' && c != '\t')
-            .map(|(off, _)| suf_start + off);
-        if let Some(clean) = non_ws {
-            suf_start = clean;
+        for (off, c) in slice[suf_start..].char_indices() {
+            if c == ' ' || c == '\t' {
+                continue;
+            }
+            if (c as u32) >= 0x0300 {
+                let res = self.provider.resolve_char(self.slot, c)?;
+                if glyph_raw_adv_q2(&res) == 0 {
+                    continue;
+                }
+            }
+            suf_start += off;
+            break;
         }
         Ok(suf_start)
     }
@@ -1138,6 +1155,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
             size: Size::new(0, 0),
             ink: Rect::ZERO,
             lines: 0,
+            cacheable: true,
         });
     }
 
@@ -1170,6 +1188,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
                 size: Size::new(0, line_step as u32),
                 ink: Rect::ZERO,
                 lines: 1,
+                cacheable: true,
             });
         }
         let baseline = ascent;
@@ -1207,6 +1226,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
             size: Size::new(end_px, line_step as u32),
             ink,
             lines: 1,
+            cacheable: true,
         });
     }
 
@@ -1229,6 +1249,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
             size: Size::new(0, 0),
             ink: Rect::ZERO,
             lines: 0,
+            cacheable: true,
         });
     }
 
@@ -1343,6 +1364,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
         size: Size::new(max_line_w, total_h),
         ink,
         lines: line_idx,
+        cacheable: true,
     })
 }
 

@@ -2840,8 +2840,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             if !self.storage.damage.is_empty() {
                 let token = self.next_dma_session;
                 self.next_dma_session = self.next_dma_session.wrapping_add(1).max(1);
-                dma.begin_frame_with_cost(
-                    &self.storage.damage,
+                dma.begin_frame_draining(
+                    &mut self.storage.damage,
                     self.screen,
                     self.band_height,
                     token,

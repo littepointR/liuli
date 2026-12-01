@@ -452,6 +452,7 @@ pub struct DmaCoordinator<'a> {
     in_flight: Option<(u32, u32, BandSlot)>,
     faulted: bool,
     active_frame: bool,
+    drained_at_start: bool,
     wire_order: Option<ByteOrder>,
     session_token: u32,
     frame_id: u32,
@@ -476,6 +477,7 @@ impl<'a> DmaCoordinator<'a> {
             in_flight: None,
             faulted: false,
             active_frame: false,
+            drained_at_start: false,
             wire_order: None,
             session_token: 0,
             frame_id: 0,
@@ -622,8 +624,25 @@ impl<'a> DmaCoordinator<'a> {
         self.frame_id = self.frame_id.wrapping_add(1).max(1);
         self.next_seq = 0;
         self.session_token = session_token;
+        self.drained_at_start = false;
         self.active_frame = true;
         self.metrics = FrameCounters::default();
+        Ok(())
+    }
+
+    /// Starts a new DMA frame while immediately clearing `damage`, preserving mid-flight
+    /// damage accumulated before completion.
+    pub fn begin_frame_draining<E>(
+        &mut self,
+        damage: &mut DamageSet,
+        screen: Rect,
+        configured_band_h: u32,
+        session_token: u32,
+        cost: liuli_core::damage::PresentCost,
+    ) -> Result<(), PresentError<E>> {
+        self.begin_frame_with_cost(damage, screen, configured_band_h, session_token, cost)?;
+        damage.clear();
+        self.drained_at_start = true;
         Ok(())
     }
 
@@ -877,7 +896,10 @@ impl<'a> DmaCoordinator<'a> {
 
         // 4. Check if frame is completely finished.
         if self.in_flight.is_none() && self.queued.is_none() && !self.has_more_bands() {
-            live_damage.clear();
+            if !self.drained_at_start {
+                live_damage.clear();
+            }
+            self.drained_at_start = false;
             self.active_frame = false;
             self.session_token = 0;
             return Ok((PresentStatus::Presented, self.metrics.snapshot()));
@@ -939,6 +961,7 @@ impl<'a> DmaCoordinator<'a> {
             self.slots[s] = Some(free);
         }
         self.active_frame = false;
+        self.drained_at_start = false;
         self.session_token = 0;
         live_damage.mark_full_screen(self.screen);
     }

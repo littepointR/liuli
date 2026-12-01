@@ -93,6 +93,18 @@ impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
     }
     /// Draw ink bits using the LF4 ascent, glyph bearings and advances. Returns the pen x.
     pub fn text(&mut self, x: i32, y: i32, text: &str, face: MonoFont<'_>) -> i32 {
+        self.text_ink(x, y, text, face, MonoInk::Set)
+    }
+
+    /// Draw text with an explicit [`MonoInk`] operation (`Set`, `Clear`, or `Invert`).
+    pub fn text_ink(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        face: MonoFont<'_>,
+        ink: MonoInk,
+    ) -> i32 {
         let font = face.0;
         let mut pen = i64::from(x) * 4;
         for ch in text.chars() {
@@ -113,7 +125,11 @@ impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
                     let dst = &mut self.frame.0[yy / 8][left as usize..right as usize];
                     for (bit, column) in (skip..).zip(dst) {
                         if glyph.data[row + bit / 8] & (0x80 >> (bit % 8)) != 0 {
-                            *column |= mask;
+                            match ink {
+                                MonoInk::Clear => *column &= !mask,
+                                MonoInk::Set => *column |= mask,
+                                MonoInk::Invert => *column ^= mask,
+                            }
                         }
                     }
                     row += stride;
@@ -133,11 +149,24 @@ impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
         text: &str,
         face: MonoFont<'_>,
     ) -> i32 {
+        self.text_truncated_ink(x, y, max_width, text, face, MonoInk::Set)
+    }
+
+    /// Draw single-line text within `max_width` with an explicit [`MonoInk`] operation.
+    pub fn text_truncated_ink(
+        &mut self,
+        x: i32,
+        y: i32,
+        max_width: u32,
+        text: &str,
+        face: MonoFont<'_>,
+        ink: MonoInk,
+    ) -> i32 {
         if max_width == 0 || text.is_empty() {
             return x;
         }
         if face.width(text) <= max_width {
-            return self.text(x, y, text, face);
+            return self.text_ink(x, y, text, face, ink);
         }
         let ell = if face.0.lookup_exact('…').is_some() && face.width("…") <= max_width {
             "…"
@@ -168,11 +197,11 @@ impl<const W: usize, const P: usize> MonoCanvas<'_, W, P> {
         let prefix = text[..prefix_end].trim_end_matches([' ', '\t']);
         let clip_r = Rect::new(x, self.clip.y, max_width, self.clip.h);
         let mut sub = self.clipped(clip_r);
-        let pen = sub.text(x, y, prefix, face);
+        let pen = sub.text_ink(x, y, prefix, face, ink);
         if ell.is_empty() {
             pen
         } else {
-            sub.text(pen, y, ell, face)
+            sub.text_ink(pen, y, ell, face, ink)
         }
     }
 }

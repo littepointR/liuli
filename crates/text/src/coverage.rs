@@ -197,10 +197,10 @@ pub fn blend_rgb565_lcd_a4_u16(
     ((rr << 11) | (rg << 5) | rb) as u16
 }
 
-/// Integer luminance proxy for RGB565 (`0..=187`): `2*R + G6 + 2*B`.
+/// Integer luminance proxy for RGB565 (`0..=248`, Rec.601 weighted).
 #[inline(always)]
 pub const fn rgb565_luma(raw: u16) -> u16 {
-    ((raw >> 11) << 1) + ((raw >> 5) & 63) + ((raw & 31) << 1)
+    (((raw >> 11) * 38) + (((raw >> 5) & 63) * 37) + ((raw & 31) * 15)) >> 4
 }
 
 /// Perceptual sRGB gamma boost LUT (`~gamma 1/1.45`) for light text on dark background.

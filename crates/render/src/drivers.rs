@@ -772,6 +772,20 @@ impl<B: DisplayCmdBus> Ssd1306<B> {
         Ok(bytes_sent)
     }
 
+    #[inline]
+    pub const fn y_align(&self) -> u32 {
+        8
+    }
+
+    #[inline]
+    pub fn as_sink<'d, 'p>(
+        &'d mut self,
+        page_buf: &'p mut [u8],
+        luma_threshold: u8,
+    ) -> PagedMonoSink<'d, 'p, Self> {
+        PagedMonoSink::new(self, page_buf, luma_threshold)
+    }
+
     /// Convert an RGB565 band rectangle (ideally `BAND_HEIGHT = 8`) directly to SSD1306 pages.
     #[inline]
     pub fn flush_rgb565_band(
@@ -912,6 +926,20 @@ impl<B: DisplayCmdBus> Sh1106<B> {
     }
 
     #[inline]
+    pub const fn y_align(&self) -> u32 {
+        8
+    }
+
+    #[inline]
+    pub fn as_sink<'d, 'p>(
+        &'d mut self,
+        page_buf: &'p mut [u8],
+        luma_threshold: u8,
+    ) -> PagedMonoSink<'d, 'p, Self> {
+        PagedMonoSink::new(self, page_buf, luma_threshold)
+    }
+
+    #[inline]
     pub fn flush_rgb565_band(
         &mut self,
         rect: Rect,
@@ -1026,6 +1054,20 @@ impl<B: DisplayCmdBus> St7565<B> {
     }
 
     #[inline]
+    pub const fn y_align(&self) -> u32 {
+        8
+    }
+
+    #[inline]
+    pub fn as_sink<'d, 'p>(
+        &'d mut self,
+        page_buf: &'p mut [u8],
+        luma_threshold: u8,
+    ) -> PagedMonoSink<'d, 'p, Self> {
+        PagedMonoSink::new(self, page_buf, luma_threshold)
+    }
+
+    #[inline]
     pub fn flush_rgb565_band(
         &mut self,
         rect: Rect,
@@ -1043,6 +1085,101 @@ impl<B: DisplayCmdBus> St7565<B> {
             page_buf,
             luma_threshold,
         )
+    }
+}
+
+#[doc(hidden)]
+pub trait PagedMonoDriver {
+    type Error;
+
+    fn y_align(&self) -> u32;
+    fn flush_band(
+        &mut self,
+        rect: Rect,
+        pixels: &[u16],
+        page_buf: &mut [u8],
+        luma_threshold: u8,
+    ) -> Result<(), Self::Error>;
+}
+
+impl<B: DisplayCmdBus> PagedMonoDriver for Ssd1306<B> {
+    type Error = B::Error;
+    fn y_align(&self) -> u32 {
+        Ssd1306::y_align(self)
+    }
+    fn flush_band(
+        &mut self,
+        rect: Rect,
+        pixels: &[u16],
+        page_buf: &mut [u8],
+        luma_threshold: u8,
+    ) -> Result<(), Self::Error> {
+        self.flush_rgb565_band(rect, pixels, page_buf, luma_threshold)
+    }
+}
+
+impl<B: DisplayCmdBus> PagedMonoDriver for Sh1106<B> {
+    type Error = B::Error;
+    fn y_align(&self) -> u32 {
+        Sh1106::y_align(self)
+    }
+    fn flush_band(
+        &mut self,
+        rect: Rect,
+        pixels: &[u16],
+        page_buf: &mut [u8],
+        luma_threshold: u8,
+    ) -> Result<(), Self::Error> {
+        self.flush_rgb565_band(rect, pixels, page_buf, luma_threshold)
+    }
+}
+
+impl<B: DisplayCmdBus> PagedMonoDriver for St7565<B> {
+    type Error = B::Error;
+    fn y_align(&self) -> u32 {
+        St7565::y_align(self)
+    }
+    fn flush_band(
+        &mut self,
+        rect: Rect,
+        pixels: &[u16],
+        page_buf: &mut [u8],
+        luma_threshold: u8,
+    ) -> Result<(), Self::Error> {
+        self.flush_rgb565_band(rect, pixels, page_buf, luma_threshold)
+    }
+}
+
+/// [`DisplaySink`](crate::DisplaySink) adapter for 8-row page-addressed monochrome controllers.
+pub struct PagedMonoSink<'d, 'p, D> {
+    driver: &'d mut D,
+    page_buf: &'p mut [u8],
+    luma_threshold: u8,
+}
+
+impl<'d, 'p, D> PagedMonoSink<'d, 'p, D> {
+    #[inline]
+    pub fn new(driver: &'d mut D, page_buf: &'p mut [u8], luma_threshold: u8) -> Self {
+        Self {
+            driver,
+            page_buf,
+            luma_threshold,
+        }
+    }
+}
+
+impl<D: PagedMonoDriver> crate::DisplaySink for PagedMonoSink<'_, '_, D> {
+    type Error = D::Error;
+
+    #[inline]
+    fn y_align(&self) -> u32 {
+        self.driver.y_align()
+    }
+
+    #[inline]
+    fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
+        self.driver
+            .flush_band(rect, pixels, self.page_buf, self.luma_threshold)
     }
 }
 

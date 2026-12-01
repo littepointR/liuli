@@ -99,6 +99,7 @@ mod tests {
                 size: Size::new(w, h),
                 ink: Rect::new(x_off, 0, w, h),
                 lines: lines as u16,
+                cacheable: true,
             }
         }
     }

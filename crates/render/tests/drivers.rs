@@ -1,3 +1,5 @@
+#![cfg(feature = "drivers")]
+
 use liuli_core::color::PixelFormat;
 use liuli_core::geometry::{Point, Rect, Rotation};
 use liuli_core::input::TouchPoint;

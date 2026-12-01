@@ -65,6 +65,7 @@ pub struct TextMeasureOut {
     pub size: Size,
     pub ink: Rect,
     pub lines: u16,
+    pub cacheable: bool,
 }
 
 /// Compact specification for measuring a single string with [`TextMeasurer::measure`].
@@ -604,7 +605,7 @@ pub(crate) fn resolve_fitted_font(
             .line_spacing(line_spacing),
     );
     if single_line.size.width <= wrap_w && !text.contains(['\r', '\n']) {
-        let reuse = (align == TextAlign::Start).then_some(single_line);
+        let reuse = (align == TextAlign::Start && single_line.cacheable).then_some(single_line);
         return (base_font, reuse);
     }
     let _ = wrap;
@@ -745,7 +746,7 @@ fn measure_leaf(
                     tm.size,
                     tm.ink,
                     tm.lines,
-                    true,
+                    tm.cacheable,
                     measure_align,
                     eff_font,
                 ),
@@ -815,7 +816,7 @@ fn measure_leaf(
                     tm.size,
                     tm.ink,
                     tm.lines,
-                    true,
+                    tm.cacheable,
                     measure_align,
                     eff_font,
                 ),

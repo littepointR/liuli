@@ -65,6 +65,13 @@ impl<'a> BandTarget<'a> {
     }
 
     #[inline(always)]
+    pub fn alpha_at(&self, idx: usize) -> u8 {
+        self.alpha
+            .as_deref()
+            .map_or(15, |a| liuli_core::composition::get_a4(a, idx))
+    }
+
+    #[inline(always)]
     pub fn set_local_gradient_phase(&mut self, local: bool) {
         self.local_phase = local;
     }
@@ -124,6 +131,14 @@ impl<'a> BandTarget<'a> {
     }
 
     #[inline(always)]
+    pub fn invert_pixel(&mut self, idx: usize) {
+        self.words[idx] ^= 0xFFFF;
+        if let Some(a) = &mut self.alpha {
+            liuli_core::composition::set_a4(a, idx, 15);
+        }
+    }
+
+    #[inline(always)]
     pub fn blend_pixel_a4(&mut self, idx: usize, fg_raw: u16, cov: u8) {
         if let Some(a) = &mut self.alpha {
             let dst_a = liuli_core::composition::get_a4(a, idx);
@@ -153,7 +168,7 @@ impl crate::vector::PixelSink for BandTarget<'_> {
 
     #[inline(always)]
     fn invert(&mut self, idx: usize) {
-        self.words[idx] ^= 0xFFFF;
+        self.invert_pixel(idx);
     }
 }
 

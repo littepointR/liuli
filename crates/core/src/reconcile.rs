@@ -496,17 +496,22 @@ pub fn reconcile_into(
                         && new_tm.ink.right64() <= inner_w
                         && new_tm.ink.bottom64() <= inner_h);
 
-                updated_cache = Some(TextCache::new_with_font(
-                    wrap_w,
-                    new_tm.size,
-                    new_tm.ink,
-                    new_tm.lines,
-                    true,
-                    align,
-                    eff_font,
-                ));
-                if !size_same || !font_same || !ink_same_or_inside {
+                if !new_tm.cacheable {
+                    updated_cache = Some(TextCache::ZERO);
                     text_changed_measure = true;
+                } else {
+                    updated_cache = Some(TextCache::new_with_font(
+                        wrap_w,
+                        new_tm.size,
+                        new_tm.ink,
+                        new_tm.lines,
+                        true,
+                        align,
+                        eff_font,
+                    ));
+                    if !size_same || !font_same || !ink_same_or_inside {
+                        text_changed_measure = true;
+                    }
                 }
             } else {
                 text_changed_measure = true;

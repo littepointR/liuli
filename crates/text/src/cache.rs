@@ -473,7 +473,8 @@ impl KernCache {
 
     #[inline]
     fn index(left: u32, right: u32) -> usize {
-        ((left.wrapping_mul(31)) ^ right) as usize % KERN_CACHE_SLOTS.max(1)
+        let h = left.wrapping_mul(0x9E37_79B9) ^ right.rotate_left(16).wrapping_mul(0x85EB_CA6B);
+        ((h ^ (h >> 16)) as usize) % KERN_CACHE_SLOTS.max(1)
     }
 
     #[inline]
@@ -799,8 +800,23 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
                     size: liuli_core::geometry::Size::new(0, FontFace::line_height(self)),
                     ink: liuli_core::geometry::Rect::ZERO,
                     lines: 1,
+                    cacheable: false,
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KernCache;
+
+    #[test]
+    fn kern_cache_separates_case_pairs() {
+        let mut kc = KernCache::new();
+        kc.insert('T' as u32, 'o' as u32, -3);
+        kc.insert('t' as u32, 'o' as u32, 2);
+        assert_eq!(kc.get('T' as u32, 'o' as u32), Some(-3));
+        assert_eq!(kc.get('t' as u32, 'o' as u32), Some(2));
     }
 }

@@ -3269,6 +3269,7 @@ impl WidgetCanvas<'_> {
                 size: Size::new(w, 16),
                 ink: Rect::new(0, 0, w, 16),
                 lines: u16::from(!s.is_empty()),
+                cacheable: true,
             }
         }
     }

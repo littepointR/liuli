@@ -297,6 +297,21 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
     #[cfg(feature = "scroll-copy")]
     let mut copied = 0;
     let present = sink.present_cost();
+    let y_align = sink.y_align().max(1);
+    if y_align > 1 {
+        damage.align_y(y_align, screen);
+    }
+    let band_h = if y_align > 1 {
+        let max_rows = (scratch.len() / (screen.w.max(1) as usize)).max(1) as u32;
+        if max_rows >= y_align {
+            let aligned = (band_h.max(y_align) / y_align) * y_align;
+            aligned.min((max_rows / y_align) * y_align).max(y_align)
+        } else {
+            band_h
+        }
+    } else {
+        band_h
+    };
     #[cfg(not(feature = "scroll-copy"))]
     damage.plan_for_present(screen, present, band_h, scratch.len());
     #[cfg(feature = "scroll-copy")]
@@ -314,6 +329,9 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
             Ok(true) => {
                 copied = to.area64().min(u64::from(u32::MAX)) as u32;
                 *damage = redraw;
+                if y_align > 1 {
+                    damage.align_y(y_align, screen);
+                }
             }
             Ok(false) => {}
             Err(e) => {

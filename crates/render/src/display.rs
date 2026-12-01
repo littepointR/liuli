@@ -24,6 +24,11 @@ pub trait DisplaySink {
         Default::default()
     }
 
+    /// Required vertical row alignment quantum (`1` for pixel-addressable panels, `8` for page-addressed 1-bit OLED/LCDs).
+    fn y_align(&self) -> u32 {
+        1
+    }
+
     /// A sink that retains the last completed frame can supply a calibrated
     /// [`ScrollHistory`](crate::scroll_copy::ScrollHistory). Clear the history if pixels
     /// change while it is detached, including frames committed by another producer.
@@ -61,6 +66,10 @@ impl<S: DisplaySink + ?Sized> DisplaySink for &mut S {
 
     fn present_cost(&self) -> liuli_core::damage::PresentCost {
         (**self).present_cost()
+    }
+
+    fn y_align(&self) -> u32 {
+        (**self).y_align()
     }
     #[inline]
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
@@ -231,28 +240,40 @@ impl<B: ByteWindowBus> DisplaySink for ByteWindowSink<'_, B> {
 
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
         let vis = rect.intersect(self.bounds);
-        if vis.is_empty() {
+        if vis.is_empty() || self.chunk.len() < self.format.row_bytes(1) as usize {
             return Ok(());
         }
-        self.bus.set_window(vis)?;
 
         let skip_x = (vis.x - rect.x) as usize;
         let skip_y = (vis.y - rect.y) as usize;
         let stride = rect.w as usize;
         let vis_w = vis.w as usize;
         let vis_h = vis.h as usize;
+        if stride < skip_x.saturating_add(vis_w) {
+            return Ok(());
+        }
 
+        let mut valid_h = 0usize;
         for ry in 0..vis_h {
+            let end = (skip_y + ry)
+                .saturating_mul(stride)
+                .saturating_add(skip_x)
+                .saturating_add(vis_w);
+            if end > pixels.len() {
+                break;
+            }
+            valid_h += 1;
+        }
+        if valid_h == 0 {
+            return Ok(());
+        }
+
+        let vis = Rect::new(vis.x, vis.y, vis.w, valid_h as u32);
+        self.bus.set_window(vis)?;
+        for ry in 0..valid_h {
             let row_start = (skip_y + ry).saturating_mul(stride).saturating_add(skip_x);
-            if row_start >= pixels.len() {
-                break;
-            }
-            let available = (pixels.len() - row_start).min(vis_w);
-            let row = &pixels[row_start..row_start + available];
+            let row = &pixels[row_start..row_start + vis_w];
             self.write_row_words(vis.x, vis.y.saturating_add(ry as i32), row)?;
-            if available < vis_w {
-                break;
-            }
         }
         Ok(())
     }
@@ -504,6 +525,14 @@ impl<S: DisplaySink, const MAX_PIXELS: usize> DisplaySink for RotatedDisplaySink
         self.inner.present_cost()
     }
 
+    fn y_align(&self) -> u32 {
+        if matches!(self.rotation, Rotation::Deg0 | Rotation::Deg180) {
+            self.inner.y_align()
+        } else {
+            1
+        }
+    }
+
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
         if self.rotation == Rotation::Deg0 {
             return self.inner.flush_rect(rect, pixels);
@@ -524,30 +553,36 @@ impl<S: DisplaySink, const MAX_PIXELS: usize> DisplaySink for RotatedDisplaySink
             return Ok(());
         }
 
-        let max_tile_h = (MAX_PIXELS / phys_w).max(1).min(phys_h);
+        let max_tile_w = MAX_PIXELS.min(phys_w);
+        let max_tile_h = (MAX_PIXELS / max_tile_w).max(1).min(phys_h);
         let mut py_base = 0usize;
         while py_base < phys_h {
             let tile_h = (phys_h - py_base).min(max_tile_h);
-            let tile_len = phys_w * tile_h;
-            for ty in 0..tile_h {
-                let py = phys_rect.y + (py_base + ty) as i32;
-                for px_off in 0..phys_w {
-                    let px = phys_rect.x + px_off as i32;
-                    let lpt = self
-                        .rotation
-                        .map_point_to_logical(Point::new(px, py), self.physical_size);
-                    let src_idx = (skip_y + (lpt.y - vis.y) as usize) * stride
-                        + (skip_x + (lpt.x - vis.x) as usize);
-                    self.scratch[ty * phys_w + px_off] = pixels.get(src_idx).copied().unwrap_or(0);
+            let mut px_base = 0usize;
+            while px_base < phys_w {
+                let tile_w = (phys_w - px_base).min(max_tile_w);
+                let tile_len = tile_w * tile_h;
+                for ty in 0..tile_h {
+                    let py = phys_rect.y + (py_base + ty) as i32;
+                    for tx in 0..tile_w {
+                        let px = phys_rect.x + (px_base + tx) as i32;
+                        let lpt = self
+                            .rotation
+                            .map_point_to_logical(Point::new(px, py), self.physical_size);
+                        let src_idx = (skip_y + (lpt.y - vis.y) as usize) * stride
+                            + (skip_x + (lpt.x - vis.x) as usize);
+                        self.scratch[ty * tile_w + tx] = pixels.get(src_idx).copied().unwrap_or(0);
+                    }
                 }
+                let sub_rect = Rect::new(
+                    phys_rect.x + px_base as i32,
+                    phys_rect.y + py_base as i32,
+                    tile_w as u32,
+                    tile_h as u32,
+                );
+                self.inner.flush_rect(sub_rect, &self.scratch[..tile_len])?;
+                px_base += tile_w;
             }
-            let sub_rect = Rect::new(
-                phys_rect.x,
-                phys_rect.y + py_base as i32,
-                phys_w as u32,
-                tile_h as u32,
-            );
-            self.inner.flush_rect(sub_rect, &self.scratch[..tile_len])?;
             py_base += tile_h;
         }
         Ok(())

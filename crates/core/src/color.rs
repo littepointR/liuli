@@ -285,7 +285,9 @@ pub fn rgb565_to_gray8(c: Rgb565) -> Gray8 {
 /// Converts grayscale luminance (`Gray8`) to neutral `Rgb565`.
 #[inline]
 pub const fn gray8_to_rgb565(g: Gray8) -> Rgb565 {
-    rgb888_to_rgb565_trunc(g.0, g.0, g.0)
+    let r5 = ((g.0 as u16 * 31 + 127) / 255) as u8;
+    let g6 = if g.0 == 255 { 63 } else { r5 * 2 };
+    Rgb565::new(r5, g6, r5)
 }
 
 /// Converts raw RGB565 word into 18-bit MIPI-DCS RGB666 wire bytes (`6` MSB per byte, 2 LSB zero).

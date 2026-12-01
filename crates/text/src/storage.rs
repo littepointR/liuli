@@ -354,17 +354,50 @@ impl<R: ReadAt> StoredFont<R> {
             kern_offset,
             kern_count,
         };
+        let byte_len = font.source.byte_len();
+        const SCAN_BUF: usize = 160;
+        let mut scan_buf = [0u8; SCAN_BUF];
+        let max_per_read = SCAN_BUF / entry_size;
         let mut previous = None;
-        for i in 0..count {
-            let g = font.entry(i)?;
-            if char::from_u32(g.unicode).is_none() {
-                return Err(Format(FontError::InvalidScalar));
+        let mut idx = 0u16;
+        while idx < count {
+            let batch = usize::from(count - idx).min(max_per_read);
+            let chunk_bytes = batch * entry_size;
+            exact(
+                &mut font.source,
+                font.table + usize::from(idx) * entry_size,
+                &mut scan_buf[..chunk_bytes],
+            )?;
+            for item in 0..batch {
+                let off = item * entry_size;
+                let g = read_entry_mode(&scan_buf[off..off + entry_size], 0, font.compact_index);
+                if char::from_u32(g.unicode).is_none() {
+                    return Err(Format(FontError::InvalidScalar));
+                }
+                if previous.is_some_and(|u| u >= g.unicode) {
+                    return Err(Format(FontError::UnsortedIndex));
+                }
+                let start = font
+                    .bitmap
+                    .checked_add(g.data_offset as usize)
+                    .ok_or(Format(FontError::TruncatedBitmap))?;
+                let raw_len = font.raw_bitmap_len(g);
+                if raw_len == 0 {
+                    if start > byte_len {
+                        return Err(Format(FontError::TruncatedBitmap));
+                    }
+                } else {
+                    let min_end = match font.encoding {
+                        GlyphEncoding::Raw => start.checked_add(raw_len),
+                        GlyphEncoding::Rle => start.checked_add(2),
+                    };
+                    if min_end.is_none_or(|e| e > byte_len) {
+                        return Err(Format(FontError::TruncatedBitmap));
+                    }
+                }
+                previous = Some(g.unicode);
             }
-            if previous.is_some_and(|u| u >= g.unicode) {
-                return Err(Format(FontError::UnsortedIndex));
-            }
-            font.bitmap_range(g)?;
-            previous = Some(g.unicode);
+            idx += batch as u16;
         }
         Ok(font)
     }

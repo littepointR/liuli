@@ -85,6 +85,9 @@ impl liuli::render::vector::PixelSink for MemoryScreen {
     #[inline(always)]
     fn invert(&mut self, idx: usize) {
         self.pixels[idx] ^= 0xFFFF;
+        if let Some(a) = &mut self.alpha {
+            a[idx] = 15;
+        }
     }
 }
 
@@ -516,7 +519,7 @@ fn reference_path<'a>(
             let idx = y as usize * screen.w as usize + x as usize;
             if is_invert {
                 if cov >= 8 {
-                    screen.pixels[idx] ^= 0xFFFF;
+                    liuli::render::vector::PixelSink::invert(screen, idx);
                 }
                 continue;
             }
@@ -687,7 +690,7 @@ fn reference_range_with_source<S: SimTextSource>(
                         let idx = y as usize * stride + x as usize;
                         if is_invert {
                             if a >= 8 {
-                                screen.pixels[idx] ^= 0xFFFF;
+                                liuli::render::vector::PixelSink::invert(&mut screen, idx);
                             }
                         } else {
                             let eff_a = if ga >= 15 {
@@ -916,6 +919,13 @@ fn reference_range_with_source<S: SimTextSource>(
                 index,
                 end,
             } => {
+                if usize::from(end) > range.end {
+                    let (style, _) = cmds.group_style(index).expect("emitted group");
+                    if style.opacity == 0 || matches!(style.projection.0, 64 | 192) {
+                        cursor = range.end;
+                    }
+                    continue;
+                }
                 let content = cursor..usize::from(end);
                 cursor = content.end;
                 let (style, radius) = cmds.group_style(index).expect("emitted group");
@@ -948,8 +958,8 @@ fn reference_range_with_source<S: SimTextSource>(
                             cmds,
                             resources,
                             text_source,
-                            range.start..backdrop_end.max(range.start),
-                            clear,
+                            0..backdrop_end,
+                            cmds.root_bg,
                             false,
                             viewport,
                         )?;
@@ -1284,7 +1294,10 @@ fn reference_range_with_source<S: SimTextSource>(
                         let row = (y as usize) * stride;
                         for x in area.x..area.right64() as i32 {
                             if shape.contains(Point::new(x, y)) {
-                                screen.pixels[row + x as usize] ^= 0xFFFF;
+                                liuli::render::vector::PixelSink::invert(
+                                    &mut screen,
+                                    row + x as usize,
+                                );
                             }
                         }
                     }
@@ -1316,7 +1329,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     for y in eff.y..(eff.y + eff.h as i32) {
                         let row = (y as usize) * stride;
                         for x in eff.x..(eff.x + eff.w as i32) {
-                            screen.pixels[row + x as usize] ^= 0xFFFF;
+                            liuli::render::vector::PixelSink::invert(&mut screen, row + x as usize);
                         }
                     }
                 } else {
@@ -2083,7 +2096,7 @@ fn corner_distance_2x(rect: Rect, r: u32, p: Point) -> i64 {
 // Independent direct convolution over the full framebuffer (no sampling halo or running sums).
 fn reference_blur(screen: &MemoryScreen, r: u8) -> MemoryScreen {
     let mut image = screen.clone();
-    let radius = i32::from(r);
+    let radius = i32::from(r.min(24));
     let count = (2 * radius + 1) as u32;
     for vertical in [false, true] {
         let src = image.clone();
@@ -2115,7 +2128,17 @@ fn blit_sim_a4_cov(screen: &mut MemoryScreen, idx: usize, fg_raw: u16, cov: u8, 
         return;
     }
     if screen.alpha.is_some() {
-        screen.blend_pixel_a4(idx, fg_raw, cov);
+        let opaque_dst = screen.alpha.as_ref().is_some_and(|a| a[idx] == 15);
+        let c = if perceptual && opaque_dst {
+            gamma_remap_a4(cov, fg_raw, screen.pixels[idx])
+        } else {
+            cov
+        };
+        if c == 15 && opaque_dst {
+            screen.put_opaque(idx, fg_raw);
+        } else if c != 0 {
+            screen.blend_pixel_a4(idx, fg_raw, c);
+        }
         return;
     }
     if cov == 15 {

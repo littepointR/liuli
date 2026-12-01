@@ -6,6 +6,8 @@ version.workspace = true
 license.workspace = true
 
 [features]
+default = ["drivers"]
+drivers = []
 layer-pool = ["layers", "liuli-core/layer-pool"]
 raster-profile = ["liuli-core/raster-profile"]
 scroll-copy = ["liuli-core/scroll-copy"]

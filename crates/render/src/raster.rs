@@ -119,6 +119,7 @@ fn draw_round_rows(
                     for p in &mut target.words_mut()[start..start + len] {
                         *p ^= 0xFFFF;
                     }
+                    target.set_opaque_span(start, len);
                 } else if alpha >= 15 {
                     target.words_mut()[start..start + len].fill(raw);
                     target.set_opaque_span(start, len);
@@ -706,7 +707,7 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                         | PaintCmd::RoundedOverlay { .. }
                         | PaintCmd::Group { .. }
                 ) && (matches!(c, PaintCmd::PathEdges { .. } | PaintCmd::Empty) || {
-                    let b = c.bounds().intersect(band_rect);
+                    let b = c.bounds();
                     b.is_empty() || rect_contains(area, b)
                 })
             }) {
@@ -1247,7 +1248,19 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
         let cmd = &cmds.as_slice()[index];
         cursor += 1;
         #[cfg(feature = "layers")]
-        if let PaintCmd::Group { end, .. } = *cmd {
+        if let PaintCmd::Group {
+            end,
+            index: layer_id,
+            ..
+        } = *cmd
+        {
+            if usize::from(end) > range.end {
+                let cache = &cmds.layers.as_ref().expect("emitted layer")[usize::from(layer_id)];
+                if cache.style.opacity == 0 || matches!(cache.style.projection.0, 64 | 192) {
+                    cursor = range.end;
+                }
+                continue;
+            }
             cursor = usize::from(end).clamp(cursor, range.end);
         }
         if let PaintCmd::MaskGroup { end, .. } = *cmd {
@@ -1391,7 +1404,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             let idx = row_off + (px64 - i64::from(band_rect.x)) as usize;
                             if is_invert {
                                 if a >= 8 {
-                                    target.words_mut()[idx] ^= 0xFFFF;
+                                    target.invert_pixel(idx);
                                 }
                             } else {
                                 let eff_a = liuli_core::composition::mul_a4(a, ga);
@@ -1434,7 +1447,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             let idx = row_off + (px64 - i64::from(band_rect.x)) as usize;
                             if is_invert {
                                 if a >= 8 {
-                                    target.words_mut()[idx] ^= 0xFFFF;
+                                    target.invert_pixel(idx);
                                 }
                             } else {
                                 let eff_a = if ga >= 15 {
@@ -1595,13 +1608,14 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                         cache.style.saturation_q3,
                         cache.style.noise_alpha,
                     );
+                    let root_bg = cmds.root_bg;
                     let mut backdrop = cache.backdrop.borrow_mut();
                     if cache.style.has_backdrop_filter()
-                        && (backdrop.clear != Some(clear) || backdrop.grade != expected_grade)
+                        && (backdrop.clear != Some(root_bg) || backdrop.grade != expected_grade)
                     {
                         backdrop.clear = None;
                         backdrop.grade = (None, 8, 0);
-                        let underlay = range.start..cache.backdrop_end.max(range.start);
+                        let underlay = 0..cache.backdrop_end;
                         let capture = cache.capture;
                         let omitted = if cache.style.noise_alpha > 0 {
                             capture.h as usize..capture.h as usize
@@ -1637,7 +1651,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                                     accel,
                                     text_source,
                                     underlay.clone(),
-                                    clear,
+                                    root_bg,
                                 )?;
                                 written += part.area64() as usize;
                             }
@@ -1672,7 +1686,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                                 }
                             },
                         );
-                        backdrop.clear = Some(clear);
+                        backdrop.clear = Some(root_bg);
                         backdrop.grade = expected_grade;
                     }
                     text_source.begin_band(band_rect);
@@ -2030,10 +2044,14 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 let y1 = y0 + eff.h as usize;
 
                 if alpha == liuli_core::paint::INVERT_ALPHA {
+                    let has_alpha = target.has_alpha();
                     for ly in y0..y1 {
                         let row_start = ly * stride;
                         for p in &mut target.words_mut()[row_start + x0..row_start + x1] {
                             *p ^= 0xFFFF;
+                        }
+                        if has_alpha {
+                            target.set_opaque_span(row_start + x0, x1 - x0);
                         }
                     }
                 } else if alpha >= 15 {
@@ -3118,7 +3136,16 @@ fn blit_a4_cov(
         return;
     }
     if has_alpha {
-        target.blend_pixel_a4(idx, fg_raw, cov);
+        let c = if perceptual && target.alpha_at(idx) == 15 {
+            gamma_remap_a4(cov, fg_raw, target.words()[idx])
+        } else {
+            cov
+        };
+        if c == 15 && target.alpha_at(idx) == 15 {
+            target.put_opaque(idx, fg_raw);
+        } else if c != 0 {
+            target.blend_pixel_a4(idx, fg_raw, c);
+        }
         return;
     }
     let words = target.words_mut();
