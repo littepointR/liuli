@@ -22,14 +22,8 @@ fn rect(app: &AppSession<'_, '_, ShowcaseApp>, key: u32) -> Rect {
 }
 
 fn center(app: &AppSession<'_, '_, ShowcaseApp>, key: u32) -> Point {
-    let node = app
-        .engine()
-        .active_tree()
-        .node_by_key(Key(key))
-        .unwrap_or_else(|| panic!("missing key {key}"));
-    let r = node.visible_rect;
-    assert!(r.w > 0 && r.h > 0, "key {key} is invisible: {r:?}");
-    Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32)
+    app.visible_center(Key(key))
+        .unwrap_or_else(|| panic!("missing or invisible key {key}"))
 }
 
 fn tap_pos(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, pos: Point) {
@@ -51,8 +45,9 @@ fn tap_pos(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, pos: Poin
 }
 
 fn tap(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
-    let pos = center(app, key);
-    tap_pos(app, clock, pos);
+    let mut now = InstantMs(*clock);
+    app.tap_key(&mut now, Key(key), true).unwrap();
+    *clock = now.0;
 }
 
 fn switch_tab(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
@@ -2707,4 +2702,391 @@ fn mono_1bit_profiles_u545_animations_compact_layout_and_menu_slide_replay() {
         );
         assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
     }
+}
+
+#[test]
+fn showcase_roller_and_datetime_gesture_drag_replay_switches_and_animates() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let crop_rect = |app: &AppSession<'_, '_, ShowcaseApp>, r: Rect| -> Vec<u16> {
+        let mut out = Vec::new();
+        let scr = app.screen();
+        for y in r.y.max(0)..(r.y + r.h as i32).min(size.height as i32) {
+            for x in r.x.max(0)..(r.x + r.w as i32).min(size.width as i32) {
+                out.push(scr.pixel(x as u32, y as u32));
+            }
+        }
+        out
+    };
+    let mut now = 16u64;
+
+    // 1. Navigate to Inputs -> Pickers and drag Key(760) roller vertically via RawInput
+    switch_tab(&mut app, &mut now, 15);
+    tap(&mut app, &mut now, 702);
+    now += 240;
+    app.step(InstantMs(now), None, true).unwrap();
+
+    let r_box = rect(&app, 760);
+    let r_before = crop_rect(&app, r_box);
+    let sel0 = app.engine().model().roller.selected;
+    let c = Point::new(r_box.x + r_box.w as i32 / 2, r_box.y + r_box.h as i32 / 2);
+
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: c,
+        }),
+        true,
+    )
+    .unwrap();
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerMove {
+            id: PointerId(1),
+            pos: Point::new(c.x, c.y - 12),
+        }),
+        true,
+    )
+    .unwrap();
+    let r_dragging = crop_rect(&app, r_box);
+    assert_ne!(
+        r_dragging, r_before,
+        "roller must visibly track vertical drag mid-gesture"
+    );
+
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerMove {
+            id: PointerId(1),
+            pos: Point::new(c.x, c.y - 34),
+        }),
+        true,
+    )
+    .unwrap();
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: Point::new(c.x, c.y - 36),
+        }),
+        true,
+    )
+    .unwrap();
+    assert_ne!(
+        app.engine().model().roller.selected,
+        sel0,
+        "vertical gesture drag on ShowcaseApp roller must switch selection"
+    );
+    let r_release = crop_rect(&app, r_box);
+    for _ in 0..12 {
+        now += 24;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+    let r_settled = crop_rect(&app, r_box);
+    assert_ne!(
+        r_release, r_settled,
+        "roller must smoothly animate settle after finger release"
+    );
+
+    // 2. Navigate to Inputs -> Structured and drag DatePicker (775) & TimePicker (776) columns
+    tap(&mut app, &mut now, 703);
+    now += 240;
+    app.step(InstantMs(now), None, true).unwrap();
+
+    let d_box = rect(&app, 775);
+    let d_before = app.engine().model().date_picker.date;
+    let d_col1 = Point::new(
+        d_box.x + (d_box.w * 55 / 100) as i32,
+        d_box.y + d_box.h as i32 / 2,
+    );
+    drag(
+        &mut app,
+        &mut now,
+        d_col1,
+        Point::new(d_col1.x, d_col1.y - 34),
+        48,
+    );
+    for _ in 0..10 {
+        now += 24;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+    assert_ne!(
+        app.engine().model().date_picker.date.month,
+        d_before.month,
+        "vertical drag on DatePicker month column must switch month"
+    );
+
+    let t_box = rect(&app, 776);
+    let t_before = app.engine().model().time_picker.time;
+    let t_col1 = Point::new(t_box.x + t_box.w as i32 / 2, t_box.y + t_box.h as i32 / 2);
+    drag(
+        &mut app,
+        &mut now,
+        t_col1,
+        Point::new(t_col1.x, t_col1.y - 34),
+        48,
+    );
+    for _ in 0..10 {
+        now += 24;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+    assert_ne!(
+        app.engine().model().time_picker.time.minute,
+        t_before.minute,
+        "vertical drag on TimePicker minute column must switch minute"
+    );
+}
+
+#[test]
+fn bottom_sheet_and_nav_drawer_support_anytime_interruption_full_panel_drag_and_edge_pull() {
+    let size = Size::new(480, 360);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 16u64;
+
+    // 1. Left-edge bezel drag opens NavDrawer smoothly from ModalKind::None
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos: Point::new(3, 180),
+        }),
+        true,
+    )
+    .unwrap();
+    for x in [20, 90, 175] {
+        now += 16;
+        app.step(
+            InstantMs(now),
+            Some(RawInput::PointerMove {
+                id: PointerId(1),
+                pos: Point::new(x, 180),
+            }),
+            true,
+        )
+        .unwrap();
+    }
+    assert_eq!(app.engine().model().rendered_modal(), ModalKind::NavDrawer);
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos: Point::new(175, 180),
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(app.engine().model().active_modal(), ModalKind::NavDrawer);
+    for _ in 0..20 {
+        now += 16;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+
+    // Drag drawer panel (Key 951) leftward past midpoint to close, then catch mid-close and pull back open!
+    let drw_c = center(&app, 951);
+    drag(
+        &mut app,
+        &mut now,
+        Point::new(drw_c.x + 60, drw_c.y),
+        Point::new((drw_c.x - 95).max(8), drw_c.y),
+        120,
+    );
+    assert_eq!(app.engine().model().active_modal(), ModalKind::None);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(app.engine().model().rendered_modal(), ModalKind::NavDrawer);
+    let closing_drw = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(951))
+        .unwrap()
+        .visible_rect;
+    assert!(
+        closing_drw.w > 20,
+        "closing NavDrawer must still be visibly on screen 32ms after close"
+    );
+    let catch_drw = Point::new(
+        closing_drw.x + closing_drw.w as i32 / 2,
+        closing_drw.y + closing_drw.h as i32 / 2,
+    );
+    drag(
+        &mut app,
+        &mut now,
+        catch_drw,
+        Point::new(catch_drw.x + 150, catch_drw.y),
+        16,
+    );
+    assert_eq!(
+        app.engine().model().active_modal(),
+        ModalKind::NavDrawer,
+        "catching closing NavDrawer and pulling right must reopen it"
+    );
+    // Close NavDrawer via close button (958) and let settle
+    tap(&mut app, &mut now, 958);
+    for _ in 0..55 {
+        now += 16;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+    assert_eq!(app.engine().model().rendered_modal(), ModalKind::None);
+
+    // 2. Open BottomSheet via Themes -> Key(280)
+    switch_tab(&mut app, &mut now, 12);
+    let _ = ensure_visible(&mut app, &mut now, 200, 280);
+    tap(&mut app, &mut now, 280);
+    assert_eq!(app.engine().model().active_modal(), ModalKind::BottomSheet);
+
+    // Advance 32ms mid-open and grab the moving handle/panel -> freezes immediately on PointerDown!
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    let mid_rect = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(941))
+        .unwrap()
+        .visible_rect;
+    let grab_pt = Point::new(
+        mid_rect.x + mid_rect.w as i32 / 2,
+        mid_rect.y + (mid_rect.h as i32 / 2).max(2),
+    );
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerDown {
+            id: PointerId(2),
+            pos: grab_pt,
+        }),
+        true,
+    )
+    .unwrap();
+    let frozen_h = app.engine().model().bottom_sheet.current_height();
+    let frozen_rect = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(941))
+        .unwrap()
+        .visible_rect;
+    for _ in 0..4 {
+        now += 16;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+    assert_eq!(
+        app.engine().model().bottom_sheet.current_height(),
+        frozen_h,
+        "touching moving BottomSheet must freeze spring height immediately"
+    );
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(941))
+            .unwrap()
+            .visible_rect,
+        frozen_rect,
+        "frozen BottomSheet visible_rect must stay completely stationary while finger holds"
+    );
+    // Drag upward from that mid-flight grab to expand to detent 2 (Full)!
+    for dy in [-30, -80, -130] {
+        now += 16;
+        app.step(
+            InstantMs(now),
+            Some(RawInput::PointerMove {
+                id: PointerId(2),
+                pos: Point::new(grab_pt.x, (grab_pt.y + dy).max(8)),
+            }),
+            true,
+        )
+        .unwrap();
+    }
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerUp {
+            id: PointerId(2),
+            pos: Point::new(grab_pt.x, (grab_pt.y - 130).max(8)),
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(app.engine().model().bottom_sheet.spring.active_detent(), 2);
+    for _ in 0..25 {
+        now += 16;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+
+    // Drag downward starting directly on child detent button (Key 948) -> sheet collapses to detent 1 without triggering button!
+    let btn948 = center(&app, 948);
+    drag(
+        &mut app,
+        &mut now,
+        btn948,
+        Point::new(btn948.x, (btn948.y + 76).min(size.height as i32 - 6)),
+        120,
+    );
+    assert_eq!(
+        app.engine().model().bottom_sheet.spring.active_detent(),
+        1,
+        "dragging down from inner sheet button must drag sheet to mid detent"
+    );
+    for _ in 0..25 {
+        now += 16;
+        app.step(InstantMs(now), None, true).unwrap();
+    }
+
+    // Tap Close button (Key 946), then catch the closing sheet mid-flight and pull it back open!
+    tap(&mut app, &mut now, 946);
+    assert_eq!(app.engine().model().active_modal(), ModalKind::None);
+    now += 32;
+    app.step(InstantMs(now), None, true).unwrap();
+    assert_eq!(
+        app.engine().model().rendered_modal(),
+        ModalKind::BottomSheet
+    );
+    let closing_sheet = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(941))
+        .unwrap()
+        .visible_rect;
+    assert!(
+        closing_sheet.h > 20,
+        "sheet must still be visibly on screen 32ms after close"
+    );
+    let catch_pt = Point::new(
+        closing_sheet.x + closing_sheet.w as i32 / 2,
+        closing_sheet.y + (closing_sheet.h as i32 / 2).max(2),
+    );
+    drag(
+        &mut app,
+        &mut now,
+        catch_pt,
+        Point::new(catch_pt.x, (catch_pt.y - 120).max(20)),
+        16,
+    );
+    assert_eq!(
+        app.engine().model().active_modal(),
+        ModalKind::BottomSheet,
+        "catching closing ShowcaseApp BottomSheet and dragging up must restore active modal"
+    );
 }

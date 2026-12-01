@@ -152,25 +152,31 @@ async fn run() -> Result<(), u32> {
         result.map_err(|_| 16u32)?;
     }
     let band = unsafe { &mut *band_ptr };
+    #[cfg(feature = "frame-replay")]
+    let board_profile = InputProfile::HYBRID;
+    #[cfg(not(feature = "frame-replay"))]
+    let board_profile = InputProfile::TOUCH_ONLY;
     #[cfg(not(feature = "showcase"))]
     let mut ui = {
         let font = Lf4Font::from_bytes(FONT).map_err(|_| 14u32)?;
-        Engine::<Catalog>::new_in_place_with_fonts(
+        Engine::<Catalog>::new_in_place_with_profile(
             storage,
             Model::for_size(Size::new(WIDTH, HEIGHT)),
             liuli_widget_demo::studio_fonts(font).map_err(|_| 14u32)?,
             Rect::new(0, 0, WIDTH, HEIGHT),
             InstantMs(0),
+            board_profile,
         )
         .map_err(|_| 15u32)?
     };
     #[cfg(feature = "showcase")]
-    let mut ui = Engine::<ShowcaseApp>::new_in_place_with_fonts(
+    let mut ui = Engine::<ShowcaseApp>::new_in_place_with_profile(
         storage,
         ShowcaseModel::new(),
         showcase_fonts().map_err(|_| 14u32)?,
         Rect::new(0, 0, WIDTH, HEIGHT),
         InstantMs(0),
+        board_profile,
     )
     .map_err(|_| 15u32)?;
     #[cfg(feature = "enhanced")]

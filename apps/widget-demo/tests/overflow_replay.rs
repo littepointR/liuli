@@ -77,35 +77,9 @@ fn tap_key(
     if let Some(sample) = strip_sample_key {
         scroll_strip_until_visible(app, clock, sample, key);
     }
-    let node = app
-        .engine()
-        .active_tree()
-        .node_by_key(Key(key))
-        .unwrap_or_else(|| panic!("missing key {key}"));
-    let r = node.visible_rect;
-    assert!(r.w > 0 && r.h > 0, "invisible key {key}: {r:?}");
-    let pos = Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
-    *clock += 16;
-    app.step(
-        InstantMs(*clock),
-        Some(RawInput::PointerDown {
-            id: PointerId(1),
-            pos,
-        }),
-        true,
-    )
-    .unwrap();
-    *clock += 16;
-    app.step(
-        InstantMs(*clock),
-        Some(RawInput::PointerUp {
-            id: PointerId(1),
-            pos,
-        }),
-        true,
-    )
-    .unwrap();
-    *clock += 220;
+    let mut now = InstantMs(*clock);
+    app.tap_key(&mut now, Key(key), true).unwrap();
+    *clock = now.0 + 220;
     app.step(InstantMs(*clock), None, true).unwrap();
 }
 

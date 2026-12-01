@@ -9,6 +9,7 @@ use liuli_settings::{
 
 use crate::screen::MemoryScreen;
 use crate::session::{SessionOptions, rects_to_json};
+use crate::trace::TraceOp;
 
 pub use crate::session::{AppSession, FrameLookupError, FrameSnapshot, MAX_PNG_HISTORY};
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -115,6 +116,41 @@ impl<'s> SimSession<'s> {
         match self {
             Self::Settings(s) => s.step(now, input, verify),
             Self::Terminal(s) => s.step(now, input, verify),
+        }
+    }
+    pub fn text(
+        &mut self,
+        now: InstantMs,
+        input: TextInput<'_>,
+        verify: bool,
+    ) -> Result<&FrameSnapshot, String> {
+        match self {
+            Self::Settings(s) => s.text(now, input, verify),
+            Self::Terminal(s) => s.text(now, input, verify),
+        }
+    }
+    pub fn set_focused_pressed(
+        &mut self,
+        now: InstantMs,
+        pressed: bool,
+        verify: bool,
+    ) -> Result<&FrameSnapshot, String> {
+        match self {
+            Self::Settings(s) => s.set_focused_pressed(now, pressed, verify),
+            Self::Terminal(s) => s.set_focused_pressed(now, pressed, verify),
+        }
+    }
+    pub fn apply_trace_op(
+        &mut self,
+        now: InstantMs,
+        op: &TraceOp,
+        verify: bool,
+    ) -> Result<&FrameSnapshot, String> {
+        match op {
+            TraceOp::Tick | TraceOp::Shot(_) => self.step(now, None, verify),
+            TraceOp::Input(input) => self.step(now, Some(*input), verify),
+            TraceOp::Text(text) => self.text(now, text.as_text_input(), verify),
+            TraceOp::FocusedPressed(pressed) => self.set_focused_pressed(now, *pressed, verify),
         }
     }
     pub fn active_tree(&self) -> &RetainedTree {

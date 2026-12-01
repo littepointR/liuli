@@ -9,11 +9,11 @@ use liuli_themes::ThemeVariant;
 use liuli_widgets::{
     BottomSheet, CalendarDate, CalendarState, CollapsingHeader, DatePickerState, DropdownState,
     DurationPickerState, FixedTextEditor, HexInputState, ImeState, InputMode, Ipv4InputState, Menu,
-    MenuItem, MenuOutcome, MenuState, MultiLineState, NavigationDrawer, OverlayPresence,
+    MenuItem, MenuOutcome, MenuState, Motion, MultiLineState, NavigationDrawer, OverlayPresence,
     OverscrollGlow, PinInputState, PullToRefresh, QrCode, QrEcc, RangeSliderState, RollerState,
     SpinBoxState, SpringCursor, SwipeDismiss, Theme, TimeOfDay, TimePickerState, U545_BOUNCY_CURVE,
-    WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, arc_knob_from_pointer,
-    soft_keyboard_on_pointer, text_box_on_pointer,
+    WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, soft_keyboard_on_pointer,
+    text_box_on_pointer,
 };
 
 pub const KEY_ROOT: Key = Key(1);
@@ -242,6 +242,7 @@ impl PageSlide {
     }
 
     fn trigger(&mut self, dir: i8, width: u16, now: InstantMs) {
+        let _ = self.advance(now);
         let span = i32::from(width.max(64)).min(160);
         let next_start =
             (i32::from(self.offset_px) + i32::from(dir) * span).clamp(-160, 160) as i16;
@@ -432,7 +433,7 @@ impl MonoDemoModel {
         }
         let mut multi = MultiLineState::<64>::new();
         multi.insert_str("SSD1306\n1bpp UI");
-        Self {
+        let mut model = Self {
             viewport,
             variant: ThemeVariant::Dark,
             page: MonoPage::Ctl,
@@ -453,7 +454,7 @@ impl MonoDemoModel {
             checked: true,
             radio_idx: 0,
             dropdown: DropdownState::new(0),
-            roller: RollerState::new(1, true),
+            roller: RollerState::new(pages::ROLLER_MODES, 1, true),
             swipe: SwipeDismiss::new(28, 120),
             swipe_resets: 0,
             header: CollapsingHeader::new(14, 22).with_immediate_expand(true),
@@ -465,7 +466,8 @@ impl MonoDemoModel {
             num_sub: 0,
             spin: SpinBoxState::new(125, 0, 500, 5)
                 .with_decimals(1)
-                .with_digit_cursor(0),
+                .with_digit_cursor(0)
+                .with_suffix(" C"),
             range: RangeSliderState::new(20, 75, 0, 100, 5),
             kelvin: 4200,
             pin: PinInputState::new(false),
@@ -502,7 +504,16 @@ impl MonoDemoModel {
             wizard_step: 1,
             softkey_sel: 1,
             nav_resets: 0,
-        }
+        };
+        let motion = Motion::MONO;
+        model.cursor.apply_motion(motion, InstantMs(0));
+        model.swipe.apply_motion(motion, InstantMs(0));
+        model.pull.apply_motion(motion, InstantMs(0));
+        model.glow.apply_motion(motion, InstantMs(0));
+        model.sheet.apply_motion(motion, InstantMs(0));
+        model.drawer.apply_motion(motion, InstantMs(0));
+        model.toast.apply_motion(motion, InstantMs(0));
+        model
     }
 
     #[inline]
@@ -632,33 +643,16 @@ impl MonoDemoApp {
     fn handle_pointer(m: &mut MonoDemoModel, key: Key, ev: PointerEvent, now: InstantMs) -> Change {
         let mut changed = false;
         match key {
-            KEY_CTL_KNOB => {
-                let v = arc_knob_from_pointer(ev, 0, 100, 5);
-                if v != m.knob_val {
-                    m.knob_val = v;
-                    changed = true;
-                }
-            }
+            KEY_SEL_ROLLER => changed = m.roller.on_pointer(ev.size, ev),
             KEY_SEL_SWIPE => return m.swipe.handle_pointer(ev, now).1,
-            KEY_NUM_SPIN => changed = m.spin.on_pointer(ev.size, ev, true),
+            KEY_NUM_SPIN => changed = m.spin.on_pointer(ev.size, ev),
             KEY_NUM_RANGE => changed = m.range.on_pointer(ev.size, ev),
-            KEY_NUM_KELVIN
-                if matches!(ev.phase, PointerPhase::Down | PointerPhase::Move)
-                    && ev.size.width > 12 =>
-            {
-                let span = 6500 - 2700;
-                let lx = ev.local.x.clamp(0, ev.size.width as i32);
-                let frac = (lx * span / (ev.size.width.min(u16::MAX as u32) as i32)).clamp(0, span);
-                let next = ((2700 + frac + 50) / 100 * 100) as i16;
-                if next != m.kelvin {
-                    m.kelvin = next;
-                    changed = true;
-                }
-            }
+            KEY_NUM_HEX => changed = m.hex.on_pointer(ev.size, ev),
             KEY_NUM_PIN => changed = m.pin.on_pointer(ev.size, ev),
             KEY_NUM_IPV4 => changed = m.ipv4.on_pointer(ev.size, ev),
             KEY_CLK_DATE => changed = m.date.on_pointer(ev.size, ev),
             KEY_CLK_TIME => changed = m.time.on_pointer(ev.size, ev),
+            KEY_CLK_DUR => changed = m.dur.on_pointer(ev.size, ev),
             KEY_CLK_REPEAT => changed = m.repeat.on_pointer(ev.size, ev),
             KEY_CLK_CAL => changed = m.cal.on_pointer(ev.size, ev),
             KEY_TXT_BOX => {
@@ -672,11 +666,11 @@ impl MonoDemoApp {
                         PointerPhase::Down | PointerPhase::Up | PointerPhase::Cancel
                     );
             }
-            KEY_TXT_MULTI if ev.phase == PointerPhase::Down => {
-                m.multi.insert_str("*");
-                changed = true;
+            KEY_TXT_MULTI => {
+                changed = m.multi.on_pointer(ev.size, ev);
             }
-            KEY_NAV_SHEET_HANDLE => return m.sheet.handle_pointer(ev, now),
+            KEY_NAV_SHEET_PANEL | KEY_NAV_SHEET_HANDLE => return m.sheet.handle_pointer(ev, now),
+            KEY_NAV_DRAWER_WRAP | KEY_NAV_DRAWER_PANEL => return m.drawer.handle_pointer(ev, now),
             _ => {}
         }
         if changed {
@@ -759,6 +753,10 @@ impl MonoDemoApp {
                 m.ticked_val = (m.ticked_val + d * 10).clamp(0, 100);
                 Change::View
             }
+            (KEY_CTL_KNOB, ActionKind::SetValue(v)) => {
+                m.knob_val = v.clamp(0, 100);
+                Change::View
+            }
             (KEY_CTL_KNOB, ActionKind::Adjust(d)) => {
                 m.knob_val = (m.knob_val + d * 10).clamp(0, 100);
                 Change::View
@@ -783,15 +781,21 @@ impl MonoDemoApp {
                 Change::View
             }
             (KEY_SEL_ROLLER, k) => {
-                if m.roller.handle_action(k, 4) {
+                if m.roller.handle_action(k) {
                     Change::View
                 } else {
                     Change::Unchanged
                 }
             }
+            (KEY_SEL_SWIPE, _) => m.swipe.handle_action(KEY_SEL_SWIPE, act, now).1,
             (KEY_SEL_SWIPE_RESET, ActionKind::Activate) => {
                 m.swipe.reset(now);
                 m.swipe_resets = m.swipe_resets.saturating_add(1);
+                Change::View
+            }
+            (KEY_SEL_DROPDOWN_TRIG, ActionKind::Adjust(d)) if !m.dropdown.open && d != 0 => {
+                m.dropdown.selected =
+                    (m.dropdown.selected as isize + d as isize).rem_euclid(3) as usize;
                 Change::View
             }
             (k, ActionKind::Activate | ActionKind::Dismiss)
@@ -829,6 +833,10 @@ impl MonoDemoApp {
             }
             (KEY_NUM_SPIN, _) if m.spin.on_action(act) => Change::View,
             (KEY_NUM_RANGE, _) if m.range.on_action(act) => Change::View,
+            (KEY_NUM_KELVIN, ActionKind::SetValue(v)) => {
+                m.kelvin = v.clamp(2700, 6500);
+                Change::View
+            }
             (KEY_NUM_KELVIN, ActionKind::Adjust(d)) => {
                 m.kelvin = (m.kelvin + d * 200).clamp(2700, 6500);
                 Change::View
@@ -886,6 +894,7 @@ impl MonoDemoApp {
                 let _ = m.multi.insert_str("!");
                 Change::View
             }
+            (KEY_TXT_MULTI, _) if m.multi.on_action(act) => Change::View,
 
             (KEY_VIS_MODE, ActionKind::Activate) => {
                 m.vis_mode = (m.vis_mode + 1) % 6;
@@ -1011,10 +1020,22 @@ impl App for MonoDemoApp {
         key: Key,
         delta: i32,
         _phase: ScrollPhase,
-        _now: InstantMs,
+        now: InstantMs,
     ) -> (i32, Change) {
         if key == KEY_SEL_SCROLL {
-            m.header.on_pre_scroll(delta, m.sel_scroll_y)
+            let (used_pull, ch_pull) = m.pull.on_pre_scroll(delta, now);
+            let rem = delta - used_pull;
+            let (used_hdr, ch_hdr) = if rem != 0 {
+                m.header.on_pre_scroll(rem, m.sel_scroll_y)
+            } else {
+                (0, Change::Unchanged)
+            };
+            let ch = if matches!(ch_pull, Change::View) || matches!(ch_hdr, Change::View) {
+                Change::View
+            } else {
+                Change::Unchanged
+            };
+            (used_pull + used_hdr, ch)
         } else {
             (0, Change::Unchanged)
         }
@@ -1067,12 +1088,7 @@ impl App for MonoDemoApp {
                 return Some(Change::View);
             }
         } else if key == KEY_TXT_MULTI {
-            let changed = match input {
-                TextInput::Commit(s) => m.multi.insert_str(s),
-                TextInput::Backspace => m.multi.backspace(),
-                _ => false,
-            };
-            if changed {
+            if m.multi.apply_text(input) {
                 return Some(Change::View);
             }
         }
@@ -1153,7 +1169,7 @@ impl App for MonoDemoApp {
     }
 
     fn animation_paints_only(key: Key) -> bool {
-        matches!(key, KEY_CTL_CURSOR | KEY_CTL_SPINNER | KEY_SEL_GLOW)
+        key == KEY_CTL_CURSOR
     }
 
     fn view(m: &Self::Model) -> impl Scene {

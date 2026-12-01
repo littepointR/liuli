@@ -10,13 +10,13 @@ use liuli_nucleo_u545::{
 fn build_engine(
     storage: &mut Storage,
 ) -> Engine<'_, 'static, MonoDemoApp, liuli::text::FontSet<'static>> {
-    let mut engine = Engine::<MonoDemoApp, _>::new_in_place_with_focus(
+    let mut engine = Engine::<MonoDemoApp, _>::new_in_place_with_profile(
         storage,
         MonoDemoModel::for_size(Size::new(WIDTH as u32, HEIGHT as u32)),
         mono_fonts().unwrap(),
         SCREEN,
         InstantMs(0),
-        InitialFocusRing::Visible,
+        InputProfile::ENCODER,
     )
     .unwrap();
     engine.set_band_height(8);

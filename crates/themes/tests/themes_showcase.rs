@@ -19,6 +19,12 @@ fn rect_center(r: Rect) -> Point {
     Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32)
 }
 
+fn tap_key(app: &mut AppSession<'_, '_, ThemeShowcaseApp>, t_ms: &mut u64, key: Key) {
+    let mut now = InstantMs(*t_ms);
+    app.tap_key(&mut now, key, true).unwrap();
+    *t_ms = now.0;
+}
+
 fn tap(app: &mut AppSession<'_, '_, ThemeShowcaseApp>, t_ms: &mut u64, pos: Point) {
     *t_ms += 10;
     app.step(
@@ -131,13 +137,7 @@ fn md1_raised_shadow_ripple_snackbar_dodge_and_underline_input() {
 
     // Toggle Snackbar -> FAB shifts upward
     let mut t = 100;
-    let snack_btn = app
-        .engine()
-        .active_tree()
-        .node_by_key(KEY_SNACKBAR_BTN)
-        .unwrap()
-        .layout_rect;
-    tap(&mut app, &mut t, rect_center(snack_btn));
+    tap_key(&mut app, &mut t, KEY_SNACKBAR_BTN);
     assert!(app.engine().model().snackbar_open);
     let fab_after = app
         .engine()
@@ -148,13 +148,7 @@ fn md1_raised_shadow_ripple_snackbar_dodge_and_underline_input() {
     assert!(fab_after.y < fab_before.y);
 
     // Forms page -> underline focus bar
-    let forms_tab = app
-        .engine()
-        .active_tree()
-        .node_by_key(KEY_TAB_FORMS)
-        .unwrap()
-        .layout_rect;
-    tap(&mut app, &mut t, rect_center(forms_tab));
+    tap_key(&mut app, &mut t, KEY_TAB_FORMS);
     assert_eq!(app.engine().model().page, ShowcasePage::Forms);
     let field_r = app
         .engine()
@@ -320,6 +314,54 @@ fn ios_sheet_scale_920_and_left_edge_swipe_back_vs_inner_tap() {
     tap(&mut app, &mut t, left_edge_pt);
     assert_eq!(app.engine().model().detail_inner_taps, 1);
     assert_eq!(app.engine().model().page, ShowcasePage::Detail);
+
+    // Incomplete rightward swipe (< 44px) springs back smoothly instead of snapping in 0ms
+    t += 10;
+    app.step(
+        InstantMs(t),
+        Some(RawInput::PointerDown {
+            id: PointerId(10),
+            pos: left_edge_pt,
+        }),
+        true,
+    )
+    .unwrap();
+    t += 15;
+    app.step(
+        InstantMs(t),
+        Some(RawInput::PointerMove {
+            id: PointerId(10),
+            pos: Point::new(left_edge_pt.x + 28, left_edge_pt.y),
+        }),
+        true,
+    )
+    .unwrap();
+    t += 15;
+    app.step(
+        InstantMs(t),
+        Some(RawInput::PointerUp {
+            id: PointerId(10),
+            pos: Point::new(left_edge_pt.x + 28, left_edge_pt.y),
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(app.engine().model().page, ShowcasePage::Detail);
+    let after_release_x = app
+        .engine()
+        .active_tree()
+        .node_by_key(liuli_themes::showcase::KEY_DETAIL_CONTAINER)
+        .unwrap()
+        .layout_rect
+        .x;
+    assert!(
+        after_release_x > 0,
+        "incomplete detail swipe-back must animate rebound rather than snapping to 0 immediately"
+    );
+    for _ in 0..25 {
+        t += 16;
+        app.step(InstantMs(t), None, true).unwrap();
+    }
 
     // Rightward drag from the same point preempts inner button and pops Detail
     t += 10;
@@ -584,13 +626,7 @@ fn mono_design_system_xor_tabs_spring_controls_and_1bit_contrast() {
             app.step(InstantMs(t), None, true).unwrap();
 
             // Switch Overview -> Forms: IndicatorShape::Invert slides across tab labels smoothly
-            let forms_tab = app
-                .engine()
-                .active_tree()
-                .node_by_key(KEY_TAB_FORMS)
-                .unwrap()
-                .layout_rect;
-            tap(&mut app, &mut t, rect_center(forms_tab));
+            tap_key(&mut app, &mut t, KEY_TAB_FORMS);
             assert_eq!(app.engine().model().page, ShowcasePage::Forms);
             t += 48;
             app.step(InstantMs(t), None, true).unwrap();
@@ -616,13 +652,7 @@ fn mono_design_system_xor_tabs_spring_controls_and_1bit_contrast() {
             assert_eq!(app.engine().wakeup(InstantMs(t)), NextWakeup::OnEvent);
 
             // Switch back to Overview for clean variant loop
-            let ov_tab = app
-                .engine()
-                .active_tree()
-                .node_by_key(KEY_TAB_OVERVIEW)
-                .unwrap()
-                .layout_rect;
-            tap(&mut app, &mut t, rect_center(ov_tab));
+            tap_key(&mut app, &mut t, KEY_TAB_OVERVIEW);
             t += 260;
             app.step(InstantMs(t), None, true).unwrap();
             assert_eq!(app.engine().wakeup(InstantMs(t)), NextWakeup::OnEvent);

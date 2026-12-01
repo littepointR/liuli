@@ -1,6 +1,7 @@
 use core::alloc::{GlobalAlloc, Layout};
+use core::cell::RefCell;
 use liuli::prelude::*;
-use liuli::text::GlyphBitmap;
+use liuli::text::{FontProvider, GlyphEncoding, GlyphMetrics, ResolvedGlyph};
 extern crate alloc;
 unsafe extern "C" {
     fn board_alloc(size: usize, alignment: usize) -> *mut u8;
@@ -34,8 +35,7 @@ impl ReadAt for Partition {
         if result == 0 { Ok(n) } else { Err(result) }
     }
 }
-pub struct Reader<'a> {
-    mapped: core::ops::Range<usize>,
+struct ReaderState<'a> {
     font: StoredFont<BlockCache<'a, Partition, 8>>,
     scratch: [u8; 512],
     #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
@@ -49,8 +49,18 @@ pub struct Reader<'a> {
     #[cfg(feature = "diagnostics")]
     baseline: IoMetrics,
 }
-impl<'a> Reader<'a> {
-    pub fn new(mapped: &[u8], cache: &'a mut [u8]) -> Result<Self, ReadError<i32>> {
+
+pub struct Reader<'a, 'f> {
+    mapped: core::ops::Range<usize>,
+    fonts: FontSet<'f>,
+    state: RefCell<ReaderState<'a>>,
+}
+impl<'a, 'f> Reader<'a, 'f> {
+    pub fn new(
+        mapped: &[u8],
+        cache: &'a mut [u8],
+        fonts: FontSet<'f>,
+    ) -> Result<Self, ReadError<i32>> {
         #[cfg(feature = "diagnostics")]
         let cache_size = cache.len();
         let font = StoredFont::open(BlockCache::new(Partition(mapped.len()), cache))?;
@@ -65,42 +75,47 @@ impl<'a> Reader<'a> {
         let address = mapped.as_ptr() as usize;
         Ok(Self {
             mapped: address..address.saturating_add(mapped.len()),
-            font,
-            scratch: [0; 512],
-            #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
-            band: 0,
-            #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
-            seen,
-            #[cfg(feature = "diagnostics")]
-            cross_band: 0,
-            #[cfg(feature = "diagnostics")]
-            requests: 0,
-            #[cfg(feature = "diagnostics")]
-            baseline: m,
+            fonts,
+            state: RefCell::new(ReaderState {
+                font,
+                scratch: [0; 512],
+                #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
+                band: 0,
+                #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
+                seen,
+                #[cfg(feature = "diagnostics")]
+                cross_band: 0,
+                #[cfg(feature = "diagnostics")]
+                requests: 0,
+                #[cfg(feature = "diagnostics")]
+                baseline: m,
+            }),
         })
     }
 }
-impl super::FrameGlyphs for Reader<'_> {
+impl super::FrameGlyphs for Reader<'_, '_> {
     #[cfg(feature = "diagnostics")]
-    fn start(&mut self) {
-        self.baseline = self.font.source().metrics();
-        self.cross_band = 0;
-        self.requests = 0;
+    fn start(&self) {
+        let mut st = self.state.borrow_mut();
+        st.baseline = st.font.source().metrics();
+        st.cross_band = 0;
+        st.requests = 0;
         #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
         {
-            self.seen.clear();
-            self.band = 0;
+            st.seen.clear();
+            st.band = 0;
         }
     }
     #[cfg(feature = "diagnostics")]
     fn finish(&self) {
-        let m = self.font.source().metrics();
+        let st = self.state.borrow();
+        let m = st.font.source().metrics();
         unsafe {
             board_font_frame(
-                self.requests,
-                self.cross_band,
-                (m.reads - self.baseline.reads) as u32,
-                (m.bytes - self.baseline.bytes) as u32,
+                st.requests,
+                st.cross_band,
+                (m.reads - st.baseline.reads) as u32,
+                (m.bytes - st.baseline.bytes) as u32,
             );
         }
     }
@@ -109,41 +124,86 @@ unsafe extern "C" {
     #[cfg(feature = "diagnostics")]
     fn board_font_frame(requests: u32, repeated: u32, reads: u32, bytes: u32);
 }
-impl GlyphPixels for Reader<'_> {
+impl FontProvider for Reader<'_, '_> {
     type Error = ReadError<i32>;
-    fn begin_band(&mut self, _: Rect) {
+
+    fn line_height(&self, slot: FontId) -> u32 {
+        self.fonts.line_height(slot)
+    }
+    fn ascent(&self, slot: FontId) -> i16 {
+        self.fonts.ascent(slot)
+    }
+    fn descent(&self, slot: FontId) -> u16 {
+        self.fonts.descent(slot)
+    }
+    fn line_gap(&self, slot: FontId) -> u16 {
+        self.fonts.line_gap(slot)
+    }
+    fn has_kerning(&self, slot: FontId) -> bool {
+        self.fonts.has_kerning(slot)
+    }
+    fn kerning(&self, slot: FontId, left: char, right: char) -> Result<i16, Self::Error> {
+        Ok(self.fonts.get(slot).kerning(left, right))
+    }
+    fn has_exact_char(&self, slot: FontId, ch: char) -> Result<bool, Self::Error> {
+        Ok(match self.fonts.has_exact_char(slot, ch) {
+            Ok(v) => v,
+            Err(never) => match never {},
+        })
+    }
+    fn resolve_char(&self, slot: FontId, ch: char) -> Result<ResolvedGlyph, Self::Error> {
+        Ok(match self.fonts.resolve_char(slot, ch) {
+            Ok(v) => v,
+            Err(never) => match never {},
+        })
+    }
+    fn begin_band(&self, _: Rect) {
         #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
         {
-            self.band += 1;
+            self.state.borrow_mut().band += 1;
         }
     }
-    fn pixels<'a>(
-        &'a mut self,
-        _slot: FontId,
-        g: GlyphBitmap<'a>,
-    ) -> Result<&'a [u8], Self::Error> {
+    fn with_glyph_bytes<R>(
+        &self,
+        slot: FontId,
+        from_fallback: bool,
+        metrics: GlyphMetrics,
+        f: impl FnOnce(&[u8], GlyphEncoding) -> R,
+    ) -> Result<R, Self::Error> {
+        let face = if from_fallback {
+            self.fonts.fallback().unwrap_or_else(|| self.fonts.get(slot))
+        } else {
+            self.fonts.get(slot)
+        };
+        let bmp = face.glyph_at(metrics);
         // Linked and partition-backed fonts can share a slot through fallback.
         // Only offsets belonging to the mapped partition are valid for this reader.
-        if !self.mapped.contains(&(g.data.as_ptr() as usize)) {
-            return Ok(g.data);
+        if !self.mapped.contains(&(bmp.data.as_ptr() as usize)) {
+            return Ok(f(bmp.data, face.encoding()));
         }
+        let mut st = self.state.borrow_mut();
         #[cfg(feature = "diagnostics")]
         {
-            self.requests += 1;
+            st.requests += 1;
         }
         #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
         {
-            let key = g.metrics.unicode;
-            if let Some((_, last)) = self.seen.iter_mut().find(|(ch, _)| *ch == key) {
-                if *last != self.band {
-                    self.cross_band += 1;
-                    *last = self.band;
+            let key = metrics.unicode;
+            let band = st.band;
+            if let Some((_, last)) = st.seen.iter_mut().find(|(ch, _)| *ch == key) {
+                if *last != band {
+                    st.cross_band += 1;
+                    *last = band;
                 }
             } else {
-                self.seen.push((key, self.band));
+                st.seen.push((key, band));
             }
         }
-        Ok(self.font.read_bitmap(g.metrics, &mut self.scratch)?.data)
+        let ReaderState {
+            font, scratch, ..
+        } = &mut *st;
+        let data = font.read_bitmap(metrics, scratch)?.data;
+        Ok(f(data, face.encoding()))
     }
 }
 pub fn cache() -> alloc::vec::Vec<u8> {

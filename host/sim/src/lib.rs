@@ -7,5 +7,6 @@ pub mod screen;
 pub mod session;
 #[cfg(feature = "demos")]
 pub mod sim;
+pub mod trace;
 pub mod window;
 mod window_os;

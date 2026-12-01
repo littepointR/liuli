@@ -122,23 +122,21 @@ impl Contact {
         Point::new(self.x, self.y)
     }
 }
-trait FrameGlyphs: GlyphPixels {
-    fn start(&mut self) {}
+trait FrameGlyphs: liuli::text::FontProvider {
+    fn start(&self) {}
     fn finish(&self) {}
 }
-impl FrameGlyphs for InlinePixels {}
+impl FrameGlyphs for FontSet<'_> {}
 fn present(
     e: &mut Engine<'_, '_, BoardApp>,
     target: &mut impl DisplaySink<Error = ()>,
     scratch: &mut [u16],
-    glyphs: &mut impl FrameGlyphs,
+    glyphs: &impl FrameGlyphs,
 ) -> Result<PresentStatus, ()> {
     let step = core::num::NonZeroU16::new(2).unwrap();
     e.align_damage(step, step).map_err(|_| ())?;
     glyphs.start();
-    let result = e
-        .present_with_pixels(target, scratch, glyphs)
-        .map_err(|_| ());
+    let result = e.present_with_font(target, scratch, glyphs).map_err(|_| ());
     glyphs.finish();
     result
 }
@@ -174,16 +172,29 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     let Ok(font) = Lf4Font::from_bytes(mapped) else {
         return -1;
     };
+    #[cfg(all(
+        feature = "widget-demo",
+        not(any(feature = "effects-benchmark", feature = "benchmark"))
+    ))]
+    let Ok(fonts) = liuli_widget_demo::showcase::showcase_fonts() else {
+        return -1;
+    };
+    #[cfg(all(feature = "effects-benchmark", not(feature = "benchmark")))]
+    let Ok(fonts) = liuli_widget_demo::studio_fonts(font) else {
+        return -1;
+    };
+    #[cfg(not(all(feature = "widget-demo", not(feature = "benchmark"))))]
+    let fonts = FontSet::single(font);
     #[cfg(feature = "enhanced")]
     let mut cache = enhanced::cache();
     #[cfg(feature = "layer-budget")]
     let cache_bytes = cache.len();
     #[cfg(feature = "enhanced")]
-    let Ok(mut glyphs) = enhanced::Reader::new(mapped, &mut cache) else {
+    let Ok(glyphs) = enhanced::Reader::new(mapped, &mut cache, fonts) else {
         return -6;
     };
     #[cfg(not(feature = "enhanced"))]
-    let mut glyphs = InlinePixels;
+    let glyphs = fonts;
     let initial = unsafe { board_now_us() };
     let now = if cfg!(all(
         feature = "menu-replay",
@@ -235,19 +246,6 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
         wire: [w0, w1],
         slot: 0,
     };
-    #[cfg(all(
-        feature = "widget-demo",
-        not(any(feature = "effects-benchmark", feature = "benchmark"))
-    ))]
-    let Ok(fonts) = liuli_widget_demo::showcase::showcase_fonts() else {
-        return -1;
-    };
-    #[cfg(all(feature = "effects-benchmark", not(feature = "benchmark")))]
-    let Ok(fonts) = liuli_widget_demo::studio_fonts(font) else {
-        return -1;
-    };
-    #[cfg(not(all(feature = "widget-demo", not(feature = "benchmark"))))]
-    let fonts = FontSet::single(font);
     let Ok(mut engine) = Engine::<BoardApp>::new_in_place_with_fonts(
         storage,
         application::model(HEIGHT as u16),
@@ -275,18 +273,18 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     #[cfg(all(feature = "benchmark", not(feature = "sleep-benchmark")))]
     let run_benchmark = true;
     #[cfg(feature = "benchmark")]
-    if run_benchmark && benchmark::run(&mut engine, &mut display, scratch, &mut glyphs).is_err() {
+    if run_benchmark && benchmark::run(&mut engine, &mut display, scratch, &glyphs).is_err() {
         return -7;
     }
     #[cfg(all(feature = "effects-benchmark", not(feature = "benchmark")))]
-    if effects_benchmark::run(&mut engine, &mut display, scratch, &mut glyphs, now).is_err() {
+    if effects_benchmark::run(&mut engine, &mut display, scratch, &glyphs, now).is_err() {
         return -8;
     }
     #[cfg(all(
         feature = "menu-replay",
         not(any(feature = "benchmark", feature = "effects-benchmark"))
     ))]
-    if menu_replay::run(&mut engine, &mut display, scratch, &mut glyphs).is_err() {
+    if menu_replay::run(&mut engine, &mut display, scratch, &glyphs).is_err() {
         return -9;
     }
     #[cfg(all(
@@ -348,7 +346,7 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
         if diff_res.is_err() {
             return -4;
         }
-        match present(&mut engine, &mut display, scratch, &mut glyphs) {
+        match present(&mut engine, &mut display, scratch, &glyphs) {
             #[cfg(feature = "diagnostics")]
             Ok(PresentStatus::Presented) => unsafe {
                 board_frame(engine.last_metrics().pixels_sent, board_now_us() - start)

@@ -137,13 +137,9 @@ fn step(app: &mut AppSession<'_, '_, Consumer>, now: &mut u64, input: RawInput) 
     app.step(InstantMs(*now), Some(input), true).unwrap();
 }
 fn tap(app: &mut AppSession<'_, '_, Consumer>, now: &mut u64, key: Key) {
-    let n = app.engine().active_tree().node_by_key(key).unwrap();
-    let r = n.layout_rect.intersect(n.clip_rect);
-    assert!(!r.is_empty(), "missing hit area for {key:?}");
-    let pos = Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
-    let id = PointerId(0);
-    step(app, now, RawInput::PointerDown { id, pos });
-    step(app, now, RawInput::PointerUp { id, pos });
+    let mut t = InstantMs(*now);
+    app.tap_key(&mut t, key, true).unwrap();
+    *now = t.0;
 }
 #[test]
 fn same_navigation_uses_the_allocated_container() {

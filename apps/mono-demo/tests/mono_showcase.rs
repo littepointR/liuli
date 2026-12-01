@@ -191,34 +191,22 @@ fn ensure_visible(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64, k
 }
 
 fn tap_key(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64, key: Key) {
-    let r = ensure_visible(app, t, key);
-    let pos = Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
-    step_raw(
-        app,
-        t,
-        Some(RawInput::PointerDown {
-            id: PointerId(1),
-            pos,
-        }),
-    );
-    step_raw(
-        app,
-        t,
-        Some(RawInput::PointerUp {
-            id: PointerId(1),
-            pos,
-        }),
-    );
+    ensure_visible(app, t, key);
+    let mut now = InstantMs(*t);
+    app.tap_key(&mut now, key, true).unwrap();
+    *t = now.0;
+    assert_neutral_mono(app, "tap_key");
 }
 
 fn settle_all(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64) {
-    for _ in 0..50 {
-        step_raw(app, t, None);
-        if app.engine().wakeup(InstantMs(*t)) == NextWakeup::OnEvent {
-            return;
-        }
+    if app.engine().wakeup(InstantMs(*t)) == NextWakeup::OnEvent {
+        return;
     }
-    panic!("did not settle to OnEvent by t={t}");
+    let mut now = InstantMs(*t);
+    app.settle(&mut now, 16, 50, true)
+        .unwrap_or_else(|e| panic!("{e} at t={}", now.0));
+    *t = now.0;
+    assert_neutral_mono(app, "settle");
 }
 
 #[test]
@@ -374,6 +362,13 @@ fn mono_demo_all_pages_widgets_b1_press_and_ssd1306_verify() {
     let sw_end = Point::new(sw_start.x + 56, sw_start.y);
     drag_raw(&mut app, &mut t, sw_start, sw_end);
     settle_all(&mut app, &mut t);
+    assert!(
+        app.engine().model().swipe.dismissed,
+        "horizontal drag across child button must dismiss SwipeDismiss card"
+    );
+    let _ = ensure_visible(&mut app, &mut t, liuli_mono_demo::KEY_SEL_SWIPE_RESET);
+    tap_key(&mut app, &mut t, liuli_mono_demo::KEY_SEL_SWIPE_RESET);
+    assert!(!app.engine().model().swipe.dismissed);
 
     // Overscroll top pull-to-refresh on SEL ScrollY (scroll back to top first)
     let _ = ensure_visible(&mut app, &mut t, KEY_SEL_CHECK);
@@ -528,4 +523,108 @@ fn mono_demo_adapts_cleanly_to_wider_viewport_240x160() {
         settle_all(&mut app, &mut t);
         assert_eq!(app.engine().model().page, page);
     }
+
+    // Verify SEL page 1-bit roller vertical drag switches selection & animates without scrolling outer ScrollY
+    tap_key(&mut app, &mut t, MonoPage::Sel.tab_key());
+    settle_all(&mut app, &mut t);
+    let r_rect = ensure_visible(&mut app, &mut t, KEY_SEL_ROLLER);
+    let scroll_before = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_SEL_SCROLL)
+        .unwrap()
+        .scroll_y;
+    let sel_before = app.engine().model().roller.selected;
+    let start = Point::new(
+        r_rect.x + r_rect.w as i32 / 2,
+        r_rect.y + r_rect.h as i32 - 4,
+    );
+    let end = Point::new(start.x, r_rect.y + 4);
+    drag_raw(&mut app, &mut t, start, end);
+    assert_ne!(app.engine().model().roller.selected, sel_before);
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(KEY_SEL_SCROLL)
+            .unwrap()
+            .scroll_y,
+        scroll_before
+    );
+    settle_all(&mut app, &mut t);
+}
+
+#[test]
+fn mono_demo_encoder_and_keypad_edit_segmented_controls_without_helper_buttons() {
+    let size = Size::new(128, 64);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<MonoDemoApp>::with_profile(
+        &mut storage,
+        MonoDemoModel::for_size(size),
+        mono_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        InputProfile::ENCODER,
+        true,
+    )
+    .unwrap();
+    assert_neutral_mono(&app, "encoder-boot");
+    let mut t = 16u64;
+
+    // Navigate tabs via Back -> Tab bar -> Adjust(2) to NUM -> Activate!
+    step_raw(&mut app, &mut t, Some(RawInput::Back));
+    step_raw(&mut app, &mut t, Some(RawInput::Activate));
+    step_raw(&mut app, &mut t, Some(RawInput::Adjust(2)));
+    step_raw(&mut app, &mut t, Some(RawInput::Activate));
+    settle_all(&mut app, &mut t);
+    assert_eq!(app.engine().model().page, MonoPage::Num);
+
+    // Focus NUM Mode button -> switch to Net sub-mode (`num_sub = 1`: PinInput, Ipv4Input, HexInput)
+    while app.engine().focus().focused_key() != Some(KEY_NUM_MODE) {
+        step_raw(&mut app, &mut t, Some(RawInput::Adjust(1)));
+    }
+    step_raw(&mut app, &mut t, Some(RawInput::Activate));
+    assert_eq!(app.engine().model().num_sub, 1);
+
+    // Move directly to KEY_NUM_IPV4 (skipping KEY_NUM_SEG!) and edit all 4 octets via pure rotary!
+    while app.engine().focus().focused_key() != Some(KEY_NUM_IPV4) {
+        step_raw(&mut app, &mut t, Some(RawInput::Adjust(1)));
+    }
+    let orig_ip = app.engine().model().ipv4.octets;
+    step_raw(&mut app, &mut t, Some(RawInput::Activate)); // enter edit (octet 0)
+    for delta in [1i16, 2, 3, 4] {
+        step_raw(&mut app, &mut t, Some(RawInput::Adjust(delta)));
+        step_raw(&mut app, &mut t, Some(RawInput::Activate)); // advance octet, exits on 4th!
+    }
+    assert!(!app.engine().focus().editing);
+    assert_eq!(
+        app.engine().model().ipv4.octets,
+        [
+            orig_ip[0].wrapping_add(1),
+            orig_ip[1].wrapping_add(2),
+            orig_ip[2].wrapping_add(3),
+            orig_ip[3].wrapping_add(4),
+        ]
+    );
+
+    // Switch to KEYPAD profile and jump to CLK page -> edit DatePicker (Year/Month/Day) via Left/Right/Up/Down!
+    app.engine_mut().set_input_profile(InputProfile::KEYPAD);
+    step_raw(&mut app, &mut t, Some(RawInput::Back));
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Right)));
+    settle_all(&mut app, &mut t);
+    assert_eq!(app.engine().model().page, MonoPage::Clk);
+
+    while app.engine().focus().focused_key() != Some(KEY_CLK_DATE) {
+        step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Next)));
+    }
+    let orig_date = app.engine().model().date.date;
+    step_raw(&mut app, &mut t, Some(RawInput::Activate)); // enter edit
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Up))); // Year + 1
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Right))); // Month
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Up))); // Month + 1
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Right))); // Day
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Down))); // Day - 1
+    step_raw(&mut app, &mut t, Some(RawInput::Activate)); // exit edit on final segment!
+    settle_all(&mut app, &mut t);
+    assert!(!app.engine().focus().editing);
+    assert_eq!(app.engine().model().date.date.year, orig_date.year + 1);
 }

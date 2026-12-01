@@ -5,17 +5,15 @@ use liuli_widgets::{
     HBarItem, RichTextOptions, TableColumn, TextSpan, Theme, ThresholdBand, TreeNodeSpec,
     WidgetClass, accordion_header, arc_knob, badge_button, banner, calendar, checkbox,
     color_temp_slider, data_table, date_picker, dropdown, duration_picker, empty_state, form_row,
-    gauge, hex_input, ipv4_input, multi_line_editor, paint_arc_knob, paint_area_chart,
-    paint_bar_chart, paint_calendar, paint_checkbox, paint_color_temp_slider, paint_date_picker,
-    paint_donut_chart, paint_duration_picker, paint_gauge, paint_hex_input,
+    gauge, hex_input, ipv4_input, multi_line_editor, paint_area_chart, paint_bar_chart,
+    paint_calendar, paint_date_picker, paint_donut_chart, paint_duration_picker, paint_hex_input,
     paint_horizontal_bar_chart, paint_ipv4_input, paint_multi_line_chart, paint_multi_line_editor,
-    paint_overscroll_glow, paint_pin_input, paint_qr_code, paint_radio, paint_range_slider,
-    paint_rich_text_with, paint_roller, paint_segmented_arc_gauge, paint_soft_keyboard,
-    paint_spin_box, paint_spinner, paint_stacked_bar_chart, paint_status_grid,
-    paint_telemetry_chart, paint_text_box, paint_ticked_slider, paint_time_picker, paint_tree_row,
-    paint_vu_meter, paint_waveform, paint_weekday_repeat, paint_wizard_steps, pin_input, qr_code,
-    radio, range_slider, rich_text, roller, soft_keyboard, softkey_bar, spin_box, spinner,
-    tabs::tab_strip, text_box_with_focus, time_picker, tree_row, weekday_repeat, wizard_steps,
+    paint_pin_input, paint_qr_code, paint_range_slider, paint_rich_text_with, paint_roller,
+    paint_segmented_arc_gauge, paint_soft_keyboard, paint_spin_box, paint_stacked_bar_chart,
+    paint_status_grid, paint_telemetry_chart, paint_text_box, paint_time_picker, paint_vu_meter,
+    paint_waveform, paint_weekday_repeat, pin_input, qr_code, radio, range_slider, rich_text,
+    roller, soft_keyboard, softkey_bar, spin_box, spinner, tabs::tab_strip, text_box_with_focus,
+    ticked_slider, time_picker, tree_row, weekday_repeat, wizard_steps,
 };
 
 use crate::{
@@ -42,10 +40,8 @@ use crate::{
     MonoPage, SEL_DROPDOWN_ITEM_BASE, SOFTKEY_BASE, TABS, VIS_TABLE_BASE,
 };
 
-const ROLLER_MODES: &[&str] = &["Fast", "Crisp", "Eco", "Step"];
+pub(crate) const ROLLER_MODES: &[&str] = &["Fast", "Crisp", "Eco", "Step"];
 const DROPDOWN_OPTS: &[&str] = &["Direct", "Spring", "Still"];
-const SPINBOX_SPEC: liuli_widgets::SpinBoxSpec<'static> =
-    liuli_widgets::SpinBoxSpec::DEFAULT.with_suffix(" C");
 
 pub fn drawer_items() -> &'static [(Key, TextRef, IconKind)] {
     &[
@@ -95,7 +91,8 @@ pub fn build_view(m: &MonoDemoModel) -> impl Scene + '_ {
         KEY_ROOT,
         NodeProps::new()
             .size(Length::Fill(1), Length::Fill(1))
-            .bg(t.background),
+            .bg(t.background)
+            .monochrome(t.is_monochrome()),
         move |ui| {
             ui.column(
                 KEY_SHELL,
@@ -234,14 +231,7 @@ fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             t,
         )?;
         col.row(KEY_CTL_ROW3, row_props, |r| {
-            r.slider(
-                KEY_CTL_TICKED,
-                NodeProps {
-                    width: Length::Fill(1),
-                    paint_mode: PaintMode::Override,
-                    ..t.slider(m.ticked_val)
-                },
-            )?;
+            ticked_slider(r, KEY_CTL_TICKED, 0..=100, m.ticked_val, 10, 5, t)?;
             arc_knob(
                 r,
                 KEY_CTL_KNOB,
@@ -377,15 +367,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                 m.dropdown,
                                 t,
                             )?;
-                            roller(
-                                col,
-                                KEY_SEL_ROLLER,
-                                Length::Fill(1),
-                                36,
-                                ROLLER_MODES,
-                                m.roller,
-                                t,
-                            )?;
+                            roller(col, KEY_SEL_ROLLER, Length::Fill(1), 36, m.roller, t)?;
                             m.swipe.view(
                                 col,
                                 KEY_SEL_SWIPE,
@@ -419,15 +401,8 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                     )
                 },
             )?;
-            st.leaf(
-                KEY_SEL_GLOW,
-                NodeKind::Custom,
-                NodeProps::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .paint_mode(PaintMode::Override),
-            )?;
-            let (top_g, bot_g) = m.glow.intensity();
-            st.set_custom_rev(KEY_SEL_GLOW, (u32::from(top_g) << 16) | u32::from(bot_g))
+            m.glow
+                .view(st, KEY_SEL_GLOW, Length::Fill(1), Length::Fill(1), t)
         },
     )
 }
@@ -926,7 +901,6 @@ pub fn paint_model(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let t = m.active_theme();
-    let mono = t.is_monochrome();
     let s0 = ChartSeries {
         name: "A",
         color: props.accent,
@@ -958,31 +932,9 @@ pub fn paint_model(
             m.cursor
                 .paint_invert(1, sz.height.saturating_sub(2), true, 1, canvas)
         }
-        KEY_CTL_TICKED => paint_ticked_slider(props, canvas.state, 5, canvas).map(|_| ()),
-        KEY_CTL_KNOB => paint_arc_knob(props, canvas.state, canvas),
-        KEY_CTL_SPINNER => paint_spinner(m.spinner_phase_ms(), props, canvas),
-        KEY_CTL_GAUGE => paint_gauge(
-            GaugeSpec {
-                min: 0,
-                max: 100,
-                value: m.progress_val,
-                ticks: 5,
-                diameter: 30,
-                label: TextRef::Static("G"),
-            },
-            props,
-            canvas,
-        ),
-        KEY_SEL_CHECK => paint_checkbox(props, canvas.state, canvas),
-        KEY_SEL_RADIO_A | KEY_SEL_RADIO_B => paint_radio(props, canvas.state, canvas),
-        KEY_SEL_ROLLER => paint_roller(ROLLER_MODES, m.roller, props, canvas.state, canvas),
-        KEY_SEL_GLOW => {
-            let (top_p, bot_p) = m.glow.intensity();
-            paint_overscroll_glow(canvas, canvas.size(), t.accent, top_p, bot_p)
-        }
-        KEY_NUM_SPIN => paint_spin_box(m.spin, SPINBOX_SPEC, props, canvas.state, canvas),
+        KEY_SEL_ROLLER => paint_roller(m.roller, props, canvas.state, canvas),
+        KEY_NUM_SPIN => paint_spin_box(m.spin, props, canvas.state, canvas),
         KEY_NUM_RANGE => paint_range_slider(m.range, props, canvas.state, canvas),
-        KEY_NUM_KELVIN => paint_color_temp_slider(props, canvas.state, canvas),
         KEY_NUM_PIN => paint_pin_input(&m.pin, props, canvas.state, canvas),
         KEY_NUM_IPV4 => paint_ipv4_input(m.ipv4, props, canvas.state, canvas),
         KEY_NUM_HEX => paint_hex_input(m.hex, props, canvas.state, canvas),
@@ -991,15 +943,8 @@ pub fn paint_model(
         KEY_CLK_DUR => paint_duration_picker(m.dur, props, canvas.state, canvas),
         KEY_CLK_REPEAT => paint_weekday_repeat(m.repeat, None, props, canvas.state, canvas),
         KEY_CLK_CAL => paint_calendar(m.cal, props, canvas.state, canvas),
-        KEY_TXT_BOX => paint_text_box(
-            &m.editor,
-            "Type...",
-            props,
-            canvas.state,
-            Some(crate::MONO_FONTS.body16()),
-            canvas,
-        ),
-        KEY_TXT_KBD => paint_soft_keyboard(&m.ime, &crate::ACTIVE_IME_DICT, props, t, canvas),
+        KEY_TXT_BOX => paint_text_box(&m.editor, props, canvas.state, canvas),
+        KEY_TXT_KBD => paint_soft_keyboard(&m.ime, &crate::ACTIVE_IME_DICT, props, canvas),
         KEY_TXT_MULTI => paint_multi_line_editor(&m.multi, props, canvas.state, canvas),
         KEY_TXT_RICH => {
             let spans = [
@@ -1007,23 +952,15 @@ pub fn paint_model(
                 TextSpan::new(" Node ").with_bold(true),
                 TextSpan::new("v1").with_underline(true).with_link(1),
             ];
-            paint_rich_text_with(
-                &spans,
-                RichTextOptions::DEFAULT.with_mono(mono),
-                props,
-                canvas,
-            )
+            paint_rich_text_with(&spans, RichTextOptions::DEFAULT, props, canvas)
         }
-        KEY_VIS_WAVE => paint_waveform(&m.wave, -100, 100, true, mono, props, canvas),
-        KEY_VIS_VU => paint_vu_meter(72, 100, 88, 10, false, mono, props, canvas),
-        KEY_VIS_AREA => paint_area_chart(s0, ChartAxisSpec::DEFAULT.with_mono(mono), props, canvas),
+        KEY_VIS_WAVE => paint_waveform(&m.wave, -100, 100, true, props, canvas),
+        KEY_VIS_VU => paint_vu_meter(72, 100, 88, 10, false, props, canvas),
+        KEY_VIS_AREA => paint_area_chart(s0, ChartAxisSpec::DEFAULT, props, canvas),
         KEY_VIS_MULTI => paint_multi_line_chart(&[s0, s1], 0, 100, props, canvas),
         KEY_VIS_TELEM => paint_telemetry_chart(
             &[s0, s1],
-            ChartAxisSpec::DEFAULT
-                .with_auto_range(true)
-                .with_unit("%")
-                .with_mono(mono),
+            ChartAxisSpec::DEFAULT.with_auto_range(true).with_unit("%"),
             Some(ThresholdBand::new(props.fg).with_upper(80).with_lower(25)),
             ChartCursor {
                 sample_index: Some(4),
@@ -1032,7 +969,7 @@ pub fn paint_model(
             canvas,
         ),
         KEY_VIS_BAR => paint_bar_chart(&[s0, s1], 0, 100, props, canvas),
-        KEY_VIS_STACK_BAR => paint_stacked_bar_chart(&[s0, s1], 160, mono, props, canvas),
+        KEY_VIS_STACK_BAR => paint_stacked_bar_chart(&[s0, s1], 160, props, canvas),
         KEY_VIS_HBAR => paint_horizontal_bar_chart(
             &[
                 HBarItem {
@@ -1048,7 +985,6 @@ pub fn paint_model(
             ],
             100,
             "%",
-            mono,
             props,
             canvas,
         ),
@@ -1060,7 +996,6 @@ pub fn paint_model(
             100,
             props.fg,
             props.accent,
-            mono,
             props,
             canvas,
         ),
@@ -1079,21 +1014,11 @@ pub fn paint_model(
             ],
             55,
             "60%",
-            mono,
             props,
             canvas,
         ),
-        KEY_VIS_SEG_GAUGE => paint_segmented_arc_gauge(6, 8, 5, 7, mono, "75%", props, canvas),
+        KEY_VIS_SEG_GAUGE => paint_segmented_arc_gauge(6, 8, 5, 7, "75%", props, canvas),
         KEY_VIS_QR => paint_qr_code(&crate::U545_QR, 1, props, canvas),
-        KEY_NAV_TREE => paint_tree_row(
-            TreeNodeSpec::new(TextRef::Static("SSD1306"), 1)
-                .with_children(true, m.tree_expanded)
-                .with_selected(true),
-            props,
-            canvas.state,
-            canvas,
-        ),
-        KEY_NAV_WIZARD => paint_wizard_steps(&["1", "2", "3"], m.wizard_step, 0, props, canvas),
         _ => Ok(()),
     }
 }

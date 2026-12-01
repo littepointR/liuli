@@ -318,7 +318,7 @@ fn widget_shapes_do_not_use_effect_slots() {
         true,
     )
     .unwrap();
-    assert!(app.engine().active_tree().effects.iter().is_empty());
+    assert!(app.engine().active_tree().effects.is_empty());
     assert!(app.engine().active_tree().node_by_key(Key(20)).is_some());
 }
 #[test]

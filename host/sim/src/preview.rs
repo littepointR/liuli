@@ -5,13 +5,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
+use liuli::text::FontProvider;
 
 use crate::clock::ClockController;
 use crate::session::{AppSession, FrameLookupError, FrameSnapshot, rects_to_json};
 #[cfg(feature = "demos")]
 use crate::sim::{SimScenario, SimSession};
+use crate::trace::{Trace, parse_input_strict, parse_text};
 use liuli::core::node::RetainedTree;
+
+pub use crate::trace::replay_trace;
 
 const PREVIEW_HTML: &str = include_str!("preview.html");
 const MAX_HTTP_HEADER_BYTES: usize = 8192;
@@ -151,7 +156,10 @@ impl PreviewServer {
         self.serve_session(&mut session)
     }
 
-    pub fn serve_app<A: App>(&self, session: &mut AppSession<'_, '_, A>) -> Result<(), String> {
+    pub fn serve_app<A: App, F: FontProvider + TextMeasurer>(
+        &self,
+        session: &mut AppSession<'_, '_, A, F>,
+    ) -> Result<(), String> {
         self.serve_session(session)
     }
 
@@ -189,9 +197,7 @@ impl PreviewServer {
 
 trait PreviewSession {
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource>;
-    fn text(&mut self, _now: InstantMs, _input: TextInput<'_>) -> Result<(), String> {
-        Err("no focused text field".into())
-    }
+    fn text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String>;
     fn frame_report(&self, id: u64) -> Option<&str>;
     fn step(
         &mut self,
@@ -209,6 +215,9 @@ trait PreviewSession {
 }
 #[cfg(feature = "demos")]
 impl PreviewSession for SimSession<'_> {
+    fn text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String> {
+        self.text(now, input, false).map(|_| ())
+    }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
         match self {
             SimSession::Settings(s) => s.engine().style_source(key),
@@ -251,7 +260,7 @@ impl PreviewSession for SimSession<'_> {
         self.profile_json()
     }
 }
-impl<A: App> PreviewSession for AppSession<'_, '_, A> {
+impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '_, A, F> {
     fn text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String> {
         AppSession::text(self, now, input, false).map(|_| ())
     }
@@ -508,7 +517,7 @@ fn handle_connection(
             )
         }
         ("GET", "/trace") => {
-            if trace.overflow {
+            if trace.is_overflowed() {
                 return write_http(
                     stream,
                     "409 Conflict",
@@ -522,7 +531,7 @@ fn handle_connection(
                 "200 OK",
                 "text/plain; charset=utf-8",
                 b"Content-Disposition: attachment; filename=liuli.trace\r\n",
-                trace.data.as_bytes(),
+                trace.as_bytes(),
             )
         }
         ("GET", "/inspect") => {
@@ -581,7 +590,7 @@ fn handle_connection(
                         style.indicator_radius().unwrap_or(0), style.track_thickness().unwrap_or(1)
                     ));
                 }
-                let effect = tree.effects.get(node.key);
+                let effect = tree.effects.get(usize::from(slot));
                 if effect != liuli::prelude::SurfaceStyle::FLAT {
                     chain.push(format!(
                         "  surface={effect:?} local_pointer={:?}",
@@ -713,7 +722,7 @@ fn handle_connection(
         }
         ("POST", "/tick") => {
             let now = clock.sample_wall(Instant::now());
-            trace.append(now, "tick");
+            trace.record_tick(now);
             if let Err(err) = session.step(now, None, false) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
@@ -729,12 +738,22 @@ fn handle_connection(
         ("POST", "/text") => {
             let op = req.query.strip_prefix("op=").unwrap_or("");
             let now = clock.sample_wall(Instant::now());
-            let result = parse_text(op, &req.body).and_then(|input| session.text(now, input));
-            if let Err(err) = result {
+            let input = match parse_text(op, &req.body) {
+                Ok(inp) => inp,
+                Err(err) => {
+                    return write_http(
+                        stream,
+                        "400 Bad Request",
+                        "text/plain",
+                        &[],
+                        err.as_bytes(),
+                    );
+                }
+            };
+            if let Err(err) = session.text(now, input) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
-            let hex: String = req.body.bytes().map(|b| format!("{b:02x}")).collect();
-            trace.append(now, &format!("text {op} {hex}"));
+            trace.record_text(now, input);
             let json = session.state_json(clock.is_paused(), clock.rate());
             write_http(
                 stream,
@@ -758,7 +777,7 @@ fn handle_connection(
                 }
             };
             let now = clock.sample_wall(Instant::now());
-            trace.append(now, req.body.trim());
+            trace.record_raw(now, input);
             if let Err(err) = session.step(now, Some(input), false) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
@@ -815,197 +834,6 @@ fn parse_frame_query(query: &str) -> Result<Option<u64>, String> {
     Ok(frame_id)
 }
 
-struct Trace {
-    data: String,
-    overflow: bool,
-}
-impl Trace {
-    fn new() -> Self {
-        Self {
-            data: "liuli-trace 1\n".into(),
-            overflow: false,
-        }
-    }
-    fn append(&mut self, now: InstantMs, entry: &str) {
-        use std::fmt::Write;
-        if self.data.len() + entry.len() + 32 > 8 * 1024 * 1024 {
-            self.overflow = true;
-        }
-        if !self.overflow {
-            writeln!(self.data, "{} {}", now.0, entry).expect("String write");
-        }
-    }
-}
-
-/// Replay a preview trace on a freshly initialized instance of the same application.
-/// Each rendered frame is compared with a full redraw.
-pub fn replay_trace<A: App>(
-    session: &mut AppSession<'_, '_, A>,
-    trace: &str,
-) -> Result<(), String> {
-    let mut lines = trace.lines();
-    if lines.next() != Some("liuli-trace 1") {
-        return Err("unsupported trace header".into());
-    }
-    for (i, line) in lines.enumerate() {
-        let result = (|| -> Result<(), String> {
-            let (time, op) = line.split_once(' ').ok_or("missing event")?;
-            let time = InstantMs(time.parse().map_err(|_| "invalid time")?);
-            if let Some(event) = op.strip_prefix("text ") {
-                let (kind, hex) = event.split_once(' ').unwrap_or((event, ""));
-                if hex.len() > MAX_HTTP_BODY_BYTES * 2
-                    || hex.len() % 2 != 0
-                    || !hex.bytes().all(|b| b.is_ascii_hexdigit())
-                {
-                    return Err("invalid text bytes".into());
-                }
-                let mut bytes = Vec::with_capacity(hex.len() / 2);
-                for i in (0..hex.len()).step_by(2) {
-                    bytes.push(u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| "invalid hex")?);
-                }
-                let body = std::str::from_utf8(&bytes).map_err(|_| "invalid UTF-8")?;
-                session.text(time, parse_text(kind, body)?, true)?;
-            } else {
-                let input = if op == "tick" {
-                    None
-                } else {
-                    Some(parse_input_strict(op)?)
-                };
-                session.step(time, input, true)?;
-            }
-            Ok(())
-        })();
-        result.map_err(|e| format!("trace line {}: {e}", i + 2))?;
-    }
-    Ok(())
-}
-fn parse_text<'a>(op: &str, body: &'a str) -> Result<TextInput<'a>, String> {
-    match op {
-        "compose" => Ok(TextInput::Compose(body)),
-        "commit" => Ok(TextInput::Commit(body)),
-        "cancel" if body.is_empty() => Ok(TextInput::Cancel),
-        "backspace" if body.is_empty() => Ok(TextInput::Backspace),
-        "left" if body.is_empty() => Ok(TextInput::Left),
-        "right" if body.is_empty() => Ok(TextInput::Right),
-        _ => Err("invalid text operation or unexpected body".into()),
-    }
-}
-fn parse_input_strict(body: &str) -> Result<RawInput, String> {
-    if body.trim().bytes().any(|b| b.is_ascii_control()) {
-        return Err("control character in input".into());
-    }
-    let mut kind: Option<&str> = None;
-    let mut key_name: Option<&str> = None;
-    let mut v: Option<i64> = None;
-    let mut x: Option<i32> = None;
-    let mut y: Option<i32> = None;
-
-    for pair in body.trim().split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let Some((k, val)) = pair.split_once('=') else {
-            return Err("malformed form pair in /input body".into());
-        };
-        match k {
-            "kind" => kind = Some(val),
-            "key" => key_name = Some(val),
-            "v" => {
-                v = Some(
-                    val.parse::<i64>()
-                        .map_err(|_| format!("invalid numeric field v='{val}'"))?,
-                );
-            }
-            "x" => {
-                x = Some(
-                    val.parse::<i32>()
-                        .map_err(|_| format!("invalid numeric field x='{val}'"))?,
-                );
-            }
-            "y" => {
-                y = Some(
-                    val.parse::<i32>()
-                        .map_err(|_| format!("invalid numeric field y='{val}'"))?,
-                );
-            }
-            other => return Err(format!("unknown /input field '{other}'")),
-        }
-    }
-
-    let Some(k) = kind else {
-        return Err("missing 'kind' field in /input body".into());
-    };
-
-    let parse_pointer_id = |val: Option<i64>| -> Result<PointerId, String> {
-        let raw = val.ok_or_else(|| "missing pointer id 'v'".to_string())?;
-        if !(0..=u8::MAX as i64).contains(&raw) {
-            return Err(format!("pointer id {raw} out of u8 range"));
-        }
-        Ok(PointerId(raw as u8))
-    };
-
-    let parse_hold_key = |name: Option<&str>| -> Result<HoldKey, String> {
-        match name.unwrap_or("activate") {
-            "activate" => Ok(HoldKey::Activate),
-            "adjust_prev" => Ok(HoldKey::AdjustPrev),
-            "adjust_next" => Ok(HoldKey::AdjustNext),
-            other => Err(format!("unknown hold key '{other}'")),
-        }
-    };
-
-    match k {
-        "next" => Ok(RawInput::Nav(NavDir::Next)),
-        "prev" => Ok(RawInput::Nav(NavDir::Prev)),
-        "nav_up" => Ok(RawInput::Nav(NavDir::Up)),
-        "nav_down" => Ok(RawInput::Nav(NavDir::Down)),
-        "nav_left" => Ok(RawInput::Nav(NavDir::Left)),
-        "nav_right" => Ok(RawInput::Nav(NavDir::Right)),
-        "activate" => Ok(RawInput::Activate),
-        "back" => Ok(RawInput::Back),
-        "adjust" => {
-            let raw = v.ok_or_else(|| "missing 'v' for adjust".to_string())?;
-            if !(i16::MIN as i64..=i16::MAX as i64).contains(&raw) {
-                return Err(format!("adjust value {raw} out of i16 range"));
-            }
-            Ok(RawInput::Adjust(raw as i16))
-        }
-        "key_down" => Ok(RawInput::KeyDown(parse_hold_key(key_name)?)),
-        "key_up" => Ok(RawInput::KeyUp(parse_hold_key(key_name)?)),
-        "down" => Ok(RawInput::PointerDown {
-            id: parse_pointer_id(v)?,
-            pos: Point::new(
-                x.ok_or_else(|| "missing 'x' coordinate".to_string())?,
-                y.ok_or_else(|| "missing 'y' coordinate".to_string())?,
-            ),
-        }),
-        "move" => Ok(RawInput::PointerMove {
-            id: parse_pointer_id(v)?,
-            pos: Point::new(
-                x.ok_or_else(|| "missing 'x' coordinate".to_string())?,
-                y.ok_or_else(|| "missing 'y' coordinate".to_string())?,
-            ),
-        }),
-        "hover" => Ok(RawInput::PointerHover {
-            id: parse_pointer_id(v)?,
-            pos: Point::new(
-                x.ok_or_else(|| "missing 'x' coordinate".to_string())?,
-                y.ok_or_else(|| "missing 'y' coordinate".to_string())?,
-            ),
-        }),
-        "up" => Ok(RawInput::PointerUp {
-            id: parse_pointer_id(v)?,
-            pos: Point::new(
-                x.ok_or_else(|| "missing 'x' coordinate".to_string())?,
-                y.ok_or_else(|| "missing 'y' coordinate".to_string())?,
-            ),
-        }),
-        "cancel" => Ok(RawInput::PointerCancel {
-            id: parse_pointer_id(v)?,
-        }),
-        other => Err(format!("unknown /input kind '{other}'")),
-    }
-}
-
 fn handle_clock_op(
     body: &str,
     wall: Instant,
@@ -1045,7 +873,7 @@ fn handle_clock_op(
     match op {
         Some("pause") => {
             clock.pause(wall);
-            trace.append(clock.now(), "tick");
+            trace.record_tick(clock.now());
             session.step(clock.now(), None, false)?;
             Ok(())
         }
@@ -1059,14 +887,14 @@ fn handle_clock_op(
                 return Err(format!("step ms={delta} exceeds {MAX_CLOCK_STEP_MS}"));
             }
             let target = clock.step_ms(delta, wall);
-            trace.append(target, "tick");
+            trace.record_tick(target);
             session.step(target, None, false)?;
             Ok(())
         }
         Some("next_deadline") => {
             let wakeup = session.next_wakeup(clock.now());
             let target = clock.jump_next_deadline(wakeup, wall);
-            trace.append(target, "tick");
+            trace.record_tick(target);
             session.step(target, None, false)?;
             Ok(())
         }

@@ -10,36 +10,23 @@ pub const HEIGHT: usize = 64;
 pub const SCREEN: Rect = Rect::new(0, 0, WIDTH as u32, HEIGHT as u32);
 /// B1 is active high. Classify exactly once on the debounced release so a
 /// two-second Back never sends an earlier Activate into a different level.
-#[derive(Default)]
+#[derive(Default, Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Button {
-    sample: bool,
-    held: bool,
-    changed_at: u64,
-    pressed_at: u64,
+    inner: SingleButton,
 }
 impl Button {
-    pub fn pressed(&self) -> bool {
-        self.held
+    pub const fn new() -> Self {
+        Self {
+            inner: SingleButton::new(),
+        }
+    }
+
+    pub const fn pressed(&self) -> bool {
+        self.inner.is_pressed()
     }
 
     pub fn sample(&mut self, pressed: bool, now: InstantMs) -> Option<RawInput> {
-        if pressed != self.sample {
-            self.sample = pressed;
-            self.changed_at = now.0;
-        }
-        if self.held == self.sample || now.0.saturating_sub(self.changed_at) < 30 {
-            return None;
-        }
-        self.held = self.sample;
-        if self.held {
-            self.pressed_at = self.changed_at;
-            return None;
-        }
-        Some(match self.changed_at.saturating_sub(self.pressed_at) {
-            0..600 => RawInput::Nav(NavDir::Next),
-            600..2000 => RawInput::Activate,
-            _ => RawInput::Back,
-        })
+        self.inner.sample(pressed, now)
     }
 }
 

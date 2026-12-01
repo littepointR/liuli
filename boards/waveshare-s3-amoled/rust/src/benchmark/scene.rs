@@ -44,7 +44,7 @@ impl DisplaySink for Scene<'_> {
 pub(super) fn check(
     engine: &mut Engine<'_, '_, BoardApp>,
     scratch: &mut [u16],
-    glyphs: &mut impl FrameGlyphs,
+    glyphs: &impl FrameGlyphs,
 ) -> Result<(), ()> {
     let mut frame = alloc::vec![0u16; (WIDTH * HEIGHT) as usize];
     for compare in [false, true] {
@@ -63,7 +63,7 @@ pub(super) fn check(
         engine.invalidate_screen().map_err(|_| ())?;
         glyphs.start();
         engine
-            .present_with_pixels(&mut target, scratch, glyphs)
+            .present_with_font(&mut target, scratch, glyphs)
             .map_err(|_| ())?;
         glyphs.finish();
         if target.next != (WIDTH * HEIGHT) as usize {

@@ -1526,3 +1526,754 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
         "outer scrim tap must dismiss sheet"
     );
 }
+
+#[test]
+fn sheet_drawer_swipe_and_pull_support_midflight_grab_child_drag_arbitration_and_cancel() {
+    use liuli_widgets::{BottomSheet, NavigationDrawer, PullToRefresh, SwipeDismiss, Theme};
+
+    const K_DRAWER_WRAP: Key = Key(10);
+    const K_DRAWER_OV: Key = Key(11);
+    const K_DRAWER_PANEL: Key = Key(12);
+    const K_DRAWER_BODY: Key = Key(13);
+    const K_SCROLL: Key = Key(20);
+    const K_PULL: Key = Key(21);
+    const K_SWIPE: Key = Key(30);
+    const K_SWIPE_BTN: Key = Key(31);
+    const K_OPEN_SHEET: Key = Key(40);
+    const K_SHEET_OV: Key = Key(50);
+    const K_SHEET_PANEL: Key = Key(51);
+    const K_SHEET_HANDLE: Key = Key(52);
+    const K_SHEET_BTN: Key = Key(53);
+    const K_NAV_A: Key = Key(60);
+    const K_NAV_B: Key = Key(61);
+
+    #[derive(Clone, Copy)]
+    struct GestureModel {
+        sheet: BottomSheet<3>,
+        drawer: NavigationDrawer,
+        swipe: SwipeDismiss,
+        pull: PullToRefresh,
+        swipe_btn_taps: u16,
+        sheet_btn_taps: u16,
+        refreshes: u16,
+    }
+
+    #[derive(Debug)]
+    enum GestureMsg {
+        Action(UiAction),
+        Pointer(Key, PointerEvent),
+        CloseSheet,
+        CloseDrawer,
+    }
+
+    struct GestureApp;
+    impl App for GestureApp {
+        type Model = GestureModel;
+        type Msg = GestureMsg;
+        const NESTED_SCROLL: bool = true;
+
+        fn animations(m: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+            bind(K_SHEET_OV, &mut m.sheet);
+            bind(K_DRAWER_OV, &mut m.drawer);
+            bind(K_SWIPE, &mut m.swipe);
+            bind(K_SCROLL, &mut m.pull);
+        }
+
+        fn on_action(_m: &Self::Model, action: UiAction) -> Option<Self::Msg> {
+            Some(GestureMsg::Action(action))
+        }
+
+        fn on_pointer(m: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
+            let wants = (m.sheet.is_visible() && matches!(key, K_SHEET_PANEL | K_SHEET_HANDLE))
+                || matches!(key, K_DRAWER_WRAP | K_DRAWER_PANEL | K_SWIPE);
+            wants.then_some(GestureMsg::Pointer(key, ev))
+        }
+
+        fn on_pre_scroll(
+            m: &mut Self::Model,
+            key: Key,
+            delta: i32,
+            _phase: ScrollPhase,
+            now: InstantMs,
+        ) -> (i32, Change) {
+            if key == K_SCROLL {
+                m.pull.on_pre_scroll(delta, now)
+            } else {
+                (0, Change::Unchanged)
+            }
+        }
+
+        fn on_overscroll(
+            m: &mut Self::Model,
+            key: Key,
+            unconsumed: i32,
+            at_end: bool,
+            phase: ScrollPhase,
+            now: InstantMs,
+        ) -> Change {
+            if key == K_SCROLL {
+                let (trig, ch) = m.pull.on_overscroll(unconsumed, at_end, phase, now);
+                if trig {
+                    m.refreshes += 1;
+                }
+                ch
+            } else {
+                Change::Unchanged
+            }
+        }
+
+        fn update(m: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
+            match msg {
+                GestureMsg::CloseSheet => {
+                    m.sheet.close(now);
+                    Change::View
+                }
+                GestureMsg::CloseDrawer => {
+                    m.drawer.set_open(false, now);
+                    Change::View
+                }
+                GestureMsg::Pointer(k, ev) => match k {
+                    K_SHEET_PANEL | K_SHEET_HANDLE => m.sheet.handle_pointer(ev, now),
+                    K_DRAWER_WRAP | K_DRAWER_PANEL => m.drawer.handle_pointer(ev, now),
+                    K_SWIPE => m.swipe.handle_pointer(ev, now).1,
+                    _ => Change::Unchanged,
+                },
+                GestureMsg::Action(ev) => {
+                    if m.sheet.is_visible() {
+                        if ev.key == K_SHEET_BTN && ev.kind == ActionKind::Activate {
+                            m.sheet_btn_taps += 1;
+                            return Change::View;
+                        }
+                        let ch = m.sheet.handle_action(K_SHEET_OV, K_SHEET_HANDLE, ev, now);
+                        if ch == Change::View {
+                            return Change::View;
+                        }
+                    }
+                    let items = [
+                        (K_NAV_A, TextRef::Static("Home"), IconKind::Gauge),
+                        (K_NAV_B, TextRef::Static("Logs"), IconKind::Sliders),
+                    ];
+                    if m.drawer.is_visible() {
+                        let ch = m.drawer.handle_action(K_DRAWER_OV, &items, ev, now);
+                        if ch == Change::View {
+                            return Change::View;
+                        }
+                    }
+                    if ev.kind == ActionKind::Activate {
+                        if ev.key == K_OPEN_SHEET {
+                            m.sheet.open_detent(1, now);
+                            return Change::View;
+                        }
+                        if ev.key == K_SWIPE_BTN {
+                            m.swipe_btn_taps += 1;
+                            return Change::View;
+                        }
+                    }
+                    Change::Unchanged
+                }
+            }
+        }
+
+        fn view(m: &Self::Model) -> impl Scene {
+            let items = [
+                (K_NAV_A, TextRef::Static("Home"), IconKind::Gauge),
+                (K_NAV_B, TextRef::Static("Logs"), IconKind::Sliders),
+            ];
+            let snap = *m;
+            layout(
+                KEY_ROOT,
+                NodeProps::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(Theme::DARK.background),
+                move |root| {
+                    snap.drawer.view(
+                        root,
+                        [K_DRAWER_WRAP, K_DRAWER_OV, K_DRAWER_PANEL, K_DRAWER_BODY],
+                        &items,
+                        280,
+                        Theme::DARK,
+                        |body| {
+                            body.button(
+                                K_OPEN_SHEET,
+                                Theme::DARK.primary_button().text(TextRef::Static("Open")),
+                            )?;
+                            body.scroll_y(
+                                K_SCROLL,
+                                NodeProps::new()
+                                    .size(Length::Fill(1), Length::Fill(1))
+                                    .padding(EdgeInsets::all(8))
+                                    .gap(8),
+                                |sc| {
+                                    snap.pull.indicator_view(
+                                        sc,
+                                        K_PULL,
+                                        Key(22),
+                                        TextRef::Static("Pull"),
+                                        TextRef::Static("Sync"),
+                                        Theme::DARK,
+                                    )?;
+                                    snap.swipe.view(
+                                        sc,
+                                        K_SWIPE,
+                                        NodeProps::new()
+                                            .width(Length::Fill(1))
+                                            .height(Length::Px(44))
+                                            .padding(EdgeInsets::all(6))
+                                            .bg(Theme::DARK.surface),
+                                        |card| {
+                                            card.button(
+                                                K_SWIPE_BTN,
+                                                Theme::DARK
+                                                    .secondary_button()
+                                                    .width(Length::Fill(1))
+                                                    .text(TextRef::Static("Card Action")),
+                                            )
+                                        },
+                                    )?;
+                                    for i in 0..8u32 {
+                                        sc.label(
+                                            Key(200 + i),
+                                            Theme::DARK
+                                                .caption()
+                                                .height(Length::Px(32))
+                                                .text(TextRef::Static("Item")),
+                                        )?;
+                                    }
+                                    Ok(())
+                                },
+                            )
+                        },
+                    )?;
+                    snap.sheet.view(
+                        root,
+                        [K_SHEET_OV, K_SHEET_PANEL, K_SHEET_HANDLE],
+                        280,
+                        Theme::DARK,
+                        |panel| {
+                            panel.label(
+                                Key(54),
+                                Theme::DARK.caption().text(TextRef::Static("Sheet Body")),
+                            )?;
+                            panel.button(
+                                K_SHEET_BTN,
+                                Theme::DARK
+                                    .primary_button()
+                                    .width(Length::Fill(1))
+                                    .text(TextRef::Static("Inner Action")),
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    let font = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+    let mut storage = Storage::new();
+    let mut engine = Engine::<GestureApp>::new_in_place(
+        &mut storage,
+        GestureModel {
+            sheet: BottomSheet::new([0, 120, 210], OverlayPolicy::LightDismiss),
+            drawer: NavigationDrawer::new(160, 480),
+            swipe: SwipeDismiss::new(48, 220),
+            pull: PullToRefresh::new(36, 72),
+            swipe_btn_taps: 0,
+            sheet_btn_taps: 0,
+            refreshes: 0,
+        },
+        font,
+        Rect::new(0, 0, 280, 320),
+        InstantMs(0),
+    )
+    .unwrap();
+
+    let center = |r: Rect| Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
+    let mut ts = 16u64;
+
+    // 1. SwipeDismiss with child Button: tap activates child; Cancel keeps card; horizontal drag dismisses!
+    let swipe_btn_pt = center(
+        engine
+            .active_tree()
+            .node_by_key(K_SWIPE_BTN)
+            .unwrap()
+            .layout_rect,
+    );
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: swipe_btn_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: swipe_btn_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().swipe_btn_taps, 1);
+    assert!(!engine.model().swipe.dismissed);
+
+    // Drag partway on child button, then PointerCancel -> card stays mounted (`dismissed == false`)
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(2),
+                pos: swipe_btn_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(2),
+                pos: Point::new(swipe_btn_pt.x + 30, swipe_btn_pt.y),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert!(engine.model().swipe.current_offset() > 0);
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerCancel { id: PointerId(2) },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert!(!engine.model().swipe.dismissed);
+    assert_eq!(engine.model().swipe_btn_taps, 1);
+    for _ in 0..25 {
+        ts += 16;
+        engine.try_advance(InstantMs(ts), false).unwrap();
+    }
+
+    // Horizontal drag starting directly on child button promotes LockX SwipeDismiss and dismisses
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(3),
+                pos: swipe_btn_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    for dx in [16, 48, 84] {
+        ts += 16;
+        engine
+            .dispatch(
+                RawInput::PointerMove {
+                    id: PointerId(3),
+                    pos: Point::new(swipe_btn_pt.x + dx, swipe_btn_pt.y),
+                },
+                InstantMs(ts),
+                false,
+            )
+            .unwrap();
+    }
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(3),
+                pos: Point::new(swipe_btn_pt.x + 84, swipe_btn_pt.y),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert!(engine.model().swipe.dismissed);
+    assert_eq!(
+        engine.model().swipe_btn_taps,
+        1,
+        "child button must not activate when LockX container wins drag"
+    );
+
+    // 2. PullToRefresh: pull down partially at scroll_y == 0, then push back up -> retracts without refreshing
+    let sc_pt = Point::new(140, 120);
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(4),
+                pos: sc_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(4),
+                pos: Point::new(sc_pt.x, sc_pt.y + 44),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert!(engine.model().pull.pull_px() > 0);
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(4),
+                pos: Point::new(sc_pt.x, sc_pt.y - 20),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        engine.model().pull.pull_px(),
+        0,
+        "pushing back upward must retract un-triggered pull-to-refresh"
+    );
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(4),
+                pos: Point::new(sc_pt.x, sc_pt.y - 20),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().refreshes, 0);
+
+    // 3. BottomSheet: immediate PointerDown freeze, child-button vertical drag, rubber-band + hold decay, mid-close grab
+    let open_pt = center(
+        engine
+            .active_tree()
+            .node_by_key(K_OPEN_SHEET)
+            .unwrap()
+            .layout_rect,
+    );
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(5),
+                pos: open_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(5),
+                pos: open_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    ts += 32;
+    engine.try_advance(InstantMs(ts), false).unwrap();
+    let mid_open_h = engine.model().sheet.current_height();
+    assert!(mid_open_h > 0 && mid_open_h < 120);
+
+    // Touching the moving sheet panel immediately freezes the spring on PointerDown!
+    let panel_pt = center(
+        engine
+            .active_tree()
+            .node_by_key(K_SHEET_PANEL)
+            .unwrap()
+            .visible_rect,
+    );
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(6),
+                pos: panel_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    let frozen_h = engine.model().sheet.current_height();
+    for _ in 0..5 {
+        ts += 16;
+        engine.try_advance(InstantMs(ts), false).unwrap();
+    }
+    assert_eq!(
+        engine.model().sheet.current_height(),
+        frozen_h,
+        "holding finger on moving sheet must freeze spring immediately"
+    );
+    // Releasing without dragging resumes settle to detent 1 (120)
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(6),
+                pos: panel_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    for _ in 0..45 {
+        ts += 16;
+        engine.try_advance(InstantMs(ts), false).unwrap();
+    }
+    assert_eq!(engine.model().sheet.current_height(), 120);
+
+    // Drag upward starting on inner K_SHEET_BTN past max_detent (210) -> rubber-band > 210, hold 150ms -> settles at 210 (not closed, no tap!)
+    let inner_btn_pt = center(
+        engine
+            .active_tree()
+            .node_by_key(K_SHEET_BTN)
+            .unwrap()
+            .layout_rect,
+    );
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(7),
+                pos: inner_btn_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    for dy in [-20, -80, -140] {
+        ts += 16;
+        engine
+            .dispatch(
+                RawInput::PointerMove {
+                    id: PointerId(7),
+                    pos: Point::new(inner_btn_pt.x, inner_btn_pt.y + dy),
+                },
+                InstantMs(ts),
+                false,
+            )
+            .unwrap();
+    }
+    let rubber_h = engine.model().sheet.current_height();
+    assert!(
+        rubber_h > 210 && rubber_h <= 252,
+        "sheet must rubber-band gently above max detent (got {rubber_h})"
+    );
+    // Drag down near mid detent (120) quickly, then hold stationary for 150ms (> 100ms) -> velocity decays to 0 so it settles at detent 1 instead of flinging closed!
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(7),
+                pos: Point::new(inner_btn_pt.x, inner_btn_pt.y + 4),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    ts += 150;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(7),
+                pos: Point::new(inner_btn_pt.x, inner_btn_pt.y + 4),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        engine.model().sheet_btn_taps,
+        0,
+        "dragging from inner button must not fire button click"
+    );
+    assert!(
+        engine.model().sheet.open && engine.model().sheet.spring.active_detent() == 1,
+        "stationary hold before release must decay fling velocity so sheet stays at detent 1"
+    );
+    for _ in 0..25 {
+        ts += 16;
+        engine.try_advance(InstantMs(ts), false).unwrap();
+    }
+
+    // Close sheet, then catch mid-close and drag back up to reopen!
+    engine
+        .try_message(GestureMsg::CloseSheet, InstantMs(ts), false)
+        .unwrap();
+    ts += 32;
+    engine.try_advance(InstantMs(ts), false).unwrap();
+    assert!(!engine.model().sheet.open && engine.model().sheet.is_visible());
+    let closing_panel_pt = center(
+        engine
+            .active_tree()
+            .node_by_key(K_SHEET_PANEL)
+            .unwrap()
+            .visible_rect,
+    );
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(8),
+                pos: closing_panel_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    for dy in [-20, -70, -110] {
+        ts += 16;
+        engine
+            .dispatch(
+                RawInput::PointerMove {
+                    id: PointerId(8),
+                    pos: Point::new(closing_panel_pt.x, closing_panel_pt.y + dy),
+                },
+                InstantMs(ts),
+                false,
+            )
+            .unwrap();
+    }
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(8),
+                pos: Point::new(closing_panel_pt.x, closing_panel_pt.y - 110),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert!(
+        engine.model().sheet.open && engine.model().sheet.spring.active_detent() >= 1,
+        "catching a closing sheet and dragging up must reopen it"
+    );
+    // Close completely before testing drawer
+    engine
+        .try_message(GestureMsg::CloseSheet, InstantMs(ts), false)
+        .unwrap();
+    for _ in 0..55 {
+        ts += 16;
+        engine.try_advance(InstantMs(ts), false).unwrap();
+    }
+    assert!(!engine.model().sheet.is_visible());
+
+    // 4. NavigationDrawer: left-edge bezel drag pulls drawer open across modal transition, then mid-close catch reopens
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(9),
+                pos: Point::new(3, 160),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    for x in [24, 72, 130] {
+        ts += 16;
+        engine
+            .dispatch(
+                RawInput::PointerMove {
+                    id: PointerId(9),
+                    pos: Point::new(x, 160),
+                },
+                InstantMs(ts),
+                false,
+            )
+            .unwrap();
+    }
+    assert!(engine.model().drawer.current_open_px() >= 110);
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(9),
+                pos: Point::new(130, 160),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert!(
+        engine.model().drawer.open,
+        "pulling from left bezel must open NavigationDrawer without losing capture when modal mounts"
+    );
+    for _ in 0..25 {
+        ts += 16;
+        engine.try_advance(InstantMs(ts), false).unwrap();
+    }
+
+    // Close drawer, catch mid-close, and pull back right to keep open
+    engine
+        .try_message(GestureMsg::CloseDrawer, InstantMs(ts), false)
+        .unwrap();
+    ts += 32;
+    engine.try_advance(InstantMs(ts), false).unwrap();
+    assert!(!engine.model().drawer.open && engine.model().drawer.is_visible());
+    let drw_pt = center(
+        engine
+            .active_tree()
+            .node_by_key(K_DRAWER_PANEL)
+            .unwrap()
+            .visible_rect,
+    );
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(10),
+                pos: drw_pt,
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    for dx in [20, 64, 96] {
+        ts += 16;
+        engine
+            .dispatch(
+                RawInput::PointerMove {
+                    id: PointerId(10),
+                    pos: Point::new(drw_pt.x + dx, drw_pt.y),
+                },
+                InstantMs(ts),
+                false,
+            )
+            .unwrap();
+    }
+    ts += 16;
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(10),
+                pos: Point::new(drw_pt.x + 96, drw_pt.y),
+            },
+            InstantMs(ts),
+            false,
+        )
+        .unwrap();
+    assert!(
+        engine.model().drawer.open,
+        "catching closing drawer panel and dragging right must reopen it"
+    );
+}

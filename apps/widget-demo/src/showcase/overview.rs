@@ -3,8 +3,7 @@ use liuli::prelude::*;
 use liuli_widgets::{
     ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, GaugeSpec, RichTextOptions,
     TextSpan, Theme, ThresholdBand, gauge, hit_test_rich_text, paint_bar_chart, paint_donut_chart,
-    paint_gauge, paint_rich_text_with, paint_spinner, paint_status_grid, paint_telemetry_chart,
-    paint_waveform, rgb8, spinner,
+    paint_rich_text_with, paint_status_grid, paint_telemetry_chart, paint_waveform, rgb8, spinner,
 };
 
 fn build_overview_spans<'a>(
@@ -66,9 +65,7 @@ pub fn rich_text_hit(model: &ShowcaseModel, ev: PointerEvent) -> Option<u16> {
         theme.text,
         theme.accent,
     );
-    let opts = RichTextOptions::DEFAULT
-        .with_max_lines(2, true)
-        .with_mono(theme.is_monochrome());
+    let opts = RichTextOptions::DEFAULT.with_max_lines(2, true);
     let small = Lf4Font::from_bytes(super::SHOWCASE_SMALL_LF4).ok();
     if let Some(small_f) = small {
         let fonts = FontSet::new(model.body_font, small_f);
@@ -377,7 +374,6 @@ pub fn paint(
     let theme = model.theme();
     let mono = theme.is_monochrome();
     match key.0 {
-        102 => paint_spinner(model.spinner_ms(), props, canvas),
         103 => {
             let mut buf = super::StackBuf::<24>::new();
             let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}%", model.load));
@@ -392,35 +388,9 @@ pub fn paint(
                 props.fg,
                 props.accent,
             );
-            let opts = RichTextOptions::DEFAULT
-                .with_max_lines(2, true)
-                .with_mono(mono);
+            let opts = RichTextOptions::DEFAULT.with_max_lines(2, true);
             paint_rich_text_with(&spans, opts, props, canvas)
         }
-        110 => paint_gauge(
-            GaugeSpec {
-                min: 0,
-                max: 100,
-                value: model.load,
-                ticks: 6,
-                diameter: 104,
-                label: TextRef::Static(i18n::copy(model.locale).load_title),
-            },
-            props,
-            canvas,
-        ),
-        115 => paint_gauge(
-            GaugeSpec {
-                min: 20,
-                max: 90,
-                value: model.temp,
-                ticks: 6,
-                diameter: 104,
-                label: TextRef::Static(i18n::copy(model.locale).temp_title),
-            },
-            props,
-            canvas,
-        ),
         120 => {
             let s0 = ChartSeries {
                 name: if zh { "负载" } else { "Load" },
@@ -434,8 +404,7 @@ pub fn paint(
             };
             let mut axis = ChartAxisSpec::DEFAULT
                 .with_range(0, 100)
-                .with_x_labels(&["1", "4", "8"])
-                .with_mono(mono);
+                .with_x_labels(&["1", "4", "8"]);
             axis.y_ticks = 2;
             paint_telemetry_chart(
                 &[s0, s1],
@@ -493,9 +462,9 @@ pub fn paint(
                         color: model.adapt_color(theme, rgb8(64, 214, 164)),
                     },
                 ];
-                paint_donut_chart(&slices, 58, buf.as_str(), mono, props, canvas)
+                paint_donut_chart(&slices, 58, buf.as_str(), props, canvas)
             }
-            2 => paint_waveform(&model.waveform, -100, 100, true, mono, props, canvas),
+            2 => paint_waveform(&model.waveform, -100, 100, true, props, canvas),
             _ => paint_status_grid(
                 2,
                 6,
@@ -504,7 +473,6 @@ pub fn paint(
                 100,
                 model.adapt_color(theme, rgb8(34, 197, 94)),
                 model.adapt_color(theme, rgb8(239, 68, 68)),
-                mono,
                 props,
                 canvas,
             ),

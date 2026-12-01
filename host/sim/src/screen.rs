@@ -14,10 +14,9 @@ use liuli::prelude::{
 };
 use liuli::text::{
     FontProvider, FontSet, GlyphEncoding, GlyphFormat, LineDecor, ProviderLayoutStyle,
-    TextLayoutOptions, TextLayoutStyle, a2_pixel, blend_over_rgb565_a4, blend_rgb565_a4,
-    blend_rgb565_a4_u16, blend_rgb565_a8_u16, blend_rgb565_lcd_a4_u16, decode_rle_rows,
-    gamma_remap_a4, gamma_remap_a8, lcd_rgb_pixel, visit_layout_glyphs_provider,
-    visit_layout_glyphs_styled,
+    TextLayoutOptions, a2_pixel, blend_over_rgb565_a4, blend_rgb565_a4, blend_rgb565_a4_u16,
+    blend_rgb565_a8_u16, blend_rgb565_lcd_a4_u16, decode_rle_rows, gamma_remap_a4, gamma_remap_a8,
+    lcd_rgb_pixel, visit_layout_glyphs_provider,
 };
 
 use crate::image::{encode_png_rgb8, encode_ppm, rgb565_to_rgb8};
@@ -278,15 +277,7 @@ pub fn render_reference_fullscreen(
     resources: &impl SceneResources,
     fonts: &FontSet<'_>,
 ) -> MemoryScreen {
-    match reference_range_with_source(
-        cmds,
-        resources,
-        &SimLegacySource(fonts),
-        0..cmds.count,
-        cmds.root_bg,
-        false,
-        cmds.screen,
-    ) {
+    match render_reference_fullscreen_with_provider(cmds, resources, fonts) {
         Ok(screen) => screen,
         Err(never) => match never {},
     }
@@ -331,90 +322,6 @@ trait SimTextSource {
         vis_y: Option<(i32, i32)>,
         row_buf: &mut [u8],
     ) -> Result<(), Self::Error>;
-}
-
-struct SimLegacySource<'a, 'f>(&'a FontSet<'f>);
-impl SimTextSource for SimLegacySource<'_, '_> {
-    type Error = core::convert::Infallible;
-
-    fn draw_text(
-        &self,
-        screen: &mut MemoryScreen,
-        stride: usize,
-        width_limit_clip: Rect,
-        pos: Point,
-        s: &str,
-        text_raw: u16,
-        wrap_width: u32,
-        max_lines: u8,
-        ellipsis: liuli::prelude::EllipsisMode,
-        font_id: liuli::prelude::FontId,
-        align: liuli::prelude::TextAlign,
-        style: TextStyleFlags,
-        letter_spacing: i8,
-        line_spacing: i8,
-        vis_y: Option<(i32, i32)>,
-        row_buf: &mut [u8],
-    ) -> Result<(), Self::Error> {
-        let font = self.0.get(font_id);
-        let perceptual = style.gamma() == TextGamma::Perceptual;
-        let subpixel = style.subpixel();
-        let mut decors = Vec::new();
-        visit_layout_glyphs_styled(
-            font,
-            s,
-            TextLayoutOptions {
-                max_width: wrap_width,
-                max_lines,
-                ellipsis: ellipsis.is_enabled(),
-                align,
-            },
-            TextLayoutStyle {
-                wrap: style.wrap(),
-                letter_spacing,
-                line_spacing,
-                fallback: self.0.fallback(),
-                vis_y,
-                ellipsis_mode: Some(ellipsis),
-            },
-            |pg| {
-                let gx = pos.x + pg.x;
-                let gy = pos.y + pg.y;
-                let gw = pg.glyph.metrics.width;
-                let gh = pg.glyph.metrics.height;
-                if gw == 0 || gh == 0 {
-                    return;
-                }
-                let g_rect = Rect::new(gx, gy, gw as u32, gh as u32);
-                let vis = g_rect.intersect(width_limit_clip);
-                if vis.is_empty() {
-                    return;
-                }
-                blit_sim_decoded_glyph(
-                    screen,
-                    stride,
-                    vis,
-                    gx,
-                    gy,
-                    gw,
-                    gh,
-                    pg.phase,
-                    pg.format,
-                    pg.encoding,
-                    subpixel,
-                    text_raw,
-                    perceptual,
-                    row_buf,
-                    pg.glyph.data,
-                );
-            },
-            |dec| decors.push(dec),
-        );
-        for dec in decors {
-            draw_sim_line_decor(screen, pos, width_limit_clip, stride, text_raw, style, dec);
-        }
-        Ok(())
-    }
 }
 
 struct SimProviderSource<'a, F>(&'a F);

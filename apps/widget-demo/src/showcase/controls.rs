@@ -1,8 +1,8 @@
 use super::{ShowcaseModel, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
-    ButtonVariant, Theme, arc_knob, badge_button, checkbox, number_editor, paint_arc_knob,
-    paint_checkbox, paint_radio, radio, selector,
+    ButtonVariant, Theme, arc_knob, badge_button, checkbox, number_editor, radio, selector,
+    ticked_slider,
 };
 
 const VARIANTS: [(ButtonVariant, IconKind, &str); 6] = [
@@ -154,15 +154,14 @@ pub fn build(
                                 .height(Length::Content)
                                 .gap(4),
                             |sliders| {
-                                sliders.slider(
+                                ticked_slider(
+                                    sliders,
                                     Key(712),
-                                    NodeProps {
-                                        min: 0,
-                                        max: 100,
-                                        step: 5,
-                                        paint_mode: PaintMode::Override,
-                                        ..theme.slider(model.level)
-                                    },
+                                    0..=100,
+                                    model.level,
+                                    5,
+                                    5,
+                                    theme,
                                 )?;
                                 number_editor(sliders, Key(713), 0..=100, model.level, 5, theme)
                             },
@@ -223,17 +222,4 @@ pub fn build(
             })
         },
     )
-}
-
-pub fn paint(
-    key: Key,
-    props: &StoredProps,
-    canvas: &mut WidgetCanvas<'_>,
-) -> Result<(), BuildError> {
-    match key.0 {
-        710 => paint_arc_knob(props, canvas.state, canvas),
-        331 => paint_checkbox(props, canvas.state, canvas),
-        332 | 333 => paint_radio(props, canvas.state, canvas),
-        _ => Ok(()),
-    }
 }

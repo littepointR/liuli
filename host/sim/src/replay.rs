@@ -8,6 +8,7 @@ use liuli_settings::{PageId, keys, terminal_keys as tk};
 use crate::clock::VirtualClock;
 use crate::screen::MemoryScreen;
 use crate::sim::{SimEngine, SimScenario, SimSession};
+use crate::trace::TraceOp;
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum ImageFormat {
@@ -130,131 +131,6 @@ pub fn run_replay_str(
         let args = &tokens[2..];
 
         match op {
-            "next" => {
-                require_argc(line_no, time_ms, op, args, 0)?;
-                let snap = session
-                    .step(target_now, Some(RawInput::Nav(NavDir::Next)), true)
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
-            "prev" => {
-                require_argc(line_no, time_ms, op, args, 0)?;
-                let snap = session
-                    .step(target_now, Some(RawInput::Nav(NavDir::Prev)), true)
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
-            "activate" => {
-                require_argc(line_no, time_ms, op, args, 0)?;
-                let snap = session
-                    .step(target_now, Some(RawInput::Activate), true)
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
-            "adjust" => {
-                require_argc(line_no, time_ms, op, args, 1)?;
-                let n: i16 = args[0].parse().map_err(|e| {
-                    format!("line {line_no} (t={time_ms} ms, op={op}): bad adjust value: {e}")
-                })?;
-                let snap = session
-                    .step(target_now, Some(RawInput::Adjust(n)), true)
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
-            "back" => {
-                require_argc(line_no, time_ms, op, args, 0)?;
-                let snap = session
-                    .step(target_now, Some(RawInput::Back), true)
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
-            "key_down" | "key_up" => {
-                require_argc(line_no, time_ms, op, args, 1)?;
-                let hk = match args[0] {
-                    "activate" => HoldKey::Activate,
-                    "adjust_prev" => HoldKey::AdjustPrev,
-                    "adjust_next" => HoldKey::AdjustNext,
-                    other => {
-                        return Err(format!(
-                            "line {line_no} (t={time_ms} ms, op={op}): unknown hold key '{other}'"
-                        ));
-                    }
-                };
-                let inp = if op == "key_down" {
-                    RawInput::KeyDown(hk)
-                } else {
-                    RawInput::KeyUp(hk)
-                };
-                let snap = session
-                    .step(target_now, Some(inp), true)
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
-            "down" | "move" | "up" | "hover" => {
-                require_argc(line_no, time_ms, op, args, 3)?;
-                let id: u8 = args[0].parse().map_err(|e| {
-                    format!("line {line_no} (t={time_ms} ms, op={op}): bad pointer id: {e}")
-                })?;
-                let x: i32 = args[1]
-                    .parse()
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad x: {e}"))?;
-                let y: i32 = args[2]
-                    .parse()
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad y: {e}"))?;
-                let pos = Point::new(x, y);
-                let input = match op {
-                    "down" => RawInput::PointerDown {
-                        id: PointerId(id),
-                        pos,
-                    },
-                    "move" => RawInput::PointerMove {
-                        id: PointerId(id),
-                        pos,
-                    },
-                    "hover" => RawInput::PointerHover {
-                        id: PointerId(id),
-                        pos,
-                    },
-                    _ => RawInput::PointerUp {
-                        id: PointerId(id),
-                        pos,
-                    },
-                };
-                let snap = session
-                    .step(target_now, Some(input), true)
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
-            "cancel" => {
-                require_argc(line_no, time_ms, op, args, 1)?;
-                let id: u8 = args[0].parse().map_err(|e| {
-                    format!("line {line_no} (t={time_ms} ms, op={op}): bad pointer id: {e}")
-                })?;
-                let snap = session
-                    .step(
-                        target_now,
-                        Some(RawInput::PointerCancel { id: PointerId(id) }),
-                        true,
-                    )
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
             "page" => {
                 require_argc(line_no, time_ms, op, args, 1)?;
                 let page = match args[0] {
@@ -269,15 +145,6 @@ pub fn run_replay_str(
                 };
                 let snap = session
                     .select_terminal_page(page, target_now, true)
-                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
-                if snap.status == PresentStatus::Presented {
-                    frames_presented += 1;
-                }
-            }
-            "advance" => {
-                require_argc(line_no, time_ms, op, args, 0)?;
-                let snap = session
-                    .step(target_now, None, true)
                     .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
                 if snap.status == PresentStatus::Presented {
                     frames_presented += 1;
@@ -330,10 +197,14 @@ pub fn run_replay_str(
                 }
                 check_expectation(line_no, time_ms, &session, target_now, args[0], args[1])?;
             }
-            unknown => {
-                return Err(format!(
-                    "line {line_no} (t={time_ms} ms): unknown op '{unknown}'"
-                ));
+            _ => {
+                let trace_op = parse_replay_trace_op(line_no, time_ms, op, args)?;
+                let snap = session
+                    .apply_trace_op(target_now, &trace_op, true)
+                    .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
+                if snap.status == PresentStatus::Presented {
+                    frames_presented += 1;
+                }
             }
         }
 
@@ -352,6 +223,106 @@ pub fn run_replay_str(
         frames_presented,
         last_metrics,
     })
+}
+
+fn parse_replay_trace_op(
+    line_no: usize,
+    time_ms: u64,
+    op: &str,
+    args: &[&str],
+) -> Result<TraceOp, String> {
+    match op {
+        "next" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::Nav(NavDir::Next)))
+        }
+        "prev" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::Nav(NavDir::Prev)))
+        }
+        "activate" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::Activate))
+        }
+        "adjust" => {
+            require_argc(line_no, time_ms, op, args, 1)?;
+            let n: i16 = args[0].parse().map_err(|e| {
+                format!("line {line_no} (t={time_ms} ms, op={op}): bad adjust value: {e}")
+            })?;
+            Ok(TraceOp::Input(RawInput::Adjust(n)))
+        }
+        "back" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::Back))
+        }
+        "key_down" | "key_up" => {
+            require_argc(line_no, time_ms, op, args, 1)?;
+            let hk = match args[0] {
+                "activate" => HoldKey::Activate,
+                "adjust_prev" => HoldKey::AdjustPrev,
+                "adjust_next" => HoldKey::AdjustNext,
+                other => {
+                    return Err(format!(
+                        "line {line_no} (t={time_ms} ms, op={op}): unknown hold key '{other}'"
+                    ));
+                }
+            };
+            let inp = if op == "key_down" {
+                RawInput::KeyDown(hk)
+            } else {
+                RawInput::KeyUp(hk)
+            };
+            Ok(TraceOp::Input(inp))
+        }
+        "down" | "move" | "up" | "hover" => {
+            require_argc(line_no, time_ms, op, args, 3)?;
+            let id: u8 = args[0].parse().map_err(|e| {
+                format!("line {line_no} (t={time_ms} ms, op={op}): bad pointer id: {e}")
+            })?;
+            let x: i32 = args[1]
+                .parse()
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad x: {e}"))?;
+            let y: i32 = args[2]
+                .parse()
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad y: {e}"))?;
+            let pos = Point::new(x, y);
+            let input = match op {
+                "down" => RawInput::PointerDown {
+                    id: PointerId(id),
+                    pos,
+                },
+                "move" => RawInput::PointerMove {
+                    id: PointerId(id),
+                    pos,
+                },
+                "hover" => RawInput::PointerHover {
+                    id: PointerId(id),
+                    pos,
+                },
+                _ => RawInput::PointerUp {
+                    id: PointerId(id),
+                    pos,
+                },
+            };
+            Ok(TraceOp::Input(input))
+        }
+        "cancel" => {
+            require_argc(line_no, time_ms, op, args, 1)?;
+            let id: u8 = args[0].parse().map_err(|e| {
+                format!("line {line_no} (t={time_ms} ms, op={op}): bad pointer id: {e}")
+            })?;
+            Ok(TraceOp::Input(RawInput::PointerCancel {
+                id: PointerId(id),
+            }))
+        }
+        "advance" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Tick)
+        }
+        unknown => Err(format!(
+            "line {line_no} (t={time_ms} ms): unknown op '{unknown}'"
+        )),
+    }
 }
 
 fn validate_shot_name(line_no: usize, time_ms: u64, name: &str) -> Result<(), String> {

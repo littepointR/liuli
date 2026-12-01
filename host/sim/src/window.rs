@@ -22,15 +22,14 @@ use crate::screen::MemoryScreen;
 use crate::session::AppSession;
 #[cfg(feature = "demos")]
 use crate::sim::{SimScenario, SimSession};
+use crate::trace::Trace;
 use crate::window_os::{ImeRect, NativeWindow, OsEvent, OsKey, is_text_input_char};
 
 const HUD_HEIGHT_PX: u32 = 28;
 const MIN_WINDOW_WIDTH: u32 = 440;
-const B1_DEBOUNCE_MS: u64 = 30;
-const B1_SHORT_MAX_MS: u64 = 600;
-const B1_MID_MAX_MS: u64 = 2000;
+const B1_SHORT_MAX_MS: u64 = SingleButtonConfig::DEFAULT.short_max_ms as u64;
+const B1_MID_MAX_MS: u64 = SingleButtonConfig::DEFAULT.mid_max_ms as u64;
 const WHITE_LEVEL: u8 = 48;
-const MAX_TRACE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub enum DisplayFilter {
@@ -202,30 +201,22 @@ impl WindowConfig {
 /// Hardware-faithful emulator of a single momentary button (matching STM32U545 PC13 B1).
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct B1Emulator {
-    raw_down: bool,
-    pressed_debounced: bool,
-    edge_at: Option<InstantMs>,
-    down_at: Option<InstantMs>,
-    released_at: Option<InstantMs>,
+    inner: SingleButton,
 }
 
 impl B1Emulator {
     pub const fn new() -> Self {
         Self {
-            raw_down: false,
-            pressed_debounced: false,
-            edge_at: None,
-            down_at: None,
-            released_at: None,
+            inner: SingleButton::new(),
         }
     }
 
     pub const fn is_pressed(&self) -> bool {
-        self.pressed_debounced
+        self.inner.is_pressed()
     }
 
     pub const fn is_debouncing(&self) -> bool {
-        self.edge_at.is_some()
+        self.inner.is_debouncing()
     }
 
     /// Sample raw button level at `now`. Returns `(debounced_pressed_changed, release_action)`.
@@ -234,53 +225,15 @@ impl B1Emulator {
         raw_pressed: bool,
         now: InstantMs,
     ) -> (Option<bool>, Option<RawInput>) {
-        if raw_pressed != self.raw_down {
-            self.raw_down = raw_pressed;
-            self.edge_at = Some(now);
-        }
-        let mut press_changed = None;
-        let mut action = None;
-        if let Some(edge) = self.edge_at
-            && now.0.saturating_sub(edge.0) >= B1_DEBOUNCE_MS
-        {
-            self.edge_at = None;
-            if self.raw_down && !self.pressed_debounced {
-                self.pressed_debounced = true;
-                self.down_at = Some(now);
-                self.released_at = None;
-                press_changed = Some(true);
-            } else if !self.raw_down && self.pressed_debounced {
-                self.pressed_debounced = false;
-                self.released_at = Some(now);
-                press_changed = Some(false);
-                if let Some(down) = self.down_at.take() {
-                    let held = now.0.saturating_sub(down.0);
-                    action = Some(if held < B1_SHORT_MAX_MS {
-                        RawInput::Nav(NavDir::Next)
-                    } else if held < B1_MID_MAX_MS {
-                        RawInput::Activate
-                    } else {
-                        RawInput::Back
-                    });
-                }
-            }
-        }
-        (press_changed, action)
+        self.inner.sample_transition(raw_pressed, now)
     }
 
     pub fn next_deadline(&self) -> NextWakeup {
-        match self.edge_at {
-            Some(edge) => NextWakeup::At(edge.saturating_add(B1_DEBOUNCE_MS)),
-            None => NextWakeup::OnEvent,
-        }
+        self.inner.next_deadline()
     }
 
     pub fn hold_duration_ms(&self, now: InstantMs) -> Option<u64> {
-        if self.pressed_debounced {
-            self.down_at.map(|d| now.0.saturating_sub(d.0))
-        } else {
-            None
-        }
+        self.inner.hold_duration_ms(now)
     }
 }
 
@@ -817,14 +770,16 @@ impl WindowCompositor {
                 }
                 for col in 0..usize::from(m.width) {
                     let xx = gx + (col as i32) * s;
-                    if xx + s <= 0 || xx >= max_x.min(cw as i32) {
+                    let clip_x = max_x.min(cw as i32);
+                    if xx + s <= 0 || xx >= clip_x {
                         continue;
                     }
                     if glyph.data[row * stride + col / 8] & (0x80 >> (col % 8)) != 0 {
                         if s == 1 {
                             self.buf[yy as usize * cw + xx as usize] = color;
                         } else {
-                            self.fill_rect(xx, yy, s, s, cw.min(max_x.max(0) as usize), ch, color);
+                            let w = s.min(clip_x - xx);
+                            self.fill_rect(xx, yy, w, s, cw, ch, color);
                         }
                     }
                 }
@@ -859,227 +814,6 @@ fn scale_panel_rect(layout: &ViewportLayout, r: Rect) -> Rect {
     Rect::new(x0, y0, (x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32)
 }
 
-/// Board-compatible native window `DisplaySink` backend for bare `Engine` loops.
-pub struct DesktopBackend {
-    native: NativeWindow,
-    fb: WindowFramebuffer,
-    compositor: WindowCompositor,
-    config: WindowConfig,
-    layout: ViewportLayout,
-    events: Vec<OsEvent>,
-    needs_compose: bool,
-    filter_hud_damage: Vec<Rect>,
-    last_bands: Vec<Rect>,
-    dpi_scale: u32,
-    status_focus: Option<Rect>,
-    status_hover: Option<Rect>,
-    status_b1_hold_ms: Option<u64>,
-    status_b1_down: bool,
-    status_paused: bool,
-    status_rate: u32,
-    status_now_ms: u64,
-}
-
-impl DesktopBackend {
-    pub fn open(panel_w: u32, panel_h: u32, config: WindowConfig) -> Result<Self, String> {
-        let (cw, ch) = config.initial_client_size(panel_w, panel_h);
-        let native = NativeWindow::open(&config.title, cw, ch)?;
-        let (actual_w, actual_h) = native.client_size();
-        let dpi_scale = native.dpi_scale();
-        let layout = ViewportLayout::compute_with_dpi(
-            actual_w,
-            actual_h,
-            panel_w,
-            panel_h,
-            config.show_hud,
-            dpi_scale,
-        );
-        Ok(Self {
-            native,
-            fb: WindowFramebuffer::new(panel_w, panel_h),
-            compositor: WindowCompositor::new(),
-            config,
-            layout,
-            events: Vec::new(),
-            needs_compose: true,
-            filter_hud_damage: Vec::new(),
-            last_bands: Vec::new(),
-            dpi_scale,
-            status_focus: None,
-            status_hover: None,
-            status_b1_hold_ms: None,
-            status_b1_down: false,
-            status_paused: false,
-            status_rate: 1,
-            status_now_ms: 0,
-        })
-    }
-
-    pub fn config(&self) -> &WindowConfig {
-        &self.config
-    }
-
-    pub fn framebuffer(&self) -> &WindowFramebuffer {
-        &self.fb
-    }
-
-    pub fn layout(&self) -> &ViewportLayout {
-        &self.layout
-    }
-
-    pub fn present_now(&mut self) {
-        let (damage_slice, bands_slice) = if self.config.show_damage {
-            (
-                self.filter_hud_damage.as_slice(),
-                self.last_bands.as_slice(),
-            )
-        } else {
-            (&[][..], &[][..])
-        };
-        let status = HudStatus {
-            filter: self.config.filter,
-            frame_id: self.fb.frames(),
-            now_ms: self.status_now_ms,
-            paused: self.status_paused,
-            rate: self.status_rate,
-            b1_hold_ms: self.status_b1_hold_ms,
-            b1_down: self.status_b1_down,
-            focus_rect: self.status_focus,
-            hover_rect: self.status_hover,
-            damage: damage_slice,
-        };
-        let words = self.fb.screen().words();
-        let px = self
-            .compositor
-            .compose_with_bands(&self.layout, words, &status, bands_slice);
-        self.native
-            .present(px, self.layout.client_w, self.layout.client_h);
-        self.needs_compose = false;
-    }
-
-    pub fn poll_window(&mut self, timeout: Option<Duration>) -> bool {
-        self.events.clear();
-        self.native.poll_events(&mut self.events);
-        if self.events.is_empty() && timeout.is_some() {
-            self.native.wait_timeout(timeout);
-            self.native.poll_events(&mut self.events);
-        }
-        let mut open = true;
-        let mut idx = 0usize;
-        while idx < self.events.len() {
-            match &self.events[idx] {
-                OsEvent::Resized { width, height } => {
-                    self.dpi_scale = self.native.dpi_scale();
-                    self.update_layout(*width, *height);
-                }
-                OsEvent::RedrawRequested => self.needs_compose = true,
-                OsEvent::KeyDown {
-                    key: OsKey::F(1),
-                    repeat: false,
-                } => {
-                    self.config.show_hud = !self.config.show_hud;
-                    let (w, h) = self.native.client_size();
-                    self.update_layout(w, h);
-                }
-                OsEvent::KeyDown {
-                    key: OsKey::F(2),
-                    repeat: false,
-                } => {
-                    self.config.filter = self.config.filter.next();
-                    self.needs_compose = true;
-                }
-                OsEvent::KeyDown {
-                    key: OsKey::F(3),
-                    repeat: false,
-                } => {
-                    self.config.show_damage = !self.config.show_damage;
-                    self.needs_compose = true;
-                }
-                OsEvent::KeyDown {
-                    key: OsKey::F(12),
-                    repeat: false,
-                } => {
-                    let dir = PathBuf::from("target/sim-screenshots");
-                    if std::fs::create_dir_all(&dir).is_ok() {
-                        let path = dir.join(format!("liuli-backend-{}.png", self.fb.frames()));
-                        if std::fs::write(&path, self.fb.screen().to_png()).is_ok() {
-                            self.native.set_title(&format!(
-                                "{} [Saved {}]",
-                                self.config.title,
-                                path.display()
-                            ));
-                        }
-                    }
-                }
-                OsEvent::Closed
-                | OsEvent::KeyDown {
-                    key: OsKey::Escape,
-                    repeat: false,
-                } => open = false,
-                _ => {}
-            }
-            idx += 1;
-        }
-        if self.needs_compose {
-            self.present_now();
-        }
-        open
-    }
-
-    fn update_layout(&mut self, client_w: u32, client_h: u32) {
-        self.layout = ViewportLayout::compute_with_dpi(
-            client_w,
-            client_h,
-            self.fb.width(),
-            self.fb.height(),
-            self.config.show_hud,
-            self.dpi_scale,
-        );
-        self.needs_compose = true;
-    }
-}
-
-impl OriginDimensions for DesktopBackend {
-    fn size(&self) -> EgSize {
-        self.fb.size()
-    }
-}
-
-impl DrawTarget for DesktopBackend {
-    type Color = Rgb565;
-    type Error = Infallible;
-
-    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
-    where
-        I: IntoIterator<Item = Pixel<Self::Color>>,
-    {
-        self.fb.draw_iter(pixels)
-    }
-
-    fn fill_solid(&mut self, area: &Rectangle, color: Self::Color) -> Result<(), Self::Error> {
-        self.fb.fill_solid(area, color)
-    }
-}
-
-impl DisplaySink for DesktopBackend {
-    type Error = Infallible;
-
-    fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
-        self.fb.flush_rect(rect, pixels)
-    }
-
-    fn finish_frame(&mut self) -> Result<(), Self::Error> {
-        self.fb.finish_frame()?;
-        let bands = self.fb.take_dirty_bands();
-        if !bands.is_empty() {
-            self.last_bands = bands.clone();
-            self.filter_hud_damage = bands;
-        }
-        self.present_now();
-        Ok(())
-    }
-}
-
 #[derive(Clone, Eq, PartialEq, Debug)]
 enum WindowAction {
     Input(RawInput),
@@ -1109,183 +843,6 @@ enum TextKey {
     Right,
 }
 
-trait WindowTarget {
-    fn screen_size(&self) -> (u32, u32);
-    fn words(&self) -> &[u16];
-    fn now_ms(&self) -> u64;
-    fn frame_id(&self) -> u64;
-    fn accepts_text(&self) -> bool;
-    fn wakeup(&self, now: InstantMs) -> NextWakeup;
-    fn inspect_rects(&self, hover_pos: Option<Point>) -> (Option<Rect>, Option<Rect>);
-    fn advance(&mut self, now: InstantMs) -> Result<bool, String>;
-    fn dispatch_raw(&mut self, now: InstantMs, input: RawInput) -> Result<(), String>;
-    fn dispatch_text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String>;
-    fn set_focused_pressed(&mut self, pressed: bool, now: InstantMs) -> bool;
-    fn damage_rects(&self) -> Vec<Rect>;
-    fn band_rects(&self) -> Vec<Rect>;
-    fn save_png(&self, path: &std::path::Path) -> Result<(), String>;
-}
-
-struct SessionTarget<'a, 's, 'f, A: App> {
-    session: &'a mut AppSession<'s, 'f, A>,
-}
-
-impl<A: App> WindowTarget for SessionTarget<'_, '_, '_, A> {
-    fn screen_size(&self) -> (u32, u32) {
-        (
-            self.session.screen().width(),
-            self.session.screen().height(),
-        )
-    }
-    fn words(&self) -> &[u16] {
-        self.session.screen().words()
-    }
-    fn now_ms(&self) -> u64 {
-        self.session.snapshot().now_ms
-    }
-    fn frame_id(&self) -> u64 {
-        self.session.snapshot().frame_id
-    }
-    fn accepts_text(&self) -> bool {
-        self.session.engine().text_target().is_some()
-    }
-    fn wakeup(&self, now: InstantMs) -> NextWakeup {
-        self.session.engine().wakeup(now)
-    }
-    fn inspect_rects(&self, hover_pos: Option<Point>) -> (Option<Rect>, Option<Rect>) {
-        inspect_engine_rects(self.session.engine(), hover_pos)
-    }
-    fn advance(&mut self, now: InstantMs) -> Result<bool, String> {
-        let prev_frame = self.session.snapshot().frame_id;
-        self.session.step(now, None, false)?;
-        Ok(self.session.snapshot().frame_id != prev_frame)
-    }
-    fn dispatch_raw(&mut self, now: InstantMs, input: RawInput) -> Result<(), String> {
-        self.session.step(now, Some(input), false).map(|_| ())
-    }
-    fn dispatch_text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String> {
-        self.session.text(now, input, false).map(|_| ())
-    }
-    fn set_focused_pressed(&mut self, pressed: bool, now: InstantMs) -> bool {
-        self.session.engine_mut().set_focused_pressed(pressed, now)
-    }
-    fn damage_rects(&self) -> Vec<Rect> {
-        self.session.snapshot().damage.clone()
-    }
-    fn band_rects(&self) -> Vec<Rect> {
-        self.session.snapshot().band_rects.clone()
-    }
-    fn save_png(&self, path: &std::path::Path) -> Result<(), String> {
-        std::fs::write(path, self.session.screen().to_png()).map_err(|e| e.to_string())
-    }
-}
-
-struct EngineTarget<'a, 's, 'f, A: App, F: FontProvider + TextMeasurer> {
-    engine: &'a mut Engine<'s, 'f, A, F>,
-    fb: WindowFramebuffer,
-    scratch: Vec<u16>,
-    now_ms: u64,
-    last_damage: Vec<Rect>,
-    last_bands: Vec<Rect>,
-}
-
-impl<A: App, F: FontProvider + TextMeasurer> WindowTarget for EngineTarget<'_, '_, '_, A, F> {
-    fn screen_size(&self) -> (u32, u32) {
-        (self.fb.width(), self.fb.height())
-    }
-    fn words(&self) -> &[u16] {
-        self.fb.screen().words()
-    }
-    fn now_ms(&self) -> u64 {
-        self.now_ms
-    }
-    fn frame_id(&self) -> u64 {
-        self.fb.frames()
-    }
-    fn accepts_text(&self) -> bool {
-        self.engine.text_target().is_some()
-    }
-    fn wakeup(&self, now: InstantMs) -> NextWakeup {
-        self.engine.wakeup(now)
-    }
-    fn inspect_rects(&self, hover_pos: Option<Point>) -> (Option<Rect>, Option<Rect>) {
-        inspect_engine_rects(self.engine, hover_pos)
-    }
-    fn advance(&mut self, now: InstantMs) -> Result<bool, String> {
-        self.now_ms = now.0;
-        let _ = self
-            .engine
-            .try_advance(now, false)
-            .map_err(|e| format!("advance: {e:?}"))?;
-        let dmg = self.engine.damage().as_slice().to_vec();
-        let st = self
-            .engine
-            .present(&mut self.fb, &mut self.scratch)
-            .map_err(|_| String::from("present failed"))?;
-        if st == PresentStatus::Presented {
-            self.last_damage = dmg;
-            self.last_bands = self.fb.take_dirty_bands();
-            Ok(true)
-        } else {
-            Ok(false)
-        }
-    }
-    fn dispatch_raw(&mut self, now: InstantMs, input: RawInput) -> Result<(), String> {
-        self.now_ms = now.0;
-        let _ = self
-            .engine
-            .try_advance(now, false)
-            .map_err(|e| format!("advance: {e:?}"))?;
-        let _ = self
-            .engine
-            .try_dispatch(input, now, false)
-            .map_err(|e| format!("dispatch: {e:?}"))?;
-        let dmg = self.engine.damage().as_slice().to_vec();
-        let st = self
-            .engine
-            .present(&mut self.fb, &mut self.scratch)
-            .map_err(|_| String::from("present failed"))?;
-        if st == PresentStatus::Presented {
-            self.last_damage = dmg;
-            self.last_bands = self.fb.take_dirty_bands();
-        }
-        Ok(())
-    }
-    fn dispatch_text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String> {
-        self.now_ms = now.0;
-        let _ = self
-            .engine
-            .try_advance(now, false)
-            .map_err(|e| format!("advance: {e:?}"))?;
-        let _ = self
-            .engine
-            .try_text(input, now)
-            .map_err(|e| format!("text: {e:?}"))?;
-        let dmg = self.engine.damage().as_slice().to_vec();
-        let st = self
-            .engine
-            .present(&mut self.fb, &mut self.scratch)
-            .map_err(|_| String::from("present failed"))?;
-        if st == PresentStatus::Presented {
-            self.last_damage = dmg;
-            self.last_bands = self.fb.take_dirty_bands();
-        }
-        Ok(())
-    }
-    fn set_focused_pressed(&mut self, pressed: bool, now: InstantMs) -> bool {
-        self.engine.set_focused_pressed(pressed, now)
-    }
-    fn damage_rects(&self) -> Vec<Rect> {
-        self.last_damage.clone()
-    }
-    fn band_rects(&self) -> Vec<Rect> {
-        self.last_bands.clone()
-    }
-    fn save_png(&self, path: &std::path::Path) -> Result<(), String> {
-        std::fs::write(path, self.fb.screen().to_png()).map_err(|e| e.to_string())
-    }
-}
-
 fn inspect_engine_rects<A: App, F: FontProvider + TextMeasurer>(
     engine: &Engine<'_, '_, A, F>,
     hover_pos: Option<Point>,
@@ -1304,34 +861,11 @@ fn inspect_engine_rects<A: App, F: FontProvider + TextMeasurer>(
 pub struct DesktopWindow;
 
 impl DesktopWindow {
-    pub fn run_app<A: App>(
-        session: &mut AppSession<'_, '_, A>,
+    pub fn run_app<A: App, F: FontProvider + TextMeasurer>(
+        session: &mut AppSession<'_, '_, A, F>,
         config: WindowConfig,
     ) -> Result<(), String> {
-        let mut target = SessionTarget { session };
-        run_target(&mut target, config)
-    }
-
-    pub fn run_engine<A: App, F: FontProvider + TextMeasurer>(
-        engine: &mut Engine<'_, '_, A, F>,
-        config: WindowConfig,
-    ) -> Result<(), String> {
-        let rect = engine.screen();
-        let mut fb = WindowFramebuffer::new(rect.w, rect.h);
-        let mut scratch = vec![0u16; rect.w as usize * liuli::core::capacity::DEFAULT_BAND_HEIGHT];
-        let _ = engine
-            .present(&mut fb, &mut scratch)
-            .map_err(|_| String::from("initial present failed"))?;
-        let last_bands = fb.take_dirty_bands();
-        let mut target = EngineTarget {
-            engine,
-            fb,
-            scratch,
-            now_ms: 0,
-            last_damage: Vec::new(),
-            last_bands,
-        };
-        run_target(&mut target, config)
+        run_session(session, config)
     }
 
     #[cfg(feature = "demos")]
@@ -1368,93 +902,6 @@ impl InteractionTracker {
 
     fn b1_raw_down(&self) -> bool {
         self.b1_hud_down || self.f6_down
-    }
-}
-
-struct WindowTrace {
-    data: String,
-    overflow: bool,
-}
-
-impl WindowTrace {
-    fn new() -> Self {
-        Self {
-            data: "liuli-trace 1\n".into(),
-            overflow: false,
-        }
-    }
-
-    fn append_line(&mut self, now: InstantMs, entry: &str) {
-        use std::fmt::Write;
-        if self.data.len() + entry.len() + 32 > MAX_TRACE_BYTES {
-            self.overflow = true;
-        }
-        if !self.overflow {
-            let _ = writeln!(self.data, "{} {entry}", now.0);
-        }
-    }
-
-    fn record_raw(&mut self, now: InstantMs, input: RawInput) {
-        let entry = match input {
-            RawInput::Nav(NavDir::Next) => String::from("kind=next"),
-            RawInput::Nav(NavDir::Prev) => String::from("kind=prev"),
-            RawInput::Nav(NavDir::Up) => String::from("kind=nav_up"),
-            RawInput::Nav(NavDir::Down) => String::from("kind=nav_down"),
-            RawInput::Nav(NavDir::Left) => String::from("kind=nav_left"),
-            RawInput::Nav(NavDir::Right) => String::from("kind=nav_right"),
-            RawInput::Activate => String::from("kind=activate"),
-            RawInput::Back => String::from("kind=back"),
-            RawInput::Adjust(v) => format!("kind=adjust&v={v}"),
-            RawInput::KeyDown(HoldKey::Activate) => String::from("kind=key_down&key=activate"),
-            RawInput::KeyDown(HoldKey::AdjustPrev) => String::from("kind=key_down&key=adjust_prev"),
-            RawInput::KeyDown(HoldKey::AdjustNext) => String::from("kind=key_down&key=adjust_next"),
-            RawInput::KeyUp(HoldKey::Activate) => String::from("kind=key_up&key=activate"),
-            RawInput::KeyUp(HoldKey::AdjustPrev) => String::from("kind=key_up&key=adjust_prev"),
-            RawInput::KeyUp(HoldKey::AdjustNext) => String::from("kind=key_up&key=adjust_next"),
-            RawInput::PointerDown { id, pos } => {
-                format!("kind=down&v={}&x={}&y={}", id.0, pos.x, pos.y)
-            }
-            RawInput::PointerMove { id, pos } => {
-                format!("kind=move&v={}&x={}&y={}", id.0, pos.x, pos.y)
-            }
-            RawInput::PointerHover { id, pos } => {
-                format!("kind=hover&v={}&x={}&y={}", id.0, pos.x, pos.y)
-            }
-            RawInput::PointerUp { id, pos } => {
-                format!("kind=up&v={}&x={}&y={}", id.0, pos.x, pos.y)
-            }
-            RawInput::PointerCancel { id } => format!("kind=cancel&v={}", id.0),
-        };
-        self.append_line(now, &entry);
-    }
-
-    fn record_text(&mut self, now: InstantMs, input: TextInput<'_>) {
-        use std::fmt::Write;
-        let encode_hex = |s: &str| {
-            let mut hex = String::with_capacity(s.len() * 2);
-            for b in s.bytes() {
-                let _ = write!(hex, "{b:02x}");
-            }
-            hex
-        };
-        match input {
-            TextInput::Compose(s) => {
-                let hex = encode_hex(s);
-                self.append_line(now, &format!("text compose {hex}"));
-            }
-            TextInput::Commit(s) => {
-                let hex = encode_hex(s);
-                self.append_line(now, &format!("text commit {hex}"));
-            }
-            TextInput::Cancel => self.append_line(now, "text cancel"),
-            TextInput::Backspace => self.append_line(now, "text backspace"),
-            TextInput::Left => self.append_line(now, "text left"),
-            TextInput::Right => self.append_line(now, "text right"),
-        }
-    }
-
-    fn record_tick(&mut self, now: InstantMs) {
-        self.append_line(now, "tick");
     }
 }
 
@@ -1709,8 +1156,11 @@ fn clamp_to_panel(layout: &ViewportLayout, x: i32, y: i32) -> Point {
     )
 }
 
-fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Result<(), String> {
-    let (panel_w, panel_h) = target.screen_size();
+fn run_session<A: App, F: FontProvider + TextMeasurer>(
+    session: &mut AppSession<'_, '_, A, F>,
+    mut config: WindowConfig,
+) -> Result<(), String> {
+    let (panel_w, panel_h) = (session.screen().width(), session.screen().height());
     let (init_w, init_h) = config.initial_client_size(panel_w, panel_h);
     let mut native = NativeWindow::open(&config.title, init_w, init_h)?;
     let (cw, ch) = native.client_size();
@@ -1719,17 +1169,24 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
         ViewportLayout::compute_with_dpi(cw, ch, panel_w, panel_h, config.show_hud, dpi_scale);
     let mut compositor = WindowCompositor::new();
     let wall_start = Instant::now();
-    let mut clock = ClockController::new(InstantMs(target.now_ms()), wall_start);
+    let mut clock = ClockController::new(InstantMs(session.snapshot().now_ms), wall_start);
     let mut tracker = InteractionTracker::new();
-    let mut trace = WindowTrace::new();
+    let mut trace = Trace::new();
     let mut os_events = Vec::new();
     let mut actions = Vec::new();
-    let mut dirty_overlay = target.damage_rects();
-    let mut bands_overlay = target.band_rects();
+    let mut dirty_overlay = session.snapshot().damage.clone();
+    let mut bands_overlay = session.snapshot().band_rects.clone();
     let mut needs_redraw = true;
     let mut last_b1_tick = wall_start;
     let mut last_text_enabled = false;
     let mut last_ime_area: Option<ImeRect> = None;
+
+    let refresh_overlays =
+        |s: &AppSession<'_, '_, A, F>, dirty: &mut Vec<Rect>, bands: &mut Vec<Rect>| {
+            let snap = s.snapshot();
+            *dirty = snap.damage.clone();
+            *bands = snap.band_rects.clone();
+        };
 
     loop {
         if let Some(limit_ms) = config.auto_close_ms
@@ -1739,7 +1196,7 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
             return Ok(());
         }
 
-        let accepts_text = target.accepts_text();
+        let accepts_text = session.engine().text_target().is_some();
         if accepts_text != last_text_enabled {
             last_text_enabled = accepts_text;
             native.set_text_input_enabled(accepts_text);
@@ -1749,7 +1206,7 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
             }
         }
         if accepts_text {
-            let (focus_rect, _) = target.inspect_rects(None);
+            let (focus_rect, _) = inspect_engine_rects(session.engine(), None);
             let ime_area = focus_rect.map(|r| {
                 let mapped = scale_panel_rect(&layout, r);
                 ImeRect {
@@ -1807,14 +1264,17 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
                     tracker.b1_hud_down = false;
                     tracker.f6_down = false;
                     tracker.b1 = B1Emulator::new();
-                    if target.set_focused_pressed(false, now) {
+                    let prev_frame = session.snapshot().frame_id;
+                    session.set_focused_pressed(now, false, false)?;
+                    if session.snapshot().frame_id != prev_frame {
+                        trace.record_focused_pressed(now, false);
+                        refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         needs_redraw = true;
                     }
-                    if target.accepts_text() {
+                    if session.engine().text_target().is_some() {
                         trace.record_text(now, TextInput::Cancel);
-                        target.dispatch_text(now, TextInput::Cancel)?;
-                        dirty_overlay = target.damage_rects();
-                        bands_overlay = target.band_rects();
+                        session.text(now, TextInput::Cancel, false)?;
+                        refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         needs_redraw = true;
                     }
                 }
@@ -1855,10 +1315,11 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
                 WindowAction::StepFrame => {
                     if clock.is_paused() {
                         now = clock.step_ms(16, wall_now);
-                        if target.advance(now)? {
+                        let prev_frame = session.snapshot().frame_id;
+                        session.step(now, None, false)?;
+                        if session.snapshot().frame_id != prev_frame {
                             trace.record_tick(now);
-                            dirty_overlay = target.damage_rects();
-                            bands_overlay = target.band_rects();
+                            refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         }
                         needs_redraw = true;
                     }
@@ -1877,55 +1338,56 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
                     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                     let path = dir.join(format!(
                         "liuli-trace-{}-{}ms.trace",
-                        target.frame_id(),
+                        session.snapshot().frame_id,
                         now.0
                     ));
-                    std::fs::write(&path, &trace.data).map_err(|e| e.to_string())?;
+                    std::fs::write(&path, trace.as_str()).map_err(|e| e.to_string())?;
                     native.set_title(&format!("{} [Saved {}]", config.title, path.display()));
                 }
                 WindowAction::SaveScreenshot => {
                     let dir = PathBuf::from("target/sim-screenshots");
                     let _ = std::fs::create_dir_all(&dir);
-                    let path =
-                        dir.join(format!("liuli-frame-{}-{}ms.png", target.frame_id(), now.0));
-                    target.save_png(&path)?;
+                    let path = dir.join(format!(
+                        "liuli-frame-{}-{}ms.png",
+                        session.snapshot().frame_id,
+                        now.0
+                    ));
+                    std::fs::write(&path, session.screen().to_png()).map_err(|e| e.to_string())?;
                     native.set_title(&format!("{} [Saved {}]", config.title, path.display()));
                 }
                 WindowAction::B1Raw(raw) => {
                     let (changed, ev) = tracker.b1.sample(raw, now);
                     if let Some(p) = changed {
-                        let _ = target.set_focused_pressed(p, now);
+                        session.set_focused_pressed(now, p, false)?;
+                        trace.record_focused_pressed(now, p);
+                        refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         needs_redraw = true;
                     }
                     if let Some(input) = ev {
                         trace.record_raw(now, input);
-                        target.dispatch_raw(now, input)?;
-                        dirty_overlay = target.damage_rects();
-                        bands_overlay = target.band_rects();
+                        session.step(now, Some(input), false)?;
+                        refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         needs_redraw = true;
                     }
                 }
                 WindowAction::Input(input) => {
                     trace.record_raw(now, input);
-                    target.dispatch_raw(now, input)?;
-                    dirty_overlay = target.damage_rects();
-                    bands_overlay = target.band_rects();
+                    session.step(now, Some(input), false)?;
+                    refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                     needs_redraw = true;
                 }
                 WindowAction::TextCompose(s) => {
                     let ti = TextInput::Compose(&s);
                     trace.record_text(now, ti);
-                    target.dispatch_text(now, ti)?;
-                    dirty_overlay = target.damage_rects();
-                    bands_overlay = target.band_rects();
+                    session.text(now, ti, false)?;
+                    refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                     needs_redraw = true;
                 }
                 WindowAction::TextCommit(s) => {
                     let ti = TextInput::Commit(&s);
                     trace.record_text(now, ti);
-                    target.dispatch_text(now, ti)?;
-                    dirty_overlay = target.damage_rects();
-                    bands_overlay = target.band_rects();
+                    session.text(now, ti, false)?;
+                    refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                     needs_redraw = true;
                 }
                 WindowAction::TextKey(tk) => {
@@ -1936,9 +1398,8 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
                         TextKey::Right => TextInput::Right,
                     };
                     trace.record_text(now, ti);
-                    target.dispatch_text(now, ti)?;
-                    dirty_overlay = target.damage_rects();
-                    bands_overlay = target.band_rects();
+                    session.text(now, ti, false)?;
+                    refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                     needs_redraw = true;
                 }
             }
@@ -1946,14 +1407,15 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
 
         let (b1_changed, b1_ev) = tracker.b1.sample(tracker.b1_raw_down(), now);
         if let Some(p) = b1_changed {
-            let _ = target.set_focused_pressed(p, now);
+            session.set_focused_pressed(now, p, false)?;
+            trace.record_focused_pressed(now, p);
+            refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
             needs_redraw = true;
         }
         if let Some(input) = b1_ev {
             trace.record_raw(now, input);
-            target.dispatch_raw(now, input)?;
-            dirty_overlay = target.damage_rects();
-            bands_overlay = target.band_rects();
+            session.step(now, Some(input), false)?;
+            refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
             needs_redraw = true;
         }
         if tracker.b1.is_pressed() && last_b1_tick.elapsed() >= Duration::from_millis(45) {
@@ -1961,22 +1423,23 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
             needs_redraw = true;
         }
 
-        if target.advance(now)? {
+        let prev_frame = session.snapshot().frame_id;
+        session.step(now, None, false)?;
+        if session.snapshot().frame_id != prev_frame {
             trace.record_tick(now);
-            dirty_overlay = target.damage_rects();
-            bands_overlay = target.band_rects();
+            refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
             needs_redraw = true;
         }
 
         if needs_redraw {
             let (focus_rect, hover_rect) = if config.show_inspector {
-                target.inspect_rects(tracker.hover_pos)
+                inspect_engine_rects(session.engine(), tracker.hover_pos)
             } else {
                 (None, None)
             };
             let status = HudStatus {
                 filter: config.filter,
-                frame_id: target.frame_id(),
+                frame_id: session.snapshot().frame_id,
                 now_ms: now.0,
                 paused: clock.is_paused(),
                 rate: clock.rate(),
@@ -1995,12 +1458,13 @@ fn run_target(target: &mut impl WindowTarget, mut config: WindowConfig) -> Resul
             } else {
                 &[]
             };
-            let px = compositor.compose_with_bands(&layout, target.words(), &status, bands);
+            let px =
+                compositor.compose_with_bands(&layout, session.screen().words(), &status, bands);
             native.present(px, layout.client_w, layout.client_h);
             needs_redraw = false;
         }
 
-        let wake = target.wakeup(now);
+        let wake = session.engine().wakeup(now);
         let b1_wake = tracker.b1.next_deadline();
         let next_ms = match (wake, b1_wake) {
             (NextWakeup::Now, _) | (_, NextWakeup::Now) => Some(now.0),
@@ -2152,7 +1616,7 @@ mod tests {
 
     #[test]
     fn window_trace_formats_nav_text_and_pointer_for_replay() {
-        let mut trace = WindowTrace::new();
+        let mut trace = Trace::new();
         trace.record_raw(InstantMs(16), RawInput::Nav(NavDir::Down));
         trace.record_raw(InstantMs(32), RawInput::Activate);
         trace.record_raw(
@@ -2165,12 +1629,73 @@ mod tests {
         trace.record_text(InstantMs(64), TextInput::Compose("告警"));
         trace.record_text(InstantMs(80), TextInput::Commit("告警"));
         trace.record_tick(InstantMs(96));
-        assert!(trace.data.starts_with("liuli-trace 1\n"));
-        assert!(trace.data.contains("16 kind=nav_down\n"));
-        assert!(trace.data.contains("32 kind=activate\n"));
-        assert!(trace.data.contains("48 kind=down&v=1&x=10&y=20\n"));
-        assert!(trace.data.contains("64 text compose e5918ae8ada6\n"));
-        assert!(trace.data.contains("80 text commit e5918ae8ada6\n"));
-        assert!(trace.data.contains("96 tick\n"));
+        assert!(trace.as_str().starts_with("liuli-trace 1\n"));
+        assert!(trace.as_str().contains("16 kind=nav_down\n"));
+        assert!(trace.as_str().contains("32 kind=activate\n"));
+        assert!(trace.as_str().contains("48 kind=down&v=1&x=10&y=20\n"));
+        assert!(trace.as_str().contains("64 text compose e5918ae8ada6\n"));
+        assert!(trace.as_str().contains("80 text commit e5918ae8ada6\n"));
+        assert!(trace.as_str().contains("96 tick\n"));
+    }
+
+    #[test]
+    fn retina_dpi_hud_text_uses_full_client_stride_without_scanline_skew() {
+        let layout = ViewportLayout::compute_with_dpi(1600, 1016, 800, 480, true, 2);
+        let hud = layout.hud.expect("Retina HUD must be visible");
+        assert_eq!(layout.hud_scale, 2);
+        let words = vec![0u16; 800 * 480];
+        let status = HudStatus {
+            filter: DisplayFilter::Rgb565,
+            frame_id: 42,
+            now_ms: 1280,
+            paused: false,
+            rate: 1,
+            b1_hold_ms: None,
+            b1_down: false,
+            focus_rect: None,
+            hover_rect: None,
+            damage: &[],
+        };
+        let mut comp = WindowCompositor::new();
+        let px = comp.compose(&layout, &words, &status);
+        let cw = layout.client_w as usize;
+
+        // 1. Panel pixels above HUD must remain pure black (zero bleed from skewed HUD text stride).
+        for y in 0..layout.dest.h as usize {
+            let row_start = (layout.dest.y as usize + y) * cw + layout.dest.x as usize;
+            assert!(
+                px[row_start..row_start + layout.dest.w as usize]
+                    .iter()
+                    .all(|&c| c == 0),
+                "Retina HUD text must never bleed into panel row {y}"
+            );
+        }
+
+        // 2. Every HUD status glyph pixel (`0x009D_B0C9`) at `hud_scale == 2` must form aligned 2x2 blocks.
+        let text_col = 0x009D_B0C9u32;
+        let mut glyph_pixels = 0usize;
+        let y0 = hud.y as usize;
+        let y1 = (hud.y + hud.h as i32) as usize;
+        let mut y = y0;
+        while y + 1 < y1 {
+            for x in 0..cw.saturating_sub(1) {
+                if px[y * cw + x] == text_col {
+                    glyph_pixels += 1;
+                    // On the first row of a 2x2 block, the row immediately below at the same `x` must match!
+                    if y == y0 || px[(y - 1) * cw + x] != text_col {
+                        assert_eq!(
+                            px[(y + 1) * cw + x],
+                            text_col,
+                            "2x Retina HUD glyph pixel at ({x}, {y}) must align vertically without stride skew"
+                        );
+                    }
+                }
+            }
+            y += 1;
+        }
+        assert!(
+            glyph_pixels > 200,
+            "Retina HUD info text must render legibly"
+        );
     }
 }

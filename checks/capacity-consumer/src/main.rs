@@ -15,8 +15,9 @@ fn verify_stock_components() {
     fn check(children: impl Component, expected: usize) {
         let declaration = scene(Key(0), NodeProps::new(), children);
         let capacity = declaration.static_demand().unwrap();
-        let mut draft = liuli::core::view::ViewDraft::new();
-        let mut view = ViewBuilder::new(&mut draft);
+        let mut draft = liuli::core::view::DraftTree::new();
+        let mut pools = liuli::core::node::ScenePools::new();
+        let mut view = ViewBuilder::new(&mut draft, &mut pools);
         declaration.build(&mut view).unwrap();
         view.finish().unwrap();
         assert_eq!(capacity.nodes, expected);

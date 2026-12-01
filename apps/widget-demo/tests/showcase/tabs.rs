@@ -554,12 +554,14 @@ fn custom_component_uses_resolved_metrics_for_layout_and_pixels() {
 
 #[test]
 fn theme_styles_share_capacity_across_widgets_and_local_overrides_are_isolated() {
+    use liuli::core::node::ScenePools;
     use liuli::core::part_style::MAX_PART_STYLES;
-    use liuli::core::view::ViewDraft;
-    let mut draft = ViewDraft::new();
+    use liuli::core::view::DraftTree;
+    let mut draft = DraftTree::new();
+    let mut pools = ScenePools::new();
     let shared = WidgetPartStyle::new().with_indicator_color(MARK);
     let theme = Theme::DARK.map_parts(|p| p.with_progress(shared));
-    let mut builder = ViewBuilder::new(&mut draft);
+    let mut builder = ViewBuilder::new(&mut draft, &mut pools);
     builder
         .root(Key(1), NodeProps::new(), |ui| {
             for k in 10..42 {
@@ -577,10 +579,13 @@ fn theme_styles_share_capacity_across_widgets_and_local_overrides_are_isolated()
         })
         .unwrap();
     builder.finish().unwrap();
-    assert_eq!(draft.part_style(Key(11)).indicator_radius(), Some(70));
-    assert_eq!(*draft.part_style(Key(41)), shared);
+    assert_eq!(
+        draft.part_style(&pools, Key(11)).indicator_radius(),
+        Some(70)
+    );
+    assert_eq!(*draft.part_style(&pools, Key(41)), shared);
 
-    let mut b = ViewBuilder::new(&mut draft);
+    let mut b = ViewBuilder::new(&mut draft, &mut pools);
     let err = b.root(Key(1), NodeProps::new(), |ui| {
         for n in 0..=MAX_PART_STYLES {
             ui.custom(

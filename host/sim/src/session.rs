@@ -1,35 +1,119 @@
-use crate::screen::{MemoryScreen, render_reference_fullscreen};
+use crate::screen::{MemoryScreen, render_reference_fullscreen_with_provider};
+use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
+use liuli::text::FontProvider;
 use std::collections::VecDeque;
 
-#[derive(Default)]
-struct FontTraffic {
+#[derive(Default, Copy, Clone)]
+struct FontTrafficStats {
     requests: usize,
     bytes: usize,
     cross_band: usize,
     band: usize,
-    seen: std::collections::BTreeMap<(u8, u32), usize>,
 }
-impl liuli::text::storage::GlyphPixels for FontTraffic {
-    type Error = std::convert::Infallible;
-    fn begin_band(&mut self, _: Rect) {
-        self.band += 1;
-    }
-    fn pixels<'a>(
-        &'a mut self,
-        slot: FontId,
-        g: liuli::text::GlyphBitmap<'a>,
-    ) -> Result<&'a [u8], Self::Error> {
-        self.requests += 1;
-        self.bytes += g.data.len();
-        if self
-            .seen
-            .insert((slot.0, g.metrics.unicode), self.band)
-            .is_some_and(|last| last != self.band)
-        {
-            self.cross_band += 1;
+
+struct FontTraffic<'a, F> {
+    inner: &'a F,
+    stats: core::cell::RefCell<FontTrafficStats>,
+    seen: core::cell::RefCell<std::collections::BTreeMap<(u8, u32), usize>>,
+}
+
+impl<'a, F: liuli::text::FontProvider> FontTraffic<'a, F> {
+    fn new(inner: &'a F) -> Self {
+        Self {
+            inner,
+            stats: core::cell::RefCell::new(FontTrafficStats::default()),
+            seen: core::cell::RefCell::new(std::collections::BTreeMap::new()),
         }
-        Ok(g.data)
+    }
+
+    fn stats(&self) -> FontTrafficStats {
+        *self.stats.borrow()
+    }
+}
+
+impl<F: liuli::text::FontProvider> liuli::text::FontProvider for FontTraffic<'_, F> {
+    type Error = F::Error;
+
+    #[inline]
+    fn line_height(&self, slot: FontId) -> u32 {
+        self.inner.line_height(slot)
+    }
+
+    #[inline]
+    fn ascent(&self, slot: FontId) -> i16 {
+        self.inner.ascent(slot)
+    }
+
+    #[inline]
+    fn descent(&self, slot: FontId) -> u16 {
+        self.inner.descent(slot)
+    }
+
+    #[inline]
+    fn line_gap(&self, slot: FontId) -> u16 {
+        self.inner.line_gap(slot)
+    }
+
+    #[inline]
+    fn has_kerning(&self, slot: FontId) -> bool {
+        self.inner.has_kerning(slot)
+    }
+
+    #[inline]
+    fn kerning(&self, slot: FontId, left: char, right: char) -> Result<i16, Self::Error> {
+        self.inner.kerning(slot, left, right)
+    }
+
+    #[inline]
+    fn has_exact_char(&self, slot: FontId, ch: char) -> Result<bool, Self::Error> {
+        self.inner.has_exact_char(slot, ch)
+    }
+
+    #[inline]
+    fn resolve_char(
+        &self,
+        slot: FontId,
+        ch: char,
+    ) -> Result<liuli::text::ResolvedGlyph, Self::Error> {
+        self.inner.resolve_char(slot, ch)
+    }
+
+    fn begin_frame(&self) {
+        self.inner.begin_frame();
+    }
+
+    fn begin_band(&self, band: Rect) {
+        self.stats.borrow_mut().band += 1;
+        self.inner.begin_band(band);
+    }
+
+    fn with_glyph_bytes<R>(
+        &self,
+        slot: FontId,
+        from_fallback: bool,
+        metrics: liuli::text::GlyphMetrics,
+        f: impl FnOnce(&[u8], liuli::text::GlyphEncoding) -> R,
+    ) -> Result<R, Self::Error> {
+        let mut recorded = false;
+        self.inner
+            .with_glyph_bytes(slot, from_fallback, metrics, |bytes, enc| {
+                if !from_fallback && !recorded {
+                    recorded = true;
+                    let mut st = self.stats.borrow_mut();
+                    st.requests += 1;
+                    st.bytes += bytes.len();
+                    if self
+                        .seen
+                        .borrow_mut()
+                        .insert((slot.0, metrics.unicode), st.band)
+                        .is_some_and(|last| last != st.band)
+                    {
+                        st.cross_band += 1;
+                    }
+                }
+                f(bytes, enc)
+            })
     }
 }
 pub const MAX_PNG_HISTORY: usize = 16;
@@ -108,8 +192,8 @@ pub struct FrameSnapshot {
 }
 
 /// Headless or interactive host for an application, using its own resources and display size.
-pub struct AppSession<'s, 'f, A: App> {
-    engine: Engine<'s, 'f, A>,
+pub struct AppSession<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> {
+    engine: Engine<'s, 'f, A, F>,
     screen: MemoryScreen,
     scroll_history: Option<(ScrollHistory, PresentCost)>,
     scratch: Vec<u16>,
@@ -141,11 +225,11 @@ impl<M> Default for SessionOptions<M> {
     }
 }
 
-impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
+impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
     pub fn new(
         storage: &'s mut Storage,
         model: A::Model,
-        fonts: FontSet<'f>,
+        fonts: F,
         size: Size,
         start_now: InstantMs,
         verify_ref: bool,
@@ -155,7 +239,7 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
     pub fn with_frame_callback(
         storage: &'s mut Storage,
         model: A::Model,
-        fonts: FontSet<'f>,
+        fonts: F,
         size: Size,
         start_now: InstantMs,
         verify_ref: bool,
@@ -177,22 +261,61 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
     pub fn with_options(
         storage: &'s mut Storage,
         model: A::Model,
-        fonts: FontSet<'f>,
+        fonts: F,
         size: Size,
         start_now: InstantMs,
         options: SessionOptions<A::Model>,
     ) -> Result<Self, String> {
+        let profile = InputProfile::HYBRID
+            .with_initial_focus_ring(options.initial_focus == InitialFocusRing::Visible);
+        Self::with_profile_and_callback(
+            storage,
+            model,
+            fonts,
+            size,
+            start_now,
+            profile,
+            options.verify_ref,
+            options.on_frame,
+        )
+    }
+
+    pub fn with_profile(
+        storage: &'s mut Storage,
+        model: A::Model,
+        fonts: F,
+        size: Size,
+        start_now: InstantMs,
+        profile: InputProfile,
+        verify_ref: bool,
+    ) -> Result<Self, String> {
+        Self::with_profile_and_callback(
+            storage, model, fonts, size, start_now, profile, verify_ref, None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_profile_and_callback(
+        storage: &'s mut Storage,
+        model: A::Model,
+        fonts: F,
+        size: Size,
+        start_now: InstantMs,
+        profile: InputProfile,
+        verify_ref: bool,
+        on_frame: Option<fn(&mut A::Model, FrameMetrics, InstantMs)>,
+    ) -> Result<Self, String> {
         if size.width == 0 || size.height == 0 {
             return Err("display dimensions must be positive".into());
         }
-        storage.draft.inspection = Some(Box::default());
-        let engine = Engine::new_in_place_with_focus(
+        storage.enable_inspection();
+        let engine = Engine::new_in_place_with_profile(
             storage,
             model,
             fonts,
             Rect::new(0, 0, size.width, size.height),
             start_now,
-            options.initial_focus,
+            profile,
         )
         .map_err(|e| format!("initial view: {e:?}"))?;
         let placeholder_snap = FrameSnapshot {
@@ -225,9 +348,9 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
             trigger: "initial".into(),
             peaks: [0; 3],
             snapshot: placeholder_snap,
-            on_frame: options.on_frame,
+            on_frame,
         };
-        session.present_and_record(start_now, options.verify_ref)?;
+        session.present_and_record(start_now, verify_ref)?;
         Ok(session)
     }
     pub fn last_profile(&self) -> FrameProfile {
@@ -250,12 +373,12 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
             self.last_profile.to_json()
         )
     }
-    pub fn engine(&self) -> &Engine<'s, 'f, A> {
+    pub fn engine(&self) -> &Engine<'s, 'f, A, F> {
         &self.engine
     }
     /// Configure the underlying engine (for example the target's layer budget).
     /// Pass inputs through `step` to keep frame recordings in sync.
-    pub fn engine_mut(&mut self) -> &mut Engine<'s, 'f, A> {
+    pub fn engine_mut(&mut self) -> &mut Engine<'s, 'f, A, F> {
         &mut self.engine
     }
     /// Emulate a display that can copy its committed framebuffer into the next frame.
@@ -354,6 +477,92 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
         self.present_and_record(now, verify)?;
         Ok(&self.snapshot)
     }
+    pub fn set_focused_pressed(
+        &mut self,
+        now: InstantMs,
+        pressed: bool,
+        verify_ref: bool,
+    ) -> Result<&FrameSnapshot, String> {
+        self.trigger = format!("focused_pressed={pressed}");
+        let step_t0 = std::time::Instant::now();
+        self.engine
+            .try_advance(now, false)
+            .map_err(|e| format!("advance: {e:?}, view={:?}", self.engine.build_failure()))?;
+        let _ = self
+            .engine
+            .try_set_focused_pressed(pressed, now)
+            .map_err(|e| {
+                format!(
+                    "focused_pressed: {e:?}, view={:?}",
+                    self.engine.build_failure()
+                )
+            })?;
+        self.pending_step_us = step_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        self.present_and_record(now, verify_ref)?;
+        Ok(&self.snapshot)
+    }
+
+    pub fn visible_center(&self, key: Key) -> Option<Point> {
+        let node = self.engine.active_tree().node_by_key(key)?;
+        let r = node.visible_rect;
+        (r.w > 0 && r.h > 0).then(|| Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32))
+    }
+
+    pub fn tap_key(
+        &mut self,
+        now: &mut InstantMs,
+        key: Key,
+        verify_ref: bool,
+    ) -> Result<Point, String> {
+        let pos = self
+            .visible_center(key)
+            .ok_or_else(|| format!("key {key:?} missing or clipped"))?;
+        *now = InstantMs(now.0 + 16);
+        self.step(
+            *now,
+            Some(RawInput::PointerDown {
+                id: PointerId(1),
+                pos,
+            }),
+            verify_ref,
+        )?;
+        *now = InstantMs(now.0 + 16);
+        self.step(
+            *now,
+            Some(RawInput::PointerUp {
+                id: PointerId(1),
+                pos,
+            }),
+            verify_ref,
+        )?;
+        Ok(pos)
+    }
+
+    pub fn node_text(&self, key: Key) -> Option<&str> {
+        let tree = self.engine.active_tree();
+        tree.node_by_key(key).map(|n| tree.text_str(n.props.text()))
+    }
+
+    pub fn settle(
+        &mut self,
+        now: &mut InstantMs,
+        step_ms: u64,
+        max_steps: usize,
+        verify_ref: bool,
+    ) -> Result<usize, String> {
+        let step_ms = step_ms.max(1);
+        for steps in 1..=max_steps {
+            *now = InstantMs(now.0 + step_ms);
+            self.step(*now, None, verify_ref)?;
+            if self.engine.wakeup(*now) == NextWakeup::OnEvent {
+                return Ok(steps);
+            }
+        }
+        Err(format!(
+            "animation failed to settle to OnEvent within {max_steps} steps"
+        ))
+    }
+
     pub fn message(
         &mut self,
         now: InstantMs,
@@ -395,7 +604,6 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
         let cost = liuli::prelude::PresentCost::default();
         let mut band_rects = Vec::new();
         let before = (!invalidated.is_empty()).then(|| self.screen.words().to_owned());
-        let mut fonts = FontTraffic::default();
         let raster_t0 = std::time::Instant::now();
         self.engine.active_commands().profile.begin(profile_clock);
         let mut sink = SessionSink {
@@ -405,10 +613,28 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
             bands: &mut band_rects,
             sink_us: 0,
         };
-        let status = self
+        let (status, font_stats) = self
             .engine
-            .present_with_pixels(&mut sink, &mut self.scratch, &mut fonts)
-            .map_err(|err| format!("present failed: {err:?}"))?;
+            .present_scoped(|base_fonts, ctx| {
+                let fonts = FontTraffic::new(base_fonts);
+                let (st, m) = ctx
+                    .present(&mut sink, &mut self.scratch, &fonts)
+                    .map_err(|err| match err {
+                        liuli::render::sync::FrameError::Display(e) => {
+                            format!("present failed: display {e:?}")
+                        }
+                        liuli::render::sync::FrameError::Font(_) => {
+                            String::from("present failed: font provider error")
+                        }
+                        liuli::render::sync::FrameError::ShortGlyph { needed, actual } => {
+                            format!(
+                                "present failed: short glyph (needed {needed}, actual {actual})"
+                            )
+                        }
+                    })?;
+                Ok::<_, String>((st, m, fonts.stats()))
+            })
+            .map_err(|err| format!("present failed: {err:?}"))??;
         let sink_us = sink.sink_us.min(u64::from(u32::MAX)) as u32;
         let raster = self.engine.active_commands().profile.finish();
         let raster_us = raster_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
@@ -427,11 +653,12 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
         let metrics = self.engine.last_metrics();
         if status == PresentStatus::Presented {
             if verify_ref {
-                let ref_scr = render_reference_fullscreen(
+                let ref_scr = render_reference_fullscreen_with_provider(
                     self.engine.active_commands(),
                     self.engine.active_tree(),
                     self.engine.fonts(),
-                );
+                )
+                .map_err(|_| String::from("reference font read failed"))?;
                 if let Some((x, y, got, exp)) = self.screen.diff_first_mismatch(&ref_scr) {
                     return Err(format!(
                         "band/incremental render diverged from full-screen reference at ({x},{y}): got 0x{got:04X}, expected 0x{exp:04X}; trigger={} time={} windows={pre_damage:?}",
@@ -503,7 +730,7 @@ impl<'s, 'f, A: App> AppSession<'s, 'f, A> {
                 self.engine.active_commands().reused_groups(),
                 self.engine.active_commands().retained_layer_pixels()
             ));
-            report.push_str(&format!("\ninline_font_requests={} requested_bitmap_bytes={} cross_band={} external_read_bytes=0",fonts.requests,fonts.bytes,fonts.cross_band));
+            report.push_str(&format!("\ninline_font_requests={} requested_bitmap_bytes={} cross_band={} external_read_bytes=0",font_stats.requests,font_stats.bytes,font_stats.cross_band));
             self.png_history
                 .push_back((self.completed_frame_id, png, report));
             self.oldest_retained_frame = self

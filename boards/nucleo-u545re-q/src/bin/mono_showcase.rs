@@ -72,13 +72,13 @@ fn init_engine(
     >,
     storage: &'static mut Storage,
 ) -> &'static mut Engine<'static, 'static, MonoDemoApp, liuli::text::FontSet<'static>> {
-    match Engine::<MonoDemoApp, _>::new_in_place_with_focus(
+    match Engine::<MonoDemoApp, _>::new_in_place_with_profile(
         storage,
         MonoDemoModel::for_size(Size::new(WIDTH as u32, HEIGHT as u32)),
         MONO_FONTS,
         SCREEN,
         InstantMs(0),
-        InitialFocusRing::Visible,
+        InputProfile::ENCODER,
     ) {
         Ok(e) => {
             let engine = slot.write(e);

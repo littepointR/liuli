@@ -20,7 +20,7 @@ pub(super) fn run(
     e: &mut Engine<'_, '_, BoardApp>,
     display: &mut Display<'_>,
     scratch: &mut [u16],
-    glyphs: &mut impl FrameGlyphs,
+    glyphs: &impl FrameGlyphs,
     start: InstantMs,
 ) -> Result<(), ()> {
     let mut time = start;

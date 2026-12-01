@@ -4,8 +4,8 @@ use liuli::prelude::*;
 use liuli_menu_demo::{PAGE, Values, with_menu};
 use liuli_widgets::{
     BannerKind, ButtonVariant, TabLayout, TabPage, Tabs, Theme, TreeNodeSpec, banner, data_table,
-    paint_overscroll_glow, paint_qr_code, paint_tree_row, paint_wizard_steps, qr_code, rgb8,
-    softkey_bar, tree_row, virtual_list_with_policy, wizard_steps,
+    paint_overscroll_glow, paint_qr_code, qr_code, rgb8, softkey_bar, tree_row,
+    virtual_list_with_policy, wizard_steps,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -656,29 +656,6 @@ pub fn paint(
         545 => {
             let (top_g, bot_g) = model.scroll_anim.glow.intensity();
             paint_overscroll_glow(canvas, canvas.size(), props.accent, top_g, bot_g)
-        }
-        591 => {
-            let steps: [&str; 3] = if model.is_zh() {
-                ["采样", "诊断", "输出"]
-            } else {
-                ["Sample", "Diag", "QR"]
-            };
-            paint_wizard_steps(&steps, model.wizard_step, 0, props, canvas)
-        }
-        578 => {
-            let lbl = if model.is_zh() {
-                "主节点 · 采样"
-            } else {
-                "Node · Telemetry"
-            };
-            paint_tree_row(
-                TreeNodeSpec::new(TextRef::Static(lbl), 0)
-                    .with_children(true, model.tree_expanded)
-                    .with_selected(true),
-                props,
-                canvas.state,
-                canvas,
-            )
         }
         579 => paint_qr_code(&model.qr, 2, props, canvas),
         _ => Ok(()),

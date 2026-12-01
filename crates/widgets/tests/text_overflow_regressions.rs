@@ -140,7 +140,7 @@ impl App for OverflowWidgetsApp {
             );
         }
         if key == K_ROLLER {
-            return paint_roller(ROLLER_OPTS, RollerState::new(0, true), props, state, canvas);
+            return paint_roller(RollerState::new(ROLLER_OPTS, 0, true), props, state, canvas);
         }
         if key == K_MLE {
             // Focus state true on active line so horizontal cursor scrolling engages.
@@ -243,8 +243,7 @@ impl App for OverflowWidgetsApp {
                             K_ROLLER,
                             Length::Px(120),
                             42,
-                            ROLLER_OPTS,
-                            RollerState::new(0, true),
+                            RollerState::new(ROLLER_OPTS, 0, true),
                             t,
                         )?;
                         multi_line_editor(c, K_MLE, Length::Px(100), 36, &m.mle, t)?;

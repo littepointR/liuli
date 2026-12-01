@@ -11,7 +11,7 @@ pub(super) fn run(
     e: &mut Engine<'_, '_, BoardApp>,
     target: &mut Display<'_>,
     scratch: &mut [u16],
-    glyphs: &mut impl FrameGlyphs,
+    glyphs: &impl FrameGlyphs,
 ) -> Result<(), ()> {
     let time = || InstantMs(unsafe { board_now_us() } as u64 / 1000);
     present(e, target, scratch, glyphs)?;

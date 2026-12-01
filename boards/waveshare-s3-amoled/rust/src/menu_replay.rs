@@ -79,7 +79,7 @@ pub(super) fn run(
     e: &mut Engine<'_, '_, BoardApp>,
     lcd: &mut Display<'_>,
     scratch: &mut [u16],
-    glyphs: &mut impl FrameGlyphs,
+    glyphs: &impl FrameGlyphs,
 ) -> Result<(), ()> {
     #[cfg(feature = "replay-scanout")]
     extern crate alloc;

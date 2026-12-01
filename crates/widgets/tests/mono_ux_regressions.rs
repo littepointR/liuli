@@ -48,7 +48,8 @@ impl App for WidgetTestModel {
             NodeProps::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(3))
-                .bg(t.background),
+                .bg(t.background)
+                .monochrome(t.is_monochrome()),
             move |ui| match kind {
                 Kind::FocusTokens => ui.column(
                     Key(10),
@@ -61,8 +62,7 @@ impl App for WidgetTestModel {
                             Key(20),
                             Length::Fill(1),
                             40,
-                            &["A", "B", "C"],
-                            RollerState::new(1, true),
+                            RollerState::new(&["A", "B", "C"], 1, true),
                             t,
                         )?;
                         dropdown(
@@ -90,8 +90,7 @@ impl App for WidgetTestModel {
                     Key(100),
                     Length::Fill(1),
                     54,
-                    &["48kHz", "96kHz", "192kHz"],
-                    RollerState::new(1, true),
+                    RollerState::new(&["48kHz", "96kHz", "192kHz"], 1, true),
                     t,
                 ),
                 Kind::CheckboxMicro => checkbox(ui, Key(10), TextRef::Static("TEST"), false, t),
@@ -115,13 +114,11 @@ impl App for WidgetTestModel {
         let st = canvas.state;
         match (m.kind, key.0) {
             (Kind::RollerMicro, 100) => paint_roller(
-                &["48kHz", "96kHz", "192kHz"],
-                RollerState::new(1, true),
+                RollerState::new(&["48kHz", "96kHz", "192kHz"], 1, true),
                 props,
                 st,
                 canvas,
             ),
-            (Kind::CheckboxMicro, 10) => paint_checkbox(props, st, canvas),
             (Kind::CalendarMicro, 100) => paint_calendar(m.cal, props, st, canvas),
             _ => Ok(()),
         }
@@ -408,8 +405,7 @@ impl App for FlushFocusModel {
                                     Key(110),
                                     Length::Fill(1),
                                     16,
-                                    &["48kHz", "96kHz", "192kHz"],
-                                    RollerState::new(1, true),
+                                    RollerState::new(&["48kHz", "96kHz", "192kHz"], 1, true),
                                     t,
                                 )
                             },
@@ -428,11 +424,8 @@ impl App for FlushFocusModel {
     ) -> Result<(), BuildError> {
         let st = canvas.state;
         match key.0 {
-            108 => paint_checkbox(props, st, canvas),
-            109 => paint_radio(props, st, canvas),
             110 => paint_roller(
-                &["48kHz", "96kHz", "192kHz"],
-                RollerState::new(1, true),
+                RollerState::new(&["48kHz", "96kHz", "192kHz"], 1, true),
                 props,
                 st,
                 canvas,

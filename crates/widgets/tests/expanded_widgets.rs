@@ -63,7 +63,8 @@ impl InputConsumerModel {
         Self {
             spin: SpinBoxState::new(125, 0, 5000, 5)
                 .with_decimals(1)
-                .with_digit_cursor(0),
+                .with_digit_cursor(0)
+                .with_suffix(" C"),
             pin: PinInputState::new(false),
             ipv4: Ipv4InputState::new([192, 168, 1, 10]),
             hex: HexInputState::new(0x1A2F, 4),
@@ -95,7 +96,7 @@ impl App for InputConsumerApp {
     type Msg = ConsumerMsg;
 
     fn on_pointer(_: &Self::Model, key: Key, event: PointerEvent) -> Option<Self::Msg> {
-        matches!(key.0, 10 | 11 | 12 | 14 | 15 | 16 | 17 | 18 | 19)
+        matches!(key.0, 10 | 11 | 12 | 14 | 16 | 17 | 18 | 19 | 20)
             .then_some(ConsumerMsg::Pointer(key, event))
     }
 
@@ -106,20 +107,15 @@ impl App for InputConsumerApp {
     fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
         let changed = match msg {
             ConsumerMsg::Pointer(key, ev) => match key.0 {
-                10 => m.spin.on_pointer(ev.size, ev, true),
+                10 => m.spin.on_pointer(ev.size, ev),
                 11 => m.pin.on_pointer(ev.size, ev),
                 12 => m.ipv4.on_pointer(ev.size, ev),
                 14 => m.range.on_pointer(ev.size, ev),
-                15 if matches!(ev.phase, PointerPhase::Down | PointerPhase::Move)
-                    && ev.size.width > 12 =>
-                {
-                    m.kelvin = 5400;
-                    true
-                }
                 16 => m.date.on_pointer(ev.size, ev),
                 17 => m.cal.on_pointer(ev.size, ev),
                 18 => m.time.on_pointer(ev.size, ev),
                 19 => m.repeat.on_pointer(ev.size, ev),
+                20 => m.dur.on_pointer(ev.size, ev),
                 _ => false,
             },
             ConsumerMsg::Action(act) => match act.key.0 {
@@ -128,6 +124,15 @@ impl App for InputConsumerApp {
                 12 => m.ipv4.on_action(act),
                 13 => m.hex.on_action(act),
                 14 => m.range.on_action(act),
+                15 => match act.kind {
+                    ActionKind::SetValue(k) => {
+                        let next = k.clamp(2700, 6500);
+                        let diff = next != m.kelvin;
+                        m.kelvin = next;
+                        diff
+                    }
+                    _ => false,
+                },
                 16 => m.date.on_action(act),
                 17 => m.cal.on_action(act),
                 18 => m.time.on_action(act),
@@ -150,7 +155,8 @@ impl App for InputConsumerApp {
             NodeProps::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(if m.compact_128x64 { 2 } else { 6 }))
-                .bg(t.background),
+                .bg(t.background)
+                .monochrome(t.is_monochrome()),
             move |ui| {
                 if m.compact_128x64 {
                     ui.column(
@@ -196,18 +202,11 @@ impl App for InputConsumerApp {
     ) -> Result<(), BuildError> {
         let st = canvas.state;
         match key.0 {
-            10 => paint_spin_box(
-                m.spin,
-                SpinBoxSpec::DEFAULT.with_suffix(" C"),
-                props,
-                st,
-                canvas,
-            ),
+            10 => paint_spin_box(m.spin, props, st, canvas),
             11 => paint_pin_input(&m.pin, props, st, canvas),
             12 => paint_ipv4_input(m.ipv4, props, st, canvas),
             13 => paint_hex_input(m.hex, props, st, canvas),
             14 => paint_range_slider(m.range, props, st, canvas),
-            15 => paint_color_temp_slider(props, st, canvas),
             16 => paint_date_picker(m.date, props, st, canvas),
             17 => paint_calendar(m.cal, props, st, canvas),
             18 => paint_time_picker(m.time, props, st, canvas),
@@ -586,7 +585,8 @@ impl App for DataConsumerApp {
             NodeProps::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(4))
-                .bg(t.background),
+                .bg(t.background)
+                .monochrome(t.is_monochrome()),
             move |ui| {
                 if m.mode == 0 {
                     ui.grid(
@@ -723,7 +723,6 @@ impl App for DataConsumerApp {
         props: &StoredProps,
         canvas: &mut WidgetCanvas<'_>,
     ) -> Result<(), BuildError> {
-        let mono = m.theme.is_monochrome();
         let s0 = ChartSeries {
             name: "CH1",
             color: props.accent,
@@ -746,20 +745,14 @@ impl App for DataConsumerApp {
                         .with_color(props.fg),
                     TextSpan::new("Inspect").with_underline(true).with_link(42),
                 ];
-                paint_rich_text_with(
-                    &spans,
-                    RichTextOptions::DEFAULT.with_mono(mono),
-                    props,
-                    canvas,
-                )
+                paint_rich_text_with(&spans, RichTextOptions::DEFAULT, props, canvas)
             }
             101 => paint_telemetry_chart(
                 &[s0, s1],
                 ChartAxisSpec::DEFAULT
                     .with_auto_range(true)
                     .with_x_labels(&["0", "5"])
-                    .with_unit("%")
-                    .with_mono(mono),
+                    .with_unit("%"),
                 Some(
                     ThresholdBand::new(rgb8(239, 68, 68))
                         .with_upper(80)
@@ -771,8 +764,8 @@ impl App for DataConsumerApp {
                 props,
                 canvas,
             ),
-            102 => paint_area_chart(s0, ChartAxisSpec::DEFAULT.with_mono(mono), props, canvas),
-            103 => paint_stacked_bar_chart(&[s0, s1], 140, mono, props, canvas),
+            102 => paint_area_chart(s0, ChartAxisSpec::DEFAULT, props, canvas),
+            103 => paint_stacked_bar_chart(&[s0, s1], 140, props, canvas),
             104 => paint_horizontal_bar_chart(
                 &[
                     HBarItem {
@@ -788,7 +781,6 @@ impl App for DataConsumerApp {
                 ],
                 100,
                 "%",
-                mono,
                 props,
                 canvas,
             ),
@@ -807,12 +799,11 @@ impl App for DataConsumerApp {
                 ],
                 55,
                 "60%",
-                mono,
                 props,
                 canvas,
             ),
-            106 => paint_segmented_arc_gauge(7, 10, 6, 8, mono, "70%", props, canvas),
-            107 => paint_waveform(&m.wave, -100, 100, true, mono, props, canvas),
+            106 => paint_segmented_arc_gauge(7, 10, 6, 8, "70%", props, canvas),
+            107 => paint_waveform(&m.wave, -100, 100, true, props, canvas),
             108 => paint_status_grid(
                 2,
                 3,
@@ -821,20 +812,10 @@ impl App for DataConsumerApp {
                 100,
                 rgb8(34, 197, 94),
                 rgb8(239, 68, 68),
-                mono,
                 props,
                 canvas,
             ),
-            109 => paint_vu_meter(72, 100, 88, 12, false, mono, props, canvas),
-            230 => paint_tree_row(
-                TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1)
-                    .with_children(true, true)
-                    .with_selected(true),
-                props,
-                canvas.state,
-                canvas,
-            ),
-            240 => paint_wizard_steps(&["Init", "Cal", "Run"], 1, 0, props, canvas),
+            109 => paint_vu_meter(72, 100, 88, 12, false, props, canvas),
             270 => paint_qr_code(&m.qr, 2, props, canvas),
             _ => Ok(()),
         }
@@ -1002,7 +983,7 @@ impl App for ScrollArbitrationApp {
     fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
         let changed = match msg {
             ConsumerMsg::Pointer(key, ev) => match key.0 {
-                10 => m.spin.on_pointer(ev.size, ev, true),
+                10 => m.spin.on_pointer(ev.size, ev),
                 14 => m.range.on_pointer(ev.size, ev),
                 _ => false,
             },
@@ -1026,7 +1007,8 @@ impl App for ScrollArbitrationApp {
             NodeProps::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(4))
-                .bg(t.background),
+                .bg(t.background)
+                .monochrome(t.is_monochrome()),
             move |ui| {
                 ui.scroll_y(
                     Key(2),
@@ -1059,7 +1041,7 @@ impl App for ScrollArbitrationApp {
     ) -> Result<(), BuildError> {
         let st = canvas.state;
         match key.0 {
-            10 => paint_spin_box(m.spin, SpinBoxSpec::DEFAULT, props, st, canvas),
+            10 => paint_spin_box(m.spin, props, st, canvas),
             14 => paint_range_slider(m.range, props, st, canvas),
             _ => Ok(()),
         }
@@ -1790,4 +1772,1132 @@ fn mono_compact_theme_xor_tabs_button_squeeze_toggle_stretch_and_ssd1306() {
         .unwrap();
     }
     assert!(ssd.into_bus().pixel_bytes.iter().any(|&b| b != 0));
+}
+
+#[test]
+fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
+    use liuli_widgets::{
+        CalendarDate, CalendarState, DatePickerState, DurationPickerState, HexInputState,
+        RangeSliderState, RollerState, SwipeDismiss, TimeOfDay, TimePickerState, WeekdayRepeat,
+        WeekdayRepeatState, calendar, date_picker, duration_picker, duration_picker_sized,
+        hex_input, paint_calendar, paint_date_picker, paint_duration_picker, paint_hex_input,
+        paint_range_slider, paint_roller, paint_time_picker, paint_weekday_repeat, range_slider,
+        roller, time_picker, weekday_repeat,
+    };
+
+    const OPTS: &[&str] = &["Slow", "Normal", "Turbo"];
+
+    struct WheelTestModel {
+        roller: RollerState,
+        date: DatePickerState,
+        time: TimePickerState,
+        dur_wheel: DurationPickerState,
+        dur_compact: DurationPickerState,
+        hex: HexInputState,
+        range: RangeSliderState,
+        repeat: WeekdayRepeatState,
+        cal: CalendarState,
+        theme: Theme,
+    }
+
+    enum WheelMsg {
+        Pointer(Key, PointerEvent),
+        Action(UiAction),
+    }
+
+    struct WheelTestApp;
+
+    impl App for WheelTestApp {
+        type Model = WheelTestModel;
+        type Msg = WheelMsg;
+
+        fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
+            matches!(key.0, 10..=18).then_some(WheelMsg::Pointer(key, ev))
+        }
+
+        fn on_action(_: &Self::Model, act: UiAction) -> Option<Self::Msg> {
+            Some(WheelMsg::Action(act))
+        }
+
+        fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+            let changed = match msg {
+                WheelMsg::Pointer(k, ev) => match k.0 {
+                    10 => m.roller.on_pointer(ev.size, ev),
+                    11 => m.date.on_pointer(ev.size, ev),
+                    12 => m.time.on_pointer(ev.size, ev),
+                    13 => m.dur_wheel.on_pointer(ev.size, ev),
+                    14 => m.dur_compact.on_pointer(ev.size, ev),
+                    15 => m.hex.on_pointer(ev.size, ev),
+                    16 => m.range.on_pointer(ev.size, ev),
+                    17 => m.repeat.on_pointer(ev.size, ev),
+                    18 => m.cal.on_pointer(ev.size, ev),
+                    _ => false,
+                },
+                WheelMsg::Action(act) => match act.key.0 {
+                    10 => m.roller.handle_action(act.kind),
+                    11 => m.date.on_action(act),
+                    12 => m.time.on_action(act),
+                    13 => m.dur_wheel.on_action(act),
+                    14 => m.dur_compact.on_action(act),
+                    15 => m.hex.on_action(act),
+                    16 => m.range.on_action(act),
+                    17 => m.repeat.on_action(act),
+                    18 => m.cal.on_action(act),
+                    _ => false,
+                },
+            };
+            if changed {
+                Change::View
+            } else {
+                Change::Unchanged
+            }
+        }
+
+        fn view(m: &Self::Model) -> impl Scene {
+            let t = m.theme;
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(t.background)
+                    .monochrome(t.is_monochrome()),
+                move |ui| {
+                    ui.scroll_y(
+                        Key(2),
+                        NodeProps::new()
+                            .size(Length::Fill(1), Length::Fill(1))
+                            .gap(6)
+                            .scroll_policy(t.scroll_policy(ScrollPolicy::FREE)),
+                        |col| {
+                            roller(col, Key(10), Length::Fill(1), 72, m.roller, t)?;
+                            date_picker(col, Key(11), m.date, Length::Fill(1), 72, t)?;
+                            time_picker(col, Key(12), m.time, Length::Fill(1), 72, t)?;
+                            duration_picker_sized(
+                                col,
+                                Key(13),
+                                m.dur_wheel,
+                                Length::Fill(1),
+                                72,
+                                t,
+                            )?;
+                            duration_picker(col, Key(14), m.dur_compact, Length::Fill(1), t)?;
+                            hex_input(col, Key(15), m.hex, Length::Fill(1), t)?;
+                            range_slider(col, Key(16), m.range, Length::Fill(1), t)?;
+                            weekday_repeat(col, Key(17), m.repeat, Length::Fill(1), t)?;
+                            calendar(col, Key(18), m.cal, Length::Fill(1), 68, t)?;
+                            col.column(
+                                Key(99),
+                                NodeProps::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(240))
+                                    .bg(t.surface),
+                                |_| Ok(()),
+                            )
+                        },
+                    )
+                },
+            )
+        }
+
+        fn paint_model(
+            m: &Self::Model,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            let st = canvas.state;
+            match key.0 {
+                10 => paint_roller(m.roller, props, st, canvas),
+                11 => paint_date_picker(m.date, props, st, canvas),
+                12 => paint_time_picker(m.time, props, st, canvas),
+                13 => paint_duration_picker(m.dur_wheel, props, st, canvas),
+                14 => paint_duration_picker(m.dur_compact, props, st, canvas),
+                15 => paint_hex_input(m.hex, props, st, canvas),
+                16 => paint_range_slider(m.range, props, st, canvas),
+                17 => paint_weekday_repeat(m.repeat, None, props, st, canvas),
+                18 => paint_calendar(m.cal, props, st, canvas),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    let size = Size::new(220, 620);
+    let mut storage = Storage::new();
+    let mut engine = Engine::<WheelTestApp>::new_in_place_with_focus(
+        &mut storage,
+        WheelTestModel {
+            roller: RollerState::new(OPTS, 2, true),
+            date: DatePickerState::new(CalendarDate::new(2026, 11, 15)),
+            time: TimePickerState::new(TimeOfDay::new(8, 30, 15), true, true),
+            dur_wheel: DurationPickerState::new(900, 36_000),
+            dur_compact: DurationPickerState::new(300, 36_000),
+            hex: HexInputState::new(0x1234, 4),
+            range: RangeSliderState::new(50, 50, 0, 100, 5),
+            repeat: WeekdayRepeatState::new(WeekdayRepeat::NONE),
+            cal: CalendarState::new(CalendarDate::new(2026, 5, 10)),
+            theme: Theme::DARK,
+        },
+        fonts(),
+        Rect::new(0, 0, size.width, size.height),
+        InstantMs(0),
+        InitialFocusRing::OnNavigation,
+    )
+    .unwrap();
+
+    let mut scr = MemoryScreen::new(size.width, size.height);
+    let mut scratch = vec![0u16; (size.width * 16) as usize];
+    engine.present(&mut scr, &mut scratch).unwrap();
+
+    let crop = |scr: &MemoryScreen, r: Rect| -> Vec<u16> {
+        let mut out = Vec::new();
+        for y in r.y.max(0)..(r.y + r.h as i32).min(size.height as i32) {
+            for x in r.x.max(0)..(r.x + r.w as i32).min(size.width as i32) {
+                out.push(scr.pixel(x as u32, y as u32));
+            }
+        }
+        out
+    };
+
+    // 1. Roller vertical drag inside ScrollY: tracks finger 1:1 without scrolling page, wraps 2 -> 0 forward, and animates settle!
+    let r_roller = engine
+        .active_tree()
+        .node_by_key(Key(10))
+        .unwrap()
+        .visible_rect;
+    let idle_px = crop(&scr, r_roller);
+    let p0 = Point::new(
+        r_roller.x + r_roller.w as i32 / 2,
+        r_roller.y + r_roller.h as i32 / 2,
+    );
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: p0,
+            },
+            InstantMs(10),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(1),
+                pos: Point::new(p0.x, p0.y - 10),
+            },
+            InstantMs(26),
+            false,
+        )
+        .unwrap();
+    engine.present(&mut scr, &mut scratch).unwrap();
+    let drag_partial_px = crop(&scr, r_roller);
+    assert_ne!(
+        drag_partial_px, idle_px,
+        "roller must shift sub-row pixels live during drag"
+    );
+    assert_eq!(
+        engine.active_tree().node_by_key(Key(2)).unwrap().scroll_y,
+        0
+    );
+
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(1),
+                pos: Point::new(p0.x, p0.y - 26),
+            },
+            InstantMs(42),
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        engine.model().roller.selected,
+        0,
+        "dragging upward from last item (2) must wrap forward to 0"
+    );
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos: Point::new(p0.x, p0.y - 28),
+            },
+            InstantMs(58),
+            false,
+        )
+        .unwrap();
+    engine.present(&mut scr, &mut scratch).unwrap();
+    let release_px = crop(&scr, r_roller);
+    engine.tick(InstantMs(120)).unwrap();
+    engine.present(&mut scr, &mut scratch).unwrap();
+    let mid_settle_px = crop(&scr, r_roller);
+    for t in (150..=300).step_by(30) {
+        engine.tick(InstantMs(t)).unwrap();
+    }
+    engine.present(&mut scr, &mut scratch).unwrap();
+    let settled_px = crop(&scr, r_roller);
+    assert_ne!(
+        release_px, settled_px,
+        "roller release from off-center drag must animate smoothly into detent"
+    );
+    assert_ne!(mid_settle_px, release_px);
+
+    // 2. Roller neighbor row taps: top neighbor rolls -1 (0 -> 2), bottom neighbor rolls +1 (2 -> 0)
+    let top_pt = Point::new(p0.x, r_roller.y + 6);
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(2),
+                pos: top_pt,
+            },
+            InstantMs(320),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(2),
+                pos: top_pt,
+            },
+            InstantMs(336),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().roller.selected, 2);
+    // Verify wrap 2 -> 0 via bottom tap animates forward (custom_anim > 2000 -> 3000 range, never backwards!)
+    for t in (360..=540).step_by(30) {
+        engine.tick(InstantMs(t)).unwrap();
+    }
+    let bot_pt = Point::new(p0.x, r_roller.y + r_roller.h as i32 - 6);
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(3),
+                pos: bot_pt,
+            },
+            InstantMs(560),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(3),
+                pos: bot_pt,
+            },
+            InstantMs(576),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().roller.selected, 0);
+    engine.tick(InstantMs(620)).unwrap();
+    let anim_v = engine.custom_anim_value(Key(10), 0).unwrap();
+    assert!(
+        anim_v > 0,
+        "cyclic wrap 2 -> 0 must roll forward monotonically instead of reversing across intermediate items"
+    );
+    for t in (650..=820).step_by(30) {
+        engine.tick(InstantMs(t)).unwrap();
+    }
+
+    // 3. DatePicker & TimePicker & DurationPickerSized column-specific vertical drag + animation
+    let r_date = engine
+        .active_tree()
+        .node_by_key(Key(11))
+        .unwrap()
+        .visible_rect;
+    let month_pt = Point::new(
+        r_date.x + (r_date.w * 55 / 100) as i32,
+        r_date.y + r_date.h as i32 / 2,
+    );
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(4),
+                pos: month_pt,
+            },
+            InstantMs(840),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(4),
+                pos: Point::new(month_pt.x, month_pt.y - 28),
+            },
+            InstantMs(856),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(4),
+                pos: Point::new(month_pt.x, month_pt.y - 28),
+            },
+            InstantMs(872),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().date.date.month, 12);
+    assert_eq!(engine.model().date.date.year, 2026);
+    assert_eq!(engine.model().date.date.day, 15);
+
+    let r_time = engine
+        .active_tree()
+        .node_by_key(Key(12))
+        .unwrap()
+        .visible_rect;
+    let min_pt = Point::new(
+        r_time.x + r_time.w as i32 / 2,
+        r_time.y + r_time.h as i32 / 2,
+    );
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(5),
+                pos: min_pt,
+            },
+            InstantMs(900),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(5),
+                pos: Point::new(min_pt.x, min_pt.y - 28),
+            },
+            InstantMs(916),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(5),
+                pos: Point::new(min_pt.x, min_pt.y - 28),
+            },
+            InstantMs(932),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().time.time.minute, 31);
+    // Fast flick on TimePicker minute column advances multiple minutes in one flick:
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(51),
+                pos: min_pt,
+            },
+            InstantMs(934),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(51),
+                pos: Point::new(min_pt.x, min_pt.y - 8),
+            },
+            InstantMs(938),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(51),
+                pos: Point::new(min_pt.x, min_pt.y - 34),
+            },
+            InstantMs(942),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(51),
+                pos: Point::new(min_pt.x, min_pt.y - 34),
+            },
+            InstantMs(946),
+            false,
+        )
+        .unwrap();
+    assert!(
+        engine.model().time.time.minute >= 34,
+        "fast vertical flick must coast multiple rows beyond dragged displacement"
+    );
+
+    let r_dur_w = engine
+        .active_tree()
+        .node_by_key(Key(13))
+        .unwrap()
+        .visible_rect;
+    let sec_pt = Point::new(
+        r_dur_w.x + (r_dur_w.w * 82 / 100) as i32,
+        r_dur_w.y + r_dur_w.h as i32 / 2,
+    );
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(6),
+                pos: sec_pt,
+            },
+            InstantMs(950),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(6),
+                pos: Point::new(sec_pt.x, sec_pt.y - 28),
+            },
+            InstantMs(966),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(6),
+                pos: Point::new(sec_pt.x, sec_pt.y - 28),
+            },
+            InstantMs(982),
+            false,
+        )
+        .unwrap();
+    assert!(engine.model().dur_wheel.total_seconds > 900);
+
+    // 4. HexInput tap inside ScrollY, RangeSlider overlapping thumbs (50 == 50) unsticking, WeekdayRepeat drag-paint, Calendar swipe
+    let r_hex = engine
+        .active_tree()
+        .node_by_key(Key(15))
+        .unwrap()
+        .visible_rect;
+    let hex_last = Point::new(r_hex.x + r_hex.w as i32 - 12, r_hex.y + 4);
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(7),
+                pos: hex_last,
+            },
+            InstantMs(1000),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(7),
+                pos: hex_last,
+            },
+            InstantMs(1016),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().hex.active_nibble, 3);
+
+    let r_rng = engine
+        .active_tree()
+        .node_by_key(Key(16))
+        .unwrap()
+        .visible_rect;
+    let rng_right = Point::new(
+        r_rng.x + (r_rng.w * 80 / 100) as i32,
+        r_rng.y + r_rng.h as i32 / 2,
+    );
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(8),
+                pos: rng_right,
+            },
+            InstantMs(1030),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(8),
+                pos: rng_right,
+            },
+            InstantMs(1046),
+            false,
+        )
+        .unwrap();
+    assert!(
+        engine.model().range.high > 50,
+        "overlapping thumbs must unstick when tapping/dragging right"
+    );
+
+    let r_rep = engine
+        .active_tree()
+        .node_by_key(Key(17))
+        .unwrap()
+        .visible_rect;
+    let rep_start = Point::new(r_rep.x + 8, r_rep.y + r_rep.h as i32 / 2);
+    let rep_end = Point::new(r_rep.x + (r_rep.w * 60 / 100) as i32, rep_start.y);
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(9),
+                pos: rep_start,
+            },
+            InstantMs(1060),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(9),
+                pos: rep_end,
+            },
+            InstantMs(1076),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(9),
+                pos: rep_end,
+            },
+            InstantMs(1092),
+            false,
+        )
+        .unwrap();
+    assert!(
+        engine.model().repeat.mask.0.count_ones() >= 2,
+        "weekday_repeat must drag-paint across swept days"
+    );
+
+    let r_cal = engine
+        .active_tree()
+        .node_by_key(Key(18))
+        .unwrap()
+        .visible_rect;
+    let cal_c = Point::new(r_cal.x + r_cal.w as i32 / 2, r_cal.y + r_cal.h as i32 / 2);
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(10),
+                pos: cal_c,
+            },
+            InstantMs(1110),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(10),
+                pos: Point::new(cal_c.x - 32, cal_c.y),
+            },
+            InstantMs(1126),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(10),
+                pos: Point::new(cal_c.x - 32, cal_c.y),
+            },
+            InstantMs(1142),
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        engine.model().cal.view_month,
+        6,
+        "horizontal swipe left on calendar must advance month"
+    );
+
+    // 5. Compact single-row duration_picker inside ScrollY yields vertical drag to ScrollY!
+    let r_compact = engine
+        .active_tree()
+        .node_by_key(Key(14))
+        .unwrap()
+        .visible_rect;
+    let cp = Point::new(r_compact.x + 20, r_compact.y + r_compact.h as i32 / 2);
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(11),
+                pos: cp,
+            },
+            InstantMs(1160),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(11),
+                pos: Point::new(cp.x, cp.y - 36),
+            },
+            InstantMs(1176),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(11),
+                pos: Point::new(cp.x, cp.y - 36),
+            },
+            InstantMs(1192),
+            false,
+        )
+        .unwrap();
+    assert!(
+        engine.active_tree().node_by_key(Key(2)).unwrap().scroll_y > 0,
+        "vertical drag over compact single-row picker must scroll parent ScrollY"
+    );
+
+    // 6. SwipeDismiss preserves fling velocity when TouchTracker emits Up at same pos as last Move
+    let mut sd = SwipeDismiss::new(60, 160);
+    let _ = sd.handle_pointer(
+        PointerEvent {
+            phase: PointerPhase::Down,
+            local: Point::new(10, 10),
+            delta: Point::new(8, 0),
+            size: Size::new(160, 32),
+        },
+        InstantMs(0),
+    );
+    let _ = sd.handle_pointer(
+        PointerEvent {
+            phase: PointerPhase::Move,
+            local: Point::new(34, 10),
+            delta: Point::new(32, 0),
+            size: Size::new(160, 32),
+        },
+        InstantMs(16),
+    );
+    // TouchTracker lift repeats delta = 32 (zero step on Up itself):
+    let (dismissed, _) = sd.handle_pointer(
+        PointerEvent {
+            phase: PointerPhase::Up,
+            local: Point::new(34, 10),
+            delta: Point::new(32, 0),
+            size: Size::new(160, 32),
+        },
+        InstantMs(32),
+    );
+    assert!(
+        dismissed,
+        "fast horizontal flick < threshold_px must dismiss using last Move velocity"
+    );
+
+    // 7. Reduced motion (Theme::EINK_LIGHT) settles roller in 0 frames with zero wakeups
+    let mut eink_storage = Storage::new();
+    let mut eink_engine = Engine::<WheelTestApp>::new_in_place_with_focus(
+        &mut eink_storage,
+        WheelTestModel {
+            roller: RollerState::new(OPTS, 0, true),
+            date: DatePickerState::default(),
+            time: TimePickerState::default(),
+            dur_wheel: DurationPickerState::default(),
+            dur_compact: DurationPickerState::default(),
+            hex: HexInputState::default(),
+            range: RangeSliderState::new(20, 80, 0, 100, 5),
+            repeat: WeekdayRepeatState::default(),
+            cal: CalendarState::default(),
+            theme: Theme::EINK_LIGHT,
+        },
+        fonts(),
+        Rect::new(0, 0, size.width, size.height),
+        InstantMs(0),
+        InitialFocusRing::OnNavigation,
+    )
+    .unwrap();
+    let er = eink_engine
+        .active_tree()
+        .node_by_key(Key(10))
+        .unwrap()
+        .visible_rect;
+    let eb = Point::new(er.x + 20, er.y + er.h as i32 - 6);
+    eink_engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(12),
+                pos: eb,
+            },
+            InstantMs(10),
+            false,
+        )
+        .unwrap();
+    eink_engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(12),
+                pos: eb,
+            },
+            InstantMs(20),
+            false,
+        )
+        .unwrap();
+    assert_eq!(eink_engine.model().roller.selected, 1);
+    eink_engine.present(&mut scr, &mut scratch).unwrap();
+    assert_eq!(
+        eink_engine.wakeup(InstantMs(20)),
+        NextWakeup::OnEvent,
+        "EINK_LIGHT / Motion::REDUCED must snap immediately without scheduling animation ticks"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 8. Orthogonal Multi-Device Input Architecture Consumer Regression
+//    (Exact same composite form driven by TOUCH_ONLY, ENCODER, KEYPAD, SingleButton)
+// ---------------------------------------------------------------------------
+
+struct MultiDeviceFormModel {
+    date: DatePickerState,
+    ipv4: Ipv4InputState,
+    range: RangeSliderState,
+    spin: SpinBoxState,
+    pin: PinInputState<4>,
+    saved: u32,
+}
+
+impl MultiDeviceFormModel {
+    fn new() -> Self {
+        Self {
+            date: DatePickerState::new(CalendarDate::new(2026, 3, 15)),
+            ipv4: Ipv4InputState::new([192, 168, 1, 10]),
+            range: RangeSliderState::new(20, 80, 0, 100, 5),
+            spin: SpinBoxState::new(1200, 0, 9999, 1).with_digit_cursor(3),
+            pin: PinInputState::new(false),
+            saved: 0,
+        }
+    }
+}
+
+enum MultiFormMsg {
+    Pointer(Key, PointerEvent),
+    Action(UiAction),
+}
+
+struct MultiDeviceFormApp;
+
+impl App for MultiDeviceFormApp {
+    type Model = MultiDeviceFormModel;
+    type Msg = MultiFormMsg;
+
+    fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
+        matches!(key.0, 10..=14).then_some(MultiFormMsg::Pointer(key, ev))
+    }
+
+    fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
+        Some(MultiFormMsg::Action(action))
+    }
+
+    fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+        let changed = match msg {
+            MultiFormMsg::Pointer(key, ev) => match key.0 {
+                10 => m.date.on_pointer(ev.size, ev),
+                11 => m.ipv4.on_pointer(ev.size, ev),
+                12 => m.range.on_pointer(ev.size, ev),
+                13 => m.spin.on_pointer(ev.size, ev),
+                14 => m.pin.on_pointer(ev.size, ev),
+                _ => false,
+            },
+            MultiFormMsg::Action(act) => match act.key.0 {
+                10 => m.date.on_action(act),
+                11 => m.ipv4.on_action(act),
+                12 => m.range.on_action(act),
+                13 => m.spin.on_action(act),
+                14 => m.pin.on_action(act),
+                15 if act.kind == ActionKind::Activate => {
+                    m.saved += 1;
+                    true
+                }
+                _ => false,
+            },
+        };
+        if changed {
+            Change::View
+        } else {
+            Change::Unchanged
+        }
+    }
+
+    fn view(m: &Self::Model) -> impl Scene {
+        let t = Theme::DARK;
+        layout(
+            Key(1),
+            NodeProps::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .padding(EdgeInsets::all(8))
+                .bg(t.background),
+            move |ui| {
+                ui.column(
+                    Key(2),
+                    NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .gap(6),
+                    |col| {
+                        date_picker(col, Key(10), m.date, Length::Fill(1), 64, t)?;
+                        ipv4_input(col, Key(11), m.ipv4, Length::Fill(1), t)?;
+                        range_slider(col, Key(12), m.range, Length::Fill(1), t)?;
+                        spin_box(col, Key(13), m.spin, Length::Fill(1), t)?;
+                        pin_input(col, Key(14), &m.pin, Length::Fill(1), t)?;
+                        col.button(
+                            Key(15),
+                            NodeProps {
+                                text: TextRef::Static("Save"),
+                                ..t.primary_button()
+                            },
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    fn paint_model(
+        m: &Self::Model,
+        key: Key,
+        props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        let st = canvas.state;
+        match key.0 {
+            10 => paint_date_picker(m.date, props, st, canvas),
+            11 => paint_ipv4_input(m.ipv4, props, st, canvas),
+            12 => paint_range_slider(m.range, props, st, canvas),
+            13 => paint_spin_box(m.spin, props, st, canvas),
+            14 => paint_pin_input(&m.pin, props, st, canvas),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[test]
+fn same_composite_controls_operate_across_touch_encoder_keypad_and_single_button() {
+    use liuli_sim::session::AppSession;
+
+    let size = Size::new(320, 360);
+
+    // --- 1. Pure Rotary Encoder (`InputProfile::ENCODER` + `RotaryDetent`) ---
+    // Zero helper buttons: Activate enters segment 0, Adjust modifies, Activate advances through
+    // every segment and automatically exits editing on the final segment!
+    {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<MultiDeviceFormApp>::with_profile(
+            &mut storage,
+            MultiDeviceFormModel::new(),
+            fonts(),
+            size,
+            InstantMs(0),
+            InputProfile::ENCODER,
+            true,
+        )
+        .unwrap();
+        let mut t = 10u64;
+        let mut wheel = RotaryDetent::new(2);
+        let mut turn =
+            |app: &mut AppSession<'_, 'static, MultiDeviceFormApp>, t: &mut u64, pulses: i16| {
+                if let Some(ev) = wheel.feed(pulses) {
+                    *t += 16;
+                    app.step(InstantMs(*t), Some(ev), true).unwrap();
+                }
+            };
+        let press = |app: &mut AppSession<'_, 'static, MultiDeviceFormApp>, t: &mut u64| {
+            *t += 16;
+            app.step(InstantMs(*t), Some(RawInput::Activate), true)
+                .unwrap();
+        };
+
+        // DatePicker (Key 10, 3 segments: Year -> Month -> Day -> exit): 2026-03-15 -> 2028-05-14
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(10)));
+        press(&mut app, &mut t);
+        assert!(app.engine().focus().editing);
+        turn(&mut app, &mut t, 4); // +2 detents -> Year 2028
+        press(&mut app, &mut t); // -> Month
+        turn(&mut app, &mut t, 4); // +2 detents -> Month 5
+        press(&mut app, &mut t); // -> Day
+        turn(&mut app, &mut t, -2); // -1 detent -> Day 14
+        press(&mut app, &mut t); // -> exits edit mode & wraps active_field back to 0!
+        assert!(!app.engine().focus().editing);
+        assert_eq!(
+            app.engine().model().date.date,
+            CalendarDate::new(2028, 5, 14)
+        );
+        assert_eq!(app.engine().model().date.active_field, 0);
+
+        // Turn knob to Ipv4Input (Key 11, 4 segments): 192.168.1.10 -> 10.0.2.99
+        turn(&mut app, &mut t, 2);
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(11)));
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, -364); // -182 detents -> 10
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, -336); // -168 -> 0
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, 2); // +1 -> 2
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, 178); // +89 -> 99
+        press(&mut app, &mut t); // exits edit!
+        assert!(!app.engine().focus().editing);
+        assert_eq!(app.engine().model().ipv4.octets, [10, 0, 2, 99]);
+
+        // Turn knob to RangeSlider (Key 12, 2 segments: low -> high -> exit): 20..80 -> 30..90
+        turn(&mut app, &mut t, 2);
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(12)));
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, 4); // low +10 -> 30
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, 4); // high +10 -> 90
+        press(&mut app, &mut t); // exits edit!
+        assert!(!app.engine().focus().editing);
+        assert_eq!(
+            (
+                app.engine().model().range.low,
+                app.engine().model().range.high
+            ),
+            (30, 90)
+        );
+
+        // Turn knob to SpinBox (Key 13, 4 digit segments 10^3 -> 10^2 -> 10^1 -> 10^0 -> exit): 1200 -> 2345
+        turn(&mut app, &mut t, 2);
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(13)));
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, 2); // +1000 -> 2200
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, 2); // +100 -> 2300
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, 8); // +40 -> 2340
+        press(&mut app, &mut t);
+        turn(&mut app, &mut t, 10); // +5 -> 2345
+        press(&mut app, &mut t); // exits edit!
+        assert!(!app.engine().focus().editing);
+        assert_eq!(app.engine().model().spin.value, 2345);
+
+        // Turn knob to PinInput<4> (Key 14, 4 segments): enter "1357" and auto-exit on 4th digit!
+        turn(&mut app, &mut t, 2);
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(14)));
+        press(&mut app, &mut t);
+        for d in [1i16, 2, 2, 2] {
+            turn(&mut app, &mut t, d * 2);
+            press(&mut app, &mut t);
+        }
+        assert!(!app.engine().focus().editing);
+        assert_eq!(app.engine().model().pin.digits(), &[1, 3, 5, 7]);
+
+        // Turn knob once more to Save button (Key 15) and press!
+        turn(&mut app, &mut t, 2);
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(15)));
+        press(&mut app, &mut t);
+        assert_eq!(app.engine().model().saved, 1);
+    }
+
+    // --- 2. 5-Way Directional Keypad (`InputProfile::KEYPAD`: Left/Right switches segments, Up/Down adjusts) ---
+    {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<MultiDeviceFormApp>::with_profile(
+            &mut storage,
+            MultiDeviceFormModel::new(),
+            fonts(),
+            size,
+            InstantMs(0),
+            InputProfile::KEYPAD,
+            true,
+        )
+        .unwrap();
+        let mut t = 10u64;
+        let key =
+            |app: &mut AppSession<'_, 'static, MultiDeviceFormApp>, t: &mut u64, raw: RawInput| {
+                *t += 16;
+                app.step(InstantMs(*t), Some(raw), true).unwrap();
+            };
+
+        // DatePicker: enter edit, Right -> Right to Day, Up (+1 -> 16), Left to Month, Down (-1 -> 2), Back to exit
+        key(&mut app, &mut t, RawInput::Activate);
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Right));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Right));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Up));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Left));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Down));
+        key(&mut app, &mut t, RawInput::Back);
+        assert_eq!(
+            app.engine().model().date.date,
+            CalendarDate::new(2026, 2, 16)
+        );
+
+        // Down to Ipv4Input, enter edit, Right x 3 to last octet, Up x 2 (10 -> 12), Activate exits from last segment!
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Down));
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(11)));
+        key(&mut app, &mut t, RawInput::Activate);
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Right));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Right));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Right));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Up));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Up));
+        key(&mut app, &mut t, RawInput::Activate);
+        assert!(!app.engine().focus().editing);
+        assert_eq!(app.engine().model().ipv4.octets, [192, 168, 1, 12]);
+
+        // Down to RangeSlider: Right selects high thumb, Down steps high 80 -> 75, Left selects low thumb, Up steps low 20 -> 25
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Down));
+        key(&mut app, &mut t, RawInput::Activate);
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Right));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Down));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Left));
+        key(&mut app, &mut t, RawInput::Nav(NavDir::Up));
+        key(&mut app, &mut t, RawInput::Back);
+        assert_eq!(
+            (
+                app.engine().model().range.low,
+                app.engine().model().range.high
+            ),
+            (25, 75)
+        );
+    }
+
+    // --- 3. Pure Capacitive Touch (`InputProfile::TOUCH_ONLY`) + 4. SingleButton (`B1`) ---
+    {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<MultiDeviceFormApp>::with_profile(
+            &mut storage,
+            MultiDeviceFormModel::new(),
+            fonts(),
+            size,
+            InstantMs(0),
+            InputProfile::TOUCH_ONLY,
+            true,
+        )
+        .unwrap();
+        assert_eq!(app.engine().focus().focused_key(), None);
+        let mut now = InstantMs(16);
+        app.tap_key(&mut now, Key(15), true).unwrap();
+        assert_eq!(app.engine().model().saved, 1);
+        assert!(!app.engine().focus().ring_visible);
+
+        // Hot-plug switch to ENCODER + SingleButton raw waveform: short press (Next) x 5 -> Save, mid press (Activate) -> saved=2!
+        app.engine_mut().set_input_profile(InputProfile::ENCODER);
+        let mut b1 = SingleButton::new();
+        let mut pulse = |app: &mut AppSession<'_, 'static, MultiDeviceFormApp>,
+                         now: &mut InstantMs,
+                         hold_ms: u64| {
+            let start = now.0;
+            for dt in [0u64, 35, hold_ms, hold_ms + 35] {
+                *now = InstantMs(start + dt);
+                let raw_down = dt < hold_ms;
+                let (_, ev) = b1.sample_transition(raw_down, *now);
+                app.step(*now, ev, true).unwrap();
+            }
+        };
+        for _ in 0..6 {
+            pulse(&mut app, &mut now, 120); // short press -> Nav(Next) wraps 15 -> 10..14 -> 15 (Save)
+        }
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(15)));
+        pulse(&mut app, &mut now, 900); // mid press -> Activate Save!
+        assert_eq!(app.engine().model().saved, 2);
+    }
 }
