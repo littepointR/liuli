@@ -35,7 +35,7 @@ impl App for I18nTestApp {
         let fallback = LocaleTable::resolve(LOCALES, model.locale, KEY_ONLY_EN);
         let plural_suffix = match plural_en(model.count) {
             PluralForm::One => "item",
-            PluralForm::Other => "items",
+            _ => "items",
         };
         layout(
             Key(1),

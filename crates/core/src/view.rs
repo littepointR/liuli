@@ -451,6 +451,21 @@ impl Align {
     }
 }
 
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
+#[repr(u8)]
+pub enum LayoutDir {
+    #[default]
+    Ltr = 0,
+    Rtl = 1,
+}
+
+impl LayoutDir {
+    #[inline]
+    pub const fn is_rtl(self) -> bool {
+        matches!(self, Self::Rtl)
+    }
+}
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct EdgeInsets {
     pub top: u16,
@@ -484,6 +499,24 @@ impl EdgeInsets {
             right: horizontal,
             bottom: vertical,
             left: horizontal,
+        }
+    }
+
+    #[inline]
+    pub const fn inline(start: u16, top: u16, end: u16, bottom: u16, dir: LayoutDir) -> Self {
+        match dir {
+            LayoutDir::Ltr => Self {
+                top,
+                right: end,
+                bottom,
+                left: start,
+            },
+            LayoutDir::Rtl => Self {
+                top,
+                right: start,
+                bottom,
+                left: end,
+            },
         }
     }
 
@@ -1217,21 +1250,28 @@ const _: () = assert!(crate::capacity::MAX_ANIMATIONS < 32);
 pub struct ScrollPolicy {
     pub inertia: bool,
     pub snap_step: u16,
+    pub bounce_px: u16,
 }
 impl ScrollPolicy {
     pub const FREE: Self = Self {
         inertia: true,
         snap_step: 0,
+        bounce_px: 0,
     };
     pub const DIRECT: Self = Self {
         inertia: false,
         snap_step: 0,
+        bounce_px: 0,
     };
     pub const fn snap(step: u16) -> Self {
         Self {
             snap_step: step,
             ..Self::FREE
         }
+    }
+    pub const fn with_bounce(mut self, bounce_px: u16) -> Self {
+        self.bounce_px = bounce_px;
+        self
     }
 }
 
@@ -1301,6 +1341,8 @@ pub struct NodeProps {
     pub overlay_policy: OverlayPolicy,
     pub focus_scope: FocusScope,
     pub ranged_value: bool,
+    pub layout_dir: Option<LayoutDir>,
+    pub clip_children: bool,
     pub state_motion_mask: StateMotionMask,
     pub smooth_corners: bool,
     pub unbounded_clip: bool,
@@ -1380,6 +1422,8 @@ impl NodeProps {
             overlay_policy: OverlayPolicy::Modal,
             focus_scope: FocusScope::None,
             ranged_value: false,
+            layout_dir: None,
+            clip_children: false,
             state_motion_mask: StateMotionMask::NONE,
             smooth_corners: false,
             unbounded_clip: false,
@@ -1733,6 +1777,18 @@ impl NodeProps {
     }
 
     #[inline]
+    pub const fn dir(mut self, dir: LayoutDir) -> Self {
+        self.layout_dir = Some(dir);
+        self
+    }
+
+    #[inline]
+    pub const fn clip_children(mut self, clip: bool) -> Self {
+        self.clip_children = clip;
+        self
+    }
+
+    #[inline]
     pub const fn light_dismiss(mut self, enabled: bool) -> Self {
         self.overlay_policy = if enabled {
             OverlayPolicy::LightDismiss
@@ -1791,6 +1847,8 @@ const SCOPE_MASK: u8 = 0b111;
 const POLICY_SHIFT: u8 = 3;
 const POLICY_MASK: u8 = 0b11 << POLICY_SHIFT;
 const FLAG_RANGED_VALUE: u8 = 1 << 5;
+const SCOPE_FLAG_RTL: u8 = 1 << 6;
+const SCOPE_FLAG_CLIP_CHILDREN: u8 = 1 << 7;
 
 const EXT_POINTER_CAPTURE_MASK: u16 = 0b11;
 const EXT_FLAG_EDITABLE: u16 = 1 << 2;
@@ -1870,6 +1928,7 @@ impl StoredProps {
         (self.max_lines != 0).then_some(ScrollPolicy {
             inertia: self.max_lines == 2,
             snap_step: self.value as u16,
+            bounce_px: u16::from_le_bytes([self.letter_spacing as u8, self.line_spacing as u8]),
         })
     }
 
@@ -1912,9 +1971,9 @@ impl StoredProps {
     };
 
     pub fn from_props(p: NodeProps) -> Self {
-        Self::pack(&p, false, false)
+        Self::pack(&p, false, false, false)
     }
-    fn pack(p: &NodeProps, scroll_view: bool, inherited_mono: bool) -> Self {
+    fn pack(p: &NodeProps, scroll_view: bool, inherited_mono: bool, inherited_rtl: bool) -> Self {
         let mut flags = if p.motion_state == MotionState::None {
             0
         } else {
@@ -1995,9 +2054,15 @@ impl StoredProps {
             & MODE_STATE_MOTION_MASK)
             | (u8::from(p.smooth_corners) * MODE_SMOOTH_CORNERS)
             | (u8::from(p.unbounded_clip) * MODE_UNBOUNDED_CLIP);
+        let rtl = match p.layout_dir {
+            Some(d) => d.is_rtl(),
+            None => inherited_rtl,
+        };
         let scope_policy_raw = ((p.focus_scope as u8) & SCOPE_MASK)
             | (((p.overlay_policy as u8) << POLICY_SHIFT) & POLICY_MASK)
-            | (u8::from(p.ranged_value) * FLAG_RANGED_VALUE);
+            | (u8::from(p.ranged_value) * FLAG_RANGED_VALUE)
+            | (u8::from(rtl) * SCOPE_FLAG_RTL)
+            | (u8::from(p.clip_children) * SCOPE_FLAG_CLIP_CHILDREN);
         let press_feedback_raw =
             (p.press_feedback.to_raw() & 0x3F) | (((eff_ellipsis as u8) & 0b11) << 6);
         let mono = match p.monochrome {
@@ -2029,8 +2094,16 @@ impl StoredProps {
             overlay_alpha: p.overlay_alpha,
             text_style_raw,
             extended_font: [p.font; (crate::capacity::FONT_SLOTS > 4) as usize],
-            letter_spacing: p.letter_spacing,
-            line_spacing: p.line_spacing,
+            letter_spacing: if scroll_view {
+                p.scroll.map_or(0, |s| s.bounce_px.to_le_bytes()[0] as i8)
+            } else {
+                p.letter_spacing
+            },
+            line_spacing: if scroll_view {
+                p.scroll.map_or(0, |s| s.bounce_px.to_le_bytes()[1] as i8)
+            } else {
+                p.line_spacing
+            },
             geometry: p.geometry,
             text: p.text,
             max_lines: if scroll_view {
@@ -2239,6 +2312,19 @@ impl StoredProps {
     }
 
     #[inline]
+    pub const fn effective_text_align(&self) -> TextAlign {
+        let a = self.text_align();
+        if !self.is_rtl() {
+            return a;
+        }
+        match a {
+            TextAlign::Start => TextAlign::End,
+            TextAlign::End => TextAlign::Start,
+            TextAlign::Center => TextAlign::Center,
+        }
+    }
+
+    #[inline]
     pub const fn anim_easing(&self) -> Easing {
         Easing::from_id(
             ((self.ext_flags >> 12) as u8) << 1 | ((self.flags & FLAG_EASE_OUT_CUBIC) != 0) as u8,
@@ -2318,6 +2404,25 @@ impl StoredProps {
     #[inline]
     pub const fn ranged_value(&self) -> bool {
         (self.scope_policy_raw & FLAG_RANGED_VALUE) != 0
+    }
+
+    #[inline]
+    pub const fn is_rtl(&self) -> bool {
+        (self.scope_policy_raw & SCOPE_FLAG_RTL) != 0
+    }
+
+    #[inline]
+    pub const fn layout_dir(&self) -> LayoutDir {
+        if self.is_rtl() {
+            LayoutDir::Rtl
+        } else {
+            LayoutDir::Ltr
+        }
+    }
+
+    #[inline]
+    pub const fn clip_children(&self) -> bool {
+        (self.scope_policy_raw & SCOPE_FLAG_CLIP_CHILDREN) != 0
     }
 
     #[inline]
@@ -3783,8 +3888,11 @@ impl<'a> ViewBuilder<'a> {
         let inherited_mono = parent_link
             .get()
             .is_some_and(|p| self.draft.nodes[p].props.monochrome());
+        let inherited_rtl = parent_link
+            .get()
+            .is_some_and(|p| self.draft.nodes[p].props.is_rtl());
         let node = &mut self.draft.nodes[count];
-        node.props = StoredProps::pack(props, kind.is_scroll_view(), inherited_mono);
+        node.props = StoredProps::pack(props, kind.is_scroll_view(), inherited_mono, inherited_rtl);
         node.motion = MotionBinding::new(props.motion_state, curve_slot);
         node.motion_ms = props.motion_ms;
         node.key = key;

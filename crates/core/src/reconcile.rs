@@ -353,6 +353,9 @@ pub fn reconcile_into(
             || op.paint_mode() != np.paint_mode()
             || op.justify() != np.justify()
             || op.overlay_policy() != np.overlay_policy()
+            || op.is_rtl() != np.is_rtl()
+            || op.clip_children() != np.clip_children()
+            || op.scroll_policy() != np.scroll_policy()
             || (node.kind == NodeKind::Grid && op.grid_cols() != np.grid_cols())
             || (node.kind == NodeKind::TabBar && op.tab_layout() != np.tab_layout())
             || (node.kind == NodeKind::Tab && op.min != np.min)
@@ -415,7 +418,11 @@ pub fn reconcile_into(
                     np.max_lines
                 };
                 let font = np.font();
-                let align = np.text_align();
+                let align = if node.kind == NodeKind::Label {
+                    np.effective_text_align()
+                } else {
+                    np.text_align()
+                };
                 let fixed_inner_h = match np.height_len() {
                     crate::view::Length::Px(px) => Some(px.saturating_sub(np.padding.vertical())),
                     crate::view::Length::Fill(_) => {
@@ -473,13 +480,21 @@ pub fn reconcile_into(
                             .line_spacing(np.line_spacing),
                     )
                 };
-                let size_same = new_tm.size == old_cache.size();
+                let fixed_width_label = node.kind == NodeKind::Label
+                    && !matches!(np.width_len(), crate::view::Length::Content);
+                let size_same = if fixed_width_label {
+                    new_tm.size.height == old_cache.size().height
+                } else {
+                    new_tm.size == old_cache.size()
+                };
                 let font_same = old_cache.resolved_font(np.fit_font(), font) == eff_font;
+                let inner_w = old.layout_rect.w.saturating_sub(np.padding.horizontal()) as i64;
+                let inner_h = old.layout_rect.h.saturating_sub(np.padding.vertical()) as i64;
                 let ink_same_or_inside = new_tm.ink == old_cache.rel_ink()
                     || (new_tm.ink.x >= 0
                         && new_tm.ink.y >= 0
-                        && new_tm.ink.right64() <= old.layout_rect.w as i64
-                        && new_tm.ink.bottom64() <= old.layout_rect.h as i64);
+                        && new_tm.ink.right64() <= inner_w
+                        && new_tm.ink.bottom64() <= inner_h);
 
                 updated_cache = Some(TextCache::new_with_font(
                     wrap_w,
@@ -575,7 +590,7 @@ pub fn reconcile_into(
             && node.kind == NodeKind::Toggle
             && op.checked() != np.checked();
         let node_key = node.key;
-        let old_vis_rect = old.visible_rect;
+        let old_vis_rect = active.screen_visible_rect(old_slot as u16);
         let old_checked = op.checked();
         let new_checked = np.checked();
         let anim_easing = np.anim_easing();
@@ -826,13 +841,14 @@ pub fn reconcile_into(
     // Update running animation dirty_rect to new visible_rect.
     let mut anim_mask = candidate.occupied_mask;
     while let Some(idx) = anim_mask.pop_first() {
+        let vr = candidate.screen_visible_rect(idx as u16);
         let n = &candidate.nodes[idx];
         if n.kind == NodeKind::Toggle {
-            anims.update_rect(n.key, AnimProp::ToggleKnob, n.visible_rect);
+            anims.update_rect(n.key, AnimProp::ToggleKnob, vr);
         }
         if n.kind == NodeKind::Custom || n.props.paint_mode() == crate::view::PaintMode::Override {
             for ch in 0..4u8 {
-                anims.update_rect(n.key, AnimProp::custom(ch), n.visible_rect);
+                anims.update_rect(n.key, AnimProp::custom(ch), vr);
             }
         }
     }
@@ -846,11 +862,15 @@ pub fn reconcile_into(
             let n = &candidate.nodes[c_idx];
             let old_slot = matched_from_old[c_idx];
             let previous = if old_slot != NO_MAP {
-                active.style_bounds(usize::from(old_slot))
+                active
+                    .style_bounds(usize::from(old_slot))
+                    .union(active.screen_visible_rect(u16::from(old_slot)))
             } else {
                 Rect::ZERO
             };
-            let next = candidate.style_bounds(c_idx);
+            let next = candidate
+                .style_bounds(c_idx)
+                .union(candidate.screen_visible_rect(c_idx as u16));
             let moved = old_slot != NO_MAP
                 && (active.nodes[usize::from(old_slot)].layout_rect != n.layout_rect
                     || active.nodes[usize::from(old_slot)].visible_rect != n.visible_rect);

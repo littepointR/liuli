@@ -3010,6 +3010,15 @@ impl WidgetCanvas<'_> {
         if eff_clip.is_empty() || g.w == 0 || line.is_empty() {
             return Ok(());
         }
+        let eff_align = if self.ctx.node.props.is_rtl() {
+            match align {
+                TextAlign::Start => TextAlign::End,
+                TextAlign::End => TextAlign::Start,
+                TextAlign::Center => TextAlign::Center,
+            }
+        } else {
+            align
+        };
         let wrap_w = g.w.min(u16::MAX as u32) as u16;
         if line.len() <= 12 {
             if let Some(cmd) = PaintCmd::inline_text_ellipsis(
@@ -3019,7 +3028,7 @@ impl WidgetCanvas<'_> {
                 color,
                 wrap_w,
                 font,
-                align,
+                eff_align,
                 ellipsis,
             ) {
                 self.commands.push(cmd)?;
@@ -3042,7 +3051,7 @@ impl WidgetCanvas<'_> {
             full_w.min(g.w)
         };
         let start_x = g.x
-            + match align {
+            + match eff_align {
                 TextAlign::Start => 0,
                 TextAlign::Center => (g.w.saturating_sub(vis_w) / 2) as i32,
                 TextAlign::End => g.w.saturating_sub(vis_w) as i32,
@@ -3081,77 +3090,104 @@ impl WidgetCanvas<'_> {
             return Ok(());
         }
         let budget = g.w.saturating_sub(ell_w);
+        let emit_combined = |canvas: &mut Self,
+                             prefix: &str,
+                             ell: &str,
+                             suffix: &str|
+         -> Result<bool, BuildError> {
+            let total = prefix.len() + ell.len() + suffix.len();
+            if total > 192 {
+                return Ok(false);
+            }
+            let mut buf = [0u8; 192];
+            buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+            let mid = prefix.len() + ell.len();
+            buf[prefix.len()..mid].copy_from_slice(ell.as_bytes());
+            buf[mid..total].copy_from_slice(suffix.as_bytes());
+            if let Ok(combined) = core::str::from_utf8(&buf[..total]) {
+                let _ = canvas.emit_inline_chunks(start_x, g.y, eff_clip, combined, color, font)?;
+                return Ok(true);
+            }
+            Ok(false)
+        };
         match ellipsis {
             EllipsisMode::None => {
                 let _ = self.emit_inline_chunks(start_x, g.y, eff_clip, line, color, font)?;
             }
             EllipsisMode::End => {
                 let pe = self.fit_prefix_end_by_width(font, line, budget);
-                let pre_w =
-                    self.emit_inline_chunks(start_x, g.y, eff_clip, &line[..pe], color, font)?;
-                if let Some(cmd) = PaintCmd::inline_text_ellipsis(
-                    Point::new(start_x.saturating_add(pre_w as i32), g.y),
-                    eff_clip,
-                    ell_str,
-                    color,
-                    u16::MAX,
-                    font,
-                    TextAlign::Start,
-                    EllipsisMode::None,
-                ) {
-                    self.commands.push(cmd)?;
+                if !emit_combined(self, &line[..pe], ell_str, "")? {
+                    let pre_w =
+                        self.emit_inline_chunks(start_x, g.y, eff_clip, &line[..pe], color, font)?;
+                    if let Some(cmd) = PaintCmd::inline_text_ellipsis(
+                        Point::new(start_x.saturating_add(pre_w as i32), g.y),
+                        eff_clip,
+                        ell_str,
+                        color,
+                        u16::MAX,
+                        font,
+                        TextAlign::Start,
+                        EllipsisMode::None,
+                    ) {
+                        self.commands.push(cmd)?;
+                    }
                 }
             }
             EllipsisMode::Start => {
                 let ss = self.fit_suffix_start_by_width(font, line, budget);
-                if let Some(cmd) = PaintCmd::inline_text_ellipsis(
-                    Point::new(start_x, g.y),
-                    eff_clip,
-                    ell_str,
-                    color,
-                    u16::MAX,
-                    font,
-                    TextAlign::Start,
-                    EllipsisMode::None,
-                ) {
-                    self.commands.push(cmd)?;
+                if !emit_combined(self, "", ell_str, &line[ss..])? {
+                    if let Some(cmd) = PaintCmd::inline_text_ellipsis(
+                        Point::new(start_x, g.y),
+                        eff_clip,
+                        ell_str,
+                        color,
+                        u16::MAX,
+                        font,
+                        TextAlign::Start,
+                        EllipsisMode::None,
+                    ) {
+                        self.commands.push(cmd)?;
+                    }
+                    let _ = self.emit_inline_chunks(
+                        start_x.saturating_add(ell_w as i32),
+                        g.y,
+                        eff_clip,
+                        &line[ss..],
+                        color,
+                        font,
+                    )?;
                 }
-                let _ = self.emit_inline_chunks(
-                    start_x.saturating_add(ell_w as i32),
-                    g.y,
-                    eff_clip,
-                    &line[ss..],
-                    color,
-                    font,
-                )?;
             }
             EllipsisMode::Middle => {
                 let pe = self.fit_prefix_end_by_width(font, line, budget.div_ceil(2));
-                let pre_w =
-                    self.emit_inline_chunks(start_x, g.y, eff_clip, &line[..pe], color, font)?;
-                let ell_x = start_x.saturating_add(pre_w as i32);
-                if let Some(cmd) = PaintCmd::inline_text_ellipsis(
-                    Point::new(ell_x, g.y),
-                    eff_clip,
-                    ell_str,
-                    color,
-                    u16::MAX,
-                    font,
-                    TextAlign::Start,
-                    EllipsisMode::None,
-                ) {
-                    self.commands.push(cmd)?;
-                }
-                let rem_budget = g.w.saturating_sub(pre_w.saturating_add(ell_w));
+                let pre_slice_w = self.measure_single_line_px(font, &line[..pe]);
+                let rem_budget = g.w.saturating_sub(pre_slice_w.saturating_add(ell_w));
                 let rel_ss = self.fit_suffix_start_by_width(font, &line[pe..], rem_budget);
-                let _ = self.emit_inline_chunks(
-                    ell_x.saturating_add(ell_w as i32),
-                    g.y,
-                    eff_clip,
-                    &line[pe + rel_ss..],
-                    color,
-                    font,
-                )?;
+                if !emit_combined(self, &line[..pe], ell_str, &line[pe + rel_ss..])? {
+                    let pre_w =
+                        self.emit_inline_chunks(start_x, g.y, eff_clip, &line[..pe], color, font)?;
+                    let ell_x = start_x.saturating_add(pre_w as i32);
+                    if let Some(cmd) = PaintCmd::inline_text_ellipsis(
+                        Point::new(ell_x, g.y),
+                        eff_clip,
+                        ell_str,
+                        color,
+                        u16::MAX,
+                        font,
+                        TextAlign::Start,
+                        EllipsisMode::None,
+                    ) {
+                        self.commands.push(cmd)?;
+                    }
+                    let _ = self.emit_inline_chunks(
+                        ell_x.saturating_add(ell_w as i32),
+                        g.y,
+                        eff_clip,
+                        &line[pe + rel_ss..],
+                        color,
+                        font,
+                    )?;
+                }
             }
         }
         Ok(())
@@ -4226,7 +4262,11 @@ fn emit_commands_inner(
                 // The control's own focus decoration is above its content mask. Descendant
                 // decorations remain inside the ancestor group; rotating planes carry their ring.
                 let own_focus = focus.focused_slot == Some(frame.slot);
-                let end = if own_focus && !effect.layer().is_some_and(|l| l.projection.0 != 0) {
+                let end = if own_focus
+                    && !effect
+                        .layer()
+                        .is_some_and(|l| l.projection.0 != 0 || l.scale_permille != 1000)
+                {
                     children_end
                 } else {
                     out.count() as u16
@@ -4375,7 +4415,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             );
             let text_x = inner.x;
             let mut text_y = inner.y;
-            let align = node.props.text_align();
+            let align = node.props.effective_text_align();
             let font = ctx
                 .text
                 .resolved_font(node.props.fit_font(), node.props.font());
@@ -4548,12 +4588,21 @@ fn control_content(
     } else {
         0
     };
-    let icon_pos = part.icon_pos().unwrap_or(IconPosition::Left);
+    let rtl = node.props.is_rtl();
+    let icon_pos = part
+        .icon_pos()
+        .unwrap_or(IconPosition::Leading)
+        .resolve(rtl);
     let icon_span = if has_icon { icon_sz + gap_w } else { 0 };
     let text_size = text.size();
     let text_w = if text.valid() { text_size.width } else { 0 };
     let text_h = if text.valid() { text_size.height } else { 16 };
     let align = node.props.text_align();
+    let eff_non_start_align = if rtl && align == TextAlign::End {
+        TextAlign::Start
+    } else {
+        align
+    };
 
     let (text_x, text_y, wrap_w, cmd_align, icon_pt) = match icon_pos {
         IconPosition::Left | IconPosition::Right => {
@@ -4587,17 +4636,23 @@ fn control_content(
                 }
             } else if has_icon && icon_pos == IconPosition::Right {
                 let ix = inner.x + inner.w.saturating_sub(icon_sz) as i32;
-                (inner.x, ty, ww, align, Some(Point::new(ix, iy)))
+                (
+                    inner.x,
+                    ty,
+                    ww,
+                    eff_non_start_align,
+                    Some(Point::new(ix, iy)),
+                )
             } else if has_icon {
                 (
                     inner.x + icon_span as i32,
                     ty,
                     ww,
-                    align,
+                    eff_non_start_align,
                     Some(Point::new(inner.x, iy)),
                 )
             } else {
-                (inner.x, ty, ww, align, None)
+                (inner.x, ty, ww, eff_non_start_align, None)
             }
         }
         IconPosition::Top | IconPosition::Bottom => {
@@ -4617,10 +4672,11 @@ fn control_content(
                 inner.x,
                 ty,
                 inner.w,
-                align,
+                eff_non_start_align,
                 has_icon.then_some(Point::new(ix, iy)),
             )
         }
+        IconPosition::Leading | IconPosition::Trailing => unreachable!(),
     };
 
     let icon = icon_pt.map(|ip| Rect::new(ip.x, ip.y, icon_sz, icon_sz));
@@ -4807,8 +4863,12 @@ fn paint_toggle_parts(
             .unwrap_or((default_knob, default_knob));
         if kw > 0 && kh > 0 {
             let travel = track_w.saturating_sub(kw.saturating_add(inset * 2)) as i32;
-            let knob_x =
-                track_x + inset as i32 + ((travel * progress + ANIM_SCALE / 2) / ANIM_SCALE);
+            let off = (travel * progress + ANIM_SCALE / 2) / ANIM_SCALE;
+            let knob_x = if node.props.is_rtl() {
+                track_x + inset as i32 + travel - off
+            } else {
+                track_x + inset as i32 + off
+            };
             let knob_y = track_y + ((track_h as i32 - kh as i32) / 2);
             let knob_rect = Rect::new(knob_x, knob_y, kw, kh);
             let knob_col = part.knob_color().unwrap_or_else(|| ctx.state_fg());
@@ -4905,7 +4965,12 @@ fn paint_slider_parts(
         }
 
         if fill_w > 0 {
-            let ind_rect = Rect::new(track_x, track_y, fill_w, track_h);
+            let ind_x = if node.props.is_rtl() {
+                track_x + (usable_w.saturating_sub(fill_w)) as i32
+            } else {
+                track_x
+            };
+            let ind_rect = Rect::new(ind_x, track_y, fill_w, track_h);
             let ind_color = part.indicator_color().unwrap_or(node.props.accent);
             if ctx.paint_part(
                 crate::part_style::WidgetPart::Indicator,
@@ -4930,7 +4995,11 @@ fn paint_slider_parts(
 
     if draw_knob && knob_w > 0 && knob_h > 0 {
         let knob_x = if usable_w > 0 {
-            track_x + fill_w as i32 - pad_x
+            if node.props.is_rtl() {
+                track_x + (usable_w.saturating_sub(fill_w)) as i32 - pad_x
+            } else {
+                track_x + fill_w as i32 - pad_x
+            }
         } else {
             rect.x + ((rect.w.saturating_sub(knob_w)) / 2) as i32
         };
@@ -5029,7 +5098,12 @@ fn paint_progress_bar_node(
         };
         let fill_w = animated_width(ctx, inner.w, fill_w);
         if fill_w > 0 {
-            let fill_rect = Rect::new(inner.x, inner.y, fill_w, inner.h);
+            let fill_x = if node.props.is_rtl() {
+                inner.x + (inner.w.saturating_sub(fill_w)) as i32
+            } else {
+                inner.x
+            };
+            let fill_rect = Rect::new(fill_x, inner.y, fill_w, inner.h);
             let fill_r = part
                 .indicator_radius()
                 .unwrap_or_else(|| radius.saturating_sub(bw as u8))

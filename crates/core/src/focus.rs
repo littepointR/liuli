@@ -932,13 +932,13 @@ fn navigate_group(
     if dest == slot && !wrap {
         return Some((false, None, None));
     }
-    damage.add(tree.nodes[slot as usize].visible_rect, screen);
+    damage.add(tree.screen_visible_rect(slot), screen);
     let key = tree.nodes[dest as usize].key;
     focus.set_focused_key(Some(key));
     if let Some(s) = ensure_visible_logged(tree, dest, screen, scroll_log) {
-        damage.add(tree.nodes[s as usize].visible_rect, screen);
+        damage.add(tree.screen_visible_rect(s), screen);
     }
-    damage.add(tree.nodes[dest as usize].visible_rect, screen);
+    damage.add(tree.screen_visible_rect(dest), screen);
     Some((
         true,
         (immediate && !focus.editing && dest != slot).then_some(UiAction {
@@ -1023,8 +1023,12 @@ fn build_pointer_event(
 ) -> (Key, PointerEvent) {
     let n = &tree.nodes[slot as usize];
     let projected = tree.local_point(slot, pos).unwrap_or(pos);
+    let projected_start = tree.local_point(slot, start_pos).unwrap_or(start_pos);
     let local = Point::new(projected.x - n.layout_rect.x, projected.y - n.layout_rect.y);
-    let delta = Point::new(pos.x - start_pos.x, pos.y - start_pos.y);
+    let delta = Point::new(
+        projected.x - projected_start.x,
+        projected.y - projected_start.y,
+    );
     (
         n.key,
         PointerEvent {
@@ -1065,7 +1069,14 @@ pub fn dispatch_input_ext(
         screen,
         damage,
         &mut scroll_log,
-        |_, _, event| event.offset,
+        |_, node, event| {
+            let max_s = node.scroll_limit().unwrap_or(0);
+            let bounce = node
+                .props
+                .scroll_policy()
+                .map_or(0, |p| i32::from(p.bounce_px));
+            event.offset.clamp(-bounce, max_s.saturating_add(bounce))
+        },
     )
 }
 
@@ -1099,7 +1110,21 @@ fn dispatch_nav_step(
         && is_member_of_group(tree, parent_slot, slot)
         && group_direction_matches(tree.nodes[parent_slot as usize].kind, dir, focus.editing)
     {
-        let forward = matches!(dir, NavDir::Next | NavDir::Right | NavDir::Down);
+        let parent_node = &tree.nodes[parent_slot as usize];
+        let mut forward = matches!(dir, NavDir::Next | NavDir::Right | NavDir::Down);
+        if parent_node.props.is_rtl()
+            && matches!(dir, NavDir::Left | NavDir::Right)
+            && matches!(
+                parent_node.kind,
+                NodeKind::TabBar
+                    | NodeKind::Row
+                    | NodeKind::ScrollX
+                    | NodeKind::Wrap
+                    | NodeKind::Grid
+            )
+        {
+            forward = !forward;
+        }
         if let Some(res) = navigate_group(
             tree,
             focus,
@@ -1143,9 +1168,14 @@ fn dispatch_nav_step(
                 None,
             );
         }
-        let delta = match dir {
+        let base_delta = match dir {
             NavDir::Next | NavDir::Right | NavDir::Up => 1,
             NavDir::Prev | NavDir::Left | NavDir::Down => -1,
+        };
+        let delta = if node.props.is_rtl() && matches!(dir, NavDir::Left | NavDir::Right) {
+            -base_delta
+        } else {
+            base_delta
         };
         if is_ranged_value_node(node) {
             let (c, a) = adjust_ranged_by_steps(tree, focus, slot, delta, damage, screen);
@@ -1791,7 +1821,7 @@ pub fn dispatch_input_with_profile(
                         focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
                     }
                     tree.nodes[hit_slot as usize].pressed = true;
-                    damage.add(tree.nodes[hit_slot as usize].visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(hit_slot), screen);
                     pointer.capture = CaptureKind::CustomPointer {
                         id: hit_id,
                         start_pos: pos,
@@ -1803,7 +1833,7 @@ pub fn dispatch_input_with_profile(
                 let is_slider = hit_kind == NodeKind::Slider;
                 if is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
                     tree.nodes[hit_slot as usize].pressed = true;
-                    damage.add(tree.nodes[hit_slot as usize].visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(hit_slot), screen);
                 }
                 if tree.nodes[hit_slot as usize].props.focusable() {
                     focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
@@ -1836,7 +1866,7 @@ pub fn dispatch_input_with_profile(
                 }
                 if is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
                     tree.nodes[hit_slot as usize].pressed = true;
-                    damage.add(tree.nodes[hit_slot as usize].visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(hit_slot), screen);
                 }
                 pointer.capture = CaptureKind::ScrollCandidate {
                     candidate: hit_id,
@@ -1851,7 +1881,7 @@ pub fn dispatch_input_with_profile(
                     focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
                 }
                 tree.nodes[hit_slot as usize].pressed = true;
-                damage.add(tree.nodes[hit_slot as usize].visible_rect, screen);
+                damage.add(tree.screen_visible_rect(hit_slot), screen);
                 pointer.capture = CaptureKind::CustomPointer {
                     id: hit_id,
                     start_pos: pos,
@@ -1863,7 +1893,7 @@ pub fn dispatch_input_with_profile(
                     focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
                 }
                 tree.nodes[hit_slot as usize].pressed = true;
-                damage.add(tree.nodes[hit_slot as usize].visible_rect, screen);
+                damage.add(tree.screen_visible_rect(hit_slot), screen);
                 pointer.capture = CaptureKind::Button(hit_id);
                 (true, None, None)
             } else {
@@ -2027,12 +2057,17 @@ pub fn dispatch_input_with_profile(
                                     start_pos,
                                     start_offset: s_off,
                                 };
+                                let eff_delta = if node.kind.scrolls_x() && node.props.is_rtl() {
+                                    -axis_delta
+                                } else {
+                                    axis_delta
+                                };
                                 let offset = scroll_input(
                                     node.id(owner_slot),
                                     node,
                                     ScrollGesture {
                                         phase: ScrollPhase::Begin,
-                                        offset: s_off.saturating_sub(axis_delta),
+                                        offset: s_off.saturating_sub(eff_delta),
                                     },
                                 );
                                 apply_scroll_drag(
@@ -2069,12 +2104,17 @@ pub fn dispatch_input_with_profile(
                         pos.y.saturating_sub(start_pos.y)
                     };
                     let node = &tree.nodes[scroll_slot as usize];
+                    let eff_delta = if is_scroll_x && node.props.is_rtl() {
+                        -axis_delta
+                    } else {
+                        axis_delta
+                    };
                     let offset = scroll_input(
                         scroll,
                         node,
                         ScrollGesture {
                             phase: ScrollPhase::Move,
-                            offset: start_offset.saturating_sub(axis_delta),
+                            offset: start_offset.saturating_sub(eff_delta),
                         },
                     );
                     apply_scroll_drag(tree, scroll_slot, offset, screen, damage, scroll_log);
@@ -2204,12 +2244,18 @@ pub fn dispatch_input_with_profile(
                                         start_pos,
                                         start_offset: s_off,
                                     };
+                                    let eff_delta = if node.kind.scrolls_x() && node.props.is_rtl()
+                                    {
+                                        -axis_delta
+                                    } else {
+                                        axis_delta
+                                    };
                                     let offset = scroll_input(
                                         node.id(owner_slot),
                                         node,
                                         ScrollGesture {
                                             phase: ScrollPhase::Begin,
-                                            offset: s_off.saturating_sub(axis_delta),
+                                            offset: s_off.saturating_sub(eff_delta),
                                         },
                                     );
                                     apply_scroll_drag(
@@ -2340,7 +2386,8 @@ pub fn dispatch_input_with_profile(
                     if let Some(slot) = capture_id_in_scope(tree, scroll, scope_root) {
                         let node = &tree.nodes[slot as usize];
                         let delta = if node.kind.scrolls_x() {
-                            pos.x.saturating_sub(start_pos.x)
+                            let d = pos.x.saturating_sub(start_pos.x);
+                            if node.props.is_rtl() { -d } else { d }
                         } else {
                             pos.y.saturating_sub(start_pos.y)
                         };
@@ -2773,7 +2820,7 @@ fn adjust_ranged_by_steps(
         return (true, None);
     }
     let key = n.key;
-    damage.add(n.visible_rect, screen);
+    damage.add(tree.screen_visible_rect(slot), screen);
     (
         true,
         Some(UiAction {
@@ -2809,7 +2856,12 @@ fn update_slider_from_pos(
     if usable == 0 {
         return (true, None);
     }
-    let rel_x = (i64::from(pos.x) - i64::from(rect.x) - i64::from(knob_w / 2)).clamp(0, usable);
+    let rel_x = if n.props.is_rtl() {
+        (i64::from(rect.x) + i64::from(rect.w) - i64::from(pos.x) - i64::from(knob_w / 2))
+            .clamp(0, usable)
+    } else {
+        (i64::from(pos.x) - i64::from(rect.x) - i64::from(knob_w / 2)).clamp(0, usable)
+    };
     let min = n.props.min as i64;
     let max = n.props.max as i64;
     let span = (max - min).max(1);
@@ -2820,11 +2872,12 @@ fn update_slider_from_pos(
     if snapped == n.props.value {
         return (true, None);
     }
-    damage.add(n.visible_rect, screen);
+    let key = n.key;
+    damage.add(tree.screen_visible_rect(slot), screen);
     (
         true,
         Some(UiAction {
-            key: n.key,
+            key,
             kind: ActionKind::SetValue(snapped),
         }),
     )
@@ -2842,7 +2895,7 @@ fn activate_if_hit_on_up(
     }
     let was_pressed = tree.nodes[slot as usize].pressed;
     tree.nodes[slot as usize].pressed = false;
-    damage.add(tree.nodes[slot as usize].visible_rect, screen);
+    damage.add(tree.screen_visible_rect(slot), screen);
 
     if was_pressed
         && tree.is_effectively_enabled_and_visible(slot)
@@ -2868,7 +2921,10 @@ fn apply_scroll_drag(
 ) {
     let sv = &tree.nodes[scroll_slot as usize];
     let max_scroll = sv.scroll_limit().unwrap_or(0);
-    let new_offset = desired_offset.clamp(0, max_scroll);
+    let new_offset = desired_offset.clamp(
+        -(i32::from(u16::MAX)),
+        max_scroll.saturating_add(i32::from(u16::MAX)),
+    );
     if new_offset != sv.scroll_y {
         scroll_log.record(scroll_slot, sv.scroll_y);
         if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
@@ -3223,9 +3279,14 @@ fn resolve_drag_owner(
                 && (idx == start_slot || tree.nodes[prev_child as usize].kind == NodeKind::Tab));
         if is_matching_scroll {
             nearest_scroll.get_or_insert(idx);
+            let eff_delta = if horizontal && node.props.is_rtl() {
+                -axis_delta
+            } else {
+                axis_delta
+            };
             if let Some(limit) = node.scroll_limit()
-                && ((axis_delta > 0 && node.scroll_y > 0)
-                    || (axis_delta < 0 && node.scroll_y < limit))
+                && ((eff_delta > 0 && node.scroll_y > 0)
+                    || (eff_delta < 0 && node.scroll_y < limit))
             {
                 return Some(DragOwner::Scroll(idx));
             }

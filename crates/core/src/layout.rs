@@ -307,13 +307,26 @@ fn resolve_anchor_rect(
     outer_w: u32,
     outer_h: u32,
     spec: crate::part_style::AnchorSpec,
+    rtl: bool,
 ) -> (i32, i32) {
     use crate::part_style::AnchorPlacement;
     let gap = i32::from(spec.gap);
     let mw = outer_w as i32;
     let mh = outer_h as i32;
-    let place = |p: AnchorPlacement| -> (i32, i32) {
+    let mirror = |p: AnchorPlacement| -> AnchorPlacement {
+        if !rtl {
+            return p;
+        }
         match p {
+            AnchorPlacement::BottomStart => AnchorPlacement::BottomEnd,
+            AnchorPlacement::BottomEnd => AnchorPlacement::BottomStart,
+            AnchorPlacement::TopStart => AnchorPlacement::TopEnd,
+            AnchorPlacement::TopEnd => AnchorPlacement::TopStart,
+            other => other,
+        }
+    };
+    let place = |p: AnchorPlacement| -> (i32, i32) {
+        match mirror(p) {
             AnchorPlacement::BottomStart => (
                 anchor.x,
                 anchor.y.saturating_add(anchor.h as i32).saturating_add(gap),
@@ -451,6 +464,7 @@ fn layout_portal_overlays(
                 outer_w,
                 outer_h,
                 spec,
+                cn.props.is_rtl(),
             ))
         });
         #[cfg(not(feature = "overlays"))]
@@ -468,6 +482,7 @@ fn layout_portal_overlays(
                 false,
                 parent_align,
                 cn.props.stack_align(),
+                cn.props.is_rtl(),
             )
         });
         let base = Rect::new(
@@ -650,7 +665,11 @@ fn measure_leaf(
     let height_prop = n.props.height_len();
     let text_ref = n.props.text();
     let font = n.props.font();
-    let prop_align = n.props.text_align();
+    let prop_align = if matches!(kind, NodeKind::Label) {
+        n.props.effective_text_align()
+    } else {
+        n.props.text_align()
+    };
     let measure_align = if matches!(width_prop, Length::Content) {
         TextAlign::Start
     } else {
@@ -741,10 +760,17 @@ fn measure_leaf(
         {
             let part = tree.part_styles.get(usize::from(slot));
             let avail_w = resolve_axis_max(width_prop, c.max_w);
+            let rtl = tree.nodes[usize::from(slot)].props.is_rtl();
             let (icon_w, icon_gap, icon_pos) = if icon != IconKind::None {
                 let sz = u32::from(part.icon_size().unwrap_or(BUTTON_ICON_SIZE as u8));
                 let gp = u32::from(part.icon_gap().unwrap_or(BUTTON_ICON_GAP as u8));
-                (sz, gp, part.icon_pos().unwrap_or(IconPosition::Left))
+                (
+                    sz,
+                    gp,
+                    part.icon_pos()
+                        .unwrap_or(IconPosition::Leading)
+                        .resolve(rtl),
+                )
             } else {
                 (0, 0, IconPosition::Left)
             };
@@ -2126,7 +2152,7 @@ fn arrange_custom_children(
     prev_rect: Rect,
     content: Rect,
     measurer: Option<&dyn TextMeasurer>,
-) {
+) -> bool {
     let first_child = tree.nodes[slot as usize].first_child;
     let behavior_layout = {
         let part = tree.part_styles.get(usize::from(slot));
@@ -2143,7 +2169,7 @@ fn arrange_custom_children(
                 tree.nodes[idx as usize].layout_rect.translate(dx, dy);
             ch = next_visible_sibling(tree, idx);
         }
-        return;
+        return true;
     }
     let mut child_sizes = [Size::zero(); MAX_CUSTOM_CHILDREN];
     let mut out_rects = [Rect::ZERO; MAX_CUSTOM_CHILDREN];
@@ -2177,6 +2203,7 @@ fn arrange_custom_children(
     for i in 0..count {
         tree.nodes[child_slots[i] as usize].ink_rect = out_rects[i].translate(content.x, content.y);
     }
+    false
 }
 
 fn stack_child_origin(
@@ -2186,6 +2213,7 @@ fn stack_child_origin(
     is_modal: bool,
     parent_align: Align,
     child_align: StackAlign,
+    rtl: bool,
 ) -> (i32, i32) {
     if is_modal && child_align == StackAlign::TopStart {
         return (
@@ -2194,14 +2222,36 @@ fn stack_child_origin(
         );
     }
     if child_align == StackAlign::TopStart {
-        let ax = match parent_align {
+        let phys_align = if rtl {
+            match parent_align {
+                Align::Start => Align::End,
+                Align::End => Align::Start,
+                other => other,
+            }
+        } else {
+            parent_align
+        };
+        let ax = match phys_align {
             Align::Center => content.x + ((content.w.saturating_sub(cw)) / 2) as i32,
             Align::End => content.x + content.w.saturating_sub(cw) as i32,
             _ => content.x,
         };
         (ax, content.y)
     } else {
-        let x = match child_align {
+        let eff_align = if rtl {
+            match child_align {
+                StackAlign::TopStart => StackAlign::TopEnd,
+                StackAlign::TopEnd => StackAlign::TopStart,
+                StackAlign::CenterStart => StackAlign::CenterEnd,
+                StackAlign::CenterEnd => StackAlign::CenterStart,
+                StackAlign::BottomStart => StackAlign::BottomEnd,
+                StackAlign::BottomEnd => StackAlign::BottomStart,
+                other => other,
+            }
+        } else {
+            child_align
+        };
+        let x = match eff_align {
             StackAlign::TopStart | StackAlign::CenterStart | StackAlign::BottomStart => content.x,
             StackAlign::TopCenter | StackAlign::Center | StackAlign::BottomCenter => {
                 content.x + ((content.w as i32 - cw as i32) / 2)
@@ -2210,7 +2260,7 @@ fn stack_child_origin(
                 content.x + (content.w as i32 - cw as i32)
             }
         };
-        let y = match child_align {
+        let y = match eff_align {
             StackAlign::TopStart | StackAlign::TopCenter | StackAlign::TopEnd => content.y,
             StackAlign::CenterStart | StackAlign::Center | StackAlign::CenterEnd => {
                 content.y + ((content.h as i32 - ch as i32) / 2)
@@ -2289,9 +2339,11 @@ struct ArrangeDepthFrame {
     slot: u16,
     phase: u8,
     is_modal: bool,
+    custom_shifted: bool,
     next_child: SlotLink,
     rect_or_content: Rect,
     clip: Rect,
+    hard_clip: Rect,
     cursor: i64,
     remaining: u32,
     w_total: u32,
@@ -2310,9 +2362,11 @@ impl ArrangeDepthFrame {
         slot: 0,
         phase: 0,
         is_modal: false,
+        custom_shifted: false,
         next_child: SlotLink::NONE,
         rect_or_content: Rect::ZERO,
         clip: Rect::ZERO,
+        hard_clip: Rect::ZERO,
         cursor: 0,
         remaining: 0,
         w_total: 1,
@@ -2345,6 +2399,7 @@ fn arrange_iterative(
         phase: 0,
         rect_or_content: start_rect,
         clip: start_clip,
+        hard_clip: start_clip,
         ..ArrangeDepthFrame::EMPTY
     };
     sp += 1;
@@ -2371,9 +2426,27 @@ fn arrange_iterative(
             let prev_rect = tree.nodes[slot as usize].layout_rect;
             let prev_content_h = tree.nodes[slot as usize].content_height;
             let rect = frame.rect_or_content;
+            let style = tree.pools.effects.get(slot as usize);
+            let has_transform_layer = style
+                .layer()
+                .is_some_and(|l| l.scale_permille != 1000 || l.projection.0 != 0);
+            let has_mask_clip = style
+                .composition
+                .is_some_and(|c| !matches!(c.mask, crate::composition::Mask::Opaque))
+                || {
+                    #[cfg(feature = "surfaces")]
+                    {
+                        style.reveal.is_some()
+                    }
+                    #[cfg(not(feature = "surfaces"))]
+                    {
+                        false
+                    }
+                };
             let own_clip = match kind {
                 NodeKind::Root | NodeKind::Modal => screen,
                 NodeKind::ScrollY | NodeKind::ScrollX => frame.clip.intersect(rect),
+                _ if tree.nodes[slot as usize].props.unbounded_clip() => frame.hard_clip,
                 _ => frame.clip,
             };
 
@@ -2383,7 +2456,6 @@ fn arrange_iterative(
             let gap = tree.nodes[slot as usize].props.gap;
 
             {
-                let style = tree.pools.effects.get(slot as usize);
                 let part = tree.pools.part_styles.get(slot as usize);
                 #[cfg(feature = "interactions")]
                 let paint_overflow = tree.pools.layout_extras.paint_overflow(slot as usize);
@@ -2406,15 +2478,26 @@ fn arrange_iterative(
                 continue;
             }
 
-            let child_clip = match kind {
-                NodeKind::Root | NodeKind::Modal => screen,
-                NodeKind::ScrollY | NodeKind::ScrollX => own_clip,
-                _ => own_clip.intersect(rect.inset(
-                    border_width,
-                    border_width,
-                    border_width,
-                    border_width,
-                )),
+            let inner_box = rect.inset(border_width, border_width, border_width, border_width);
+            let (child_clip, child_hard_clip) = if has_transform_layer {
+                (inner_box, inner_box)
+            } else if matches!(kind, NodeKind::Root | NodeKind::Modal) {
+                if tree.nodes[slot as usize].props.clip_children() || has_mask_clip {
+                    let c = screen.intersect(inner_box);
+                    (c, c)
+                } else {
+                    (screen, screen)
+                }
+            } else if matches!(
+                kind,
+                NodeKind::ScrollY | NodeKind::ScrollX | NodeKind::TabBar
+            ) || tree.nodes[slot as usize].props.clip_children()
+                || has_mask_clip
+            {
+                let c = own_clip.intersect(inner_box);
+                (c, c)
+            } else {
+                (own_clip.intersect(inner_box), frame.hard_clip)
             };
             let content = rect.inset(
                 padding.left as u32,
@@ -2525,13 +2608,19 @@ fn arrange_iterative(
                         0
                     };
 
+                    let rtl = tree.nodes[slot as usize].props.is_rtl();
                     stack[top].phase = 1;
                     stack[top].next_child = first_visible_child(tree, first_child)
                         .and_then(SlotLink::from_slot_u16)
                         .unwrap_or(SlotLink::NONE);
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
-                    stack[top].cursor = justify_cursor;
+                    stack[top].hard_clip = child_hard_clip;
+                    stack[top].cursor = if is_row && rtl {
+                        content.w as i64 - justify_cursor
+                    } else {
+                        justify_cursor
+                    };
                     stack[top].remaining = remaining;
                     stack[top].w_total = w_total;
                     stack[top].rem_left = rem_left;
@@ -2569,17 +2658,38 @@ fn arrange_iterative(
                     total_main = total_main.saturating_add(gap_total);
                     tree.nodes[slot as usize].content_height = total_main;
                     let max_scroll = tree.nodes[slot as usize].scroll_limit().unwrap_or(0);
-                    let scroll_off = tree.nodes[slot as usize].scroll_y.clamp(0, max_scroll);
+                    let bounce = tree.nodes[slot as usize]
+                        .props
+                        .scroll_policy()
+                        .map_or(0, |p| i32::from(p.bounce_px));
+                    let scroll_off = if measurer.is_none() {
+                        tree.nodes[slot as usize]
+                            .scroll_y
+                            .clamp(-65535, max_scroll.saturating_add(65535))
+                    } else {
+                        tree.nodes[slot as usize]
+                            .scroll_y
+                            .clamp(-bounce, max_scroll.saturating_add(bounce))
+                    };
                     tree.nodes[slot as usize].scroll_y = scroll_off;
 
+                    let rtl = tree.nodes[slot as usize].props.is_rtl();
                     stack[top].phase = 1;
                     stack[top].next_child = first_visible_child(tree, first_child)
                         .and_then(SlotLink::from_slot_u16)
                         .unwrap_or(SlotLink::NONE);
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
-                    let base_origin = if is_x { content.x } else { content.y };
-                    stack[top].cursor = (base_origin as i64) - (scroll_off as i64);
+                    stack[top].hard_clip = child_hard_clip;
+                    stack[top].cursor = if is_x {
+                        if rtl {
+                            content.x as i64 + content.w as i64 + scroll_off as i64
+                        } else {
+                            content.x as i64 - scroll_off as i64
+                        }
+                    } else {
+                        content.y as i64 - scroll_off as i64
+                    };
                 }
                 NodeKind::Grid if HAS_GRID => {
                     stack[top].phase = 1;
@@ -2588,6 +2698,7 @@ fn arrange_iterative(
                         .unwrap_or(SlotLink::NONE);
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
+                    stack[top].hard_clip = child_hard_clip;
                     stack[top].cursor = 0;
                     stack[top].grid_cols = tree.nodes[slot as usize].props.grid_cols().max(1);
                     stack[top].grid_col = 0;
@@ -2601,6 +2712,7 @@ fn arrange_iterative(
                         .unwrap_or(SlotLink::NONE);
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
+                    stack[top].hard_clip = child_hard_clip;
                 }
                 NodeKind::Wrap if HAS_WRAP => {
                     stack[top].phase = 1;
@@ -2609,6 +2721,7 @@ fn arrange_iterative(
                         .unwrap_or(SlotLink::NONE);
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
+                    stack[top].hard_clip = child_hard_clip;
                     stack[top].cursor = 0;
                     stack[top].remaining = 0;
                     stack[top].w_total = 0;
@@ -2625,15 +2738,18 @@ fn arrange_iterative(
                         .unwrap_or(SlotLink::NONE);
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
+                    stack[top].hard_clip = child_hard_clip;
                 }
                 NodeKind::CustomContainer if HAS_CUSTOM_CONTAINER => {
-                    arrange_custom_children(tree, slot, prev_rect, content, measurer);
+                    let shifted = arrange_custom_children(tree, slot, prev_rect, content, measurer);
                     stack[top].phase = 1;
+                    stack[top].custom_shifted = shifted;
                     stack[top].next_child = first_visible_child(tree, first_child)
                         .and_then(SlotLink::from_slot_u16)
                         .unwrap_or(SlotLink::NONE);
                     stack[top].rect_or_content = content;
                     stack[top].clip = child_clip;
+                    stack[top].hard_clip = child_hard_clip;
                 }
                 _ => {
                     sp -= 1;
@@ -2650,6 +2766,7 @@ fn arrange_iterative(
 
             let kind = tree.nodes[slot as usize].kind.layout_kind();
             let align_cross = tree.nodes[slot as usize].props.align_cross();
+            let rtl = tree.nodes[slot as usize].props.is_rtl();
             let gap = tree.nodes[slot as usize].props.gap as i64;
             let content = frame.rect_or_content;
             let child_clip = frame.clip;
@@ -2709,7 +2826,16 @@ fn arrange_iterative(
                         };
                         (bc, bc.saturating_add(m_cross))
                     };
-                    let cross_off: i64 = match align_cross {
+                    let eff_align_cross = if !is_row && rtl {
+                        match align_cross {
+                            Align::Start => Align::End,
+                            Align::End => Align::Start,
+                            other => other,
+                        }
+                    } else {
+                        align_cross
+                    };
+                    let cross_off: i64 = match eff_align_cross {
                         Align::Start | Align::Stretch => 0,
                         #[cfg(feature = "layout-plus")]
                         Align::Baseline if is_row => {
@@ -2730,10 +2856,13 @@ fn arrange_iterative(
                     .max(0);
 
                     let rect = if is_row {
+                        let rx = if rtl {
+                            content.x as i64 + frame.cursor - outer_main as i64 + i64::from(m.left)
+                        } else {
+                            content.x as i64 + frame.cursor + i64::from(m.left)
+                        };
                         Rect::new(
-                            (content.x as i64 + frame.cursor + i64::from(m.left))
-                                .clamp(i32::MIN as i64, i32::MAX as i64)
-                                as i32,
+                            rx.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                             (content.y as i64 + cross_off + i64::from(m.top))
                                 .clamp(i32::MIN as i64, i32::MAX as i64)
                                 as i32,
@@ -2762,7 +2891,12 @@ fn arrange_iterative(
                     } else {
                         vertical_gap_after(tree, ch, gap.max(0) as u32) as i64
                     };
-                    stack[top].cursor += outer_main as i64 + step_gap + step_extra as i64;
+                    let step = outer_main as i64 + step_gap + step_extra as i64;
+                    if is_row && rtl {
+                        stack[top].cursor -= step;
+                    } else {
+                        stack[top].cursor += step;
+                    }
                     rect
                 }
                 NodeKind::ScrollY if HAS_SCROLL => {
@@ -2778,7 +2912,16 @@ fn arrange_iterative(
                     };
                     let cw = outer_w.saturating_sub(m.horizontal());
                     let ch_h = cn.measured_size.height;
-                    let cx = match align_cross {
+                    let eff_cross = if rtl {
+                        match align_cross {
+                            Align::Start => Align::End,
+                            Align::End => Align::Start,
+                            other => other,
+                        }
+                    } else {
+                        align_cross
+                    };
+                    let cx = match eff_cross {
                         Align::Center => {
                             content.x + ((content.w.saturating_sub(outer_w)) / 2) as i32
                         }
@@ -2834,6 +2977,7 @@ fn arrange_iterative(
                     };
                     let ch_h = outer_h.saturating_sub(m.vertical());
                     let cw = cn.measured_size.width;
+                    let outer_w = cw.saturating_add(m.horizontal());
                     let cy = match align_cross {
                         Align::Center => {
                             content.y + ((content.h.saturating_sub(outer_h)) / 2) as i32
@@ -2841,14 +2985,23 @@ fn arrange_iterative(
                         Align::End => content.y + content.h.saturating_sub(outer_h) as i32,
                         _ => content.y,
                     };
+                    let rx = if rtl {
+                        frame.cursor - outer_w as i64 + i64::from(m.left)
+                    } else {
+                        frame.cursor + i64::from(m.left)
+                    };
                     let rect = Rect::new(
-                        (frame.cursor + i64::from(m.left)).clamp(i32::MIN as i64, i32::MAX as i64)
-                            as i32,
+                        rx.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                         cy.saturating_add(i32::from(m.top)),
                         cw,
                         ch_h,
                     );
-                    stack[top].cursor += cw as i64 + m.horizontal() as i64 + gap;
+                    let step = outer_w as i64 + gap;
+                    if rtl {
+                        stack[top].cursor -= step;
+                    } else {
+                        stack[top].cursor += step;
+                    }
                     rect
                 }
                 NodeKind::Grid if HAS_GRID => {
@@ -2884,10 +3037,16 @@ fn arrange_iterative(
                         _ => 0,
                     };
                     let ch_h = cn.measured_size.height;
+                    let raw_x = col_x
+                        .saturating_add(i32::from(m.left))
+                        .saturating_add(align_x);
+                    let x = if rtl {
+                        content.x + (content.w as i32 - (raw_x - content.x) - cw as i32)
+                    } else {
+                        raw_x
+                    };
                     let rect = Rect::new(
-                        col_x
-                            .saturating_add(i32::from(m.left))
-                            .saturating_add(align_x),
+                        x,
                         (content.y as i64 + frame.cursor + i64::from(m.top))
                             .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                         cw,
@@ -2927,11 +3086,17 @@ fn arrange_iterative(
                         rh = 0;
                     }
                     let x_off = if rx > 0 { rx.saturating_add(gap_h) } else { 0 };
+                    let raw_x = content
+                        .x
+                        .saturating_add(x_off as i32)
+                        .saturating_add(i32::from(m.left));
+                    let x = if rtl {
+                        content.x + (content.w as i32 - (raw_x - content.x) - cw as i32)
+                    } else {
+                        raw_x
+                    };
                     let rect = Rect::new(
-                        content
-                            .x
-                            .saturating_add(x_off as i32)
-                            .saturating_add(i32::from(m.left)),
+                        x,
                         (content.y as i64 + ry + i64::from(m.top))
                             .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                         cw,
@@ -2976,6 +3141,7 @@ fn arrange_iterative(
                         frame.is_modal,
                         align_cross,
                         child_align,
+                        rtl,
                     );
                     Rect::new(
                         cx.saturating_add(i32::from(m.left)),
@@ -2987,18 +3153,21 @@ fn arrange_iterative(
             };
 
             let child_extra = tree.layout_extras.get(ch as usize);
-            let child_rect = child_extra
-                .motion
-                .arrange(child_extra.fit_slot(child_rect), content);
-            let child_rect = if !child_rect.is_empty()
-                && (child_extra.offset_x != 0 || child_extra.offset_y != 0)
-            {
-                child_rect.translate(
-                    i32::from(child_extra.offset_x),
-                    i32::from(child_extra.offset_y),
-                )
-            } else {
+            let child_rect = if frame.custom_shifted {
                 child_rect
+            } else {
+                let arranged = child_extra
+                    .motion
+                    .arrange(child_extra.fit_slot(child_rect), content);
+                if !arranged.is_empty() && (child_extra.offset_x != 0 || child_extra.offset_y != 0)
+                {
+                    arranged.translate(
+                        i32::from(child_extra.offset_x),
+                        i32::from(child_extra.offset_y),
+                    )
+                } else {
+                    arranged
+                }
             };
 
             if sp < stack.len() {
@@ -3019,11 +3188,17 @@ fn arrange_iterative(
                 } else {
                     child_clip
                 };
+                let eff_hard_clip = if kind == NodeKind::TabBar {
+                    eff_clip
+                } else {
+                    frame.hard_clip
+                };
                 stack[sp] = ArrangeDepthFrame {
                     slot: ch,
                     phase: 0,
                     rect_or_content: child_rect,
                     clip: eff_clip,
+                    hard_clip: eff_hard_clip,
                     ..ArrangeDepthFrame::EMPTY
                 };
                 sp += 1;

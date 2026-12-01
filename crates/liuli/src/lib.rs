@@ -65,8 +65,9 @@ pub mod prelude {
     pub use liuli_core::focus::hit_test_interactive;
     pub use liuli_core::geometry::{Rect, Rotation, rgb565_to_u16, u16_to_rgb565};
     pub use liuli_core::i18n::{
-        LocaleId, LocaleTable, PluralForm, TemplateDisplay, TextKey, format_template, plural_cjk,
-        plural_en,
+        LocaleId, LocaleTable, PluralForm, TemplateDisplay, TextKey, format_template,
+        locale_layout_dir, plural_ar, plural_cjk, plural_en, plural_for_locale, plural_fr,
+        plural_slavic,
     };
     pub use liuli_core::input::TextInput;
     pub use liuli_core::input::{
@@ -94,7 +95,7 @@ pub mod prelude {
     };
     pub use liuli_core::view::{
         Align, App, Change, Children, EdgeInsets, EllipsisMode, FocusRingStyle, FocusScope, FontId,
-        IconKind, Justify, Key, Length, MotionState, NodeKind, NodeProps, OverlayPolicy,
+        IconKind, Justify, Key, LayoutDir, Length, MotionState, NodeKind, NodeProps, OverlayPolicy,
         PageRestore, PaintMode, PressFeedback, SampleRing, ScrollAxis, ScrollPolicy, ScrollUpdate,
         StackAlign, StateMotion, StateMotionMask, StoredProps, SubpixelOrder, TextAlign, TextGamma,
         TextRef, TextStyleFlags, ViewBuilder, WrapMode,

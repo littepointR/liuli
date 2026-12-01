@@ -269,7 +269,10 @@ impl RetainedNode {
         clip: Rect,
     ) -> crate::composition::FocusOutline {
         use crate::composition::{FocusOutline, FocusTarget, body_outline};
-        let clip = if style.layer().is_some_and(|l| l.projection.0 != 0) {
+        let clip = if style
+            .layer()
+            .is_some_and(|l| l.projection.0 != 0 || l.scale_permille != 1000)
+        {
             clip.intersect(self.layout_rect)
         } else {
             clip
@@ -490,22 +493,27 @@ impl RetainedNode {
             .clamp(min_thumb, track_len as u64) as u32;
         let max_scroll = self.content_height.saturating_sub(vp_extent).max(1);
         let thumb_travel = track_len.saturating_sub(thumb_len);
-        let thumb_pos =
-            2 + ((thumb_travel as u64 * (self.scroll_y.max(0) as u64)) / max_scroll as u64) as i32;
+        let clamped_off = self.scroll_y.clamp(0, max_scroll as i32) as u64;
+        let thumb_pos = 2 + ((thumb_travel as u64 * clamped_off) / max_scroll as u64) as i32;
         Some(if is_x {
+            let x = if self.props.is_rtl() {
+                rect.x + rect.w as i32 - thumb_pos - thumb_len as i32
+            } else {
+                rect.x + thumb_pos
+            };
             Rect::new(
-                rect.x + thumb_pos,
+                x,
                 rect.y + rect.h as i32 - (sb_thick as i32 + 1),
                 thumb_len,
                 sb_thick,
             )
         } else {
-            Rect::new(
-                rect.x + rect.w as i32 - (sb_thick as i32 + 1),
-                rect.y + thumb_pos,
-                sb_thick,
-                thumb_len,
-            )
+            let x = if self.props.is_rtl() {
+                rect.x + 1
+            } else {
+                rect.x + rect.w as i32 - (sb_thick as i32 + 1)
+            };
+            Rect::new(x, rect.y + thumb_pos, sb_thick, thumb_len)
         })
     }
 

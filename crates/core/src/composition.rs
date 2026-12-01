@@ -621,15 +621,31 @@ impl FocusOutline {
             corners = None;
             smooth = false;
         }
-        let clearance = (body.left64() - clip.left64())
-            .min(body.top64() - clip.top64())
-            .min(clip.right64() - body.right64())
-            .min(clip.bottom64() - body.bottom64());
-        let outer = clearance.clamp(0, i64::from(ring.offset.min(7))) as u8;
-        let bounds = if body.is_empty() {
-            body
+        let max_off = i64::from(ring.offset.min(7));
+        let (outer, bounds) = if body.is_empty() {
+            (0u8, body)
+        } else if r > 0 || corners.is_some() {
+            let clearance = (body.left64() - clip.left64())
+                .min(body.top64() - clip.top64())
+                .min(clip.right64() - body.right64())
+                .min(clip.bottom64() - body.bottom64());
+            let d = clearance.clamp(0, max_off) as u8;
+            (d, body.expand(u32::from(d)))
         } else {
-            body.expand(u32::from(outer))
+            let ext_l = (body.left64() - clip.left64()).clamp(0, max_off) as u32;
+            let ext_t = (body.top64() - clip.top64()).clamp(0, max_off) as u32;
+            let ext_r = (clip.right64() - body.right64()).clamp(0, max_off) as u32;
+            let ext_b = (clip.bottom64() - body.bottom64()).clamp(0, max_off) as u32;
+            let d = ext_l.max(ext_t).max(ext_r).max(ext_b) as u8;
+            (
+                d,
+                Rect::new(
+                    body.x - ext_l as i32,
+                    body.y - ext_t as i32,
+                    body.w + ext_l + ext_r,
+                    body.h + ext_t + ext_b,
+                ),
+            )
         };
         Self {
             shape,

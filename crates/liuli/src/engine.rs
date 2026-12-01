@@ -186,6 +186,7 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
     #[cfg(all(feature = "multitouch", liuli_pointer))]
     pair: liuli_enhanced::gestures::TouchPair,
     has_committed_once: bool,
+    used_external_font: bool,
     input_profile: InputProfile,
     active_page: u8,
     last_content_focus: Option<Key>,
@@ -347,6 +348,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             #[cfg(all(feature = "multitouch", liuli_pointer))]
             pair: Default::default(),
             has_committed_once: false,
+            used_external_font: false,
             animation_wake: [NextWakeup::OnEvent;
                 (liuli_core::capacity::SCROLL || liuli_core::capacity::MAX_ANIMATIONS > 0) as usize],
             scroll: crate::scroll::TouchScroll::default(),
@@ -880,7 +882,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     let is_hovered = hovered_slot == Some(s);
                     if animation.sync_state(is_focused, is_hovered, now) {
                         if A::animation_paints_only(key) {
-                            let vr = tree.nodes[s as usize].visible_rect;
+                            let vr = tree.screen_visible_rect(s as u16);
                             repaint = Some(repaint.map_or(vr, |old| old.union(vr)));
                         } else {
                             changed = true;
@@ -891,16 +893,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 if due == NextWakeup::OnEvent {
                     return;
                 }
-                if let Some(node) = slot.map(|s| &tree.nodes[s as usize]) {
+                if let Some(s) = slot {
                     let ready =
                         due == NextWakeup::Now || matches!(due, NextWakeup::At(t) if t <= now);
                     let next = if advance && ready {
                         if animation.advance(now) {
                             if A::animation_paints_only(key) {
-                                repaint =
-                                    Some(repaint.map_or(node.visible_rect, |old| {
-                                        old.union(node.visible_rect)
-                                    }));
+                                let vr = tree.screen_visible_rect(s as u16);
+                                repaint = Some(repaint.map_or(vr, |old| old.union(vr)));
                             } else {
                                 changed = true;
                             }
@@ -1076,7 +1076,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     self.scroll
                         .controller::<A>(&mut self.model, node.id(idx as u16), node.key)
             {
-                let offset = controller.offset().saturating_add(origin).clamp(0, limit);
+                let b = i32::from(controller.bounce_px);
+                let offset = controller
+                    .offset()
+                    .saturating_add(origin)
+                    .clamp(-b, limit.saturating_add(b));
                 if offset != node.scroll_y {
                     self.storage.cand_damage.add(node.visible_rect, self.screen);
                     cand_tree.nodes[idx].scroll_y = offset;
@@ -2335,6 +2339,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 self.storage.cand_damage.clear();
                 if let Some(dirty) = repaint {
                     self.storage.cand_damage.add(dirty, self.screen);
+                    self.storage.trees[self.storage.active_tree_idx as usize]
+                        .expand_effect_damage(&mut self.storage.cand_damage, self.screen);
                 }
                 match self.commit_commands(true, Some(now)) {
                     Ok(()) => any_change = true,
@@ -2602,6 +2608,23 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     /// Presents damaged bands with an injected [`FontProvider`] and [`DrawAccel`].
+    fn sync_font_layer_cache(&mut self, external: bool) {
+        if self.used_external_font != external || external {
+            self.used_external_font = external;
+            #[cfg(feature = "layers")]
+            {
+                let active_c_idx = self.storage.active_cmd_idx as usize;
+                if let Some(layers) = self.storage.cmds[active_c_idx].layers.as_mut() {
+                    for layer in layers {
+                        layer.group.get_mut().ready = false;
+                        layer.retained = Rect::ZERO;
+                        layer.backdrop.get_mut().clear = None;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn present_with_font_accel<S: DisplaySink + ?Sized, P: liuli_text::FontProvider>(
         &mut self,
         sink: &mut S,
@@ -2612,6 +2635,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if self.is_dma_busy() {
             return Err(PresentError::DmaBusy.into());
         }
+        self.sync_font_layer_cache(true);
         let active_t_idx = self.storage.active_tree_idx as usize;
         let active_c_idx = self.storage.active_cmd_idx as usize;
 
@@ -2643,6 +2667,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if self.is_dma_busy() {
             return Err(PresentError::DmaBusy.into());
         }
+        self.sync_font_layer_cache(false);
         let active_t_idx = self.storage.active_tree_idx as usize;
         let active_c_idx = self.storage.active_cmd_idx as usize;
 
@@ -2674,6 +2699,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if self.is_dma_busy() {
             return Err(PresentError::DmaBusy);
         }
+        self.sync_font_layer_cache(false);
         let active_t_idx = self.storage.active_tree_idx as usize;
         let active_c_idx = self.storage.active_cmd_idx as usize;
         let ctx = PresentContext {
@@ -2752,6 +2778,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if self.is_dma_busy() {
             return Err(PresentError::DmaBusy.into());
         }
+        self.sync_font_layer_cache(false);
         let active_t_idx = self.storage.active_tree_idx as usize;
         let active_c_idx = self.storage.active_cmd_idx as usize;
 

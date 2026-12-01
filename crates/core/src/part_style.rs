@@ -253,6 +253,31 @@ pub enum IconPosition {
     Right = 1,
     Top = 2,
     Bottom = 3,
+    Leading = 4,
+    Trailing = 5,
+}
+
+impl IconPosition {
+    #[inline]
+    pub const fn resolve(self, rtl: bool) -> Self {
+        match self {
+            Self::Leading => {
+                if rtl {
+                    Self::Right
+                } else {
+                    Self::Left
+                }
+            }
+            Self::Trailing => {
+                if rtl {
+                    Self::Left
+                } else {
+                    Self::Right
+                }
+            }
+            other => other,
+        }
+    }
 }
 
 const HAS_TRACK_COLOR: u32 = 1 << 0;

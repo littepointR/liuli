@@ -167,6 +167,7 @@ impl BarLayout {
         prev_overflow: u32,
     ) {
         let bar = &tree.nodes[slot as usize];
+        let rtl = bar.props.is_rtl();
         let tools_h = self.tools_rows * (self.tools_height + self.gap);
         let tabs_y = content.y
             + tools_h as i32
@@ -254,17 +255,33 @@ impl BarLayout {
                     w,
                     self.tab_height,
                 );
+                let rect = if rtl {
+                    Rect::new(
+                        viewport.x + (viewport.w as i32 - (rect.x - viewport.x) - rect.w as i32),
+                        rect.y,
+                        rect.w,
+                        rect.h,
+                    )
+                } else {
+                    rect
+                };
                 let m = extra.margin;
                 let rect = rect.inset(m.left.into(), m.top.into(), m.right.into(), m.bottom.into());
                 let rect = extra.fit_slot(rect);
                 if is_checked_tab {
+                    let (scrolled_rect, lp_w, rp_w) = if rtl {
+                        (rect.translate(offset, 0), next_tab_w, prev_tab_w)
+                    } else {
+                        (rect.translate(-offset, 0), prev_tab_w, next_tab_w)
+                    };
                     let delta = reveal_offset_with_peek(
                         viewport,
-                        rect.translate(-offset, 0),
-                        compute_peek(prev_tab_w, viewport.w),
-                        compute_peek(next_tab_w, viewport.w),
+                        scrolled_rect,
+                        compute_peek(lp_w, viewport.w),
+                        compute_peek(rp_w, viewport.w),
                     );
-                    offset = (offset + delta).clamp(0, overflow as i32);
+                    let signed_delta = if rtl { -delta } else { delta };
+                    offset = (offset + signed_delta).clamp(0, overflow as i32);
                 }
                 prev_tab_w = w;
                 n.ink_rect = rect;
@@ -293,12 +310,20 @@ impl BarLayout {
                     )
                 };
                 let m = extra.margin;
-                n.ink_rect = Rect::new(x, y, size.width, size.height).inset(
-                    m.left.into(),
-                    m.top.into(),
-                    m.right.into(),
-                    m.bottom.into(),
-                );
+                let tool_rect = Rect::new(x, y, size.width, size.height);
+                let tool_rect = if rtl {
+                    Rect::new(
+                        content.x
+                            + (content.w as i32 - (tool_rect.x - content.x) - tool_rect.w as i32),
+                        tool_rect.y,
+                        tool_rect.w,
+                        tool_rect.h,
+                    )
+                } else {
+                    tool_rect
+                };
+                n.ink_rect =
+                    tool_rect.inset(m.left.into(), m.top.into(), m.right.into(), m.bottom.into());
                 n.clip_rect = clip.intersect(n.ink_rect);
             }
         }
@@ -306,12 +331,13 @@ impl BarLayout {
         bar.content_height = bar.layout_rect.w.saturating_add(overflow);
         bar.scroll_y = offset;
         if offset > 0 {
+            let scroll_shift = if rtl { offset } else { -offset };
             let mut child = first_visible_child(tree, tree.nodes[slot as usize].first_child);
             while let Some(i) = child {
                 child = next_visible_sibling(tree, i);
                 let n = &mut tree.nodes[i as usize];
                 if n.kind == NodeKind::Tab {
-                    n.ink_rect = n.ink_rect.translate(-offset, 0);
+                    n.ink_rect = n.ink_rect.translate(scroll_shift, 0);
                 }
             }
         }

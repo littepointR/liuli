@@ -867,6 +867,40 @@ pub(crate) fn effect_ink_bounds(rect: Rect, style: &SurfaceStyle) -> Rect {
 }
 
 impl RetainedTree {
+    /// Screen-space damage rectangle for `slot`, mapping through any ancestor scaled/projected layers.
+    pub fn screen_visible_rect(&self, slot: u16) -> Rect {
+        let idx = usize::from(slot);
+        if idx >= MAX_NODES || !self.nodes[idx].occupied {
+            return Rect::ZERO;
+        }
+        let mut mapped = self.nodes[idx].visible_rect;
+        if self.effects.is_empty() {
+            return mapped;
+        }
+        let self_has_xform = self
+            .effects
+            .get(idx)
+            .layer()
+            .is_some_and(|l| l.scale_permille != 1000 || l.projection.0 != 0);
+        if mapped.is_empty() && !self_has_xform {
+            return Rect::ZERO;
+        }
+        let mut cur = Some(slot);
+        while let Some(anc) = cur {
+            let anc_idx = usize::from(anc);
+            let anc_eff = self.effects.get(anc_idx);
+            if anc_eff
+                .layer()
+                .is_some_and(|l| l.scale_permille != 1000 || l.projection.0 != 0)
+            {
+                mapped = effect_ink_bounds(self.nodes[anc_idx].layout_rect, &anc_eff)
+                    .intersect(self.nodes[anc_idx].clip_rect);
+            }
+            cur = self.nodes[anc_idx].parent.get_u16();
+        }
+        mapped
+    }
+
     /// Propagate local invalidation through effects, including a filter's sampling halo.
     pub fn expand_effect_damage(&self, damage: &mut crate::damage::DamageSet, screen: Rect) {
         if damage.is_empty() || damage.is_full_screen() {
@@ -1020,16 +1054,22 @@ impl RetainedTree {
                 p = layer.unproject(n.layout_rect, p)?;
             }
             #[cfg(feature = "surfaces")]
-            if for_hit && effect.reveal.is_some_and(|(_, _, r)| r == 0) {
+            if for_hit
+                && let Some((cx_pm, cy_pm, r_px)) = effect.reveal
+                && (crate::composition::Mask::Circular {
+                    center_x_permille: cx_pm,
+                    center_y_permille: cy_pm,
+                    radius_px: r_px,
+                })
+                .coverage(n.layout_rect, p)
+                    < 8
+            {
                 return None;
             }
             if for_hit
-                && effect.composition.is_some_and(|c| {
-                    matches!(
-                        c.mask,
-                        crate::composition::Mask::Circular { radius_px: 0, .. }
-                    )
-                })
+                && let Some(comp) = effect.composition
+                && !matches!(comp.mask, crate::composition::Mask::Opaque)
+                && comp.mask.coverage(n.layout_rect, p) < 8
             {
                 return None;
             }

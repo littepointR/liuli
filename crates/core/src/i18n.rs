@@ -10,11 +10,16 @@ pub struct TextKey(pub u16);
 #[repr(transparent)]
 pub struct LocaleId(pub u8);
 
-/// Basic plural category matching integer quantities across embedded UI locales.
+/// CLDR plural categories covering all embedded UI locales.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+#[repr(u8)]
 pub enum PluralForm {
-    One,
-    Other,
+    Zero = 0,
+    One = 1,
+    Two = 2,
+    Few = 3,
+    Many = 4,
+    Other = 5,
 }
 
 #[inline]
@@ -27,8 +32,97 @@ pub const fn plural_en(count: u64) -> PluralForm {
 }
 
 #[inline]
+pub const fn plural_fr(count: u64) -> PluralForm {
+    if count <= 1 {
+        PluralForm::One
+    } else {
+        PluralForm::Other
+    }
+}
+
+#[inline]
+pub const fn plural_slavic(count: u64) -> PluralForm {
+    let mod10 = count % 10;
+    let mod100 = count % 100;
+    if mod10 == 1 && mod100 != 11 {
+        PluralForm::One
+    } else if mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) {
+        PluralForm::Few
+    } else {
+        PluralForm::Many
+    }
+}
+
+#[inline]
+pub const fn plural_ar(count: u64) -> PluralForm {
+    let mod100 = count % 100;
+    match count {
+        0 => PluralForm::Zero,
+        1 => PluralForm::One,
+        2 => PluralForm::Two,
+        _ if mod100 >= 3 && mod100 <= 10 => PluralForm::Few,
+        _ if mod100 >= 11 => PluralForm::Many,
+        _ => PluralForm::Other,
+    }
+}
+
+#[inline]
 pub const fn plural_cjk(_count: u64) -> PluralForm {
     PluralForm::Other
+}
+
+fn primary_subtag_eq_ignore_ascii_case(code: &str, tag: &[u8]) -> bool {
+    let bytes = code.as_bytes();
+    let mut end = 0usize;
+    while end < bytes.len() && bytes[end] != b'-' && bytes[end] != b'_' {
+        end += 1;
+    }
+    end == tag.len() && bytes[..end].eq_ignore_ascii_case(tag)
+}
+
+/// Resolve the CLDR [`PluralForm`] for a BCP-47 / POSIX locale code (e.g. `"ar-SA"`, `"ru_RU"`, `"en-US"`).
+pub fn plural_for_locale(code: &str, count: u64) -> PluralForm {
+    if primary_subtag_eq_ignore_ascii_case(code, b"ar") {
+        plural_ar(count)
+    } else if primary_subtag_eq_ignore_ascii_case(code, b"ru")
+        || primary_subtag_eq_ignore_ascii_case(code, b"uk")
+        || primary_subtag_eq_ignore_ascii_case(code, b"sr")
+        || primary_subtag_eq_ignore_ascii_case(code, b"hr")
+        || primary_subtag_eq_ignore_ascii_case(code, b"bs")
+        || primary_subtag_eq_ignore_ascii_case(code, b"pl")
+    {
+        plural_slavic(count)
+    } else if primary_subtag_eq_ignore_ascii_case(code, b"fr")
+        || primary_subtag_eq_ignore_ascii_case(code, b"pt")
+    {
+        plural_fr(count)
+    } else if primary_subtag_eq_ignore_ascii_case(code, b"zh")
+        || primary_subtag_eq_ignore_ascii_case(code, b"ja")
+        || primary_subtag_eq_ignore_ascii_case(code, b"ko")
+        || primary_subtag_eq_ignore_ascii_case(code, b"vi")
+        || primary_subtag_eq_ignore_ascii_case(code, b"th")
+        || primary_subtag_eq_ignore_ascii_case(code, b"id")
+    {
+        plural_cjk(count)
+    } else {
+        plural_en(count)
+    }
+}
+
+/// Resolve the default [`crate::view::LayoutDir`] for a BCP-47 / POSIX locale code.
+pub fn locale_layout_dir(code: &str) -> crate::view::LayoutDir {
+    if primary_subtag_eq_ignore_ascii_case(code, b"ar")
+        || primary_subtag_eq_ignore_ascii_case(code, b"he")
+        || primary_subtag_eq_ignore_ascii_case(code, b"fa")
+        || primary_subtag_eq_ignore_ascii_case(code, b"ur")
+        || primary_subtag_eq_ignore_ascii_case(code, b"yi")
+        || primary_subtag_eq_ignore_ascii_case(code, b"ps")
+        || primary_subtag_eq_ignore_ascii_case(code, b"dv")
+    {
+        crate::view::LayoutDir::Rtl
+    } else {
+        crate::view::LayoutDir::Ltr
+    }
 }
 
 /// Static compile-time string table for a single locale (`#![no_std]`, zero heap allocation).

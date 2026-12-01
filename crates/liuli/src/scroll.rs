@@ -68,7 +68,11 @@ impl TouchScroll {
                 if motion.is_active() && node.props.scroll_policy().is_some_and(|p| !p.inertia) {
                     motion.settle_immediately(now);
                 }
-                let offset = motion.offset().saturating_add(origin).clamp(0, limit);
+                let b = i32::from(motion.bounce_px);
+                let offset = motion
+                    .offset()
+                    .saturating_add(origin)
+                    .clamp(-b, limit.saturating_add(b));
                 if offset != node.scroll_y {
                     if let Some(msg) = A::on_scroll(model, node.key, offset) {
                         A::update(model, msg, now);
@@ -113,10 +117,12 @@ impl TouchScroll {
             let moved = advance && motion.is_active() && motion.advance(now);
             wake = wake.earlier(motion.next_wakeup(now));
             if moved {
+                let limit = node.scroll_limit().unwrap_or(0);
+                let b = i32::from(motion.bounce_px);
                 let offset = motion
                     .offset()
                     .saturating_add(origin)
-                    .clamp(0, node.scroll_limit().unwrap_or(0));
+                    .clamp(-b, limit.saturating_add(b));
                 changed |= offset != node.scroll_y;
             }
         }
@@ -160,9 +166,12 @@ impl TouchScroll {
                 let policy = node.props.scroll_policy();
                 if let Some(policy) = policy {
                     controller.snap_step = policy.snap_step;
+                    if policy.bounce_px > 0 && controller.bounce_px == 0 {
+                        controller.bounce_px = policy.bounce_px;
+                    }
                 }
-                if controller.offset().saturating_add(origin) != node.scroll_y
-                    || controller.is_overscrolled()
+                if (!controller.is_overscrolled()
+                    && controller.offset().saturating_add(origin) != node.scroll_y)
                     || revealed_tabs.get(idx)
                     || (controller.is_active()
                         && (policy.is_some_and(|p| !p.inertia)
@@ -202,7 +211,9 @@ impl TouchScroll {
             // Align the origin to the snap grid so local and content stops coincide.
             let step = i32::from(policy.snap_step.max(1));
             self.origin = node.scroll_y / step * step;
-            self.native = ScrollPhysics::ZERO.with_snap(policy.snap_step);
+            self.native = ScrollPhysics::ZERO
+                .with_snap(policy.snap_step)
+                .with_bounce(policy.bounce_px);
             self.last_gesture_offset = node.scroll_y;
         } else if self.owner != Some((id, node.key)) {
             return node.scroll_y;
@@ -220,11 +231,25 @@ impl TouchScroll {
             };
             if gesture.phase == ScrollPhase::Begin {
                 motion.set_bounds(-origin, limit - origin);
+                if policy.bounce_px > 0 && motion.bounce_px == 0 {
+                    motion.bounce_px = policy.bounce_px;
+                }
                 motion.set_offset(node.scroll_y - origin);
                 motion.begin_drag(pressed_at);
             }
-            let desired = gesture.offset.clamp(0, limit) - origin;
-            let delta = desired.saturating_sub(motion.offset());
+            let b = i32::from(motion.bounce_px);
+            let cur_pos = motion.offset().saturating_add(origin);
+            let delta = if b > 0
+                && (cur_pos < 0
+                    || cur_pos > limit
+                    || (cur_pos == 0 && step_delta < 0)
+                    || (cur_pos == limit && step_delta > 0))
+            {
+                step_delta
+            } else {
+                let desired = gesture.offset.clamp(-b, limit.saturating_add(b)) - origin;
+                desired.saturating_sub(motion.offset())
+            };
             if gesture.phase == ScrollPhase::Cancel {
                 motion.set_offset(node.scroll_y - origin);
             } else {
@@ -239,7 +264,10 @@ impl TouchScroll {
                     }
                 }
             }
-            return motion.offset().saturating_add(origin).clamp(0, limit);
+            return motion
+                .offset()
+                .saturating_add(origin)
+                .clamp(-b, limit.saturating_add(b));
         }
 
         let prev_off = {
@@ -248,10 +276,17 @@ impl TouchScroll {
             };
             if gesture.phase == ScrollPhase::Begin {
                 motion.set_bounds(-origin, limit - origin);
+                if policy.bounce_px > 0 && motion.bounce_px == 0 {
+                    motion.bounce_px = policy.bounce_px;
+                }
                 motion.set_offset(node.scroll_y - origin);
                 motion.begin_drag(pressed_at);
             }
-            motion.offset().saturating_add(origin).clamp(0, limit)
+            let b = i32::from(motion.bounce_px);
+            motion
+                .offset()
+                .saturating_add(origin)
+                .clamp(-b, limit.saturating_add(b))
         };
         let (axis, viewport_extent, content_extent) = Self::scroll_metrics(node);
         if gesture.phase == ScrollPhase::Cancel {
@@ -299,7 +334,12 @@ impl TouchScroll {
         let unconsumed = rem_delta.saturating_sub(actual_delta);
 
         let next_off = if let Some((motion, origin)) = self.controller::<A>(model, id, node.key) {
-            let motion_delta = (target_off - origin).saturating_sub(motion.offset());
+            let b = i32::from(motion.bounce_px);
+            let motion_delta = if b > 0 {
+                unclamped.saturating_sub(prev_off)
+            } else {
+                (target_off - origin).saturating_sub(motion.offset())
+            };
             if motion_delta != 0 {
                 motion.drag_by(motion_delta, now);
             }
@@ -310,7 +350,10 @@ impl TouchScroll {
                     motion.settle_immediately(now);
                 }
             }
-            motion.offset().saturating_add(origin).clamp(0, limit)
+            motion
+                .offset()
+                .saturating_add(origin)
+                .clamp(-b, limit.saturating_add(b))
         } else {
             node.scroll_y
         };
