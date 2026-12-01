@@ -649,11 +649,12 @@ impl App for TerminalApp {
                     layer_p.width = Length::Fill(1);
                     layer_p.height = Length::Fill(1);
                     layer_p.padding = EdgeInsets {
-                        top: 178,
+                        top: 0,
                         right: 0,
-                        bottom: 0,
+                        bottom: 32,
                         left: 0,
                     };
+                    layer_p.justify = Justify::End;
                     layer_p.align_cross = Align::Center;
                     ui.column(tk::TOAST_LAYER, layer_p, |ui| {
                         let mut box_p = NodeProps::new();
@@ -687,8 +688,9 @@ impl App for TerminalApp {
                     modal_p.overlay_color = t.overlay;
                     modal_p.overlay_alpha = 9;
                     ui.modal(tk::MODAL, modal_p, |ui| {
+                        let modal_w = ui.viewport_size().width.saturating_sub(24).clamp(120, 252);
                         let mut card_p = NodeProps::new();
-                        card_p.width = Length::Px(252);
+                        card_p.width = Length::Px(modal_w);
                         card_p.height = Length::Content;
                         card_p.padding = EdgeInsets::all(14);
                         card_p.gap = 8;

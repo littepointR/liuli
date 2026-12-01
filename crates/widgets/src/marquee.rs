@@ -185,6 +185,10 @@ impl Marquee {
         let Some(rect) = layout.current_rect(key) else {
             return;
         };
+        let letter_spacing = layout
+            .tree
+            .node_by_key(key)
+            .map_or(0, |n| n.props.letter_spacing);
         let inner_w = rect.w.saturating_sub(u32::from(pad_x).saturating_mul(2));
         let full_w = layout
             .fonts
@@ -193,12 +197,24 @@ impl Marquee {
                 TextMeasureSpec::new(font, u32::MAX / 4)
                     .max_lines(1)
                     .ellipsis(EllipsisMode::None)
-                    .wrap(WrapMode::None),
+                    .wrap(WrapMode::None)
+                    .letter_spacing(letter_spacing),
             )
             .size
             .width;
         let over = full_w.saturating_sub(inner_w).min(u16::MAX as u32) as u16;
         self.set_overflow(over, layout.now);
+    }
+
+    /// Synchronize overflow extent directly from `key`'s committed node properties (`text`, `font`,
+    /// `padding`, and `letter_spacing`) without duplicating parameters in `App::resolve_layout`.
+    pub fn sync_node(&mut self, key: Key, layout: &LayoutContext<'_>) {
+        let Some(node) = layout.tree.node_by_key(key) else {
+            return;
+        };
+        let txt = layout.tree.text_str(node.props.text());
+        let pad_x = u16::from(node.props.padding.left.max(node.props.padding.right));
+        self.sync_layout(key, txt, node.props.font(), pad_x, layout);
     }
 
     #[inline]
@@ -307,6 +323,26 @@ impl Animation for Marquee {
     }
 }
 
+fn measure_marquee_label(
+    _props: &StoredProps,
+    _metrics: PartMetrics,
+    font: FontId,
+    available: Size,
+    measurer: &dyn liuli::core::layout::TextMeasurer,
+) -> Size {
+    let lh = measurer.line_height(font).max(1);
+    Size::new(available.width, lh)
+}
+
+static MARQUEE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: Some(measure_marquee_label),
+    layout: None,
+    paint: None,
+    on_pointer: None,
+};
+
+static MARQUEE_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&MARQUEE_BEHAVIOR);
+
 /// Declare a single-line custom marquee label backed by `NodeKind::Custom`.
 #[track_caller]
 pub fn marquee_label(
@@ -316,6 +352,9 @@ pub fn marquee_label(
     marquee: &Marquee,
 ) -> Result<(), BuildError> {
     props.max_lines = 1;
+    if props.geometry.is_none() {
+        props.geometry = Some(&MARQUEE_GEOMETRY);
+    }
     ui.custom(key, props)?;
     ui.set_custom_rev(key, marquee.revision())
 }

@@ -243,9 +243,9 @@ impl PageSlide {
 
     fn trigger(&mut self, dir: i8, width: u16, now: InstantMs) {
         let _ = self.advance(now);
-        let span = i32::from(width.max(64)).min(160);
+        let span = i32::from(width.max(64));
         let next_start =
-            (i32::from(self.offset_px) + i32::from(dir) * span).clamp(-160, 160) as i16;
+            (i32::from(self.offset_px) + i32::from(dir) * span).clamp(-span, span) as i16;
         self.from_px = next_start;
         self.offset_px = next_start;
         self.playback.play(now, Timing::once(190));
@@ -366,6 +366,7 @@ pub struct MonoDemoModel {
     pub badge_hits: u16,
     pub cursor: SpringCursor,
     pub cursor_idx: usize,
+    pub cursor_box_w: u16,
     spin_clock: SpinClock,
 
     // SEL state
@@ -433,6 +434,12 @@ impl MonoDemoModel {
         }
         let mut multi = MultiLineState::<64>::new();
         multi.insert_str("SSD1306\n1bpp UI");
+        let is_micro = liuli_widgets::ViewportClass::from_size(viewport).is_micro();
+        let init_box_w = viewport
+            .width
+            .saturating_sub(if is_micro { 2 } else { 8 })
+            .clamp(60, 4096) as u16;
+        let init_col_w = (init_box_w / 3).max(20);
         let mut model = Self {
             viewport,
             variant: ThemeVariant::Dark,
@@ -447,8 +454,9 @@ impl MonoDemoModel {
             knob_val: 50,
             progress_val: 35,
             badge_hits: 1,
-            cursor: SpringCursor::new(4, 34),
+            cursor: SpringCursor::new(2, init_col_w.saturating_sub(4).max(14)),
             cursor_idx: 0,
+            cursor_box_w: init_box_w,
             spin_clock: SpinClock::idle(),
 
             checked: true,
@@ -457,8 +465,16 @@ impl MonoDemoModel {
             roller: RollerState::new(pages::ROLLER_MODES, 1, true),
             swipe: SwipeDismiss::new(28, 120),
             swipe_resets: 0,
-            header: CollapsingHeader::new(14, 22).with_immediate_expand(true),
-            pull: PullToRefresh::new(14, 24),
+            header: if is_micro {
+                CollapsingHeader::new(14, 22).with_immediate_expand(true)
+            } else {
+                CollapsingHeader::new(20, 36).with_immediate_expand(true)
+            },
+            pull: if is_micro {
+                PullToRefresh::new(14, 24)
+            } else {
+                PullToRefresh::new(22, 40)
+            },
             glow: OverscrollGlow::new(),
             sel_scroll_y: 0,
             refreshes: 0,
@@ -495,7 +511,7 @@ impl MonoDemoModel {
 
             nav_sub: 0,
             menu: MenuState::default(),
-            sheet: BottomSheet::new([0, 34, 48], OverlayPolicy::LightDismiss),
+            sheet: BottomSheet::new([0, 42, 56], OverlayPolicy::LightDismiss),
             drawer: NavigationDrawer::new(88, 240),
             toast: OverlayPresence::IDLE,
             form_opt: true,
@@ -506,6 +522,7 @@ impl MonoDemoModel {
             nav_resets: 0,
         };
         let motion = Motion::MONO;
+        model.sync_viewport(viewport);
         model.cursor.apply_motion(motion, InstantMs(0));
         model.swipe.apply_motion(motion, InstantMs(0));
         model.pull.apply_motion(motion, InstantMs(0));
@@ -514,6 +531,37 @@ impl MonoDemoModel {
         model.drawer.apply_motion(motion, InstantMs(0));
         model.toast.apply_motion(motion, InstantMs(0));
         model
+    }
+
+    #[inline]
+    pub fn cursor_slot(&self, idx: usize) -> (i16, u16) {
+        let col_w = (i32::from(self.cursor_box_w) / 3).max(20);
+        let origin = (2 + (idx.min(2) as i32) * col_w) as i16;
+        let pill_w = (col_w - 4).clamp(14, 512) as u16;
+        (origin, pill_w)
+    }
+
+    pub fn sync_viewport(&mut self, viewport: Size) {
+        self.viewport = viewport;
+        let is_micro = liuli_widgets::ViewportClass::from_size(viewport).is_micro();
+        let vh = viewport.height.max(48) as i32;
+        let max_cap = (vh - 6).max(38);
+        let (min_mid, min_max) = if is_micro { (42, 54) } else { (60, 88) };
+        let max_h = (vh * 78 / 100).clamp(min_max.min(max_cap), 180.min(max_cap));
+        let mid_h = (vh * 56 / 100).clamp(min_mid.min(max_h), max_h);
+        if !self.sheet.is_visible() {
+            self.sheet = BottomSheet::new([0, mid_h, max_h], OverlayPolicy::LightDismiss);
+            self.sheet.apply_motion(Motion::MONO, InstantMs(0));
+        } else {
+            self.sheet.spring.set_detents([0, mid_h, max_h]);
+        }
+        let est_box_w = viewport
+            .width
+            .saturating_sub(if is_micro { 2 } else { 8 })
+            .clamp(60, 4096) as u16;
+        self.cursor_box_w = est_box_w;
+        let (cx, cw) = self.cursor_slot(self.cursor_idx);
+        self.cursor.snap(cx, cw, InstantMs(0));
     }
 
     #[inline]
@@ -763,7 +811,8 @@ impl MonoDemoApp {
             }
             (KEY_CTL_CURSOR, ActionKind::Activate) => {
                 m.cursor_idx = (m.cursor_idx + 1) % 3;
-                m.cursor.aim(4 + m.cursor_idx as i16 * 38, 34, now);
+                let (cx, cw) = m.cursor_slot(m.cursor_idx);
+                m.cursor.aim(cx, cw, now);
                 m.spin_clock.pulse(now);
                 Change::View
             }
@@ -991,7 +1040,18 @@ impl App for MonoDemoApp {
         if let Some(r) = layout.current_rect(KEY_ROOT) {
             let sz = r.size();
             if !r.is_empty() && sz != m.viewport {
-                m.viewport = sz;
+                m.sync_viewport(sz);
+                need_rebuild = true;
+            }
+        }
+        if let Some(cr) = layout.current_rect(KEY_CTL_CURSOR)
+            && !cr.is_empty()
+        {
+            let bw = cr.w.clamp(20, 4096) as u16;
+            if bw != m.cursor_box_w {
+                m.cursor_box_w = bw;
+                let (cx, cw) = m.cursor_slot(m.cursor_idx);
+                m.cursor.snap(cx, cw, layout.now);
                 need_rebuild = true;
             }
         }

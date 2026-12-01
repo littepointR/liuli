@@ -700,6 +700,18 @@ impl SpringConfig {
         settle_pos_q8: 128,
         settle_vel_q8: 512,
     };
+
+    /// Scale pixel-calibrated settle tolerances (`0.5px`, `2px/s`) into `0..=1000` permille space
+    /// (`2.5‰`, `10‰/s`) so normalized springs settle cleanly without sub-pixel tail wakeups.
+    #[inline]
+    pub const fn for_permille(self) -> Self {
+        Self {
+            stiffness: self.stiffness,
+            damping: self.damping,
+            settle_pos_q8: self.settle_pos_q8.saturating_mul(5),
+            settle_vel_q8: self.settle_vel_q8.saturating_mul(5),
+        }
+    }
 }
 
 impl Default for SpringConfig {

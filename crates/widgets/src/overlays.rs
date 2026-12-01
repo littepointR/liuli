@@ -141,6 +141,11 @@ fn anchored_dropdown_inner(
     viewport_width: u16,
     theme: &Theme,
 ) -> Result<(), BuildError> {
+    let eff_vw = if viewport_width > 0 {
+        viewport_width
+    } else {
+        ui.viewport_size().width.min(u32::from(u16::MAX)) as u16
+    };
     let current = options
         .get(state.selected)
         .copied()
@@ -150,7 +155,7 @@ fn anchored_dropdown_inner(
         keys[0],
         NodeProps {
             text: current,
-            icon: if viewport_width < 160 {
+            icon: if eff_vw < 136 {
                 IconKind::None
             } else {
                 IconKind::ChevronRight
@@ -162,7 +167,10 @@ fn anchored_dropdown_inner(
 
     let mounted = state.open || presence.is_some_and(crate::OverlayPresence::is_mounted);
     if ui.optional(mounted) && !options.is_empty() {
-        let max_w = viewport_width.saturating_sub(8).clamp(64, 280);
+        let max_w = eff_vw
+            .saturating_sub(8)
+            .max(48.min(eff_vw))
+            .min(eff_vw.max(280));
         let anchor = AnchorSpec {
             target: keys[0],
             placement: AnchorPlacement::BottomStart,
@@ -184,10 +192,21 @@ fn anchored_dropdown_inner(
             theme,
             |portal| {
                 let micro = theme.density.control_height <= 18;
-                let item_h = u32::from(if micro {
+                let font_line_h = match theme.font {
+                    FontId::Display28 => 30u16,
+                    FontId::Title20 => 22u16,
+                    FontId::Body16 => 18u16,
+                    _ => 12u16,
+                };
+                let item_h = u32::from(if micro && font_line_h <= 14 {
                     12
                 } else {
-                    theme.density.control_height.saturating_sub(2).max(22)
+                    theme
+                        .density
+                        .control_height
+                        .saturating_sub(2)
+                        .max(font_line_h.saturating_add(4))
+                        .max(22)
                 });
                 portal.column(
                     keys[2],
@@ -224,7 +243,7 @@ fn anchored_dropdown_inner(
                                     font: theme.font,
                                     parts: theme.parts.resolve(crate::WidgetClass::BUTTON),
                                     text: label,
-                                    icon: if is_sel && viewport_width >= 180 {
+                                    icon: if is_sel && eff_vw >= 160 {
                                         IconKind::Check
                                     } else {
                                         IconKind::None
@@ -686,29 +705,54 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         if !ui.optional(visible) {
             return Ok(());
         }
-        let raw_h = self.current_height();
-        let micro = theme.density.control_height <= 18;
+        let vp = ui.viewport_size();
+        let eff_vw = if viewport_width > 0 {
+            viewport_width
+        } else {
+            vp.width.min(u32::from(u16::MAX)) as u16
+        };
+        let vp_h_cap = if vp.height > 12 {
+            vp.height.saturating_sub(6).min(u32::from(u16::MAX)) as u16
+        } else {
+            u16::MAX
+        };
+        let raw_h = self.current_height().min(vp_h_cap);
+        let micro = theme.density.control_height <= 18 || eff_vw <= 156;
         let pad_floor = u16::from(theme.density.card_pad)
             .saturating_mul(2)
-            .saturating_add(if micro { 12 } else { 24 });
+            .saturating_add(if micro { 12 } else { 24 })
+            .min(vp_h_cap);
         let ref_h = self
             .spring
             .detents()
             .get(1)
             .copied()
             .filter(|&d| d > 0)
-            .unwrap_or_else(|| self.max_detent().max(1));
+            .unwrap_or_else(|| self.max_detent().max(1))
+            .min(i32::from(vp_h_cap));
         // Keep a comfortable minimum card height so inner labels/buttons are never crushed while sliding off-screen.
         let min_h = ((ref_h * 3) / 5)
-            .clamp(i32::from(pad_floor), ref_h)
-            .min(i32::from(u16::MAX)) as u16;
+            .clamp(i32::from(pad_floor), ref_h.max(i32::from(pad_floor)))
+            .min(i32::from(vp_h_cap)) as u16;
         let h = u32::from(raw_h.max(min_h));
-        let slide_down = (i32::from(min_h) - i32::from(raw_h)).max(0) as i16;
-        let panel_w = if viewport_width >= 480 {
-            Length::Px(u32::from(viewport_width.saturating_sub(64).min(520)))
+        let shadow_clearance = if !self.open && raw_h < min_h && min_h > 0 {
+            (((i32::from(min_h) - i32::from(raw_h)) * 12) / i32::from(min_h.max(1))) as i16
+        } else {
+            0
+        };
+        let slide_down =
+            ((i32::from(min_h) - i32::from(raw_h)).max(0) as i16).saturating_add(shadow_clearance);
+        let panel_px_est = if eff_vw >= 480 {
+            eff_vw.saturating_sub(64).min(520)
+        } else {
+            eff_vw
+        };
+        let panel_w = if eff_vw >= 480 {
+            Length::Px(u32::from(panel_px_est))
         } else {
             Length::Fill(1)
         };
+        let handle_w = u32::from((panel_px_est / 3).clamp(18, 44));
         let active_policy = if self.open {
             self.policy
         } else {
@@ -757,7 +801,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                     panel.button(
                         keys[2],
                         NodeProps {
-                            width: Length::Px(44),
+                            width: Length::Px(handle_w),
                             height: Length::Px(if theme.is_monochrome() && h <= 54 {
                                 6
                             } else {
@@ -857,8 +901,9 @@ pub struct NavigationDrawer {
     pub selected: usize,
     pub breakpoint_w: u16,
     pub drawer_w: u16,
+    active_panel_w: u16,
     pub slide: SpringDetents<2>,
-    drag_start_x: i32,
+    drag_start_permille: i32,
     drag_offset_x: i32,
     last_delta_x: i32,
     last_move_ms: InstantMs,
@@ -874,14 +919,16 @@ impl NavigationDrawer {
 
     #[inline]
     pub const fn new(drawer_w: u16, breakpoint_w: u16) -> Self {
-        let w = if drawer_w < 72 { 72 } else { drawer_w };
+        let w = if drawer_w < 48 { 48 } else { drawer_w };
         Self {
             open: false,
             selected: 0,
             breakpoint_w,
             drawer_w: w,
-            slide: SpringDetents::new([0, w as i32], 0),
-            drag_start_x: 0,
+            active_panel_w: w,
+            slide: SpringDetents::new([0, 1000], 0)
+                .with_config(SpringConfig::DEFAULT.for_permille()),
+            drag_start_permille: 0,
             drag_offset_x: 0,
             last_delta_x: 0,
             last_move_ms: InstantMs(0),
@@ -893,10 +940,30 @@ impl NavigationDrawer {
         }
     }
 
+    /// Update the nominal modal/inline drawer width without resetting open/selection state.
+    #[inline]
+    pub fn set_drawer_width(&mut self, drawer_w: u16) {
+        let w = drawer_w.max(48);
+        self.drawer_w = w;
+        self.active_panel_w = w;
+    }
+
+    /// Compute the clamped modal panel width leaving a tappable scrim margin on narrow screens.
+    #[inline]
+    pub fn effective_panel_width(&self, viewport_width: u16) -> u16 {
+        if viewport_width == 0 {
+            return self.drawer_w;
+        }
+        let scrim_margin = (viewport_width / 5).clamp(16, 48);
+        let min_panel = 48.min(viewport_width);
+        let max_modal_w = viewport_width.saturating_sub(scrim_margin).max(min_panel);
+        self.drawer_w.min(max_modal_w)
+    }
+
     /// Synchronize slide spring stiffness and reduced-motion instant settle with `motion`.
     pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
         self.reduced = motion.reduced || motion.state_ms == 0;
-        self.slide.set_config(motion.spring_config());
+        self.slide.set_config(motion.spring_config().for_permille());
         if self.reduced && self.slide.is_settling() {
             self.slide.cancel(now);
         }
@@ -907,14 +974,22 @@ impl NavigationDrawer {
         viewport_width >= self.breakpoint_w
     }
 
+    /// Current drawer open progress in permille (`0..=1000`).
+    #[inline]
+    pub fn current_open_permille(&self) -> i32 {
+        if self.dragging {
+            let ref_w = i32::from(self.active_panel_w.max(1));
+            let delta_p = (self.drag_offset_x * 1000) / ref_w;
+            (self.drag_start_permille + delta_p).clamp(0, 1000)
+        } else {
+            self.slide.value().clamp(0, 1000)
+        }
+    }
+
     #[inline]
     pub fn current_open_px(&self) -> i32 {
-        let hi = i32::from(self.drawer_w.max(1));
-        if self.dragging {
-            (self.drag_start_x.saturating_add(self.drag_offset_x)).clamp(0, hi)
-        } else {
-            self.slide.value().clamp(0, hi)
-        }
+        let w = i32::from(self.active_panel_w.max(1));
+        ((self.current_open_permille() * w + 500) / 1000).clamp(0, w)
     }
 
     #[inline]
@@ -938,23 +1013,38 @@ impl NavigationDrawer {
         }
     }
 
+    #[inline]
+    fn sync_drag_panel_width(&mut self, size: Size) -> i32 {
+        if size.width > 0 && !self.dragging {
+            let w = size.width.min(u32::from(u16::MAX)) as u16;
+            self.active_panel_w = if !self.open && self.slide.value() <= 0 {
+                self.effective_panel_width(w)
+            } else if w <= self.drawer_w {
+                w
+            } else {
+                self.effective_panel_width(w)
+            };
+        }
+        i32::from(self.active_panel_w.max(1))
+    }
+
     /// Drag the drawer horizontally (either pulling open from a left-edge pan sensor or dragging the
-    /// open/closing panel leftward) and release onto `[0, drawer_w]` with velocity.
+    /// open/closing panel leftward) and release onto `[0, 1000]` permille with 1:1 finger tracking.
     pub fn handle_pointer(&mut self, ev: PointerEvent, now: InstantMs) -> Change {
-        let hi = i32::from(self.drawer_w.max(1));
+        let ref_w = self.sync_drag_panel_width(ev.size);
         match ev.phase {
             PointerPhase::Down => {
                 let _ = self.slide.grab_at(now);
                 self.grabbed = false;
                 self.moved = ev.delta.x.abs() >= 4;
-                let start_x = self.slide.value().clamp(0, hi);
+                let start_p = self.slide.value().clamp(0, 1000);
                 self.dragging = true;
-                self.drag_start_x = start_x;
+                self.drag_start_permille = start_p;
                 self.drag_offset_x = ev.delta.x;
                 self.last_delta_x = ev.delta.x;
                 self.last_move_ms = now;
                 self.vel_px_s = 0;
-                let cur = (start_x.saturating_add(ev.delta.x)).clamp(0, hi);
+                let cur = self.current_open_permille();
                 self.slide.set_drag(cur);
                 if self.moved && cur > 0 && !self.open {
                     self.open = true;
@@ -967,7 +1057,7 @@ impl NavigationDrawer {
                     self.dragging = true;
                     self.grabbed = false;
                     self.moved = false;
-                    self.drag_start_x = self.slide.value().clamp(0, hi);
+                    self.drag_start_permille = self.slide.value().clamp(0, 1000);
                     self.last_delta_x = 0;
                     self.last_move_ms = now;
                     self.vel_px_s = 0;
@@ -992,7 +1082,7 @@ impl NavigationDrawer {
                 }
                 self.last_delta_x = ev.delta.x;
                 self.drag_offset_x = ev.delta.x;
-                let cur = self.current_open_px();
+                let cur = self.current_open_permille();
                 self.slide.set_drag(cur);
                 if cur > 0 && !self.open {
                     self.open = true;
@@ -1028,9 +1118,15 @@ impl NavigationDrawer {
                     0
                 };
                 self.drag_offset_x = ev.delta.x;
-                let cur = (self.drag_start_x.saturating_add(self.drag_offset_x)).clamp(0, hi);
+                let cur =
+                    (self.drag_start_permille + (self.drag_offset_x * 1000) / ref_w).clamp(0, 1000);
                 self.slide.set_drag(cur);
-                let fling_vel = if vel.abs() >= 180 { vel } else { 0 };
+                let vel_permille = (vel * 1000) / ref_w;
+                let fling_vel = if vel.abs() >= 180 || vel_permille.abs() >= 900 {
+                    vel_permille
+                } else {
+                    0
+                };
                 let idx = self.slide.release(fling_vel, now);
                 if self.reduced {
                     self.slide.set_drag(self.slide.detents()[idx]);
@@ -1105,8 +1201,20 @@ impl NavigationDrawer {
         theme: &Theme,
     ) -> Result<(), BuildError> {
         let min_h = if theme.is_monochrome() { 15 } else { 32 };
-        let item_h = u32::from(theme.density.control_height.max(min_h));
+        let font_line_h = match theme.font {
+            FontId::Display28 => 30u16,
+            FontId::Title20 => 22u16,
+            FontId::Body16 => 18u16,
+            _ => 12u16,
+        };
         let py = if theme.is_monochrome() { 1 } else { 4 };
+        let item_h = u32::from(
+            theme
+                .density
+                .control_height
+                .max(min_h)
+                .max(font_line_h.saturating_add(py * 2)),
+        );
         for (i, &(key, label, icon)) in items.iter().enumerate() {
             let is_sel = i == self.selected;
             list.button(
@@ -1185,17 +1293,32 @@ impl NavigationDrawer {
         if !ui.optional(show_drawer) {
             return Ok(());
         }
-        let drawer_max = i32::from(self.drawer_w.max(1));
-        let slide_val = self.current_open_px();
-        let open_px = (slide_val * panel_w as i32 / drawer_max).clamp(0, panel_w as i32);
-        let dx = (open_px - panel_w as i32) as i16;
+        let vp_w = ui.viewport_size().width;
+        let eff_panel_w = if vp_w > 0 {
+            panel_w.min(
+                vp_w.saturating_sub((vp_w / 6).clamp(12, 48))
+                    .max(40.min(vp_w)),
+            )
+        } else {
+            panel_w
+        }
+        .max(1);
+        let slide_p = self.current_open_permille();
+        let open_px = ((slide_p * eff_panel_w as i32 + 500) / 1000).clamp(0, eff_panel_w as i32);
+        let eff = floating_surface(theme, None);
+        let shadow_extra = if !self.open && slide_p < 120 && eff.shadow.is_some() {
+            ((120 - slide_p) * 14) / 120
+        } else {
+            0
+        };
+        let dx = (open_px - eff_panel_w as i32 - shadow_extra)
+            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
         let policy = if self.open {
             OverlayPolicy::LightDismiss
         } else {
             OverlayPolicy::Modeless
         };
-        let overlay_alpha =
-            scaled_scrim_alpha(theme.interaction.modal_scrim_alpha, slide_val, drawer_max);
+        let overlay_alpha = scaled_scrim_alpha(theme.interaction.modal_scrim_alpha, slide_p, 1000);
         ui.overlay(
             keys[0],
             policy,
@@ -1212,7 +1335,7 @@ impl NavigationDrawer {
                 ov.column(
                     keys[1],
                     NodeProps {
-                        width: Length::Px(panel_w),
+                        width: Length::Px(eff_panel_w),
                         height: Length::Fill(1),
                         padding: EdgeInsets::all(theme.density.card_pad),
                         gap: theme.spacing,
@@ -1227,7 +1350,6 @@ impl NavigationDrawer {
                 if dx != 0 {
                     ov.set_offset(keys[1], dx, 0)?;
                 }
-                let eff = floating_surface(theme, None);
                 if eff.shadow.is_some() {
                     ov.decorate(keys[1], eff)?;
                 }
@@ -1252,8 +1374,13 @@ impl NavigationDrawer {
         F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
     {
         let theme = theme.borrow();
-        let panel_w = u32::from(self.drawer_w.min(viewport_width.saturating_sub(32).max(72)));
-        if self.is_wide(viewport_width) {
+        let eff_vw = if viewport_width > 0 {
+            viewport_width
+        } else {
+            ui.viewport_size().width.min(u32::from(u16::MAX)) as u16
+        };
+        let panel_w = u32::from(self.effective_panel_width(eff_vw));
+        if self.is_wide(eff_vw) {
             ui.row(
                 keys[0],
                 NodeProps {
@@ -1315,7 +1442,8 @@ impl NavigationDrawer {
                 },
             )?;
             if !self.open {
-                ui.set_edge_pan(keys[0], EdgeMask::LEFT, 12)?;
+                let edge_w = (eff_vw / 20).clamp(8, 18) as u8;
+                ui.set_edge_pan(keys[0], EdgeMask::LEFT, edge_w)?;
             }
             Ok(())
         }

@@ -205,10 +205,10 @@ impl App for SettingsApp {
                         ui.label(keys::HEADER_TITLE, h_lbl)
                     })?;
 
-                    // 2. Scrollable list viewport (184 px)
+                    // 2. Scrollable list viewport (fills remaining height; 184 px on 320x240)
                     let mut scroll_p = NodeProps::new();
                     scroll_p.width = Length::Fill(1);
-                    scroll_p.height = Length::Px(184);
+                    scroll_p.height = Length::Fill(1);
                     scroll_p.padding = EdgeInsets {
                         top: 10,
                         right: 8,
@@ -345,8 +345,9 @@ impl App for SettingsApp {
                     modal_p.overlay_color = t.overlay;
                     modal_p.overlay_alpha = 9;
                     ui.modal(keys::MODAL, modal_p, |ui| {
+                        let modal_w = ui.viewport_size().width.saturating_sub(24).clamp(120, 252);
                         let mut card_p = NodeProps::new();
-                        card_p.width = Length::Px(252);
+                        card_p.width = Length::Px(modal_w);
                         card_p.height = Length::Content;
                         card_p.padding = EdgeInsets::all(14);
                         card_p.gap = 8;

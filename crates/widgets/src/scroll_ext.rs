@@ -312,11 +312,16 @@ impl PullToRefresh {
         if h == 0 && !self.refreshing {
             return Ok(());
         }
+        let min_refresh_h = if self.refreshing {
+            self.threshold_px
+        } else {
+            0
+        };
         ui.row(
             key,
             NodeProps {
                 width: Length::Fill(1),
-                height: Length::Px(u32::from(h.max(if self.refreshing { 24 } else { 0 }))),
+                height: Length::Px(u32::from(h.max(min_refresh_h))),
                 align_cross: Align::Center,
                 justify: Justify::Center,
                 gap: theme.spacing,

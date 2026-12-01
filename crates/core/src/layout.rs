@@ -783,13 +783,28 @@ fn measure_leaf(
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::Toggle if has_kind(NodeKind::Toggle) => {
-            let w = resolve_axis_size(width_prop, 40u32.saturating_add(pad_w), c.max_w);
-            let h = resolve_axis_size(height_prop, 24u32.saturating_add(pad_h), c.max_h);
+            let part = tree.part_styles.get(usize::from(slot));
+            let base_h = part
+                .track_thickness()
+                .map_or(24u32, |t| u32::from(t.max(4)));
+            let knob_h = part.knob_size().map_or(0u32, |(_, kh)| u32::from(kh));
+            let inner_h = base_h.max(knob_h);
+            let inner_w = if part.track_thickness().is_some() || part.knob_size().is_some() {
+                (inner_h * 5 / 3).max(28)
+            } else {
+                40
+            };
+            let w = resolve_axis_size(width_prop, inner_w.saturating_add(pad_w), c.max_w);
+            let h = resolve_axis_size(height_prop, inner_h.saturating_add(pad_h), c.max_h);
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::Slider if has_kind(NodeKind::Slider) => {
+            let part = tree.part_styles.get(usize::from(slot));
+            let track_h = part.track_thickness().map_or(0u32, u32::from);
+            let knob_h = part.knob_size().map_or(0u32, |(_, kh)| u32::from(kh));
+            let inner_h = 24u32.max(track_h).max(knob_h);
             let w = resolve_axis_size(width_prop, 120u32.saturating_add(pad_w), c.max_w);
-            let h = resolve_axis_size(height_prop, 24u32.saturating_add(pad_h), c.max_h);
+            let h = resolve_axis_size(height_prop, inner_h.saturating_add(pad_h), c.max_h);
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::Custom if has_kind(NodeKind::Custom) => {
@@ -807,8 +822,12 @@ fn measure_leaf(
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::ProgressBar if has_kind(NodeKind::ProgressBar) => {
+            let part = tree.part_styles.get(usize::from(slot));
+            let inner_h = part
+                .track_thickness()
+                .map_or(12u32, |t| u32::from(t.max(2)));
             let w = resolve_axis_size(width_prop, 120u32.saturating_add(pad_w), c.max_w);
-            let h = resolve_axis_size(height_prop, 12u32.saturating_add(pad_h), c.max_h);
+            let h = resolve_axis_size(height_prop, inner_h.saturating_add(pad_h), c.max_h);
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::Sparkline
@@ -1079,7 +1098,11 @@ fn measure_iterative(
                         stack[top].active_child =
                             SlotLink::from_slot_u16(fnf).unwrap_or(SlotLink::NONE);
                         let fnf_node = &tree.nodes[fnf as usize];
-                        let gap_total = (vis_count.saturating_sub(1) as u32) * (gap as u32);
+                        let gap_total = if n_kind == NodeKind::Row {
+                            (vis_count.saturating_sub(1) as u32) * (gap as u32)
+                        } else {
+                            vertical_gap_total(tree, first_child, vis_count, gap as u32)
+                        };
                         let (eff_w, eff_h) = if n_kind == NodeKind::Row
                             && fill_min_main > 0
                             && inner_max_w < u32::MAX / 8
@@ -1118,7 +1141,11 @@ fn measure_iterative(
                         };
                         sp += 1;
                     } else if let Some(ff) = first_fill {
-                        let gap_total = (vis_count.saturating_sub(1) as u32) * (gap as u32);
+                        let gap_total = if n_kind == NodeKind::Row {
+                            (vis_count.saturating_sub(1) as u32) * (gap as u32)
+                        } else {
+                            vertical_gap_total(tree, first_child, vis_count, gap as u32)
+                        };
                         let avail_main = if n_kind == NodeKind::Row {
                             inner_max_w
                         } else {
@@ -1271,7 +1298,11 @@ fn measure_iterative(
             if let Some(nx) = next {
                 stack[top].active_child = SlotLink::from_slot_u16(nx).unwrap_or(SlotLink::NONE);
                 let nx_node = &tree.nodes[nx as usize];
-                let gap_total = (stack[top].vis_count.saturating_sub(1) as u32) * (gap as u32);
+                let gap_total = if n_kind == NodeKind::Row {
+                    (stack[top].vis_count.saturating_sub(1) as u32) * (gap as u32)
+                } else {
+                    vertical_gap_total(tree, first_child, stack[top].vis_count, gap as u32)
+                };
                 let reserved = stack[top]
                     .non_fill_used
                     .saturating_add(gap_total)
@@ -1468,8 +1499,12 @@ fn measure_iterative(
                         let gap = tree.nodes[slot as usize].props.gap;
                         let width_prop = tree.nodes[slot as usize].props.width_len();
                         let height_prop = tree.nodes[slot as usize].props.height_len();
-                        let gap_total =
-                            (stack[top].vis_count.saturating_sub(1) as u32) * (gap as u32);
+                        let first_child = tree.nodes[slot as usize].first_child;
+                        let gap_total = if is_x {
+                            (stack[top].vis_count.saturating_sub(1) as u32) * (gap as u32)
+                        } else {
+                            vertical_gap_total(tree, first_child, stack[top].vis_count, gap as u32)
+                        };
                         let content_main = stack[top]
                             .non_fill_used
                             .saturating_add(gap_total)
@@ -1741,12 +1776,82 @@ fn apply_extra_to_constraints(
 }
 
 #[inline]
+fn flow_scale_y_permille(tree: &RetainedTree, slot: u16) -> u32 {
+    #[cfg(feature = "layout-plus")]
+    {
+        1000u32.saturating_sub(u32::from(tree.layout_extras.collapse_y(slot as usize)))
+    }
+    #[cfg(not(feature = "layout-plus"))]
+    {
+        let _ = (tree, slot);
+        1000
+    }
+}
+
+#[inline]
+fn vertical_gap_after(tree: &RetainedTree, ch: u16, gap: u32) -> u32 {
+    if gap == 0 {
+        return 0;
+    }
+    let Some(nx) = next_visible_sibling(tree, ch) else {
+        return 0;
+    };
+    #[cfg(feature = "layout-plus")]
+    {
+        let s_ch = flow_scale_y_permille(tree, ch);
+        let s_nx = if next_visible_sibling(tree, nx).is_none() {
+            flow_scale_y_permille(tree, nx)
+        } else {
+            1000
+        };
+        if s_ch >= 1000 && s_nx >= 1000 {
+            return gap;
+        }
+        ((u64::from(gap) * u64::from(s_ch) * u64::from(s_nx) + 500_000) / 1_000_000) as u32
+    }
+    #[cfg(not(feature = "layout-plus"))]
+    {
+        let _ = nx;
+        gap
+    }
+}
+
+#[inline]
+fn vertical_gap_total(tree: &RetainedTree, first_child: SlotLink, vis_count: u16, gap: u32) -> u32 {
+    if gap == 0 || vis_count <= 1 {
+        return 0;
+    }
+    #[cfg(feature = "layout-plus")]
+    {
+        let mut sum = 0u32;
+        let mut ch = first_visible_child(tree, first_child);
+        while let Some(idx) = ch {
+            sum = sum.saturating_add(vertical_gap_after(tree, idx, gap));
+            ch = next_visible_sibling(tree, idx);
+        }
+        sum
+    }
+    #[cfg(not(feature = "layout-plus"))]
+    {
+        let _ = (tree, first_child);
+        (vis_count.saturating_sub(1) as u32) * gap
+    }
+}
+
+#[inline]
 fn child_outer_size(tree: &RetainedTree, slot: u16) -> Size {
     let n = &tree.nodes[slot as usize];
     let m = tree.layout_extras.get(slot as usize).margin;
+    let raw_h = n.measured_size.height.saturating_add(m.vertical());
+    let scale_y = flow_scale_y_permille(tree, slot);
+    let outer_h = if scale_y >= 1000 {
+        raw_h
+    } else {
+        ((u64::from(raw_h) * u64::from(scale_y) + 500) / 1000) as u32
+    };
     Size::new(
         n.measured_size.width.saturating_add(m.horizontal()),
-        n.measured_size.height.saturating_add(m.vertical()),
+        outer_h,
     )
 }
 
@@ -2084,7 +2189,11 @@ fn finalize_flex_measure(tree: &mut RetainedTree, slot: u16, frame: &MeasureFram
     let n = &tree.nodes[slot as usize];
     let pad_w = n.props.padding.horizontal();
     let pad_h = n.props.padding.vertical();
-    let gap_total = (frame.vis_count.saturating_sub(1) as u32) * (n.props.gap as u32);
+    let gap_total = if n.kind == NodeKind::Row {
+        (frame.vis_count.saturating_sub(1) as u32) * (n.props.gap as u32)
+    } else {
+        vertical_gap_total(tree, n.first_child, frame.vis_count, n.props.gap as u32)
+    };
     let main_content = frame
         .non_fill_used
         .saturating_add(frame.fill_used)
@@ -2300,7 +2409,11 @@ fn arrange_iterative(
                         ch = next_visible_sibling(tree, ch_idx);
                     }
 
-                    let gap_total = (vis_count.saturating_sub(1) as u32) * (gap as u32);
+                    let gap_total = if is_row {
+                        (vis_count.saturating_sub(1) as u32) * (gap as u32)
+                    } else {
+                        vertical_gap_total(tree, first_child, vis_count, gap as u32)
+                    };
                     let avail_main = if is_row { content.w } else { content.h };
                     let remaining =
                         avail_main.saturating_sub(non_fill_sum.saturating_add(gap_total));
@@ -2408,8 +2521,12 @@ fn arrange_iterative(
                         });
                         ch = next_visible_sibling(tree, ch_idx);
                     }
-                    total_main = total_main
-                        .saturating_add((vis_count.saturating_sub(1) as u32) * (gap as u32));
+                    let gap_total = if is_x {
+                        (vis_count.saturating_sub(1) as u32) * (gap as u32)
+                    } else {
+                        vertical_gap_total(tree, first_child, vis_count, gap as u32)
+                    };
+                    total_main = total_main.saturating_add(gap_total);
                     tree.nodes[slot as usize].content_height = total_main;
                     let max_scroll = tree.nodes[slot as usize].scroll_limit().unwrap_or(0);
                     let scroll_off = tree.nodes[slot as usize].scroll_y.clamp(0, max_scroll);
@@ -2523,7 +2640,12 @@ fn arrange_iterative(
                         } else {
                             cn.measured_size.height
                         };
-                        (bm, bm.saturating_add(m_main))
+                        let om = if is_row {
+                            bm.saturating_add(m_main)
+                        } else {
+                            child_outer_size(tree, ch).height
+                        };
+                        (bm, om)
                     };
 
                     let avail_cross = if is_row { content.h } else { content.w };
@@ -2592,7 +2714,12 @@ fn arrange_iterative(
                         stack[top].extra_gap_rem -= 1;
                         step_extra += 1;
                     }
-                    stack[top].cursor += outer_main as i64 + gap + step_extra as i64;
+                    let step_gap = if is_row {
+                        gap
+                    } else {
+                        vertical_gap_after(tree, ch, gap.max(0) as u32) as i64
+                    };
+                    stack[top].cursor += outer_main as i64 + step_gap + step_extra as i64;
                     rect
                 }
                 NodeKind::ScrollY if HAS_SCROLL => {
@@ -2620,19 +2747,19 @@ fn arrange_iterative(
                     let mut final_y = raw_y;
                     #[cfg(feature = "layout-plus")]
                     if tree.layout_extras.is_sticky(ch as usize) && raw_y < i64::from(content.y) {
-                        let mut scan_cursor =
-                            frame.cursor + ch_h as i64 + m.vertical() as i64 + gap;
+                        let mut scan_cursor = frame.cursor
+                            + child_outer_size(tree, ch).height as i64
+                            + vertical_gap_after(tree, ch, gap.max(0) as u32) as i64;
                         let mut next_sticky_y = i64::MAX;
                         let mut sib = next_visible_sibling(tree, ch);
                         while let Some(sib_idx) = sib {
-                            let sn = &tree.nodes[sib_idx as usize];
                             let sm = tree.layout_extras.get(sib_idx as usize).margin;
                             if tree.layout_extras.is_sticky(sib_idx as usize) {
                                 next_sticky_y = scan_cursor + i64::from(sm.top);
                                 break;
                             }
-                            scan_cursor +=
-                                sn.measured_size.height as i64 + sm.vertical() as i64 + gap;
+                            scan_cursor += child_outer_size(tree, sib_idx).height as i64
+                                + vertical_gap_after(tree, sib_idx, gap.max(0) as u32) as i64;
                             sib = next_visible_sibling(tree, sib_idx);
                         }
                         let max_pinned_y = next_sticky_y.saturating_sub(i64::from(ch_h));
@@ -2644,7 +2771,9 @@ fn arrange_iterative(
                         cw,
                         ch_h,
                     );
-                    stack[top].cursor += ch_h as i64 + m.vertical() as i64 + gap;
+                    let step_h = child_outer_size(tree, ch).height as i64;
+                    let step_gap = vertical_gap_after(tree, ch, gap.max(0) as u32) as i64;
+                    stack[top].cursor += step_h + step_gap;
                     rect
                 }
                 NodeKind::ScrollX if HAS_SCROLL => {
@@ -2830,15 +2959,28 @@ fn arrange_iterative(
             };
 
             if sp < stack.len() {
+                let eff_clip = if kind == NodeKind::TabBar {
+                    tree.nodes[ch as usize].clip_rect
+                } else if matches!(kind, NodeKind::Column | NodeKind::ScrollY)
+                    && flow_scale_y_permille(tree, ch) < 1000
+                {
+                    let slot_h = child_outer_size(tree, ch)
+                        .height
+                        .saturating_sub(child_extra.margin.vertical());
+                    child_clip.intersect(Rect::new(
+                        child_clip.x,
+                        child_rect.y,
+                        child_clip.w,
+                        slot_h,
+                    ))
+                } else {
+                    child_clip
+                };
                 stack[sp] = ArrangeDepthFrame {
                     slot: ch,
                     phase: 0,
                     rect_or_content: child_rect,
-                    clip: if kind == NodeKind::TabBar {
-                        tree.nodes[ch as usize].clip_rect
-                    } else {
-                        child_clip
-                    },
+                    clip: eff_clip,
                     ..ArrangeDepthFrame::EMPTY
                 };
                 sp += 1;

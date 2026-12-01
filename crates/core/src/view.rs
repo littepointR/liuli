@@ -2631,6 +2631,7 @@ pub struct ViewBuilder<'a> {
     text_count: usize,
     first_error: Option<BuildError>,
     operation_key: Option<Key>,
+    viewport: Size,
 }
 
 /// Scoped child builder passed into container closures.
@@ -2679,6 +2680,12 @@ pub struct Children<'a, 'b> {
 }
 
 impl<'a, 'b> Children<'a, 'b> {
+    /// Logical screen viewport size configured on the active [`ViewBuilder`].
+    #[inline]
+    pub const fn viewport_size(&self) -> Size {
+        self.builder.viewport
+    }
+
     /// Mount a bounded component in a scoped layout. Its entire declared shape
     /// contributes to the plan even when no rows are currently mounted.
     pub fn show<C: crate::component::Component>(&mut self, child: C) -> Result<(), BuildError> {
@@ -2876,6 +2883,29 @@ impl<'a, 'b> Children<'a, 'b> {
             .layout_extras
             .set_motion(slot, motion)
             .map_err(|err| self.builder.fail(err))
+    }
+
+    /// Smoothly collapse a child's vertical flow slot and adjacent gap in `Column` / `ScrollY`
+    /// (`0` = full height + gap, `1000` = `0px` height + `0px` gap) without squashing inner content.
+    pub fn set_flow_collapse_y(
+        &mut self,
+        key: Key,
+        collapse_permille: u16,
+    ) -> Result<(), BuildError> {
+        let slot = self.resolve_slot(key)?;
+        #[cfg(feature = "layout-plus")]
+        {
+            self.builder
+                .pools
+                .layout_extras
+                .set_collapse_y(slot, collapse_permille)
+                .map_err(|err| self.builder.fail(err))
+        }
+        #[cfg(not(feature = "layout-plus"))]
+        {
+            let _ = (slot, collapse_permille);
+            Ok(())
+        }
     }
 
     /// Compose opacity, a Y-axis turn, and a 2D permille scale with the node's declared surface.
@@ -3297,7 +3327,18 @@ impl<'a> ViewBuilder<'a> {
             text_count: 0,
             first_error: None,
             operation_key: None,
+            viewport: Size::new(
+                crate::capacity::DEFAULT_SCREEN_WIDTH,
+                crate::capacity::DEFAULT_SCREEN_HEIGHT,
+            ),
         }
+    }
+
+    /// Record the active screen viewport so responsive child builders can read [`Children::viewport_size`].
+    #[inline]
+    pub const fn with_viewport(mut self, viewport: Size) -> Self {
+        self.viewport = viewport;
+        self
     }
 
     #[inline]

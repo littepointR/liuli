@@ -2923,7 +2923,12 @@ fn draw_icon(target: &mut BandTarget<'_>, rect: Rect, clip: Rect, kind: IconKind
         return;
     }
     let sw = |u: i32| ((u * (rect.w as i32)) / 14).max(1) as u32;
-    let stroke_w = if rect.w >= 10 && rect.h >= 10 { 2 } else { 1 };
+    let min_side = rect.w.min(rect.h);
+    let stroke_w = if min_side < 10 {
+        1
+    } else {
+        ((min_side + 3) / 7).clamp(2, 6)
+    };
 
     const CHEVRON_R: [[u8; 4]; 2] = [[4, 3, 10, 7], [10, 7, 4, 11]];
     const CHECK: [[u8; 4]; 2] = [[2, 7, 6, 11], [6, 11, 12, 3]];

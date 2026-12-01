@@ -453,6 +453,55 @@ impl RetainedNode {
         Some(overflow.min(i32::MAX as u32) as i32)
     }
 
+    /// Unclipped scrollbar thumb rectangle for `ScrollY` / `ScrollX` when overflow is present
+    /// and the scrollbar is not hidden via `sb_part`.
+    pub(crate) fn scroll_thumb_rect(
+        &self,
+        sb_part: &crate::part_style::WidgetPartStyle,
+    ) -> Option<Rect> {
+        if !crate::capacity::SCROLL
+            || !matches!(self.kind, NodeKind::ScrollY | NodeKind::ScrollX)
+            || sb_part.scrollbar_hidden()
+        {
+            return None;
+        }
+        let rect = self.layout_rect;
+        let is_x = self.kind == NodeKind::ScrollX;
+        let vp_extent = if is_x { rect.w } else { rect.h };
+        let cross_extent = if is_x { rect.h } else { rect.w };
+        if self.content_height <= vp_extent || vp_extent <= 8 || cross_extent <= 6 {
+            return None;
+        }
+        let sb_thick = sb_part
+            .knob_size()
+            .map(|(w, _)| u32::from(w.max(1)))
+            .unwrap_or(3)
+            .min(cross_extent.saturating_sub(2));
+        let track_len = vp_extent.saturating_sub(4);
+        let min_thumb = 12.min(track_len) as u64;
+        let thumb_len = ((track_len as u64 * vp_extent as u64) / self.content_height as u64)
+            .clamp(min_thumb, track_len as u64) as u32;
+        let max_scroll = self.content_height.saturating_sub(vp_extent).max(1);
+        let thumb_travel = track_len.saturating_sub(thumb_len);
+        let thumb_pos =
+            2 + ((thumb_travel as u64 * (self.scroll_y.max(0) as u64)) / max_scroll as u64) as i32;
+        Some(if is_x {
+            Rect::new(
+                rect.x + thumb_pos,
+                rect.y + rect.h as i32 - (sb_thick as i32 + 1),
+                thumb_len,
+                sb_thick,
+            )
+        } else {
+            Rect::new(
+                rect.x + rect.w as i32 - (sb_thick as i32 + 1),
+                rect.y + thumb_pos,
+                sb_thick,
+                thumb_len,
+            )
+        })
+    }
+
     #[inline]
     pub fn id(&self, slot: u16) -> NodeId {
         NodeId::new(slot, self.generation)

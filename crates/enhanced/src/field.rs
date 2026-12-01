@@ -121,6 +121,34 @@ impl<'a> TextField<'a> {
     pub fn image(&self) -> &OwnedBitmap {
         &self.image
     }
+    pub fn style(&self) -> FieldStyle {
+        self.style
+    }
+    pub fn set_size(&mut self, width: u16, height: u16) -> Result<bool, FieldError> {
+        let w = width.max(1);
+        let h = height.max(1);
+        if self.style.width == w && self.style.height == h {
+            return Ok(false);
+        }
+        let next_style = FieldStyle {
+            width: w,
+            height: h,
+            ..self.style
+        };
+        render_into_scratch(
+            &self.editor,
+            &self.fonts,
+            next_style,
+            self.gamma,
+            &mut self.cache,
+            &mut self.shaped,
+            &mut self.scratch,
+        )?;
+        self.commit_scratch(next_style)?;
+        self.style = next_style;
+        self.revision = self.revision.wrapping_add(1);
+        Ok(true)
+    }
     fn commit_scratch(&mut self, style: FieldStyle) -> Result<(), FieldError> {
         if let Some(bmp) = Arc::get_mut(&mut self.image)
             && bmp.width() == style.width

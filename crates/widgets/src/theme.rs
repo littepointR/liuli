@@ -1111,13 +1111,21 @@ impl Theme {
 
     #[track_caller]
     pub fn toggle(&self, checked: bool) -> NodeProps {
+        let mut parts = self.parts.resolve(crate::WidgetClass::TOGGLE);
+        if !self.is_monochrome()
+            && parts.track_thickness().is_none()
+            && self.density.control_height >= 28
+        {
+            let track_h = ((u32::from(self.density.control_height) * 13) / 16).clamp(16, 255) as u8;
+            parts = parts.with_track_size(track_h);
+        }
         NodeProps {
             geometry: if self.is_monochrome() {
                 None
             } else {
                 Some(&TOGGLE_GEOMETRY)
             },
-            parts: self.parts.resolve(crate::WidgetClass::TOGGLE),
+            parts,
             style_source: self.source.declared(),
             bg: Some(self.surface_alt),
             border_color: Some(self.border),

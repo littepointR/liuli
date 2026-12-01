@@ -1441,7 +1441,7 @@ pub fn dispatch_input_with_profile(
                 }
                 #[cfg(feature = "interactions")]
                 if let Some((pan_slot, matched_edges)) =
-                    find_edge_pan_ancestor(tree, hit_scope, hit_scope, pos)
+                    find_edge_pan_in_scope(tree, hit_scope, pos)
                 {
                     pointer.set_active_id(Some(id));
                     pointer.capture = CaptureKind::EdgePanCandidate {
@@ -2331,6 +2331,35 @@ fn find_edge_pan_ancestor(
             break;
         }
         cur_opt = node.parent.get_u16();
+    }
+    best
+}
+
+#[cfg(feature = "interactions")]
+fn find_edge_pan_in_scope(
+    tree: &RetainedTree,
+    scope_root: u16,
+    global_pos: Point,
+) -> Option<(u16, crate::input::EdgeMask)> {
+    if tree.layout_extras.is_empty() {
+        return None;
+    }
+    let mut best = None;
+    for slot in 0..(tree.nodes.len() as u16) {
+        if !tree.nodes[slot as usize].occupied {
+            continue;
+        }
+        if tree.layout_extras.edge_pan(slot as usize).is_none() {
+            continue;
+        }
+        if !tree.is_descendant_of(slot, scope_root)
+            || !tree.is_effectively_enabled_and_visible(slot)
+        {
+            continue;
+        }
+        if let Some(found) = find_edge_pan_ancestor(tree, slot, slot, global_pos) {
+            best = Some(found);
+        }
     }
     best
 }

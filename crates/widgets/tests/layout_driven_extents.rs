@@ -1,0 +1,650 @@
+#![cfg(feature = "design-system")]
+
+use liuli::prelude::*;
+use liuli_settings::app_fonts;
+use liuli_sim::session::AppSession;
+use liuli_widgets::{
+    BottomSheet, CalendarState, Control, DatePickerState, DurationPickerState, MultiLineState,
+    NavigationDrawer, OverlayPresence, PaintDispatch, SpringCursor, SwipeDismiss, Theme,
+    TimePickerState, centered_confirm_dialog_with_presence, confirm_dialog, toast,
+};
+
+const KEY_ROOT: Key = Key(1);
+const KEY_LIST: Key = Key(2);
+const KEY_SWIPE_A: Key = Key(10);
+const KEY_SWIPE_A_LBL: Key = Key(11);
+const KEY_ROW_B: Key = Key(20);
+const KEY_CURSOR_ROW: Key = Key(30);
+const KEY_CURSOR_T0: Key = Key(31);
+const KEY_CURSOR_T1: Key = Key(32);
+const KEY_CURSOR_T2: Key = Key(33);
+const KEY_DRAWER_WRAP: Key = Key(40);
+const KEY_DRAWER_OV: Key = Key(41);
+const KEY_DRAWER_PANEL: Key = Key(42);
+const KEY_DRAWER_BODY: Key = Key(43);
+const KEY_SHEET_OV: Key = Key(50);
+const KEY_SHEET_PANEL: Key = Key(51);
+const KEY_SHEET_HANDLE: Key = Key(52);
+const KEY_DLG_MODAL: Key = Key(60);
+const KEY_DLG_PANEL: Key = Key(61);
+const KEY_DLG_OK: Key = Key(62);
+const KEY_DLG_CANCEL: Key = Key(63);
+const KEY_TOAST_OV: Key = Key(70);
+const KEY_TOAST: Key = Key(71);
+const KEY_CTL_DATE: Key = Key(80);
+const KEY_CTL_CAL: Key = Key(81);
+const KEY_CTL_TIME: Key = Key(82);
+const KEY_CTL_DUR: Key = Key(83);
+const KEY_CTL_MULTI: Key = Key(84);
+
+#[derive(Clone, Copy)]
+struct ConsumerModel {
+    swipe: SwipeDismiss,
+    cursor: SpringCursor,
+    cursor_idx: usize,
+    drawer: NavigationDrawer,
+    sheet: BottomSheet<3>,
+    dlg_presence: OverlayPresence,
+    show_confirm: bool,
+    toast_presence: OverlayPresence,
+    show_controls: bool,
+    date_ctl: Control<DatePickerState>,
+    cal_ctl: Control<CalendarState>,
+    time_ctl: Control<TimePickerState>,
+    dur_ctl: Control<DurationPickerState>,
+    multi_ctl: Control<MultiLineState<128>>,
+}
+
+impl ConsumerModel {
+    fn new() -> Self {
+        Self {
+            swipe: SwipeDismiss::default_card(),
+            cursor: SpringCursor::new(0, 24),
+            cursor_idx: 0,
+            drawer: NavigationDrawer::new(260, 1024),
+            sheet: BottomSheet::new([0, 180, 320], OverlayPolicy::LightDismiss),
+            dlg_presence: OverlayPresence::IDLE,
+            show_confirm: false,
+            toast_presence: OverlayPresence::IDLE,
+            show_controls: false,
+            date_ctl: Control::new(KEY_CTL_DATE, DatePickerState::default()),
+            cal_ctl: Control::new(KEY_CTL_CAL, CalendarState::default()),
+            time_ctl: Control::new(KEY_CTL_TIME, TimePickerState::default()),
+            dur_ctl: Control::new(KEY_CTL_DUR, DurationPickerState::default()),
+            multi_ctl: Control::new(
+                KEY_CTL_MULTI,
+                MultiLineState::from_text("第一行中文测试\nSecond line").with_font(FontId::Title20),
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ConsumerMsg {
+    Action(UiAction),
+    Pointer(Key, PointerEvent),
+    ResetSwipe,
+    OpenSheetAndDialog,
+    CloseSheetAndDialog,
+    SetConfirm(bool),
+    SetShowControls(bool),
+}
+
+struct ConsumerApp;
+
+impl App for ConsumerApp {
+    type Model = ConsumerModel;
+    type Msg = ConsumerMsg;
+
+    const ADAPTIVE_LAYOUT: bool = true;
+
+    fn resolve_layout(model: &mut Self::Model, cx: &mut LayoutContext<'_>) -> bool {
+        let target = match model.cursor_idx {
+            0 => KEY_CURSOR_T0,
+            1 => KEY_CURSOR_T1,
+            _ => KEY_CURSOR_T2,
+        };
+        model
+            .cursor
+            .resolve_target(target, KEY_CURSOR_ROW, true, cx, cx.now)
+    }
+
+    fn animations(model: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
+        bind(KEY_SWIPE_A, &mut model.swipe);
+        bind(KEY_CURSOR_ROW, &mut model.cursor);
+        bind(KEY_DRAWER_WRAP, &mut model.drawer);
+        bind(KEY_SHEET_OV, &mut model.sheet);
+        bind(KEY_DLG_MODAL, &mut model.dlg_presence);
+        bind(KEY_TOAST_OV, &mut model.toast_presence);
+    }
+
+    fn on_action(_: &Self::Model, event: UiAction) -> Option<Self::Msg> {
+        Some(ConsumerMsg::Action(event))
+    }
+
+    fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
+        Some(ConsumerMsg::Pointer(key, ev))
+    }
+
+    fn paint_model(
+        model: &Self::Model,
+        key: Key,
+        props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        PaintDispatch::new(key, props, canvas)
+            .control(&model.date_ctl)?
+            .control(&model.cal_ctl)?
+            .control(&model.time_ctl)?
+            .control(&model.dur_ctl)?
+            .control(&model.multi_ctl)?;
+        Ok(())
+    }
+
+    fn update(model: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
+        match msg {
+            ConsumerMsg::Pointer(key, ev) => {
+                if key == KEY_SWIPE_A {
+                    return model.swipe.handle_pointer(ev, now).1;
+                }
+                if key == KEY_DRAWER_WRAP || key == KEY_DRAWER_PANEL {
+                    return model.drawer.handle_pointer(ev, now);
+                }
+                if key == KEY_SHEET_PANEL || key == KEY_SHEET_HANDLE {
+                    return model.sheet.handle_pointer(ev, now);
+                }
+                if key == KEY_CTL_MULTI && model.multi_ctl.state.on_pointer(ev.size, ev) {
+                    return Change::View;
+                }
+                Change::Unchanged
+            }
+            ConsumerMsg::Action(act) => {
+                let (_, ch) = model.swipe.handle_action(KEY_SWIPE_A, act, now);
+                if ch == Change::View {
+                    return Change::View;
+                }
+                Change::Unchanged
+            }
+            ConsumerMsg::ResetSwipe => {
+                model.swipe.reset(now);
+                Change::View
+            }
+            ConsumerMsg::OpenSheetAndDialog => {
+                model.sheet.open_detent(2, now);
+                model.dlg_presence.set_open(true, now);
+                Change::View
+            }
+            ConsumerMsg::CloseSheetAndDialog => {
+                model.dlg_presence.cancel(now);
+                model.dlg_presence.set_open(false, now);
+                model.sheet.close(now);
+                Change::View
+            }
+            ConsumerMsg::SetConfirm(open) => {
+                model.show_confirm = open;
+                Change::View
+            }
+            ConsumerMsg::SetShowControls(show) => {
+                model.show_controls = show;
+                Change::View
+            }
+        }
+    }
+
+    fn view(model: &Self::Model) -> impl Scene {
+        let t = Theme::DARK;
+        let snap = *model;
+        layout(
+            KEY_ROOT,
+            NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Fill(1))
+                .bg(t.background),
+            move |root| {
+                snap.drawer.view(
+                    root,
+                    [
+                        KEY_DRAWER_WRAP,
+                        KEY_DRAWER_OV,
+                        KEY_DRAWER_PANEL,
+                        KEY_DRAWER_BODY,
+                    ],
+                    &[(Key(45), TextRef::Static("Nav"), IconKind::Sliders)],
+                    0,
+                    t,
+                    |body| {
+                        body.column(
+                            KEY_LIST,
+                            NodeProps::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Fill(1))
+                                .padding(EdgeInsets::all(6))
+                                .gap(8),
+                            |col| {
+                                snap.swipe.view(
+                                    col,
+                                    KEY_SWIPE_A,
+                                    NodeProps::new()
+                                        .width(Length::Fill(1))
+                                        .height(Length::Px(40))
+                                        .bg(t.surface)
+                                        .border(t.accent, 1)
+                                        .focusable(true)
+                                        .clickable(true),
+                                    |card| {
+                                        card.label(
+                                            KEY_SWIPE_A_LBL,
+                                            NodeProps::new()
+                                                .width(Length::Fill(1))
+                                                .height(Length::Content)
+                                                .fg(t.text)
+                                                .text(TextRef::Static("Swipe Item A")),
+                                        )
+                                    },
+                                )?;
+                                col.label(
+                                    KEY_ROW_B,
+                                    NodeProps::new()
+                                        .width(Length::Fill(1))
+                                        .height(Length::Px(36))
+                                        .bg(t.surface_alt)
+                                        .fg(t.text)
+                                        .text(TextRef::Static("Row B")),
+                                )?;
+                                col.row(
+                                    KEY_CURSOR_ROW,
+                                    NodeProps::new()
+                                        .width(Length::Fill(1))
+                                        .height(Length::Px(24))
+                                        .gap(6),
+                                    |r| {
+                                        for k in [KEY_CURSOR_T0, KEY_CURSOR_T1, KEY_CURSOR_T2] {
+                                            r.label(
+                                                k,
+                                                NodeProps::new()
+                                                    .width(Length::Fill(1))
+                                                    .height(Length::Fill(1))
+                                                    .bg(t.surface)
+                                                    .text(TextRef::Static("Tab")),
+                                            )?;
+                                        }
+                                        Ok(())
+                                    },
+                                )?;
+                                if col.optional(snap.show_controls) {
+                                    snap.date_ctl.mount(col, Length::Fill(1), t)?;
+                                    snap.cal_ctl.mount(col, Length::Fill(1), t)?;
+                                    snap.time_ctl.mount(col, Length::Fill(1), t)?;
+                                    snap.dur_ctl.mount(col, Length::Fill(1), t)?;
+                                    snap.multi_ctl.mount(col, Length::Fill(1), t)?;
+                                }
+                                Ok(())
+                            },
+                        )?;
+                        snap.sheet.view(
+                            body,
+                            [KEY_SHEET_OV, KEY_SHEET_PANEL, KEY_SHEET_HANDLE],
+                            0,
+                            t,
+                            |panel| {
+                                panel.label(
+                                    Key(53),
+                                    NodeProps::new()
+                                        .width(Length::Fill(1))
+                                        .height(Length::Content)
+                                        .fg(t.text)
+                                        .text(TextRef::Static("Sheet")),
+                                )
+                            },
+                        )?;
+                        if body.optional(snap.dlg_presence.is_mounted()) {
+                            centered_confirm_dialog_with_presence(
+                                body,
+                                [KEY_DLG_MODAL, KEY_DLG_PANEL, KEY_DLG_OK, KEY_DLG_CANCEL],
+                                [TextRef::Static("OK"), TextRef::Static("Cancel")],
+                                &snap.dlg_presence,
+                                t,
+                            )?;
+                        }
+                        if body.optional(snap.show_confirm) {
+                            confirm_dialog(
+                                body,
+                                [Key(64), Key(65), Key(66), Key(67)],
+                                [TextRef::Static("Yes"), TextRef::Static("No")],
+                                t,
+                            )?;
+                        }
+                        if body.optional(snap.toast_presence.is_mounted()) {
+                            body.overlay(
+                                KEY_TOAST_OV,
+                                snap.toast_presence.policy(OverlayPolicy::Modeless),
+                                NodeProps::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Fill(1))
+                                    .stack_align(StackAlign::BottomCenter)
+                                    .padding(EdgeInsets::all(8)),
+                                |ov| {
+                                    toast(ov, KEY_TOAST, TextRef::Static("Saved"), t)?;
+                                    snap.toast_presence.apply_toast(ov, KEY_TOAST)
+                                },
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )
+            },
+        )
+    }
+}
+
+#[test]
+fn swipe_dismiss_clears_wide_and_narrow_viewports_and_collapses_siblings_with_zero_jump() {
+    for screen_w in [140u32, 640u32] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ConsumerApp>::new(
+            &mut storage,
+            ConsumerModel::new(),
+            app_fonts(),
+            Size::new(screen_w, 360),
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+
+        let list_clip = app
+            .engine()
+            .active_tree()
+            .node_by_key(KEY_LIST)
+            .unwrap()
+            .clip_rect;
+        let card0 = app
+            .engine()
+            .active_tree()
+            .node_by_key(KEY_SWIPE_A)
+            .unwrap()
+            .layout_rect;
+        let row_b_y0 = app
+            .engine()
+            .active_tree()
+            .node_by_key(KEY_ROW_B)
+            .unwrap()
+            .layout_rect
+            .y;
+        assert!(card0.w > screen_w - 30);
+
+        // Left-swipe past 35% of card width (on 640px card, 250px > old hardcoded 150px!).
+        let start = Point::new(card0.x + (card0.w * 3 / 4) as i32, card0.y + 18);
+        let drag_dx = (card0.w * 2 / 5).max(48) as i32;
+        app.step(
+            InstantMs(10),
+            Some(RawInput::PointerDown {
+                id: PointerId(1),
+                pos: start,
+            }),
+            true,
+        )
+        .unwrap();
+        app.step(
+            InstantMs(26),
+            Some(RawInput::PointerMove {
+                id: PointerId(1),
+                pos: Point::new(start.x - drag_dx / 2, start.y),
+            }),
+            true,
+        )
+        .unwrap();
+        app.step(
+            InstantMs(42),
+            Some(RawInput::PointerUp {
+                id: PointerId(1),
+                pos: Point::new(start.x - drag_dx, start.y),
+            }),
+            true,
+        )
+        .unwrap();
+        assert!(app.engine().model().swipe.dismissed);
+
+        let mut saw_fully_offscreen_before_unmount = false;
+        let mut prev_b_y = row_b_y0;
+        let mut unmount_jump = None;
+
+        for step in 1..=60 {
+            app.step(InstantMs(42 + step * 16), None, true).unwrap();
+            let b_y = app
+                .engine()
+                .active_tree()
+                .node_by_key(KEY_ROW_B)
+                .unwrap()
+                .layout_rect
+                .y;
+            let dy = (prev_b_y - b_y).abs();
+            if let Some(card_node) = app.engine().active_tree().node_by_key(KEY_SWIPE_A) {
+                if card_node.layout_rect.right64() <= i64::from(list_clip.x) {
+                    saw_fully_offscreen_before_unmount = true;
+                }
+            } else if unmount_jump.is_none() {
+                unmount_jump = Some(dy);
+                break;
+            }
+            prev_b_y = b_y;
+        }
+
+        assert!(
+            saw_fully_offscreen_before_unmount,
+            "width={screen_w}: SwipeDismiss card must slide completely past parent left clip edge before unmounting"
+        );
+        assert!(
+            app.engine().model().swipe.is_fully_dismissed(),
+            "width={screen_w}: SwipeDismiss must settle and unmount"
+        );
+        let final_b_y = app
+            .engine()
+            .active_tree()
+            .node_by_key(KEY_ROW_B)
+            .unwrap()
+            .layout_rect
+            .y;
+        assert_eq!(
+            final_b_y, card0.y,
+            "width={screen_w}: sibling Row B must land at Swipe Item A's original top slot"
+        );
+        assert!(
+            unmount_jump.unwrap_or(0) <= 2,
+            "width={screen_w}: unmounting after flow_collapse_y must not jump sibling Row B (got {:?}px)",
+            unmount_jump
+        );
+
+        // Reset and verify keyboard/action SwipeLeft (with ZERO prior pointer events on the new gesture)
+        // also slides 100% off the 640px/140px container!
+        app.message(InstantMs(1200), ConsumerMsg::ResetSwipe, true)
+            .unwrap();
+        app.message(
+            InstantMs(1220),
+            ConsumerMsg::Action(UiAction {
+                key: KEY_SWIPE_A,
+                kind: ActionKind::SwipeLeft,
+            }),
+            true,
+        )
+        .unwrap();
+        let mut saw_kbd_offscreen = false;
+        for step in 1..=60 {
+            app.step(InstantMs(1220 + step * 16), None, true).unwrap();
+            if let Some(card_node) = app.engine().active_tree().node_by_key(KEY_SWIPE_A) {
+                if card_node.layout_rect.right64() <= i64::from(list_clip.x) {
+                    saw_kbd_offscreen = true;
+                }
+            } else {
+                break;
+            }
+        }
+        assert!(
+            saw_kbd_offscreen && app.engine().model().swipe.is_fully_dismissed(),
+            "width={screen_w}: ActionKind::SwipeLeft must slide 100% off container width even without pointer size"
+        );
+    }
+}
+
+#[test]
+fn micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test() {
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ConsumerApp>::new(
+        &mut storage,
+        ConsumerModel::new(),
+        app_fonts(),
+        Size::new(128, 64),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+
+    // 1. SpringCursor::resolve_target tracks laid-out flex children automatically across resizes
+    let t0 = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_CURSOR_T0)
+        .unwrap()
+        .layout_rect;
+    let row_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_CURSOR_ROW)
+        .unwrap()
+        .layout_rect;
+    assert_eq!(
+        app.engine().model().cursor.span().0,
+        (t0.x - row_r.x) as i16
+    );
+    assert_eq!(app.engine().model().cursor.span().1, t0.w as u16);
+
+    // 2. BottomSheet([0, 180, 320]) + centered_confirm_dialog + confirm_dialog clamp cleanly inside 128x64!
+    app.message(InstantMs(10), ConsumerMsg::OpenSheetAndDialog, true)
+        .unwrap();
+    for s in 1..=25 {
+        app.step(InstantMs(10 + s * 16), None, true).unwrap();
+    }
+    let sheet_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_SHEET_PANEL)
+        .unwrap()
+        .layout_rect;
+    assert!(
+        sheet_r.h <= 64 && sheet_r.w <= 128,
+        "BottomSheet with 320px detent must clamp to 128x64 viewport: got {sheet_r:?}"
+    );
+    let dlg_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_DLG_PANEL)
+        .unwrap()
+        .layout_rect;
+    assert!(
+        dlg_r.w <= 128 && dlg_r.x >= 0 && dlg_r.right64() <= 128,
+        "centered_confirm_dialog must not overflow 128px viewport: got {dlg_r:?}"
+    );
+    app.message(InstantMs(420), ConsumerMsg::CloseSheetAndDialog, true)
+        .unwrap();
+    for s in 1..=30 {
+        app.step(InstantMs(420 + s * 16), None, true).unwrap();
+    }
+    app.message(InstantMs(950), ConsumerMsg::SetConfirm(true), true)
+        .unwrap();
+    let confirm_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(64))
+        .unwrap()
+        .layout_rect;
+    assert!(
+        confirm_r.w <= 128,
+        "confirm_dialog must clamp to 128px viewport: got {confirm_r:?}"
+    );
+    app.message(InstantMs(960), ConsumerMsg::SetConfirm(false), true)
+        .unwrap();
+
+    // 3. NavigationDrawer(260) on 128x64 clamps modal width leaving scrim AND tracks finger 1:1!
+    app.step(
+        InstantMs(1000),
+        Some(RawInput::PointerDown {
+            id: PointerId(4),
+            pos: Point::new(2, 32),
+        }),
+        true,
+    )
+    .unwrap();
+    app.step(
+        InstantMs(1020),
+        Some(RawInput::PointerMove {
+            id: PointerId(4),
+            pos: Point::new(42, 32),
+        }),
+        true,
+    )
+    .unwrap();
+    let panel_r = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_DRAWER_PANEL)
+        .unwrap()
+        .layout_rect;
+    assert!(
+        panel_r.w <= 112,
+        "drawer on 128px screen must leave tappable scrim: got w={}",
+        panel_r.w
+    );
+    let visible_right = panel_r.right64() as i32;
+    assert!(
+        (visible_right - 40).abs() <= 4,
+        "drawer right edge ({visible_right}) must track +40px finger drag 1:1 instead of lagging by 260px ratio"
+    );
+    app.step(
+        InstantMs(1040),
+        Some(RawInput::PointerCancel { id: PointerId(4) }),
+        true,
+    )
+    .unwrap();
+
+    // 4. Control<S> (`WidgetControl`) mounts compactly inside 128x64, and MultiLineState CJK Title20 hit-tests UTF-8 chars accurately
+    app.message(InstantMs(1060), ConsumerMsg::SetShowControls(true), true)
+        .unwrap();
+    assert!(
+        app.engine()
+            .active_tree()
+            .node_by_key(KEY_CTL_CAL)
+            .unwrap()
+            .layout_rect
+            .h
+            <= 64
+    );
+
+    let mut multi =
+        MultiLineState::<128>::from_text("第一行中文测试\nSecond").with_font(FontId::Title20);
+    let changed = multi.on_pointer(
+        Size::new(240, 80),
+        PointerEvent {
+            phase: PointerPhase::Down,
+            local: Point::new(46, 12),
+            delta: Point::zero(),
+            size: Size::new(240, 80),
+        },
+    );
+    assert!(changed);
+    assert_eq!(
+        multi.cursor(),
+        "第一".len(),
+        "CJK Title20 tap at x=46 must land after 2nd CJK char (6 UTF-8 bytes), not ASCII byte 5"
+    );
+    let changed2 = multi.on_pointer(
+        Size::new(240, 80),
+        PointerEvent {
+            phase: PointerPhase::Down,
+            local: Point::new(36, 34),
+            delta: Point::zero(),
+            size: Size::new(240, 80),
+        },
+    );
+    assert!(changed2);
+    assert_eq!(multi.cursor(), "第一行中文测试\nSec".len());
+}
+

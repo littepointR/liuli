@@ -427,7 +427,13 @@ impl WidgetControl for DatePickerState {
         width: Length,
         theme: &Theme,
     ) -> Result<(), BuildError> {
-        date_picker(ui, key, *self, width, 76, theme)
+        let vh = ui.viewport_size().height.min(u32::from(u16::MAX)) as u16;
+        let h = if vh > 0 && vh <= 96 {
+            theme.density.control_height.max(18)
+        } else {
+            (theme.density.control_height.saturating_mul(5) / 2).clamp(56, 96)
+        };
+        date_picker(ui, key, *self, width, h, theme)
     }
 
     fn paint(
@@ -460,7 +466,13 @@ impl WidgetControl for CalendarState {
         width: Length,
         theme: &Theme,
     ) -> Result<(), BuildError> {
-        calendar(ui, key, *self, width, 130, theme)
+        let vh = ui.viewport_size().height.min(u32::from(u16::MAX)) as u16;
+        let h = if vh > 0 && vh <= 96 {
+            vh.saturating_sub(12).max(52)
+        } else {
+            (vh * 2 / 5).clamp(112, 168)
+        };
+        calendar(ui, key, *self, width, h, theme)
     }
 
     fn paint(
@@ -493,7 +505,13 @@ impl WidgetControl for TimePickerState {
         width: Length,
         theme: &Theme,
     ) -> Result<(), BuildError> {
-        time_picker(ui, key, *self, width, 76, theme)
+        let vh = ui.viewport_size().height.min(u32::from(u16::MAX)) as u16;
+        let h = if vh > 0 && vh <= 96 {
+            theme.density.control_height.max(18)
+        } else {
+            (theme.density.control_height.saturating_mul(5) / 2).clamp(56, 96)
+        };
+        time_picker(ui, key, *self, width, h, theme)
     }
 
     fn paint(
@@ -526,7 +544,13 @@ impl WidgetControl for DurationPickerState {
         width: Length,
         theme: &Theme,
     ) -> Result<(), BuildError> {
-        duration_picker_sized(ui, key, *self, width, 76, theme)
+        let vh = ui.viewport_size().height.min(u32::from(u16::MAX)) as u16;
+        let h = if vh > 0 && vh <= 96 {
+            theme.density.control_height.max(18)
+        } else {
+            (theme.density.control_height.saturating_mul(5) / 2).clamp(56, 96)
+        };
+        duration_picker_sized(ui, key, *self, width, h, theme)
     }
 
     fn paint(
@@ -592,7 +616,13 @@ impl<const CAP: usize> WidgetControl for MultiLineState<CAP> {
         width: Length,
         theme: &Theme,
     ) -> Result<(), BuildError> {
-        multi_line_editor(ui, key, width, 64, self, theme)
+        let vh = ui.viewport_size().height.min(u32::from(u16::MAX)) as u16;
+        let h = if vh > 0 && vh <= 96 {
+            (vh * 3 / 5).clamp(28, 44)
+        } else {
+            (theme.density.control_height.saturating_mul(2)).clamp(52, 88)
+        };
+        multi_line_editor(ui, key, width, h, self, theme)
     }
 
     fn paint(

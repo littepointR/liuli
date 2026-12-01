@@ -160,7 +160,11 @@ fn build_keyboard_inner(
                 .height(Length::Px(42))
                 .bg(theme.surface),
         )?;
-        ui.set_custom_rev(Key(745), model.script as u32)?;
+        let field_rev = model
+            .shaped
+            .as_ref()
+            .map_or(0u32, |f| u32::from(f.revision()));
+        ui.set_custom_rev(Key(745), (field_rev << 8) | (model.script as u32))?;
     }
 
     let kb_pct = if cfg!(feature = "enhanced") { 35 } else { 44 };

@@ -180,15 +180,42 @@ fn paint_md2_outlined_input(
     let bw = if active { 2 } else { 1 };
     let r = (sil.radius.min(255) as u8).max(4);
     canvas.stroke_rounded_rect(sil.bounds, stroke, bw, r)?;
-    // Carve top-border gap for floating outline label notch.
-    if sil.bounds.w >= 64 {
+    // Carve top-border gap for floating outline label notch scaled to field/text width.
+    if sil.bounds.w >= 48 {
+        let txt = canvas.node_text_str();
+        let measured = if !txt.is_empty() {
+            canvas
+                .measure_text_full(
+                    FontId::Small12,
+                    txt,
+                    sil.bounds.w / 2,
+                    1,
+                    EllipsisMode::End,
+                    TextAlign::Start,
+                    WrapMode::None,
+                    0,
+                    0,
+                )
+                .size
+                .width
+                .saturating_add(12)
+        } else {
+            0
+        };
+        let max_notch = sil.bounds.w.saturating_sub(24).max(16);
+        let notch_w = if measured > 0 {
+            measured.clamp(28, 72).min(max_notch)
+        } else {
+            (sil.bounds.w / 4).clamp(28, 56).min(max_notch)
+        };
+        let inner_bar = notch_w.saturating_sub(8).max(8);
         let gap_bg = props.bg().unwrap_or(rgb8(255, 255, 255));
         canvas.fill(
-            Rect::new(sil.bounds.x + 10, sil.bounds.y, 46, u32::from(bw) + 1),
+            Rect::new(sil.bounds.x + 10, sil.bounds.y, notch_w, u32::from(bw) + 1),
             gap_bg,
         )?;
         canvas.fill(
-            Rect::new(sil.bounds.x + 14, sil.bounds.y, 38, u32::from(bw)),
+            Rect::new(sil.bounds.x + 14, sil.bounds.y, inner_bar, u32::from(bw)),
             stroke,
         )?;
     }

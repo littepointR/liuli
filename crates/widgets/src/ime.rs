@@ -1606,7 +1606,7 @@ pub fn paint_text_box<const CAP: usize>(
             TextAlign::Start,
         )?;
         if active {
-            canvas.fill(Rect::new(inner.x, text_y, 2, line_h.min(18)), props.accent)?;
+            canvas.fill(Rect::new(inner.x, text_y, 2, line_h), props.accent)?;
         }
     } else {
         let mut tmp = [0u8; MAX_DISPLAY_BYTES];
@@ -1658,7 +1658,7 @@ pub fn paint_text_box<const CAP: usize>(
         if active {
             let w = inner.w.min(2);
             let cx = (inner.x + caret_x - scroll_x).clamp(inner.x, inner.x + (inner.w - w) as i32);
-            canvas.fill(Rect::new(cx, text_y, w, line_h.min(18)), props.accent)?;
+            canvas.fill(Rect::new(cx, text_y, w, line_h), props.accent)?;
         }
     }
     canvas.pop_clip();
@@ -1762,16 +1762,21 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
 ) -> Result<(), BuildError> {
     let w = size.width as i32;
     let h = size.height as i32;
-    if w < 120 || h < 80 {
+    if w < 48 || h < 32 {
         return Ok(());
     }
-    let pad = 3i32;
-    let gap = 2i32;
-    let bar_h = ((h / 5).clamp(22, 30)) - 2;
+    let compact = w < 140 || h < 80;
+    let pad = if compact { 1i32 } else { 3i32 };
+    let gap = if compact { 1i32 } else { 2i32 };
+    let bar_h = if compact {
+        (h / 5).clamp(9, 18)
+    } else {
+        ((h / 5).clamp(22, 30)) - 2
+    };
     let bar_y = pad;
-    let grid_y = bar_y + bar_h + gap + 1;
-    let grid_h = (h - grid_y - pad).max(40);
-    let row_h = ((grid_h - gap * 3) / 4).max(8);
+    let grid_y = bar_y + bar_h + gap + i32::from(!compact);
+    let grid_h = (h - grid_y - pad).max(16);
+    let row_h = ((grid_h - gap * 3) / 4).max(4);
 
     // Top bar: candidate strip when Chinese composing, otherwise quick mode switcher + OK.
     let effective_mode = if !D::SUPPORTS_CJK && state.mode.is_chinese() {

@@ -14,14 +14,14 @@ pub use views::ViewSub;
 
 use liuli::prelude::*;
 use liuli_widgets::{
-    AnimatedSeries, BottomSheet, ButtonVariant, CalendarDate, CollapsingHeader, ColorMode,
-    DatePickerState, DropdownState, EffectsConfig, FixedTextEditor, ImeEvent, ImeState, InputMode,
-    Ipv4InputState, MenuOutcome, MenuState, MultiLineState, NavigationDrawer, OverlayPresence,
-    OverscrollGlow, PageTransition, PullToRefresh, QrCode, QrEcc, RangeSliderState, RollerState,
-    SpinBoxState, SwipeDismiss, TabLayout, TabPage, Tabs, Theme, TimeOfDay, TimePickerState,
-    TransitionFrame, TransitionKind, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState,
-    anchored_dropdown_action, chart_index_from_x, soft_keyboard_on_pointer, text_box_on_pointer,
-    with_ink_ripple,
+    AnimatedSeries, BottomSheet, ButtonVariant, CalendarDate, ChartAxisSpec, CollapsingHeader,
+    ColorMode, DatePickerState, DropdownState, EffectsConfig, FixedTextEditor, ImeEvent, ImeState,
+    InputMode, Ipv4InputState, MenuOutcome, MenuState, MultiLineState, NavigationDrawer,
+    OverlayPresence, OverscrollGlow, PageTransition, PullToRefresh, QrCode, QrEcc,
+    RangeSliderState, RollerState, SpinBoxState, SwipeDismiss, TabLayout, TabPage, Tabs, Theme,
+    TimeOfDay, TimePickerState, TransitionFrame, TransitionKind, WaveformBuffer, WeekdayRepeat,
+    WeekdayRepeatState, anchored_dropdown_action, chart_index_from_x, soft_keyboard_on_pointer,
+    telemetry_plot_rect, text_box_on_pointer, with_ink_ripple,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
@@ -401,7 +401,7 @@ impl ScrollDemoAnim {
         Self {
             pull: PullToRefresh::new(40, 72),
             glow: OverscrollGlow::new(),
-            swipes: [SwipeDismiss::new(64, 150), SwipeDismiss::new(64, 150)],
+            swipes: [SwipeDismiss::default_card(), SwipeDismiss::default_card()],
         }
     }
 }
@@ -697,14 +697,19 @@ impl ShowcaseModel {
 
     pub fn sync_viewport(&mut self, size: Size) {
         self.viewport = size;
-        let max_h = (size.height as i32 * 58 / 100).clamp(138, 276);
-        let mid_h = (size.height as i32 * 36 / 100).clamp(108, 172).min(max_h);
+        let vh = size.height as i32;
+        let max_cap = (vh - 16).max(138);
+        let max_h = (vh * 58 / 100).clamp(156.min(max_cap), 420.min(max_cap));
+        let mid_h = (vh * 38 / 100).clamp(136.min(max_h), max_h);
         if !self.bottom_sheet.is_visible() {
             self.bottom_sheet = BottomSheet::new([0, mid_h, max_h], OverlayPolicy::LightDismiss);
             self.bottom_sheet.spring.set_config(self.spring_config());
         } else {
             self.bottom_sheet.spring.set_detents([0, mid_h, max_h]);
         }
+        let min_panel = 120.min(size.width.saturating_sub(24).max(48));
+        let drawer_w = (size.width * 3 / 4).clamp(min_panel, 260) as u16;
+        self.nav_drawer.set_drawer_width(drawer_w);
     }
 
     #[inline]
@@ -1962,7 +1967,8 @@ fn build_nav_drawer_modal(
 ) -> Result<(), BuildError> {
     let items = nav_drawer_items(model);
     let c = i18n::copy(model.locale);
-    let panel_w = (model.viewport.width * 3 / 4).clamp(180, 260);
+    let min_panel = 120.min(model.viewport.width.saturating_sub(24).max(48));
+    let panel_w = (model.viewport.width * 3 / 4).clamp(min_panel, 260);
     if !model.nav_drawer.open {
         ui.set_edge_pan(Key(1), EdgeMask::LEFT, 7)?;
     }
@@ -2026,6 +2032,29 @@ impl App for ShowcaseApp {
         {
             model.sync_viewport(root.size());
             return true;
+        }
+        #[cfg(feature = "enhanced")]
+        if let Some(r) = layout.current_rect(Key(745))
+            && !r.is_empty()
+            && let Some(ref mut arc_field) = model.shaped
+        {
+            let tw = r.w.clamp(16, 2048) as u16;
+            let th = r.h.clamp(16, 256) as u16;
+            if arc_field.style().width != tw || arc_field.style().height != th {
+                if let Some(field) = alloc::sync::Arc::get_mut(arc_field) {
+                    if field.set_size(tw, th) == Ok(true) {
+                        return true;
+                    }
+                } else {
+                    model.refresh_script(model.theme());
+                    if let Some(ref mut fresh_arc) = model.shaped
+                        && let Some(field) = alloc::sync::Arc::get_mut(fresh_arc)
+                    {
+                        let _ = field.set_size(tw, th);
+                        return true;
+                    }
+                }
+            }
         }
         if core::mem::take(&mut model.pending_flex_flip) && !model.effective_reduced() {
             let dur = model.scale_ms(220);
@@ -2369,12 +2398,11 @@ impl App for ShowcaseApp {
                         PointerPhase::Down | PointerPhase::Move | PointerPhase::Up
                     ) =>
                     {
-                        let plot = Rect::new(
-                            28,
-                            8,
-                            ev.size.width.saturating_sub(36),
-                            ev.size.height.saturating_sub(22),
-                        );
+                        let mut axis = ChartAxisSpec::DEFAULT
+                            .with_range(0, 100)
+                            .with_x_labels(&["1", "4", "8"]);
+                        axis.y_ticks = 2;
+                        let plot = telemetry_plot_rect(ev.size, &axis, 2);
                         let idx = chart_index_from_x(plot, model.chart_a.len(), ev.local.x);
                         if idx != model.chart_cursor {
                             model.chart_cursor = idx;

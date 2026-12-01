@@ -866,7 +866,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let mut vb = ViewBuilder::new(
             &mut self.storage.draft,
             &mut self.storage.trees[cand_t_idx].pools,
-        );
+        )
+        .with_viewport(self.screen.size());
         if let Err(err) = liuli_core::scene::Scene::build(A::view(&self.model), &mut vb) {
             self.build_key = vb.operation_key();
             self.view_pending = true;

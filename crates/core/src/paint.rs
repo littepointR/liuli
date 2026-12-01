@@ -3054,7 +3054,7 @@ impl WidgetCanvas<'_> {
         let probe_auto = self
             .measure_spec(
                 "a\nb",
-                crate::layout::TextMeasureSpec::new(font, 64)
+                crate::layout::TextMeasureSpec::new(font, 4096)
                     .max_lines(1)
                     .ellipsis(EllipsisMode::End)
                     .wrap(WrapMode::None),
@@ -4001,93 +4001,57 @@ fn emit_commands_inner(
             if crate::capacity::SCROLL && matches!(node.kind, NodeKind::ScrollY | NodeKind::ScrollX)
             {
                 let sb_part = tree.part_styles.get(usize::from(frame.slot));
-                if !sb_part.scrollbar_hidden() {
-                    let is_x = node.kind == NodeKind::ScrollX;
-                    let vp_extent = if is_x { rect.w } else { rect.h };
-                    let cross_extent = if is_x { rect.h } else { rect.w };
-                    if node.content_height > vp_extent && vp_extent > 8 && cross_extent > 6 {
-                        let sb_thick = sb_part
-                            .knob_size()
-                            .map(|(w, _)| u32::from(w.max(1)))
-                            .unwrap_or(3)
-                            .min(cross_extent.saturating_sub(2));
-                        let track_len = vp_extent.saturating_sub(4);
-                        let min_thumb = 12.min(track_len) as u64;
-                        let thumb_len = ((track_len as u64 * vp_extent as u64)
-                            / node.content_height as u64)
-                            .clamp(min_thumb, track_len as u64)
-                            as u32;
-                        let max_scroll = node.content_height.saturating_sub(vp_extent).max(1);
-                        let thumb_travel = track_len.saturating_sub(thumb_len);
-                        let thumb_pos = 2
-                            + ((thumb_travel as u64 * (node.scroll_y.max(0) as u64))
-                                / max_scroll as u64) as i32;
-                        let thumb_rect = if is_x {
-                            Rect::new(
-                                rect.x + thumb_pos,
-                                rect.y + rect.h as i32 - (sb_thick as i32 + 1),
-                                thumb_len,
-                                sb_thick,
-                            )
-                        } else {
-                            Rect::new(
-                                rect.x + rect.w as i32 - (sb_thick as i32 + 1),
-                                rect.y + thumb_pos,
-                                sb_thick,
-                                thumb_len,
-                            )
+                if let Some(thumb_rect) = node.scroll_thumb_rect(sb_part)
+                    && !thumb_rect.intersect(clip).is_empty()
+                {
+                    let thumb_color = sb_part.knob_color().unwrap_or(node.props.accent);
+                    #[cfg(feature = "part-painters")]
+                    let sb_handled = if sb_part.painter().is_some() {
+                        let sb_ctx = BuiltinPaintCtx {
+                            composition: effect.composition,
+                            tree,
+                            measurer,
+                            node,
+                            text: tree.text_cache(usize::from(frame.slot)),
+                            anims,
+                            focus,
+                            screen,
+                            part: sb_part,
+                            slot: frame.slot,
+                            root_bg: out.root_bg(),
+                            in_tab_bar: false,
+                            state: PaintState {
+                                pressed: node.pressed,
+                                focused: focus.focused_slot == Some(frame.slot)
+                                    && focus.ring_visible,
+                                editing: false,
+                                checked: node.props.checked(),
+                                enabled: node.props.enabled(),
+                                ..PaintState::default()
+                            },
                         };
-                        if !thumb_rect.intersect(clip).is_empty() {
-                            let thumb_color = sb_part.knob_color().unwrap_or(node.props.accent);
-                            #[cfg(feature = "part-painters")]
-                            let sb_handled = if sb_part.painter().is_some() {
-                                let sb_ctx = BuiltinPaintCtx {
-                                    composition: effect.composition,
-                                    tree,
-                                    measurer,
-                                    node,
-                                    text: tree.text_cache(usize::from(frame.slot)),
-                                    anims,
-                                    focus,
-                                    screen,
-                                    part: sb_part,
-                                    slot: frame.slot,
-                                    root_bg: out.root_bg(),
-                                    in_tab_bar: false,
-                                    state: PaintState {
-                                        pressed: node.pressed,
-                                        focused: focus.focused_slot == Some(frame.slot)
-                                            && focus.ring_visible,
-                                        editing: false,
-                                        checked: node.props.checked(),
-                                        enabled: node.props.enabled(),
-                                        ..PaintState::default()
-                                    },
-                                };
-                                sb_ctx.paint_part(
-                                    crate::part_style::WidgetPart::Knob,
-                                    thumb_rect,
-                                    clip,
-                                    thumb_color,
-                                    15,
-                                    out,
-                                )? == PaintOverride::Handled
-                            } else {
-                                false
-                            };
-                            #[cfg(not(feature = "part-painters"))]
-                            let sb_handled = false;
-                            if !sb_handled {
-                                out.push(PaintCmd::FillRoundedRect {
-                                    rect: thumb_rect,
-                                    clip,
-                                    color: thumb_color,
-                                    radius: sb_part.knob_radius().unwrap_or(1),
-                                    border_color: None,
-                                    border_width: 0,
-                                })?;
-                            }
-                        }
+                        sb_ctx.paint_part(
+                            crate::part_style::WidgetPart::Knob,
+                            thumb_rect,
+                            clip,
+                            thumb_color,
+                            15,
+                            out,
+                        )? == PaintOverride::Handled
+                    } else {
+                        false
+                    };
+                    #[cfg(not(feature = "part-painters"))]
+                    let sb_handled = false;
+                    if !sb_handled {
+                        out.push(PaintCmd::FillRoundedRect {
+                            rect: thumb_rect,
+                            clip,
+                            color: thumb_color,
+                            radius: sb_part.knob_radius().unwrap_or(1),
+                            border_color: None,
+                            border_width: 0,
+                        })?;
                     }
                 }
             }
@@ -4765,14 +4729,11 @@ fn paint_toggle_parts(
     if rect.is_empty() {
         return Ok(());
     }
-    let track_w = rect.w.min(48);
-    let track_h = part
-        .track_thickness()
-        .map(|t| rect.h.min(u32::from(t.max(4))))
-        .unwrap_or_else(|| rect.h.min(26));
-    let track_x = rect.x + ((rect.w - track_w) / 2) as i32;
-    let track_y = rect.y + ((rect.h - track_h) / 2) as i32;
-    let track_rect = Rect::new(track_x, track_y, track_w, track_h);
+    let track_rect = crate::composition::PartBounds::ToggleTrack.resolve(rect, part);
+    let track_x = track_rect.x;
+    let track_y = track_rect.y;
+    let track_w = track_rect.w;
+    let track_h = track_rect.h;
 
     let default_progress = if node.props.checked() { ANIM_SCALE } else { 0 };
     let progress = ctx

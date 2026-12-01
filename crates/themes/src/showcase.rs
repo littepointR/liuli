@@ -133,7 +133,8 @@ impl ShowcaseModel {
             detail_drag_x: 0,
             detail_edge_pops: 0,
             detail_drag_origin: 0,
-            detail_spring: SpringDetents::new([0, 240], 0),
+            detail_spring: SpringDetents::new([0, 1050], 0)
+                .with_config(SpringConfig::DEFAULT.for_permille()),
         }
     }
 
@@ -177,7 +178,7 @@ impl App for ThemeShowcaseApp {
     }
 
     fn animations(model: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
-        if model.page == ShowcasePage::Detail {
+        if model.page == ShowcasePage::Detail || model.detail_spring.is_settling() {
             bind(KEY_DETAIL_CONTAINER, &mut model.detail_spring);
         }
     }
@@ -200,48 +201,56 @@ impl App for ThemeShowcaseApp {
                 model.md3_seed_idx = (model.md3_seed_idx + 1) % md3::SEED_PRESETS.len();
                 Change::View
             }
-            ShowcaseMsg::Pointer(KEY_DETAIL_CONTAINER, ev) => match ev.phase {
-                PointerPhase::Down => {
-                    let _ = model.detail_spring.grab_at(now);
-                    let origin = model.detail_spring.value().clamp(0, i16::MAX as i32) as i16;
-                    model.detail_drag_origin = origin;
-                    let dx = (i32::from(origin) + ev.delta.x).clamp(0, i16::MAX as i32) as i16;
-                    model.detail_drag_x = dx;
-                    model.detail_spring.set_drag(i32::from(dx));
-                    Change::View
-                }
-                PointerPhase::Move => {
-                    let dx = (i32::from(model.detail_drag_origin) + ev.delta.x)
-                        .clamp(0, i16::MAX as i32) as i16;
-                    if dx != model.detail_drag_x || model.detail_spring.value() != i32::from(dx) {
-                        model.detail_drag_x = dx;
-                        model.detail_spring.set_drag(i32::from(dx));
+            ShowcaseMsg::Pointer(KEY_DETAIL_CONTAINER, ev) => {
+                let ref_w = ev.size.width.max(1) as i32;
+                let to_permille = |dx: i32| ((i64::from(dx) * 1000) / i64::from(ref_w)) as i32;
+                match ev.phase {
+                    PointerPhase::Down => {
+                        let _ = model.detail_spring.grab_at(now);
+                        let origin_p = model.detail_spring.value().clamp(0, 1050) as i16;
+                        model.detail_drag_origin = origin_p;
+                        let p = (i32::from(origin_p) + to_permille(ev.delta.x)).clamp(0, 1050);
+                        model.detail_drag_x =
+                            ((p * ref_w) / 1000).clamp(0, i32::from(i16::MAX)) as i16;
+                        model.detail_spring.set_drag(p);
                         Change::View
-                    } else {
-                        Change::Unchanged
                     }
-                }
-                PointerPhase::Up => {
-                    let total_dx = (i32::from(model.detail_drag_origin) + ev.delta.x).max(0);
-                    model.detail_drag_origin = 0;
-                    model.detail_drag_x = 0;
-                    if total_dx >= 44 {
-                        model.detail_spring.cancel(now);
-                        model.page = ShowcasePage::Overview;
-                        model.detail_edge_pops += 1;
-                    } else {
-                        model.detail_spring.set_drag(total_dx);
+                    PointerPhase::Move => {
+                        let p = (i32::from(model.detail_drag_origin) + to_permille(ev.delta.x))
+                            .clamp(0, 1050);
+                        let dx = ((p * ref_w) / 1000).clamp(0, i32::from(i16::MAX)) as i16;
+                        if dx != model.detail_drag_x || model.detail_spring.value() != p {
+                            model.detail_drag_x = dx;
+                            model.detail_spring.set_drag(p);
+                            Change::View
+                        } else {
+                            Change::Unchanged
+                        }
+                    }
+                    PointerPhase::Up => {
+                        let total_p = (i32::from(model.detail_drag_origin)
+                            + to_permille(ev.delta.x))
+                        .clamp(0, 1050);
+                        model.detail_drag_origin = 0;
+                        model.detail_drag_x = 0;
+                        model.detail_spring.set_drag(total_p);
+                        if total_p >= 180 {
+                            model.detail_spring.release_to(1, 0, now);
+                            model.page = ShowcasePage::Overview;
+                            model.detail_edge_pops += 1;
+                        } else {
+                            model.detail_spring.release_to(0, 0, now);
+                        }
+                        Change::View
+                    }
+                    PointerPhase::Cancel => {
+                        model.detail_drag_origin = 0;
+                        model.detail_drag_x = 0;
                         model.detail_spring.release_to(0, 0, now);
+                        Change::View
                     }
-                    Change::View
                 }
-                PointerPhase::Cancel => {
-                    model.detail_drag_origin = 0;
-                    model.detail_drag_x = 0;
-                    model.detail_spring.release_to(0, 0, now);
-                    Change::View
-                }
-            },
+            }
             ShowcaseMsg::Pointer(KEY_TEXT_FIELD, ev) => {
                 let mut changed = text_box_on_pointer(&mut model.editor, ev, None);
                 if ev.phase == PointerPhase::Down && !model.form_focused {
@@ -307,8 +316,8 @@ impl App for ThemeShowcaseApp {
 
     fn view(model: &Self::Model) -> impl Scene {
         let theme = model.active_theme();
-        let vw = model.viewport.width.max(120);
-        let vh = model.viewport.height.max(160);
+        let vw = model.viewport.width.max(96);
+        let vh = model.viewport.height.max(64);
         let wide = vw >= 520;
         let snapshot = *model;
 
@@ -607,8 +616,12 @@ fn handle_action(model: &mut ShowcaseModel, act: UiAction) -> Change {
                     model.page = ShowcasePage::Forms;
                     Change::View
                 }
-                KEY_TAB_DETAIL => {
+                KEY_TAB_DETAIL | KEY_OPEN_DETAIL_BTN => {
                     model.page = ShowcasePage::Detail;
+                    model.detail_drag_origin = 0;
+                    model.detail_drag_x = 0;
+                    model.detail_spring.snap_to(0, InstantMs(0));
+                    model.detail_spring.set_drag(0);
                     Change::View
                 }
                 KEY_PRIMARY_BTN => {
@@ -622,10 +635,6 @@ fn handle_action(model: &mut ShowcaseModel, act: UiAction) -> Change {
                 }
                 KEY_OPEN_SHEET_BTN => {
                     model.ios_sheet_open = true;
-                    Change::View
-                }
-                KEY_OPEN_DETAIL_BTN => {
-                    model.page = ShowcasePage::Detail;
                     Change::View
                 }
                 KEY_SNACKBAR_BTN | KEY_FAB => {
@@ -864,37 +873,46 @@ fn build_body(
             if wide {
                 build_side_rail(row, model, theme)?;
             }
-            row.column(
+            row.stack(
                 KEY_CONTENT_WRAP,
                 NodeProps {
                     width: Length::Fill(1),
                     height: Length::Fill(1),
                     ..NodeProps::new()
                 },
-                |wrap| match model.page {
-                    ShowcasePage::Overview => wrap.scroll_y(
-                        KEY_SCROLL_BODY,
-                        NodeProps {
-                            width: Length::Fill(1),
-                            height: Length::Fill(1),
-                            padding: EdgeInsets::all(8),
-                            gap: 8,
-                            ..NodeProps::new()
-                        },
-                        |sc| build_overview_page(sc, model, theme),
-                    ),
-                    ShowcasePage::Forms => wrap.scroll_y(
-                        KEY_SCROLL_BODY,
-                        NodeProps {
-                            width: Length::Fill(1),
-                            height: Length::Fill(1),
-                            padding: EdgeInsets::all(8),
-                            gap: 8,
-                            ..NodeProps::new()
-                        },
-                        |sc| build_forms_page(sc, model, theme),
-                    ),
-                    ShowcasePage::Detail => build_detail_page(wrap, model, theme),
+                |wrap| {
+                    match model.page {
+                        ShowcasePage::Overview => wrap.scroll_y(
+                            KEY_SCROLL_BODY,
+                            NodeProps {
+                                width: Length::Fill(1),
+                                height: Length::Fill(1),
+                                padding: EdgeInsets::all(8),
+                                gap: 8,
+                                ..NodeProps::new()
+                            },
+                            |sc| build_overview_page(sc, model, theme),
+                        )?,
+                        ShowcasePage::Forms => wrap.scroll_y(
+                            KEY_SCROLL_BODY,
+                            NodeProps {
+                                width: Length::Fill(1),
+                                height: Length::Fill(1),
+                                padding: EdgeInsets::all(8),
+                                gap: 8,
+                                ..NodeProps::new()
+                            },
+                            |sc| build_forms_page(sc, model, theme),
+                        )?,
+                        ShowcasePage::Detail => build_detail_page(wrap, model, theme, true)?,
+                    }
+                    let detail_exiting = model.page != ShowcasePage::Detail
+                        && model.detail_spring.is_settling()
+                        && model.detail_spring.active_detent() == 1;
+                    if wrap.optional(detail_exiting) {
+                        build_detail_page(wrap, model, theme, false)?;
+                    }
+                    Ok(())
                 },
             )
         },
@@ -1334,49 +1352,56 @@ fn build_detail_page(
     wrap: &mut Children<'_, '_>,
     model: &ShowcaseModel,
     theme: Theme,
+    interactive: bool,
 ) -> Result<(), BuildError> {
-    wrap.column(
-        KEY_DETAIL_CONTAINER,
-        NodeProps {
-            width: Length::Fill(1),
-            height: Length::Fill(1),
-            padding: EdgeInsets::all(10),
-            gap: 10,
-            bg: Some(theme.surface),
-            smooth_corners: model.system == DesignSystem::Ios,
-            ..NodeProps::new()
-        }
-        .pointer_capture(PointerCaptureMode::LockX),
-        |detail| {
-            detail.button(
-                KEY_DETAIL_INNER_BTN,
-                NodeProps {
-                    width: Length::Px(148),
-                    height: Length::Px(38),
-                    radius: theme.shape.radius_md,
-                    smooth_corners: model.system == DesignSystem::Ios,
-                    bg: Some(theme.accent),
-                    fg: theme.on_accent,
-                    font: model.font,
-                    text: TextRef::Static("Edge Zone Tap"),
-                    focusable: true,
-                    clickable: true,
-                    ..NodeProps::new()
-                },
-            )?;
-            detail.button(
-                KEY_DETAIL_BACK_BTN,
-                NodeProps {
-                    width: Length::Px(120),
-                    height: Length::Px(34),
-                    text: TextRef::Static("Back Overview"),
-                    ..theme.secondary_button()
-                },
-            )
-        },
-    )?;
-    let drag_x = model.detail_spring.value().clamp(0, i16::MAX as i32) as i16;
-    ios::attach_left_edge_swipe_back(wrap, KEY_DETAIL_CONTAINER, drag_x)
+    let container_props = NodeProps {
+        width: Length::Fill(1),
+        height: Length::Fill(1),
+        padding: EdgeInsets::all(10),
+        gap: 10,
+        bg: Some(theme.surface),
+        enabled: interactive,
+        smooth_corners: model.system == DesignSystem::Ios,
+        ..NodeProps::new()
+    };
+    let container_props = if interactive {
+        container_props.pointer_capture(PointerCaptureMode::LockX)
+    } else {
+        container_props
+    };
+    wrap.column(KEY_DETAIL_CONTAINER, container_props, |detail| {
+        detail.button(
+            KEY_DETAIL_INNER_BTN,
+            NodeProps {
+                width: Length::Px(148),
+                height: Length::Px(38),
+                radius: theme.shape.radius_md,
+                smooth_corners: model.system == DesignSystem::Ios,
+                bg: Some(theme.accent),
+                fg: theme.on_accent,
+                font: model.font,
+                text: TextRef::Static("Edge Zone Tap"),
+                enabled: interactive,
+                focusable: interactive,
+                clickable: interactive,
+                ..NodeProps::new()
+            },
+        )?;
+        detail.button(
+            KEY_DETAIL_BACK_BTN,
+            NodeProps {
+                width: Length::Px(120),
+                height: Length::Px(34),
+                text: TextRef::Static("Back Overview"),
+                enabled: interactive,
+                focusable: interactive,
+                clickable: interactive,
+                ..theme.secondary_button()
+            },
+        )
+    })?;
+    let drag_p = model.detail_spring.value().clamp(0, 1050) as i16;
+    ios::attach_left_edge_swipe_back_permille(wrap, KEY_DETAIL_CONTAINER, drag_p, interactive)
 }
 
 fn build_bottom_bar(

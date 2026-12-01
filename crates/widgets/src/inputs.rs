@@ -929,6 +929,7 @@ pub struct MultiLineState<const CAP: usize> {
     len: usize,
     cursor: usize,
     scroll_line: usize,
+    font: FontId,
     rev: u32,
 }
 
@@ -939,8 +940,20 @@ impl<const CAP: usize> MultiLineState<CAP> {
             len: 0,
             cursor: 0,
             scroll_line: 0,
+            font: FontId::Body16,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_font(mut self, font: FontId) -> Self {
+        self.font = font;
+        self
+    }
+
+    #[inline]
+    pub fn set_font(&mut self, font: FontId) {
+        self.font = font;
     }
 
     pub fn from_text(initial: &str) -> Self {
@@ -1138,13 +1151,32 @@ impl<const CAP: usize> MultiLineState<CAP> {
 
     /// Place the caret on tap or scroll visible lines on vertical drag.
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        self.on_pointer_with_font(size, event, self.font)
+    }
+
+    /// Place the caret on tap or scroll visible lines using `font`'s nominal line height and glyph advances.
+    pub fn on_pointer_with_font(&mut self, size: Size, event: PointerEvent, font: FontId) -> bool {
         if size.height == 0 || size.width == 0 {
             return false;
         }
         let pad = if size.height <= 36 { 3i32 } else { 6i32 };
-        let line_h = 16i32;
+        let (base_lh, half_em) = match font {
+            FontId::Display28 => (30i32, 14i32),
+            FontId::Title20 => (22i32, 10i32),
+            FontId::Body16 => (18i32, 8i32),
+            _ => (14i32, 6i32),
+        };
+        let line_h = if size.height <= 36 {
+            base_lh.min(12).max(10)
+        } else {
+            base_lh.max(10)
+        };
         let max_rows = ((size.height as i32 - pad * 2) / line_h).max(1) as usize;
         let total_lines = self.line_count();
+        let (cur_line, cur_col) = self.cursor_line_col();
+        let first_line = self
+            .scroll_line
+            .max(cur_line.saturating_add(1).saturating_sub(max_rows));
         match event.phase {
             PointerPhase::Move if total_lines > max_rows && event.delta.y.abs() >= line_h => {
                 let delta_lines = (-event.delta.y / line_h) as isize;
@@ -1162,32 +1194,51 @@ impl<const CAP: usize> MultiLineState<CAP> {
             PointerPhase::Down | PointerPhase::Up if event.delta.y.abs() < 6 => {
                 let rel_y = (event.local.y - pad).max(0);
                 let vis_row = (rel_y / line_h) as usize;
-                let target_line = (self.scroll_line + vis_row).min(total_lines.saturating_sub(1));
-                let approx_col = ((event.local.x - pad).max(0) / 8) as usize;
-                let mut idx = 0usize;
-                let mut start = 0usize;
+                let target_line = (first_line + vis_row).min(total_lines.saturating_sub(1));
+                let inner_w = size.width.saturating_sub((pad * 2) as u32) as i32;
+                let char_adv = |ch: char| -> i32 {
+                    if ch > '\u{02FF}' {
+                        half_em * 2
+                    } else {
+                        half_em
+                    }
+                };
+                let full_txt = self.text();
+                let mut line_start = 0usize;
+                let mut line_end = full_txt.len();
+                let mut cur_idx = 0usize;
                 for (i, &b) in self.buf[..self.len].iter().enumerate() {
                     if b == b'\n' {
-                        if idx == target_line {
-                            let mut next = (start + approx_col).min(i);
-                            while next > start && !self.text().is_char_boundary(next) {
-                                next -= 1;
-                            }
-                            if next != self.cursor {
-                                self.cursor = next;
-                                self.rev = self.rev.wrapping_add(1).max(1);
-                                return true;
-                            }
-                            return false;
+                        if cur_idx == target_line {
+                            line_end = i;
+                            break;
                         }
-                        idx += 1;
-                        start = i + 1;
+                        cur_idx += 1;
+                        line_start = i + 1;
                     }
                 }
-                let mut next = (start + approx_col).min(self.len);
-                while next > start && !self.text().is_char_boundary(next) {
-                    next -= 1;
+                let line_str = &full_txt[line_start..line_end];
+                let scroll_x = if target_line == cur_line {
+                    let prefix_w: i32 = line_str[..cur_col.min(line_str.len())]
+                        .chars()
+                        .map(char_adv)
+                        .sum();
+                    (prefix_w + 3 - inner_w).max(0)
+                } else {
+                    0
+                };
+                let target_x = (event.local.x - pad + scroll_x).max(0);
+                let mut pen = 0i32;
+                let mut byte_in_line = line_str.len();
+                for (b_off, ch) in line_str.char_indices() {
+                    let adv = char_adv(ch);
+                    if target_x < pen + adv / 2 {
+                        byte_in_line = b_off;
+                        break;
+                    }
+                    pen += adv;
                 }
+                let next = line_start + byte_in_line;
                 if next != self.cursor {
                     self.cursor = next;
                     self.rev = self.rev.wrapping_add(1).max(1);

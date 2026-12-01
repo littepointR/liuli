@@ -3218,3 +3218,169 @@ fn demo_hover_and_ripple_silhouettes_match_rounded_pill_cut_and_fluent_buttons()
         }
     }
 }
+
+#[test]
+fn demo_swipe_left_delete_exits_full_viewport_and_collapses_smoothly_across_resolutions() {
+    for size in [Size::new(800, 480), Size::new(240, 536)] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        let mut now = 16u64;
+
+        // 1. Navigate to Views (`Key(14)`) -> CoordScroll (`Key(403)`) and let page entrance settle.
+        switch_tab(&mut app, &mut now, 14);
+        tap(&mut app, &mut now, 403);
+        now += 320;
+        app.step(InstantMs(now), None, true).unwrap();
+        assert_eq!(app.engine().model().view_sub, ViewSub::CoordScroll);
+
+        let list_clip = app
+            .engine()
+            .active_tree()
+            .node_by_key(Key(530))
+            .unwrap()
+            .clip_rect;
+        let card_a = rect(&app, 531);
+        let card_b0 = rect(&app, 534);
+        assert!(
+            card_a.w > size.width / 2,
+            "{size:?}: card 531 should span full list width, got {card_a:?}"
+        );
+
+        // Capture background color in the gap between card A and card B so we can verify
+        // zero card pixels remain inside the viewport right before card A unmounts.
+        let gap_y = (card_a.bottom64() as i32 + card_b0.y) / 2;
+        let list_bg_px = app
+            .screen()
+            .pixel((card_a.x + card_a.w as i32 / 2) as u32, gap_y as u32);
+
+        // Raw left-swipe across 40% of card A (`Key(531)`).
+        let start = Point::new(
+            card_a.x + (card_a.w * 3 / 4) as i32,
+            card_a.y + card_a.h as i32 / 2,
+        );
+        let end = Point::new(start.x - (card_a.w * 2 / 5).max(72) as i32, start.y);
+        drag(&mut app, &mut now, start, end, 12);
+        assert!(
+            app.engine().model().scroll_anim.swipes[0].dismissed,
+            "{size:?}: left swipe across 40% of card A must trigger dismissal"
+        );
+
+        let mut saw_full_exit = false;
+        let mut prev_b_y = rect(&app, 534).y;
+        let mut unmount_jump = None;
+        let probe_y = (card_a.y + card_a.h as i32 / 2) as u32;
+
+        for _ in 0..60 {
+            now += 16;
+            app.step(InstantMs(now), None, true).unwrap();
+            let b_y = rect(&app, 534).y;
+            let step_dy = (prev_b_y - b_y).abs();
+            if let Some(node_a) = app.engine().active_tree().node_by_key(Key(531)) {
+                if node_a.layout_rect.right64() <= i64::from(list_clip.x) {
+                    if !saw_full_exit {
+                        // At the exact frame card A clears the left clip boundary, no card A pixels
+                        // may remain anywhere across the middle of card A's original row!
+                        let mid_x = (card_a.x + card_a.w as i32 / 2) as u32;
+                        if b_y > probe_y as i32 + 2 {
+                            assert_eq!(
+                                app.screen().pixel(mid_x, probe_y),
+                                list_bg_px,
+                                "{size:?}: card A still left visible pixels mid-screen after clearing left edge"
+                            );
+                        }
+                    }
+                    saw_full_exit = true;
+                }
+            } else {
+                unmount_jump = Some(step_dy);
+                break;
+            }
+            prev_b_y = b_y;
+        }
+
+        assert!(
+            saw_full_exit,
+            "{size:?}:左滑删除记录 A must slide completely out past list_clip.x ({}) instead of vanishing mid-screen",
+            list_clip.x
+        );
+        assert!(
+            app.engine().active_tree().node_by_key(Key(531)).is_none(),
+            "{size:?}: card A must unmount after completing exit + collapse"
+        );
+        assert_eq!(
+            rect(&app, 534).y,
+            card_a.y,
+            "{size:?}: card B must settle into card A's exact original Y position"
+        );
+        assert!(
+            unmount_jump.unwrap_or(0) <= 2,
+            "{size:?}: card B must not snap abruptly on unmount (got {:?}px)",
+            unmount_jump
+        );
+
+        // 2. On 240x536 portrait, verify NavigationDrawer left-edge drag tracks finger 1:1.
+        if size.width == 240 {
+            now += 32;
+            app.step(
+                InstantMs(now),
+                Some(RawInput::PointerDown {
+                    id: PointerId(9),
+                    pos: Point::new(2, 220),
+                }),
+                true,
+            )
+            .unwrap();
+            now += 20;
+            app.step(
+                InstantMs(now),
+                Some(RawInput::PointerMove {
+                    id: PointerId(9),
+                    pos: Point::new(92, 220),
+                }),
+                true,
+            )
+            .unwrap();
+            let panel = rect(&app, 951);
+            assert!(
+                (panel.right64() as i32 - 90).abs() <= 4,
+                "240x536 NavigationDrawer right edge ({}) must track +90px finger drag 1:1",
+                panel.right64()
+            );
+            now += 16;
+            app.step(
+                InstantMs(now),
+                Some(RawInput::PointerCancel { id: PointerId(9) }),
+                true,
+            )
+            .unwrap();
+        }
+
+        // 3. On 800x480 landscape, verify shaped HarfBuzz TextField (`Key(745)`) resizes to full container width.
+        #[cfg(feature = "enhanced")]
+        if size.width == 800 {
+            switch_tab(&mut app, &mut now, 15);
+            tap(&mut app, &mut now, 701);
+            let field_r = rect(&app, 745);
+            let shaped_style = app
+                .engine()
+                .model()
+                .shaped
+                .as_ref()
+                .expect("shaped TextField initialized")
+                .style();
+            assert_eq!(
+                u32::from(shaped_style.width),
+                field_r.w,
+                "800x480 shaped TextField bitmap width must match laid-out Key(745) width"
+            );
+        }
+    }
+}

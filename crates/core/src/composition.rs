@@ -474,11 +474,28 @@ impl PartBounds {
                 .1
                 .translate(rect.x, rect.y),
             Self::ToggleTrack => {
-                let track_w = rect.w.min(48);
-                let track_h = parts
-                    .track_thickness()
-                    .map(|t| rect.h.min(u32::from(t.max(4))))
-                    .unwrap_or_else(|| rect.h.min(26));
+                let is_wide_row = rect.w.saturating_mul(2) > rect.h.saturating_mul(5);
+                let (track_w, track_h) = if let Some(t) = parts.track_thickness() {
+                    let th = rect.h.min(u32::from(t.max(4)));
+                    let overhanging_knob =
+                        parts.knob_size().is_some_and(|(_, kh)| u32::from(kh) > th);
+                    let tw = if is_wide_row {
+                        rect.w.min((th * 15 / 8).max(32))
+                    } else if th < rect.h && !overhanging_knob && rect.w > th.saturating_mul(7) / 4
+                    {
+                        let margin = (((rect.h - th) * 2) / 3).min(6) & !1;
+                        rect.w.saturating_sub(margin).max(th.saturating_mul(3) / 2)
+                    } else {
+                        rect.w
+                    };
+                    (tw, th)
+                } else if is_wide_row {
+                    let th = ((rect.h * 11) / 16).clamp(8.min(rect.h), rect.h);
+                    let tw = ((th * 20) / 11).min(rect.w);
+                    (tw, th)
+                } else {
+                    (rect.w, rect.h)
+                };
                 Rect::new(
                     rect.x + ((rect.w - track_w) / 2) as i32,
                     rect.y + ((rect.h - track_h) / 2) as i32,

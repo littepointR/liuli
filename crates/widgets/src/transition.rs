@@ -483,9 +483,19 @@ impl OverlayPresence {
         ui: &mut Children<'_, '_>,
         panel_key: Key,
     ) -> Result<(), BuildError> {
-        let rem = 1000 - i32::from(self.presence.progress());
+        let prog = i32::from(self.presence.progress()).clamp(0, 1200);
+        let rem = 1000 - prog;
+        let alpha = ((prog.clamp(0, 1000) * 15 + 500) / 1000).clamp(0, 15) as u8;
+        if alpha < 15 && SurfaceStyle::has_layers_support() {
+            ui.animate_layer(panel_key, alpha, 0)?;
+        }
+        let grow_scale = if SurfaceStyle::has_layers_support() {
+            -rem * 180 / 1000
+        } else {
+            -rem * 750 / 1000
+        };
         let motion = LayoutMotion {
-            grow: (-rem * 180 / 1000).clamp(-350, 140) as i16,
+            grow: grow_scale.clamp(-950, 140) as i16,
             y: (rem * 28 / 1000).clamp(-80, 80) as i16,
             ..LayoutMotion::IDENTITY
         };
@@ -497,10 +507,20 @@ impl OverlayPresence {
         ui: &mut Children<'_, '_>,
         portal_key: Key,
     ) -> Result<(), BuildError> {
-        let rem = 1000 - i32::from(self.presence.progress());
+        let prog = i32::from(self.presence.progress()).clamp(0, 1200);
+        let rem = 1000 - prog;
+        let alpha = ((prog.clamp(0, 1000) * 15 + 500) / 1000).clamp(0, 15) as u8;
+        if alpha < 15 && SurfaceStyle::has_layers_support() {
+            ui.animate_layer(portal_key, alpha, 0)?;
+        }
         let grow = (-rem * 120 / 1000).clamp(-300, 100) as i16;
         let grow_x = (rem * 40 / 1000).clamp(-60, 120) as i16;
-        let grow_y = (-rem * 240 / 1000).clamp(-350, 120) as i16;
+        let grow_y_span = if SurfaceStyle::has_layers_support() {
+            240
+        } else {
+            860
+        };
+        let grow_y = (-rem * grow_y_span / 1000).clamp(-960, 120) as i16;
         let y = (-rem * 18 / 1000).clamp(-60, 40) as i16;
         if grow == 0 && grow_x == 0 && grow_y == 0 && y == 0 {
             return Ok(());
@@ -518,13 +538,24 @@ impl OverlayPresence {
     }
 
     pub fn apply_toast(&self, ui: &mut Children<'_, '_>, toast_key: Key) -> Result<(), BuildError> {
-        let rem = 1000 - i32::from(self.presence.progress());
+        let prog = i32::from(self.presence.progress()).clamp(0, 1200);
+        let rem = 1000 - prog;
+        let alpha = ((prog.clamp(0, 1000) * 15 + 500) / 1000).clamp(0, 15) as u8;
+        if alpha < 15 && SurfaceStyle::has_layers_support() {
+            ui.animate_layer(toast_key, alpha, 0)?;
+        }
         let motion = LayoutMotion {
             grow: (-rem * 120 / 1000).clamp(-250, 100) as i16,
-            y: (rem * 40 / 1000).clamp(-80, 100) as i16,
+            y: (rem * 140 / 1000).clamp(-80, 220) as i16,
             ..LayoutMotion::IDENTITY
         };
-        Self::emit_layout_motion(ui, toast_key, motion)
+        Self::emit_layout_motion(ui, toast_key, motion)?;
+        let vh = ui.viewport_size().height.clamp(48, 1024) as i32;
+        let exit_px = ((rem * (vh / 6).clamp(28, 64)) / 1000).clamp(-32, 96) as i16;
+        if exit_px != 0 {
+            ui.set_offset(toast_key, 0, exit_px)?;
+        }
+        Ok(())
     }
 }
 

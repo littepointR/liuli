@@ -48,7 +48,7 @@ pub use charts::{
     ChartAxisSpec, ChartCursor, DonutSlice, HBarItem, ThresholdBand, WaveformBuffer,
     chart_index_from_x, paint_area_chart, paint_donut_chart, paint_horizontal_bar_chart,
     paint_segmented_arc_gauge, paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart,
-    paint_vu_meter, paint_waveform,
+    paint_vu_meter, paint_waveform, telemetry_plot_rect,
 };
 pub use control::{Control, InputDispatch, PaintDispatch, WidgetControl};
 pub use controls::{
@@ -541,7 +541,18 @@ pub fn confirm_dialog(
     labels: [TextRef; 2],
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    liuli::component::Component::render(confirmation(keys, labels, theme.borrow()), ui)
+    let vw = ui.viewport_size().width.min(u32::from(u16::MAX)) as u16;
+    liuli::component::Component::render(confirmation(keys, labels, theme.borrow()), ui)?;
+    if vw > 0 && vw < 192 {
+        ui.set_layout_constraints(
+            keys[0],
+            None,
+            Some(vw.saturating_sub(12).max(48.min(vw))),
+            None,
+            None,
+        )?;
+    }
+    Ok(())
 }
 
 /// Planned modal used by both declarative and imperative applications.
@@ -575,11 +586,21 @@ fn centered_confirm_dialog_inner(
     presence: Option<&OverlayPresence>,
     theme: &Theme,
 ) -> Result<(), BuildError> {
-    let micro = theme.density.control_height <= 18;
+    let vw = ui.viewport_size().width.min(u32::from(u16::MAX)) as u16;
+    let micro = theme.density.control_height <= 18 || (vw > 0 && vw <= 156);
+    let max_dialog_w = if vw > 0 {
+        vw.saturating_sub(if micro { 12 } else { 24 })
+            .max(56.min(vw))
+    } else if micro {
+        112
+    } else {
+        204
+    };
+    let dialog_w = u32::from((if micro { 112u16 } else { 204u16 }).min(max_dialog_w));
     let panel = theme.resolve_surface(
         SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
         NodeProps {
-            width: Length::Px(if micro { 112 } else { 204 }),
+            width: Length::Px(dialog_w),
             height: Length::Content,
             padding: EdgeInsets::all(if micro {
                 4
@@ -692,10 +713,10 @@ pub fn toast(
         NodeProps {
             text,
             width: Length::Fill(1),
-            height: Length::Px(theme.control_height.into()),
+            height: Length::Content,
             padding: EdgeInsets::symmetric(
                 theme.density.pad_x.saturating_add(2),
-                theme.density.pad_y,
+                theme.density.pad_y.max(4),
             ),
             bg: Some(theme.surface_alt),
             border_color: Some(theme.accent),
@@ -707,7 +728,8 @@ pub fn toast(
             text_align: TextAlign::Center,
             ..NodeProps::new()
         },
-    )
+    )?;
+    ui.set_layout_constraints(key, None, None, Some(theme.control_height), None)
 }
 
 #[cfg(test)]

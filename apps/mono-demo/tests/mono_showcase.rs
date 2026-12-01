@@ -551,6 +551,80 @@ fn mono_demo_adapts_cleanly_to_wider_viewport_240x160() {
         scroll_before
     );
     settle_all(&mut app, &mut t);
+
+    // Verify SwipeDismiss on 240x160 (`~230px` wide card > old 120px cap) slides 100% off-screen before unmounting
+    let sw_rect = ensure_visible(&mut app, &mut t, KEY_SEL_SWIPE);
+    let sc_clip = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_SEL_SCROLL)
+        .unwrap()
+        .clip_rect;
+    assert!(sw_rect.w > 200);
+    let sw_start = Point::new(
+        sw_rect.x + (sw_rect.w * 3 / 4) as i32,
+        sw_rect.y + sw_rect.h as i32 / 2,
+    );
+    drag_raw(
+        &mut app,
+        &mut t,
+        sw_start,
+        Point::new(sw_start.x - 100, sw_start.y),
+    );
+    assert!(app.engine().model().swipe.dismissed);
+    let mut cleared_left = false;
+    for _ in 0..45 {
+        t += 16;
+        app.step(InstantMs(t), None, true).unwrap();
+        if let Some(node) = app.engine().active_tree().node_by_key(KEY_SEL_SWIPE) {
+            if node.layout_rect.right64() <= i64::from(sc_clip.x) {
+                cleared_left = true;
+            }
+        } else {
+            break;
+        }
+    }
+    assert!(
+        cleared_left && app.engine().model().swipe.is_fully_dismissed(),
+        "240x160 SwipeDismiss card must slide completely past left edge before unmounting"
+    );
+
+    // Verify CTL SpringCursor aims at 240x160 column 2 (`DMA`) rather than hardcoded 128x64 x=80
+    tap_key(&mut app, &mut t, MonoPage::Ctl.tab_key());
+    settle_all(&mut app, &mut t);
+    let cur_box = ensure_visible(&mut app, &mut t, KEY_CTL_CURSOR);
+    tap_key(&mut app, &mut t, KEY_CTL_CURSOR);
+    tap_key(&mut app, &mut t, KEY_CTL_CURSOR);
+    settle_all(&mut app, &mut t);
+    assert_eq!(app.engine().model().cursor_idx, 2);
+    let (cur_x, cur_w) = app.engine().model().cursor.span();
+    assert!(
+        i32::from(cur_x) >= (cur_box.w as i32 * 2 / 3) - 2 && cur_w >= (cur_box.w as u16 / 3) - 8,
+        "240x160 SpringCursor on index 2 must highlight third column (`DMA`), got ({cur_x}, {cur_w}) in box {:?}",
+        cur_box
+    );
+
+    // Verify NAV BottomSheet on 240x160 fits Close Sheet button inside panel without clipping
+    tap_key(&mut app, &mut t, MonoPage::Nav.tab_key());
+    settle_all(&mut app, &mut t);
+    tap_key(&mut app, &mut t, KEY_NAV_OPEN_SHEET);
+    settle_all(&mut app, &mut t);
+    let sh_panel = app
+        .engine()
+        .active_tree()
+        .node_by_key(liuli_mono_demo::KEY_NAV_SHEET_PANEL)
+        .unwrap()
+        .layout_rect;
+    let sh_close = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_NAV_SHEET_CLOSE)
+        .unwrap()
+        .layout_rect;
+    assert!(
+        sh_close.bottom64() <= sh_panel.bottom64(),
+        "240x160 BottomSheet half detent must not clip Close Sheet button ({sh_close:?} vs {sh_panel:?})"
+    );
 }
 
 #[test]

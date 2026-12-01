@@ -84,7 +84,7 @@ fn compact_btn(
 
 pub fn build_view(m: &MonoDemoModel) -> impl Scene + '_ {
     let t = m.active_theme();
-    let is_micro = m.viewport.height <= 96;
+    let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
     let body_pad = if is_micro { 1 } else { 4 };
     let gap = if is_micro { 1 } else { t.spacing };
     layout(
@@ -214,7 +214,10 @@ fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             KEY_CTL_CURSOR,
             NodeKind::Custom,
             NodeProps::new()
-                .size(Length::Fill(1), Length::Px(15))
+                .size(
+                    Length::Fill(1),
+                    Length::Px(u32::from(t.density.control_height.max(15))),
+                )
                 .bg(t.surface)
                 .border(t.border, 1)
                 .clickable(true)
@@ -445,8 +448,9 @@ fn build_num(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
 }
 
 fn build_clk(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<(), BuildError> {
-    let picker_h = if m.viewport.height <= 96 { 18 } else { 76 };
-    let cal_h = if m.viewport.height <= 96 { 96 } else { 130 };
+    let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
+    let picker_h = if is_micro { 18 } else { 76 };
+    let cal_h = if is_micro { 56 } else { 130 };
     page_scroll(ui, t, |col| {
         col.row(
             KEY_CLK_HDR,
@@ -513,7 +517,12 @@ fn build_txt(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             },
         )?;
         if col.optional(m.kbd_open) {
-            let kbd_h = if m.viewport.height <= 96 { 46 } else { 112 };
+            let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
+            let kbd_h = if is_micro {
+                46
+            } else {
+                (m.viewport.height * 55 / 100).clamp(80, 140) as u16
+            };
             soft_keyboard(col, KEY_TXT_KBD, &m.ime, kbd_h, t)?;
         }
         multi_line_editor(col, KEY_TXT_MULTI, Length::Fill(1), 28, &m.multi, t)?;
@@ -620,16 +629,23 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         .border(t.border, 1),
                 )
             }
-            2 => col.custom(
-                KEY_VIS_TELEM,
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Px(34))
-                    .bg(t.surface)
-                    .fg(t.text)
-                    .accent(t.accent)
-                    .border(t.border, 1),
-            ),
+            2 => {
+                let telem_h = if liuli_widgets::ViewportClass::from_size(m.viewport).is_micro() {
+                    34
+                } else {
+                    (m.viewport.height * 65 / 100).clamp(68, 160)
+                };
+                col.custom(
+                    KEY_VIS_TELEM,
+                    NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Px(telem_h))
+                        .bg(t.surface)
+                        .fg(t.text)
+                        .accent(t.accent)
+                        .border(t.border, 1),
+                )
+            }
             3 => {
                 col.custom(
                     KEY_VIS_BAR,
@@ -773,13 +789,15 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         liuli_widgets::ButtonVariant::Ghost,
                         t,
                     )?;
-                    compact_btn(
-                        r,
-                        KEY_NAV_OPEN_DRAWER,
-                        "Drw",
-                        liuli_widgets::ButtonVariant::Ghost,
-                        t,
-                    )?;
+                    if r.optional(!m.drawer.is_wide(m.viewport.width as u16)) {
+                        compact_btn(
+                            r,
+                            KEY_NAV_OPEN_DRAWER,
+                            "Drw",
+                            liuli_widgets::ButtonVariant::Ghost,
+                            t,
+                        )?;
+                    }
                     compact_btn(
                         r,
                         KEY_NAV_OPEN_TOAST,
@@ -915,18 +933,15 @@ pub fn paint_model(
         KEY_CTL_CURSOR => {
             let sz = canvas.size();
             let col_w = (sz.width / 3).max(20);
+            let lh = canvas.line_height(FontId::Small12).min(sz.height);
+            let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
             for (i, lbl) in ["SYS", "BUS", "DMA"].iter().enumerate() {
                 canvas.text(
-                    Rect::new(
-                        4 + i as i32 * col_w as i32,
-                        2,
-                        col_w.saturating_sub(4),
-                        sz.height,
-                    ),
+                    Rect::new(2 + i as i32 * col_w as i32, ty, col_w.saturating_sub(4), lh),
                     lbl,
                     props.fg,
                     FontId::Small12,
-                    TextAlign::Start,
+                    TextAlign::Center,
                 )?;
             }
             m.cursor

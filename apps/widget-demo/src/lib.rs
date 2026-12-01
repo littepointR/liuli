@@ -118,6 +118,13 @@ impl Model {
         let field = {
             let mut f = pages::text_field(studio::palette(Theme::DARK));
             let _ = f.set_gamma(TextGamma::Perceptual);
+            let fw = if size.width >= 540 {
+                (size.width / 2).saturating_sub(28)
+            } else {
+                size.width.saturating_sub(24)
+            }
+            .clamp(120, 1600) as u16;
+            let _ = f.set_size(fw, 44);
             f
         };
         Self {

@@ -377,7 +377,9 @@ pub fn reconcile_into(
             || {
                 #[cfg(feature = "layout-plus")]
                 {
-                    old_extra.aspect != new_extra.aspect || old_extra.sticky != new_extra.sticky
+                    old_extra.aspect != new_extra.aspect
+                        || old_extra.sticky != new_extra.sticky
+                        || old_extra.collapse_y != new_extra.collapse_y
                 }
                 #[cfg(not(feature = "layout-plus"))]
                 {
@@ -390,7 +392,12 @@ pub fn reconcile_into(
                     != crate::part_style::effective_behavior(np, &new_part)
                     || (node.kind == NodeKind::Custom
                         && part_changed
-                        && old_part.metrics() != new_part.metrics())));
+                        && old_part.metrics() != new_part.metrics())))
+            || (matches!(
+                node.kind,
+                NodeKind::Toggle | NodeKind::Slider | NodeKind::ProgressBar
+            ) && part_changed
+                && old_part.metrics() != new_part.metrics());
 
         let mut text_changed_measure = false;
         let old_text = active.text_str(op.text());
@@ -850,6 +857,33 @@ pub fn reconcile_into(
             if n.dirty_paint || n.dirty_measure || moved || previous != next {
                 damage.add(previous, screen);
                 damage.add(next, screen);
+            } else if crate::capacity::SCROLL
+                && matches!(n.kind, NodeKind::ScrollY | NodeKind::ScrollX)
+                && old_slot != NO_MAP
+            {
+                let o_idx = usize::from(old_slot);
+                let old_n = &active.nodes[o_idx];
+                if old_n.content_height != n.content_height || old_n.scroll_y != n.scroll_y {
+                    let prev_sb = old_n
+                        .scroll_thumb_rect(active.part_styles.get(o_idx))
+                        .unwrap_or(Rect::ZERO)
+                        .intersect(old_n.clip_rect);
+                    let next_sb = n
+                        .scroll_thumb_rect(candidate.part_styles.get(c_idx))
+                        .unwrap_or(Rect::ZERO)
+                        .intersect(n.clip_rect);
+                    if prev_sb != next_sb {
+                        #[cfg(feature = "interactions")]
+                        let (old_ov, new_ov) = (
+                            u32::from(active.layout_extras.paint_overflow(o_idx)),
+                            u32::from(candidate.layout_extras.paint_overflow(c_idx)),
+                        );
+                        #[cfg(not(feature = "interactions"))]
+                        let (old_ov, new_ov) = (0u32, 0u32);
+                        damage.add(prev_sb.expand(old_ov), screen);
+                        damage.add(next_sb.expand(new_ov), screen);
+                    }
+                }
             }
         }
     }

@@ -1497,6 +1497,9 @@ pub struct LayoutExtra {
     pub aspect: AspectRatio,
     #[cfg(feature = "layout-plus")]
     pub sticky: bool,
+    /// Vertical flow-slot collapse in permille (`0` = full height + gap, `1000` = `0px` height + `0px` gap).
+    #[cfg(feature = "layout-plus")]
+    pub collapse_y: u16,
     #[cfg(feature = "widget-behaviors")]
     pub custom_targets: [i32; 3],
     #[cfg(feature = "widget-behaviors")]
@@ -1554,6 +1557,8 @@ impl LayoutExtra {
         aspect: AspectRatio::ZERO,
         #[cfg(feature = "layout-plus")]
         sticky: false,
+        #[cfg(feature = "layout-plus")]
+        collapse_y: 0,
         #[cfg(feature = "widget-behaviors")]
         custom_targets: [0; 3],
         #[cfg(feature = "widget-behaviors")]
@@ -1583,7 +1588,7 @@ impl LayoutExtra {
             return false;
         }
         #[cfg(feature = "layout-plus")]
-        if self.aspect.num != 0 || self.aspect.den != 0 || self.sticky {
+        if self.aspect.num != 0 || self.aspect.den != 0 || self.sticky || self.collapse_y != 0 {
             return false;
         }
         #[cfg(feature = "widget-behaviors")]
@@ -1642,6 +1647,8 @@ struct PackedLayoutExtra {
     aspect: [u16; 2],
     #[cfg(feature = "layout-plus")]
     sticky: u8,
+    #[cfg(feature = "layout-plus")]
+    collapse_y: u8,
     #[cfg(feature = "widget-behaviors")]
     custom_targets: [[u16; 2]; 3],
     #[cfg(feature = "widget-behaviors")]
@@ -1702,6 +1709,12 @@ impl PackedLayoutExtra {
             aspect: [v.aspect.num, v.aspect.den],
             #[cfg(feature = "layout-plus")]
             sticky: if v.sticky { 1 } else { 0 },
+            #[cfg(feature = "layout-plus")]
+            collapse_y: if v.collapse_y >= 1000 {
+                250
+            } else {
+                ((v.collapse_y + 2) / 4) as u8
+            },
             #[cfg(feature = "widget-behaviors")]
             custom_targets: [
                 pack_i32(v.custom_targets[0]),
@@ -1774,6 +1787,8 @@ impl PackedLayoutExtra {
             aspect: AspectRatio::new(self.aspect[0], self.aspect[1]),
             #[cfg(feature = "layout-plus")]
             sticky: self.sticky != 0,
+            #[cfg(feature = "layout-plus")]
+            collapse_y: u16::from(self.collapse_y.min(250)) * 4,
             #[cfg(feature = "widget-behaviors")]
             custom_targets: [
                 unpack_i32(self.custom_targets[0]),
@@ -2124,5 +2139,25 @@ impl LayoutExtras {
         self.id(node)
             .checked_sub(1)
             .is_some_and(|i| self.items[usize::from(i)].sticky != 0)
+    }
+
+    #[cfg(feature = "layout-plus")]
+    pub fn set_collapse_y(
+        &mut self,
+        node: usize,
+        collapse_permille: u16,
+    ) -> Result<(), BuildError> {
+        let clamped = collapse_permille.min(1000);
+        self.upsert(node, |e| {
+            e.collapse_y = clamped;
+        })
+    }
+
+    #[cfg(feature = "layout-plus")]
+    #[inline]
+    pub fn collapse_y(&self, node: usize) -> u16 {
+        self.id(node).checked_sub(1).map_or(0, |i| {
+            u16::from(self.items[usize::from(i)].collapse_y.min(250)) * 4
+        })
     }
 }

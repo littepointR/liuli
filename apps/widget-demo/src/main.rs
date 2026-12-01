@@ -578,11 +578,16 @@ fn main() -> Result<(), String> {
                 );
             }
             "--size" => {
-                size = Some(match args.next().as_deref() {
-                    Some("800x480") => Size::new(800, 480),
-                    Some("240x536") => Size::new(240, 536),
-                    _ => return Err("expected --size 800x480 or 240x536".into()),
-                });
+                let raw = args.next().ok_or("missing --size WxH")?;
+                let Some((ws, hs)) = raw.split_once('x').or_else(|| raw.split_once('X')) else {
+                    return Err("expected --size WxH (e.g. 800x480 or 240x536)".into());
+                };
+                let w: u32 = ws.parse().map_err(|_| "invalid --size width")?;
+                let h: u32 = hs.parse().map_err(|_| "invalid --size height")?;
+                if !(64..=4096).contains(&w) || !(48..=4096).contains(&h) {
+                    return Err("--size dimensions must be within 64..=4096 x 48..=4096".into());
+                }
+                size = Some(Size::new(w, h));
             }
             "--panel-frames" => {
                 panel_frames = Some(PathBuf::from(

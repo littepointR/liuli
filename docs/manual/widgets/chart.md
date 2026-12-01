@@ -46,7 +46,8 @@ ui.raw().custom(
 ```rust
 fn on_pointer(m: &Model, k: Key, ev: PointerEvent) -> Option<Msg> {
     if k == Key(410) && matches!(ev.phase, PointerPhase::Down | PointerPhase::Move) {
-        let plot = Rect::new(28, 10, ev.size.width.saturating_sub(36), ev.size.height.saturating_sub(32));
+        let axis = ChartAxisSpec::DEFAULT.with_range(0, 100).with_x_labels(&["-30s", "现在"]).with_unit("°C");
+        let plot = telemetry_plot_rect(ev.size, &axis, 1);
         if let Some(idx) = chart_index_from_x(plot, m.samples.len(), ev.local.x) {
             return Some(Msg::Cursor(idx));
         }
@@ -79,6 +80,6 @@ paint_donut_chart(&slices, 56, "78%", props, canvas)?;
 | `paint_area_chart` / `paint_multi_line_chart` | 单序列面积与极简多线走势 | 单色启用 `StrokeDash`、`SeriesMarker` 与 `FillPattern` |
 | `paint_bar_chart` / `paint_stacked_bar_chart` | 分组竖柱与堆叠柱状图 | 支持固定量程或总值归一 |
 | `paint_horizontal_bar_chart` / `paint_donut_chart` | 横向排行条 (`HBarItem`) 与环形图 (`DonutSlice`) | 中心文字可标注总占比或关键读数 |
-| `AnimatedSeries` / `chart_index_from_x` | 系列数值平滑插值与触控索引反算 | 无堆运行 |
+| `AnimatedSeries` / `telemetry_plot_rect` / `chart_index_from_x` | 系列平滑插值、绘图区内框推导与触控索引反算 | 无堆运行 |
 
 ![线检与遥测折线实拍](../../hardware/widget-data.png)

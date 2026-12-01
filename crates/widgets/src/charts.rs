@@ -167,6 +167,13 @@ fn sample_x(plot: Rect, idx: usize, total: usize) -> i32 {
     }
 }
 
+/// Compute the inner plot rectangle used by [`paint_telemetry_chart`] and [`paint_area_chart`]
+/// so pointer scrubbing (`chart_index_from_x`) shares the exact same frame geometry.
+#[inline]
+pub fn telemetry_plot_rect(sz: Size, axis: &ChartAxisSpec<'_>, series_count: usize) -> Rect {
+    compute_plot_frame(sz, axis, series_count).0
+}
+
 /// Shared coordinate frame setup for [`paint_telemetry_chart`] and [`paint_area_chart`].
 fn compute_plot_frame(sz: Size, axis: &ChartAxisSpec<'_>, series_count: usize) -> (Rect, i32, i32) {
     let legend_h = if axis.show_legend && series_count > 0 && sz.height >= 80 {
@@ -492,7 +499,21 @@ pub fn paint_telemetry_chart(
             canvas.circle(Point::new(cx, cy), 3, Some(cur_col), Some(bg), 1)?;
             let mut rbuf = [0u8; 16];
             let rtxt = format_fixed_decimal(&mut rbuf, i32::from(val), 0, "", axis.unit);
-            let pw = ((rtxt.len() as u32) * 7 + 8).min(plot.w);
+            let txt_w = canvas
+                .measure_text_full(
+                    FontId::Small12,
+                    rtxt,
+                    u32::MAX / 4,
+                    1,
+                    EllipsisMode::None,
+                    TextAlign::Center,
+                    WrapMode::None,
+                    0,
+                    0,
+                )
+                .size
+                .width;
+            let pw = txt_w.saturating_add(8).max(16).min(plot.w);
             let px = (cx - (pw as i32) / 2).clamp(plot.x, plot.x + (plot.w - pw) as i32);
             let pill = Rect::new(px, plot.y + 1, pw, 14);
             let pill_fill = if mono { props.fg } else { props.accent };

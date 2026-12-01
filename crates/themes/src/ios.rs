@@ -147,16 +147,48 @@ pub fn apply_sheet_backdrop_scale(
     children.animate_layer_transform(root_content_key, 15, 0, scale)
 }
 
-/// Attach iOS left-edge swipe-back preemption (`24px` left bezel) on a pushed detail view.
+/// Attach iOS left-edge swipe-back preemption on a pushed detail view using pixel offset.
 #[inline]
 pub fn attach_left_edge_swipe_back(
     children: &mut Children<'_, '_>,
     detail_key: Key,
     offset_x: i16,
 ) -> Result<(), BuildError> {
-    children.set_edge_pan(detail_key, EdgeMask::LEFT, 24)?;
+    let vw = children.viewport_size().width;
+    let bezel = if vw > 0 {
+        (vw / 14).clamp(10, 24) as u8
+    } else {
+        24
+    };
+    children.set_edge_pan(detail_key, EdgeMask::LEFT, bezel)?;
     if offset_x != 0 {
         children.set_offset(detail_key, offset_x, 0)?;
+    }
+    Ok(())
+}
+
+/// Attach viewport-relative iOS left-edge swipe-back preemption (`0..=1050` permille of container width).
+#[inline]
+pub fn attach_left_edge_swipe_back_permille(
+    children: &mut Children<'_, '_>,
+    detail_key: Key,
+    offset_permille: i16,
+    interactive: bool,
+) -> Result<(), BuildError> {
+    if interactive {
+        let vw = children.viewport_size().width;
+        let bezel = if vw > 0 {
+            (vw / 14).clamp(10, 24) as u8
+        } else {
+            24
+        };
+        children.set_edge_pan(detail_key, EdgeMask::LEFT, bezel)?;
+    }
+    if offset_permille != 0 {
+        children.set_layout_motion(
+            detail_key,
+            LayoutMotion::IDENTITY.with_offset(offset_permille, 0),
+        )?;
     }
     Ok(())
 }

@@ -488,8 +488,20 @@ pub fn build(
         let p = model
             .curve_easing()
             .apply(i64::from(model.reveal_anim.progress()));
-        let max_r =
-            (model.viewport.width.max(model.viewport.height) * 3 / 5).clamp(240, 800) as i64;
+        let hw = (model.viewport.width / 2).max(1) as u64;
+        let hh = (model.viewport.height / 2).max(1) as u64;
+        let d2 = hw.saturating_mul(hw).saturating_add(hh.saturating_mul(hh));
+        let mut x = 1u64 << (64 - d2.leading_zeros()).div_ceil(2);
+        while {
+            let next = (x + d2 / x) / 2;
+            if next < x {
+                x = next;
+                true
+            } else {
+                false
+            }
+        } {}
+        let max_r = (x as i64 + 12).clamp(240, i64::from(u16::MAX));
         let r = ((max_r * p) / 1000).clamp(16, max_r) as u16;
         stage_surface = stage_surface.reveal(500, 500, r);
     }

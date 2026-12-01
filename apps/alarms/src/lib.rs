@@ -73,7 +73,7 @@ fn controls<const MAX_VIEWPORT: u16>(
                 [LIST, Key(11), Key(12)],
                 COUNT,
                 m.offset,
-                m.viewport,
+                m.viewport.min(MAX_VIEWPORT),
                 t.scroll_policy(ScrollPolicy::FREE),
                 move |id| {
                     text_leaf(Key(FIRST + id), NodeKind::Button, move |buf| {

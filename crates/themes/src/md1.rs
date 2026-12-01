@@ -150,9 +150,10 @@ fn paint_md1_underline_input(
         )?;
     }
     if active {
-        // Floating label accent marker on the top-left baseline.
+        // Floating label accent marker scaled proportionally to the input field width.
+        let marker_w = (sil.bounds.w / 6).clamp(12, 36).min(sil.bounds.w);
         canvas.fill(
-            Rect::new(sil.bounds.x + 6, sil.bounds.y + 2, 18.min(sil.bounds.w), 2),
+            Rect::new(sil.bounds.x + 6, sil.bounds.y + 2, marker_w, 2),
             props.accent,
         )?;
     }
