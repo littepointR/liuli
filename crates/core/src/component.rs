@@ -20,6 +20,8 @@ pub struct AuxDemand {
     pub overlays: usize,
     pub text_bytes: usize,
     pub sparklines: usize,
+    pub node_kinds_mask: u32,
+    pub uses_icons: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +38,8 @@ impl AuxDemand {
         overlays: 0,
         text_bytes: 0,
         sparklines: 0,
+        node_kinds_mask: 0,
+        uses_icons: false,
     };
     pub const fn with_effects(mut self, effects: usize) -> Self {
         self.effects = effects;
@@ -69,6 +73,8 @@ impl AuxDemand {
             overlays: self.overlays.saturating_add(other.overlays),
             text_bytes: self.text_bytes.saturating_add(other.text_bytes),
             sparklines: self.sparklines.saturating_add(other.sparklines),
+            node_kinds_mask: self.node_kinds_mask | other.node_kinds_mask,
+            uses_icons: self.uses_icons || other.uses_icons,
         }
     }
     pub const fn alternative(self, other: Self) -> Self {
@@ -79,6 +85,8 @@ impl AuxDemand {
             overlays: maximum(self.overlays, other.overlays),
             text_bytes: maximum(self.text_bytes, other.text_bytes),
             sparklines: maximum(self.sparklines, other.sparklines),
+            node_kinds_mask: self.node_kinds_mask | other.node_kinds_mask,
+            uses_icons: self.uses_icons || other.uses_icons,
         }
     }
     pub const fn repeated(self, limit: usize) -> Self {
@@ -92,6 +100,8 @@ impl AuxDemand {
                 overlays: self.overlays.saturating_mul(limit),
                 text_bytes: self.text_bytes.saturating_mul(limit),
                 sparklines: self.sparklines.saturating_mul(limit),
+                node_kinds_mask: self.node_kinds_mask,
+                uses_icons: self.uses_icons,
             }
         }
     }
@@ -189,6 +199,8 @@ impl<
         overlays: OVERLAYS,
         text_bytes: 0,
         sparklines: 0,
+        node_kinds_mask: 0,
+        uses_icons: false,
     });
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         self.0.render(ui)

@@ -131,16 +131,30 @@ fn main() {
         let max_layout_extras = (aux.layout_extras + 2).max(2);
         let max_effects = (aux.effects + 2).max(2);
         let max_sparklines = aux.sparklines;
-        let max_modals = aux.overlays.max(1);
-        println!(
-            "liuli-aux-v1 MAX_COMMANDS={} MAX_TEXT_BYTES={} MAX_PART_STYLES={} MAX_LAYOUT_EXTRAS={} MAX_EFFECTS={} MAX_SPARKLINES={} MAX_MODALS={}",
-            max_commands,
-            max_text_bytes,
-            max_part_styles,
-            max_layout_extras,
-            max_effects,
-            max_sparklines,
-            max_modals,
-        );
+        let max_modals = aux.overlays;
+        if aux.node_kinds_mask != 0 {
+            println!(
+                "liuli-aux-v1 MAX_COMMANDS={} MAX_TEXT_BYTES={} MAX_PART_STYLES={} MAX_LAYOUT_EXTRAS={} MAX_EFFECTS={} MAX_SPARKLINES={} MAX_MODALS={} USED_NODE_KINDS={}",
+                max_commands,
+                max_text_bytes,
+                max_part_styles,
+                max_layout_extras,
+                max_effects,
+                max_sparklines,
+                max_modals,
+                aux.node_kinds_mask,
+            );
+        } else {
+            println!(
+                "liuli-aux-v1 MAX_COMMANDS={} MAX_TEXT_BYTES={} MAX_PART_STYLES={} MAX_LAYOUT_EXTRAS={} MAX_EFFECTS={} MAX_SPARKLINES={} MAX_MODALS={}",
+                max_commands,
+                max_text_bytes,
+                max_part_styles,
+                max_layout_extras,
+                max_effects,
+                max_sparklines,
+                max_modals,
+            );
+        }
     }
 }

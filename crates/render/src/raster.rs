@@ -767,7 +767,24 @@ fn render_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::
     range: core::ops::Range<usize>,
     clear: Rgb565,
 ) -> Result<u32, T::Error> {
-    let _ = target.clear(clear);
+    let band = target.band_rect();
+    let skip_clear = range.start == 0
+        && range.end > 0
+        && !target.has_alpha()
+        && (!liuli_core::capacity::MASKS || !cmds.has_mask_groups())
+        && matches!(
+            cmds.cmds[0],
+            PaintCmd::FillRect { rect, clip, .. } if {
+                let cov = rect.intersect(clip);
+                cov.x <= band.x
+                    && cov.y <= band.y
+                    && cov.right64() >= band.right64()
+                    && cov.bottom64() >= band.bottom64()
+            }
+        );
+    if !skip_clear {
+        let _ = target.clear(clear);
+    }
     paint_range(
         target,
         cmds,
@@ -1389,6 +1406,10 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
 ) -> Result<u32, T::Error> {
     let _ = clear;
     let band_rect = target.band_rect();
+    let band_y_mask = liuli_core::paint::y_range_strip_mask(
+        band_rect.y,
+        band_rect.y.saturating_add_unsigned(band_rect.h),
+    );
     text_source.begin_band(band_rect);
     let mut replayed = 0u32;
 
@@ -1411,7 +1432,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
         if let PaintCmd::PathRun { chunks, .. } = *cmd {
             cursor = (cursor + usize::from(chunks)).min(range.end)
         }
-        if !cmd.bounds().intersects(band_rect) {
+        if (cmds.cmd_y_mask[index] & band_y_mask) == 0 || !cmd.bounds().intersects(band_rect) {
             continue;
         }
         replayed += u32::from(liuli_core::capacity::METRICS);
@@ -1423,6 +1444,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
         );
         match *cmd {
             PaintCmd::Empty | PaintCmd::PathEdges { .. } => {}
+            PaintCmd::PathRing { .. } if !liuli_core::capacity::PATHS => {}
             PaintCmd::PathRing {
                 rect,
                 path,
@@ -1466,20 +1488,113 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 color,
             } => {
                 let area = rect.intersect(clip).intersect(band_rect);
-                for row in 0..area.h {
-                    for col in 0..area.w {
-                        let p = Point::new(
-                            area.x.saturating_add_unsigned(col),
-                            area.y.saturating_add_unsigned(row),
-                        );
-                        let a = liuli_core::composition::round_band(rect, radius, width, p);
-                        if a > 0 {
-                            target.blend_pixel_a4(
-                                (p.y - band_rect.y) as usize * band_rect.w as usize
-                                    + (p.x - band_rect.x) as usize,
-                                rgb565_to_u16(color),
-                                a,
-                            )
+                if area.is_empty() {
+                    continue;
+                }
+                let raw = rgb565_to_u16(color);
+                let stride = target.width() as usize;
+                let has_alpha = target.has_alpha();
+                let area_x0 = area.left64();
+                let area_x1 = area.right64();
+                let w_u32 = u32::from(width);
+                if w_u32 == 0 {
+                    let r64 = i64::from(radius);
+                    let solid_y_start = rect.top64() + r64;
+                    let solid_y_end = rect.bottom64() - r64;
+                    let solid_x0 = (rect.left64() + r64).clamp(area_x0, area_x1);
+                    let solid_x1 = (rect.right64() - r64).clamp(solid_x0, area_x1);
+                    for row in 0..area.h {
+                        let py = area.y.saturating_add_unsigned(row);
+                        let py64 = i64::from(py);
+                        let row_off = (py - band_rect.y) as usize * stride;
+                        if py64 >= solid_y_start && py64 < solid_y_end {
+                            let lx0 = (area_x0 - i64::from(band_rect.x)) as usize;
+                            let len = area.w as usize;
+                            target.words_mut()[row_off + lx0..row_off + lx0 + len].fill(raw);
+                            if has_alpha {
+                                target.set_opaque_span(row_off + lx0, len);
+                            }
+                            continue;
+                        }
+                        for px64 in area_x0..solid_x0 {
+                            let p = Point::new(px64 as i32, py);
+                            let a = liuli_core::composition::round_band(rect, radius, 0, p);
+                            if a > 0 {
+                                target.blend_pixel_a4(
+                                    row_off + (px64 - i64::from(band_rect.x)) as usize,
+                                    raw,
+                                    a,
+                                );
+                            }
+                        }
+                        if solid_x0 < solid_x1 {
+                            let lx0 = (solid_x0 - i64::from(band_rect.x)) as usize;
+                            let len = (solid_x1 - solid_x0) as usize;
+                            target.words_mut()[row_off + lx0..row_off + lx0 + len].fill(raw);
+                            if has_alpha {
+                                target.set_opaque_span(row_off + lx0, len);
+                            }
+                        }
+                        for px64 in solid_x1..area_x1 {
+                            let p = Point::new(px64 as i32, py);
+                            let a = liuli_core::composition::round_band(rect, radius, 0, p);
+                            if a > 0 {
+                                target.blend_pixel_a4(
+                                    row_off + (px64 - i64::from(band_rect.x)) as usize,
+                                    raw,
+                                    a,
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    let inner = rect.inset(w_u32, w_u32, w_u32, w_u32);
+                    let inner_r = i64::from(radius.saturating_sub(w_u32));
+                    let inner_top = inner.top64();
+                    let inner_bot = inner.bottom64();
+                    let inner_left = inner.left64();
+                    let inner_right = inner.right64();
+                    for row in 0..area.h {
+                        let py = area.y.saturating_add_unsigned(row);
+                        let py64 = i64::from(py);
+                        let row_off = (py - band_rect.y) as usize * stride;
+                        let (hole_x0, hole_x1) =
+                            if !inner.is_empty() && py64 >= inner_top && py64 < inner_bot {
+                                let dy_edge = (py64 - inner_top).min(inner_bot - 1 - py64);
+                                if dy_edge >= inner_r {
+                                    (
+                                        inner_left.clamp(area_x0, area_x1),
+                                        inner_right.clamp(area_x0, area_x1),
+                                    )
+                                } else {
+                                    let x0 = (inner_left + inner_r).clamp(area_x0, area_x1);
+                                    let x1 = (inner_right - inner_r).clamp(x0, area_x1);
+                                    (x0, x1)
+                                }
+                            } else {
+                                (area_x0, area_x0)
+                            };
+                        for px64 in area_x0..hole_x0 {
+                            let p = Point::new(px64 as i32, py);
+                            let a = liuli_core::composition::round_band(rect, radius, width, p);
+                            if a > 0 {
+                                target.blend_pixel_a4(
+                                    row_off + (px64 - i64::from(band_rect.x)) as usize,
+                                    raw,
+                                    a,
+                                );
+                            }
+                        }
+                        for px64 in hole_x1.max(hole_x0)..area_x1 {
+                            let p = Point::new(px64 as i32, py);
+                            let a = liuli_core::composition::round_band(rect, radius, width, p);
+                            if a > 0 {
+                                target.blend_pixel_a4(
+                                    row_off + (px64 - i64::from(band_rect.x)) as usize,
+                                    raw,
+                                    a,
+                                );
+                            }
                         }
                     }
                 }
@@ -1746,6 +1861,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     crate::effects::composite(target, rect, cache, &group, &backdrop);
                 }
             }
+            PaintCmd::Bitmap { .. }
+            | PaintCmd::Surface { .. }
+            | PaintCmd::AlphaMask { .. }
+            | PaintCmd::BitMatrix { .. }
+                if !liuli_core::capacity::BITMAPS => {}
             PaintCmd::Bitmap {
                 rect,
                 clip,
@@ -1921,6 +2041,55 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                                 let index = (y - i64::from(band_rect.y)) as usize * stride
                                     + (x - i64::from(band_rect.x)) as usize;
                                 target.blend_pixel_a4(index, raw_color, eff_alpha);
+                            }
+                        }
+                    }
+                }
+            }
+
+            PaintCmd::BitMatrix {
+                x,
+                y,
+                clip,
+                fg,
+                scale,
+                cols,
+                rows,
+                bits,
+            } => {
+                let s = i32::from(scale);
+                let eff_clip = clip.to_rect().intersect(band_rect);
+                if !eff_clip.is_empty() && s > 0 && cols > 0 && rows > 0 {
+                    for r in 0..usize::from(rows) {
+                        let cy = i32::from(y) + (r as i32) * s;
+                        if cy + s <= eff_clip.y || i64::from(cy) >= eff_clip.bottom64() {
+                            continue;
+                        }
+                        let mut c = 0usize;
+                        let ncols = usize::from(cols);
+                        while c < ncols {
+                            let idx = r * ncols + c;
+                            if ((bits[idx >> 3] >> (idx & 7)) & 1) == 0 {
+                                c += 1;
+                                continue;
+                            }
+                            let c0 = c;
+                            while c < ncols {
+                                let i2 = r * ncols + c;
+                                if ((bits[i2 >> 3] >> (i2 & 7)) & 1) == 0 {
+                                    break;
+                                }
+                                c += 1;
+                            }
+                            let eff = Rect::new(
+                                i32::from(x) + (c0 as i32) * s,
+                                cy,
+                                ((c - c0) as u32) * (scale as u32),
+                                u32::from(scale),
+                            )
+                            .intersect(eff_clip);
+                            if !eff.is_empty() {
+                                accel.fill_rect(target, eff, fg);
                             }
                         }
                     }
@@ -2163,6 +2332,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     stroke_width,
                 );
             }
+            PaintCmd::Line { .. }
+            | PaintCmd::Circle { .. }
+            | PaintCmd::Arc { .. }
+            | PaintCmd::GradientRect { .. }
+                if !liuli_core::capacity::VECTORS => {}
             PaintCmd::Line {
                 p0,
                 p1,

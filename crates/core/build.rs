@@ -24,7 +24,7 @@ fn main() {
         ("MAX_NODES", 64, 1, 4096),
         ("TEXT_SLOTS_LIMIT", 250, 0, 4096),
         ("MAX_DEPTH", 12, 1, 250),
-        ("MAX_MODALS", max_modals_default, 1, 16),
+        ("MAX_MODALS", max_modals_default, 0, 16),
         ("MAX_TEXT_BYTES", 1024, 0, 65535),
         ("MAX_COMMANDS", 256, 1, 65534),
         ("MAX_DAMAGE", 12, 1, 255),
@@ -84,6 +84,8 @@ fn main() {
         "METRICS",
         "DMA",
         "PATHS",
+        "BITMAPS",
+        "VECTORS",
     ] {
         let key = format!("LIULI_{name}");
         println!("cargo:rerun-if-env-changed={key}");
@@ -95,6 +97,23 @@ fn main() {
         println!("cargo::metadata={name}={}", u8::from(enabled));
         writeln!(output, "pub const {name}: bool = {enabled};").unwrap();
     }
+    println!("cargo:rerun-if-env-changed=LIULI_USED_NODE_KINDS");
+    let used_node_kinds: u32 = env::var_os("LIULI_USED_NODE_KINDS").map_or(0xFFFF_FFFFu32, |raw| {
+        let s = raw
+            .to_str()
+            .expect("LIULI_USED_NODE_KINDS must be valid UTF-8");
+        if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+            u32::from_str_radix(hex, 16).expect("LIULI_USED_NODE_KINDS must be a u32")
+        } else {
+            s.parse::<u32>()
+                .expect("LIULI_USED_NODE_KINDS must be a u32")
+        }
+    });
+    writeln!(
+        output,
+        "pub const USED_NODE_KINDS: u32 = {used_node_kinds}u32;"
+    )
+    .unwrap();
     writeln!(output, "pub const CUSTOM_BUDGET: bool = {custom};").unwrap();
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("capacity.rs"),

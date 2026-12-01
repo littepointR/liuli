@@ -1257,6 +1257,22 @@ impl PartStyles {
         }
     }
 
+    pub(crate) fn remap_bindings_in_place(&mut self, slots: &[crate::capacity::RawSlot]) {
+        if MAX_PART_STYLES == 0 {
+            return;
+        }
+        let draft_bindings = self.bindings;
+        self.bindings.fill(0);
+        for (i, &slot) in slots.iter().enumerate() {
+            let id = match MAX_PART_STYLES {
+                0 => 0,
+                1..=15 => (draft_bindings[i / 2] >> ((i % 2) * 4)) & 15,
+                _ => draft_bindings[i],
+            };
+            self.bind(usize::from(slot), id);
+        }
+    }
+
     pub fn used_count(&self) -> usize {
         self.references[..MAX_PART_STYLES]
             .iter()

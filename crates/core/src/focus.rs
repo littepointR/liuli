@@ -774,6 +774,9 @@ fn navigate_tabs(
     screen: Rect,
     damage: &mut DamageSet,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
+    if !crate::capacity::has_kind(NodeKind::Tab) && !crate::capacity::has_kind(NodeKind::TabBar) {
+        return (false, None, None);
+    }
     let count = sibling_tabs(tree, slot).count() as i32;
     let Some(index) = sibling_tabs(tree, slot).position(|i| i == slot) else {
         return (false, None, None);
@@ -909,13 +912,121 @@ pub struct ScrollGesture {
     pub offset: i32,
 }
 
-fn dispatch_non_pointer_input(
+fn dispatch_nav_step(
     tree: &mut RetainedTree,
     focus: &mut FocusState,
-    input: RawInput,
+    scope_root: u16,
+    dir: NavDir,
     screen: Rect,
     damage: &mut DamageSet,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
+    if let Some(slot) = focus.focused_slot(tree)
+        && tree.nodes[slot as usize].kind == NodeKind::Tab
+        && (focus.editing || matches!(dir, NavDir::Left | NavDir::Right))
+    {
+        let forward = matches!(dir, NavDir::Next | NavDir::Right | NavDir::Down);
+        return navigate_tabs(
+            tree,
+            focus,
+            slot,
+            if forward { 1 } else { -1 },
+            screen,
+            damage,
+        );
+    }
+    if focus.editing
+        && let Some(slot) = focus.focused_slot(tree)
+    {
+        let delta = match dir {
+            NavDir::Next | NavDir::Right | NavDir::Up => 1,
+            NavDir::Prev | NavDir::Left | NavDir::Down => -1,
+        };
+        let node = &tree.nodes[slot as usize];
+        if node.kind == NodeKind::Slider {
+            let (c, a) = adjust_slider_by_steps(tree, focus, slot, delta, damage, screen);
+            return (c, a, None);
+        } else if node.props.editable() {
+            damage.add(node.visible_rect, screen);
+            return (
+                true,
+                Some(UiAction {
+                    key: node.key,
+                    kind: ActionKind::Adjust(delta),
+                }),
+                None,
+            );
+        }
+    }
+
+    let mut list = [0u16; MAX_NODES];
+    let mut cnt = collect_focusables_in_scope(tree, scope_root, &mut list);
+    if matches!(dir, NavDir::Next | NavDir::Prev) {
+        let mut written = 0;
+        for i in 0..cnt {
+            let slot = list[i];
+            if is_group_entry(tree, slot) {
+                list[written] = slot;
+                written += 1;
+            }
+        }
+        cnt = written;
+    }
+    if cnt == 0 {
+        return (false, None, None);
+    }
+
+    let old_slot = focus.focused_slot(tree);
+
+    let next_slot = match dir {
+        NavDir::Next | NavDir::Prev => {
+            match old_slot.and_then(|s| list[..cnt].iter().position(|&x| x == s)) {
+                Some(idx) => {
+                    if dir == NavDir::Next {
+                        list[(idx + 1) % cnt]
+                    } else {
+                        list[(idx + cnt - 1) % cnt]
+                    }
+                }
+                None => list[0],
+            }
+        }
+        NavDir::Up | NavDir::Down | NavDir::Left | NavDir::Right => {
+            find_spatial_next(tree, &list[..cnt], old_slot, dir)
+        }
+    };
+
+    let next_slot = if matches!(dir, NavDir::Next | NavDir::Prev) {
+        focus.panel_entry(tree, old_slot, next_slot)
+    } else {
+        next_slot
+    };
+    focus.set_focused_key(Some(tree.nodes[next_slot as usize].key));
+
+    if let Some(os) = old_slot
+        && os != next_slot
+    {
+        damage.add(tree.nodes[os as usize].visible_rect, screen);
+    }
+    if let Some(scroll_slot) = ensure_visible(tree, next_slot, screen) {
+        damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
+    }
+    damage.add(tree.nodes[next_slot as usize].visible_rect, screen);
+    (true, None, None)
+}
+
+fn dispatch_non_pointer_input(
+    tree: &mut RetainedTree,
+    focus: &mut FocusState,
+    mut input: RawInput,
+    screen: Rect,
+    damage: &mut DamageSet,
+) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
+    input = match input {
+        RawInput::KeyDown(HoldKey::AdjustPrev) => RawInput::Adjust(-1),
+        RawInput::KeyDown(HoldKey::AdjustNext) => RawInput::Adjust(1),
+        RawInput::KeyDown(HoldKey::Activate) => RawInput::Activate,
+        other => other,
+    };
     focus.ensure_valid(tree);
     focus.remember_panel_focus(tree);
     let Some(scope_root) = active_scope_root(tree) else {
@@ -935,100 +1046,7 @@ fn dispatch_non_pointer_input(
     }
 
     match input {
-        RawInput::Nav(dir) => {
-            if let Some(slot) = focus.focused_slot(tree)
-                && tree.nodes[slot as usize].kind == NodeKind::Tab
-                && (focus.editing || matches!(dir, NavDir::Left | NavDir::Right))
-            {
-                let forward = matches!(dir, NavDir::Next | NavDir::Right | NavDir::Down);
-                return navigate_tabs(
-                    tree,
-                    focus,
-                    slot,
-                    if forward { 1 } else { -1 },
-                    screen,
-                    damage,
-                );
-            }
-            if focus.editing
-                && let Some(slot) = focus.focused_slot(tree)
-            {
-                let delta = match dir {
-                    NavDir::Next | NavDir::Right | NavDir::Up => 1,
-                    NavDir::Prev | NavDir::Left | NavDir::Down => -1,
-                };
-                let node = &tree.nodes[slot as usize];
-                if node.kind == NodeKind::Slider {
-                    let (c, a) = adjust_slider_by_steps(tree, focus, slot, delta, damage, screen);
-                    return (c, a, None);
-                } else if node.props.editable() {
-                    damage.add(node.visible_rect, screen);
-                    return (
-                        true,
-                        Some(UiAction {
-                            key: node.key,
-                            kind: ActionKind::Adjust(delta),
-                        }),
-                        None,
-                    );
-                }
-            }
-
-            let mut list = [0u16; MAX_NODES];
-            let mut cnt = collect_focusables_in_scope(tree, scope_root, &mut list);
-            if matches!(dir, NavDir::Next | NavDir::Prev) {
-                let mut written = 0;
-                for i in 0..cnt {
-                    let slot = list[i];
-                    if is_group_entry(tree, slot) {
-                        list[written] = slot;
-                        written += 1;
-                    }
-                }
-                cnt = written;
-            }
-            if cnt == 0 {
-                return (false, None, None);
-            }
-
-            let old_slot = focus.focused_slot(tree);
-
-            let next_slot = match dir {
-                NavDir::Next | NavDir::Prev => {
-                    match old_slot.and_then(|s| list[..cnt].iter().position(|&x| x == s)) {
-                        Some(idx) => {
-                            if dir == NavDir::Next {
-                                list[(idx + 1) % cnt]
-                            } else {
-                                list[(idx + cnt - 1) % cnt]
-                            }
-                        }
-                        None => list[0],
-                    }
-                }
-                NavDir::Up | NavDir::Down | NavDir::Left | NavDir::Right => {
-                    find_spatial_next(tree, &list[..cnt], old_slot, dir)
-                }
-            };
-
-            let next_slot = if matches!(dir, NavDir::Next | NavDir::Prev) {
-                focus.panel_entry(tree, old_slot, next_slot)
-            } else {
-                next_slot
-            };
-            focus.set_focused_key(Some(tree.nodes[next_slot as usize].key));
-
-            if let Some(os) = old_slot
-                && os != next_slot
-            {
-                damage.add(tree.nodes[os as usize].visible_rect, screen);
-            }
-            if let Some(scroll_slot) = ensure_visible(tree, next_slot, screen) {
-                damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
-            }
-            damage.add(tree.nodes[next_slot as usize].visible_rect, screen);
-            (true, None, None)
-        }
+        RawInput::Nav(dir) => dispatch_nav_step(tree, focus, scope_root, dir, screen, damage),
         RawInput::Adjust(steps) => {
             let Some(slot) = focus.focused_slot(tree) else {
                 return (false, None, None);
@@ -1067,8 +1085,7 @@ fn dispatch_non_pointer_input(
             let count = steps.unsigned_abs();
             let mut consumed = false;
             for _ in 0..count {
-                let (c, _, _) =
-                    dispatch_non_pointer_input(tree, focus, RawInput::Nav(dir), screen, damage);
+                let (c, _, _) = dispatch_nav_step(tree, focus, scope_root, dir, screen, damage);
                 consumed |= c;
             }
             (consumed, None, None)
@@ -1164,17 +1181,6 @@ fn dispatch_non_pointer_input(
             }
             (false, None, None)
         }
-        RawInput::KeyDown(hold_key) => match hold_key {
-            HoldKey::AdjustPrev => {
-                dispatch_non_pointer_input(tree, focus, RawInput::Adjust(-1), screen, damage)
-            }
-            HoldKey::AdjustNext => {
-                dispatch_non_pointer_input(tree, focus, RawInput::Adjust(1), screen, damage)
-            }
-            HoldKey::Activate => {
-                dispatch_non_pointer_input(tree, focus, RawInput::Activate, screen, damage)
-            }
-        },
         RawInput::KeyUp(_) => (true, None, None),
         _ => (false, None, None),
     }
@@ -2221,6 +2227,9 @@ fn adjust_slider_by_steps(
     damage: &mut DamageSet,
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
+    if !crate::capacity::has_kind(NodeKind::Slider) {
+        return (false, None);
+    }
     let n = &tree.nodes[slot as usize];
     if n.props.min >= n.props.max || n.props.step <= 0 || steps == 0 {
         return (true, None);
@@ -2256,6 +2265,9 @@ fn update_slider_from_pos(
     damage: &mut DamageSet,
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
+    if !crate::capacity::has_kind(NodeKind::Slider) {
+        return (false, None);
+    }
     let n = &tree.nodes[slot as usize];
     if !n.occupied || !tree.is_effectively_enabled_and_visible(slot) {
         return (false, None);

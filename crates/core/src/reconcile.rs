@@ -4,7 +4,7 @@ use crate::geometry::Rect;
 use crate::layout::{TextMeasurer, layout_tree, refresh_node_ink_rect_with};
 use crate::node::{RetainedTree, TextCache};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp, InstantMs, TOGGLE_ANIM_DURATION_MS};
-use crate::view::{NodeKind, SlotLink, ViewDraft};
+use crate::view::{DraftTree, NodeKind, SlotLink, ViewDraft};
 
 const NO_MAP: crate::capacity::RawSlot = crate::capacity::RawSlot::MAX;
 const _: () = assert!(MAX_NODES < NO_MAP as usize);
@@ -35,20 +35,87 @@ pub fn reconcile_into(
     now: InstantMs,
     damage: &mut DamageSet,
 ) -> Result<ReconcileOutcome, BuildError> {
+    if draft.root.is_none() {
+        return Err(BuildError::NoRoot);
+    }
+    candidate.reset_nodes_preserving_pools();
+    candidate.effects = draft.effects;
+    candidate.curves = draft.curves;
+    candidate.layout_extras = draft.layout_extras;
+    let tlen = draft.text_len as usize;
+    candidate.text_buf[..tlen].copy_from_slice(&draft.text_buf[..tlen]);
+    candidate.text_len = draft.text_len;
+    candidate.sparklines = draft.sparklines;
+    reconcile_inner(
+        &draft.tree,
+        Some(&draft.part_styles),
+        active,
+        candidate,
+        screen,
+        measurer,
+        anims,
+        focused_slot,
+        captured_slot,
+        now,
+        damage,
+    )
+}
+
+/// Reconcile a [`DraftTree`] whose 6 auxiliary pools were already written directly into `candidate`
+/// via [`crate::view::ViewBuilder::with_candidate_pools`].
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub fn reconcile_into_prepared(
+    draft: &DraftTree,
+    active: &RetainedTree,
+    candidate: &mut RetainedTree,
+    screen: Rect,
+    measurer: &dyn TextMeasurer,
+    anims: &mut AnimPool,
+    focused_slot: Option<u16>,
+    captured_slot: Option<u16>,
+    now: InstantMs,
+    damage: &mut DamageSet,
+) -> Result<ReconcileOutcome, BuildError> {
+    if draft.root.is_none() {
+        return Err(BuildError::NoRoot);
+    }
+    candidate.reset_nodes_preserving_pools();
+    reconcile_inner(
+        draft,
+        None,
+        active,
+        candidate,
+        screen,
+        measurer,
+        anims,
+        focused_slot,
+        captured_slot,
+        now,
+        damage,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reconcile_inner(
+    draft: &DraftTree,
+    draft_part_styles: Option<&crate::part_style::PartStyles>,
+    active: &RetainedTree,
+    candidate: &mut RetainedTree,
+    screen: Rect,
+    measurer: &dyn TextMeasurer,
+    anims: &mut AnimPool,
+    focused_slot: Option<u16>,
+    captured_slot: Option<u16>,
+    now: InstantMs,
+    damage: &mut DamageSet,
+) -> Result<ReconcileOutcome, BuildError> {
     let Some(draft_root) = draft.root.get() else {
         return Err(BuildError::NoRoot);
     };
     let has_active = active.root.is_some();
 
-    candidate.reset();
-    candidate.effects = draft.effects;
-    candidate.curves = draft.curves;
-    candidate.layout_extras = draft.layout_extras;
     candidate.generation_hwm = active.generation_hwm;
-    let tlen = draft.text_len as usize;
-    candidate.text_buf[..tlen].copy_from_slice(&draft.text_buf[..tlen]);
-    candidate.text_len = draft.text_len;
-    candidate.sparklines = draft.sparklines;
 
     let d_count = draft.count as usize;
     let mut draft_to_cand = [NO_MAP; MAX_NODES];
@@ -59,15 +126,25 @@ pub fn reconcile_into(
     // Pass 1: match nodes with identical Key + Kind, preserving their exact slot and NodeId.
     for d_idx in 0..d_count {
         let d = &draft.nodes[d_idx];
-        if let Some(old_slot) = active.find_slot_by_key(d.key) {
+        let matched = if d_idx < MAX_NODES
+            && active.occupied_mask.get(d_idx)
+            && !matched_old_mask.get(d_idx)
+            && active.nodes[d_idx].key == d.key
+            && active.nodes[d_idx].kind == d.kind
+        {
+            Some(d_idx as u16)
+        } else if let Some(old_slot) = active.find_slot_by_key(d.key) {
             let old = &active.nodes[old_slot as usize];
-            if old.kind == d.kind {
-                let s_raw = old_slot as crate::capacity::RawSlot;
-                draft_to_cand[d_idx] = s_raw;
-                matched_old_mask.set(old_slot as usize);
-                cand_occupied_mask.set(old_slot as usize);
-                matched_from_old[old_slot as usize] = s_raw;
-            }
+            (old.kind == d.kind).then_some(old_slot)
+        } else {
+            None
+        };
+        if let Some(old_slot) = matched {
+            let s_raw = old_slot as crate::capacity::RawSlot;
+            draft_to_cand[d_idx] = s_raw;
+            matched_old_mask.set(old_slot as usize);
+            cand_occupied_mask.set(old_slot as usize);
+            matched_from_old[old_slot as usize] = s_raw;
         }
     }
 
@@ -103,17 +180,28 @@ pub fn reconcile_into(
         }
     }
 
-    candidate
-        .part_styles
-        .copy_from_draft(&draft.part_styles, &draft_to_cand[..d_count]);
+    if let Some(dps) = draft_part_styles {
+        candidate
+            .part_styles
+            .copy_from_draft(dps, &draft_to_cand[..d_count]);
+    } else {
+        candidate
+            .part_styles
+            .remap_bindings_in_place(&draft_to_cand[..d_count]);
+    }
 
     // Track deleted or kind-changed nodes for damage, animation cleanup, and focus/capture cleanup.
     let mut outcome = ReconcileOutcome::default();
-    for (old_idx, old) in active.nodes.iter().enumerate() {
-        if !old.occupied || matched_old_mask.get(old_idx) {
-            continue;
-        }
+    let mut deleted_parent_dirty = NodeMask::ZERO;
+    let mut deleted = active.occupied_mask.and_not(matched_old_mask);
+    while let Some(old_idx) = deleted.pop_first() {
+        let old = &active.nodes[old_idx];
         outcome.tree_changed = true;
+        if let Some(old_p) = old.parent.get()
+            && matched_old_mask.get(old_p)
+        {
+            deleted_parent_dirty.set(old_p);
+        }
         damage.add(active.style_bounds(old_idx), screen);
         anims.cancel_for_key(old.key);
         if focused_slot == Some(old_idx as u16) {
@@ -162,6 +250,20 @@ pub fn reconcile_into(
             };
             candidate.text_geometry.bind(c_slot, text_count, cache)?;
             text_count += 1;
+        }
+        candidate.occupied_mask.set(c_slot);
+        let has_motion = d.motion.state() != crate::view::MotionState::None || {
+            #[cfg(feature = "interactions")]
+            {
+                !d.props.state_motion_mask().is_empty()
+            }
+            #[cfg(not(feature = "interactions"))]
+            {
+                false
+            }
+        };
+        if has_motion {
+            candidate.motion_nodes.set(c_slot);
         }
         let node = &mut candidate.nodes[c_slot];
         node.occupied = true;
@@ -221,10 +323,8 @@ pub fn reconcile_into(
     outcome.modal_changed = modal_changed;
 
     // Check diffs per node.
-    for c_idx in 0..MAX_NODES {
-        if !candidate.nodes[c_idx].occupied {
-            continue;
-        }
+    let mut cand_mask = candidate.occupied_mask;
+    while let Some(c_idx) = cand_mask.pop_first() {
         let old_slot = matched_from_old[c_idx];
         if old_slot == NO_MAP {
             outcome.tree_changed = true;
@@ -242,10 +342,14 @@ pub fn reconcile_into(
         let new_next_key = node.next_sibling.get().map(|i| candidate.nodes[i].key);
         let old_first_key = old.first_child.get().map(|i| active.nodes[i].key);
         let new_first_key = node.first_child.get().map(|i| candidate.nodes[i].key);
+        let old_last_key = old.last_child.get().map(|i| active.nodes[i].key);
+        let new_last_key = node.last_child.get().map(|i| candidate.nodes[i].key);
 
-        let order_changed = old_parent_key != new_parent_key
+        let order_changed = deleted_parent_dirty.get(c_idx)
+            || old_parent_key != new_parent_key
             || old_next_key != new_next_key
-            || old_first_key != new_first_key;
+            || old_first_key != new_first_key
+            || old_last_key != new_last_key;
 
         let old_part = active.part_styles.get(usize::from(old_slot));
         let new_part = candidate.part_styles.get(c_idx);
@@ -331,7 +435,7 @@ pub fn reconcile_into(
 
         let mut text_changed_measure = false;
         let old_text = active.text_str(op.text());
-        let new_text = draft.text_str(np.text());
+        let new_text = candidate.text_str(np.text());
         let text_changed = old_text != new_text;
         let mut updated_cache: Option<TextCache> = None;
 
@@ -346,7 +450,7 @@ pub fn reconcile_into(
                 };
                 let font = np.font();
                 let align = np.text_align();
-                let fixed_inner_h = match np.height {
+                let fixed_inner_h = match np.height_len() {
                     crate::view::Length::Px(px) => Some(px.saturating_sub(np.padding.vertical())),
                     crate::view::Length::Fill(_) => {
                         Some(old.layout_rect.h.saturating_sub(np.padding.vertical()))
@@ -364,12 +468,13 @@ pub fn reconcile_into(
                 } else {
                     base_max_lines
                 };
-                let eff_font = crate::layout::resolve_fitted_font(
+                let (eff_font, precomputed) = crate::layout::resolve_fitted_font(
                     font,
                     np.fit_font(),
                     new_text,
                     wrap_w,
                     eff_max_lines,
+                    align,
                     np.wrap(),
                     np.letter_spacing,
                     np.line_spacing,
@@ -386,17 +491,23 @@ pub fn reconcile_into(
                         np.line_spacing,
                     );
                 }
-                let new_tm = measurer.measure_text_full(
-                    eff_font,
-                    new_text,
-                    wrap_w,
-                    eff_max_lines,
-                    ellipsis,
-                    align,
-                    np.wrap(),
-                    np.letter_spacing,
-                    np.line_spacing,
-                );
+                let new_tm = if let Some(tm) = precomputed
+                    && eff_max_lines == 1
+                {
+                    tm
+                } else {
+                    measurer.measure_text_full(
+                        eff_font,
+                        new_text,
+                        wrap_w,
+                        eff_max_lines,
+                        ellipsis,
+                        align,
+                        np.wrap(),
+                        np.letter_spacing,
+                        np.line_spacing,
+                    )
+                };
                 let size_same = new_tm.size == old_cache.size();
                 let font_same = old_cache.resolved_font(np.fit_font(), font) == eff_font;
                 let ink_same_or_inside = new_tm.ink == old_cache.rel_ink()
@@ -664,15 +775,13 @@ pub fn reconcile_into(
 
     // Propagate dirty_measure up parent chain using bitmask.
     let mut dirty_mask = NodeMask::ZERO;
-    for (idx, n) in candidate.nodes.iter().enumerate() {
-        if n.occupied && n.dirty_measure {
+    let mut occ_mask = candidate.occupied_mask;
+    while let Some(idx) = occ_mask.pop_first() {
+        if candidate.nodes[idx].dirty_measure {
             dirty_mask.set(idx);
         }
     }
-    for idx in 0..MAX_NODES {
-        if !dirty_mask.get(idx) {
-            continue;
-        }
+    while let Some(idx) = dirty_mask.pop_first() {
         let mut p = candidate.nodes[idx].parent;
         while let Some(p_idx) = p.get() {
             if candidate.nodes[p_idx].dirty_measure {
@@ -688,10 +797,9 @@ pub fn reconcile_into(
         layout_tree(candidate, screen, measurer).map_err(BuildError::Layout)?;
 
     // Update running animation dirty_rect to new visible_rect.
-    for n in &candidate.nodes {
-        if !n.occupied {
-            continue;
-        }
+    let mut anim_mask = candidate.occupied_mask;
+    while let Some(idx) = anim_mask.pop_first() {
+        let n = &candidate.nodes[idx];
         if n.kind == NodeKind::Toggle {
             anims.update_rect(n.key, AnimProp::ToggleKnob, n.visible_rect);
         }
@@ -706,10 +814,9 @@ pub fn reconcile_into(
     if global_invalidate {
         damage.mark_full_screen(screen);
     } else {
-        for (c_idx, n) in candidate.nodes.iter().enumerate() {
-            if !n.occupied {
-                continue;
-            }
+        let mut dmg_mask = candidate.occupied_mask;
+        while let Some(c_idx) = dmg_mask.pop_first() {
+            let n = &candidate.nodes[c_idx];
             let old_slot = matched_from_old[c_idx];
             let previous = if old_slot != NO_MAP {
                 active.style_bounds(usize::from(old_slot))

@@ -8,6 +8,13 @@ license.workspace = true
 [package.metadata.liuli]
 capacity-example = "settings-capacity"
 
+[package.metadata.liuli.capabilities]
+MASKS = false
+SHADOWS = false
+PATHS = false
+BITMAPS = false
+VECTORS = false
+
 [dependencies]
 liuli.workspace = true
 

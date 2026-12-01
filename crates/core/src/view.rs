@@ -378,6 +378,46 @@ pub enum Length {
     Fill(u16) = 2,
 }
 
+/// Compact 4-byte `Length` stored in fixed `.bss` node pools (`0` = `Content`).
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+#[repr(transparent)]
+pub struct PackedLength(u32);
+
+impl PackedLength {
+    pub const ZERO: Self = Self(0);
+
+    #[inline]
+    pub const fn pack(len: Length) -> Self {
+        match len {
+            Length::Content => Self(0),
+            Length::Px(px) => {
+                let clamped = if px > 0x3FFF_FFFF { 0x3FFF_FFFF } else { px };
+                Self(0x4000_0000 | clamped)
+            }
+            Length::Fill(w) => Self(0x8000_0000 | (w as u32)),
+        }
+    }
+
+    #[inline]
+    pub const fn unpack(self) -> Length {
+        match self.0 >> 30 {
+            1 => Length::Px(self.0 & 0x3FFF_FFFF),
+            2 => Length::Fill((self.0 & 0xFFFF) as u16),
+            _ => Length::Content,
+        }
+    }
+
+    #[inline]
+    pub const fn is_content(self) -> bool {
+        (self.0 >> 30) == 0
+    }
+
+    #[inline]
+    pub const fn is_fill(self) -> bool {
+        (self.0 >> 30) == 2
+    }
+}
+
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 #[repr(u8)]
 pub enum Align {
@@ -1635,8 +1675,8 @@ const FLAG_REPEATABLE: u16 = 1 << 13;
 /// Zero-initializable node property representation stored in static pools (`Storage`).
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct StoredProps {
-    pub width: Length,
-    pub height: Length,
+    pub width: PackedLength,
+    pub height: PackedLength,
     pub padding: EdgeInsets,
     pub gap: u16,
     pub align_cross: Align,
@@ -1681,8 +1721,8 @@ impl StoredProps {
     }
 
     pub const ZERO: Self = Self {
-        width: Length::Content,
-        height: Length::Content,
+        width: PackedLength::ZERO,
+        height: PackedLength::ZERO,
         padding: EdgeInsets::ZERO,
         gap: 0,
         align_cross: Align::Start,
@@ -1804,8 +1844,8 @@ impl StoredProps {
         let press_feedback_raw =
             (p.press_feedback.to_raw() & 0x3F) | (((eff_ellipsis as u8) & 0b11) << 6);
         Self {
-            width: p.width,
-            height: p.height,
+            width: PackedLength::pack(p.width),
+            height: PackedLength::pack(p.height),
             padding: p.padding,
             gap: p.gap,
             align_cross: p.align_cross,
@@ -1851,6 +1891,16 @@ impl StoredProps {
             flags,
             ext_flags,
         }
+    }
+
+    #[inline]
+    pub const fn width_len(&self) -> Length {
+        self.width.unpack()
+    }
+
+    #[inline]
+    pub const fn height_len(&self) -> Length {
+        self.height.unpack()
     }
 
     #[inline]
@@ -2343,25 +2393,18 @@ impl DraftNode {
     };
 }
 
-pub struct ViewDraft {
-    pub(crate) curves: crate::view::CurvePalette,
-    pub effects: crate::effects::Effects,
-    pub part_styles: crate::part_style::PartStyles,
-    pub layout_extras: crate::part_style::LayoutExtras,
+pub struct DraftTree {
     #[cfg(feature = "inspector")]
     pub inspection: Option<alloc::boxed::Box<crate::style_source::StyleInspection>>,
     pub nodes: [DraftNode; MAX_NODES],
     pub count: u16,
-    pub text_buf: [u8; MAX_TEXT_BYTES],
-    pub text_len: u16,
-    pub sparklines: SparklinePool,
     pub root: SlotLink,
     pub modal: SlotLink,
     pub(crate) overlays: [SlotLink; crate::node::OVERLAY_POOL],
     overlay_count: [u8; crate::node::HAS_OVERLAY_POOL as usize],
 }
 
-impl ViewDraft {
+impl DraftTree {
     #[inline]
     pub fn overlay_count(&self) -> usize {
         if crate::node::HAS_OVERLAY_POOL {
@@ -2376,27 +2419,11 @@ impl ViewDraft {
         &self.overlays[..self.overlay_count().min(crate::node::OVERLAY_POOL)]
     }
 
-    pub fn part_style(&self, key: Key) -> &crate::part_style::WidgetPartStyle {
-        self.nodes[..usize::from(self.count)]
-            .iter()
-            .position(|n| n.key == key)
-            .map_or(&crate::part_style::WidgetPartStyle::ZERO, |i| {
-                self.part_styles.get(i)
-            })
-    }
-
     pub const ZERO: Self = Self {
-        effects: crate::effects::Effects::EMPTY,
-        curves: [None; crate::capacity::MAX_ANIMATIONS],
-        part_styles: crate::part_style::PartStyles::EMPTY,
-        layout_extras: crate::part_style::LayoutExtras::EMPTY,
         #[cfg(feature = "inspector")]
         inspection: None,
         nodes: [DraftNode::EMPTY; MAX_NODES],
         count: 0,
-        text_buf: [0; MAX_TEXT_BYTES],
-        text_len: 0,
-        sparklines: SparklinePool::ZERO,
         root: SlotLink::NONE,
         modal: SlotLink::NONE,
         overlays: [SlotLink::NONE; crate::node::OVERLAY_POOL],
@@ -2413,16 +2440,79 @@ impl ViewDraft {
             i.staging.clear();
         }
         self.count = 0;
+        self.root = SlotLink::NONE;
+        self.modal = SlotLink::NONE;
+        self.overlays.fill(SlotLink::NONE);
+        self.overlay_count.fill(0);
+    }
+}
+
+impl Default for DraftTree {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub struct ViewDraft {
+    pub tree: DraftTree,
+    pub(crate) curves: crate::view::CurvePalette,
+    pub effects: crate::effects::Effects,
+    pub part_styles: crate::part_style::PartStyles,
+    pub layout_extras: crate::part_style::LayoutExtras,
+    pub text_buf: [u8; MAX_TEXT_BYTES],
+    pub text_len: u16,
+    pub sparklines: SparklinePool,
+}
+
+impl core::ops::Deref for ViewDraft {
+    type Target = DraftTree;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.tree
+    }
+}
+
+impl core::ops::DerefMut for ViewDraft {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.tree
+    }
+}
+
+impl ViewDraft {
+    pub fn part_style(&self, key: Key) -> &crate::part_style::WidgetPartStyle {
+        self.nodes[..usize::from(self.count)]
+            .iter()
+            .position(|n| n.key == key)
+            .map_or(&crate::part_style::WidgetPartStyle::ZERO, |i| {
+                self.part_styles.get(i)
+            })
+    }
+
+    pub const ZERO: Self = Self {
+        tree: DraftTree::ZERO,
+        effects: crate::effects::Effects::EMPTY,
+        curves: [None; crate::capacity::MAX_ANIMATIONS],
+        part_styles: crate::part_style::PartStyles::EMPTY,
+        layout_extras: crate::part_style::LayoutExtras::EMPTY,
+        text_buf: [0; MAX_TEXT_BYTES],
+        text_len: 0,
+        sparklines: SparklinePool::ZERO,
+    };
+
+    pub const fn new() -> Self {
+        Self::ZERO
+    }
+
+    pub fn reset(&mut self) {
+        self.tree.reset();
         self.text_len = 0;
         self.sparklines.reset();
         self.effects = crate::effects::Effects::EMPTY;
         self.curves = [None; crate::capacity::MAX_ANIMATIONS];
         self.part_styles = crate::part_style::PartStyles::EMPTY;
         self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
-        self.root = SlotLink::NONE;
-        self.modal = SlotLink::NONE;
-        self.overlays.fill(SlotLink::NONE);
-        self.overlay_count.fill(0);
     }
 
     pub fn text_str(&self, text: TextRef) -> &str {
@@ -2472,7 +2562,14 @@ impl Write for DraftTextWriter<'_> {
 pub struct ViewBuilder<'a> {
     #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
     pub(crate) choices: Option<&'a mut crate::scene::Choices>,
-    draft: &'a mut ViewDraft,
+    draft: &'a mut DraftTree,
+    curves: &'a mut crate::view::CurvePalette,
+    effects: &'a mut crate::effects::Effects,
+    part_styles: &'a mut crate::part_style::PartStyles,
+    layout_extras: &'a mut crate::part_style::LayoutExtras,
+    text_buf: &'a mut [u8; MAX_TEXT_BYTES],
+    text_len: &'a mut u16,
+    sparklines: &'a mut SparklinePool,
     stack: [SlotLink; MAX_DEPTH],
     depth: usize,
     text_count: usize,
@@ -2526,12 +2623,12 @@ impl<'a, 'b> Children<'a, 'b> {
         #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
         if self.builder.choices.is_some() {
             let start = self.builder.draft.count as usize;
-            let start_eff = self.builder.draft.effects.len();
-            let start_parts = self.builder.draft.part_styles.used_count();
-            let start_extras = self.builder.draft.layout_extras.len();
+            let start_eff = self.builder.effects.len();
+            let start_parts = self.builder.part_styles.used_count();
+            let start_extras = self.builder.layout_extras.len();
             let start_overlays = self.builder.draft.overlay_count();
-            let start_text_bytes = self.builder.draft.text_len;
-            let start_sparklines = self.builder.draft.sparklines.count();
+            let start_text_bytes = *self.builder.text_len;
+            let start_sparklines = self.builder.sparklines.count();
             let choices = self.builder.choices.take();
             let result = child.render(self);
             self.builder.choices = choices;
@@ -2540,16 +2637,14 @@ impl<'a, 'b> Children<'a, 'b> {
             let texts = added.iter().filter(|n| n.kind.uses_text_slot()).count();
             let bound = C::DEMAND;
             let aux = C::AUX_DEMAND;
-            let added_eff = self.builder.draft.effects.len().saturating_sub(start_eff);
+            let added_eff = self.builder.effects.len().saturating_sub(start_eff);
             let added_parts = self
                 .builder
-                .draft
                 .part_styles
                 .used_count()
                 .saturating_sub(start_parts);
             let added_extras = self
                 .builder
-                .draft
                 .layout_extras
                 .len()
                 .saturating_sub(start_extras);
@@ -2558,10 +2653,9 @@ impl<'a, 'b> Children<'a, 'b> {
                 .draft
                 .overlay_count()
                 .saturating_sub(start_overlays);
-            let added_text_bytes = self.builder.draft.text_len.saturating_sub(start_text_bytes);
+            let added_text_bytes = (*self.builder.text_len).saturating_sub(start_text_bytes);
             let added_sparklines = self
                 .builder
-                .draft
                 .sparklines
                 .count()
                 .saturating_sub(start_sparklines);
@@ -2678,7 +2772,6 @@ impl<'a, 'b> Children<'a, 'b> {
     ) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .effects
             .add(key, style)
             .map_err(|err| self.builder.fail(err))
@@ -2698,14 +2791,13 @@ impl<'a, 'b> Children<'a, 'b> {
         else {
             return Err(b.fail(BuildError::InvalidRange));
         };
-        b.draft.part_styles.merge(i, style).map_err(|e| b.fail(e))
+        b.part_styles.merge(i, style).map_err(|e| b.fail(e))
     }
 
     /// Apply a signed layout pixel offset on any declared child (clipped by its parent container).
     pub fn set_offset(&mut self, key: Key, dx: i16, dy: i16) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_offset(key, dx, dy)
             .map_err(|err| self.builder.fail(err))
@@ -2719,7 +2811,6 @@ impl<'a, 'b> Children<'a, 'b> {
     ) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_motion(key, motion)
             .map_err(|err| self.builder.fail(err))
@@ -2740,7 +2831,6 @@ impl<'a, 'b> Children<'a, 'b> {
         #[cfg(feature = "layers")]
         {
             self.builder
-                .draft
                 .effects
                 .animate_layer_transform(key, opacity, turn, scale_permille)
                 .map_err(|err| self.builder.fail(err))
@@ -2761,7 +2851,6 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn set_custom_rev(&mut self, key: Key, rev: u32) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_custom_rev(key, rev)
             .map_err(|err| self.builder.fail(err))
@@ -2778,7 +2867,6 @@ impl<'a, 'b> Children<'a, 'b> {
     ) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_constraints(key, min_w, max_w, min_h, max_h)
             .map_err(|err| self.builder.fail(err))
@@ -2788,7 +2876,6 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn set_margin(&mut self, key: Key, margin: EdgeInsets) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_margin(key, margin)
             .map_err(|err| self.builder.fail(err))
@@ -2803,7 +2890,6 @@ impl<'a, 'b> Children<'a, 'b> {
     ) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_aspect_ratio(key, aspect)
             .map_err(|err| self.builder.fail(err))
@@ -2814,7 +2900,6 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn set_sticky(&mut self, key: Key, sticky: bool) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_sticky(key, sticky)
             .map_err(|err| self.builder.fail(err))
@@ -2829,7 +2914,6 @@ impl<'a, 'b> Children<'a, 'b> {
     ) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_anchor(key, anchor)
             .map_err(|err| self.builder.fail(err))
@@ -2840,7 +2924,6 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn set_z_index(&mut self, key: Key, z_index: i8) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_z_index(key, z_index)
             .map_err(|err| self.builder.fail(err))
@@ -2852,7 +2935,6 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn set_hit_slop(&mut self, key: Key, slop_px: u8) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_hit_slop(key, slop_px)
             .map_err(|err| self.builder.fail(err))
@@ -2864,7 +2946,6 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn set_paint_overflow(&mut self, key: Key, overflow_px: u8) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_paint_overflow(key, overflow_px)
             .map_err(|err| self.builder.fail(err))
@@ -2876,7 +2957,6 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn set_proximity_hover(&mut self, key: Key, radius_px: u8) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_proximity_hover(key, radius_px)
             .map_err(|err| self.builder.fail(err))
@@ -2893,7 +2973,6 @@ impl<'a, 'b> Children<'a, 'b> {
     ) -> Result<(), BuildError> {
         self.ensure_key(key)?;
         self.builder
-            .draft
             .layout_extras
             .set_edge_pan(key, edges, width_px)
             .map_err(|err| self.builder.fail(err))
@@ -3105,6 +3184,11 @@ impl<'a, 'b> Children<'a, 'b> {
     pub fn text_dyn(&mut self, s: &str) -> Result<TextRef, BuildError> {
         self.builder.text_dyn(s)
     }
+
+    #[inline]
+    pub fn try_text_dyn(&mut self, s: &str) -> Option<TextRef> {
+        self.builder.try_text_dyn(s)
+    }
 }
 
 impl<'a> ViewBuilder<'a> {
@@ -3113,7 +3197,39 @@ impl<'a> ViewBuilder<'a> {
         Self {
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
             choices: None,
+            draft: &mut draft.tree,
+            curves: &mut draft.curves,
+            effects: &mut draft.effects,
+            part_styles: &mut draft.part_styles,
+            layout_extras: &mut draft.layout_extras,
+            text_buf: &mut draft.text_buf,
+            text_len: &mut draft.text_len,
+            sparklines: &mut draft.sparklines,
+            stack: [SlotLink::NONE; MAX_DEPTH],
+            depth: 0,
+            text_count: 0,
+            first_error: None,
+            operation_key: None,
+        }
+    }
+
+    pub fn with_candidate_pools(
+        draft: &'a mut DraftTree,
+        candidate: &'a mut crate::node::RetainedTree,
+    ) -> Self {
+        draft.reset();
+        candidate.reset_pools();
+        Self {
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            choices: None,
             draft,
+            curves: &mut candidate.curves,
+            effects: &mut candidate.effects,
+            part_styles: &mut candidate.part_styles,
+            layout_extras: &mut candidate.layout_extras,
+            text_buf: &mut candidate.text_buf,
+            text_len: &mut candidate.text_len,
+            sparklines: &mut candidate.sparklines,
             stack: [SlotLink::NONE; MAX_DEPTH],
             depth: 0,
             text_count: 0,
@@ -3187,9 +3303,9 @@ impl<'a> ViewBuilder<'a> {
         if self.first_error.is_none() {
             self.operation_key = self.current_container();
         }
-        let start = self.draft.text_len as usize;
+        let start = *self.text_len as usize;
         let mut writer = DraftTextWriter {
-            buf: &mut self.draft.text_buf,
+            buf: self.text_buf,
             len: start,
             overflow: false,
         };
@@ -3198,7 +3314,7 @@ impl<'a> ViewBuilder<'a> {
         }
         let end = writer.len;
         let len = end - start;
-        self.draft.text_len = end as u16;
+        *self.text_len = end as u16;
         Ok(TextRef::Dynamic(TextRange {
             start: start as u16,
             len: len as u16,
@@ -3209,14 +3325,29 @@ impl<'a> ViewBuilder<'a> {
         if self.first_error.is_none() {
             self.operation_key = self.current_container();
         }
-        let start = self.draft.text_len as usize;
+        let start = *self.text_len as usize;
         let bytes = s.as_bytes();
-        if start + bytes.len() > self.draft.text_buf.len() {
+        if start + bytes.len() > self.text_buf.len() {
             return Err(self.fail(BuildError::TextBytes));
         }
-        self.draft.text_buf[start..start + bytes.len()].copy_from_slice(bytes);
-        self.draft.text_len = (start + bytes.len()) as u16;
+        self.text_buf[start..start + bytes.len()].copy_from_slice(bytes);
+        *self.text_len = (start + bytes.len()) as u16;
         Ok(TextRef::Dynamic(TextRange {
+            start: start as u16,
+            len: bytes.len() as u16,
+        }))
+    }
+
+    /// Best-effort append of dynamic UTF-8 text into the scratch arena without failing the frame when full.
+    pub fn try_text_dyn(&mut self, s: &str) -> Option<TextRef> {
+        let start = *self.text_len as usize;
+        let bytes = s.as_bytes();
+        if start.checked_add(bytes.len())? > self.text_buf.len() {
+            return None;
+        }
+        self.text_buf[start..start + bytes.len()].copy_from_slice(bytes);
+        *self.text_len = (start + bytes.len()) as u16;
+        Some(TextRef::Dynamic(TextRange {
             start: start as u16,
             len: bytes.len() as u16,
         }))
@@ -3260,7 +3391,7 @@ impl<'a> ViewBuilder<'a> {
         if props.min > props.max {
             return Err(self.fail(BuildError::InvalidRange));
         }
-        match self.draft.sparklines.push_slice(samples) {
+        match self.sparklines.push_slice(samples) {
             Ok(series) => {
                 props.series = series;
                 self.leaf(key, NodeKind::Sparkline, props)
@@ -3278,7 +3409,7 @@ impl<'a> ViewBuilder<'a> {
         if props.min > props.max {
             return Err(self.fail(BuildError::InvalidRange));
         }
-        match self.draft.sparklines.push_ring(ring) {
+        match self.sparklines.push_ring(ring) {
             Ok(series) => {
                 props.series = series;
                 self.leaf(key, NodeKind::Sparkline, props)
@@ -3331,6 +3462,9 @@ impl<'a> ViewBuilder<'a> {
             }
         }
 
+        if !crate::capacity::has_kind(kind) {
+            return Err(self.fail(BuildError::InvalidKind));
+        }
         if self.depth == 0 && self.draft.root.is_some() {
             return Err(self.fail(BuildError::MultipleRoots));
         }
@@ -3343,6 +3477,9 @@ impl<'a> ViewBuilder<'a> {
         }
 
         if kind == NodeKind::Modal {
+            if crate::capacity::MAX_MODALS == 0 {
+                return Err(self.fail(BuildError::NestedModal));
+            }
             if crate::node::HAS_OVERLAY_POOL {
                 if self.draft.overlay_count() >= crate::capacity::MAX_MODALS {
                     return Err(self.fail(BuildError::NestedModal));
@@ -3402,7 +3539,7 @@ impl<'a> ViewBuilder<'a> {
             && props.motion_ms > 0
             && let Some(curve) = props.motion_curve
         {
-            let curves = &mut self.draft.curves;
+            let curves = &mut *self.curves;
             let Some(i) = curves
                 .iter()
                 .position(|c| *c == Some(curve))
@@ -3413,8 +3550,7 @@ impl<'a> ViewBuilder<'a> {
             curves[i] = Some(curve);
             curve_slot = i as u8 + 1;
         }
-        self.draft
-            .part_styles
+        self.part_styles
             .merge(count, props.parts)
             .map_err(|e| self.fail(e))?;
         // All fallible work is complete. Populate the reserved slot directly to

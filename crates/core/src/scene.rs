@@ -119,7 +119,18 @@ mod planning {
                 nodes: usize::from(draft.count),
                 ..Demand::EMPTY
             };
+            let mut node_kinds_mask = 0u32;
+            let mut uses_icons = false;
             for node in &draft.nodes[..current.nodes] {
+                node_kinds_mask |= 1u32 << (node.kind as u8);
+                if node.props.icon != crate::view::IconKind::None
+                    || matches!(
+                        node.kind,
+                        crate::view::NodeKind::Custom | crate::view::NodeKind::CustomContainer
+                    )
+                {
+                    uses_icons = true;
+                }
                 current.text_slots += usize::from(node.kind.uses_text_slot());
                 let mut depth = 1;
                 let mut parent = node.parent;
@@ -152,6 +163,8 @@ mod planning {
                     .saturating_add(choices.reserved_aux.text_bytes),
                 sparklines: usize::from(draft.sparklines.count())
                     .saturating_add(choices.reserved_aux.sparklines),
+                node_kinds_mask: node_kinds_mask | choices.reserved_aux.node_kinds_mask,
+                uses_icons: uses_icons || choices.reserved_aux.uses_icons,
             };
             peak = peak.alternative(current);
             aux_peak = aux_peak.alternative(current_aux);

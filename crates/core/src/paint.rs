@@ -287,6 +287,16 @@ pub enum PaintCmd {
         rect: Rect,
         clip: Rect,
     } = 32,
+    BitMatrix {
+        x: i16,
+        y: i16,
+        clip: crate::geometry::CompactRect,
+        fg: Rgb565,
+        scale: u8,
+        cols: u8,
+        rows: u8,
+        bits: [u8; 21],
+    } = 33,
 }
 
 /// Safely slice a UTF-8 string by approximate byte offset and length on valid char boundaries.
@@ -525,6 +535,16 @@ impl PaintCmd {
         };
         let clip = match &mut self {
             PaintCmd::Empty | PaintCmd::PathEdges { .. } => return self,
+            PaintCmd::BitMatrix { x, y, clip, .. } => {
+                *x = x.saturating_add(dx.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16);
+                *y = y.saturating_add(dy.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16);
+                let expanded = clip.to_rect();
+                let clipped = region
+                    .map_or(expanded, |r| expanded.intersect(r))
+                    .translate(dx, dy);
+                *clip = crate::geometry::CompactRect::from_rect(clipped);
+                return self;
+            }
             PaintCmd::Text { pos, clip, .. }
             | PaintCmd::InlineText { pos, clip, .. }
             | PaintCmd::SubText { pos, clip, .. } => {
@@ -622,6 +642,21 @@ impl PaintCmd {
             | Self::RevealGroup { rect, clip, .. }
             | Self::RadialGradient { rect, clip, .. }
             | Self::GradientBorder { rect, clip, .. } => rect.intersect(clip),
+            Self::BitMatrix {
+                x,
+                y,
+                clip,
+                scale,
+                cols,
+                rows,
+                ..
+            } => Rect::new(
+                i32::from(x),
+                i32::from(y),
+                u32::from(cols).saturating_mul(u32::from(scale)),
+                u32::from(rows).saturating_mul(u32::from(scale)),
+            )
+            .intersect(clip.to_rect()),
             Self::Text { clip, .. }
             | Self::InlineText { clip, .. }
             | Self::SubText { clip, .. } => clip,
@@ -731,9 +766,52 @@ pub struct CommandList {
     #[cfg(feature = "owned-images")]
     surfaces: ResourceList<alloc::sync::Arc<crate::bitmap::OwnedBitmap>>,
     pub cmds: [PaintCmd; MAX_COMMANDS],
+    pub cmd_y_mask: [u32; MAX_COMMANDS],
     pub count: usize,
     pub root_bg: Rgb565,
     pub screen: Rect,
+}
+
+/// Maps `[y0, y1_excl)` into a conservative 32-bit coarse Y-strip mask (16 px per bit).
+#[inline]
+pub const fn y_range_strip_mask(y0: i32, y1_excl: i32) -> u32 {
+    if y0 >= y1_excl {
+        return 0;
+    }
+    let mut b0 = y0 >> 4;
+    if b0 < 0 {
+        b0 = 0;
+    } else if b0 > 31 {
+        b0 = 31;
+    }
+    let mut b1 = y1_excl.saturating_sub(1) >> 4;
+    if b1 < 0 {
+        b1 = 0;
+    } else if b1 > 31 {
+        b1 = 31;
+    }
+    let b0 = b0 as u32;
+    let b1 = b1 as u32;
+    (u32::MAX << b0) & (u32::MAX >> (31 - b1))
+}
+
+#[inline]
+fn cmd_strip_mask(cmd: &PaintCmd) -> u32 {
+    match *cmd {
+        #[cfg(feature = "layers")]
+        PaintCmd::Group { .. } => u32::MAX,
+        PaintCmd::MaskGroup { .. } | PaintCmd::PathRun { .. } => u32::MAX,
+        #[cfg(feature = "surfaces")]
+        PaintCmd::RevealGroup { .. } => u32::MAX,
+        _ => {
+            let b = cmd.bounds();
+            if b.w == 0 || b.h == 0 {
+                0
+            } else {
+                y_range_strip_mask(b.y, b.y.saturating_add_unsigned(b.h))
+            }
+        }
+    }
 }
 
 impl CommandList {
@@ -753,6 +831,7 @@ impl CommandList {
         #[cfg(feature = "layers")]
         used_layers: 0,
         cmds: [PaintCmd::EMPTY; MAX_COMMANDS],
+        cmd_y_mask: [0; MAX_COMMANDS],
         count: 0,
         root_bg: Rgb565::new(0, 0, 0),
         screen: Rect::ZERO,
@@ -905,7 +984,7 @@ impl CommandList {
     }
 
     fn validate_cmd(cmd: PaintCmd) -> Result<bool, BuildError> {
-        use crate::capacity::{ICONS, MASKS, MAX_SPARKLINES, SHADOWS};
+        use crate::capacity::{BITMAPS, ICONS, MASKS, MAX_SPARKLINES, PATHS, SHADOWS, VECTORS};
         match cmd {
             PaintCmd::Icon {
                 kind: IconKind::Custom,
@@ -919,6 +998,30 @@ impl CommandList {
             | PaintCmd::WideRoundShadow { .. }
             | PaintCmd::OutlineShadow { .. }
                 if !SHADOWS =>
+            {
+                return Err(BuildError::UnsupportedEffect);
+            }
+            PaintCmd::Bitmap { .. }
+            | PaintCmd::Surface { .. }
+            | PaintCmd::AlphaMask { .. }
+            | PaintCmd::BitMatrix { .. }
+                if !BITMAPS =>
+            {
+                return Err(BuildError::UnsupportedEffect);
+            }
+            PaintCmd::Line { .. }
+            | PaintCmd::Circle { .. }
+            | PaintCmd::Arc { .. }
+            | PaintCmd::GradientRect { .. }
+                if !VECTORS =>
+            {
+                return Err(BuildError::UnsupportedEffect);
+            }
+            PaintCmd::StaticPath { .. }
+            | PaintCmd::PathRing { .. }
+            | PaintCmd::PathRun { .. }
+            | PaintCmd::PathEdges { .. }
+                if !PATHS =>
             {
                 return Err(BuildError::UnsupportedEffect);
             }
@@ -955,6 +1058,7 @@ impl CommandList {
         if Self::validate_cmd(cmd)? {
             self.has_masks.fill(true);
         }
+        self.cmd_y_mask[self.count] = cmd_strip_mask(&cmd);
         self.cmds[self.count] = cmd;
         self.count += 1;
         Ok(())
@@ -1741,6 +1845,42 @@ impl WidgetCanvas<'_> {
         Ok(())
     }
 
+    /// Emit a packed 1bpp bit-matrix block (`cols * rows <= 168`, `scale >= 1`) in a single command.
+    pub fn bit_matrix_chunk(
+        &mut self,
+        local_pos: Point,
+        cols: u8,
+        rows: u8,
+        scale: u8,
+        fg: Rgb565,
+        bits: [u8; 21],
+    ) -> Result<(), BuildError> {
+        if cols == 0 || rows == 0 || scale == 0 || usize::from(cols) * usize::from(rows) > 168 {
+            return Err(BuildError::InvalidRange);
+        }
+        let g = self.to_global(Rect::new(
+            local_pos.x,
+            local_pos.y,
+            u32::from(cols) * u32::from(scale),
+            u32::from(rows) * u32::from(scale),
+        ));
+        let clip = self.current_clip();
+        let eff = g.intersect(clip);
+        if eff.is_empty() {
+            return Ok(());
+        }
+        self.commands.push(PaintCmd::BitMatrix {
+            x: g.x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            y: g.y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            clip: crate::geometry::CompactRect::from_rect(eff),
+            fg,
+            scale,
+            cols,
+            rows,
+            bits,
+        })
+    }
+
     pub fn fill(&mut self, rect: Rect, color: Rgb565) -> Result<(), BuildError> {
         let clip = self.current_clip();
         let rect = self.to_global(rect).intersect(clip);
@@ -2319,11 +2459,13 @@ impl WidgetCanvas<'_> {
                 self.node_text_str(),
                 g.w,
                 eff_max_lines,
+                align,
                 props.wrap(),
                 props.letter_spacing,
                 props.line_spacing,
                 m,
-            );
+            )
+            .0;
             eff_max_lines = crate::layout::resolve_effective_max_lines(
                 props.max_lines,
                 ellipsis,
@@ -2680,7 +2822,7 @@ impl WidgetCanvas<'_> {
 
     pub fn paint_slider_track(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
-        if ctx.node.kind == NodeKind::Slider {
+        if crate::capacity::has_kind(NodeKind::Slider) && ctx.node.kind == NodeKind::Slider {
             paint_slider_parts(ctx, true, false, &mut self.commands)?;
         }
         Ok(())
@@ -2688,7 +2830,7 @@ impl WidgetCanvas<'_> {
 
     pub fn paint_slider_knob(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
-        if ctx.node.kind == NodeKind::Slider {
+        if crate::capacity::has_kind(NodeKind::Slider) && ctx.node.kind == NodeKind::Slider {
             paint_slider_parts(ctx, false, true, &mut self.commands)?;
         }
         Ok(())
@@ -2696,7 +2838,7 @@ impl WidgetCanvas<'_> {
 
     pub fn paint_toggle_track(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
-        if ctx.node.kind == NodeKind::Toggle {
+        if crate::capacity::has_kind(NodeKind::Toggle) && ctx.node.kind == NodeKind::Toggle {
             paint_toggle_parts(ctx, true, false, &mut self.commands)?;
         }
         Ok(())
@@ -2704,7 +2846,7 @@ impl WidgetCanvas<'_> {
 
     pub fn paint_toggle_knob(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
-        if ctx.node.kind == NodeKind::Toggle {
+        if crate::capacity::has_kind(NodeKind::Toggle) && ctx.node.kind == NodeKind::Toggle {
             paint_toggle_parts(ctx, false, true, &mut self.commands)?;
         }
         Ok(())
@@ -2712,7 +2854,9 @@ impl WidgetCanvas<'_> {
 
     pub fn paint_progress_bar(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
-        if ctx.node.kind == NodeKind::ProgressBar {
+        if crate::capacity::has_kind(NodeKind::ProgressBar)
+            && ctx.node.kind == NodeKind::ProgressBar
+        {
             paint_progress_bar_node(ctx, &mut self.commands)?;
         }
         Ok(())
@@ -2862,7 +3006,15 @@ impl WidgetCanvas<'_> {
         letter_spacing: i8,
     ) -> Result<(), BuildError> {
         let g = Point::new(self.bounds.x + local_pos.x, self.bounds.y + local_pos.y);
-        let clip = self.current_clip();
+        let cur_clip = self.current_clip();
+        let lh = self.line_height(font) as i32;
+        let v_band = Rect::new(
+            cur_clip.x,
+            g.y.saturating_sub(4),
+            cur_clip.w,
+            u32::try_from(lh.saturating_add(8).max(1)).unwrap_or(u32::MAX),
+        );
+        let clip = cur_clip.intersect(v_band);
         if clip.is_empty() || max_width == 0 || byte_len == 0 {
             return Ok(());
         }
@@ -3519,7 +3671,8 @@ fn emit_commands_inner(
             let clip = node.clip_rect;
             let rect = node.layout_rect;
 
-            if matches!(node.kind, NodeKind::ScrollY | NodeKind::ScrollX) {
+            if crate::capacity::SCROLL && matches!(node.kind, NodeKind::ScrollY | NodeKind::ScrollX)
+            {
                 let sb_part = tree.part_styles.get(usize::from(frame.slot));
                 if !sb_part.scrollbar_hidden() {
                     let is_x = node.kind == NodeKind::ScrollX;
@@ -3866,6 +4019,9 @@ fn state_background_with(
 
 fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
     let node = ctx.node;
+    if !crate::capacity::has_kind(node.kind) {
+        return Ok(());
+    }
     let rect = node.layout_rect;
     let clip = node.clip_rect;
     match node.kind {
@@ -3890,7 +4046,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
         | NodeKind::TabBar
         | NodeKind::Wrap
         | NodeKind::CustomContainer => emit_box_bg_and_border(ctx, out),
-        NodeKind::Modal => {
+        NodeKind::Modal if crate::capacity::MAX_MODALS > 0 => {
             if node.props.overlay_alpha > 0 {
                 out.push(PaintCmd::Overlay {
                     rect: ctx.screen,
@@ -3901,6 +4057,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             }
             emit_box_bg_and_border(ctx, out)
         }
+        NodeKind::Modal => Ok(()),
         NodeKind::Label => {
             emit_box_bg_and_border(ctx, out)?;
             let inner = rect.inset(
@@ -3971,12 +4128,29 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             }
             Ok(())
         }
-        NodeKind::Tab => paint_tab(ctx, out),
-        NodeKind::Button => paint_button_node(ctx, out),
-        NodeKind::Toggle => paint_toggle_parts(ctx, true, true, out),
-        NodeKind::Slider => paint_slider_parts(ctx, true, true, out),
-        NodeKind::ProgressBar => paint_progress_bar_node(ctx, out),
-        NodeKind::Sparkline => {
+        NodeKind::Tab if crate::capacity::has_kind(NodeKind::Tab) => {
+            if crate::capacity::TAB_INDICATOR {
+                paint_tab(ctx, out)
+            } else {
+                paint_button_node(ctx, out)
+            }
+        }
+        NodeKind::Button if crate::capacity::has_kind(NodeKind::Button) => {
+            paint_button_node(ctx, out)
+        }
+        NodeKind::Toggle if crate::capacity::has_kind(NodeKind::Toggle) => {
+            paint_toggle_parts(ctx, true, true, out)
+        }
+        NodeKind::Slider if crate::capacity::has_kind(NodeKind::Slider) => {
+            paint_slider_parts(ctx, true, true, out)
+        }
+        NodeKind::ProgressBar if crate::capacity::has_kind(NodeKind::ProgressBar) => {
+            paint_progress_bar_node(ctx, out)
+        }
+        NodeKind::Sparkline
+            if crate::capacity::MAX_SPARKLINES > 0
+                && crate::capacity::has_kind(NodeKind::Sparkline) =>
+        {
             emit_box_bg_and_border(ctx, out)?;
             let inner = rect.inset(
                 node.props.padding.left as u32,
@@ -3998,6 +4172,12 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             }
             Ok(())
         }
+        NodeKind::Tab
+        | NodeKind::Button
+        | NodeKind::Toggle
+        | NodeKind::Slider
+        | NodeKind::ProgressBar
+        | NodeKind::Sparkline => Ok(()),
     }
 }
 

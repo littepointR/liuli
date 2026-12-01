@@ -356,6 +356,16 @@ pub fn draw_circle_alpha<S: PixelSink>(
     let r_outer_max_sq = (r_outer_q4 + 8) * (r_outer_q4 + 8);
     let fill_u16 = fill.map(rgb565_to_u16);
     let border_u16 = border_color.filter(|_| bw > 0).map(rgb565_to_u16);
+    let r_solid_sq_excl = if border_u16.is_none() && r_outer_q4 >= 7 {
+        (r_outer_q4 - 6) * (r_outer_q4 - 6)
+    } else {
+        0
+    };
+    let r_hole_sq_excl = if border_u16.is_some() && r_inner_q4 >= 7 {
+        (r_inner_q4 - 6) * (r_inner_q4 - 6)
+    } else {
+        0
+    };
 
     let gx0 = eff.x;
     let gx1 = eff.x + eff.w as i32;
@@ -370,6 +380,12 @@ pub fn draw_circle_alpha<S: PixelSink>(
             let dx_q4 = i64::from(gx - center.x) * 16;
             let dist_sq = dx_q4 * dx_q4 + dy2;
             if dist_sq >= r_outer_max_sq {
+                continue;
+            }
+            if dist_sq < r_solid_sq_excl || dist_sq < r_hole_sq_excl {
+                if let Some(fcol) = fill_u16 {
+                    emit_px(sink, row_off + (gx - buf_rect.x) as usize, fcol, alpha);
+                }
                 continue;
             }
             let dist_q4 = isqrt_u64(dist_sq as u64) as i64;

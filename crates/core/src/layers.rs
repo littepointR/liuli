@@ -483,6 +483,9 @@ pub fn reuse_groups(
     old: &impl SceneResources,
     new: &impl SceneResources,
 ) {
+    if lists[0].used_layers == 0 && lists[1].used_layers == 0 {
+        return;
+    }
     let (a, b) = lists.split_at_mut(1);
     let (prev, next) = if active == 0 {
         (&mut a[0], &mut b[0])

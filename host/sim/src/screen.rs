@@ -1973,6 +1973,54 @@ fn reference_range_with_source<S: SimTextSource>(
                     alpha,
                 );
             }
+            PaintCmd::BitMatrix {
+                x,
+                y,
+                clip,
+                fg,
+                scale,
+                cols,
+                rows,
+                bits,
+            } => {
+                let s = i32::from(scale);
+                let eff_clip = clip.to_rect().intersect(full);
+                if !eff_clip.is_empty() && s > 0 && cols > 0 && rows > 0 {
+                    for r in 0..usize::from(rows) {
+                        let cy = i32::from(y) + (r as i32) * s;
+                        if cy + s <= eff_clip.y || i64::from(cy) >= eff_clip.bottom64() {
+                            continue;
+                        }
+                        let mut c = 0usize;
+                        let ncols = usize::from(cols);
+                        while c < ncols {
+                            let idx = r * ncols + c;
+                            if ((bits[idx >> 3] >> (idx & 7)) & 1) == 0 {
+                                c += 1;
+                                continue;
+                            }
+                            let c0 = c;
+                            while c < ncols {
+                                let i2 = r * ncols + c;
+                                if ((bits[i2 >> 3] >> (i2 & 7)) & 1) == 0 {
+                                    break;
+                                }
+                                c += 1;
+                            }
+                            let eff = Rect::new(
+                                i32::from(x) + (c0 as i32) * s,
+                                cy,
+                                ((c - c0) as u32) * (scale as u32),
+                                u32::from(scale),
+                            )
+                            .intersect(eff_clip);
+                            if !eff.is_empty() {
+                                let _ = screen.fill_solid(&eff.to_eg(), fg);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -3,7 +3,7 @@ use liuli_core::focus::{FocusState, PointerState, RepeatState};
 use liuli_core::node::RetainedTree;
 use liuli_core::paint::CommandList;
 use liuli_core::time::{AnimPool, ClockTracker};
-use liuli_core::view::ViewDraft;
+use liuli_core::view::DraftTree;
 
 pub const CMD_BUFFERS: usize = if cfg!(feature = "layers") { 2 } else { 1 };
 
@@ -12,7 +12,7 @@ pub struct Storage {
     pub active_tree_idx: u8,
     pub cmds: [CommandList; CMD_BUFFERS],
     pub active_cmd_idx: u8,
-    pub draft: ViewDraft,
+    pub draft: DraftTree,
     pub damage: DamageSet,
     pub cand_damage: DamageSet,
     pub anims: AnimPool,
@@ -31,7 +31,7 @@ impl Storage {
         active_tree_idx: 0,
         cmds: [CommandList::ZERO; CMD_BUFFERS],
         active_cmd_idx: 0,
-        draft: ViewDraft::ZERO,
+        draft: DraftTree::ZERO,
         damage: DamageSet::new(),
         cand_damage: DamageSet::new(),
         anims: AnimPool::ZERO,
@@ -193,13 +193,13 @@ const OPT_IN_FEATURE_BUDGET: usize = {
         feature = "interactions"
     )) {
         liuli_core::part_style::MAX_PART_STYLES
-            * 3
+            * 2
             * core::mem::size_of::<liuli_core::part_style::WidgetPartStyle>().saturating_sub(52)
     } else {
         0
     };
     let surfaces = if cfg!(feature = "surfaces") {
-        liuli_core::effects::MAX_EFFECTS * 3 * 16
+        liuli_core::effects::MAX_EFFECTS * 2 * 16
             + liuli_core::capacity::MAX_COMMANDS
                 * CMD_BUFFERS
                 * core::mem::size_of::<liuli_core::paint::PaintCmd>().saturating_sub(44)
@@ -211,7 +211,7 @@ const OPT_IN_FEATURE_BUDGET: usize = {
         feature = "interactions",
         feature = "layout-plus"
     )) {
-        liuli_core::part_style::MAX_LAYOUT_EXTRAS * 3 * 28
+        liuli_core::part_style::MAX_LAYOUT_EXTRAS * 2 * 28
     } else {
         0
     };
@@ -231,7 +231,7 @@ const OPT_IN_FEATURE_BUDGET: usize = {
         0
     };
     let layers = if cfg!(feature = "layers") {
-        liuli_core::effects::MAX_EFFECTS * 3 * 8 + 128
+        liuli_core::effects::MAX_EFFECTS * 2 * 8 + 128
     } else {
         0
     };

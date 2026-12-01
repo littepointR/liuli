@@ -1066,6 +1066,18 @@ impl OwnedBitmap {
             pixels,
         })
     }
+    #[inline]
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+    #[inline]
+    pub fn height(&self) -> u16 {
+        self.height
+    }
+    #[inline]
+    pub fn pixels_mut(&mut self) -> &mut [u16] {
+        &mut self.pixels
+    }
     pub fn view(&self) -> BitmapView<'_> {
         BitmapView {
             width: self.width,

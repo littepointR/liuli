@@ -552,7 +552,7 @@ fn handle_connection(
             let mut current = scope.and_then(|root| pick_visible(tree, root, point));
             while let Some(slot) = current {
                 let node = &tree.nodes[slot as usize];
-                chain.push(format!("key={} {:?} width={:?} height={:?} measured={:?} layout={:?} clip={:?} visible={:?} font={:?} fg={:?} bg={:?}",node.key.0,node.kind,node.props.width,node.props.height,node.measured_size,node.layout_rect,node.clip_rect,node.visible_rect,node.props.font(),node.props.fg,node.props.bg()));
+                chain.push(format!("key={} {:?} width={:?} height={:?} measured={:?} layout={:?} clip={:?} visible={:?} font={:?} fg={:?} bg={:?}",node.key.0,node.kind,node.props.width_len(),node.props.height_len(),node.measured_size,node.layout_rect,node.clip_rect,node.visible_rect,node.props.font(),node.props.fg,node.props.bg()));
                 if let Some(ring) = tree.focus_outline(node.key) {
                     use liuli::prelude::{FocusTarget, HitArea, Outline};
                     let part = match node.props.geometry.map(|g| g.focus) {

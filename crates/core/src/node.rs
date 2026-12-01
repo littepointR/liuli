@@ -151,6 +151,47 @@ impl TextCache {
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(crate) struct CachedConstraints {
+    min_w: u16,
+    min_h: u16,
+    max_w_plus1: u16,
+    max_h: u16,
+}
+
+impl CachedConstraints {
+    pub const NONE: Self = Self {
+        min_w: 0,
+        min_h: 0,
+        max_w_plus1: 0,
+        max_h: 0,
+    };
+
+    #[inline]
+    pub const fn matches(self, c: crate::layout::Constraints) -> bool {
+        self.max_w_plus1 != 0
+            && (self.min_w as u32) == c.min_w
+            && (self.min_h as u32) == c.min_h
+            && (self.max_w_plus1 as u32) - 1 == c.max_w
+            && (self.max_h as u32) == c.max_h
+    }
+
+    #[inline]
+    pub const fn from_constraints(c: crate::layout::Constraints) -> Self {
+        let limit = u16::MAX as u32;
+        if c.min_w <= limit && c.min_h <= limit && c.max_w < limit && c.max_h <= limit {
+            Self {
+                min_w: c.min_w as u16,
+                min_h: c.min_h as u16,
+                max_w_plus1: (c.max_w + 1) as u16,
+                max_h: c.max_h as u16,
+            }
+        } else {
+            Self::NONE
+        }
+    }
+}
+
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct RetainedNode {
     pub occupied: bool,
     pub generation: u32,
@@ -162,6 +203,7 @@ pub struct RetainedNode {
     pub last_child: SlotLink,
     pub next_sibling: SlotLink,
     pub measured_size: Size,
+    pub(crate) last_measure: CachedConstraints,
     pub layout_rect: Rect,
     pub ink_rect: Rect,
     pub clip_rect: Rect,
@@ -216,6 +258,7 @@ impl RetainedNode {
         last_child: SlotLink::NONE,
         next_sibling: SlotLink::NONE,
         measured_size: Size::new(0, 0),
+        last_measure: CachedConstraints::NONE,
         layout_rect: Rect::ZERO,
         ink_rect: Rect::ZERO,
         clip_rect: Rect::ZERO,
@@ -241,6 +284,7 @@ impl RetainedNode {
         self.last_child = SlotLink::NONE;
         self.next_sibling = SlotLink::NONE;
         self.measured_size = Size::new(0, 0);
+        self.last_measure = CachedConstraints::NONE;
         self.layout_rect = Rect::ZERO;
         self.ink_rect = Rect::ZERO;
         self.clip_rect = Rect::ZERO;
@@ -369,6 +413,16 @@ impl RetainedNode {
         NodeId::new(slot, self.generation)
     }
 
+    #[inline]
+    pub(crate) fn matches_last_measure(&self, c: crate::layout::Constraints) -> bool {
+        self.last_measure.matches(c)
+    }
+
+    #[inline]
+    pub(crate) fn set_last_measure(&mut self, c: crate::layout::Constraints) {
+        self.last_measure = CachedConstraints::from_constraints(c);
+    }
+
     pub fn is_effectively_visible(&self) -> bool {
         self.occupied && self.props.visible() && !self.visible_rect.is_empty()
     }
@@ -453,7 +507,9 @@ pub struct RetainedTree {
     pub modal: SlotLink,
     pub overlays: [SlotLink; OVERLAY_POOL],
     pub overlay_count: [u8; HAS_OVERLAY_POOL as usize],
-    pub(crate) scroll_views: [crate::capacity::NodeMask; crate::capacity::SCROLL as usize],
+    pub scroll_views: [crate::capacity::NodeMask; crate::capacity::SCROLL as usize],
+    pub occupied_mask: crate::capacity::NodeMask,
+    pub motion_nodes: crate::capacity::NodeMask,
     #[cfg(feature = "interactions")]
     pub(crate) state_bits: [u8; MAX_NODES],
     #[cfg(feature = "interactions")]
@@ -671,7 +727,9 @@ impl RetainedTree {
         use crate::focus::CaptureKind;
         use crate::time::AnimProp;
         use crate::view::MotionState;
-        for (i, n) in self.nodes.iter().enumerate() {
+        let mut mask = self.motion_nodes;
+        while let Some(i) = mask.pop_first() {
+            let n = &self.nodes[i];
             if !n.occupied {
                 continue;
             }
@@ -814,7 +872,8 @@ impl RetainedTree {
     }
 
     pub fn accept_style_targets(&mut self, focused: Option<u16>) {
-        for i in 0..MAX_NODES {
+        let mut mask = self.motion_nodes;
+        while let Some(i) = mask.pop_first() {
             if !self.nodes[i].occupied {
                 continue;
             }
@@ -870,6 +929,8 @@ impl RetainedTree {
         overlays: [SlotLink::NONE; OVERLAY_POOL],
         overlay_count: [0; HAS_OVERLAY_POOL as usize],
         scroll_views: [crate::capacity::NodeMask::ZERO; crate::capacity::SCROLL as usize],
+        occupied_mask: crate::capacity::NodeMask::ZERO,
+        motion_nodes: crate::capacity::NodeMask::ZERO,
         #[cfg(feature = "interactions")]
         state_bits: [0; MAX_NODES],
         #[cfg(feature = "interactions")]
@@ -882,8 +943,19 @@ impl RetainedTree {
         Self::ZERO
     }
 
-    pub fn reset(&mut self) {
-        for slot in &mut self.nodes {
+    pub fn reset_pools(&mut self) {
+        self.text_len = 0;
+        self.sparklines.reset();
+        self.effects = crate::effects::Effects::EMPTY;
+        self.curves = [None; crate::capacity::MAX_ANIMATIONS];
+        self.part_styles = crate::part_style::PartStyles::EMPTY;
+        self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
+    }
+
+    pub fn reset_nodes_preserving_pools(&mut self) {
+        let mut mask = self.occupied_mask;
+        while let Some(idx) = mask.pop_first() {
+            let slot = &mut self.nodes[idx];
             slot.occupied = false;
             slot.parent = SlotLink::NONE;
             slot.first_child = SlotLink::NONE;
@@ -894,12 +966,8 @@ impl RetainedTree {
             slot.dirty_paint = false;
             slot.pressed = false;
         }
-        self.text_len = 0;
-        self.sparklines.reset();
-        self.effects = crate::effects::Effects::EMPTY;
-        self.curves = [None; crate::capacity::MAX_ANIMATIONS];
-        self.part_styles = crate::part_style::PartStyles::EMPTY;
-        self.layout_extras = crate::part_style::LayoutExtras::EMPTY;
+        self.occupied_mask = crate::capacity::NodeMask::ZERO;
+        self.motion_nodes = crate::capacity::NodeMask::ZERO;
         self.root = SlotLink::NONE;
         self.modal = SlotLink::NONE;
         self.overlays.fill(SlotLink::NONE);
@@ -912,6 +980,11 @@ impl RetainedTree {
             self.state_val_targets.fill(0);
         }
         self.active_count = 0;
+    }
+
+    pub fn reset(&mut self) {
+        self.reset_pools();
+        self.reset_nodes_preserving_pools();
     }
 
     pub fn text_str(&self, text: TextRef) -> &str {
@@ -930,8 +1003,9 @@ impl RetainedTree {
     }
 
     pub fn find_slot_by_key(&self, key: Key) -> Option<u16> {
-        for (idx, node) in self.nodes.iter().enumerate() {
-            if node.occupied && node.key == key {
+        let mut mask = self.occupied_mask;
+        while let Some(idx) = mask.pop_first() {
+            if self.nodes[idx].key == key {
                 return Some(idx as u16);
             }
         }

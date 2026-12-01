@@ -1,5 +1,10 @@
 include!(concat!(env!("OUT_DIR"), "/capacity.rs"));
 
+#[inline(always)]
+pub const fn has_kind(kind: crate::view::NodeKind) -> bool {
+    (USED_NODE_KINDS & (1u32 << (kind as u8))) != 0
+}
+
 #[cfg(not(liuli_wide_slots))]
 pub type RawSlot = u8;
 #[cfg(liuli_wide_slots)]
@@ -56,6 +61,17 @@ impl NodeMask {
     #[inline]
     pub fn any(&self) -> bool {
         self.words.iter().any(|&w| w != 0)
+    }
+
+    #[inline]
+    pub const fn and_not(self, other: Self) -> Self {
+        let mut out = Self::ZERO;
+        let mut i = 0;
+        while i < out.words.len() {
+            out.words[i] = self.words[i] & !other.words[i];
+            i += 1;
+        }
+        out
     }
 
     /// Removes and returns the lowest set node slot index, if any.
