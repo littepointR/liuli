@@ -216,6 +216,7 @@ pub enum PaintCmd {
         radius: u32,
         color: Rgb565,
         width: u8,
+        alpha: u8,
     } = 25,
     WideRoundShadow {
         rect: Rect,
@@ -227,6 +228,7 @@ pub enum PaintCmd {
     SmoothRoundedRect {
         border_width: u8,
         smooth: bool,
+        alpha: u8,
         fill: Option<Rgb565>,
         border_color: Option<Rgb565>,
         radii: [u8; 4],
@@ -266,27 +268,42 @@ pub enum PaintCmd {
     RadialGradient {
         inner_alpha: u8,
         outer_alpha: u8,
-        corner_radius: u8,
         ring_width: u8,
+        shape_flags: u8,
+        radii: [u8; 4],
         center_dx: i16,
         center_dy: i16,
         radius_px: u16,
         inner_color: Rgb565,
         outer_color: Rgb565,
+        clip: crate::geometry::CompactRect,
         rect: Rect,
-        clip: Rect,
     } = 31,
     #[cfg(feature = "surfaces")]
     GradientBorder {
         direction: u8,
-        corner_radius: u8,
         border_width: u8,
-        alpha: u8,
+        alpha_flags: u8,
+        radii: [u8; 4],
         start: Rgb565,
         end: Rgb565,
         rect: Rect,
         clip: Rect,
     } = 32,
+    #[cfg(feature = "surfaces")]
+    PathRadial {
+        alphas: u8,
+        ring_flags: u8,
+        rule: crate::path::FillRule,
+        center_dx: i16,
+        center_dy: i16,
+        radius_px: u16,
+        inner_color: Rgb565,
+        outer_color: Rgb565,
+        clip: crate::geometry::CompactRect,
+        path: &'static crate::path::Path<'static>,
+        rect: Rect,
+    } = 34,
     BitMatrix {
         x: i16,
         y: i16,
@@ -593,8 +610,18 @@ impl PaintCmd {
                 clip
             }
             #[cfg(feature = "surfaces")]
+            PaintCmd::RadialGradient { rect, clip, .. }
+            | PaintCmd::PathRadial { rect, clip, .. } => {
+                *rect = rect.translate(dx, dy);
+                let expanded = clip.to_rect();
+                let clipped = region
+                    .map_or(expanded, |r| expanded.intersect(r))
+                    .translate(dx, dy);
+                *clip = crate::geometry::CompactRect::from_rect(clipped);
+                return self;
+            }
+            #[cfg(feature = "surfaces")]
             PaintCmd::SmoothRoundedRect { rect, clip, .. }
-            | PaintCmd::RadialGradient { rect, clip, .. }
             | PaintCmd::GradientBorder { rect, clip, .. } => {
                 *rect = rect.translate(dx, dy);
                 clip
@@ -640,8 +667,11 @@ impl PaintCmd {
             #[cfg(feature = "surfaces")]
             Self::SmoothRoundedRect { rect, clip, .. }
             | Self::RevealGroup { rect, clip, .. }
-            | Self::RadialGradient { rect, clip, .. }
             | Self::GradientBorder { rect, clip, .. } => rect.intersect(clip),
+            #[cfg(feature = "surfaces")]
+            Self::RadialGradient { rect, clip, .. } | Self::PathRadial { rect, clip, .. } => {
+                rect.intersect(clip.to_rect())
+            }
             Self::BitMatrix {
                 x,
                 y,
@@ -1024,6 +1054,12 @@ impl CommandList {
                 if !PATHS =>
             {
                 return Err(BuildError::UnsupportedEffect);
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::PathRadial { .. } => {
+                if !PATHS || !cfg!(feature = "surfaces") {
+                    return Err(BuildError::UnsupportedEffect);
+                }
             }
             #[cfg(feature = "surfaces")]
             PaintCmd::SmoothRoundedRect { .. }
@@ -1673,20 +1709,23 @@ impl WidgetCanvas<'_> {
         self.bounds.size()
     }
 
+    /// Resolved geometric silhouette in widget-local coordinates, including dynamic corner morphing.
+    pub fn body_silhouette(&self) -> crate::composition::BodySilhouette {
+        let mut sil = resolve_node_silhouette(
+            self.ctx.node,
+            self.ctx.composition,
+            self.ctx.part,
+            self.ctx.anims,
+            self.state.focused,
+        );
+        sil.bounds = sil.bounds.translate(-self.bounds.x, -self.bounds.y);
+        sil
+    }
+
     /// The main silhouette's bounding box and outline in widget-local coordinates.
     pub fn body_outline(&self) -> (Rect, crate::composition::Outline) {
-        let outline =
-            crate::composition::body_outline(self.ctx.node.props.geometry, self.ctx.composition);
-        let size = self.size();
-        (
-            outline
-                .bounds_and_radius(
-                    Rect::new(0, 0, size.width, size.height),
-                    self.ctx.node.props.radius,
-                )
-                .0,
-            outline,
-        )
+        let sil = self.body_silhouette();
+        (sil.bounds, sil.outline)
     }
     /// The same merged part styles and state colors used by built-in painting.
     pub fn parts(&self) -> &WidgetPartStyle {
@@ -1965,9 +2004,31 @@ impl WidgetCanvas<'_> {
                 radii: radii.to_array(),
                 border_width,
                 smooth,
+                alpha: 15,
             })?;
         }
         Ok(())
+    }
+
+    /// Fill and/or stroke the widget's resolved [`crate::composition::BodySilhouette`].
+    pub fn body_surface(
+        &mut self,
+        bg: Option<Rgb565>,
+        border_color: Option<Rgb565>,
+        border_width: u8,
+    ) -> Result<(), BuildError> {
+        let sil = self.body_silhouette();
+        let clip = self.current_clip();
+        let g = self.to_global(sil.bounds);
+        emit_silhouette_surface(
+            &mut self.commands,
+            sil,
+            g,
+            clip,
+            bg,
+            border_color,
+            border_width,
+        )
     }
 
     pub fn gradient_rect(
@@ -2013,12 +2074,14 @@ impl WidgetCanvas<'_> {
         }
         let clip = self.current_clip();
         let g = self.to_global(rect);
-        if !g.intersect(clip).is_empty() {
+        let eff = g.intersect(clip);
+        if !eff.is_empty() {
             self.commands.push(PaintCmd::RadialGradient {
                 inner_alpha: inner_alpha.min(15),
                 outer_alpha: outer_alpha.min(15),
-                corner_radius,
                 ring_width: 0,
+                shape_flags: 0,
+                radii: [corner_radius; 4],
                 center_dx: (center.x - rect.x).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
                     as i16,
                 center_dy: (center.y - rect.y).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
@@ -2026,11 +2089,155 @@ impl WidgetCanvas<'_> {
                 radius_px: radius_px.max(1),
                 inner_color,
                 outer_color,
+                clip: crate::geometry::CompactRect::from_rect(eff),
                 rect: g,
-                clip,
             })?;
         }
         Ok(())
+    }
+
+    /// Fill the widget's resolved [`crate::composition::BodySilhouette`] with a radial gradient (`surfaces` feature).
+    #[cfg(feature = "surfaces")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn body_radial_gradient(
+        &mut self,
+        center: Point,
+        radius_px: u16,
+        inner_color: Rgb565,
+        inner_alpha: u8,
+        outer_color: Rgb565,
+        outer_alpha: u8,
+    ) -> Result<(), BuildError> {
+        self.emit_body_radial(
+            center,
+            radius_px,
+            inner_color,
+            inner_alpha,
+            outer_color,
+            outer_alpha,
+            0,
+            false,
+        )
+    }
+
+    /// Paint an expanding uniform-alpha ink disc clipped to the widget's [`crate::composition::BodySilhouette`] (`surfaces` feature).
+    #[cfg(feature = "surfaces")]
+    pub fn body_ink_disc(
+        &mut self,
+        center: Point,
+        radius_px: u16,
+        color: Rgb565,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        self.emit_body_radial(center, radius_px, color, alpha, color, 0, 0, true)
+    }
+
+    /// Stroke the widget's resolved [`crate::composition::BodySilhouette`] with a radial spotlight border (`surfaces` feature).
+    #[cfg(feature = "surfaces")]
+    pub fn body_radial_border(
+        &mut self,
+        center: Point,
+        radius_px: u16,
+        color: Rgb565,
+        max_alpha: u8,
+        border_width: u8,
+    ) -> Result<(), BuildError> {
+        if border_width == 0 {
+            return Ok(());
+        }
+        self.emit_body_radial(
+            center,
+            radius_px,
+            color,
+            max_alpha,
+            color,
+            0,
+            border_width,
+            false,
+        )
+    }
+
+    #[cfg(feature = "surfaces")]
+    #[allow(clippy::too_many_arguments)]
+    fn emit_body_radial(
+        &mut self,
+        center: Point,
+        radius_px: u16,
+        inner_color: Rgb565,
+        inner_alpha: u8,
+        outer_color: Rgb565,
+        outer_alpha: u8,
+        ring_width: u8,
+        flat_disc: bool,
+    ) -> Result<(), BuildError> {
+        let ia = inner_alpha.min(15);
+        let oa = outer_alpha.min(15);
+        if ia == 0 && oa == 0 {
+            return Ok(());
+        }
+        let sil = self.body_silhouette();
+        if sil.bounds.is_empty() {
+            return Ok(());
+        }
+        let clip = self.current_clip();
+        let g = self.to_global(sil.bounds);
+        let mut eff = g.intersect(clip);
+        if oa == 0 {
+            let r_pad = i32::from(radius_px.max(1)).saturating_add(2);
+            let gc = self.point_global(center);
+            let disc_box = Rect::new(
+                gc.x.saturating_sub(r_pad),
+                gc.y.saturating_sub(r_pad),
+                (r_pad as u32).saturating_mul(2).saturating_add(1),
+                (r_pad as u32).saturating_mul(2).saturating_add(1),
+            );
+            eff = eff.intersect(disc_box);
+        }
+        if eff.is_empty() {
+            return Ok(());
+        }
+        let dx = (center.x - sil.bounds.x).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        let dy = (center.y - sil.bounds.y).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        if let crate::composition::Outline::Path(path, rule) = sil.outline {
+            let ring_flags = (ring_width & 0x7F) | (u8::from(flat_disc) << 7);
+            return self.commands.push(PaintCmd::PathRadial {
+                alphas: (ia & 0x0F) | (oa << 4),
+                ring_flags,
+                rule,
+                center_dx: dx,
+                center_dy: dy,
+                radius_px: radius_px.max(1),
+                inner_color,
+                outer_color,
+                clip: crate::geometry::CompactRect::from_rect(eff),
+                path,
+                rect: g,
+            });
+        }
+        let mut shape_flags = 0u8;
+        if sil.smooth {
+            shape_flags |= crate::composition::RADIAL_FLAG_SMOOTH;
+        }
+        if sil.is_wide_capsule() {
+            shape_flags |= crate::composition::RADIAL_FLAG_WIDE_CAPSULE;
+        }
+        if flat_disc {
+            shape_flags |= crate::composition::RADIAL_FLAG_FLAT_DISC;
+        }
+        self.commands.push(PaintCmd::RadialGradient {
+            inner_alpha: ia,
+            outer_alpha: oa,
+            ring_width,
+            shape_flags,
+            radii: sil.effective_corners().to_array(),
+            center_dx: dx,
+            center_dy: dy,
+            radius_px: radius_px.max(1),
+            inner_color,
+            outer_color,
+            clip: crate::geometry::CompactRect::from_rect(eff),
+            rect: g,
+        })
     }
 
     /// Stroke a rounded border illuminated by a radial spotlight around `center` (`surfaces` feature).
@@ -2052,12 +2259,14 @@ impl WidgetCanvas<'_> {
         }
         let clip = self.current_clip();
         let g = self.to_global(rect);
-        if !g.intersect(clip).is_empty() {
+        let eff = g.intersect(clip);
+        if !eff.is_empty() {
             self.commands.push(PaintCmd::RadialGradient {
                 inner_alpha: max_alpha.min(15),
                 outer_alpha: 0,
-                corner_radius,
                 ring_width: border_width,
+                shape_flags: 0,
+                radii: [corner_radius; 4],
                 center_dx: (center.x - rect.x).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
                     as i16,
                 center_dy: (center.y - rect.y).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
@@ -2065,8 +2274,8 @@ impl WidgetCanvas<'_> {
                 radius_px: radius_px.max(1),
                 inner_color: color,
                 outer_color: color,
+                clip: crate::geometry::CompactRect::from_rect(eff),
                 rect: g,
-                clip,
             })?;
         }
         Ok(())
@@ -2093,9 +2302,9 @@ impl WidgetCanvas<'_> {
         if !g.intersect(clip).is_empty() {
             self.commands.push(PaintCmd::GradientBorder {
                 direction,
-                corner_radius,
                 border_width,
-                alpha: alpha.min(15),
+                alpha_flags: alpha.min(15),
+                radii: [corner_radius; 4],
                 start,
                 end,
                 rect: g,
@@ -2103,6 +2312,57 @@ impl WidgetCanvas<'_> {
             })?;
         }
         Ok(())
+    }
+
+    /// Stroke the widget's resolved [`crate::composition::BodySilhouette`] with a linear-gradient border (`surfaces` feature).
+    #[cfg(feature = "surfaces")]
+    pub fn body_gradient_border(
+        &mut self,
+        start: Rgb565,
+        end: Rgb565,
+        direction: u8,
+        border_width: u8,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        let a = alpha.min(15);
+        if border_width == 0 || a == 0 {
+            return Ok(());
+        }
+        let sil = self.body_silhouette();
+        if sil.bounds.is_empty() {
+            return Ok(());
+        }
+        let clip = self.current_clip();
+        let g = self.to_global(sil.bounds);
+        if g.intersect(clip).is_empty() {
+            return Ok(());
+        }
+        if let crate::composition::Outline::Path(path, rule) = sil.outline {
+            let mixed = crate::color::mix_rgb565(start, end, 128);
+            if border_width <= 7 {
+                return self.commands.push(PaintCmd::PathRing {
+                    rule,
+                    outer: 0,
+                    inner: -(border_width as i8),
+                    color: mixed,
+                    path,
+                    rect: g,
+                    clip,
+                });
+            }
+            return emit_path_stroke(&mut self.commands, path, rule, g, clip, border_width, mixed);
+        }
+        let alpha_flags = a | (u8::from(sil.smooth) << 4) | (u8::from(sil.is_wide_capsule()) << 5);
+        self.commands.push(PaintCmd::GradientBorder {
+            direction,
+            border_width,
+            alpha_flags,
+            radii: sil.effective_corners().to_array(),
+            start,
+            end,
+            rect: g,
+            clip,
+        })
     }
 
     pub fn stroke_rect(&mut self, rect: Rect, color: Rgb565, width: u8) -> Result<(), BuildError> {
@@ -2158,6 +2418,78 @@ impl WidgetCanvas<'_> {
             })?;
         }
         Ok(())
+    }
+
+    /// Paint a semi-transparent rounded-rectangle tint in widget-local coordinates.
+    pub fn rounded_overlay(
+        &mut self,
+        rect: Rect,
+        radius: u8,
+        color: Rgb565,
+        alpha: u8,
+    ) -> Result<(), BuildError> {
+        if radius == 0 {
+            return self.overlay(rect, color, alpha);
+        }
+        let a = alpha.min(15);
+        if a == 0 {
+            return Ok(());
+        }
+        let clip = self.current_clip();
+        let g = self.to_global(rect);
+        if g.intersect(clip).is_empty() {
+            return Ok(());
+        }
+        #[cfg(feature = "surfaces")]
+        {
+            self.commands.push(PaintCmd::SmoothRoundedRect {
+                rect: g,
+                clip,
+                fill: Some(color),
+                border_color: None,
+                radii: [radius; 4],
+                border_width: 0,
+                smooth: false,
+                alpha: a,
+            })
+        }
+        #[cfg(not(feature = "surfaces"))]
+        {
+            self.commands.push(PaintCmd::RoundedOverlay {
+                rect: g,
+                clip,
+                color,
+                alpha: a,
+                radius,
+            })
+        }
+    }
+
+    /// Paint a semi-transparent state tint matching the widget's exact [`crate::composition::BodySilhouette`].
+    pub fn body_overlay(&mut self, color: Rgb565, alpha: u8) -> Result<(), BuildError> {
+        let a = alpha.min(15);
+        if a == 0 {
+            return Ok(());
+        }
+        let sil = self.body_silhouette();
+        let clip = self.current_clip();
+        let g = self.to_global(sil.bounds);
+        emit_silhouette_overlay(&mut self.commands, sil, g, clip, color, a)
+    }
+
+    /// Invert underlying RGB565/1-bit pixels inside the widget's [`crate::composition::BodySilhouette`] inset by `(inset_x, inset_y)`.
+    pub fn body_invert(&mut self, inset_x: u32, inset_y: u32) -> Result<(), BuildError> {
+        let sil = self.body_silhouette().inset_xy(inset_x, inset_y);
+        let clip = self.current_clip();
+        let g = self.to_global(sil.bounds);
+        emit_silhouette_overlay(
+            &mut self.commands,
+            sil,
+            g,
+            clip,
+            Rgb565::new(31, 63, 31),
+            INVERT_ALPHA,
+        )
     }
 
     /// Invert underlying RGB565/1-bit pixels inside `rect` in widget-local coordinates (`*px ^= 0xFFFF`).
@@ -3308,43 +3640,39 @@ fn emit_commands_inner(
             let visible = rect.intersects(node.clip_rect) && !node.visible_rect.is_empty();
             let part = tree.part_styles.get(usize::from(frame.slot));
             let is_focused = focus.focused_slot == Some(frame.slot);
-            let (_, base_radius) = outline.bounds_and_radius(rect, node.props.radius);
-            let (_, morphed_radii) = resolve_node_radii(
+            let sil = resolve_node_silhouette(
                 node,
+                effect.composition,
                 part,
-                outline,
-                base_radius,
                 anims,
                 is_focused && focus.ring_visible,
             );
             #[cfg(feature = "surfaces")]
-            let has_morph = part.checked_radii().is_some() || part.pressed_radii().is_some();
+            let has_custom_corners = part.corner_radii().is_some()
+                || part.checked_radii().is_some()
+                || part.pressed_radii().is_some();
             #[cfg(not(feature = "surfaces"))]
-            let has_morph = false;
-            let morphed_radius = if has_morph {
-                morphed_radii.map_or(node.props.radius, |mr| {
-                    mr.top_left
-                        .max(mr.top_right)
-                        .max(mr.bottom_right)
-                        .max(mr.bottom_left)
-                })
+            let has_custom_corners = false;
+            let morphed_radius = if has_custom_corners {
+                sil.radius.min(255) as u8
             } else {
                 node.props.radius
             };
             #[cfg(feature = "surfaces")]
-            let eff_outline = if has_morph
-                && !matches!(outline, crate::composition::Outline::Path(..))
-                && let Some(mr) = morphed_radii
-            {
+            let eff_outline = if matches!(
+                sil.outline,
+                crate::composition::Outline::Path(..) | crate::composition::Outline::Circle
+            ) {
+                sil.outline
+            } else if has_custom_corners && let Some(mr) = sil.corners {
                 crate::composition::Outline::Corners(mr)
+            } else if sil.smooth && matches!(sil.outline, crate::composition::Outline::Surface) {
+                crate::composition::Outline::SmoothSurface
             } else {
-                outline
+                sil.outline
             };
             #[cfg(not(feature = "surfaces"))]
-            let eff_outline = {
-                let _ = morphed_radii;
-                outline
-            };
+            let eff_outline = sil.outline;
 
             #[cfg(feature = "layers")]
             let backdrop_end = out.count();
@@ -3909,7 +4237,15 @@ fn emit_commands_inner(
                 #[cfg(not(feature = "part-painters"))]
                 let ring_handled = false;
                 if !ring_handled {
-                    emit_focus_outline(&focused_effect, focused, part, screen, focus.editing, out)?;
+                    emit_focus_outline(
+                        &focused_effect,
+                        focused,
+                        part,
+                        anims,
+                        screen,
+                        focus.editing,
+                        out,
+                    )?;
                 }
                 outline_layer = None;
             }
@@ -4758,11 +5094,23 @@ fn paint_progress_bar_node(
 fn emit_path_stroke(
     out: &mut CmdSink<'_>,
     path: &'static crate::path::Path<'static>,
+    rule: crate::path::FillRule,
     rect: Rect,
     clip: Rect,
     width: u8,
     color: Rgb565,
 ) -> Result<(), BuildError> {
+    if width <= 7 {
+        return out.push(PaintCmd::PathRing {
+            rule,
+            outer: 0,
+            inner: -(width as i8),
+            color,
+            path,
+            rect,
+            clip,
+        });
+    }
     let units = (u32::from(width) * 1024)
         .div_ceil(rect.w.min(rect.h).max(1))
         .min(u32::from(u16::MAX)) as u16;
@@ -4852,6 +5200,7 @@ fn emit_focus_outline(
     style: &crate::effects::SurfaceStyle,
     node: &RetainedNode,
     part: &WidgetPartStyle,
+    anims: &AnimPool,
     screen: Rect,
     editing: bool,
     out: &mut CmdSink<'_>,
@@ -4864,7 +5213,28 @@ fn emit_focus_outline(
     let ring_clip = node.clip_rect.intersect(screen);
     if !rect.intersect(ring_clip).is_empty() {
         let width = ring.width.clamp(1, 3);
-        let geometry = node.focus_outline(part, style, ring_clip);
+        let geometry = match node.props.geometry.map(|g| g.focus) {
+            Some(crate::composition::FocusTarget::Part(_)) => {
+                node.focus_outline(part, style, ring_clip)
+            }
+            _ => {
+                let sil = resolve_node_silhouette(node, style.composition, part, anims, true);
+                let eff_clip = if style.layer().is_some_and(|l| l.projection.0 != 0) {
+                    ring_clip.intersect(node.layout_rect)
+                } else {
+                    ring_clip
+                };
+                crate::composition::FocusOutline::resolve_with_radii(
+                    sil.outline,
+                    node.layout_rect,
+                    sil.radius.min(255) as u8,
+                    sil.corners,
+                    sil.smooth,
+                    ring,
+                    eff_clip,
+                )
+            }
+        };
         if geometry.body.is_empty() {
             return Ok(());
         }
@@ -4912,19 +5282,22 @@ fn emit_focus_outline(
                 inner: outer - width as i8,
                 color,
             };
-            out.push(stroke(outer, width, ring_col))?;
-            if editing {
+            out.push(stroke(outer, stroke_width, ring_col))?;
+            if need_contrast_moat {
+                out.push(stroke(outer - stroke_width as i8, 1, contrast_col))?;
+            } else if editing {
                 out.push(stroke(outer - 1, 1, node.props.accent))?;
             }
             return Ok(());
         }
-        if geometry.radius > 255 {
+        if geometry.radius > 255 && geometry.corners.is_none() && !geometry.smooth {
             out.push(PaintCmd::WideRound {
                 rect: ring_rect,
                 clip: ring_clip,
                 radius: geometry.radius,
                 width: stroke_width,
                 color: ring_col,
+                alpha: 15,
             })?;
             if need_contrast_moat {
                 let sw = u32::from(stroke_width);
@@ -4934,6 +5307,7 @@ fn emit_focus_outline(
                     radius: geometry.radius.saturating_sub(sw),
                     width: 1,
                     color: contrast_col,
+                    alpha: 15,
                 })?;
             } else if editing {
                 out.push(PaintCmd::WideRound {
@@ -4942,6 +5316,48 @@ fn emit_focus_outline(
                     radius: geometry.radius - 1,
                     width: 1,
                     color: node.props.accent,
+                    alpha: 15,
+                })?;
+            }
+            return Ok(());
+        }
+        #[cfg(feature = "surfaces")]
+        if (geometry.corners.is_some() || geometry.smooth) && ring_radius != 0 {
+            let cr = geometry
+                .corners
+                .unwrap_or(crate::composition::CornerRadii::uniform(ring_radius));
+            out.push(PaintCmd::SmoothRoundedRect {
+                rect: ring_rect,
+                clip: ring_clip,
+                fill: None,
+                border_color: Some(ring_col),
+                radii: cr.to_array(),
+                border_width: stroke_width,
+                smooth: geometry.smooth,
+                alpha: 15,
+            })?;
+            if need_contrast_moat {
+                let sw = u32::from(stroke_width);
+                out.push(PaintCmd::SmoothRoundedRect {
+                    rect: ring_rect.inset(sw, sw, sw, sw),
+                    clip: ring_clip,
+                    fill: None,
+                    border_color: Some(contrast_col),
+                    radii: cr.inset(stroke_width).to_array(),
+                    border_width: 1,
+                    smooth: geometry.smooth,
+                    alpha: 15,
+                })?;
+            } else if editing {
+                out.push(PaintCmd::SmoothRoundedRect {
+                    rect: ring_rect.inset(1, 1, 1, 1),
+                    clip: ring_clip,
+                    fill: None,
+                    border_color: Some(node.props.accent),
+                    radii: cr.inset(1).to_array(),
+                    border_width: 1,
+                    smooth: geometry.smooth,
+                    alpha: 15,
                 })?;
             }
             return Ok(());
@@ -5082,56 +5498,290 @@ fn resolve_node_radii(
     node: &RetainedNode,
     part: &WidgetPartStyle,
     outline: crate::composition::Outline,
+    bounds: Rect,
     base_radius: u32,
     anims: &AnimPool,
     is_focused_ring: bool,
 ) -> (u32, Option<crate::composition::CornerRadii>) {
     #[cfg(not(feature = "surfaces"))]
     {
-        let _ = (node, part, outline, anims, is_focused_ring);
+        let _ = (node, part, anims, is_focused_ring);
+        if let crate::composition::Outline::Corners(r) = outline {
+            let max_r = (bounds.w.min(bounds.h) / 2).min(255);
+            return (u32::from(r.max()).min(max_r), Some(r));
+        }
         (base_radius, None)
     }
     #[cfg(feature = "surfaces")]
     {
-        let base_explicit = part.corner_radii().or(match outline {
+        let geom_corners = match outline {
             crate::composition::Outline::Corners(r) => Some(r),
             _ => None,
-        });
+        };
+        let base_explicit = part.corner_radii().or(geom_corners);
         if part.checked_radii().is_none() && part.pressed_radii().is_none() {
             return (base_radius, base_explicit);
         }
-        let max_r = (node.layout_rect.w.min(node.layout_rect.h) / 2).min(255) as u8;
+        let max_r = (bounds.w.min(bounds.h) / 2).min(255) as u8;
         let base_u8 = base_radius.min(u32::from(max_r)) as u8;
         let mut cur = base_explicit.unwrap_or(crate::composition::CornerRadii::uniform(base_u8));
+        let mask_seam = |mut target: crate::composition::CornerRadii| {
+            if part.corner_radii().is_none()
+                && let Some(gc) = geom_corners
+            {
+                if gc.top_left == 0 {
+                    target.top_left = 0;
+                }
+                if gc.top_right == 0 {
+                    target.top_right = 0;
+                }
+                if gc.bottom_right == 0 {
+                    target.bottom_right = 0;
+                }
+                if gc.bottom_left == 0 {
+                    target.bottom_left = 0;
+                }
+            }
+            target
+        };
         if let Some(cr) = part.checked_radii() {
             let t =
                 node.state_progress_for(crate::view::MotionState::Checked, is_focused_ring, anims);
             if t > 0 {
-                cur = lerp_corner_radii(cur, cr, t);
+                cur = lerp_corner_radii(cur, mask_seam(cr), t);
             }
         }
         if let Some(pr) = part.pressed_radii() {
             let t =
                 node.state_progress_for(crate::view::MotionState::Pressed, is_focused_ring, anims);
             if t > 0 {
-                cur = lerp_corner_radii(cur, pr, t);
+                cur = lerp_corner_radii(cur, mask_seam(pr), t);
             }
         }
         let uniform = cur.top_left == cur.top_right
             && cur.top_right == cur.bottom_right
             && cur.bottom_right == cur.bottom_left;
         if uniform && base_explicit.is_none() && !node.props.smooth_corners() {
-            (u32::from(cur.top_left), None)
+            (u32::from(cur.top_left).min(u32::from(max_r)), None)
         } else {
-            let max_corner = cur
-                .top_left
-                .max(cur.top_right)
-                .max(cur.bottom_right)
-                .max(cur.bottom_left);
-            (u32::from(max_corner), Some(cur))
+            (u32::from(cur.max()).min(u32::from(max_r)), Some(cur))
         }
     }
 }
+
+pub(super) fn resolve_node_silhouette(
+    node: &RetainedNode,
+    composition: Option<&crate::composition::SurfaceComposition>,
+    part: &WidgetPartStyle,
+    anims: &AnimPool,
+    is_focused_ring: bool,
+) -> crate::composition::BodySilhouette {
+    let outline = crate::composition::body_outline(node.props.geometry, composition);
+    let (bounds, base_radius) = outline.bounds_and_radius(node.layout_rect, node.props.radius);
+    let (radius, corners) = resolve_node_radii(
+        node,
+        part,
+        outline,
+        bounds,
+        base_radius,
+        anims,
+        is_focused_ring,
+    );
+    let smooth = node.props.smooth_corners()
+        || matches!(
+            outline,
+            crate::composition::Outline::SmoothSurface
+                | crate::composition::Outline::SmoothRounded(_)
+        );
+    crate::composition::BodySilhouette {
+        bounds,
+        outline,
+        radius,
+        corners,
+        smooth,
+    }
+}
+
+pub(super) fn emit_silhouette_overlay(
+    out: &mut CmdSink<'_>,
+    sil: crate::composition::BodySilhouette,
+    rect: Rect,
+    clip: Rect,
+    color: Rgb565,
+    alpha: u8,
+) -> Result<(), BuildError> {
+    if alpha == 0 || !rect.intersects(clip) {
+        return Ok(());
+    }
+    if let crate::composition::Outline::Path(path, rule) = sil.outline {
+        return out.push(PaintCmd::StaticPath {
+            rect,
+            clip,
+            path,
+            paint: crate::path::PathPaint::Fill(rule),
+            color,
+            alpha,
+        });
+    }
+    #[cfg(feature = "surfaces")]
+    if sil.corners.is_some() || sil.smooth || (sil.radius > 0 && sil.radius <= 255) {
+        return out.push(PaintCmd::SmoothRoundedRect {
+            rect,
+            clip,
+            fill: Some(color),
+            border_color: None,
+            radii: sil.effective_corners().to_array(),
+            border_width: 0,
+            smooth: sil.smooth,
+            alpha,
+        });
+    }
+    if sil.radius > 255 {
+        return out.push(PaintCmd::WideRound {
+            rect,
+            clip,
+            radius: sil.radius,
+            width: 0,
+            color,
+            alpha,
+        });
+    }
+    let r = sil.radius as u8;
+    if r > 0 {
+        out.push(PaintCmd::RoundedOverlay {
+            rect,
+            clip,
+            color,
+            alpha,
+            radius: r,
+        })
+    } else {
+        let eff = rect.intersect(clip);
+        if eff.is_empty() {
+            Ok(())
+        } else {
+            out.push(PaintCmd::Overlay {
+                rect: eff,
+                clip,
+                color,
+                alpha,
+            })
+        }
+    }
+}
+
+pub(super) fn emit_silhouette_surface(
+    out: &mut CmdSink<'_>,
+    sil: crate::composition::BodySilhouette,
+    rect: Rect,
+    clip: Rect,
+    bg: Option<Rgb565>,
+    border_color: Option<Rgb565>,
+    border_width: u8,
+) -> Result<(), BuildError> {
+    if !rect.intersects(clip) {
+        return Ok(());
+    }
+    if let crate::composition::Outline::Path(path, rule) = sil.outline {
+        if let Some(color) = bg {
+            out.push(PaintCmd::StaticPath {
+                rect,
+                clip,
+                path,
+                paint: crate::path::PathPaint::Fill(rule),
+                color,
+                alpha: 15,
+            })?;
+        }
+        if let Some(color) = border_color
+            && border_width > 0
+        {
+            emit_path_stroke(out, path, rule, rect, clip, border_width, color)?;
+        }
+        return Ok(());
+    }
+    #[cfg(feature = "surfaces")]
+    if sil.corners.is_some() || sil.smooth {
+        return out.push(PaintCmd::SmoothRoundedRect {
+            rect,
+            clip,
+            fill: bg,
+            border_color,
+            radii: sil.effective_corners().to_array(),
+            border_width,
+            smooth: sil.smooth,
+            alpha: 15,
+        });
+    }
+    if sil.radius > 255 {
+        if let Some(color) = bg {
+            out.push(PaintCmd::WideRound {
+                rect,
+                clip,
+                radius: sil.radius,
+                width: 0,
+                color,
+                alpha: 15,
+            })?;
+        }
+        if let Some(color) = border_color
+            && border_width > 0
+        {
+            out.push(PaintCmd::WideRound {
+                rect,
+                clip,
+                radius: sil.radius,
+                width: border_width,
+                color,
+                alpha: 15,
+            })?;
+        }
+        return Ok(());
+    }
+    let radius = sil.radius as u8;
+    if let Some(color) = bg {
+        if radius > 0 || (border_color.is_some() && border_width > 0) {
+            out.push(PaintCmd::FillRoundedRect {
+                rect,
+                clip,
+                color,
+                radius,
+                border_color,
+                border_width,
+            })?;
+        } else {
+            let eff = rect.intersect(clip);
+            if !eff.is_empty() {
+                out.push(PaintCmd::FillRect {
+                    rect: eff,
+                    clip,
+                    color,
+                })?;
+            }
+        }
+    } else if let Some(bc) = border_color
+        && border_width > 0
+    {
+        if radius > 0 {
+            out.push(PaintCmd::StrokeRoundedRect {
+                rect,
+                clip,
+                color: bc,
+                width: border_width,
+                radius,
+            })?;
+        } else {
+            out.push(PaintCmd::StrokeRect {
+                rect,
+                clip,
+                color: bc,
+                width: border_width,
+            })?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn emit_surface(
     node: &RetainedNode,
     composition: Option<&crate::composition::SurfaceComposition>,
@@ -5141,17 +5791,16 @@ pub(super) fn emit_surface(
     is_focused_ring: bool,
     out: &mut CmdSink<'_>,
 ) -> Result<(), BuildError> {
-    let rect = node.layout_rect;
     let clip = node.clip_rect;
+    if !node.layout_rect.intersects(clip) {
+        return Ok(());
+    }
+    let sil = resolve_node_silhouette(node, composition, part, anims, is_focused_ring);
+    let rect = sil.bounds;
     if !rect.intersects(clip) {
         return Ok(());
     }
-    let outline = crate::composition::body_outline(node.props.geometry, composition);
-    let (rect, base_radius) = outline.bounds_and_radius(rect, node.props.radius);
-    #[cfg_attr(not(feature = "surfaces"), allow(unused_variables))]
-    let (radius, explicit_radii) =
-        resolve_node_radii(node, part, outline, base_radius, anims, is_focused_ring);
-    if let crate::composition::Outline::Path(path, rule) = outline {
+    if let crate::composition::Outline::Path(path, rule) = sil.outline {
         if let Some(color) = bg {
             if composition.is_some_and(|c| c.clip_content) {
                 out.push(PaintCmd::FillRect { rect, clip, color })?
@@ -5169,41 +5818,33 @@ pub(super) fn emit_surface(
         if let Some(color) = node.props.border_color()
             && node.props.border_width > 0
         {
-            emit_path_stroke(out, path, rect, clip, node.props.border_width, color)?;
+            emit_path_stroke(out, path, rule, rect, clip, node.props.border_width, color)?;
         }
         return Ok(());
     }
     #[cfg(feature = "surfaces")]
-    {
-        let is_smooth = node.props.smooth_corners()
-            || matches!(
-                outline,
-                crate::composition::Outline::SmoothSurface
-                    | crate::composition::Outline::SmoothRounded(_)
-            );
-        if explicit_radii.is_some() || is_smooth {
-            let clamped = radius.min(u32::from(rect.w.min(rect.h)) / 2).min(255) as u8;
-            let radii = explicit_radii.unwrap_or(crate::composition::CornerRadii::uniform(clamped));
-            out.push(PaintCmd::SmoothRoundedRect {
-                rect,
-                clip,
-                fill: bg,
-                border_color: node.props.border_color(),
-                radii: radii.to_array(),
-                border_width: node.props.border_width,
-                smooth: is_smooth,
-            })?;
-            return Ok(());
-        }
+    if sil.corners.is_some() || sil.smooth {
+        out.push(PaintCmd::SmoothRoundedRect {
+            rect,
+            clip,
+            fill: bg,
+            border_color: node.props.border_color(),
+            radii: sil.effective_corners().to_array(),
+            border_width: node.props.border_width,
+            smooth: sil.smooth,
+            alpha: 15,
+        })?;
+        return Ok(());
     }
-    if radius > 255 {
+    if sil.radius > 255 {
         if let Some(color) = bg {
             out.push(PaintCmd::WideRound {
                 rect,
                 clip,
-                radius,
+                radius: sil.radius,
                 width: 0,
                 color,
+                alpha: 15,
             })?;
         }
         if let Some(color) = node.props.border_color()
@@ -5212,14 +5853,15 @@ pub(super) fn emit_surface(
             out.push(PaintCmd::WideRound {
                 rect,
                 clip,
-                radius,
+                radius: sil.radius,
                 width: node.props.border_width,
                 color,
+                alpha: 15,
             })?;
         }
         return Ok(());
     }
-    let radius = radius as u8;
+    let radius = sil.radius as u8;
     if let Some(color) = bg {
         if radius > 0
             || (node.props.border_color().is_some()

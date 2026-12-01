@@ -294,7 +294,9 @@ fn equivalent(a: PaintCmd, b: PaintCmd, from: Rect, to: Rect) -> bool {
             | Bitmap { .. }
             | AlphaMask { .. } => cmd.relative_to(area.top_left(), Some(area)),
             #[cfg(feature = "surfaces")]
-            SmoothRoundedRect { .. } => cmd.relative_to(area.top_left(), Some(area)),
+            SmoothRoundedRect { alpha, .. } if alpha != liuli_core::paint::INVERT_ALPHA => {
+                cmd.relative_to(area.top_left(), Some(area))
+            }
             // This includes mutable text/series, backdrop capture, dithered paints and
             // isolated groups whose source depends on other commands or frame-local handles.
             _ => return None,

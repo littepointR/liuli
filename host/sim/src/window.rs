@@ -848,13 +848,20 @@ fn inspect_engine_rects<A: App, F: FontProvider + TextMeasurer>(
     hover_pos: Option<Point>,
 ) -> (Option<Rect>, Option<Rect>) {
     let tree = engine.active_tree();
-    let focus_rect = engine
-        .focus()
-        .focused_slot(tree)
-        .map(|s| tree.nodes[s as usize].layout_rect);
+    let focus_rect = engine.focus().focused_slot(tree).map(|s| {
+        let n = &tree.nodes[s as usize];
+        let body = tree
+            .focus_outline(n.key)
+            .map(|fo| fo.body)
+            .unwrap_or(n.layout_rect);
+        body.intersect(n.clip_rect)
+    });
     let hover_rect = hover_pos
         .and_then(|pos| active_scope_root(tree).and_then(|r| hit_test_in_scope(tree, r, pos)))
-        .map(|s| tree.nodes[s as usize].layout_rect);
+        .map(|s| {
+            let n = &tree.nodes[s as usize];
+            n.layout_rect.intersect(n.clip_rect)
+        });
     (focus_rect, hover_rect)
 }
 

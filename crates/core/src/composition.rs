@@ -88,6 +88,59 @@ impl CornerRadii {
         };
         if a > b { a } else { b }
     }
+
+    /// Inset all four corner radii by `width` pixels, saturating at zero.
+    #[inline]
+    pub const fn inset(self, width: u8) -> Self {
+        Self::new(
+            self.top_left.saturating_sub(width),
+            self.top_right.saturating_sub(width),
+            self.bottom_right.saturating_sub(width),
+            self.bottom_left.saturating_sub(width),
+        )
+    }
+
+    /// Expand every non-zero corner radius by `outer` pixels while keeping `0` seam corners sharp.
+    #[inline]
+    pub const fn expand_nonzero(self, outer: u8) -> Self {
+        Self::new(
+            if self.top_left > 0 {
+                self.top_left.saturating_add(outer)
+            } else {
+                0
+            },
+            if self.top_right > 0 {
+                self.top_right.saturating_add(outer)
+            } else {
+                0
+            },
+            if self.bottom_right > 0 {
+                self.bottom_right.saturating_add(outer)
+            } else {
+                0
+            },
+            if self.bottom_left > 0 {
+                self.bottom_left.saturating_add(outer)
+            } else {
+                0
+            },
+        )
+    }
+
+    /// Horizontal `(left, right)` insets required so a bottom bar of thickness `bar_h` stays inside rounded bottom corners.
+    #[inline]
+    pub fn bottom_chord_insets(self, bar_h: u32) -> (u32, u32) {
+        let chord = |r_u8: u8| -> u32 {
+            let r = u32::from(r_u8);
+            if r == 0 || bar_h >= r {
+                return 0;
+            }
+            let dy = r - 1;
+            let span = isqrt_u32_local(r * r - dy * dy);
+            r.saturating_sub(span)
+        };
+        (chord(self.bottom_left), chord(self.bottom_right))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +192,7 @@ impl Outline {
                 p,
                 PathPaint::Fill(rule),
             ),
+            Self::Corners(c) => smooth_rounded_coverage(rect, c, false, p),
             #[cfg(feature = "surfaces")]
             Self::SmoothSurface => {
                 smooth_rounded_coverage(rect, CornerRadii::uniform(radius), true, p)
@@ -147,10 +201,115 @@ impl Outline {
             Self::SmoothRounded(rad) => {
                 smooth_rounded_coverage(rect, CornerRadii::uniform(rad), true, p)
             }
-            #[cfg(feature = "surfaces")]
-            Self::Corners(c) => smooth_rounded_coverage(rect, c, false, p),
             _ => rounded_coverage(rect, r, p),
         }
+    }
+}
+
+/// Resolved geometric silhouette of a widget body or part, unifying [`Outline`], dynamic
+/// corner morphing, asymmetric [`CornerRadii`], squircle smoothness, and wide capsules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BodySilhouette {
+    /// Bounding box after [`Outline`] centering/shrinking (for example [`Outline::Circle`]).
+    pub bounds: Rect,
+    /// Authoritative outline variant (preserving [`Outline::Path`] when path-shaped).
+    pub outline: Outline,
+    /// Resolved uniform corner radius in pixels (supports `> 255` for wide capsules and circles).
+    pub radius: u32,
+    /// Explicit or morphed per-corner radii when asymmetric or smooth-morphed.
+    pub corners: Option<CornerRadii>,
+    /// Whether corners follow the continuous squircle curve.
+    pub smooth: bool,
+}
+
+impl BodySilhouette {
+    /// Clamped per-corner radii (`[u8; 4]`) suitable for [`CornerRadii`]-based rasterizers.
+    #[inline]
+    pub fn effective_corners(&self) -> CornerRadii {
+        let max_side = (self.bounds.w.min(self.bounds.h) / 2).min(255) as u8;
+        if let Some(c) = self.corners {
+            CornerRadii::new(
+                c.top_left.min(max_side),
+                c.top_right.min(max_side),
+                c.bottom_right.min(max_side),
+                c.bottom_left.min(max_side),
+            )
+        } else {
+            CornerRadii::uniform((self.radius.min(255) as u8).min(max_side))
+        }
+    }
+
+    /// Whether this silhouette is a wide uniform capsule/circle whose radius exceeds `u8::MAX`
+    /// or equals half the minor dimension without asymmetric corners.
+    #[inline]
+    pub const fn is_wide_capsule(&self) -> bool {
+        self.corners.is_none() && !self.smooth && self.radius > 255
+    }
+
+    /// Inset the silhouette uniformly by `(inset_x, inset_y)`, shrinking corner radii accordingly.
+    #[inline]
+    pub fn inset_xy(self, inset_x: u32, inset_y: u32) -> Self {
+        let shrink = inset_x.min(inset_y);
+        let shrink_u8 = shrink.min(255) as u8;
+        let bounds = self.bounds.inset(inset_x, inset_y, inset_x, inset_y);
+        let side_half = bounds.w.min(bounds.h) / 2;
+        Self {
+            bounds,
+            outline: self.outline,
+            radius: self.radius.saturating_sub(shrink).min(side_half),
+            corners: self.corners.map(|c| c.inset(shrink_u8)),
+            smooth: self.smooth,
+        }
+    }
+
+    /// Expand the silhouette outward by `outer` pixels (used for focus rings and hit-slop).
+    #[inline]
+    pub fn expand(self, outer: u32) -> Self {
+        if outer == 0 || self.bounds.is_empty() {
+            return self;
+        }
+        let outer_u8 = outer.min(255) as u8;
+        Self {
+            bounds: self.bounds.expand(outer),
+            outline: self.outline,
+            radius: if self.radius > 0 {
+                self.radius.saturating_add(outer)
+            } else {
+                0
+            },
+            corners: self.corners.map(|c| c.expand_nonzero(outer_u8)),
+            smooth: self.smooth,
+        }
+    }
+
+    /// Evaluate 4-bit AA coverage (`0..=15`) of point `p` against this silhouette.
+    pub fn coverage(&self, p: Point) -> u8 {
+        if !self.bounds.contains_point(p) {
+            return 0;
+        }
+        if let Outline::Path(path, rule) = self.outline {
+            return coverage(
+                EdgeIter::from_slice(path.edges),
+                self.bounds,
+                p,
+                PathPaint::Fill(rule),
+            );
+        }
+        if self.corners.is_some() || self.smooth {
+            return smooth_rounded_coverage(
+                self.bounds,
+                self.effective_corners(),
+                self.smooth && cfg!(feature = "surfaces"),
+                p,
+            );
+        }
+        rounded_coverage(self.bounds, self.radius, p)
+    }
+
+    /// Horizontal `(left, right)` insets so a bottom bar of height `bar_h` stays inside bottom corners.
+    #[inline]
+    pub fn bottom_chord_insets(&self, bar_h: u32) -> (u32, u32) {
+        self.effective_corners().bottom_chord_insets(bar_h)
     }
 }
 
@@ -284,6 +443,8 @@ pub enum PartBounds {
     },
     /// Full region covered by the slider thumb and track at any value.
     SliderTravel,
+    /// Centered switch capsule track region of a [`crate::view::NodeKind::Toggle`] control.
+    ToggleTrack,
 }
 impl PartBounds {
     pub fn resolve(self, rect: Rect, parts: &crate::part_style::WidgetPartStyle) -> Rect {
@@ -312,6 +473,19 @@ impl PartBounds {
                 .slider_track_bounds(rect.size())
                 .1
                 .translate(rect.x, rect.y),
+            Self::ToggleTrack => {
+                let track_w = rect.w.min(48);
+                let track_h = parts
+                    .track_thickness()
+                    .map(|t| rect.h.min(u32::from(t.max(4))))
+                    .unwrap_or_else(|| rect.h.min(26));
+                Rect::new(
+                    rect.x + ((rect.w - track_w) / 2) as i32,
+                    rect.y + ((rect.h - track_h) / 2) as i32,
+                    track_w,
+                    track_h,
+                )
+            }
         }
     }
 }
@@ -381,6 +555,8 @@ pub struct FocusOutline {
     pub bounds: Rect,
     pub radius: u32,
     pub outer: u8,
+    pub corners: Option<CornerRadii>,
+    pub smooth: bool,
 }
 impl FocusOutline {
     pub fn resolve(
@@ -390,9 +566,43 @@ impl FocusOutline {
         ring: crate::view::FocusRingStyle,
         clip: Rect,
     ) -> Self {
+        Self::resolve_with_radii(shape, rect, radius, None, false, ring, clip)
+    }
+
+    /// Resolve focus outline geometry preserving explicit/morphed per-corner radii and squircle smoothness.
+    pub fn resolve_with_radii(
+        shape: Outline,
+        rect: Rect,
+        radius: u8,
+        explicit_corners: Option<CornerRadii>,
+        smooth_prop: bool,
+        ring: crate::view::FocusRingStyle,
+        clip: Rect,
+    ) -> Self {
         let (body, mut r) = shape.bounds_and_radius(rect, radius);
-        if !ring.rounded && matches!(shape, Outline::Surface | Outline::Rounded(_)) {
+        let mut corners = explicit_corners.or(match shape {
+            Outline::Corners(c) => Some(c),
+            _ => None,
+        });
+        let mut smooth =
+            smooth_prop || matches!(shape, Outline::SmoothSurface | Outline::SmoothRounded(_));
+        if let Some(c) = corners {
+            let side_half = (body.w.min(body.h) / 2).min(255);
+            r = u32::from(c.max()).min(side_half);
+        }
+        if !ring.rounded
+            && matches!(
+                shape,
+                Outline::Surface
+                    | Outline::Rounded(_)
+                    | Outline::SmoothSurface
+                    | Outline::SmoothRounded(_)
+                    | Outline::Corners(_)
+            )
+        {
             r = 0;
+            corners = None;
+            smooth = false;
         }
         let clearance = (body.left64() - clip.left64())
             .min(body.top64() - clip.top64())
@@ -410,6 +620,8 @@ impl FocusOutline {
             bounds,
             radius: if r > 0 { r + u32::from(outer) } else { 0 },
             outer,
+            corners: corners.map(|c| c.expand_nonzero(outer)),
+            smooth,
         }
     }
 }
@@ -527,10 +739,17 @@ const fn isqrt_u32_local(n: u32) -> u32 {
     }
 }
 
-/// Evaluate a deterministic radial gradient fill or border ring pixel (`surfaces` feature).
+/// Shape flag: evaluate [`CornerRadii`] with continuous squircle curvature.
+pub const RADIAL_FLAG_SMOOTH: u8 = 1 << 0;
+/// Shape flag: evaluate shape coverage as a wide uniform capsule (`side / 2`).
+pub const RADIAL_FLAG_WIDE_CAPSULE: u8 = 1 << 1;
+/// Shape flag: render a uniform-alpha AA disc (`inner_alpha`, `inner_color`) instead of linear radial falloff.
+pub const RADIAL_FLAG_FLAT_DISC: u8 = 1 << 2;
+
+/// Evaluate radial gradient or crisp ink-disc pixel clipped to a full [`CornerRadii`] / capsule / squircle silhouette.
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn eval_radial_gradient_pixel(
+pub fn eval_radial_gradient_silhouette(
     rect: Rect,
     center_dx: i16,
     center_dy: i16,
@@ -539,21 +758,26 @@ pub fn eval_radial_gradient_pixel(
     outer_color: crate::geometry::Rgb565,
     inner_alpha: u8,
     outer_alpha: u8,
-    corner_radius: u8,
+    radii: CornerRadii,
     ring_width: u8,
+    shape_flags: u8,
     phase: Point,
     p: Point,
 ) -> Option<(u16, u8)> {
-    let cov_shape = if ring_width > 0 {
-        round_corners_band(
-            rect,
-            CornerRadii::uniform(corner_radius),
-            false,
-            ring_width,
-            p,
-        )
-    } else if corner_radius > 0 {
-        smooth_rounded_coverage(rect, CornerRadii::uniform(corner_radius), false, p)
+    let smooth = (shape_flags & RADIAL_FLAG_SMOOTH) != 0;
+    let wide_capsule = (shape_flags & RADIAL_FLAG_WIDE_CAPSULE) != 0;
+    let flat_disc = (shape_flags & RADIAL_FLAG_FLAT_DISC) != 0;
+    let cov_shape = if wide_capsule {
+        let cap_r = rect.w.min(rect.h) / 2;
+        if ring_width > 0 {
+            round_band(rect, cap_r, ring_width, p)
+        } else {
+            rounded_coverage(rect, cap_r, p)
+        }
+    } else if ring_width > 0 {
+        round_corners_band(rect, radii, smooth, ring_width, p)
+    } else if radii.max() > 0 || smooth {
+        smooth_rounded_coverage(rect, radii, smooth, p)
     } else if rect.contains_point(p) {
         15
     } else {
@@ -562,11 +786,67 @@ pub fn eval_radial_gradient_pixel(
     if cov_shape == 0 {
         return None;
     }
+    eval_radial_core(
+        rect,
+        center_dx,
+        center_dy,
+        radius_px,
+        inner_color,
+        outer_color,
+        inner_alpha,
+        outer_alpha,
+        flat_disc,
+        cov_shape,
+        phase,
+        p,
+    )
+}
+
+/// Core radial falloff / flat-disc evaluator given pre-computed `cov_shape` (`1..=15`).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn eval_radial_core(
+    rect: Rect,
+    center_dx: i16,
+    center_dy: i16,
+    radius_px: u16,
+    inner_color: crate::geometry::Rgb565,
+    outer_color: crate::geometry::Rgb565,
+    inner_alpha: u8,
+    outer_alpha: u8,
+    flat_disc: bool,
+    cov_shape: u8,
+    phase: Point,
+    p: Point,
+) -> Option<(u16, u8)> {
     let dx = i64::from(p.x) - (i64::from(rect.x) + i64::from(center_dx));
     let dy = i64::from(p.y) - (i64::from(rect.y) + i64::from(center_dy));
+    let r = u32::from(radius_px.max(1));
+    if flat_disc {
+        let r_bound = i64::from(r) + 2;
+        if dx.abs() > r_bound || dy.abs() > r_bound {
+            return None;
+        }
+        let d2_q4 = ((dx * dx + dy * dy) * 16).clamp(0, i64::from(u32::MAX)) as u32;
+        let d_q2 = isqrt_u32_local(d2_q4);
+        let lim_q2 = r.saturating_mul(4).saturating_add(4);
+        if d_q2 >= lim_q2 {
+            return None;
+        }
+        let cov_disc = if d_q2 <= r.saturating_mul(4) {
+            15
+        } else {
+            (((lim_q2 - d_q2) * 15 + 2) / 4) as u8
+        };
+        let a = mul_a4(cov_disc, inner_alpha.min(15));
+        let eff_a = mul_a4(cov_shape, a);
+        if eff_a == 0 {
+            return None;
+        }
+        return Some((crate::geometry::rgb565_to_u16(inner_color), eff_a));
+    }
     let d2 = (dx * dx + dy * dy).clamp(0, i64::from(u32::MAX)) as u32;
     let d = isqrt_u32_local(d2);
-    let r = u32::from(radius_px.max(1));
     let t = ((d * 256) / r).min(256);
     let a = ((i32::from(inner_alpha.min(15)) * (256 - t as i32)
         + i32::from(outer_alpha.min(15)) * t as i32
@@ -587,30 +867,64 @@ pub fn eval_radial_gradient_pixel(
     Some((raw, eff_a))
 }
 
-/// Evaluate a deterministic linear-gradient rounded border pixel (`surfaces` feature).
+/// Evaluate a deterministic radial gradient fill or border ring pixel (`surfaces` feature).
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub fn eval_gradient_border_pixel(
+pub fn eval_radial_gradient_pixel(
+    rect: Rect,
+    center_dx: i16,
+    center_dy: i16,
+    radius_px: u16,
+    inner_color: crate::geometry::Rgb565,
+    outer_color: crate::geometry::Rgb565,
+    inner_alpha: u8,
+    outer_alpha: u8,
+    corner_radius: u8,
+    ring_width: u8,
+    phase: Point,
+    p: Point,
+) -> Option<(u16, u8)> {
+    eval_radial_gradient_silhouette(
+        rect,
+        center_dx,
+        center_dy,
+        radius_px,
+        inner_color,
+        outer_color,
+        inner_alpha,
+        outer_alpha,
+        CornerRadii::uniform(corner_radius),
+        ring_width,
+        0,
+        phase,
+        p,
+    )
+}
+
+/// Evaluate a deterministic linear-gradient border pixel with full [`CornerRadii`] / squircle / capsule support (`surfaces` feature).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn eval_gradient_border_silhouette(
     rect: Rect,
     start: crate::geometry::Rgb565,
     end: crate::geometry::Rgb565,
     direction: u8,
-    corner_radius: u8,
+    radii: CornerRadii,
     border_width: u8,
     alpha: u8,
+    smooth: bool,
+    wide_capsule: bool,
     phase: Point,
     p: Point,
 ) -> Option<(u16, u8)> {
     if border_width == 0 || alpha == 0 {
         return None;
     }
-    let cov = round_corners_band(
-        rect,
-        CornerRadii::uniform(corner_radius),
-        false,
-        border_width,
-        p,
-    );
+    let cov = if wide_capsule {
+        round_band(rect, rect.w.min(rect.h) / 2, border_width, p)
+    } else {
+        round_corners_band(rect, radii, smooth, border_width, p)
+    };
     let eff_a = mul_a4(cov, alpha.min(15));
     if eff_a == 0 {
         return None;
@@ -636,6 +950,35 @@ pub fn eval_gradient_border_pixel(
         p.y.wrapping_sub(phase.y),
     );
     Some((raw, eff_a))
+}
+
+/// Evaluate a deterministic linear-gradient rounded border pixel (`surfaces` feature).
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn eval_gradient_border_pixel(
+    rect: Rect,
+    start: crate::geometry::Rgb565,
+    end: crate::geometry::Rgb565,
+    direction: u8,
+    corner_radius: u8,
+    border_width: u8,
+    alpha: u8,
+    phase: Point,
+    p: Point,
+) -> Option<(u16, u8)> {
+    eval_gradient_border_silhouette(
+        rect,
+        start,
+        end,
+        direction,
+        CornerRadii::uniform(corner_radius),
+        border_width,
+        alpha,
+        false,
+        false,
+        phase,
+        p,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -664,8 +1007,25 @@ impl SurfaceComposition {
         self.coverage_with(self.outline, rect, radius, p)
     }
     pub fn coverage_with(self, outline: Outline, rect: Rect, radius: u8, p: Point) -> u8 {
+        self.coverage_with_smooth(outline, rect, radius, false, p)
+    }
+    pub fn coverage_with_smooth(
+        self,
+        outline: Outline,
+        rect: Rect,
+        radius: u8,
+        smooth_prop: bool,
+        p: Point,
+    ) -> u8 {
+        let eff_outline = if smooth_prop && matches!(outline, Outline::Surface) {
+            Outline::SmoothSurface
+        } else if smooth_prop && let Outline::Rounded(r) = outline {
+            Outline::SmoothRounded(r)
+        } else {
+            outline
+        };
         let clip = if self.clip_content {
-            outline.coverage(rect, radius, p)
+            eff_outline.coverage(rect, radius, p)
         } else {
             15
         };

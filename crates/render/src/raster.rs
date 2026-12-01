@@ -727,6 +727,7 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                     rect: bg_r,
                     clip: bg_c,
                     fill: Some(_),
+                    alpha: 15,
                     radii,
                     border_width,
                     ..
@@ -1313,18 +1314,24 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 radius,
                 width,
                 color,
+                alpha,
             } => {
+                if alpha == 0 {
+                    continue;
+                }
                 let area = rect.intersect(clip).intersect(band_rect);
                 if area.is_empty() {
                     continue;
                 }
+                let is_invert = alpha == liuli_core::paint::INVERT_ALPHA;
+                let ga = if is_invert { 15 } else { alpha.min(15) };
                 let raw = rgb565_to_u16(color);
                 let stride = target.width() as usize;
                 let has_alpha = target.has_alpha();
                 let area_x0 = area.left64();
                 let area_x1 = area.right64();
                 let w_u32 = u32::from(width);
-                if w_u32 == 0 {
+                if w_u32 == 0 && !is_invert && ga >= 15 {
                     let r64 = i64::from(radius);
                     let solid_y_start = rect.top64() + r64;
                     let solid_y_end = rect.bottom64() - r64;
@@ -1374,6 +1381,26 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             }
                         }
                     }
+                } else if w_u32 == 0 {
+                    for row in 0..area.h {
+                        let py = area.y.saturating_add_unsigned(row);
+                        let row_off = (py - band_rect.y) as usize * stride;
+                        for px64 in area_x0..area_x1 {
+                            let p = Point::new(px64 as i32, py);
+                            let a = liuli_core::composition::round_band(rect, radius, 0, p);
+                            let idx = row_off + (px64 - i64::from(band_rect.x)) as usize;
+                            if is_invert {
+                                if a >= 8 {
+                                    target.words_mut()[idx] ^= 0xFFFF;
+                                }
+                            } else {
+                                let eff_a = liuli_core::composition::mul_a4(a, ga);
+                                if eff_a > 0 {
+                                    target.blend_pixel_a4(idx, raw, eff_a);
+                                }
+                            }
+                        }
+                    }
                 } else {
                     let inner = rect.inset(w_u32, w_u32, w_u32, w_u32);
                     let inner_r = i64::from(radius.saturating_sub(w_u32));
@@ -1401,26 +1428,23 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             } else {
                                 (area_x0, area_x0)
                             };
-                        for px64 in area_x0..hole_x0 {
+                        for px64 in (area_x0..hole_x0).chain(hole_x1.max(hole_x0)..area_x1) {
                             let p = Point::new(px64 as i32, py);
                             let a = liuli_core::composition::round_band(rect, radius, width, p);
-                            if a > 0 {
-                                target.blend_pixel_a4(
-                                    row_off + (px64 - i64::from(band_rect.x)) as usize,
-                                    raw,
-                                    a,
-                                );
-                            }
-                        }
-                        for px64 in hole_x1.max(hole_x0)..area_x1 {
-                            let p = Point::new(px64 as i32, py);
-                            let a = liuli_core::composition::round_band(rect, radius, width, p);
-                            if a > 0 {
-                                target.blend_pixel_a4(
-                                    row_off + (px64 - i64::from(band_rect.x)) as usize,
-                                    raw,
-                                    a,
-                                );
+                            let idx = row_off + (px64 - i64::from(band_rect.x)) as usize;
+                            if is_invert {
+                                if a >= 8 {
+                                    target.words_mut()[idx] ^= 0xFFFF;
+                                }
+                            } else {
+                                let eff_a = if ga >= 15 {
+                                    a
+                                } else {
+                                    liuli_core::composition::mul_a4(a, ga)
+                                };
+                                if eff_a > 0 {
+                                    target.blend_pixel_a4(idx, raw, eff_a);
+                                }
                             }
                         }
                     }
@@ -1435,6 +1459,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 radii,
                 border_width,
                 smooth,
+                alpha,
             } => {
                 crate::vector::draw_smooth_rounded_rect(
                     target,
@@ -1446,6 +1471,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     radii,
                     border_width,
                     smooth,
+                    alpha,
                 );
             }
             PaintCmd::StaticPath { .. } | PaintCmd::PathRun { .. }
@@ -2230,8 +2256,9 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
             PaintCmd::RadialGradient {
                 inner_alpha,
                 outer_alpha,
-                corner_radius,
                 ring_width,
+                shape_flags,
+                radii,
                 center_dx,
                 center_dy,
                 radius_px,
@@ -2244,7 +2271,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     target,
                     band_rect,
                     rect,
-                    clip,
+                    clip.to_rect(),
                     center_dx,
                     center_dy,
                     radius_px,
@@ -2252,16 +2279,49 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     outer_color,
                     inner_alpha,
                     outer_alpha,
-                    corner_radius,
+                    radii,
                     ring_width,
+                    shape_flags,
+                );
+            }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::PathRadial {
+                alphas,
+                ring_flags,
+                rule,
+                center_dx,
+                center_dy,
+                radius_px,
+                inner_color,
+                outer_color,
+                clip,
+                path,
+                rect,
+            } => {
+                crate::vector::draw_path_radial(
+                    target,
+                    band_rect,
+                    rect,
+                    clip.to_rect(),
+                    path,
+                    rule,
+                    center_dx,
+                    center_dy,
+                    radius_px,
+                    inner_color,
+                    outer_color,
+                    alphas & 0x0F,
+                    alphas >> 4,
+                    ring_flags & 0x7F,
+                    (ring_flags & 0x80) != 0,
                 );
             }
             #[cfg(feature = "surfaces")]
             PaintCmd::GradientBorder {
                 direction,
-                corner_radius,
                 border_width,
-                alpha,
+                alpha_flags,
+                radii,
                 start,
                 end,
                 rect,
@@ -2275,9 +2335,9 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     start,
                     end,
                     direction,
-                    corner_radius,
+                    radii,
                     border_width,
-                    alpha,
+                    alpha_flags,
                 );
             }
         }

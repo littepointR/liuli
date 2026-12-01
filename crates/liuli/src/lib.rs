@@ -50,8 +50,8 @@ pub mod prelude {
         rgb888_to_rgb565_trunc,
     };
     pub use liuli_core::composition::{
-        CornerRadii, FocusPart, FocusTarget, HitArea, Mask, Outline, PartBounds, ShadowSource,
-        SurfaceComposition, WidgetGeometry,
+        BodySilhouette, CornerRadii, FocusPart, FocusTarget, HitArea, Mask, Outline, PartBounds,
+        ShadowSource, SurfaceComposition, WidgetGeometry,
     };
     pub use liuli_core::damage::{DamageSet, PresentCost, RepairCost};
     pub use liuli_core::dither::{

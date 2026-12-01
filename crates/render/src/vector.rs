@@ -12,6 +12,7 @@ pub trait PixelSink {
     }
     fn put_opaque(&mut self, idx: usize, fg_raw: u16);
     fn blend_a4(&mut self, idx: usize, fg_raw: u16, cov: u8);
+    fn invert(&mut self, idx: usize);
 }
 
 impl PixelSink for &mut [u16] {
@@ -23,6 +24,11 @@ impl PixelSink for &mut [u16] {
     #[inline(always)]
     fn blend_a4(&mut self, idx: usize, fg_raw: u16, cov: u8) {
         self[idx] = blend_rgb565_a4_u16(fg_raw, self[idx], cov);
+    }
+
+    #[inline(always)]
+    fn invert(&mut self, idx: usize) {
+        self[idx] ^= 0xFFFF;
     }
 }
 
@@ -187,11 +193,7 @@ pub fn draw_line_alpha<S: PixelSink>(
     aa: bool,
     alpha: u8,
 ) {
-    let alpha = if cfg!(feature = "surfaces") {
-        alpha.min(15)
-    } else {
-        15
-    };
+    let alpha = alpha.min(15);
     if width == 0 || alpha == 0 {
         return;
     }
@@ -322,11 +324,7 @@ pub fn draw_circle_alpha<S: PixelSink>(
     border_width: u8,
     alpha: u8,
 ) {
-    let alpha = if cfg!(feature = "surfaces") {
-        alpha.min(15)
-    } else {
-        15
-    };
+    let alpha = alpha.min(15);
     let bw = if border_color.is_some() && border_width > 0 {
         i32::from(border_width).min(i32::from(radius) + 1)
     } else {
@@ -462,11 +460,7 @@ pub fn draw_arc_alpha<S: PixelSink>(
     color: Rgb565,
     alpha: u8,
 ) {
-    let alpha = if cfg!(feature = "surfaces") {
-        alpha.min(15)
-    } else {
-        15
-    };
+    let alpha = alpha.min(15);
     if width == 0 || sweep_deg == 0 || alpha == 0 {
         return;
     }
@@ -693,8 +687,14 @@ pub fn draw_smooth_rounded_rect<S: PixelSink>(
     radii: [u8; 4],
     border_width: u8,
     smooth: bool,
+    alpha: u8,
 ) {
-    let bw = if border_color.is_some() && border_width > 0 {
+    if alpha == 0 {
+        return;
+    }
+    let is_invert = alpha == liuli_core::paint::INVERT_ALPHA;
+    let ga = if is_invert { 15 } else { alpha.min(15) };
+    let bw = if !is_invert && border_color.is_some() && border_width > 0 {
         border_width
     } else {
         0
@@ -734,8 +734,18 @@ pub fn draw_smooth_rounded_rect<S: PixelSink>(
             if in_y_core && gx >= core_x0 && gx < core_x1 {
                 let span_end = core_x1.min(end_x);
                 if let Some(fcol) = fill_raw {
-                    for x in gx..span_end {
-                        sink.put_opaque(row_off + (x - buf_rect.x) as usize, fcol);
+                    if is_invert {
+                        for x in gx..span_end {
+                            sink.invert(row_off + (x - buf_rect.x) as usize);
+                        }
+                    } else if ga >= 15 {
+                        for x in gx..span_end {
+                            sink.put_opaque(row_off + (x - buf_rect.x) as usize, fcol);
+                        }
+                    } else {
+                        for x in gx..span_end {
+                            emit_px(sink, row_off + (x - buf_rect.x) as usize, fcol, ga);
+                        }
                     }
                 }
                 gx = span_end;
@@ -745,31 +755,44 @@ pub fn draw_smooth_rounded_rect<S: PixelSink>(
             let cov_outer = liuli_core::composition::smooth_rounded_coverage(rect, cr, smooth, p);
             if cov_outer != 0 {
                 let idx = row_off + (gx - buf_rect.x) as usize;
-                match (fill_raw, border_raw) {
-                    (Some(fcol), Some(bcol)) => {
-                        let cov_inner = liuli_core::composition::smooth_rounded_coverage(
-                            inner_rect, inner_cr, smooth, p,
-                        );
-                        if cov_inner >= 15 {
-                            sink.put_opaque(idx, fcol);
-                        } else if cov_inner == 0 {
-                            emit_px(sink, idx, bcol, cov_outer);
+                if is_invert {
+                    if cov_outer >= 8 {
+                        sink.invert(idx);
+                    }
+                } else {
+                    let scale = |c: u8| {
+                        if ga >= 15 {
+                            c
                         } else {
-                            let b_frac = ((cov_outer.saturating_sub(cov_inner) as u16) * 15
-                                / u16::from(cov_outer))
-                                as u8;
-                            let mixed = blend_rgb565_a4_u16(bcol, fcol, b_frac);
-                            emit_px(sink, idx, mixed, cov_outer);
+                            liuli_core::composition::mul_a4(c, ga)
                         }
+                    };
+                    match (fill_raw, border_raw) {
+                        (Some(fcol), Some(bcol)) => {
+                            let cov_inner = liuli_core::composition::smooth_rounded_coverage(
+                                inner_rect, inner_cr, smooth, p,
+                            );
+                            if cov_inner >= 15 {
+                                emit_px(sink, idx, fcol, ga);
+                            } else if cov_inner == 0 {
+                                emit_px(sink, idx, bcol, scale(cov_outer));
+                            } else {
+                                let b_frac = ((cov_outer.saturating_sub(cov_inner) as u16) * 15
+                                    / u16::from(cov_outer))
+                                    as u8;
+                                let mixed = blend_rgb565_a4_u16(bcol, fcol, b_frac);
+                                emit_px(sink, idx, mixed, scale(cov_outer));
+                            }
+                        }
+                        (Some(fcol), None) => emit_px(sink, idx, fcol, scale(cov_outer)),
+                        (None, Some(bcol)) => {
+                            let cov_inner = liuli_core::composition::smooth_rounded_coverage(
+                                inner_rect, inner_cr, smooth, p,
+                            );
+                            emit_px(sink, idx, bcol, scale(cov_outer.saturating_sub(cov_inner)));
+                        }
+                        (None, None) => {}
                     }
-                    (Some(fcol), None) => emit_px(sink, idx, fcol, cov_outer),
-                    (None, Some(bcol)) => {
-                        let cov_inner = liuli_core::composition::smooth_rounded_coverage(
-                            inner_rect, inner_cr, smooth, p,
-                        );
-                        emit_px(sink, idx, bcol, cov_outer.saturating_sub(cov_inner));
-                    }
-                    (None, None) => {}
                 }
             }
             gx += 1;
@@ -792,13 +815,15 @@ pub fn draw_radial_gradient<S: PixelSink + ?Sized>(
     outer_color: Rgb565,
     inner_alpha: u8,
     outer_alpha: u8,
-    corner_radius: u8,
+    radii: [u8; 4],
     ring_width: u8,
+    shape_flags: u8,
 ) {
     let eff = rect.intersect(clip).intersect(buf_rect);
     if eff.is_empty() {
         return;
     }
+    let cr = liuli_core::composition::CornerRadii::new(radii[0], radii[1], radii[2], radii[3]);
     let phase = if sink.local_gradient_phase() {
         rect.top_left()
     } else {
@@ -810,7 +835,7 @@ pub fn draw_radial_gradient<S: PixelSink + ?Sized>(
         let dst_row = (y - buf_rect.y) as usize * stride;
         for px in 0..eff.w {
             let x = eff.x + px as i32;
-            if let Some((raw, a)) = liuli_core::composition::eval_radial_gradient_pixel(
+            if let Some((raw, a)) = liuli_core::composition::eval_radial_gradient_silhouette(
                 rect,
                 center_dx,
                 center_dy,
@@ -819,12 +844,98 @@ pub fn draw_radial_gradient<S: PixelSink + ?Sized>(
                 outer_color,
                 inner_alpha,
                 outer_alpha,
-                corner_radius,
+                cr,
                 ring_width,
+                shape_flags,
                 phase,
                 Point::new(x, y),
             ) {
                 emit_px(sink, dst_row + (x - buf_rect.x) as usize, raw, a);
+            }
+        }
+    }
+}
+
+/// Rasterize `PaintCmd::PathRadial` into `sink` using 32px stack coverage tiles.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub fn draw_path_radial<S: PixelSink + ?Sized>(
+    sink: &mut S,
+    buf_rect: Rect,
+    rect: Rect,
+    clip: Rect,
+    path: &'static liuli_core::path::Path<'static>,
+    rule: liuli_core::path::FillRule,
+    center_dx: i16,
+    center_dy: i16,
+    radius_px: u16,
+    inner_color: Rgb565,
+    outer_color: Rgb565,
+    inner_alpha: u8,
+    outer_alpha: u8,
+    ring_width: u8,
+    flat_disc: bool,
+) {
+    if !liuli_core::capacity::PATHS {
+        return;
+    }
+    let eff = rect.intersect(clip).intersect(buf_rect);
+    if eff.is_empty() {
+        return;
+    }
+    let phase = if sink.local_gradient_phase() {
+        rect.top_left()
+    } else {
+        Point::zero()
+    };
+    let stride = buf_rect.w as usize;
+    for row in 0..eff.h {
+        let y = eff.y + row as i32;
+        let dst_row = (y - buf_rect.y) as usize * stride;
+        for tile in (0..eff.w).step_by(32) {
+            let x = eff.x + tile as i32;
+            let n = (eff.w - tile).min(32) as usize;
+            let mut cov = [0u8; 32];
+            if ring_width > 0 {
+                liuli_core::path_ring::coverage_span(
+                    *path,
+                    rule,
+                    rect,
+                    Point::new(x, y),
+                    0,
+                    -(ring_width.min(7) as i8),
+                    &mut cov[..n],
+                );
+            } else {
+                liuli_core::path::coverage_span(
+                    liuli_core::path::EdgeIter::from_slice(path.edges),
+                    rect,
+                    Point::new(x, y),
+                    liuli_core::path::PathPaint::Fill(rule),
+                    &mut cov[..n],
+                );
+            }
+            for (i, &c) in cov[..n].iter().enumerate() {
+                if c == 0 {
+                    continue;
+                }
+                let px = x + i as i32;
+                if let Some((raw, a)) = liuli_core::composition::eval_radial_core(
+                    rect,
+                    center_dx,
+                    center_dy,
+                    radius_px,
+                    inner_color,
+                    outer_color,
+                    inner_alpha,
+                    outer_alpha,
+                    flat_disc,
+                    c,
+                    phase,
+                    Point::new(px, y),
+                ) {
+                    emit_px(sink, dst_row + (px - buf_rect.x) as usize, raw, a);
+                }
             }
         }
     }
@@ -841,38 +952,62 @@ pub fn draw_gradient_border<S: PixelSink + ?Sized>(
     start: Rgb565,
     end: Rgb565,
     direction: u8,
-    corner_radius: u8,
+    radii: [u8; 4],
     border_width: u8,
-    alpha: u8,
+    alpha_flags: u8,
 ) {
+    let alpha = alpha_flags & 0x0F;
+    let smooth = (alpha_flags & 0x10) != 0;
+    let wide_capsule = (alpha_flags & 0x20) != 0;
     let eff = rect.intersect(clip).intersect(buf_rect);
-    if eff.is_empty() {
+    if eff.is_empty() || alpha == 0 || border_width == 0 {
         return;
     }
+    let cr = liuli_core::composition::CornerRadii::new(radii[0], radii[1], radii[2], radii[3]);
     let phase = if sink.local_gradient_phase() {
         rect.top_left()
     } else {
         Point::zero()
     };
     let stride = buf_rect.w as usize;
+    let max_r = if wide_capsule {
+        (rect.w.min(rect.h) / 2) as i32
+    } else {
+        i32::from(cr.max())
+            .min((rect.w / 2) as i32)
+            .min((rect.h / 2) as i32)
+    };
+    let hole_x0 = rect.x + max_r.max(i32::from(border_width));
+    let hole_x1 = rect.x + rect.w as i32 - max_r.max(i32::from(border_width));
+    let hole_y0 = rect.y + i32::from(border_width);
+    let hole_y1 = rect.y + rect.h as i32 - i32::from(border_width);
     for py in 0..eff.h {
         let y = eff.y + py as i32;
         let dst_row = (y - buf_rect.y) as usize * stride;
-        for px in 0..eff.w {
-            let x = eff.x + px as i32;
-            if let Some((raw, a)) = liuli_core::composition::eval_gradient_border_pixel(
+        let in_hole_y = y >= hole_y0 && y < hole_y1;
+        let mut x = eff.x;
+        let end_x = eff.x + eff.w as i32;
+        while x < end_x {
+            if in_hole_y && x >= hole_x0 && x < hole_x1 {
+                x = hole_x1.min(end_x);
+                continue;
+            }
+            if let Some((raw, a)) = liuli_core::composition::eval_gradient_border_silhouette(
                 rect,
                 start,
                 end,
                 direction,
-                corner_radius,
+                cr,
                 border_width,
                 alpha,
+                smooth,
+                wide_capsule,
                 phase,
                 Point::new(x, y),
             ) {
                 emit_px(sink, dst_row + (x - buf_rect.x) as usize, raw, a);
             }
+            x += 1;
         }
     }
 }

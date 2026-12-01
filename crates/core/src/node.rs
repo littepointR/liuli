@@ -220,6 +220,41 @@ pub struct RetainedNode {
 }
 
 impl RetainedNode {
+    pub(crate) fn static_silhouette(
+        &self,
+        part: &crate::part_style::WidgetPartStyle,
+        composition: Option<&crate::composition::SurfaceComposition>,
+    ) -> crate::composition::BodySilhouette {
+        use crate::composition::{BodySilhouette, Outline, body_outline};
+        let outline = body_outline(self.props.geometry, composition);
+        let (bounds, base_radius) = outline.bounds_and_radius(self.layout_rect, self.props.radius);
+        #[cfg(feature = "surfaces")]
+        let explicit = part.corner_radii();
+        #[cfg(not(feature = "surfaces"))]
+        let explicit = {
+            let _ = part;
+            None
+        };
+        let corners = explicit.or(match outline {
+            Outline::Corners(c) => Some(c),
+            _ => None,
+        });
+        let radius = if let Some(c) = corners {
+            u32::from(c.max()).min(bounds.w.min(bounds.h) / 2)
+        } else {
+            base_radius
+        };
+        let smooth = self.props.smooth_corners()
+            || matches!(outline, Outline::SmoothSurface | Outline::SmoothRounded(_));
+        BodySilhouette {
+            bounds,
+            outline,
+            radius,
+            corners,
+            smooth,
+        }
+    }
+
     pub(crate) fn focus_outline(
         &self,
         part: &crate::part_style::WidgetPartStyle,
@@ -227,25 +262,35 @@ impl RetainedNode {
         clip: Rect,
     ) -> crate::composition::FocusOutline {
         use crate::composition::{FocusOutline, FocusTarget, body_outline};
-        let (rect, shape) = match self.props.geometry.map(|g| g.focus) {
-            Some(FocusTarget::Part(f)) => (f.bounds.resolve(self.layout_rect, part), f.outline),
-            _ => (
-                self.layout_rect,
-                body_outline(self.props.geometry, style.composition),
-            ),
-        };
         let clip = if style.layer().is_some_and(|l| l.projection.0 != 0) {
             clip.intersect(self.layout_rect)
         } else {
             clip
         };
-        FocusOutline::resolve(
-            shape,
-            rect,
-            self.props.radius,
-            self.props.focus_ring(),
-            clip,
-        )
+        match self.props.geometry.map(|g| g.focus) {
+            Some(FocusTarget::Part(f)) => FocusOutline::resolve(
+                f.outline,
+                f.bounds.resolve(self.layout_rect, part),
+                self.props.radius,
+                self.props.focus_ring(),
+                clip,
+            ),
+            _ => {
+                #[cfg(feature = "surfaces")]
+                let explicit = part.corner_radii();
+                #[cfg(not(feature = "surfaces"))]
+                let explicit = None;
+                FocusOutline::resolve_with_radii(
+                    body_outline(self.props.geometry, style.composition),
+                    self.layout_rect,
+                    self.props.radius,
+                    explicit,
+                    self.props.smooth_corners(),
+                    self.props.focus_ring(),
+                    clip,
+                )
+            }
+        }
     }
     pub const EMPTY: Self = Self {
         occupied: false,

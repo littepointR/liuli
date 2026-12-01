@@ -2698,7 +2698,7 @@ fn pointer_hits_slot(tree: &RetainedTree, slot: u16, pos: Point) -> bool {
     {
         let slop = u32::from(tree.layout_extras.hit_slop(slot as usize));
         if slop > 0
-            && let Some(p) = tree.local_point(slot, pos)
+            && let Some(p) = tree.hit_point_slop(slot, pos, slop)
         {
             return n
                 .layout_rect
@@ -3063,7 +3063,7 @@ pub fn hit_test_in_scope(tree: &RetainedTree, scope_root: u16, pos: Point) -> Op
         {
             let slop = u32::from(tree.layout_extras.hit_slop(slot));
             if slop > 0
-                && let Some(p) = tree.local_point(slot as u16, pos)
+                && let Some(p) = tree.hit_point_slop(slot as u16, pos, slop)
                 && n.layout_rect
                     .expand(slop)
                     .intersect(n.clip_rect)

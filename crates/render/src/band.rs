@@ -150,6 +150,11 @@ impl crate::vector::PixelSink for BandTarget<'_> {
     fn blend_a4(&mut self, idx: usize, fg_raw: u16, cov: u8) {
         self.blend_pixel_a4(idx, fg_raw, cov);
     }
+
+    #[inline(always)]
+    fn invert(&mut self, idx: usize) {
+        self.words[idx] ^= 0xFFFF;
+    }
 }
 
 impl OriginDimensions for BandTarget<'_> {

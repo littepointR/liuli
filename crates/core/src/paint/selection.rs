@@ -390,6 +390,27 @@ pub(super) fn paint_selection(
     {
         return Ok(());
     }
+    if part.indicator_radius().is_none()
+        && part.indicator_layout().span == crate::part_style::IndicatorSpan::Control
+        && matches!(
+            part.indicator_layout().shape,
+            IndicatorShape::Fill | IndicatorShape::Invert
+        )
+    {
+        let inset = u32::from(part.indicator_inset().unwrap_or(0));
+        let sil = super::resolve_node_silhouette(
+            ctx.node,
+            ctx.composition,
+            part,
+            ctx.anims,
+            ctx.state.focused,
+        )
+        .inset_xy(inset, inset);
+        if alpha == 15 {
+            return super::emit_silhouette_surface(out, sil, shape, clip, Some(color), None, 0);
+        }
+        return super::emit_silhouette_overlay(out, sil, shape, clip, color, alpha);
+    }
     emit_indicator(
         out,
         shape,
@@ -417,24 +438,28 @@ fn tab_surface(
         return Ok(());
     }
     let state_bg = resolve_state_bg(node, part, root_bg);
+    let sil = super::resolve_node_silhouette(node, composition, part, anims, is_focused_ring);
     let shape = part.indicator_layout().shape;
-    if shape == IndicatorShape::Fill
-        && part.corner_radii().is_none()
-        && node
-            .props
-            .geometry
-            .is_none_or(|g| g.outline == crate::composition::Outline::Surface)
-        && composition.is_none()
-    {
-        super::emit_surface(node, None, part, None, anims, is_focused_ring, out)?;
+    if shape == IndicatorShape::Fill {
+        super::emit_surface(node, composition, part, None, anims, is_focused_ring, out)?;
         if let Some(bg_color) = state_bg {
-            let fill_rect = part.indicator_layout().bounds(
-                rect,
-                content_bounds,
-                part.indicator_inset().unwrap_or(0),
-            );
-            let fill_radius = part.indicator_radius().unwrap_or(node.props.radius);
-            emit_indicator(out, fill_rect, clip, bg_color, fill_radius, 15)?;
+            let inset = part.indicator_inset().unwrap_or(0);
+            let fill_rect = part.indicator_layout().bounds(rect, content_bounds, inset);
+            let mut fill_sil = sil.inset_xy(u32::from(inset), u32::from(inset));
+            if let Some(ir) = part.indicator_radius() {
+                fill_sil.radius = u32::from(ir);
+                fill_sil.corners = None;
+                fill_sil.smooth = false;
+            }
+            super::emit_silhouette_surface(
+                out,
+                fill_sil,
+                fill_rect,
+                clip,
+                Some(bg_color),
+                None,
+                0,
+            )?;
         }
     } else if shape == IndicatorShape::Invert {
         super::emit_surface(node, composition, part, None, anims, is_focused_ring, out)?;
@@ -465,16 +490,20 @@ fn tab_surface(
     }
     let divider = u32::from(part.track_thickness().unwrap_or(1)).min(rect.h);
     if divider > 0 {
-        out.push(PaintCmd::FillRect {
-            rect: Rect::new(
-                rect.x,
-                rect.bottom64() as i32 - divider as i32,
-                rect.w,
-                divider,
-            ),
-            clip,
-            color: part.track_color().unwrap_or(node.props.overlay_color),
-        })?;
+        let (in_l, in_r) = sil.bottom_chord_insets(divider);
+        let div_w = rect.w.saturating_sub(in_l.saturating_add(in_r));
+        if div_w > 0 {
+            out.push(PaintCmd::FillRect {
+                rect: Rect::new(
+                    rect.x.saturating_add_unsigned(in_l),
+                    rect.bottom64() as i32 - divider as i32,
+                    div_w,
+                    divider,
+                ),
+                clip,
+                color: part.track_color().unwrap_or(node.props.overlay_color),
+            })?;
+        }
     }
     Ok(())
 }

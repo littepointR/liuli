@@ -19,17 +19,11 @@ pub(crate) fn draw_path(
     color: Rgb565,
     global_alpha: u8,
 ) {
-    if !liuli_core::capacity::PATHS {
+    if !liuli_core::capacity::PATHS || global_alpha == 0 {
         return;
     }
-    let ga = if cfg!(feature = "surfaces") {
-        global_alpha.min(15)
-    } else {
-        15
-    };
-    if ga == 0 {
-        return;
-    }
+    let is_invert = global_alpha == liuli_core::paint::INVERT_ALPHA;
+    let ga = if is_invert { 15 } else { global_alpha.min(15) };
     let band = target.band_rect();
     let area = band.intersect(clip).intersect(rect);
     let raw = rgb565_to_u16(color);
@@ -47,6 +41,15 @@ pub(crate) fn draw_path(
                 &mut alpha[..n],
             );
             let start = (y - band.y) as usize * band.w as usize + (x - band.x) as usize;
+            if is_invert {
+                let words = target.words_mut();
+                for (i, &cov) in alpha[..n].iter().enumerate() {
+                    if cov >= 8 {
+                        words[start + i] ^= 0xFFFF;
+                    }
+                }
+                continue;
+            }
             let mut i = 0;
             while i < n {
                 let cov = if ga == 15 {

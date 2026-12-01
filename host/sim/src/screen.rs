@@ -81,6 +81,11 @@ impl liuli::render::vector::PixelSink for MemoryScreen {
     fn blend_a4(&mut self, idx: usize, fg_raw: u16, cov: u8) {
         self.blend_pixel_a4(idx, fg_raw, cov);
     }
+
+    #[inline(always)]
+    fn invert(&mut self, idx: usize) {
+        self.pixels[idx] ^= 0xFFFF;
+    }
 }
 
 impl MemoryScreen {
@@ -500,24 +505,28 @@ fn reference_path<'a>(
     if global_alpha == 0 {
         return;
     }
-    let ga = global_alpha.min(15);
+    let is_invert = global_alpha == liuli::core::paint::INVERT_ALPHA;
+    let ga = if is_invert { 15 } else { global_alpha.min(15) };
     let area = rect
         .intersect(clip)
         .intersect(Rect::new(0, 0, screen.w, screen.h));
     for y in area.y..area.bottom64() as i32 {
         for x in area.x..area.right64() as i32 {
             let cov = liuli::core::path::coverage(edges.clone(), rect, Point::new(x, y), paint);
+            let idx = y as usize * screen.w as usize + x as usize;
+            if is_invert {
+                if cov >= 8 {
+                    screen.pixels[idx] ^= 0xFFFF;
+                }
+                continue;
+            }
             let a = if ga == 15 {
                 cov
             } else {
                 liuli::core::composition::mul_a4(cov, ga)
             };
             if a != 0 {
-                screen.blend_pixel_a4(
-                    y as usize * screen.w as usize + x as usize,
-                    color.into_storage(),
-                    a,
-                )
+                screen.blend_pixel_a4(idx, color.into_storage(), a)
             }
         }
     }
@@ -659,7 +668,13 @@ fn reference_range_with_source<S: SimTextSource>(
                 radius,
                 width,
                 color,
+                alpha,
             } => {
+                if alpha == 0 {
+                    continue;
+                }
+                let is_invert = alpha == liuli::core::paint::INVERT_ALPHA;
+                let ga = if is_invert { 15 } else { alpha.min(15) };
                 let area = rect.intersect(clip).intersect(full);
                 for y in area.y..area.bottom64() as i32 {
                     for x in area.x..area.right64() as i32 {
@@ -669,12 +684,20 @@ fn reference_range_with_source<S: SimTextSource>(
                             width,
                             Point::new(x, y),
                         );
-                        if a != 0 {
-                            screen.blend_pixel_a4(
-                                y as usize * stride + x as usize,
-                                color.into_storage(),
-                                a,
-                            )
+                        let idx = y as usize * stride + x as usize;
+                        if is_invert {
+                            if a >= 8 {
+                                screen.pixels[idx] ^= 0xFFFF;
+                            }
+                        } else {
+                            let eff_a = if ga >= 15 {
+                                a
+                            } else {
+                                liuli::core::composition::mul_a4(a, ga)
+                            };
+                            if eff_a != 0 {
+                                screen.blend_pixel_a4(idx, color.into_storage(), eff_a)
+                            }
                         }
                     }
                 }
@@ -687,6 +710,7 @@ fn reference_range_with_source<S: SimTextSource>(
                 radii,
                 border_width,
                 smooth,
+                alpha,
             } => {
                 liuli::render::vector::draw_smooth_rounded_rect(
                     &mut screen,
@@ -698,6 +722,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     radii,
                     border_width,
                     smooth,
+                    alpha,
                 );
             }
             PaintCmd::StaticPath {
@@ -1831,8 +1856,9 @@ fn reference_range_with_source<S: SimTextSource>(
             PaintCmd::RadialGradient {
                 inner_alpha,
                 outer_alpha,
-                corner_radius,
                 ring_width,
+                shape_flags,
+                radii,
                 center_dx,
                 center_dy,
                 radius_px,
@@ -1845,7 +1871,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     &mut screen,
                     full,
                     rect,
-                    clip,
+                    clip.to_rect(),
                     center_dx,
                     center_dy,
                     radius_px,
@@ -1853,15 +1879,47 @@ fn reference_range_with_source<S: SimTextSource>(
                     outer_color,
                     inner_alpha,
                     outer_alpha,
-                    corner_radius,
+                    radii,
                     ring_width,
+                    shape_flags,
+                );
+            }
+            PaintCmd::PathRadial {
+                alphas,
+                ring_flags,
+                rule,
+                center_dx,
+                center_dy,
+                radius_px,
+                inner_color,
+                outer_color,
+                clip,
+                path,
+                rect,
+            } => {
+                liuli::render::vector::draw_path_radial(
+                    &mut screen,
+                    full,
+                    rect,
+                    clip.to_rect(),
+                    path,
+                    rule,
+                    center_dx,
+                    center_dy,
+                    radius_px,
+                    inner_color,
+                    outer_color,
+                    alphas & 0x0F,
+                    alphas >> 4,
+                    ring_flags & 0x7F,
+                    (ring_flags & 0x80) != 0,
                 );
             }
             PaintCmd::GradientBorder {
                 direction,
-                corner_radius,
                 border_width,
-                alpha,
+                alpha_flags,
+                radii,
                 start,
                 end,
                 rect,
@@ -1875,9 +1933,9 @@ fn reference_range_with_source<S: SimTextSource>(
                     start,
                     end,
                     direction,
-                    corner_radius,
+                    radii,
                     border_width,
-                    alpha,
+                    alpha_flags,
                 );
             }
             PaintCmd::BitMatrix {

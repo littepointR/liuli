@@ -26,7 +26,7 @@ impl RasterStage {
             OutlineShadow { .. } | Shadow { .. } | WideRoundShadow { .. } => Self::Shadow,
             GradientRect { .. } => Self::Gradient,
             #[cfg(feature = "surfaces")]
-            GradientBorder { .. } | RadialGradient { .. } => Self::Gradient,
+            GradientBorder { .. } | RadialGradient { .. } | PathRadial { .. } => Self::Gradient,
             _ => Self::Flat,
         }
     }

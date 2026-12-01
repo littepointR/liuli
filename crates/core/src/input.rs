@@ -1144,8 +1144,18 @@ mod tests {
             InputSpec::PAN_Y,
             InputSpec::HANDLE_Y,
         ];
+        let has_mode = cfg!(any(
+            feature = "overlays",
+            feature = "surfaces",
+            feature = "interactions"
+        ));
+        let has_ext_font = crate::capacity::FONT_SLOTS > 4;
+        let max_size = if has_mode || has_ext_font { 88 } else { 80 };
         let base_size = core::mem::size_of::<StoredProps>();
-        assert!(base_size <= 80);
+        assert!(
+            base_size <= max_size,
+            "StoredProps size {base_size} exceeds {max_size}"
+        );
 
         for spec in presets {
             for seg in [1u8, 2, 3, 4, 7, 8, 16] {

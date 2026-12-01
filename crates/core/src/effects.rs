@@ -957,23 +957,35 @@ impl RetainedTree {
     }
     /// Pixel in the layout coordinates of a node, including its ancestor projections.
     pub fn local_point(&self, slot: u16, point: Point) -> Option<Point> {
-        self.map_point(slot, point, false)
+        self.map_point(slot, point, false, 0)
     }
     pub(crate) fn hit_point(&self, slot: u16, point: Point) -> Option<Point> {
-        self.map_point(slot, point, true)
+        self.map_point(slot, point, true, 0)
     }
-    fn map_point(&self, slot: u16, point: Point, for_hit: bool) -> Option<Point> {
-        use crate::composition::{HitArea, body_outline};
+    #[cfg(feature = "interactions")]
+    pub(crate) fn hit_point_slop(&self, slot: u16, point: Point, slop: u32) -> Option<Point> {
+        self.map_point(slot, point, true, slop)
+    }
+    fn map_point(&self, slot: u16, point: Point, for_hit: bool, leaf_slop: u32) -> Option<Point> {
+        use crate::composition::HitArea;
         if self.effects.is_empty() {
             if for_hit {
                 let mut current = Some(slot);
                 while let Some(index) = current {
-                    let n = &self.nodes[usize::from(index)];
+                    let slot_idx = usize::from(index);
+                    let n = &self.nodes[slot_idx];
                     if let Some(g) = n.props.geometry
                         && g.hit == HitArea::Outline
-                        && g.outline.coverage(n.layout_rect, n.props.radius, point) < 8
                     {
-                        return None;
+                        let sil = n.static_silhouette(self.part_styles.get(slot_idx), None);
+                        let eff_sil = if index == slot && leaf_slop > 0 {
+                            sil.expand(leaf_slop)
+                        } else {
+                            sil
+                        };
+                        if eff_sil.coverage(point) < 8 {
+                            return None;
+                        }
                     }
                     current = n.parent.get_u16();
                 }
@@ -999,20 +1011,35 @@ impl RetainedTree {
                 }
                 p = layer.unproject(n.layout_rect, p)?;
             }
+            #[cfg(feature = "surfaces")]
+            if for_hit && effect.reveal.is_some_and(|(_, _, r)| r == 0) {
+                return None;
+            }
+            if for_hit
+                && effect.composition.is_some_and(|c| {
+                    matches!(
+                        c.mask,
+                        crate::composition::Mask::Circular { radius_px: 0, .. }
+                    )
+                })
+            {
+                return None;
+            }
             let outline_hit = match n.props.geometry.map(|g| g.hit) {
                 Some(HitArea::Bounds) => false,
                 Some(HitArea::Outline) => true,
                 _ => effect.composition.is_some_and(|c| c.hit_outline),
             };
-            if for_hit
-                && outline_hit
-                && body_outline(n.props.geometry, effect.composition).coverage(
-                    n.layout_rect,
-                    n.props.radius,
-                    p,
-                ) < 8
-            {
-                return None;
+            if for_hit && outline_hit {
+                let sil = n.static_silhouette(self.part_styles.get(slot_idx), effect.composition);
+                let eff_sil = if index == slot && leaf_slop > 0 {
+                    sil.expand(leaf_slop)
+                } else {
+                    sil
+                };
+                if eff_sil.coverage(p) < 8 {
+                    return None;
+                }
             }
         }
         Some(p)
