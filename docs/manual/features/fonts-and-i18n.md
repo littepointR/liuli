@@ -46,7 +46,7 @@ let msg_ref = ui.text_fmt(format_args!("{}", format_template(raw, &[&count])))?;
 let field = TextField::new(
     text,
     fonts,
-    FieldStyle { width: 240, height: 48, px: 18, foreground: fg, background: bg },
+    FieldStyle { width: 240, height: 48, px: 18, foreground: fg },
     128,
 )?;
 ```
@@ -70,4 +70,4 @@ let props = NodeProps::new()
 | `EllipsisMode` / `WrapMode` / `fit_font` | 省略位置、折行模式与单行降字号适配 | 支持首/中/尾省略、`WrapMode::None`、缺 `…` 时退化 `"..."` |
 | `BlockCache` / `StreamingFont` / `ReadAt` | 外部 SPI Flash / SD 卡分页流式字体读取 | 建议配 `8 × 512 B` 缓存块消除重复 IO |
 | `LocaleTable` / `TextKey` / `LocaleId` | 静态零堆多语言表与模板插槽 | 规范详情见 [LF4 字库格式](../../font-format.md) |
-| `TextField` / `ShapingFont` / `shape_paragraph_wrapped` | 阿拉伯文连字、BiDi 与天城文多行塑形 | 仅在启用 `complex-text` 时参与链接 |
+| `TextField` / `ShapingFont` / `ShapedFontSet` / `shape_paragraph_wrapped` | 阿拉伯文连字、BiDi 与天城文多行塑形 | 仅在启用 `complex-text` 时参与链接 |

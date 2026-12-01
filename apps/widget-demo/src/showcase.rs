@@ -1243,6 +1243,8 @@ impl ShowcaseModel {
     }
 
     fn start_reveal(&mut self, now: InstantMs) {
+        #[cfg(feature = "enhanced")]
+        self.apply_theme_to_shaped();
         if !self.effective_reduced() && self.tab == ShowcaseTab::Themes {
             self.reveal_anim.play(now, Timing::once(self.scale_ms(320)));
         }
@@ -1261,6 +1263,20 @@ impl ShowcaseModel {
         self.shaped = Some(alloc::sync::Arc::new(crate::pages::shaped_field(
             theme, text,
         )));
+    }
+
+    #[cfg(feature = "enhanced")]
+    fn apply_theme_to_shaped(&mut self) {
+        let fg = self.theme().text;
+        if let Some(ref mut arc_field) = self.shaped
+            && arc_field.style().foreground != fg
+        {
+            if let Some(field) = alloc::sync::Arc::get_mut(arc_field) {
+                field.set_foreground(fg);
+            } else {
+                self.refresh_script(self.theme());
+            }
+        }
     }
 
     pub(crate) fn image_rev(&self) -> u32 {
@@ -2216,9 +2232,19 @@ impl App for ShowcaseApp {
     }
 
     fn accepts_text(model: &Self::Model, key: Key) -> bool {
-        model.tab == ShowcaseTab::Inputs
-            && ((model.input_sub == InputSub::Keyboard && key == Key(740))
-                || (model.input_sub == InputSub::Pickers && key == Key(240)))
+        if model.tab != ShowcaseTab::Inputs {
+            return false;
+        }
+        if (model.input_sub == InputSub::Keyboard && key == Key(740))
+            || (model.input_sub == InputSub::Pickers && key == Key(240))
+        {
+            return true;
+        }
+        #[cfg(feature = "enhanced")]
+        if model.input_sub == InputSub::Keyboard && key == Key(745) && model.shaped.is_some() {
+            return true;
+        }
+        false
     }
 
     fn update_text(
@@ -2233,6 +2259,22 @@ impl App for ShowcaseApp {
         if model.input_sub == InputSub::Keyboard && key == Key(740) {
             let changed = model.text_editor.apply(input);
             return Some(Self::update(model, ShowcaseMsg::ImeText(changed), now));
+        }
+        #[cfg(feature = "enhanced")]
+        if model.input_sub == InputSub::Keyboard && key == Key(745) {
+            let t = model.theme();
+            if let Some(ref mut arc_field) = model.shaped {
+                if alloc::sync::Arc::get_mut(arc_field).is_none() {
+                    model.refresh_script(t);
+                }
+                if let Some(ref mut fresh) = model.shaped
+                    && let Some(field) = alloc::sync::Arc::get_mut(fresh)
+                {
+                    let changed = field.apply(input).is_ok();
+                    return Some(Self::update(model, ShowcaseMsg::ImeText(changed), now));
+                }
+            }
+            return None;
         }
         if model.input_sub == InputSub::Pickers && key == Key(240) {
             let changed = model.editor.apply_text(input);
@@ -2321,7 +2363,9 @@ impl App for ShowcaseApp {
                 model.view_sub == ViewSub::CoordScroll && matches!(key.0, 531 | 534)
             }
             ShowcaseTab::Inputs => match model.input_sub {
-                InputSub::Keyboard => matches!(key.0, 740 | 741),
+                InputSub::Keyboard => {
+                    matches!(key.0, 740 | 741) || (cfg!(feature = "enhanced") && key.0 == 745)
+                }
                 InputSub::Pickers => matches!(key.0, 760 | 240),
                 InputSub::Structured => {
                     matches!(key.0, 772 | 773 | 775 | 776 | 777 | 779)
@@ -2433,6 +2477,22 @@ impl App for ShowcaseApp {
                         } else {
                             Change::Unchanged
                         }
+                    }
+                    #[cfg(feature = "enhanced")]
+                    745 if ev.phase == PointerPhase::Down => {
+                        let t = model.theme();
+                        if let Some(ref mut arc_field) = model.shaped {
+                            if alloc::sync::Arc::get_mut(arc_field).is_none() {
+                                model.refresh_script(t);
+                            }
+                            if let Some(ref mut fresh) = model.shaped
+                                && let Some(field) = alloc::sync::Arc::get_mut(fresh)
+                                && field.place_caret_at_x(ev.local.x)
+                            {
+                                return Change::View;
+                            }
+                        }
+                        Change::Unchanged
                     }
                     531 | 534 => {
                         let idx = usize::from(key.0 == 534);

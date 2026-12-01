@@ -816,6 +816,17 @@ pub trait FontProvider {
         FontCacheStats::default()
     }
     fn clear_caches(&self) {}
+    #[inline(always)]
+    fn visit_shaped_events(
+        &self,
+        _slot: FontId,
+        _text: &str,
+        _opts: crate::layout::TextLayoutOptions,
+        _style: crate::layout::ProviderLayoutStyle,
+        _on_event: &mut dyn FnMut(crate::layout::ProviderLayoutEvent),
+    ) -> Option<Result<liuli_core::layout::TextMeasureOut, Self::Error>> {
+        None
+    }
 }
 
 #[inline]

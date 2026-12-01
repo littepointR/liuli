@@ -158,7 +158,11 @@ fn build_keyboard_inner(
             NodeProps::new()
                 .width(Length::Fill(1))
                 .height(Length::Px(42))
-                .bg(theme.surface),
+                .bg(theme.surface)
+                .radius(theme.shape.radius_sm)
+                .border(theme.border, 1)
+                .focusable(true)
+                .clickable(true),
         )?;
         let field_rev = model
             .shaped
@@ -429,7 +433,11 @@ pub fn paint(
         #[cfg(feature = "enhanced")]
         745 => {
             if let Some(f) = &model.shaped {
-                f.paint(canvas)
+                f.paint_with(
+                    canvas,
+                    model.theme().text,
+                    canvas.state.focused && f.cursor_visible(),
+                )
             } else {
                 Ok(())
             }

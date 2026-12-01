@@ -40,6 +40,12 @@ enum Pixels<'a> {
         has_alpha4: bool,
     },
     MaskA4(&'a [u8]),
+    #[cfg(feature = "owned-images")]
+    TintedMaskA4 {
+        mask: &'a [u8],
+        color: u16,
+        perceptual: bool,
+    },
     Indexed4 {
         palette: &'a [u8],
         indices: &'a [u8],
@@ -346,10 +352,10 @@ impl<'a> BitmapView<'a> {
     #[inline]
     pub const fn has_alpha(&self) -> bool {
         self.chroma_key.is_some()
+            || self.is_alpha_mask()
             || matches!(
                 self.pixels,
                 Pixels::AlphaPlanar { .. }
-                    | Pixels::MaskA4(_)
                     | Pixels::Indexed4 {
                         alpha4: Some(_),
                         ..
@@ -372,7 +378,32 @@ impl<'a> BitmapView<'a> {
 
     #[inline]
     pub const fn is_alpha_mask(&self) -> bool {
-        matches!(self.pixels, Pixels::MaskA4(_))
+        #[cfg(feature = "owned-images")]
+        {
+            matches!(self.pixels, Pixels::MaskA4(_) | Pixels::TintedMaskA4 { .. })
+        }
+        #[cfg(not(feature = "owned-images"))]
+        {
+            matches!(self.pixels, Pixels::MaskA4(_))
+        }
+    }
+
+    #[inline]
+    pub const fn is_perceptual_mask(&self) -> bool {
+        #[cfg(feature = "owned-images")]
+        {
+            matches!(
+                self.pixels,
+                Pixels::TintedMaskA4 {
+                    perceptual: true,
+                    ..
+                }
+            )
+        }
+        #[cfg(not(feature = "owned-images"))]
+        {
+            false
+        }
     }
 
     #[inline]
@@ -619,6 +650,8 @@ impl<'a> BitmapView<'a> {
                 (rgb, a)
             }
             Pixels::MaskA4(mask) => (0xFFFF, read_nibble(mask, idx)?),
+            #[cfg(feature = "owned-images")]
+            Pixels::TintedMaskA4 { mask, color, .. } => (color, read_nibble(mask, idx)?),
             Pixels::Indexed4 {
                 palette,
                 indices,
@@ -651,7 +684,7 @@ impl<'a> BitmapView<'a> {
                 has_alpha4,
             } => RleRow::new(offsets, payload, ry, has_alpha4)?.at(rx)?,
         };
-        if !matches!(self.pixels, Pixels::MaskA4(_)) && self.chroma_key == Some(raw) {
+        if !self.is_alpha_mask() && self.chroma_key == Some(raw) {
             alpha = 0;
         }
         Some((raw, alpha))
@@ -1052,13 +1085,25 @@ mod tests {
     }
 }
 
-/// Owned immutable RGB565 pixels; a committed frame retains a reference until it is replaced.
+/// Owned immutable pixel buffer or tinted 4-bit alpha mask; a committed frame retains a reference until replaced.
+#[cfg(feature = "owned-images")]
+#[derive(Debug)]
+enum OwnedPixels {
+    Rgb565(alloc::boxed::Box<[u16]>),
+    MaskA4 {
+        mask: alloc::boxed::Box<[u8]>,
+        color: u16,
+        perceptual: bool,
+    },
+}
+
+/// Owned immutable RGB565 pixels or tinted 4-bit alpha mask; a committed frame retains a reference until it is replaced.
 #[cfg(feature = "owned-images")]
 #[derive(Debug)]
 pub struct OwnedBitmap {
     width: u16,
     height: u16,
-    pixels: alloc::boxed::Box<[u16]>,
+    pixels: OwnedPixels,
 }
 #[cfg(feature = "owned-images")]
 impl OwnedBitmap {
@@ -1067,9 +1112,32 @@ impl OwnedBitmap {
         Some(Self {
             width,
             height,
-            pixels,
+            pixels: OwnedPixels::Rgb565(pixels),
         })
     }
+
+    pub fn new_mask_a4(
+        width: u16,
+        height: u16,
+        color: crate::geometry::Rgb565,
+        perceptual: bool,
+        mask: alloc::boxed::Box<[u8]>,
+    ) -> Option<Self> {
+        let count = usize::from(width).checked_mul(usize::from(height))?;
+        if width == 0 || height == 0 || mask.len() != count.div_ceil(2) {
+            return None;
+        }
+        Some(Self {
+            width,
+            height,
+            pixels: OwnedPixels::MaskA4 {
+                mask,
+                color: crate::geometry::rgb565_to_u16(color),
+                perceptual,
+            },
+        })
+    }
+
     #[inline]
     pub fn width(&self) -> u16 {
         self.width
@@ -1080,9 +1148,43 @@ impl OwnedBitmap {
     }
     #[inline]
     pub fn pixels_mut(&mut self) -> &mut [u16] {
-        &mut self.pixels
+        match &mut self.pixels {
+            OwnedPixels::Rgb565(p) => p,
+            OwnedPixels::MaskA4 { .. } => &mut [],
+        }
+    }
+    #[inline]
+    pub fn mask_a4_mut(&mut self) -> Option<&mut [u8]> {
+        match &mut self.pixels {
+            OwnedPixels::MaskA4 { mask, .. } => Some(mask),
+            OwnedPixels::Rgb565(_) => None,
+        }
+    }
+    #[inline]
+    pub fn set_mask_style(&mut self, color: crate::geometry::Rgb565, perceptual: bool) {
+        if let OwnedPixels::MaskA4 {
+            color: dst_c,
+            perceptual: dst_p,
+            ..
+        } = &mut self.pixels
+        {
+            *dst_c = crate::geometry::rgb565_to_u16(color);
+            *dst_p = perceptual;
+        }
     }
     pub fn view(&self) -> BitmapView<'_> {
+        let pixels = match &self.pixels {
+            OwnedPixels::Rgb565(p) => Pixels::Native(p),
+            OwnedPixels::MaskA4 {
+                mask,
+                color,
+                perceptual,
+            } => Pixels::TintedMaskA4 {
+                mask,
+                color: *color,
+                perceptual: *perceptual,
+            },
+        };
         BitmapView {
             width: self.width,
             height: self.height,
@@ -1093,7 +1195,7 @@ impl OwnedBitmap {
             #[cfg(feature = "surfaces")]
             crop_y: 0,
             chroma_key: None,
-            pixels: Pixels::Native(&self.pixels),
+            pixels,
         }
     }
 }

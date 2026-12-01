@@ -1147,6 +1147,7 @@ fn reference_range_with_source<S: SimTextSource>(
                     source
                 };
                 let area = rect.intersect(draw_rect).intersect(clip).intersect(full);
+                let perceptual = src.is_perceptual_mask();
                 for py in 0..area.h {
                     for px in 0..area.w {
                         let x = area.x as i64 + i64::from(px);
@@ -1163,7 +1164,11 @@ fn reference_range_with_source<S: SimTextSource>(
                             if eff_alpha > 0 {
                                 let index = (y - i64::from(full.y)) as usize * stride
                                     + (x - i64::from(full.x)) as usize;
-                                screen.blend_pixel_a4(index, raw, eff_alpha);
+                                if perceptual {
+                                    blit_sim_a4_cov(&mut screen, index, raw, eff_alpha, true);
+                                } else {
+                                    screen.blend_pixel_a4(index, raw, eff_alpha);
+                                }
                             }
                         }
                     }

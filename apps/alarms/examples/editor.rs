@@ -104,7 +104,6 @@ fn main() -> Result<(), String> {
             height: 48,
             px: 24,
             foreground: Rgb565::new(31, 63, 31),
-            background: Rgb565::new(1, 4, 2),
         },
         256,
     )

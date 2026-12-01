@@ -1,4 +1,4 @@
-//! A single-line text field with immutable frame images and a bounded text budget.
+//! A lightweight single-line shaped text field stored as a transparent 4-bit coverage mask.
 use crate::{
     Editor, Glyph, ShapingFont,
     glyphs::{GlyphCache, GlyphError, raster_glyph},
@@ -8,14 +8,18 @@ use alloc::{string::String, sync::Arc, vec::Vec};
 use liuli_core::{
     bitmap::OwnedBitmap,
     capacity::BuildError,
-    geometry::{IntoStorage, Rect, Rgb565},
+    geometry::{Rect, Rgb565},
     input::TextInput,
     paint::WidgetCanvas,
+    time::{InstantMs, NextWakeup},
     view::TextGamma,
 };
-use liuli_text::{a4_pixel, blend_rgb565_a4_u16, gamma_remap_a4};
+use liuli_text::a4_pixel;
 use unicode_bidi::BidiInfo;
 use unicode_segmentation::UnicodeSegmentation;
+
+const BLINK_PERIOD_MS: u64 = 530;
+const GLYPH_CACHE_BYTES: usize = 16_384;
 
 #[derive(Clone, Copy)]
 pub struct FieldStyle {
@@ -23,8 +27,8 @@ pub struct FieldStyle {
     pub height: u16,
     pub px: u16,
     pub foreground: Rgb565,
-    pub background: Rgb565,
 }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldError {
     Size,
@@ -33,7 +37,6 @@ pub enum FieldError {
     NoFonts,
     Multiline,
 }
-const GLYPH_CACHE_BYTES: usize = 16_384;
 
 struct ShapedLine {
     text: String,
@@ -53,8 +56,14 @@ pub struct TextField<'a> {
     revision: u16,
     cache: GlyphCache,
     shaped: Option<ShapedLine>,
-    scratch: Vec<u16>,
+    mask_scratch: Vec<u8>,
+    caret_x: i32,
+    scroll: i32,
+    focused: bool,
+    cursor_visible: bool,
+    next_blink_ms: InstantMs,
 }
+
 impl<'a> TextField<'a> {
     pub fn new(
         text: String,
@@ -75,21 +84,22 @@ impl<'a> TextField<'a> {
         let gamma = TextGamma::Linear;
         let mut cache = GlyphCache::new(GLYPH_CACHE_BYTES);
         let mut shaped = None;
-        let mut scratch = Vec::new();
-        render_into_scratch(
+        let mut mask_scratch = Vec::new();
+        let (caret_x, scroll) = render_mask_scratch(
             &editor,
             &fonts,
             style,
-            gamma,
             &mut cache,
             &mut shaped,
-            &mut scratch,
+            &mut mask_scratch,
         )?;
         let image = Arc::new(
-            OwnedBitmap::new(
+            OwnedBitmap::new_mask_a4(
                 style.width,
                 style.height,
-                scratch.clone().into_boxed_slice(),
+                style.foreground,
+                gamma == TextGamma::Perceptual,
+                mask_scratch.clone().into_boxed_slice(),
             )
             .ok_or(FieldError::Size)?,
         );
@@ -103,27 +113,79 @@ impl<'a> TextField<'a> {
             revision: 0,
             cache,
             shaped,
-            scratch,
+            mask_scratch,
+            caret_x,
+            scroll,
+            focused: true,
+            cursor_visible: true,
+            next_blink_ms: InstantMs(BLINK_PERIOD_MS),
         })
     }
+
     pub fn editor(&self) -> &Editor {
         &self.editor
     }
+
     pub fn revision(&self) -> u16 {
         self.revision
     }
+
     pub fn gamma(&self) -> TextGamma {
         self.gamma
     }
+
     pub fn cache_hits(&self) -> u64 {
         self.cache.hits()
     }
+
     pub fn image(&self) -> &OwnedBitmap {
         &self.image
     }
+
     pub fn style(&self) -> FieldStyle {
         self.style
     }
+
+    #[inline]
+    pub fn cursor_visible(&self) -> bool {
+        self.cursor_visible
+    }
+
+    /// Updates focus and resets the caret blink phase (`BLINK_PERIOD_MS`). Returns `true` if visibility changed.
+    pub fn set_focused(&mut self, focused: bool, now: InstantMs) -> bool {
+        let was_visible = self.cursor_visible;
+        self.focused = focused;
+        self.cursor_visible = focused;
+        self.next_blink_ms = InstantMs(now.0.saturating_add(BLINK_PERIOD_MS));
+        was_visible != self.cursor_visible
+    }
+
+    /// Advances caret blinking without re-rasterizing glyphs. Returns `true` if caret visibility flipped.
+    pub fn tick_blink(&mut self, now: InstantMs) -> bool {
+        if !self.focused || now < self.next_blink_ms {
+            return false;
+        }
+        self.cursor_visible = !self.cursor_visible;
+        let elapsed = now.0.saturating_sub(self.next_blink_ms.0);
+        let steps = elapsed / BLINK_PERIOD_MS + 1;
+        self.next_blink_ms = InstantMs(
+            self.next_blink_ms
+                .0
+                .saturating_add(steps.saturating_mul(BLINK_PERIOD_MS)),
+        );
+        true
+    }
+
+    pub fn next_blink_wakeup(&self, now: InstantMs) -> NextWakeup {
+        if !self.focused {
+            NextWakeup::OnEvent
+        } else if now >= self.next_blink_ms {
+            NextWakeup::Now
+        } else {
+            NextWakeup::At(self.next_blink_ms)
+        }
+    }
+
     pub fn set_size(&mut self, width: u16, height: u16) -> Result<bool, FieldError> {
         let w = width.max(1);
         let h = height.max(1);
@@ -135,87 +197,175 @@ impl<'a> TextField<'a> {
             height: h,
             ..self.style
         };
-        render_into_scratch(
+        let (caret_x, scroll) = render_mask_scratch(
             &self.editor,
             &self.fonts,
             next_style,
-            self.gamma,
             &mut self.cache,
             &mut self.shaped,
-            &mut self.scratch,
+            &mut self.mask_scratch,
         )?;
-        self.commit_scratch(next_style)?;
+        self.commit_scratch(next_style, self.gamma)?;
         self.style = next_style;
+        self.caret_x = caret_x;
+        self.scroll = scroll;
         self.revision = self.revision.wrapping_add(1);
         Ok(true)
     }
-    fn commit_scratch(&mut self, style: FieldStyle) -> Result<(), FieldError> {
+
+    fn commit_scratch(&mut self, style: FieldStyle, gamma: TextGamma) -> Result<(), FieldError> {
+        let perceptual = gamma == TextGamma::Perceptual;
         if let Some(bmp) = Arc::get_mut(&mut self.image)
             && bmp.width() == style.width
             && bmp.height() == style.height
+            && let Some(dst) = bmp.mask_a4_mut()
+            && dst.len() == self.mask_scratch.len()
         {
-            bmp.pixels_mut().copy_from_slice(&self.scratch);
+            dst.copy_from_slice(&self.mask_scratch);
+            bmp.set_mask_style(style.foreground, perceptual);
         } else {
             self.image = Arc::new(
-                OwnedBitmap::new(
+                OwnedBitmap::new_mask_a4(
                     style.width,
                     style.height,
-                    self.scratch.clone().into_boxed_slice(),
+                    style.foreground,
+                    perceptual,
+                    self.mask_scratch.clone().into_boxed_slice(),
                 )
                 .ok_or(FieldError::Size)?,
             );
         }
         Ok(())
     }
+
     pub fn set_gamma(&mut self, gamma: TextGamma) -> Result<(), FieldError> {
         if self.gamma == gamma {
             return Ok(());
         }
-        render_into_scratch(
-            &self.editor,
-            &self.fonts,
-            self.style,
-            gamma,
-            &mut self.cache,
-            &mut self.shaped,
-            &mut self.scratch,
-        )?;
-        self.commit_scratch(self.style)?;
+        if let Some(bmp) = Arc::get_mut(&mut self.image) {
+            bmp.set_mask_style(self.style.foreground, gamma == TextGamma::Perceptual);
+        } else {
+            self.commit_scratch(self.style, gamma)?;
+        }
         self.gamma = gamma;
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
-    pub fn set_colors(&mut self, foreground: Rgb565, background: Rgb565) -> Result<(), FieldError> {
-        if self.style.foreground == foreground && self.style.background == background {
-            return Ok(());
+
+    /// Updates foreground tint in O(1) without re-rasterizing any glyph coverage.
+    pub fn set_foreground(&mut self, foreground: Rgb565) {
+        if self.style.foreground == foreground {
+            return;
         }
-        let next_style = FieldStyle {
-            foreground,
-            background,
-            ..self.style
-        };
-        render_into_scratch(
-            &self.editor,
-            &self.fonts,
-            next_style,
-            self.gamma,
-            &mut self.cache,
-            &mut self.shaped,
-            &mut self.scratch,
-        )?;
-        self.commit_scratch(next_style)?;
-        self.style = next_style;
+        self.style.foreground = foreground;
+        if let Some(bmp) = Arc::get_mut(&mut self.image) {
+            bmp.set_mask_style(foreground, self.gamma == TextGamma::Perceptual);
+        } else {
+            let _ = self.commit_scratch(self.style, self.gamma);
+        }
         self.revision = self.revision.wrapping_add(1);
-        Ok(())
     }
+
+    /// Places the caret at the shaped cluster edge closest to field-local coordinate `local_x`.
+    pub fn place_caret_at_x(&mut self, local_x: i32) -> bool {
+        let Some(shaped) = &self.shaped else {
+            return false;
+        };
+        if !self.editor.preedit().is_none() || self.editor.text() != shaped.text {
+            self.editor.cancel();
+            if render_mask_scratch(
+                &self.editor,
+                &self.fonts,
+                self.style,
+                &mut self.cache,
+                &mut self.shaped,
+                &mut self.mask_scratch,
+            )
+            .is_err()
+            {
+                return false;
+            }
+        }
+        let Some(shaped) = &self.shaped else {
+            return false;
+        };
+        let target_x = local_x.saturating_add(self.scroll);
+        let mut best_pos = self.editor.cursor();
+        let mut best_dist = i64::MAX;
+
+        let mut try_stop = |pos: usize, stop_x: i32| {
+            let dist = (i64::from(stop_x) - i64::from(target_x)).abs();
+            if dist < best_dist {
+                best_dist = dist;
+                best_pos = pos;
+            }
+        };
+
+        for span in shaped.clusters.windows(2) {
+            let mut run = shaped
+                .glyphs
+                .iter()
+                .filter(|(_, g, _)| g.cluster == span[0]);
+            let Some((_, first, x)) = run.next() else {
+                continue;
+            };
+            let advance = run.fold(first.advance, |a, (_, g, _)| a.saturating_add(g.advance));
+            let slice = &shaped.text[span[0]..span[1]];
+            let rtl = shaped.bidi_rtl.get(span[0]).copied().unwrap_or(false);
+            let stops: Vec<usize> = slice
+                .grapheme_indices(true)
+                .map(|(off, _)| span[0] + off)
+                .chain(core::iter::once(span[1]))
+                .collect();
+            let count = stops.len().saturating_sub(1).max(1);
+            for (idx, &pos) in stops.iter().enumerate() {
+                let n = if rtl { count - idx } else { idx };
+                let sx = x.saturating_add((i64::from(advance) * n as i64 / count as i64) as i32);
+                try_stop(pos, sx);
+            }
+        }
+        try_stop(0, 0);
+
+        let old_cursor = self.editor.cursor();
+        if !self.editor.set_cursor(best_pos) {
+            return false;
+        }
+        let new_caret_x = compute_caret_x(shaped, best_pos);
+        self.caret_x = new_caret_x;
+        self.scroll = (new_caret_x - (i32::from(self.style.width) - 2)).max(0);
+        if self.editor.cursor() != old_cursor {
+            let _ = self.commit_scratch(self.style, self.gamma);
+            self.revision = self.revision.wrapping_add(1);
+            return true;
+        }
+        false
+    }
+
     pub fn paint(&self, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+        self.paint_with(canvas, self.style.foreground, self.cursor_visible)
+    }
+
+    pub fn paint_with(
+        &self,
+        canvas: &mut WidgetCanvas<'_>,
+        foreground: Rgb565,
+        show_caret: bool,
+    ) -> Result<(), BuildError> {
         canvas.surface(
             Rect::new(0, 0, self.style.width.into(), self.style.height.into()),
             self.image.clone(),
             0,
             15,
-        )
+        )?;
+        if show_caret {
+            let max_x = i32::from(self.style.width).saturating_sub(1).max(0);
+            let col = (self.caret_x - self.scroll).clamp(0, max_x);
+            let ch = u32::from(self.style.height);
+            canvas.fill(Rect::new(col, 0, 1, ch), foreground)?;
+        }
+        Ok(())
     }
+
     pub fn apply(&mut self, input: TextInput<'_>) -> Result<(), FieldError> {
         let mut next = self.editor.clone();
         match input {
@@ -237,30 +387,81 @@ impl<'a> TextField<'a> {
             TextInput::Left => next.move_visual(false),
             TextInput::Right => next.move_visual(true),
         }
-        render_into_scratch(
+        let (caret_x, scroll) = render_mask_scratch(
             &next,
             &self.fonts,
             self.style,
-            self.gamma,
             &mut self.cache,
             &mut self.shaped,
-            &mut self.scratch,
+            &mut self.mask_scratch,
         )?;
-        self.commit_scratch(self.style)?;
+        self.commit_scratch(self.style, self.gamma)?;
         self.editor = next;
+        self.caret_x = caret_x;
+        self.scroll = scroll;
+        if self.focused {
+            self.cursor_visible = true;
+        }
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
 }
-fn render_into_scratch(
+
+#[inline]
+fn set_mask_nibble_max(mask: &mut [u8], idx: usize, a: u8) {
+    let a = a.min(15);
+    let slot = &mut mask[idx >> 1];
+    if (idx & 1) == 0 {
+        let cur = *slot & 0x0F;
+        if a > cur {
+            *slot = (*slot & 0xF0) | a;
+        }
+    } else {
+        let cur = (*slot >> 4) & 0x0F;
+        if a > cur {
+            *slot = (*slot & 0x0F) | (a << 4);
+        }
+    }
+}
+
+fn compute_caret_x(shaped: &ShapedLine, cursor: usize) -> i32 {
+    let mut caret = 0;
+    for span in shaped.clusters.windows(2) {
+        if cursor < span[0] || cursor > span[1] {
+            continue;
+        }
+        let mut run = shaped
+            .glyphs
+            .iter()
+            .filter(|(_, g, _)| g.cluster == span[0]);
+        let Some((_, first, x)) = run.next() else {
+            continue;
+        };
+        let advance = run.fold(first.advance, |a, (_, g, _)| a.saturating_add(g.advance));
+        let count = shaped.text[span[0]..span[1]].graphemes(true).count().max(1);
+        let elapsed = shaped.text[span[0]..cursor]
+            .graphemes(true)
+            .count()
+            .min(count);
+        let n = if shaped.bidi_rtl[span[0]] {
+            count - elapsed
+        } else {
+            elapsed
+        };
+        caret = x.saturating_add((i64::from(advance) * n as i64 / count as i64) as i32);
+        break;
+    }
+    caret
+}
+
+fn render_mask_scratch(
     editor: &Editor,
     fonts: &[ShapingFont<'_>],
     style: FieldStyle,
-    gamma: TextGamma,
     cache: &mut GlyphCache,
     shaped_cache: &mut Option<ShapedLine>,
-    pixels: &mut Vec<u16>,
-) -> Result<(), FieldError> {
+    mask: &mut Vec<u8>,
+) -> Result<(i32, i32), FieldError> {
     let (w, h) = (usize::from(style.width), usize::from(style.height));
     if w == 0
         || h == 0
@@ -303,42 +504,16 @@ fn render_into_scratch(
         });
     }
     let shaped = shaped_cache.as_ref().unwrap();
-    let text = &shaped.text;
-    let glyphs = &shaped.glyphs;
-    let clusters = &shaped.clusters;
-
-    let mut caret = 0;
-    for span in clusters.windows(2) {
-        if cursor < span[0] || cursor > span[1] {
-            continue;
-        }
-        let mut run = glyphs.iter().filter(|(_, g, _)| g.cluster == span[0]);
-        let Some((_, first, x)) = run.next() else {
-            continue;
-        };
-        let advance = run.fold(first.advance, |a, (_, g, _)| a.saturating_add(g.advance));
-        let count = text[span[0]..span[1]].graphemes(true).count().max(1);
-        // A shaper may join multiple graphemes into one cluster.
-        let elapsed = text[span[0]..cursor].graphemes(true).count().min(count);
-        let n = if shaped.bidi_rtl[span[0]] {
-            count - elapsed
-        } else {
-            elapsed
-        };
-        caret = x.saturating_add((i64::from(advance) * n as i64 / count as i64) as i32);
-        break;
-    }
+    let caret = compute_caret_x(shaped, cursor);
     let scroll = (caret - (w as i32 - 2)).max(0);
-    let bg = style.background.into_storage();
-    let fg = style.foreground.into_storage();
-    let perceptual = gamma == TextGamma::Perceptual;
-    pixels.clear();
-    pixels.resize(w * h, bg);
+    let byte_len = (w * h).div_ceil(2);
+    mask.clear();
+    mask.resize(byte_len, 0);
     let baseline = (i32::from(style.height) + i32::from(style.px)) / 2 - 2;
     let mut pre_x0 = i32::MAX;
     let mut pre_x1 = i32::MIN;
 
-    for &(f, ref g, x) in glyphs {
+    for &(f, ref g, x) in &shaped.glyphs {
         if !composition.is_empty() && g.cluster >= pre_start && g.cluster < pre_end {
             pre_x0 = pre_x0.min(x);
             pre_x1 = pre_x1.max(x.saturating_add(g.advance));
@@ -364,15 +539,7 @@ fn render_into_scratch(
                     }
                     let px = x0.saturating_add(i32::from(sx));
                     if px >= 0 && (px as usize) < w {
-                        let dst = &mut pixels[row_off + px as usize];
-                        let a = if perceptual {
-                            gamma_remap_a4(cov, fg, *dst)
-                        } else {
-                            cov
-                        };
-                        if a != 0 {
-                            *dst = blend_rgb565_a4_u16(fg, *dst, a);
-                        }
+                        set_mask_nibble_max(mask, row_off + px as usize, cov);
                     }
                 }
             }
@@ -385,15 +552,7 @@ fn render_into_scratch(
                 65536,
                 |px, py, a| {
                     if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
-                        let dst = &mut pixels[py as usize * w + px as usize];
-                        let eff = if perceptual {
-                            gamma_remap_a4(a, fg, *dst)
-                        } else {
-                            a
-                        };
-                        if eff != 0 {
-                            *dst = blend_rgb565_a4_u16(fg, *dst, eff);
-                        }
+                        set_mask_nibble_max(mask, py as usize * w + px as usize, a);
                     }
                 },
             )
@@ -404,13 +563,9 @@ fn render_into_scratch(
         let uy = (baseline + 2).clamp(0, h as i32 - 1) as usize;
         let sx0 = (pre_x0 - scroll).clamp(0, w as i32) as usize;
         let sx1 = (pre_x1 - scroll).clamp(0, w as i32) as usize;
-        if sx0 < sx1 {
-            pixels[uy * w + sx0..uy * w + sx1].fill(fg);
+        for px in sx0..sx1 {
+            set_mask_nibble_max(mask, uy * w + px, 15);
         }
     }
-    let col = (caret - scroll).clamp(0, w as i32 - 1) as usize;
-    for row in pixels.chunks_exact_mut(w) {
-        row[col] = fg;
-    }
-    Ok(())
+    Ok((caret, scroll))
 }

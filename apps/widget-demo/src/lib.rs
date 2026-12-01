@@ -354,7 +354,7 @@ impl App for Catalog {
                 #[cfg(feature = "enhanced")]
                 {
                     let t = m.theme();
-                    let _ = m.field.set_colors(t.text, t.surface);
+                    m.field.set_foreground(t.text);
                 }
             }
             (98, ActionKind::Activate) => m.page = Page::Home,
@@ -378,7 +378,7 @@ impl App for Catalog {
                     #[cfg(feature = "enhanced")]
                     {
                         let t = m.theme();
-                        let _ = m.field.set_colors(t.text, t.surface);
+                        m.field.set_foreground(t.text);
                     }
                     return Change::View;
                 }

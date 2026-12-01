@@ -100,6 +100,8 @@ pub mod prelude {
         StackAlign, StateMotion, StateMotionMask, StoredProps, SubpixelOrder, TextAlign, TextGamma,
         TextRef, TextStyleFlags, ViewBuilder, WrapMode,
     };
+    #[cfg(feature = "complex-text")]
+    pub use liuli_enhanced::ShapedFontSet;
     pub use liuli_render::{
         AlignedBand, BandMeta, BandSlot, BufferTooSmall, ByteOrder, ByteWindowBus, ByteWindowSink,
         CACHE_LINE_BYTES, DisplaySink, DmaCacheOps, DmaCoordinator, DmaSink, DrawAccel,

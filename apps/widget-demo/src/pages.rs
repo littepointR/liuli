@@ -521,7 +521,6 @@ pub(super) fn shaped_field(t: Theme, text: &str) -> liuli::enhanced::field::Text
             height: 44,
             px: 20,
             foreground: t.text,
-            background: t.surface,
         },
         256,
     )

@@ -206,9 +206,11 @@ impl GlyphCache {
             .filter(|&area| area <= pixel_budget && area <= isize::MAX as usize / 8)
             .ok_or(GlyphError::PixelBudget)?;
 
+        const ENTRY_OVERHEAD: usize = core::mem::size_of::<CacheEntry>();
         let row_bytes = w.div_ceil(2);
         let data_len = row_bytes * h;
-        if data_len > self.max_bytes {
+        let entry_cost = ENTRY_OVERHEAD.saturating_add(data_len);
+        if entry_cost > self.max_bytes {
             return Ok(None);
         }
         let Ok(left) = i16::try_from(left_f as i32) else {
@@ -242,7 +244,7 @@ impl GlyphCache {
             }
         });
 
-        while self.used_bytes + data_len > self.max_bytes && !self.entries.is_empty() {
+        while self.used_bytes + entry_cost > self.max_bytes && !self.entries.is_empty() {
             let victim = self
                 .entries
                 .iter()
@@ -251,10 +253,12 @@ impl GlyphCache {
                 .map(|(i, _)| i)
                 .unwrap();
             let removed = self.entries.swap_remove(victim);
-            self.used_bytes -= removed.glyph.data.len();
+            self.used_bytes = self
+                .used_bytes
+                .saturating_sub(ENTRY_OVERHEAD + removed.glyph.data.len());
         }
         self.tick = self.tick.wrapping_add(1);
-        self.used_bytes += data_len;
+        self.used_bytes += entry_cost;
         self.entries.push(CacheEntry {
             key,
             last_used: self.tick,

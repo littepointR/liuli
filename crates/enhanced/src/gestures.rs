@@ -15,7 +15,9 @@ pub struct TouchPair {
     owner: Option<NodeId>,
     first: Option<Contact>,
     second: Option<Contact>,
-    draining: [Option<PointerId>; 2],
+    draining: [Option<PointerId>; 4],
+    slop_px: u16,
+    started: bool,
 }
 pub enum Delivery {
     Pass,
@@ -23,21 +25,45 @@ pub enum Delivery {
     Gesture(NodeId, TransformGesture),
 }
 impl TouchPair {
+    pub const fn with_slop(mut self, slop_px: u16) -> Self {
+        self.slop_px = slop_px;
+        self
+    }
+
     pub fn reset(&mut self) {
+        let slop = self.slop_px;
         *self = Self::default();
+        self.slop_px = slop;
     }
     pub fn owner(&self) -> Option<NodeId> {
         self.owner
     }
     /// Cancel the winning recognizer and consume releases from its old contacts.
     pub fn cancel(&mut self) -> Delivery {
-        let last = self.event(GesturePhase::Cancel);
+        let last = if self.started {
+            self.event(GesturePhase::Cancel)
+        } else {
+            Delivery::Pass
+        };
         self.draining = [
             self.first.take().map(|p| p.id),
             self.second.take().map(|p| p.id),
+            None,
+            None,
         ];
         self.owner = None;
+        self.started = false;
         last
+    }
+    fn record_draining(&mut self, id: PointerId) {
+        if self.draining.contains(&Some(id)) {
+            return;
+        }
+        if let Some(slot) = self.draining.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(id);
+        } else {
+            self.draining[0] = Some(id);
+        }
     }
     pub fn feed(&mut self, input: RawInput, hit: Option<NodeId>) -> Delivery {
         if self.draining.iter().any(Option::is_some) {
@@ -51,7 +77,10 @@ impl TouchPair {
                 RawInput::PointerMove { id, .. } if self.draining.contains(&Some(id)) => {
                     return Delivery::Consume;
                 }
-                RawInput::PointerDown { .. } => return Delivery::Consume,
+                RawInput::PointerDown { id, .. } => {
+                    self.record_draining(id);
+                    return Delivery::Consume;
+                }
                 _ => {}
             }
         }
@@ -72,6 +101,7 @@ impl TouchPair {
                 if self.first.is_none() {
                     self.owner = Some(owner);
                     self.first = Some(next);
+                    self.started = false;
                     return Delivery::Pass;
                 }
                 if self.owner == Some(owner)
@@ -81,28 +111,58 @@ impl TouchPair {
                     let first = self.first.as_mut().unwrap();
                     first.origin = first.pos;
                     self.second = Some(next);
-                    return self.event(GesturePhase::Begin);
+                    if self.slop_px == 0 {
+                        self.started = true;
+                        return self.event(GesturePhase::Begin);
+                    }
+                    return Delivery::Consume;
                 }
             }
             RawInput::PointerMove { id, pos } => {
-                let contact = self
-                    .first
-                    .as_mut()
-                    .filter(|c| c.id == id)
-                    .or_else(|| self.second.as_mut().filter(|c| c.id == id));
-                if let Some(c) = contact {
+                let is_first = self.first.is_some_and(|c| c.id == id);
+                let is_second = !is_first && self.second.is_some_and(|c| c.id == id);
+                if let Some(c) = if is_first {
+                    self.first.as_mut()
+                } else if is_second {
+                    self.second.as_mut()
+                } else {
+                    None
+                } {
                     c.pos = pos;
+                    if !self.started {
+                        if let (Some(a), Some(b)) = (self.first.as_mut(), self.second.as_mut()) {
+                            let slop = i32::from(self.slop_px);
+                            let moved = |p: &Contact| {
+                                (p.pos.x - p.origin.x)
+                                    .abs()
+                                    .max((p.pos.y - p.origin.y).abs())
+                                    >= slop
+                            };
+                            if moved(a) || moved(b) {
+                                a.origin = a.pos;
+                                b.origin = b.pos;
+                                self.started = true;
+                                return self.event(GesturePhase::Begin);
+                            }
+                            return Delivery::Consume;
+                        }
+                        return Delivery::Pass;
+                    }
                     return self.event(GesturePhase::Update);
                 }
             }
             RawInput::PointerUp { id, .. } | RawInput::PointerCancel { id } => {
                 if self.first.is_some_and(|c| c.id == id) || self.second.is_some_and(|c| c.id == id)
                 {
-                    let delivery = self.event(if matches!(input, RawInput::PointerCancel { .. }) {
-                        GesturePhase::Cancel
+                    let delivery = if self.started {
+                        self.event(if matches!(input, RawInput::PointerCancel { .. }) {
+                            GesturePhase::Cancel
+                        } else {
+                            GesturePhase::End
+                        })
                     } else {
-                        GesturePhase::End
-                    });
+                        Delivery::Consume
+                    };
                     let remaining = if self.second.is_some() {
                         [self.first, self.second]
                             .into_iter()
@@ -113,7 +173,7 @@ impl TouchPair {
                         None
                     };
                     self.reset();
-                    self.draining = [remaining, None];
+                    self.draining = [remaining, None, None, None];
                     return delivery;
                 }
             }
@@ -126,6 +186,7 @@ impl TouchPair {
         }
     }
     fn event(&self, phase: GesturePhase) -> Delivery {
+        const MIN_BASELINE_PX: f32 = 4.0;
         let (Some(a), Some(b), Some(owner)) = (self.first, self.second, self.owner) else {
             return Delivery::Pass;
         };
@@ -141,6 +202,13 @@ impl TouchPair {
         let (x0, y0) = (delta(a.origin.x, b.origin.x), delta(a.origin.y, b.origin.y));
         let (x, y) = (delta(a.pos.x, b.pos.x), delta(a.pos.y, b.pos.y));
         let base = libm::sqrtf(x0 * x0 + y0 * y0);
+        let dist = libm::sqrtf(x * x + y * y);
+        let eff_base = base.max(MIN_BASELINE_PX);
+        let eff_dist = if base < MIN_BASELINE_PX {
+            (dist + (MIN_BASELINE_PX - base)).max(0.0)
+        } else {
+            dist
+        };
         Delivery::Gesture(
             owner,
             TransformGesture {
@@ -150,11 +218,7 @@ impl TouchPair {
                     center.x.saturating_sub(origin.x),
                     center.y.saturating_sub(origin.y),
                 ),
-                scale: if base > 0. {
-                    libm::sqrtf(x * x + y * y) / base
-                } else {
-                    1.
-                },
+                scale: eff_dist / eff_base,
                 radians: libm::atan2f(x0 * y - y0 * x, x0 * x + y0 * y),
             },
         )

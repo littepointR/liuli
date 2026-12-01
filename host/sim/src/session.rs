@@ -88,6 +88,18 @@ impl<F: liuli::text::FontProvider> liuli::text::FontProvider for FontTraffic<'_,
         self.inner.begin_band(band);
     }
 
+    fn visit_shaped_events(
+        &self,
+        slot: FontId,
+        text: &str,
+        opts: liuli::text::TextLayoutOptions,
+        style: liuli::text::ProviderLayoutStyle,
+        on_event: &mut dyn FnMut(liuli::text::ProviderLayoutEvent),
+    ) -> Option<Result<liuli::core::layout::TextMeasureOut, Self::Error>> {
+        self.inner
+            .visit_shaped_events(slot, text, opts, style, on_event)
+    }
+
     fn with_glyph_bytes<R>(
         &self,
         slot: FontId,

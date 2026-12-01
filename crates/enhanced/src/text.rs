@@ -192,6 +192,7 @@ pub fn shape_paragraph(
     let mut buffer = UnicodeBuffer::new();
     for paragraph in &bidi.paragraphs {
         let (levels, runs) = bidi.visual_runs(paragraph, paragraph.range.clone());
+        let mut last_active_font: Option<usize> = None;
         for range in runs {
             if range.is_empty() {
                 continue;
@@ -200,18 +201,24 @@ pub fn shape_paragraph(
             let mut spans: Vec<(Range<usize>, Script, usize)> = Vec::new();
             let mut previous = script::COMMON;
             for (offset, cluster) in text[range.clone()].grapheme_indices(true) {
-                let sc = probe_cluster_script(cluster, &mut buffer).unwrap_or(previous);
+                let raw_sc = probe_cluster_script(cluster, &mut buffer);
+                let sc = raw_sc.unwrap_or(previous);
                 previous = sc;
                 let start = range.start + offset;
-                let font = fonts
-                    .iter()
-                    .position(|f| {
-                        cluster
-                            .chars()
-                            .filter(|c| !matches!(*c, '\u{200C}' | '\u{200D}' | '\u{FE0F}'))
-                            .all(|c| f.cmap.glyph_index(c).is_some())
-                    })
-                    .unwrap_or(0);
+                let matches_font = |f: &ShapingFont<'_>| {
+                    cluster
+                        .chars()
+                        .filter(|c| !matches!(*c, '\u{200C}' | '\u{200D}' | '\u{FE0F}'))
+                        .all(|c| f.cmap.glyph_index(c).is_some())
+                };
+                let font = if raw_sc.is_none()
+                    && let Some(prev_font) = spans.last().map(|&(_, _, pf)| pf).or(last_active_font)
+                    && matches_font(&fonts[prev_font])
+                {
+                    prev_font
+                } else {
+                    fonts.iter().position(matches_font).unwrap_or(0)
+                };
                 if let Some((span, last_script, last_font)) = spans.last_mut()
                     && *last_font == font
                     && (*last_script == sc || *last_script == script::COMMON)
@@ -221,6 +228,9 @@ pub fn shape_paragraph(
                 } else {
                     spans.push((start..start + cluster.len(), sc, font));
                 }
+            }
+            if let Some(&(_, _, pf)) = spans.last() {
+                last_active_font = Some(pf);
             }
             if rtl {
                 spans.reverse();
@@ -255,6 +265,17 @@ pub fn shape_paragraph(
     }
 }
 
+/// Horizontal line alignment for [`shape_paragraph_wrapped`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParagraphAlign {
+    /// Align LTR paragraphs to `x = 0` and RTL paragraphs to `max_width - line_w` (when `max_width < i32::MAX`).
+    #[default]
+    Auto,
+    Left,
+    Center,
+    Right,
+}
+
 /// Wrapping and truncation configuration for [`shape_paragraph_wrapped`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphOptions {
@@ -262,6 +283,7 @@ pub struct ParagraphOptions {
     pub max_lines: u8,
     pub ellipsis: EllipsisMode,
     pub wrap: WrapMode,
+    pub align: ParagraphAlign,
 }
 
 impl Default for ParagraphOptions {
@@ -271,6 +293,7 @@ impl Default for ParagraphOptions {
             max_lines: 0,
             ellipsis: EllipsisMode::End,
             wrap: WrapMode::Word,
+            align: ParagraphAlign::Auto,
         }
     }
 }
@@ -321,6 +344,58 @@ fn choose_ellipsis_str(fonts: &[ShapingFont<'_>]) -> &'static str {
     }
 }
 
+fn is_kinsoku_no_start(g: &str) -> bool {
+    matches!(
+        g.chars().next(),
+        Some(
+            '。' | '，'
+                | '、'
+                | '．'
+                | '：'
+                | '；'
+                | '！'
+                | '？'
+                | '）'
+                | '】'
+                | '」'
+                | '』'
+                | '》'
+                | ','
+                | '.'
+                | '!'
+                | '?'
+                | ')'
+                | ']'
+                | ':'
+                | ';'
+        )
+    )
+}
+
+fn is_kinsoku_no_end(g: &str) -> bool {
+    matches!(
+        g.chars().next(),
+        Some('（' | '【' | '「' | '『' | '《' | '(' | '[')
+    )
+}
+
+fn is_cjk_breakable(c: char) -> bool {
+    let cp = c as u32;
+    matches!(
+        cp,
+        0x3000..=0x303F
+            | 0x3040..=0x30FF
+            | 0x3100..=0x312F
+            | 0x31F0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF01..=0xFF60
+            | 0x20000..=0x2FA1F
+    )
+}
+
 fn grapheme_bounds(slice: &str) -> Vec<(usize, usize, bool)> {
     let mut bounds: Vec<(usize, usize, bool)> = Vec::new();
     for (start, g) in slice.grapheme_indices(true) {
@@ -328,7 +403,7 @@ fn grapheme_bounds(slice: &str) -> Vec<(usize, usize, bool)> {
             || g == "\t"
             || g == "-"
             || g == "/"
-            || g.chars().next().is_some_and(|c| (c as u32) >= 0x3040);
+            || (!is_kinsoku_no_end(g) && g.chars().next().is_some_and(is_cjk_breakable));
         bounds.push((start, start + g.len(), is_brk));
     }
     bounds
@@ -410,16 +485,25 @@ fn shape_ellipsis_line(
     let mut cand = String::with_capacity(slice.len() + ell.len());
     if force_end && full_w <= max_width {
         cand.clear();
-        cand.push_str(slice.trim_end_matches([' ', '\t']));
+        let pre = slice.trim_end_matches([' ', '\t']);
+        cand.push_str(pre);
         cand.push_str(ell);
-        let (w, glyphs) = shape_measure_width(&cand, fonts, scale);
+        let (w, mut glyphs) = shape_measure_width(&cand, fonts, scale);
         if w <= max_width {
+            for (_, g, _) in &mut glyphs {
+                let mapped = if g.cluster < pre.len() {
+                    g.cluster
+                } else {
+                    pre.len()
+                };
+                g.cluster = line_byte_off + mapped;
+            }
             return glyphs;
         }
     }
 
     let n = bounds.len();
-    match eff_mode {
+    let mut out_glyphs = match eff_mode {
         EllipsisMode::None => Vec::new(),
         EllipsisMode::End => {
             let mut lo = 0usize;
@@ -454,7 +538,16 @@ fn shape_ellipsis_line(
             cand.clear();
             cand.push_str(pre);
             cand.push_str(ell);
-            shape_measure_width(&cand, fonts, scale).1
+            let mut glyphs = shape_measure_width(&cand, fonts, scale).1;
+            for (_, g, _) in &mut glyphs {
+                let mapped = if g.cluster < pre.len() {
+                    g.cluster
+                } else {
+                    pre.len()
+                };
+                g.cluster = line_byte_off + mapped;
+            }
+            glyphs
         }
         EllipsisMode::Start => {
             let mut lo = 0usize;
@@ -481,15 +574,27 @@ fn shape_ellipsis_line(
                     hi = mid - 1;
                 }
             }
-            let suf = if best_k == 0 {
-                ""
+            let (suf, suf_src_start) = if best_k == 0 {
+                ("", 0)
             } else {
-                slice[bounds[n - best_k].0..].trim_start_matches([' ', '\t'])
+                let raw_start = bounds[n - best_k].0;
+                let trimmed = slice[raw_start..].trim_start_matches([' ', '\t']);
+                let trimmed_off = slice[raw_start..].len() - trimmed.len();
+                (trimmed, raw_start + trimmed_off)
             };
             cand.clear();
             cand.push_str(ell);
             cand.push_str(suf);
-            shape_measure_width(&cand, fonts, scale).1
+            let mut glyphs = shape_measure_width(&cand, fonts, scale).1;
+            for (_, g, _) in &mut glyphs {
+                let mapped = if g.cluster < ell.len() {
+                    0
+                } else {
+                    suf_src_start + (g.cluster - ell.len()).min(suf.len())
+                };
+                g.cluster = line_byte_off + mapped;
+            }
+            glyphs
         }
         EllipsisMode::Middle => {
             let half_budget = max_width / 2;
@@ -548,18 +653,35 @@ fn shape_ellipsis_line(
                     hi_s = mid - 1;
                 }
             }
-            let suf = if best_suf == 0 {
-                ""
+            let (suf, suf_src_start) = if best_suf == 0 {
+                ("", pre.len())
             } else {
-                slice[bounds[n - best_suf].0..].trim_start_matches([' ', '\t'])
+                let raw_start = bounds[n - best_suf].0;
+                let trimmed = slice[raw_start..].trim_start_matches([' ', '\t']);
+                let trimmed_off = slice[raw_start..].len() - trimmed.len();
+                (trimmed, raw_start + trimmed_off)
             };
             cand.clear();
             cand.push_str(pre);
             cand.push_str(ell);
             cand.push_str(suf);
-            shape_measure_width(&cand, fonts, scale).1
+            let mut glyphs = shape_measure_width(&cand, fonts, scale).1;
+            let ell_end = pre.len() + ell.len();
+            for (_, g, _) in &mut glyphs {
+                let mapped = if g.cluster < pre.len() {
+                    g.cluster
+                } else if g.cluster < ell_end {
+                    pre.len()
+                } else {
+                    suf_src_start + (g.cluster - ell_end).min(suf.len())
+                };
+                g.cluster = line_byte_off + mapped;
+            }
+            glyphs
         }
-    }
+    };
+    let _ = &mut out_glyphs;
+    out_glyphs
 }
 
 /// Shape complex-script and BiDi paragraphs with cluster-preserving wrapping and directional ellipsis.
@@ -604,6 +726,31 @@ pub fn shape_paragraph_wrapped(
         logical_paras.push((start, bytes.len()));
     }
 
+    let align_offset = |glyphs: &[(usize, Glyph, i32)], rtl_line: bool| -> i32 {
+        if opts.max_width == i32::MAX {
+            return 0;
+        }
+        let line_w = glyphs
+            .iter()
+            .map(|(_, g, x)| x.saturating_add(g.advance))
+            .max()
+            .unwrap_or(0)
+            .max(0);
+        let avail = opts.max_width.saturating_sub(line_w).max(0);
+        match opts.align {
+            ParagraphAlign::Left => 0,
+            ParagraphAlign::Right => avail,
+            ParagraphAlign::Center => avail / 2,
+            ParagraphAlign::Auto => {
+                if rtl_line {
+                    avail
+                } else {
+                    0
+                }
+            }
+        }
+    };
+
     let mut line_idx = 0u16;
     for (p_idx, &(p_start, p_end)) in logical_paras.iter().enumerate() {
         if line_idx >= max_lines {
@@ -642,21 +789,23 @@ pub fn shape_paragraph_wrapped(
                         p_start + off,
                         Some(full_w),
                     );
+                    let x_off = align_offset(&glyphs, rtl_line);
                     for (fi, g, x) in glyphs {
                         emit(ShapedLineGlyph {
                             line: line_idx,
-                            x,
+                            x: x.saturating_add(x_off),
                             rtl_line,
                             font_index: fi,
                             glyph: g,
                         });
                     }
                 } else if !overflow_w {
+                    let x_off = align_offset(&full_glyphs, rtl_line);
                     for (fi, mut g, x) in full_glyphs {
                         g.cluster += p_start + off;
                         emit(ShapedLineGlyph {
                             line: line_idx,
-                            x,
+                            x: x.saturating_add(x_off),
                             rtl_line,
                             font_index: fi,
                             glyph: g,
@@ -670,11 +819,12 @@ pub fn shape_paragraph_wrapped(
                         bounds[fit_cnt.max(1) - 1].1
                     };
                     let (_, glyphs) = shape_measure_width(&rest[..end_b], fonts, scale);
+                    let x_off = align_offset(&glyphs, rtl_line);
                     for (fi, mut g, x) in glyphs {
                         g.cluster += p_start + off;
                         emit(ShapedLineGlyph {
                             line: line_idx,
-                            x,
+                            x: x.saturating_add(x_off),
                             rtl_line,
                             font_index: fi,
                             glyph: g,
@@ -686,11 +836,12 @@ pub fn shape_paragraph_wrapped(
             }
 
             if full_w <= opts.max_width && !(is_last_allowed && has_following_para) {
+                let x_off = align_offset(&full_glyphs, rtl_line);
                 for (fi, mut g, x) in full_glyphs {
                     g.cluster += p_start + off;
                     emit(ShapedLineGlyph {
                         line: line_idx,
-                        x,
+                        x: x.saturating_add(x_off),
                         rtl_line,
                         font_index: fi,
                         glyph: g,
@@ -711,10 +862,11 @@ pub fn shape_paragraph_wrapped(
                     p_start + off,
                     Some(full_w),
                 );
+                let x_off = align_offset(&glyphs, rtl_line);
                 for (fi, g, x) in glyphs {
                     emit(ShapedLineGlyph {
                         line: line_idx,
-                        x,
+                        x: x.saturating_add(x_off),
                         rtl_line,
                         font_index: fi,
                         glyph: g,
@@ -731,7 +883,12 @@ pub fn shape_paragraph_wrapped(
             let (line_end, next_off) = if fit_cnt >= bounds.len() {
                 (rest.len(), rest.len())
             } else if opts.wrap == WrapMode::Word {
-                if let Some(brk_idx) = (0..fit_cnt).rfind(|&i| bounds[i].2) {
+                if let Some(brk_idx) = (0..fit_cnt).rfind(|&i| {
+                    bounds[i].2
+                        && !bounds
+                            .get(i + 1)
+                            .is_some_and(|nx| is_kinsoku_no_start(&rest[nx.0..nx.1]))
+                }) {
                     let brk_str = &rest[bounds[brk_idx].0..bounds[brk_idx].1];
                     if brk_str == " " || brk_str == "\t" {
                         let le = rest[..bounds[brk_idx].0]
@@ -757,11 +914,12 @@ pub fn shape_paragraph_wrapped(
             };
 
             let (_, glyphs) = shape_measure_width(&rest[..line_end], fonts, scale);
+            let x_off = align_offset(&glyphs, rtl_line);
             for (fi, mut g, x) in glyphs {
                 g.cluster += p_start + off;
                 emit(ShapedLineGlyph {
                     line: line_idx,
-                    x,
+                    x: x.saturating_add(x_off),
                     rtl_line,
                     font_index: fi,
                     glyph: g,
@@ -772,4 +930,326 @@ pub fn shape_paragraph_wrapped(
         }
     }
     line_idx
+}
+
+/// Unified shaped TrueType/OpenType font provider implementing [`FontProvider`](liuli_text::FontProvider)
+/// and [`TextMeasurer`](liuli_core::layout::TextMeasurer) for standard UI widgets.
+pub struct ShapedFontSet<'a> {
+    fonts: Vec<ShapingFont<'a>>,
+    slot_px: [u16; liuli_core::capacity::FONT_SLOTS],
+    pixel_budget: usize,
+    cache: core::cell::RefCell<crate::glyphs::GlyphCache>,
+}
+
+impl<'a> ShapedFontSet<'a> {
+    pub fn new(fonts: Vec<ShapingFont<'a>>, cache_bytes: usize) -> Self {
+        let defaults = [16u16, 12, 20, 28];
+        let mut slot_px = [16u16; liuli_core::capacity::FONT_SLOTS];
+        let n = defaults.len().min(slot_px.len());
+        slot_px[..n].copy_from_slice(&defaults[..n]);
+        Self {
+            fonts,
+            slot_px,
+            pixel_budget: 65_536,
+            cache: core::cell::RefCell::new(crate::glyphs::GlyphCache::new(cache_bytes)),
+        }
+    }
+
+    pub fn with_slot_px(mut self, slot: liuli_core::view::FontId, px: u16) -> Self {
+        if let Some(s) = self.slot_px.get_mut(usize::from(slot.0)) {
+            *s = px.max(1);
+        }
+        self
+    }
+
+    pub fn with_pixel_budget(mut self, pixel_budget: usize) -> Self {
+        self.pixel_budget = pixel_budget.max(1);
+        self
+    }
+
+    pub fn clear_cache(&self) {
+        self.cache.borrow_mut().clear();
+    }
+
+    fn px_for(&self, slot: liuli_core::view::FontId) -> u16 {
+        self.slot_px
+            .get(usize::from(slot.0))
+            .copied()
+            .unwrap_or_else(|| self.slot_px.first().copied().unwrap_or(16))
+            .max(1)
+    }
+
+    fn face_metrics(&self, slot: liuli_core::view::FontId) -> (i16, u16, u16, u32) {
+        let px = self.px_for(slot);
+        let Some(face) = self.fonts.first().map(|f| &f.cmap) else {
+            return (px as i16, 0, 0, u32::from(px));
+        };
+        let upem = i32::from(face.units_per_em().max(1));
+        let asc = ((i32::from(face.ascender()) * i32::from(px) + upem - 1) / upem)
+            .clamp(1, i32::from(i16::MAX)) as i16;
+        let desc = ((i32::from(-face.descender()) * i32::from(px) + upem - 1) / upem)
+            .clamp(0, i32::from(u16::MAX)) as u16;
+        let gap = ((i32::from(face.line_gap()) * i32::from(px) + upem - 1) / upem)
+            .clamp(0, i32::from(u16::MAX)) as u16;
+        let lh = (asc.max(0) as u32)
+            .saturating_add(u32::from(desc))
+            .saturating_add(u32::from(gap))
+            .max(1);
+        (asc, desc, gap, lh)
+    }
+}
+
+impl liuli_text::FontProvider for ShapedFontSet<'_> {
+    type Error = crate::glyphs::GlyphError;
+
+    fn line_height(&self, slot: liuli_core::view::FontId) -> u32 {
+        self.face_metrics(slot).3
+    }
+
+    fn ascent(&self, slot: liuli_core::view::FontId) -> i16 {
+        self.face_metrics(slot).0
+    }
+
+    fn descent(&self, slot: liuli_core::view::FontId) -> u16 {
+        self.face_metrics(slot).1
+    }
+
+    fn line_gap(&self, slot: liuli_core::view::FontId) -> u16 {
+        self.face_metrics(slot).2
+    }
+
+    fn has_kerning(&self, _: liuli_core::view::FontId) -> bool {
+        false
+    }
+
+    fn kerning(&self, _: liuli_core::view::FontId, _: char, _: char) -> Result<i16, Self::Error> {
+        Ok(0)
+    }
+
+    fn resolve_char(
+        &self,
+        _: liuli_core::view::FontId,
+        _: char,
+    ) -> Result<liuli_text::ResolvedGlyph, Self::Error> {
+        Err(crate::glyphs::GlyphError::MissingGlyph)
+    }
+
+    fn with_glyph_bytes<R>(
+        &self,
+        slot: liuli_core::view::FontId,
+        _: bool,
+        metrics: liuli_text::GlyphMetrics,
+        f: impl FnOnce(&[u8], liuli_text::GlyphEncoding) -> R,
+    ) -> Result<R, Self::Error> {
+        let font_idx = (metrics.data_offset >> 16) as usize;
+        let glyph_id = (metrics.data_offset & 0xFFFF) as u16;
+        let px = self.px_for(slot);
+        let font = self
+            .fonts
+            .get(font_idx)
+            .ok_or(crate::glyphs::GlyphError::MissingGlyph)?;
+        let mut cache = self.cache.borrow_mut();
+        if let Some(cached) =
+            cache.raster_glyph_cached(font_idx, font, glyph_id, px, self.pixel_budget)?
+        {
+            Ok(f(&cached.data, liuli_text::GlyphEncoding::Raw))
+        } else {
+            Ok(f(&[], liuli_text::GlyphEncoding::Raw))
+        }
+    }
+
+    fn clear_caches(&self) {
+        self.clear_cache();
+    }
+
+    fn visit_shaped_events(
+        &self,
+        slot: liuli_core::view::FontId,
+        text: &str,
+        opts: liuli_text::TextLayoutOptions,
+        style: liuli_text::ProviderLayoutStyle,
+        on_event: &mut dyn FnMut(liuli_text::ProviderLayoutEvent),
+    ) -> Option<Result<liuli_core::layout::TextMeasureOut, Self::Error>> {
+        if self.fonts.is_empty() {
+            return Some(Err(crate::glyphs::GlyphError::MissingGlyph));
+        }
+        let px = self.px_for(slot);
+        let (asc, _, _, lh) = self.face_metrics(slot);
+        let line_step = (lh as i64 + i64::from(style.line_spacing)).max(1);
+        let eff_ellipsis = style.resolved_ellipsis(opts.ellipsis);
+        let max_w_i32 = opts.max_width.min(i32::MAX as u32) as i32;
+
+        let mut shaped: Vec<ShapedLineGlyph> = Vec::new();
+        let line_count = shape_paragraph_wrapped(
+            text,
+            &self.fonts,
+            i32::from(px),
+            ParagraphOptions {
+                max_width: max_w_i32,
+                max_lines: opts.max_lines,
+                ellipsis: eff_ellipsis,
+                wrap: style.wrap,
+                align: match opts.align {
+                    liuli_core::view::TextAlign::Start => ParagraphAlign::Left,
+                    liuli_core::view::TextAlign::Center => ParagraphAlign::Center,
+                    liuli_core::view::TextAlign::End => ParagraphAlign::Right,
+                },
+            },
+            |sg| shaped.push(sg),
+        );
+
+        let mut ink = liuli_core::geometry::Rect::ZERO;
+        let mut max_content_w = 0u32;
+        let mut cur_line: Option<(u16, i32, i32)> = None;
+        let flush_line =
+            |line_info: Option<(u16, i32, i32)>,
+             max_content_w: &mut u32,
+             emit: &mut dyn FnMut(liuli_text::ProviderLayoutEvent)| {
+                let Some((ln, lx0, lx1)) = line_info else {
+                    return;
+                };
+                *max_content_w = (*max_content_w).max((lx1 - lx0).max(0) as u32);
+                let y_top = i64::from(ln) * line_step;
+                let y_bot = y_top + line_step;
+                let visible = style
+                    .vis_y
+                    .is_none_or(|(vy0, vy1)| y_top < i64::from(vy1) && y_bot > i64::from(vy0));
+                if visible {
+                    emit(liuli_text::ProviderLayoutEvent::Line(
+                        liuli_text::LineDecor {
+                            line: ln,
+                            x_start: lx0,
+                            x_end: lx1,
+                            baseline_y: (y_top + i64::from(asc)) as i32,
+                            ascent: asc,
+                        },
+                    ));
+                }
+            };
+
+        for sg in shaped {
+            let g_start = sg.x;
+            let g_end = sg.x.saturating_add(sg.glyph.advance);
+            match cur_line {
+                Some((ln, lx0, lx1)) if ln == sg.line => {
+                    cur_line = Some((ln, lx0.min(g_start), lx1.max(g_end)));
+                }
+                prev => {
+                    flush_line(prev, &mut max_content_w, on_event);
+                    cur_line = Some((sg.line, g_start, g_end));
+                }
+            }
+
+            let y_top = i64::from(sg.line) * line_step;
+            let y_bot = y_top + line_step;
+            let visible = style
+                .vis_y
+                .is_none_or(|(vy0, vy1)| y_top < i64::from(vy1) && y_bot > i64::from(vy0));
+            if !visible {
+                continue;
+            }
+            let baseline = y_top + i64::from(asc);
+            let Some(font) = self.fonts.get(sg.font_index) else {
+                return Some(Err(crate::glyphs::GlyphError::MissingGlyph));
+            };
+            let (bx, by, gw, gh) = {
+                let mut cache = self.cache.borrow_mut();
+                match cache.raster_glyph_cached(
+                    sg.font_index,
+                    font,
+                    sg.glyph.id,
+                    px,
+                    self.pixel_budget,
+                ) {
+                    Ok(Some(c)) => (c.left, c.top, c.width, c.height),
+                    Ok(None) => (0, 0, 0, 0),
+                    Err(e) => return Some(Err(e)),
+                }
+            };
+            let gx =
+                sg.x.saturating_add(sg.glyph.x_offset)
+                    .saturating_add(i32::from(bx));
+            let gy = (baseline as i32)
+                .saturating_sub(sg.glyph.y_offset)
+                .saturating_sub(i32::from(by));
+            let grect = liuli_core::geometry::Rect::new(gx, gy, u32::from(gw), u32::from(gh));
+            ink = ink.union(grect);
+            on_event(liuli_text::ProviderLayoutEvent::Glyph(
+                liuli_text::PositionedGlyphMetrics {
+                    x: gx,
+                    y: gy,
+                    line: sg.line,
+                    phase: 0,
+                    phases: 1,
+                    format: liuli_text::GlyphFormat::A4,
+                    encoding: liuli_text::GlyphEncoding::Raw,
+                    from_fallback: sg.font_index > 0,
+                    metrics: liuli_text::GlyphMetrics {
+                        unicode: 0,
+                        advance: sg.glyph.advance.clamp(0, i32::from(u16::MAX)) as u16,
+                        bearing_x: bx,
+                        bearing_y: by,
+                        width: gw,
+                        height: gh,
+                        data_offset: ((sg.font_index as u32) << 16) | u32::from(sg.glyph.id),
+                    },
+                },
+            ));
+        }
+        flush_line(cur_line, &mut max_content_w, on_event);
+
+        let total_h = (i64::from(line_count) * line_step).max(0) as u32;
+        Some(Ok(liuli_core::layout::TextMeasureOut {
+            size: liuli_core::geometry::Size::new(max_content_w.min(opts.max_width), total_h),
+            ink,
+            lines: line_count,
+            cacheable: true,
+        }))
+    }
+}
+
+impl liuli_core::layout::TextMeasurer for ShapedFontSet<'_> {
+    fn line_height(&self, font: liuli_core::view::FontId) -> u32 {
+        liuli_text::FontProvider::line_height(self, font)
+    }
+
+    fn ascent(&self, font: liuli_core::view::FontId) -> u16 {
+        liuli_text::FontProvider::ascent(self, font).max(0) as u16
+    }
+
+    fn measure(
+        &self,
+        text: &str,
+        spec: liuli_core::layout::TextMeasureSpec,
+    ) -> liuli_core::layout::TextMeasureOut {
+        match liuli_text::measure_text_provider(
+            self,
+            spec.font,
+            text,
+            liuli_text::TextLayoutOptions {
+                max_width: spec.max_width,
+                max_lines: spec.max_lines,
+                ellipsis: spec.ellipsis.is_enabled(),
+                align: spec.align,
+            },
+            liuli_text::ProviderLayoutStyle {
+                wrap: spec.wrap,
+                letter_spacing: spec.letter_spacing,
+                line_spacing: spec.line_spacing,
+                vis_y: None,
+                ellipsis_mode: Some(spec.ellipsis),
+            },
+        ) {
+            Ok(out) => out,
+            Err(_) => liuli_core::layout::TextMeasureOut {
+                size: liuli_core::geometry::Size::new(
+                    0,
+                    liuli_text::FontProvider::line_height(self, spec.font),
+                ),
+                ink: liuli_core::geometry::Rect::ZERO,
+                lines: 1,
+                cacheable: false,
+            },
+        }
+    }
 }

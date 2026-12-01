@@ -1158,6 +1158,9 @@ pub fn visit_layout_events_provider<P: FontProvider>(
             cacheable: true,
         });
     }
+    if let Some(shaped) = provider.visit_shaped_events(slot, text, opts, style, &mut on_event) {
+        return shaped;
+    }
 
     let eff_ellipsis = style.resolved_ellipsis(opts.ellipsis);
     let lh = provider.line_height(slot);

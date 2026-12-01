@@ -144,40 +144,43 @@ fn glyph_cache_lru_matches_uncached_and_bounds_memory() {
 
 #[test]
 fn text_field_preedit_underline_gamma_and_cache_reuse() {
-    use liuli_core::geometry::Rgb565;
+    use liuli_core::geometry::{Rgb565, rgb565_to_u16};
     use liuli_core::input::TextInput;
+    use liuli_core::time::{InstantMs, NextWakeup};
     use liuli_core::view::TextGamma;
     use liuli_enhanced::field::{FieldStyle, TextField};
 
     let font = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
+    let fg_white = Rgb565::new(31, 63, 31);
     let style = FieldStyle {
         width: 120,
         height: 30,
         px: 16,
-        foreground: Rgb565::new(31, 63, 31),
-        background: Rgb565::new(0, 0, 0),
+        foreground: fg_white,
     };
     let mut field = TextField::new("س".into(), vec![font], style, 64).unwrap();
-    let snap_pixels = |f: &TextField<'_>| -> Vec<u16> {
+    let snap_rgba = |f: &TextField<'_>| -> Vec<(u16, u8)> {
         let view = f.image().view();
         let mut out = Vec::with_capacity(120 * 30);
         for y in 0..30 {
             for x in 0..120 {
-                out.push(view.sample(x, y, 120, 30, 0).unwrap());
+                out.push(view.pixel_rgba(x, y).unwrap());
             }
         }
         out
     };
-    let base_px = snap_pixels(&field);
+    let base_px = snap_rgba(&field);
+    // Transparent background around top-left corner must have zero alpha coverage.
+    assert_eq!(base_px[0].1, 0);
     field.apply(TextInput::Compose("لا")).unwrap();
-    let comp_px = snap_pixels(&field);
+    let comp_px = snap_rgba(&field);
     assert_ne!(base_px, comp_px);
-    // Preedit draws an underline beneath the composed glyphs below the baseline.
+    // Preedit draws an opaque underline beneath the composed glyphs below the baseline.
     let baseline = (30 + 16) / 2 - 2;
     let uy = (baseline + 2) as usize;
     let underline_fg = comp_px[uy * 120..(uy + 1) * 120]
         .iter()
-        .filter(|&&p| p == 0xFFFF)
+        .filter(|&&(rgb, a)| rgb == 0xFFFF && a == 15)
         .count();
     assert!(
         underline_fg >= 3,
@@ -185,15 +188,54 @@ fn text_field_preedit_underline_gamma_and_cache_reuse() {
     );
 
     field.apply(TextInput::Cancel).unwrap();
-    assert_eq!(snap_pixels(&field), base_px);
+    assert_eq!(snap_rgba(&field), base_px);
 
     let hits0 = field.cache_hits();
     field.apply(TextInput::Left).unwrap();
     assert!(field.cache_hits() > hits0);
 
+    // O(1) foreground tint updates color without triggering glyph re-rasterization or misses.
+    let hits_before_tint = field.cache_hits();
+    let red = Rgb565::new(31, 0, 0);
+    field.set_foreground(red);
+    assert_eq!(field.cache_hits(), hits_before_tint);
+    let red_px = snap_rgba(&field);
+    assert!(
+        red_px
+            .iter()
+            .any(|&(rgb, a)| rgb == rgb565_to_u16(red) && a > 0)
+    );
+    field.set_foreground(fg_white);
+
+    assert!(!field.image().view().is_perceptual_mask());
     field.set_gamma(TextGamma::Perceptual).unwrap();
     assert_eq!(field.gamma(), TextGamma::Perceptual);
-    assert_ne!(snap_pixels(&field), base_px);
+    assert!(field.image().view().is_perceptual_mask());
+
+    // Caret blinking state machine.
+    assert!(field.cursor_visible());
+    assert!(!field.tick_blink(InstantMs(100)));
+    assert!(field.tick_blink(InstantMs(530)));
+    assert!(!field.cursor_visible());
+    assert_eq!(
+        field.next_blink_wakeup(InstantMs(600)),
+        NextWakeup::At(InstantMs(1060))
+    );
+    assert!(field.set_focused(false, InstantMs(600)) == false); // already hidden
+    assert_eq!(field.next_blink_wakeup(InstantMs(700)), NextWakeup::OnEvent);
+    assert!(field.set_focused(true, InstantMs(700)));
+    assert!(field.cursor_visible());
+
+    // Pointer hit-testing moves caret to nearest grapheme cluster edge.
+    let mut latin = TextField::new(
+        "Hello".into(),
+        vec![ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()],
+        style,
+        64,
+    )
+    .unwrap();
+    assert!(latin.place_caret_at_x(0));
+    assert_eq!(latin.editor().cursor(), 0);
 }
 
 #[test]
@@ -215,6 +257,7 @@ fn wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters() {
             max_lines: 0,
             ellipsis: EllipsisMode::None,
             wrap: WrapMode::Word,
+            align: liuli_enhanced::ParagraphAlign::Left,
         },
         |g| full.push(g),
     );
@@ -236,6 +279,7 @@ fn wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters() {
             max_lines: 4,
             ellipsis: EllipsisMode::End,
             wrap: WrapMode::Word,
+            ..ParagraphOptions::default()
         },
         |g| wrapped.push(g),
     );
@@ -256,6 +300,7 @@ fn wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters() {
             max_lines: 1,
             ellipsis: EllipsisMode::End,
             wrap: WrapMode::Word,
+            ..ParagraphOptions::default()
         },
         |g| rtl_ell.push(g),
     );
@@ -293,6 +338,7 @@ fn wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters() {
             max_lines: 1,
             ellipsis: EllipsisMode::None,
             wrap: WrapMode::Word,
+            align: liuli_enhanced::ParagraphAlign::Left,
         },
         |g| dv_full.push(g),
     );
@@ -311,6 +357,7 @@ fn wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters() {
             max_lines: 3,
             ellipsis: EllipsisMode::Middle,
             wrap: WrapMode::Word,
+            ..ParagraphOptions::default()
         },
         |g| dv_wrapped.push(g),
     );
@@ -321,4 +368,141 @@ fn wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters() {
             .iter()
             .all(|g| sample_dv.is_char_boundary(g.glyph.cluster))
     );
+}
+
+#[test]
+fn paragraph_mixed_script_continuity_rtl_align_and_ellipsis_clusters() {
+    use liuli_core::view::{EllipsisMode, WrapMode};
+    use liuli_enhanced::{
+        ParagraphAlign, ParagraphOptions, ShapingFont, shape_paragraph, shape_paragraph_wrapped,
+    };
+
+    // Script-neutral digits/spaces stay on the active font (showcase.ttf, index 1) when covered by it
+    // rather than ping-ponging back to fallback font 0 (example.ttf).
+    let showcase = ShapingFont::from_bytes(
+        include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"),
+        0,
+    )
+    .unwrap();
+    let example = ShapingFont::from_bytes(
+        include_bytes!("../../../apps/widget-demo/assets/example.ttf"),
+        0,
+    )
+    .unwrap();
+    let fonts = [example, showcase];
+    let mixed = "上 123 中";
+    let mut shaped = Vec::new();
+    shape_paragraph(mixed, &fonts, 16, |fi, g| shaped.push((fi, g)));
+    assert!(!shaped.is_empty());
+    assert!(
+        shaped.iter().all(|(fi, _)| *fi == 1),
+        "expected spaces and digits between CJK glyphs to stay on active showcase font 1, got {:?}",
+        shaped.iter().map(|(fi, _)| *fi).collect::<Vec<_>>()
+    );
+
+    // Wrapped RTL paragraph with Auto alignment right-aligns lines within max_width.
+    let ar = [ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()];
+    let ar_text = "السلام عليكم ورحمة الله وبركاته";
+    let mut rtl_lines = Vec::new();
+    shape_paragraph_wrapped(
+        ar_text,
+        &ar,
+        16,
+        ParagraphOptions {
+            max_width: 140,
+            max_lines: 4,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::Word,
+            align: ParagraphAlign::Auto,
+        },
+        |g| rtl_lines.push(g),
+    );
+    let line0_max_x = rtl_lines
+        .iter()
+        .filter(|g| g.line == 0)
+        .map(|g| g.x + g.glyph.advance)
+        .max()
+        .unwrap_or(0);
+    assert!(
+        (140 - line0_max_x).abs() <= 2,
+        "expected RTL line 0 to flush near right edge 140, got {line0_max_x}"
+    );
+
+    // Start and Middle ellipsis preserve valid byte offsets into original `text`.
+    let sc = [&fonts[1]];
+    let sc_slice = [ShapingFont::from_bytes(
+        include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"),
+        0,
+    )
+    .unwrap()];
+    let _ = sc;
+    for mode in [EllipsisMode::Start, EllipsisMode::Middle] {
+        let mut ell = Vec::new();
+        let src = "Alpha Beta Gamma Delta";
+        shape_paragraph_wrapped(
+            src,
+            &sc_slice,
+            16,
+            ParagraphOptions {
+                max_width: 90,
+                max_lines: 1,
+                ellipsis: mode,
+                wrap: WrapMode::Word,
+                align: ParagraphAlign::Left,
+            },
+            |g| ell.push(g),
+        );
+        assert!(!ell.is_empty());
+        assert!(
+            ell.iter()
+                .all(|g| src.is_char_boundary(g.glyph.cluster) && g.glyph.cluster <= src.len())
+        );
+    }
+
+    // CJK kinsoku forbids '.' from starting a wrapped line: "上中亮" width fits, then "." cannot start line 1.
+    let mut tri_w = 0i32;
+    shape_paragraph("上中亮", &sc_slice, 16, |_, g| tri_w += g.advance);
+    let mut k_glyphs = Vec::new();
+    let k_src = "上中亮.仪件";
+    let lines = shape_paragraph_wrapped(
+        k_src,
+        &sc_slice,
+        16,
+        ParagraphOptions {
+            max_width: tri_w,
+            max_lines: 4,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::Word,
+            align: ParagraphAlign::Left,
+        },
+        |g| k_glyphs.push(g),
+    );
+    assert!(lines >= 2);
+    let dot_off = k_src.find('.').unwrap();
+    let line1_first = k_glyphs
+        .iter()
+        .find(|g| g.line == 1)
+        .expect("expected second line");
+    assert_ne!(
+        line1_first.glyph.cluster, dot_off,
+        "kinsoku punctuation '.' must not start line 1"
+    );
+}
+
+#[test]
+fn glyph_cache_accounts_for_entry_metadata_overhead() {
+    use liuli_enhanced::glyphs::GlyphCache;
+
+    let ar = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
+    let mut glyphs = Vec::new();
+    shape_paragraph("سلام", core::slice::from_ref(&ar), 18, |_, g| {
+        glyphs.push(g)
+    });
+    // A tiny budget (24 bytes) is smaller than CacheEntry metadata overhead, so nothing caches.
+    let mut tiny = GlyphCache::new(24);
+    for g in &glyphs {
+        let res = tiny.raster_glyph_cached(0, &ar, g.id, 18, 4096).unwrap();
+        assert!(res.is_none());
+    }
+    assert_eq!(tiny.bytes_used(), 0);
 }

@@ -50,3 +50,142 @@ fn two_contacts_rotate_scale_and_cancel_without_a_leftover_tap() {
     ));
     assert_eq!(pair.owner(), None);
 }
+
+#[test]
+fn draining_swallows_new_contact_until_all_release_and_respects_slop_and_min_baseline() {
+    let mut pair = TouchPair::default();
+    let a = PointerId(1);
+    let b = PointerId(2);
+    let c = PointerId(3);
+    let owner = Some(NodeId::new(4, 1));
+    assert!(matches!(
+        pair.feed(
+            RawInput::PointerDown {
+                id: a,
+                pos: Point::zero()
+            },
+            owner
+        ),
+        Delivery::Pass
+    ));
+    assert!(matches!(
+        pair.feed(RawInput::PointerDown { id: b, pos: Point::new(10, 0) }, owner),
+        Delivery::Gesture(_, g) if g.phase == GesturePhase::Begin
+    ));
+    assert!(matches!(
+        pair.cancel(),
+        Delivery::Gesture(_, g) if g.phase == GesturePhase::Cancel
+    ));
+    // While a & b are draining, a third finger C down/move/up must all be swallowed (Consume).
+    assert!(matches!(
+        pair.feed(
+            RawInput::PointerDown {
+                id: c,
+                pos: Point::new(5, 5)
+            },
+            owner
+        ),
+        Delivery::Consume
+    ));
+    assert!(matches!(
+        pair.feed(
+            RawInput::PointerMove {
+                id: c,
+                pos: Point::new(6, 6)
+            },
+            owner
+        ),
+        Delivery::Consume
+    ));
+    assert!(matches!(
+        pair.feed(
+            RawInput::PointerUp {
+                id: a,
+                pos: Point::zero()
+            },
+            None
+        ),
+        Delivery::Consume
+    ));
+    assert!(matches!(
+        pair.feed(
+            RawInput::PointerUp {
+                id: b,
+                pos: Point::new(10, 0)
+            },
+            None
+        ),
+        Delivery::Consume
+    ));
+    assert!(matches!(
+        pair.feed(
+            RawInput::PointerUp {
+                id: c,
+                pos: Point::new(6, 6)
+            },
+            None
+        ),
+        Delivery::Consume
+    ));
+    // Now all draining contacts are released, a fresh contact passes normally.
+    assert!(matches!(
+        pair.feed(
+            RawInput::PointerDown {
+                id: PointerId(4),
+                pos: Point::new(1, 1)
+            },
+            owner
+        ),
+        Delivery::Pass
+    ));
+
+    // Slop threshold buffers second contact until motion >= slop_px, and 1px baseline clamps scale denominator to 4px.
+    let mut slop_pair = TouchPair::default().with_slop(8);
+    assert!(matches!(
+        slop_pair.feed(
+            RawInput::PointerDown {
+                id: a,
+                pos: Point::new(10, 10)
+            },
+            owner
+        ),
+        Delivery::Pass
+    ));
+    assert!(matches!(
+        slop_pair.feed(
+            RawInput::PointerDown {
+                id: b,
+                pos: Point::new(11, 10)
+            },
+            owner
+        ),
+        Delivery::Consume
+    ));
+    // Move within slop -> still Consume
+    assert!(matches!(
+        slop_pair.feed(
+            RawInput::PointerMove {
+                id: b,
+                pos: Point::new(14, 10)
+            },
+            None
+        ),
+        Delivery::Consume
+    ));
+    // Cross slop -> Begin
+    assert!(matches!(
+        slop_pair.feed(RawInput::PointerMove { id: b, pos: Point::new(19, 10) }, None),
+        Delivery::Gesture(_, g) if g.phase == GesturePhase::Begin
+    ));
+    // 1px initial baseline clamped to 4.0px: expanding from 9px to 41px gives scale <= 41/4 = 10.25 (not 41x).
+    let Delivery::Gesture(_, g) = slop_pair.feed(
+        RawInput::PointerMove {
+            id: b,
+            pos: Point::new(50, 10),
+        },
+        None,
+    ) else {
+        panic!("expected Update")
+    };
+    assert!(g.scale <= 11.0, "expected baseline clamp, got {}", g.scale);
+}

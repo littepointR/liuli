@@ -1783,11 +1783,13 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     .intersect(clip)
                     .intersect(band_rect);
                 let stride = target.width() as usize;
+                let perceptual = src.is_perceptual_mask();
                 if angle == 0 && !area.is_empty() {
                     let sx = (area.left64() - draw_rect.left64()) as u32;
                     let sy = (area.top64() - draw_rect.top64()) as u32;
                     let x0 = (area.left64() - band_rect.left64()) as usize;
                     let y0 = (area.top64() - band_rect.top64()) as usize;
+                    let has_alpha = target.has_alpha();
                     for dy in 0..area.h {
                         let mut index = (y0 + dy as usize) * stride + x0;
                         if alpha >= 15
@@ -1815,7 +1817,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                                         ((u16::from(coverage) * u16::from(alpha) + 7) / 15) as u8
                                     };
                                     if a != 0 {
-                                        target.blend_pixel_a4(index, raw, a);
+                                        if perceptual {
+                                            blit_a4_cov(target, has_alpha, index, raw, a, true);
+                                        } else {
+                                            target.blend_pixel_a4(index, raw, a);
+                                        }
                                     }
                                 }
                                 index += 1;
@@ -1824,6 +1830,7 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     }
                     continue;
                 }
+                let has_alpha = target.has_alpha();
                 for py in 0..area.h {
                     for px in 0..area.w {
                         let x = area.x as i64 + i64::from(px);
@@ -1843,7 +1850,11 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                             if eff_alpha > 0 {
                                 let index = (y - i64::from(band_rect.y)) as usize * stride
                                     + (x - i64::from(band_rect.x)) as usize;
-                                target.blend_pixel_a4(index, raw, eff_alpha);
+                                if perceptual {
+                                    blit_a4_cov(target, has_alpha, index, raw, eff_alpha, true);
+                                } else {
+                                    target.blend_pixel_a4(index, raw, eff_alpha);
+                                }
                             }
                         }
                     }
