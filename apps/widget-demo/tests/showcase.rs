@@ -1060,6 +1060,14 @@ fn views_virtual_list_coord_scroll_and_table_interact_cleanly() {
         app.step(InstantMs(now), Some(event), true).unwrap();
     }
     let offset = app.engine().model().vlist_offset;
+    let selected_before_wheel = app.engine().model().vlist_selected;
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerDown { id, pos }),
+        true,
+    )
+    .unwrap();
     now += 16;
     app.step(
         InstantMs(now),
@@ -1080,6 +1088,18 @@ fn views_virtual_list_coord_scroll_and_table_interact_cleanly() {
             .scroll_y,
         after
     );
+    now += 16;
+    app.step(InstantMs(now), Some(RawInput::PointerUp { id, pos }), true)
+        .unwrap();
+    assert_eq!(app.engine().model().vlist_selected, selected_before_wheel);
+    let hit_row = {
+        let tree = app.engine().active_tree();
+        let slot = liuli::core::focus::hit_test_interactive(tree, pos).unwrap();
+        tree.nodes[usize::from(slot)].key
+    };
+    assert!((2000..2500).contains(&hit_row.0));
+    tap_pos(&mut app, &mut now, pos);
+    assert_eq!(app.engine().model().vlist_selected, hit_row.0 - 2000);
     let visible_row = Key(2000 + (after as u32).div_ceil(28));
     let row_center = app.visible_center(visible_row).unwrap();
     for input in [
@@ -1514,6 +1534,72 @@ fn inputs_ime_pinyin_complex_scripts_dropdown_roller_and_multiline() {
     assert!(app.engine().model().editor.text().contains("Liuli"));
     tap(&mut app, &mut now, 246);
     assert_eq!(app.engine().model().editor.text(), "琉璃 UI\n文本编辑");
+}
+
+#[cfg(feature = "enhanced")]
+#[test]
+fn graphics_wheel_waits_for_the_layer_to_fit_before_moving_hit_targets() {
+    let size = Size::new(360, 480);
+    let mut model = ShowcaseModel::for_size(size);
+    model.tab = ShowcaseTab::Graphics;
+    model.gfx_glass = true;
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        model,
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0;
+    let pos = center(&app, 734);
+    let down = RawInput::PointerDown {
+        id: PointerId(1),
+        pos,
+    };
+    app.step(InstantMs(now), Some(down), true).unwrap();
+    let frame = app.screen().words().to_vec();
+    let version = app.engine().scene_version();
+    let offset = |app: &AppSession<ShowcaseApp>| {
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(8800))
+            .unwrap()
+            .scroll_y
+    };
+    let previous = offset(&app);
+    let wheel = RawInput::PointerWheel {
+        pos,
+        delta: Point::new(0, 32),
+    };
+    app.engine_mut().set_layer_budget(16).unwrap();
+    let error = app.step(InstantMs(now), Some(wheel), true).unwrap_err();
+    assert!(error.contains("dispatch: Build(LayerPixels)"), "{error}");
+    assert_eq!(offset(&app), previous);
+    assert_eq!(app.engine().scene_version(), version);
+    assert_eq!(app.screen().words(), frame);
+    assert_eq!(center(&app, 734), pos);
+    assert_eq!(
+        app.engine_mut().handle_input(
+            RawInput::PointerUp {
+                id: PointerId(1),
+                pos
+            },
+            InstantMs(now)
+        ),
+        Err(TransactionError::Build(BuildError::LayerPixels))
+    );
+    assert_eq!(app.engine().model().gfx_angle, 16);
+    app.engine_mut().set_layer_budget(512 * 1024).unwrap();
+    app.recover(InstantMs(now), |_| {}).unwrap();
+    assert_eq!(offset(&app), previous + 32);
+    let moved = center(&app, 734);
+    assert_eq!(moved, Point::new(pos.x, pos.y - 32));
+    assert_ne!(app.screen().words(), frame);
+    tap_pos(&mut app, &mut now, moved);
+    assert_eq!(app.engine().model().gfx_angle, 32);
 }
 
 #[test]

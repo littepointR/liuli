@@ -460,6 +460,7 @@ fn persistent_frame_failure_still_allows_an_active_scroll_to_end() {
                 assert!(e.commit_view(InstantMs(3)).is_err());
             }
             let retained = e.active_tree().node_by_key(VIEWPORT).unwrap().scroll_y;
+            assert_eq!(retained, 0);
             assert!(e.handle_input(terminal, InstantMs(4)).is_err());
             let after_end = e.model().events.clone();
             for event in [terminal, RawInput::CancelAll, DOWN, BEGIN, RELEASE] {
@@ -502,6 +503,12 @@ fn persistent_frame_failure_still_allows_an_active_scroll_to_end() {
 
 #[test]
 fn pending_scroll_frame_releases_only_existing_contacts_before_the_new_rows_are_interactive() {
+    check_pending_row_inputs(true, false);
+    check_pending_row_inputs(true, true);
+    check_pending_row_inputs(false, true);
+}
+
+fn check_pending_row_inputs(bound: bool, wheel: bool) {
     struct Screen(Vec<u16>);
     impl DisplaySink for Screen {
         type Error = core::convert::Infallible;
@@ -528,7 +535,7 @@ fn pending_scroll_frame_releases_only_existing_contacts_before_the_new_rows_are_
         (Some(key_down), key_cancel, None),
     ] {
         let mut storage = Storage::new();
-        let mut e = engine::<true>(&mut storage, Change::View, true);
+        let mut e = engine::<true>(&mut storage, Change::View, bound);
         e.try_with_model(|m| m.child = Child::Rows).unwrap();
         e.commit_view(InstantMs(1)).unwrap();
         if e.focus().focused_key() != Some(Key(100)) {
@@ -544,12 +551,26 @@ fn pending_scroll_frame_releases_only_existing_contacts_before_the_new_rows_are_
         e.present(&mut screen, &mut scratch).unwrap();
         let first = screen.0.clone();
         let version = e.scene_version();
-        e.try_with_model(|m| {
-            m.controller.set_offset(40);
-            m.fail_paint.set(true);
-        })
-        .unwrap();
-        assert!(e.commit_view(InstantMs(4)).is_err());
+        e.model().fail_paint.set(true);
+        if wheel {
+            let scroll = RawInput::PointerWheel {
+                pos,
+                delta: Point::new(0, 40),
+            };
+            assert_eq!(
+                e.handle_input(scroll, InstantMs(4)),
+                Err(TransactionError::Build(BuildError::InvalidRange))
+            );
+        } else {
+            e.try_with_model(|m| m.controller.set_offset(40)).unwrap();
+            assert!(e.commit_view(InstantMs(4)).is_err());
+        }
+        let hit = |e: &Engine<ScrollApp<true>>| {
+            let tree = e.active_tree();
+            let slot = liuli::core::focus::hit_test_interactive(tree, pos).unwrap();
+            tree.nodes[usize::from(slot)].key
+        };
+        assert_eq!(hit(&e), Key(100));
         let reported = e.model().events.clone();
         let wrong_id = PointerId(9);
         for input in [
@@ -604,6 +625,7 @@ fn pending_scroll_frame_releases_only_existing_contacts_before_the_new_rows_are_
         assert_eq!(e.active_tree().node_by_key(VIEWPORT).unwrap().scroll_y, 40);
         e.present(&mut screen, &mut scratch).unwrap();
         assert_ne!(screen.0[710], first[710]);
+        assert_eq!(hit(&e), Key(102));
         assert_eq!(
             screen.0[710],
             liuli::core::geometry::rgb565_to_u16(Rgb565::new(3, 20, 3))

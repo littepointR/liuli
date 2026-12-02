@@ -213,6 +213,7 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
     animation_wake: [NextWakeup;
         (liuli_core::capacity::SCROLL || liuli_core::capacity::MAX_ANIMATIONS > 0) as usize],
     scroll: crate::scroll::TouchScroll,
+    pending_unbound_scroll: ScrollDeltaLog,
     last_build_error: Option<BuildError>,
     build_key: Option<Key>,
     #[cfg(liuli_metrics)]
@@ -375,6 +376,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             blend: liuli_render::raster::blend_solid,
             band_height: DEFAULT_BAND_HEIGHT as u32,
             view_pending: false,
+            pending_unbound_scroll: ScrollDeltaLog::new(),
             timer_pending_after_dma: false,
             last_build_error: None,
             build_key: None,
@@ -1194,6 +1196,27 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let screen = self.screen;
         let same_modal = !page_switched && active_tree.modal_key() == cand_tree.modal_key();
 
+        // Unbound viewports have no controller to carry a delivered wheel or focus
+        // reveal across a failed frame. Reapply it only to the same retained identity.
+        if same_modal {
+            let (slots, offsets) = self.pending_unbound_scroll.entries();
+            for (&slot, &offset) in slots.iter().zip(offsets) {
+                let idx = usize::from(slot);
+                if cand_tree.is_id_valid(active_tree.nodes[idx].id(idx as u16))
+                    && !outcome.revealed_tab_bars.get(idx)
+                    && let Some(limit) = cand_tree.nodes[idx].scroll_limit()
+                {
+                    cand_tree.nodes[idx].scroll_y = offset.clamp(0, limit);
+                    relayout_scroll_subtree_with_damage(
+                        cand_tree,
+                        idx as u16,
+                        screen,
+                        &mut self.storage.cand_damage,
+                    );
+                }
+            }
+        }
+
         let mut requested_focus = None;
         if A::ADAPTIVE_LAYOUT {
             sync_cand_scroll_offsets::<A>(
@@ -1535,6 +1558,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.storage.damage.add(r, self.screen);
         }
         self.storage.cand_damage.clear();
+        self.pending_unbound_scroll = ScrollDeltaLog::new();
         self.view_pending = false;
         self.last_build_error = None;
         #[cfg(liuli_metrics)]
@@ -1822,45 +1846,55 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
     }
 
-    fn rollback_fast_path(&mut self, tx: FastPathTx) {
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        self.storage.focus = tx.focus;
-        self.storage.set_pointer(tx.pointer);
-        self.storage.set_repeat(tx.repeat);
-        self.last_content_focus = tx.last_content_focus;
-        self.scroll = tx.scroll;
-        let tree = &mut self.storage.trees[active_t_idx];
-        let mut occ_mask = tree.occupied_mask;
-        while let Some(idx) = occ_mask.pop_first() {
-            tree.nodes[idx].pressed = tx.pressed_mask.get(idx);
+    fn recover_input_frame(&mut self, tx: &FastPathTx) {
+        if tx.notified {
+            // The application owns the delivered input, even if neither paint succeeded.
+            self.view_pending = true;
+        } else {
+            self.storage.focus = tx.focus;
+            self.storage.set_pointer(tx.pointer);
+            self.storage.set_repeat(tx.repeat);
+            self.last_content_focus = tx.last_content_focus;
+            self.scroll = tx.scroll;
+            let tree = &mut self.storage.trees[self.storage.active_tree_idx as usize];
+            let mut occupied = tree.occupied_mask;
+            while let Some(idx) = occupied.pop_first() {
+                tree.nodes[idx].pressed = tx.pressed_mask.get(idx);
+            }
         }
+
+        let tree = &mut self.storage.trees[self.storage.active_tree_idx as usize];
         let (slots, prevs) = tx.scroll_log.entries();
-        for (&raw_slot, &prev_scroll) in slots.iter().zip(prevs) {
-            let idx = usize::from(raw_slot);
-            if tree.nodes[idx].occupied && tree.nodes[idx].scroll_y != prev_scroll {
-                tree.nodes[idx].scroll_y = prev_scroll;
-                if let Some(controller) = A::scroll_controller(&mut self.model, tree.nodes[idx].key)
-                {
-                    controller.set_offset(prev_scroll);
+        for (&slot, &previous) in slots.iter().zip(prevs) {
+            let idx = usize::from(slot);
+            let node = &mut tree.nodes[idx];
+            if node.occupied && node.scroll_y != previous {
+                if tx.notified {
+                    if let Some((controller, _)) =
+                        self.scroll
+                            .controller::<A>(&mut self.model, node.id(idx as u16), node.key)
+                    {
+                        // A callback can already have published a newer programmatic offset.
+                        if controller.observed_view_offset().is_none() {
+                            controller.observe_view_offset(previous, node.scroll_y);
+                        }
+                    } else {
+                        self.pending_unbound_scroll
+                            .record(idx as u16, node.scroll_y);
+                    }
+                } else if let Some(controller) = A::scroll_controller(&mut self.model, node.key) {
+                    controller.set_offset(previous);
                 }
+                node.scroll_y = previous;
                 relayout_scroll_subtree_with_damage(
                     tree,
-                    u16::from(raw_slot),
+                    idx as u16,
                     self.screen,
                     &mut self.storage.cand_damage,
                 );
             }
         }
         self.storage.cand_damage.clear();
-    }
-
-    fn recover_input_frame(&mut self, tx: FastPathTx) {
-        if tx.notified {
-            // The application has observed this input. Retry the frame with its current owner.
-            self.view_pending = true;
-        } else {
-            self.rollback_fast_path(tx);
-        }
     }
 
     fn recover_input_view(&mut self, input: RawInput, now: InstantMs) -> Result<(), BuildError> {
@@ -1925,6 +1959,32 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
     }
 
+    fn commit_input_view(
+        &mut self,
+        tx: &FastPathTx,
+        now: InstantMs,
+        dirty: bool,
+    ) -> Result<(), BuildError> {
+        let version = self.scene_version;
+        let pending = self.view_pending;
+        let Err(error) = self.commit_view_preserving_cand_damage(now) else {
+            return Ok(());
+        };
+        // A primary commit can succeed before a follow-up view fails. Its new
+        // tree and frame already own their geometry; the journal belongs to the old one.
+        if version == self.scene_version {
+            if dirty && !pending {
+                if self.commit_commands(true, Some(now)).is_err() {
+                    self.recover_input_frame(tx);
+                }
+            } else if !tx.scroll_log.entries().0.is_empty() {
+                self.recover_input_frame(tx);
+            }
+            self.last_build_error = Some(error);
+        }
+        Err(error)
+    }
+
     #[inline(never)]
     fn dispatch_wheel(
         &mut self,
@@ -1982,15 +2042,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             }
         }
         if rebuild || self.view_pending {
-            if let Err(err) = self.commit_view_preserving_cand_damage(now) {
-                if new_off != prev_off && self.commit_commands(true, Some(now)).is_err() {
-                    self.recover_input_frame(tx);
-                }
-                return Err(TransactionError::Build(err));
-            }
+            self.commit_input_view(&tx, now, new_off != prev_off)?;
         } else if new_off != prev_off {
             if let Err(err) = self.commit_commands(true, Some(now)) {
-                self.recover_input_frame(tx);
+                self.recover_input_frame(&tx);
                 return Err(TransactionError::Build(err));
             }
         }
@@ -2590,22 +2645,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         if rebuild || self.view_pending {
             self.sync_toggle_anim_rects(active_t_idx);
-            if let Err(err) = self.commit_view_preserving_cand_damage(now) {
-                if had_local_damage && !pending_frame {
-                    if self.commit_commands(true, Some(now)).is_err() {
-                        self.recover_input_frame(tx);
-                    }
-                    self.last_build_error = Some(err);
-                }
-                return Err(TransactionError::Build(err));
-            }
+            self.commit_input_view(&tx, now, had_local_damage)?;
             return Ok(consumed);
         }
 
         if had_local_damage {
             self.sync_toggle_anim_rects(active_t_idx);
             if let Err(err) = self.commit_commands(true, Some(now)) {
-                self.recover_input_frame(tx);
+                self.recover_input_frame(&tx);
                 return Err(TransactionError::Build(err));
             }
         }

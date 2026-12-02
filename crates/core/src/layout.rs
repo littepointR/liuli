@@ -3348,8 +3348,7 @@ fn arrange_iterative(
 
 const SCROLL_LOG_CAP: usize = MAX_DEPTH * (crate::capacity::SCROLL as usize);
 
-/// Compact stack-only journal recording the pre-mutation `scroll_y` of any scroll view touched
-/// during an input transaction so rollbacks never touch the backup tree.
+/// Bounded journal of the first offset recorded for each viewport touched by an input.
 pub struct ScrollDeltaLog {
     slots: [crate::capacity::RawSlot; SCROLL_LOG_CAP],
     prev_y: [i32; SCROLL_LOG_CAP],

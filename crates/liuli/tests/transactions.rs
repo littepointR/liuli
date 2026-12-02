@@ -1178,6 +1178,8 @@ fn nested_focus_notifies_each_viewport_and_restores_the_declared_key() {
         page: u8,
         outer: i32,
         inner: i32,
+        notifications: usize,
+        fail_paint: bool,
         saved: PageRestore,
     }
     #[derive(Debug)]
@@ -1193,6 +1195,9 @@ fn nested_focus_notifies_each_viewport_and_restores_the_declared_key() {
             m.page
         }
         fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+            if matches!(msg, Msg::Scroll(_, _)) {
+                m.notifications += 1;
+            }
             match msg {
                 Msg::Scroll(Key(2), y) => m.outer = y,
                 Msg::Scroll(Key(4), x) => m.inner = x,
@@ -1212,7 +1217,10 @@ fn nested_focus_notifies_each_viewport_and_restores_the_declared_key() {
                         .width(Length::Fill(1))
                         .height(Length::Fill(1)),
                     |outer| {
-                        outer.label(Key(3), NodeProps::new().height(Length::Px(40)))?;
+                        outer.custom(
+                            Key(3),
+                            NodeProps::new().size(Length::Fill(1), Length::Px(40)),
+                        )?;
                         outer.scroll_x(
                             Key(4),
                             NodeProps::new()
@@ -1234,6 +1242,18 @@ fn nested_focus_notifies_each_viewport_and_restores_the_declared_key() {
                     },
                 )
             })
+        }
+        fn paint_model(
+            m: &Model,
+            _: Key,
+            _: &StoredProps,
+            _: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if m.fail_paint {
+                Err(BuildError::InvalidRange)
+            } else {
+                Ok(())
+            }
         }
         fn on_action(_: &Model, _: UiAction) -> Option<Msg> {
             None
@@ -1276,9 +1296,27 @@ fn nested_focus_notifies_each_viewport_and_restores_the_declared_key() {
         InstantMs(0),
     )
     .unwrap();
-    engine
-        .try_dispatch(RawInput::Nav(NavDir::Next), InstantMs(1), false)
-        .unwrap();
+    let offsets = |e: &Engine<'_, '_, Pages>| {
+        let tree = e.active_tree();
+        (
+            tree.node_by_key(Key(2)).unwrap().scroll_y,
+            tree.node_by_key(Key(4)).unwrap().scroll_y,
+        )
+    };
+    let initial = offsets(&engine);
+    let version = engine.scene_version();
+    engine.try_with_model(|m| m.fail_paint = true).unwrap();
+    assert_eq!(
+        engine.try_dispatch(RawInput::Nav(NavDir::Next), InstantMs(1), false),
+        Err(TransactionError::Build(BuildError::InvalidRange))
+    );
+    assert_eq!(offsets(&engine), initial);
+    assert_eq!(engine.scene_version(), version);
+    assert_eq!(engine.model().notifications, 2);
+    assert!(engine.commit_view(InstantMs(1)).is_err());
+    engine.try_with_model(|m| m.fail_paint = false).unwrap();
+    engine.commit_view(InstantMs(1)).unwrap();
+    assert_eq!(engine.model().notifications, 2);
     let y = engine.active_tree().node_by_key(Key(2)).unwrap().scroll_y;
     let x = engine.active_tree().node_by_key(Key(4)).unwrap().scroll_y;
     assert!(x > 0 && y > 0);
