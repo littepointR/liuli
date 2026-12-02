@@ -6,6 +6,7 @@ const CANCELLED: Rgb565 = Rgb565::new(0, 0, 31);
 const PRESS_SAW_PREEDIT: Rgb565 = Rgb565::new(31, 63, 0);
 const SAME_EDITOR: Rgb565 = Rgb565::new(0, 63, 31);
 const SECOND_EDITOR: Rgb565 = Rgb565::new(31, 0, 31);
+const NON_EDITOR: Rgb565 = Rgb565::new(31, 63, 31);
 impl App for Editor {
     type Model = Rgb565;
     type Msg = Rgb565;
@@ -17,7 +18,7 @@ impl App for Editor {
                 .bg(*model),
             |root| {
                 root.row(Key(4), NodeProps::new(), |row| {
-                    for key in [Key(2), Key(3)] {
+                    for key in [Key(2), Key(3), Key(5)] {
                         row.custom(
                             key,
                             NodeProps::new()
@@ -49,6 +50,7 @@ impl App for Editor {
         match key {
             Key(2) if *color == PREEDIT => Some(PRESS_SAW_PREEDIT),
             Key(3) if *color == CANCELLED => Some(SECOND_EDITOR),
+            Key(5) if *color == CANCELLED => Some(NON_EDITOR),
             _ => None,
         }
     }

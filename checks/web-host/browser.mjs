@@ -40,6 +40,11 @@ async function testCompositionPress() {
     assert(sample() === "255,0,255,255", "second editor saw the first editor's composition");
     press(3);
     compose();
+    press(19);
+    assert(sample() === "255,255,255,255", "non-text control received its press before cancellation");
+    assert(document.activeElement === canvas, "non-text control retained IME focus");
+    press(3);
+    compose();
     outside.focus();
     assert(sample() === "0,0,255,255", "external blur left the original preedit active");
     input.dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));

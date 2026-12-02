@@ -3,7 +3,7 @@
 "use strict";
 // ES module shipped with the matching liuli-web crate. Each mount owns a Wasm instance.
 const mounted = new WeakSet();
-const pointer = { down: 1, move: 2, up: 3, cancel: 4, hover: 5, wheel: 24 };
+const pointer = { down: 1, move: 2, up: 3, cancel: 4, hover: 5, wheel: 24, compositionDown: 28 };
 const keys = new Map([
   ["ArrowLeft", 8], ["ArrowRight", 9], ["ArrowUp", 10], ["ArrowDown", 11],
   ["Enter", 12], [" ", 12], ["Escape", 13], ["Backspace", 13],
@@ -298,7 +298,7 @@ async function mount(canvas, source, options = {}) {
       ids.add(slot);
       const compositionPress = composing && wasm.liuli_web_ime_state?.(5) === 1;
       if (compositionPress) {
-        // End the native session after the runtime has hit-tested the visible composition.
+        // The runtime delivers cancellation to the original editor. Ignore any late DOM end.
         composing = false;
         imeEl.value = "";
       } else {
@@ -306,7 +306,7 @@ async function mount(canvas, source, options = {}) {
       }
       // Synthetic replays have no browser capture target.
       try { canvas.setPointerCapture(id); } catch (e) { if (e.name !== "NotFoundError") throw e; }
-      step(compositionPress ? 28 : pointer.down, slot, ...xy);
+      step(compositionPress ? pointer.compositionDown : pointer.down, slot, ...xy);
       if (compositionPress) canvas.focus({ preventScroll: true });
     } else if (slot !== undefined) {
       if (e.type === "pointerup") {
