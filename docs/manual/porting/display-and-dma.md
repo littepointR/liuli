@@ -40,18 +40,22 @@ let mut eg = EgDisplaySink(my_eg_display);
 
 ### 开启双缓冲并发传输
 
-将两条八行条带缓冲交由协调器调度，外设发送当前缓冲的同时处理器并行列算下一条带；带有硬件数据缓存的架构需严格对齐三十字节边界并在送出前刷洗缓存：
+将两条八行条带缓冲交由协调器调度。外设发送当前缓冲时，处理器可以计算下一条带。带有数据缓存的板卡应按缓存行对齐缓冲区，并在发送前清理对应的缓存行。下例使用 32 字节对齐的 `AlignedBand`。
 
 ```rust
-use liuli_render::dma::{AlignedBand, DmaCacheOps, DmaCoordinator, DmaSink, NoCacheOps, TeGate, TeMode};
+use liuli_render::dma::{AlignedBand, DmaCoordinator};
 
-static mut BAND_A: AlignedBand<{ 320 * 8 }> = AlignedBand::zeroed();
-static mut BAND_B: AlignedBand<{ 320 * 8 }> = AlignedBand::zeroed();
+// 启动时由板级代码提供两块缓冲区的独占借用。
+fn display_dma<'a>(
+    band_a: &'a mut AlignedBand<{ 320 * 8 }>,
+    band_b: &'a mut AlignedBand<{ 320 * 8 }>,
+) -> DmaCoordinator<'a> {
+    DmaCoordinator::new(&mut band_a.0, &mut band_b.0)
+        .with_wire_order(ByteOrder::BigEndian)
+}
 
-let mut dma = DmaCoordinator::new(unsafe { &mut BAND_A.0 }, unsafe { &mut BAND_B.0 })
-    .with_wire_order(ByteOrder::BigEndian);
-
-let _ = engine.poll_dma(&mut dma, &mut dma_sink);
+let mut dma = display_dma(band_a, band_b);
+let status = engine.poll_dma(&mut dma, &mut dma_sink)?;
 ```
 
 ### 撕裂同步与总线异常重装
@@ -60,9 +64,9 @@ let _ = engine.poll_dma(&mut dma, &mut dma_sink);
 
 ```rust
 te_gate.on_te_edge();
-if err == PresentError::DmaFaulted {
-    dma.recover_from_fault(buf_a, buf_b);
-    engine.invalidate_screen();
+if matches!(err, PresentError::DmaFaulted) {
+    dma.recover_from_fault::<()>(buf_a, buf_b)?;
+    engine.invalidate_screen()?;
 }
 ```
 :::

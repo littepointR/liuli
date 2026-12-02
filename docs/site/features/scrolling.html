@@ -56,7 +56,8 @@ paint_overscroll_glow(canvas, sz, theme.accent, top_permille, bottom_permille)?;
     &amp;model.height_cache,
     model.scroll_y,
     viewport_h,
-    |list, idx| build_row(list, idx),
+    <span class="tok-ty">ScrollPolicy</span>::FREE,
+    |list, idx, row_h| build_row(list, idx, row_h),
 )?;</code></pre></div></div></div>
 <h2 id="配置速查"><a class="anchor-link" href="#配置速查" title="复制小节链接">#</a>配置速查</h2>
 <div class="table-wrap"><table><thead><tr><th>类型 / 开关</th><th>用途</th><th>关键边界</th></tr></thead><tbody><tr data-filterable><td><code>ScrollPolicy::FREE</code> / <code>ScrollPolicy::DIRECT</code></td><td>惯性滑行与直接拖拽 / 磁吸停靠</td><td>在 <code>ui.scroll_y</code> 内部直属子项垂直方向<strong>禁用</strong> <code>Length::Fill(1)</code></td></tr><tr data-filterable><td><code>NESTED_SCROLL</code> / <code>CollapsingHeader</code></td><td>折叠页头、下拉刷新与边界光晕协同</td><td>需配合 <code>on_pre_scroll</code> 与 <code>on_overscroll</code> 使用</td></tr><tr data-filterable><td><code>PullToRefresh</code> / <code>OverscrollGlow</code> / <code>HeightCache</code></td><td>下拉加载状态、光晕脉冲与不等高缓存</td><td><code>InvalidScrollFill</code> 检查防止布局无限拉伸</td></tr><tr data-filterable><td><code>ScrollHistory</code> / <code>ScrollCopyCost</code></td><td>控制 <code>scroll-copy</code> 硬件搬移策略</td><td>未配双显存的系统保持默认直接重绘即可</td></tr></tbody></table></div>

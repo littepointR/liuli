@@ -132,6 +132,11 @@ impl FontProvider for Lf4WithFallback<'_, '_> {
     }
 
     #[inline(always)]
+    fn overhang_pad(&self, _: FontId) -> u32 {
+        crate::font::face_overhang_pad(self.primary, self.fallback)
+    }
+
+    #[inline(always)]
     fn has_kerning(&self, _: FontId) -> bool {
         self.primary.has_kerning()
     }

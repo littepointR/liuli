@@ -57,7 +57,8 @@ variable_virtual_list(
     &model.height_cache,
     model.scroll_y,
     viewport_h,
-    |list, idx| build_row(list, idx),
+    ScrollPolicy::FREE,
+    |list, idx, row_h| build_row(list, idx, row_h),
 )?;
 ```
 :::

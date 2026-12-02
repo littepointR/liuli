@@ -249,6 +249,7 @@ pub struct StoredFont<R> {
     compact_index: bool,
     subpixel_phases: u8,
     advance_q2: bool,
+    overhang_px: u32,
     kern_offset: usize,
     kern_count: usize,
 }
@@ -351,9 +352,16 @@ impl<R: ReadAt> StoredFont<R> {
             compact_index,
             subpixel_phases,
             advance_q2,
+            overhang_px: 0,
             kern_offset,
             kern_count,
         };
+        let ascent_pos = if font.ascent > 0 {
+            i32::from(font.ascent)
+        } else {
+            0
+        };
+        let lh = (ascent_pos + i32::from(font.descent) + i32::from(font.gap)).max(1);
         let byte_len = font.source.byte_len();
         const SCAN_BUF: usize = 160;
         let mut scan_buf = [0u8; SCAN_BUF];
@@ -371,6 +379,10 @@ impl<R: ReadAt> StoredFont<R> {
             for item in 0..batch {
                 let off = item * entry_size;
                 let g = read_entry_mode(&scan_buf[off..off + entry_size], 0, font.compact_index);
+                let ov = crate::font::glyph_overhang_px(&g, ascent_pos, lh);
+                if ov > font.overhang_px {
+                    font.overhang_px = ov;
+                }
                 if char::from_u32(g.unicode).is_none() {
                     return Err(Format(FontError::InvalidScalar));
                 }
@@ -451,6 +463,9 @@ impl<R: ReadAt> StoredFont<R> {
     }
     pub fn advance_is_q2(&self) -> bool {
         self.advance_q2
+    }
+    pub const fn overhang_px(&self) -> u32 {
+        self.overhang_px
     }
     pub fn compact_index(&self) -> bool {
         self.compact_index

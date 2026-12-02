@@ -139,6 +139,10 @@ impl FontProvider for Reader<'_, '_> {
     fn line_gap(&self, slot: FontId) -> u16 {
         self.fonts.line_gap(slot)
     }
+
+    fn overhang_pad(&self, slot: FontId) -> u32 {
+        self.fonts.overhang_pad(slot)
+    }
     fn has_kerning(&self, slot: FontId) -> bool {
         self.fonts.has_kerning(slot)
     }
@@ -170,40 +174,37 @@ impl FontProvider for Reader<'_, '_> {
         metrics: GlyphMetrics,
         f: impl FnOnce(&[u8], GlyphEncoding) -> R,
     ) -> Result<R, Self::Error> {
-        let face = if from_fallback {
-            self.fonts.fallback().unwrap_or_else(|| self.fonts.get(slot))
-        } else {
-            self.fonts.get(slot)
-        };
-        let bmp = face.glyph_at(metrics);
-        // Linked and partition-backed fonts can share a slot through fallback.
-        // Only offsets belonging to the mapped partition are valid for this reader.
-        if !self.mapped.contains(&(bmp.data.as_ptr() as usize)) {
-            return Ok(f(bmp.data, face.encoding()));
-        }
-        let mut st = self.state.borrow_mut();
-        #[cfg(feature = "diagnostics")]
-        {
-            st.requests += 1;
-        }
-        #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
-        {
-            let key = metrics.unicode;
-            let band = st.band;
-            if let Some((_, last)) = st.seen.iter_mut().find(|(ch, _)| *ch == key) {
-                if *last != band {
-                    st.cross_band += 1;
-                    *last = band;
-                }
-            } else {
-                st.seen.push((key, band));
-            }
-        }
-        let ReaderState {
-            font, scratch, ..
-        } = &mut *st;
-        let data = font.read_bitmap(metrics, scratch)?.data;
-        Ok(f(data, face.encoding()))
+        let Ok(result) =
+            self.fonts
+                .with_glyph_bytes(slot, from_fallback, metrics, |bytes, encoding| {
+                    // Linked and partition-backed fonts can share a slot through fallback.
+                    // Only offsets belonging to the mapped partition are valid for this reader.
+                    if !self.mapped.contains(&(bytes.as_ptr() as usize)) {
+                        return Ok(f(bytes, encoding));
+                    }
+                    let mut st = self.state.borrow_mut();
+                    #[cfg(feature = "diagnostics")]
+                    {
+                        st.requests += 1;
+                    }
+                    #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
+                    {
+                        let key = metrics.unicode;
+                        let band = st.band;
+                        if let Some((_, last)) = st.seen.iter_mut().find(|(ch, _)| *ch == key) {
+                            if *last != band {
+                                *last = band;
+                                st.cross_band += 1;
+                            }
+                        } else {
+                            st.seen.push((key, band));
+                        }
+                    }
+                    let ReaderState { font, scratch, .. } = &mut *st;
+                    let data = font.read_bitmap(metrics, scratch)?.data;
+                    Ok(f(data, encoding))
+                });
+        result
     }
 }
 pub fn cache() -> alloc::vec::Vec<u8> {

@@ -26,7 +26,7 @@ fn verify_stock_components() {
     let theme = Theme::DARK;
     let keys = [Key(1), Key(2), Key(3)];
     check(
-        components::dropdown::<3>(
+        components::dropdown::<3, _>(
             keys,
             10,
             &["A", "B", "C"],
@@ -40,7 +40,7 @@ fn verify_stock_components() {
     );
     let columns = [TableColumn::new("Value", Length::Fill(1), TextAlign::Start); 2];
     check(
-        components::data_table::<2, _>(
+        components::data_table::<_, 2, _>(
             Key(1),
             &columns,
             &[&["A", "B"], &["C", "D"]],

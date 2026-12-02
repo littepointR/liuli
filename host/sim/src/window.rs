@@ -820,6 +820,7 @@ enum WindowAction {
     TextCommit(String),
     TextKey(TextKey),
     B1Raw(bool),
+    CancelB1,
     FocusLostReset,
     ToggleHud,
     CycleFilter,
@@ -966,7 +967,19 @@ fn translate_os_events(
                 *redraw = true;
             }
             OsEvent::RedrawRequested => *redraw = true,
+            OsEvent::PointerCaptureLost => {
+                if std::mem::take(&mut tracker.left_down_panel) {
+                    out.push(WindowAction::Input(RawInput::PointerCancel {
+                        id: PointerId(1),
+                    }));
+                }
+                if std::mem::take(&mut tracker.b1_hud_down) && !tracker.f6_down {
+                    out.push(WindowAction::CancelB1);
+                }
+            }
             OsEvent::FocusLost => {
+                tracker.b1_hud_down = false;
+                tracker.f6_down = false;
                 tracker.ime_composing = false;
                 if tracker.left_down_panel {
                     tracker.left_down_panel = false;
@@ -1333,9 +1346,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                         needs_redraw = true;
                     }
                 }
-                WindowAction::FocusLostReset => {
-                    tracker.b1_hud_down = false;
-                    tracker.f6_down = false;
+                WindowAction::FocusLostReset | WindowAction::CancelB1 => {
                     tracker.b1 = B1Emulator::new();
                     let prev_frame = session.snapshot().frame_id;
                     session.set_focused_pressed(now, false, false)?;
@@ -1344,7 +1355,9 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                         refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         needs_redraw = true;
                     }
-                    if session.engine().text_target().is_some() {
+                    if action == WindowAction::FocusLostReset
+                        && session.engine().text_target().is_some()
+                    {
                         trace.record_text(now, TextInput::Cancel);
                         session.text(now, TextInput::Cancel, false)?;
                         refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
@@ -1600,6 +1613,47 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_loss_cancels_only_an_unreleased_pointer() {
+        let layout = ViewportLayout::compute(440, 200, 128, 64, true);
+        let (x, y) = (layout.dest.x + 10, layout.dest.y + 10);
+        for released in [false, true] {
+            let mut tracker = InteractionTracker::new();
+            tracker.ime_composing = true;
+            tracker.enter_down = true;
+            let mut events = vec![OsEvent::PointerDown { x, y }];
+            if released {
+                events.push(OsEvent::PointerUp { x, y });
+            }
+            events.push(OsEvent::PointerCaptureLost);
+            let mut actions = Vec::new();
+            translate_os_events(
+                &events,
+                &layout,
+                true,
+                &mut tracker,
+                &mut actions,
+                &mut None,
+                &mut false,
+            );
+            let pt = Point::new(5, 5);
+            let id = PointerId(1);
+            assert_eq!(
+                actions,
+                [
+                    WindowAction::Hover(pt),
+                    WindowAction::Input(RawInput::PointerDown { id, pos: pt }),
+                    WindowAction::Input(if released {
+                        RawInput::PointerUp { id, pos: pt }
+                    } else {
+                        RawInput::PointerCancel { id }
+                    }),
+                ]
+            );
+            assert!(tracker.ime_composing && tracker.enter_down);
+        }
+    }
 
     #[test]
     fn key_repeat_filtering_focus_lost_ime_and_paste_translation() {

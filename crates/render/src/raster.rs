@@ -1964,25 +1964,26 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                 let s = i32::from(scale);
                 let eff_clip = clip.to_rect().intersect(band_rect);
                 if !eff_clip.is_empty() && s > 0 && cols > 0 && rows > 0 {
+                    let max_bits = bits.len() * 8;
+                    let bit_on = |i: usize| i < max_bits && ((bits[i >> 3] >> (i & 7)) & 1) != 0;
+                    let ncols = usize::from(cols);
                     for r in 0..usize::from(rows) {
+                        let row_base = r.saturating_mul(ncols);
+                        if row_base >= max_bits {
+                            break;
+                        }
                         let cy = i32::from(y) + (r as i32) * s;
                         if cy + s <= eff_clip.y || i64::from(cy) >= eff_clip.bottom64() {
                             continue;
                         }
                         let mut c = 0usize;
-                        let ncols = usize::from(cols);
                         while c < ncols {
-                            let idx = r * ncols + c;
-                            if ((bits[idx >> 3] >> (idx & 7)) & 1) == 0 {
+                            if !bit_on(row_base + c) {
                                 c += 1;
                                 continue;
                             }
                             let c0 = c;
-                            while c < ncols {
-                                let i2 = r * ncols + c;
-                                if ((bits[i2 >> 3] >> (i2 & 7)) & 1) == 0 {
-                                    break;
-                                }
+                            while c < ncols && bit_on(row_base + c) {
                                 c += 1;
                             }
                             let eff = Rect::new(

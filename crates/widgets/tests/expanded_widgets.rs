@@ -249,6 +249,25 @@ fn numeric_and_datetime_contracts_pointer_arbitration_and_micro_128x64() {
     assert!(wrapped.step_by(1));
     assert_eq!(wrapped.value, 2);
 
+    let mut full = SpinBoxState::new(i32::MAX, i32::MIN, i32::MAX, 1).with_wrap(true);
+    full.step_by(1);
+    assert_eq!(full.value, i32::MIN);
+    let mut range = RangeSliderState::new(0, 20, -50, 50, 5);
+    range.step_active(i32::MAX);
+    assert_eq!(range.low, 20);
+    range.step_active(i32::MIN);
+    assert_eq!(range.low, -50);
+    let mut pin = PinInputState::<4>::new(false);
+    pin.step_pending(1);
+    pin.step_pending(i32::MAX);
+    assert_eq!(pin.pending_digit, ((1 + i64::from(i32::MAX)) % 11) as u8);
+    let mut ip = Ipv4InputState::new([1; 4]);
+    ip.step(i32::MAX);
+    assert_eq!(ip.octets[0], 0);
+    let mut hex = HexInputState::new(0x10, 2);
+    hex.step_active_nibble(i32::MAX);
+    assert_eq!(hex.value, 0);
+
     // Interactive Engine test (480x640 RGB565)
     let size = Size::new(480, 640);
     let mut storage = Storage::new();
@@ -848,7 +867,7 @@ fn rich_text_measure_and_hit_test_contracts() {
             Some(&f),
             &spans,
             FontId::Body16,
-            360,
+            Size::new(360, 32),
             opts,
             Point::new(8, line1_y)
         ),
@@ -861,7 +880,7 @@ fn rich_text_measure_and_hit_test_contracts() {
             Some(&f),
             &spans,
             FontId::Body16,
-            360,
+            Size::new(360, 32),
             opts,
             Point::new(link_x, line1_y),
         ),
@@ -3594,7 +3613,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
             None,
             &link_spans,
             FontId::Body16,
-            200,
+            Size::new(200, 32),
             rt_opts,
             Point::new(190, 8)
         ),
@@ -3605,7 +3624,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
             None,
             &link_spans,
             FontId::Body16,
-            200,
+            Size::new(200, 32),
             rt_opts,
             Point::new(10, 8)
         ),
@@ -3772,4 +3791,285 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
         false,
     )
     .expect("rich_text >= 65536 bytes must measure and paint without panicking");
+}
+
+#[test]
+fn rich_text_wraps_and_truncates_logical_lines() {
+    let f = fonts();
+    let measure = |spans: &[TextSpan<'_>], width, opts| {
+        measure_rich_text(Some(&f), spans, FontId::Body16, width, opts)
+    };
+    let nowrap = RichTextOptions::DEFAULT.with_wrap(WrapMode::None);
+    let h = measure(&[TextSpan::new("A")], 200, nowrap).height;
+    let two_lines = h * 2 + u32::from(nowrap.line_gap);
+    assert_eq!(
+        measure(
+            &[TextSpan::new("Hello "), TextSpan::new("World")],
+            48,
+            nowrap
+        )
+        .height,
+        h
+    );
+    assert_eq!(
+        measure(
+            &[TextSpan::new("Hello "), TextSpan::new("World\nNext")],
+            48,
+            nowrap
+        )
+        .height,
+        two_lines
+    );
+    let mut fragments = [TextSpan::new("A"); 32];
+    fragments[31] = fragments[31].with_link(17);
+    let cell = measure(&fragments[..1], 600, nowrap).width;
+    assert_eq!(measure(&fragments, 600, nowrap), Size::new(cell * 32, h));
+    assert_eq!(
+        hit_test_rich_text(
+            Some(&f),
+            &fragments,
+            FontId::Body16,
+            Size::new(600, 32),
+            nowrap,
+            Point::new((cell * 31) as i32, 2)
+        ),
+        Some(17)
+    );
+    let text = [TextSpan::new("AAAA")];
+    let two_glyphs = measure(&[TextSpan::new("AA")], 200, nowrap).width;
+    for wrap in [WrapMode::Char, WrapMode::Word] {
+        assert_eq!(
+            measure(&text, two_glyphs, nowrap.with_wrap(wrap)).height,
+            two_lines
+        );
+    }
+}
+
+#[test]
+fn rich_text_ellipsis_matches_visible_bounds_and_link_hits() {
+    struct RichPaintApp;
+    impl App for RichPaintApp {
+        type Model = (&'static [TextSpan<'static>], RichTextOptions);
+        type Msg = ();
+        fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+            None
+        }
+        fn view(_: &Self::Model) -> impl Scene {
+            layout(Key(1), NodeProps::new().bg(rgb8(255, 255, 255)), |ui| {
+                ui.custom(
+                    Key(2),
+                    NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .bg(rgb8(255, 255, 255))
+                        .fg(rgb8(0, 0, 0))
+                        .font(FontId::Body16),
+                )
+            })
+        }
+        fn paint_model(
+            (spans, opts): &Self::Model,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(2) {
+                paint_rich_text_with(spans, *opts, props, canvas)?;
+            }
+            Ok(())
+        }
+    }
+    let f = fonts();
+    let one = RichTextOptions::DEFAULT
+        .with_wrap(WrapMode::None)
+        .with_max_lines(1, true);
+    let measure = |spans: &[TextSpan<'_>], width, opts| {
+        measure_rich_text(Some(&f), spans, FontId::Body16, width, opts)
+    };
+    let render = |spans, width, opts| {
+        let mut storage = Storage::new();
+        liuli_sim::session::AppSession::<RichPaintApp>::new(
+            &mut storage,
+            (spans, opts),
+            f,
+            Size::new(width, 32),
+            InstantMs(0),
+            false,
+        )
+        .unwrap()
+        .screen()
+        .clone()
+    };
+    // Render the actual glyph independently to include the font's antialias coverage.
+    const DOTS: &[TextSpan<'static>] = &[TextSpan::new("...")];
+    const ELLIPSIS: &[TextSpan<'static>] = &[TextSpan::new("…")];
+    let marker = if f.get(FontId::Body16).lookup_exact('…').is_some() {
+        ELLIPSIS
+    } else {
+        DOTS
+    };
+    let marker_image = render(marker, 140, one);
+    let marker_w = measure(marker, 140, one).width;
+    let assert_marker = |image: &MemoryScreen, start: u32| {
+        let mut ink = 0;
+        for y in 0..32 {
+            for x in 0..marker_w {
+                let reference = marker_image.pixel(x, y);
+                assert_eq!(image.pixel(start + x, y), reference, "marker pixel {x},{y}");
+                ink += usize::from(reference != u16::MAX);
+            }
+        }
+        assert!(ink > 0);
+    };
+    const PILL: TextSpan<'static> =
+        TextSpan::badge("SYS", rgb8(255, 255, 255), rgb8(24, 98, 210)).with_link(42);
+    const TRUNCATED: &[TextSpan<'static>] = &[PILL, TextSpan::new("\nMore")];
+    let pill_w = measure(&[PILL], 140, one).width;
+    for (opts, start) in [
+        (one, 0),
+        (
+            one.with_align(TextAlign::Center),
+            (140 - pill_w - marker_w) / 2,
+        ),
+        (one.with_rtl(true), 140 - pill_w - marker_w),
+    ] {
+        assert_eq!(measure(TRUNCATED, 140, opts).width, pill_w + marker_w);
+        assert_marker(&render(TRUNCATED, 140, opts), start + pill_w);
+        let hit = |x| {
+            hit_test_rich_text(
+                Some(&f),
+                TRUNCATED,
+                FontId::Body16,
+                Size::new(140, 32),
+                opts,
+                Point::new(x as i32, 4),
+            )
+        };
+        assert_eq!(hit(start), Some(42));
+        assert_eq!(hit(start + pill_w), None);
+    }
+    const EMPTY_FIRST: &[TextSpan<'static>] = &[TextSpan::new("\nMore")];
+    assert_marker(&render(EMPTY_FIRST, 140, one), 0);
+
+    const SHORT: &[TextSpan<'static>] = &[TextSpan::new("OK")];
+    const NL: &[TextSpan<'static>] = &[TextSpan::new("OK\n")];
+    const SPACE: &[TextSpan<'static>] = &[TextSpan::new("OK"), TextSpan::new(" ")];
+    let short_w = measure(SHORT, 140, one).width;
+    for spans in [NL, SPACE] {
+        let reference = render(SHORT, short_w, one);
+        let image = render(spans, short_w, one);
+        for y in 0..32 {
+            for x in 0..short_w {
+                assert_eq!(image.pixel(x, y), reference.pixel(x, y));
+            }
+        }
+    }
+    // Limiting the actual widget height removes the same linked suffix as a one-line cap.
+    const TWO_LINKS: &[TextSpan<'static>] = &[
+        TextSpan::new("OK").with_link(1),
+        TextSpan::new("A").with_link(2),
+        TextSpan::new("\nLink").with_link(3),
+    ];
+    let width = measure(&TWO_LINKS[..2], 140, one).width;
+    let line_h = measure(SHORT, width, one).height;
+    let unlimited = one.with_max_lines(0, true);
+    let hit_at = |height, x, y| {
+        hit_test_rich_text(
+            Some(&f),
+            TWO_LINKS,
+            FontId::Body16,
+            Size::new(width, height),
+            unlimited,
+            Point::new(x as i32, y as i32),
+        )
+    };
+    assert_eq!(hit_at(2 * line_h + 2, width - 1, 4), Some(2));
+    assert_eq!(hit_at(line_h, width - 1, 4), None);
+    assert_eq!(hit_at(2 * line_h + 2, 1, line_h + 3), Some(3));
+    assert_eq!(hit_at(line_h, 1, line_h + 3), None);
+
+    const LONG: &[TextSpan<'static>] = &[TextSpan::new("Very long text")];
+    assert_marker(&render(LONG, marker_w, one), 0);
+}
+
+#[test]
+fn coincident_range_slider_paints_active_thumb_last() {
+    const FOCUS: Rgb565 = rgb8(0, 0, 128);
+    let f = fonts();
+    struct RangeFocusApp;
+    impl App for RangeFocusApp {
+        type Model = RangeSliderState;
+        type Msg = ();
+        fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+            None
+        }
+        fn view(state: &Self::Model) -> impl Scene {
+            let st = *state;
+            let theme = Theme::DARK.with_colors(ColorScheme {
+                focus: FOCUS,
+                ..Theme::DARK.colors
+            });
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .width(Length::Px(200))
+                    .height(Length::Px(60))
+                    .bg(theme.background)
+                    .padding(EdgeInsets::all(8)),
+                move |ui| range_slider(ui, Key(10), st, Length::Fill(1), theme),
+            )
+        }
+        fn paint_model(
+            state: &Self::Model,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(10) {
+                let mut pst = canvas.state;
+                pst.focused = true;
+                return paint_range_slider(*state, props, pst, canvas);
+            }
+            Ok(())
+        }
+    }
+
+    let mut range_st = RangeSliderState::new(50, 50, 0, 100, 1);
+    range_st.active_thumb = 0;
+
+    let mut r_storage = Storage::new();
+    let r_sess = liuli_sim::session::AppSession::<RangeFocusApp>::new(
+        &mut r_storage,
+        range_st,
+        f,
+        Size::new(200, 60),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let r_rect = r_sess
+        .engine()
+        .active_tree()
+        .node_by_key(Key(10))
+        .unwrap()
+        .layout_rect;
+    let theme_focus_u16 = liuli::core::geometry::rgb565_to_u16(FOCUS);
+    let cx = (r_rect.x + r_rect.w as i32 / 2) as u32;
+    let mut has_focus_px = false;
+    for y in r_rect.y..(r_rect.y + r_rect.h as i32) {
+        for x in cx.saturating_sub(10)..(cx + 10) {
+            if r_sess.screen().pixel(x, y as u32) == theme_focus_u16 {
+                has_focus_px = true;
+            }
+        }
+    }
+    assert!(
+        has_focus_px,
+        "coincident range_slider with active_thumb == 0 must keep focused thumb border visible"
+    );
 }

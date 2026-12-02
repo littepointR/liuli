@@ -128,7 +128,7 @@ pub struct Lf4Font<'a> {
     count: u16,
     ascii_lo: u16,
     ascii_hi: u16,
-    overhang_px: u16,
+    overhang_px: u32,
     ascii_first: u8,
     flags: u8,
 }
@@ -278,25 +278,12 @@ impl<'a> Lf4Font<'a> {
         let ascent_pos = if ascent > 0 { ascent as i32 } else { 0 };
         let lh_sum = ascent_pos + (descent as i32) + (line_gap as i32);
         let lh = if lh_sum > 1 { lh_sum } else { 1 };
-        let mut overhang_px = 0u16;
+        let mut overhang_px = 0u32;
 
         let mut i = 0usize;
         while i < count as usize {
             let entry = read_entry_mode(bytes, table_offset + i * entry_size, compact_index);
-            let top_over = (entry.bearing_y as i32) - ascent_pos;
-            let bot_over = (ascent_pos - (entry.bearing_y as i32) + (entry.height as i32)) - lh;
-            let max_over = if top_over > bot_over {
-                top_over
-            } else {
-                bot_over
-            };
-            let ov = if max_over <= 0 {
-                0
-            } else if max_over >= (u16::MAX as i32) {
-                u16::MAX
-            } else {
-                max_over as u16
-            };
+            let ov = glyph_overhang_px(&entry, ascent_pos, lh);
             if ov > overhang_px {
                 overhang_px = ov;
             }
@@ -478,6 +465,11 @@ impl<'a> Lf4Font<'a> {
     #[inline]
     pub const fn glyph_count(&self) -> u16 {
         self.count
+    }
+
+    #[inline]
+    pub const fn overhang_px(&self) -> u32 {
+        self.overhang_px
     }
 
     #[inline]
@@ -712,6 +704,19 @@ pub struct ResolvedGlyph {
     pub from_fallback: bool,
 }
 
+/// Computes the vertical overhang pixels beyond `[0, lh)` for a glyph entry.
+#[inline]
+pub(crate) const fn glyph_overhang_px(entry: &GlyphMetrics, ascent_pos: i32, lh: i32) -> u32 {
+    let top_over = (entry.bearing_y as i32) - ascent_pos;
+    let bot_over = (ascent_pos - (entry.bearing_y as i32) + (entry.height as i32)) - lh;
+    let max_over = if top_over > bot_over {
+        top_over
+    } else {
+        bot_over
+    };
+    if max_over <= 0 { 0 } else { max_over as u32 }
+}
+
 /// Unified read/stream font face abstraction spanning XIP slice fonts and non-XIP storage fonts.
 pub trait FontFace {
     type Error;
@@ -720,6 +725,11 @@ pub trait FontFace {
     fn descent(&self) -> u16;
     fn line_gap(&self) -> u16;
     fn line_height(&self) -> u32;
+    /// Upper bound on ink outside the face's own line box, in either vertical direction.
+    /// A known bound lets band renderers skip lines without reading glyph metrics.
+    fn overhang_px(&self) -> u32 {
+        u32::MAX
+    }
     fn face_info(&self) -> FaceInfo;
     fn has_kerning(&self) -> bool;
     fn kerning(&self, left: char, right: char) -> Result<i16, Self::Error>;
@@ -736,6 +746,21 @@ pub trait FontFace {
     }
 
     fn clear_caches(&self) {}
+}
+
+/// All glyphs are placed on the primary baseline, even when resolved by a fallback face.
+pub(crate) fn face_overhang_pad<F: FontFace>(primary: &F, fallback: Option<&F>) -> u32 {
+    let line_height = primary.line_height().max(1);
+    let pad = (line_height / 2).max(8).max(primary.overhang_px());
+    let Some(fallback) = fallback else { return pad };
+    let ascent = i64::from(primary.ascent().max(0));
+    let fallback_ascent = i64::from(fallback.ascent().max(0));
+    let below_baseline = i64::from(line_height) - ascent;
+    let fallback_below = i64::from(fallback.line_height().max(1)) - fallback_ascent;
+    let extra = (fallback_ascent - ascent)
+        .max(fallback_below - below_baseline)
+        .max(0);
+    pad.max((i64::from(fallback.overhang_px()) + extra).min(i64::from(u32::MAX)) as u32)
 }
 
 impl FontFace for Lf4Font<'_> {
@@ -759,6 +784,11 @@ impl FontFace for Lf4Font<'_> {
     #[inline(always)]
     fn line_height(&self) -> u32 {
         Lf4Font::line_height(self)
+    }
+
+    #[inline(always)]
+    fn overhang_px(&self) -> u32 {
+        Lf4Font::overhang_px(self)
     }
 
     #[inline(always)]
@@ -820,8 +850,11 @@ pub trait FontProvider {
     fn ascent(&self, slot: FontId) -> i16;
     fn descent(&self, slot: FontId) -> u16;
     fn line_gap(&self, slot: FontId) -> u16;
-    fn overhang_pad(&self, slot: FontId) -> u32 {
-        (self.line_height(slot) / 2).max(8)
+    /// Upper bound on ink outside a line, including fallback glyphs on this slot's baseline.
+    /// Without a known bound, each band may need to scan every line. Providers backed by
+    /// external storage should supply a bound or forward it from the wrapped provider.
+    fn overhang_pad(&self, _slot: FontId) -> u32 {
+        u32::MAX
     }
     fn has_kerning(&self, slot: FontId) -> bool;
     fn kerning(&self, slot: FontId, left: char, right: char) -> Result<i16, Self::Error>;
@@ -910,9 +943,7 @@ impl FontProvider for Lf4Font<'_> {
 
     #[inline(always)]
     fn overhang_pad(&self, _: FontId) -> u32 {
-        (Lf4Font::line_height(self) / 2)
-            .max(8)
-            .max(u32::from(self.overhang_px))
+        face_overhang_pad(self, None)
     }
 
     #[inline(always)]
@@ -972,11 +1003,7 @@ impl FontProvider for FontSet<'_> {
 
     #[inline(always)]
     fn overhang_pad(&self, slot: FontId) -> u32 {
-        let primary = self.get(slot);
-        let fb = self.fallback().map_or(0, |f| f.overhang_px);
-        (primary.line_height() / 2)
-            .max(8)
-            .max(u32::from(primary.overhang_px.max(fb)))
+        face_overhang_pad(self.get(slot), self.fallback())
     }
 
     #[inline(always)]
@@ -1045,6 +1072,10 @@ impl<
 
     fn line_gap(&self, _: FontId) -> u16 {
         FontFace::line_gap(self)
+    }
+
+    fn overhang_pad(&self, _: FontId) -> u32 {
+        face_overhang_pad(self, None)
     }
 
     fn has_kerning(&self, _: FontId) -> bool {
@@ -1123,6 +1154,13 @@ impl<'a, S: FontFace> FontFace for FontSlot<'a, S> {
         match self {
             Self::Xip(f) => f.line_height(),
             Self::Stream(s) => s.line_height(),
+        }
+    }
+
+    fn overhang_px(&self) -> u32 {
+        match self {
+            Self::Xip(f) => f.overhang_px(),
+            Self::Stream(s) => s.overhang_px(),
         }
     }
 
@@ -1276,6 +1314,10 @@ impl<S: FontFace> FontProvider for HybridFontSet<'_, S> {
 
     fn line_gap(&self, slot: FontId) -> u16 {
         self.slots[slot_index(slot)].line_gap()
+    }
+
+    fn overhang_pad(&self, slot: FontId) -> u32 {
+        face_overhang_pad(&self.slots[slot_index(slot)], self.fallback.as_ref())
     }
 
     fn has_kerning(&self, slot: FontId) -> bool {

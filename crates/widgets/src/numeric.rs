@@ -277,22 +277,17 @@ impl SpinBoxState {
     }
 
     pub fn set_value(&mut self, next: i32) -> bool {
-        let clamped = if self.wrap && self.max > self.min {
-            if self.min == i32::MIN && self.max == i32::MAX {
-                next
-            } else {
-                let span = self.max.abs_diff(self.min) + 1;
-                let offset = if next >= self.min {
-                    next.abs_diff(self.min) % span
-                } else {
-                    let back = self.min.abs_diff(next) % span;
-                    if back == 0 { 0 } else { span - back }
-                };
-                self.min.wrapping_add_unsigned(offset)
-            }
+        self.set_wide_value(i64::from(next))
+    }
+
+    fn set_wide_value(&mut self, next: i64) -> bool {
+        let min = i64::from(self.min);
+        let max = i64::from(self.max);
+        let clamped = if self.wrap && max > min {
+            min + (next - min).rem_euclid(max - min + 1)
         } else {
-            next.clamp(self.min, self.max)
-        };
+            next.clamp(min, max)
+        } as i32;
         if clamped != self.value {
             self.value = clamped;
             self.rev = self.rev.wrapping_add(1).max(1);
@@ -303,10 +298,7 @@ impl SpinBoxState {
     }
 
     pub fn step_by(&mut self, delta: i32) -> bool {
-        let s = self.effective_step();
-        let next = (i64::from(self.value) + i64::from(delta) * s)
-            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        self.set_value(next)
+        self.set_wide_value(i64::from(self.value) + i64::from(delta) * self.effective_step())
     }
 
     pub fn cycle_digit_cursor(&mut self, max_power: u8) -> bool {
@@ -733,7 +725,7 @@ impl<const N: usize> PinInputState<N> {
 
     pub fn step_pending(&mut self, delta: i32) -> bool {
         let cur = i32::from(self.pending_digit);
-        let next = (cur + delta).rem_euclid(11) as u8; // 0..=9 + 10 (backspace)
+        let next = ((cur + delta.rem_euclid(11)) % 11) as u8; // 0..=9 + 10 (backspace)
         if next != self.pending_digit {
             self.pending_digit = next;
             self.rev = self.rev.wrapping_add(1).max(1);
@@ -1064,7 +1056,7 @@ impl Ipv4InputState {
 
     pub fn step(&mut self, delta: i32) -> bool {
         let idx = usize::from(self.active_octet.min(3));
-        let next = (i32::from(self.octets[idx]) + delta).rem_euclid(256) as u8;
+        let next = self.octets[idx].wrapping_add(delta as u8);
         if next != self.octets[idx] {
             self.octets[idx] = next;
             self.rev = self.rev.wrapping_add(1).max(1);
@@ -1307,7 +1299,7 @@ impl HexInputState {
         let idx = self.active_nibble.min(self.nibbles - 1);
         let shift = u32::from(self.nibbles - 1 - idx) * 4;
         let cur = ((self.value >> shift) & 0x0F) as i32;
-        let next = (cur + delta).rem_euclid(16) as u32;
+        let next = (cur.wrapping_add(delta) & 0x0f) as u32;
         if next != cur as u32 {
             self.value = (self.value & !(0x0Fu32 << shift)) | (next << shift);
             self.rev = self.rev.wrapping_add(1).max(1);
@@ -1608,12 +1600,12 @@ impl RangeSliderState {
     }
 
     pub fn step_active(&mut self, delta: i32) -> bool {
-        let dv = i32::from(self.step.max(1)) * delta;
+        let dv = i64::from(self.step.max(1)) * i64::from(delta);
         if self.active_thumb == 0 {
-            let next = (i32::from(self.low) + dv).clamp(i32::from(self.min), i32::from(self.high));
+            let next = (i64::from(self.low) + dv).clamp(i64::from(self.min), i64::from(self.high));
             self.set_low(next as i16)
         } else {
-            let next = (i32::from(self.high) + dv).clamp(i32::from(self.low), i32::from(self.max));
+            let next = (i64::from(self.high) + dv).clamp(i64::from(self.low), i64::from(self.max));
             self.set_high(next as i16)
         }
     }
@@ -1824,7 +1816,12 @@ pub fn paint_range_slider(
     canvas.fill(Rect::new(sel_x, ty, sel_w, track_h), props.accent)?;
 
     let thumb_r = ((sz.height / 2).saturating_sub(2)).clamp(4, 8) as u16;
-    for (idx, tx) in [(0u8, lx), (1u8, hx)] {
+    let order = if state.active_thumb == 0 {
+        [(1u8, hx), (0u8, lx)]
+    } else {
+        [(0u8, lx), (1u8, hx)]
+    };
+    for (idx, tx) in order {
         let active = (paint_state.focused || paint_state.editing) && state.active_thumb == idx;
         let fill = if mono && !active { bg } else { props.fg };
         let mut border = if active {

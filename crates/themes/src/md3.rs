@@ -96,6 +96,18 @@ fn tonal_color(hue: u16, sat: u8, tone: u8) -> Rgb565 {
     }
 }
 
+// Check the quantized colors actually sent to the display. A nominal tone has
+// different luminance for a yellow seed and a blue one.
+fn with_contrast(color: Rgb565, toward: Rgb565, readable: impl Fn(Rgb565) -> bool) -> Rgb565 {
+    for mix in (0..1000).step_by(50) {
+        let candidate = mix_rgb565(color, toward, mix);
+        if readable(candidate) {
+            return candidate;
+        }
+    }
+    toward
+}
+
 impl Md3Scheme {
     /// Generate a complete Material 3 dynamic scheme from `seed` for `variant`.
     pub fn from_seed(seed: Rgb565, variant: ThemeVariant) -> Self {
@@ -105,65 +117,78 @@ impl Md3Scheme {
         let ter_hue = (hue + 60) % 360;
         let neu_sat = 44u8;
 
+        use liuli_widgets::contrast_ratio_x10;
+        let black = rgb8(0, 0, 0);
+        let white = rgb8(255, 255, 255);
+        let tone = |sat, level| tonal_color(hue, sat, level);
         match variant {
             ThemeVariant::Light => {
-                let on_primary = rgb8(255, 255, 255);
-                let surface = tonal_color(hue, neu_sat, 97);
-                let mut pri_tone = 40u8;
-                let mut primary = tonal_color(hue, pri_sat, pri_tone);
-                while (liuli_widgets::contrast_ratio_x10(primary, on_primary) < 46
-                    || liuli_widgets::contrast_ratio_x10(primary, surface) < 30)
-                    && pri_tone > 12
-                {
-                    pri_tone = pri_tone.saturating_sub(2);
-                    primary = tonal_color(hue, pri_sat, pri_tone);
-                }
+                let surface = tone(neu_sat, 97);
+                // The lightest nominal neutral tones can quantize to the same RGB565 value.
+                let surface_level = |shade| mix_rgb565(surface, black, shade);
+                let primary_container = tone(pri_sat / 2 + 40, 88);
+                let primary = with_contrast(tone(pri_sat, 40), black, |c| {
+                    contrast_ratio_x10(c, white) >= 46
+                        && contrast_ratio_x10(c, surface) >= 30
+                        && contrast_ratio_x10(c, primary_container) >= 30
+                });
+                let darkest_surface = surface_level(140);
                 Self {
                     primary,
-                    on_primary,
-                    primary_container: tonal_color(hue, pri_sat / 2 + 40, 88),
-                    on_primary_container: tonal_color(hue, pri_sat, 16),
-                    secondary_container: tonal_color(hue, sec_sat + 24, 88),
+                    on_primary: white,
+                    primary_container,
+                    on_primary_container: with_contrast(tone(pri_sat, 16), black, |c| {
+                        contrast_ratio_x10(c, primary_container) >= 46
+                    }),
+                    secondary_container: tone(sec_sat + 24, 88),
                     tertiary_container: tonal_color(ter_hue, pri_sat / 2 + 30, 88),
                     surface,
-                    surface_container_low: tonal_color(hue, neu_sat, 94),
-                    surface_container: tonal_color(hue, neu_sat + 4, 90),
-                    surface_container_high: tonal_color(hue, neu_sat + 6, 86),
-                    surface_container_highest: tonal_color(hue, neu_sat + 8, 81),
-                    outline: tonal_color(hue, neu_sat + 10, 48),
-                    text: tonal_color(hue, neu_sat, 12),
-                    text_muted: tonal_color(hue, neu_sat, 34),
+                    surface_container_low: surface_level(35),
+                    surface_container: surface_level(70),
+                    surface_container_high: surface_level(105),
+                    surface_container_highest: darkest_surface,
+                    outline: tone(neu_sat + 10, 48),
+                    text: tone(neu_sat, 12),
+                    text_muted: with_contrast(tone(neu_sat, 34), black, |c| {
+                        contrast_ratio_x10(c, darkest_surface) >= 46
+                    }),
                     danger: rgb8(179, 38, 30),
                 }
             }
             ThemeVariant::Dark => {
-                let surface = tonal_color(hue, neu_sat, 8);
-                let surface_container_low = tonal_color(hue, neu_sat, 12);
-                let on_primary = tonal_color(hue, pri_sat, 18);
-                let mut pri_tone = 78u8;
-                let mut primary = tonal_color(hue, pri_sat, pri_tone);
-                while (liuli_widgets::contrast_ratio_x10(primary, on_primary) < 46
-                    || liuli_widgets::contrast_ratio_x10(primary, surface_container_low) < 46)
-                    && pri_tone < 94
-                {
-                    pri_tone = pri_tone.saturating_add(2).min(94);
-                    primary = tonal_color(hue, pri_sat, pri_tone);
-                }
+                let surface = tone(neu_sat, 8);
+                let surface_level = |lift| mix_rgb565(surface, white, lift);
+                let surface_container_low = surface_level(40);
+                let surface_container_highest = surface_level(160);
+                let on_primary = tone(pri_sat, 18);
+                let primary = with_contrast(tone(pri_sat, 78), white, |c| {
+                    contrast_ratio_x10(c, on_primary) >= 46
+                        && contrast_ratio_x10(c, surface_container_low) >= 46
+                });
+                let text = tone(neu_sat, 92);
+                let on_primary_container = tone(pri_sat / 2 + 36, 90);
+                let primary_container = with_contrast(tone(pri_sat / 2 + 36, 30), black, |c| {
+                    contrast_ratio_x10(text, c) >= 46
+                        && contrast_ratio_x10(primary, c) >= 31
+                        && contrast_ratio_x10(on_primary_container, c) >= 46
+                });
                 Self {
                     primary,
                     on_primary,
-                    primary_container: tonal_color(hue, pri_sat / 2 + 36, 30),
-                    on_primary_container: tonal_color(hue, pri_sat / 2 + 36, 90),
-                    secondary_container: tonal_color(hue, sec_sat + 20, 28),
+                    primary_container,
+                    on_primary_container,
+                    secondary_container: tone(sec_sat + 20, 28),
                     tertiary_container: tonal_color(ter_hue, pri_sat / 2 + 30, 30),
                     surface,
                     surface_container_low,
-                    surface_container: tonal_color(hue, neu_sat + 4, 15),
-                    surface_container_high: tonal_color(hue, neu_sat + 6, 19),
-                    surface_container_highest: tonal_color(hue, neu_sat + 8, 24),
-                    outline: tonal_color(hue, neu_sat + 10, 56),
-                    text: tonal_color(hue, neu_sat, 92),
-                    text_muted: tonal_color(hue, neu_sat, 72),
+                    surface_container: surface_level(80),
+                    surface_container_high: surface_level(120),
+                    surface_container_highest,
+                    outline: tone(neu_sat + 10, 56),
+                    text,
+                    text_muted: with_contrast(tone(neu_sat, 72), white, |c| {
+                        contrast_ratio_x10(c, surface_container_highest) >= 46
+                    }),
                     danger: rgb8(242, 184, 181),
                 }
             }

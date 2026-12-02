@@ -8,8 +8,8 @@ use liuli_sim::preview::replay_trace;
 use liuli_sim::session::AppSession;
 use liuli_widget_demo::showcase::{
     CurvePreset, DemoTheme, DisplayProfile, InputSub, ModalKind, MotionPreset, SHOWCASE_BODY_LF4,
-    SHOWCASE_SMALL_LF4, ShowcaseApp, ShowcaseModel, ShowcaseTab, ViewSub, i18n, overview,
-    showcase_fonts, verify_locale_entries,
+    SHOWCASE_SMALL_LF4, ShowcaseApp, ShowcaseModel, ShowcaseTab, ViewSub, i18n, showcase_fonts,
+    verify_locale_entries,
 };
 use liuli_widgets::{TransitionFrame, TransitionKind, rgb8};
 
@@ -2370,31 +2370,27 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
         tap_pos(&mut app, &mut now, non_link_pt);
         assert_eq!(app.engine().model().overview_chart_mode, 0);
 
-        let link_local = (0..r103.h as i32)
-            .step_by(4)
-            .flat_map(|ly| {
-                (0..r103.w as i32)
-                    .step_by(4)
-                    .map(move |lx| Point::new(lx, ly))
+        // The rendered link is the underlined span in the telemetry label.
+        let link_point = app
+            .engine()
+            .active_commands()
+            .as_slice()
+            .iter()
+            .find_map(|cmd| {
+                if let liuli::core::paint::PaintCmd::Line { p0, p1, clip, .. } = *cmd {
+                    let point = Point::new((p0.x + p1.x) / 2, p0.y);
+                    if p0.y == p1.y
+                        && p0.x < p1.x
+                        && r103.contains_point(point)
+                        && clip.contains_point(point)
+                    {
+                        return Some(point);
+                    }
+                }
+                None
             })
-            .find(|&pt| {
-                overview::rich_text_hit(
-                    app.engine().model(),
-                    PointerEvent {
-                        phase: PointerPhase::Down,
-                        rtl: false,
-                        local: pt,
-                        delta: Point::zero(),
-                        size: r103.size(),
-                    },
-                ) == Some(1)
-            })
-            .expect("Overview rich text link span must be reachable");
-        tap_pos(
-            &mut app,
-            &mut now,
-            Point::new(r103.x + link_local.x, r103.y + link_local.y),
-        );
+            .expect("Overview chart link must have a visible underline");
+        tap_pos(&mut app, &mut now, link_point);
         assert_eq!(app.engine().model().overview_chart_mode, 1);
 
         // 2. Inputs -> Structured sub-tab (SpinBox, IPv4, DatePicker, TimePicker, WeekdayRepeat, RangeSlider, ColorTemp)
@@ -2455,6 +2451,31 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
         );
         assert!(app.engine().model().range_slider.low > low_before);
         assert!(app.engine().model().range_slider.low <= app.engine().model().range_slider.high);
+
+        // Switch from touch to keyboard editing, then move the lower thumb onto
+        // the upper one. Its solid focus border must remain visible there.
+        now += 16;
+        app.step(InstantMs(now), Some(RawInput::Activate), true)
+            .unwrap();
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(779)));
+        let range = app.engine().model().range_slider;
+        let thumb_center = |value: i16| {
+            let offset = i32::from(value - range.min) * (r779.w as i32 - 16)
+                / i32::from(range.max - range.min);
+            Point::new(r779.x + 8 + offset, r779.y + r779.h as i32 / 2)
+        };
+        let low = thumb_center(range.low);
+        let high = thumb_center(range.high);
+        let radius = (r779.h / 2).saturating_sub(2).clamp(4, 8) as i32;
+        let top_edge = |p: Point| Rect::new(p.x - 1, p.y - radius + 1, 3, 1);
+        let focused_edge = crop_rect(&app, top_edge(low));
+        assert_ne!(focused_edge, crop_rect(&app, top_edge(high)));
+        now += 16;
+        app.step(InstantMs(now), Some(RawInput::Adjust(100)), true)
+            .unwrap();
+        let range = app.engine().model().range_slider;
+        assert_eq!((range.low, range.active_thumb), (range.high, 0));
+        assert_eq!(crop_rect(&app, top_edge(high)), focused_edge);
 
         let r780 = ensure_visible(&mut app, &mut now, 770, 780);
         tap_pos(

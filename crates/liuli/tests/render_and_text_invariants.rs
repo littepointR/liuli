@@ -27,7 +27,6 @@ use liuli::render::{
     BandSlot, ByteWindowBus, ByteWindowSink, DisplaySink, DmaCoordinator, DrawAccel, PollOutcome,
     ReadyBand, SoftAccel, StartOutcome,
 };
-#[cfg(feature = "surfaces")]
 use liuli::render::{BandTarget, render_band};
 #[cfg(feature = "drivers")]
 use liuli::render::{DisplayCmdBus, Ssd1306};
@@ -942,4 +941,43 @@ fn mask_group_row_direct_never_leaks_wider_child_horizontally() {
     for x in 18..32 {
         assert_eq!(band[x], rgb565_to_u16(bg), "right pixel {x} leaked");
     }
+}
+
+#[test]
+fn bit_matrix_clamps_beyond_168_bits_without_panicking() {
+    let mut cmds = CommandList::new();
+    let fonts = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
+    let bg = Rgb565::new(0, 0, 0);
+    let fg = Rgb565::new(31, 63, 31);
+    let screen = Rect::new(0, 0, 32, 32);
+    cmds.push(PaintCmd::FillRect {
+        rect: screen,
+        clip: screen,
+        color: bg,
+    })
+    .unwrap();
+    cmds.push(PaintCmd::BitMatrix {
+        x: 0,
+        y: 0,
+        clip: liuli::core::geometry::CompactRect::from_rect(screen),
+        fg,
+        scale: 2,
+        cols: 16,
+        rows: 16,
+        bits: [0xFF; 21],
+    })
+    .unwrap();
+    let mut frame = vec![rgb565_to_u16(bg); 32 * 32];
+    for band_y in (0..32).step_by(8) {
+        let band_rect = Rect::new(0, band_y, 32, 8);
+        let row_start = (band_y as usize) * 32;
+        let mut target =
+            BandTarget::new::<()>(&mut frame[row_start..row_start + 32 * 8], band_rect).unwrap();
+        render_band(&mut target, &cmds, &EmptyRes, &fonts);
+    }
+    // Cell (r=10, c=7) is bit index 167 (last valid bit in [u8; 21]) -> filled with fg.
+    assert_eq!(frame[(10 * 2) * 32 + (7 * 2)], rgb565_to_u16(fg));
+    // Cell (r=10, c=8) is bit index 168 (out of [u8; 21]) and row 15 -> left at background.
+    assert_eq!(frame[(10 * 2) * 32 + (8 * 2)], rgb565_to_u16(bg));
+    assert_eq!(frame[(15 * 2) * 32], rgb565_to_u16(bg));
 }

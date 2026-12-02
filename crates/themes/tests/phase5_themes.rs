@@ -977,3 +977,62 @@ fn r4_ticked_slider_honors_md3_dark_parts_and_badge_button_contrasts() {
         "badge_button on Theme::LIGHT warning must preserve >= 3.5:1 contrast"
     );
 }
+
+#[test]
+fn r5_md3_contrast_floors_and_tonal_hierarchy_across_seeds() {
+    use liuli_widgets::contrast_ratio_x10;
+
+    let mut seeds: Vec<(&str, Rgb565)> = md3::SEED_PRESETS.to_vec();
+    seeds.extend_from_slice(&[
+        ("BrightYellow", rgb8(240, 220, 0)),
+        ("Cyan", rgb8(0, 255, 255)),
+        ("PureBlue", rgb8(0, 0, 255)),
+        ("PureGreen", rgb8(0, 255, 0)),
+        ("NeutralGray", rgb8(128, 128, 128)),
+    ]);
+
+    for (name, seed) in seeds {
+        for variant in [ThemeVariant::Light, ThemeVariant::Dark] {
+            let scheme = md3::Md3Scheme::from_seed(seed, variant);
+            let t = md3::theme(seed, variant, FontId::Body16);
+
+            assert!(
+                contrast_ratio_x10(t.text_muted, t.background) >= 45,
+                "MD3 {name} {variant:?} text_muted/bg contrast {} < 45",
+                contrast_ratio_x10(t.text_muted, t.background)
+            );
+            assert!(
+                contrast_ratio_x10(t.text_muted, t.surface_floating) >= 45,
+                "MD3 {name} {variant:?} text_muted/surface_floating contrast {} < 45",
+                contrast_ratio_x10(t.text_muted, t.surface_floating)
+            );
+            assert!(
+                contrast_ratio_x10(t.text, t.surface_alt) >= 45,
+                "MD3 {name} {variant:?} text/surface_alt contrast {} < 45",
+                contrast_ratio_x10(t.text, t.surface_alt)
+            );
+            assert!(
+                contrast_ratio_x10(t.accent, t.surface_alt) >= 30,
+                "MD3 {name} {variant:?} accent/surface_alt contrast {} < 30",
+                contrast_ratio_x10(t.accent, t.surface_alt)
+            );
+            assert!(
+                contrast_ratio_x10(scheme.on_primary_container, scheme.primary_container) >= 45,
+                "MD3 {name} {variant:?} on_primary_container/primary_container contrast {} < 45",
+                contrast_ratio_x10(scheme.on_primary_container, scheme.primary_container)
+            );
+            assert_ne!(
+                t.text, t.text_muted,
+                "MD3 {name} {variant:?} text and text_muted must remain distinct"
+            );
+            assert!(contrast_ratio_x10(t.text_muted, scheme.surface_container_highest) >= 45);
+            assert_ne!(scheme.surface, scheme.surface_container_low);
+            assert_ne!(scheme.surface_container_low, scheme.surface_container);
+            assert_ne!(scheme.surface_container, scheme.surface_container_high);
+            assert_ne!(
+                scheme.surface_container_high,
+                scheme.surface_container_highest
+            );
+        }
+    }
+}

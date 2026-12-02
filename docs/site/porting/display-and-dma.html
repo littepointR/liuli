@@ -46,20 +46,24 @@
 }</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> chunk = [<span class="tok-num">0u8</span>; <span class="tok-num">320</span> * <span class="tok-num">8</span> * <span class="tok-num">2</span>];
 <span class="tok-kw">let</span> <span class="tok-kw">mut</span> sink = <span class="tok-ty">ByteWindowSink</span>::new(&amp;<span class="tok-kw">mut</span> my_byte_bus, screen_rect, <span class="tok-ty">ByteOrder</span>::<span class="tok-ty">BigEndian</span>, &amp;<span class="tok-kw">mut</span> chunk)?;
 <span class="tok-kw">let</span> <span class="tok-kw">mut</span> rot = <span class="tok-ty">RotatedDisplaySink</span>::&lt;_, { <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt;::new(&amp;<span class="tok-kw">mut</span> sink, <span class="tok-ty">Size</span>::new(<span class="tok-num">240</span>, <span class="tok-num">320</span>), <span class="tok-ty">Rotation</span>::<span class="tok-ty">Deg90</span>);
-<span class="tok-kw">let</span> <span class="tok-kw">mut</span> eg = <span class="tok-ty">EgDisplaySink</span>(my_eg_display);</code></pre></div></div></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>开启双缓冲并发传输</h3><p>将两条八行条带缓冲交由协调器调度，外设发送当前缓冲的同时处理器并行列算下一条带；带有硬件数据缓存的架构需严格对齐三十字节边界并在送出前刷洗缓存：</p>
-<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli_render::dma::{<span class="tok-ty">AlignedBand</span>, <span class="tok-ty">DmaCacheOps</span>, <span class="tok-ty">DmaCoordinator</span>, <span class="tok-ty">DmaSink</span>, <span class="tok-ty">NoCacheOps</span>, <span class="tok-ty">TeGate</span>, <span class="tok-ty">TeMode</span>};
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> eg = <span class="tok-ty">EgDisplaySink</span>(my_eg_display);</code></pre></div></div></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>开启双缓冲并发传输</h3><p>将两条八行条带缓冲交由协调器调度。外设发送当前缓冲时，处理器可以计算下一条带。带有数据缓存的板卡应按缓存行对齐缓冲区，并在发送前清理对应的缓存行。下例使用 32 字节对齐的 <code>AlignedBand</code>。</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli_render::dma::{<span class="tok-ty">AlignedBand</span>, <span class="tok-ty">DmaCoordinator</span>};
 
-<span class="tok-kw">static</span> <span class="tok-kw">mut</span> BAND_A: <span class="tok-ty">AlignedBand</span>&lt;{ <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt; = <span class="tok-ty">AlignedBand</span>::zeroed();
-<span class="tok-kw">static</span> <span class="tok-kw">mut</span> BAND_B: <span class="tok-ty">AlignedBand</span>&lt;{ <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt; = <span class="tok-ty">AlignedBand</span>::zeroed();
+<span class="tok-com">// 启动时由板级代码提供两块缓冲区的独占借用。</span>
+<span class="tok-kw">fn</span> display_dma&lt;&#x27;a&gt;(
+    band_a: &amp;&#x27;a <span class="tok-kw">mut</span> <span class="tok-ty">AlignedBand</span>&lt;{ <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt;,
+    band_b: &amp;&#x27;a <span class="tok-kw">mut</span> <span class="tok-ty">AlignedBand</span>&lt;{ <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt;,
+) -&gt; <span class="tok-ty">DmaCoordinator</span>&lt;&#x27;a&gt; {
+    <span class="tok-ty">DmaCoordinator</span>::new(&amp;<span class="tok-kw">mut</span> band_a.<span class="tok-num">0</span>, &amp;<span class="tok-kw">mut</span> band_b.<span class="tok-num">0</span>)
+        .with_wire_order(<span class="tok-ty">ByteOrder</span>::<span class="tok-ty">BigEndian</span>)
+}
 
-<span class="tok-kw">let</span> <span class="tok-kw">mut</span> dma = <span class="tok-ty">DmaCoordinator</span>::new(<span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> BAND_A.<span class="tok-num">0</span> }, <span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> BAND_B.<span class="tok-num">0</span> })
-    .with_wire_order(<span class="tok-ty">ByteOrder</span>::<span class="tok-ty">BigEndian</span>);
-
-<span class="tok-kw">let</span> _ = engine.poll_dma(&amp;<span class="tok-kw">mut</span> dma, &amp;<span class="tok-kw">mut</span> dma_sink);</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>撕裂同步与总线异常重装</h3><p>当接入面板帧同步信号脉冲时，将边沿中断接入防撕裂门控以锁定传输起跑窗口；若发生硬件超时等传输故障，待通道停止后重新交回两条缓冲并标记整屏重建即可：</p>
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> dma = display_dma(band_a, band_b);
+<span class="tok-kw">let</span> status = engine.poll_dma(&amp;<span class="tok-kw">mut</span> dma, &amp;<span class="tok-kw">mut</span> dma_sink)?;</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>撕裂同步与总线异常重装</h3><p>当接入面板帧同步信号脉冲时，将边沿中断接入防撕裂门控以锁定传输起跑窗口；若发生硬件超时等传输故障，待通道停止后重新交回两条缓冲并标记整屏重建即可：</p>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust">te_gate.on_te_edge();
-<span class="tok-kw">if</span> err == <span class="tok-ty">PresentError</span>::<span class="tok-ty">DmaFaulted</span> {
-    dma.recover_from_fault(buf_a, buf_b);
-    engine.invalidate_screen();
+<span class="tok-kw">if</span> matches!(err, <span class="tok-ty">PresentError</span>::<span class="tok-ty">DmaFaulted</span>) {
+    dma.recover_from_fault::&lt;()&gt;(buf_a, buf_b)?;
+    engine.invalidate_screen()?;
 }</code></pre></div></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
 <div class="table-wrap"><table><thead><tr><th>类型或接口</th><th>职责</th><th>说明</th></tr></thead><tbody><tr data-filterable><td><code>DmaCoordinator</code> / <code>DmaSink</code></td><td><code>FreeBand</code> → <code>ReadyBand</code> → <code>InFlightBand</code> 并发管理</td><td>保证处理器与总线不会同时写入同一条带</td></tr><tr data-filterable><td><code>AlignedBand</code> / <code>DmaCacheOps</code> / <code>NoCacheOps</code></td><td><code>32 B</code> 缓存行对齐与 <code>clean_dcache_range</code></td><td>无数据缓存微控制器可直接传入 <code>NoCacheOps</code></td></tr><tr data-filterable><td><code>TeGate</code> / <code>TeMode</code></td><td>硬件行场同步窗口控制</td><td>含 <code>Immediate</code> 与 <code>WaitForTe</code> 防撕裂门控</td></tr><tr data-filterable><td><code>DisplaySink</code> / <code>ByteWindowSink</code> / <code>EgDisplaySink</code> / <code>RotatedDisplaySink</code></td><td>同步刷屏、字节端序转换与软件旋转适配</td><td>无需分配全屏缓冲</td></tr></tbody></table></div>

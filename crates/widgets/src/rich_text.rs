@@ -1,4 +1,4 @@
-use liuli::core::layout::TextMeasurer;
+use liuli::core::layout::{TextMeasureSpec, TextMeasurer};
 use liuli::prelude::*;
 
 use crate::Theme;
@@ -194,15 +194,39 @@ pub fn rich_text(
 }
 
 trait RichMetrics {
-    fn measure(&self, font: FontId, s: &str, max_w: u32) -> u32;
+    fn width(&self, text: &str, spec: TextMeasureSpec) -> u32;
+
+    fn advance(&self, font: FontId, text: &str) -> u32 {
+        self.width(text, single_line(font))
+    }
+
+    fn ellipsis(&self, font: FontId, max_width: u32) -> &'static str {
+        let spec = single_line(font);
+        // The text engine uses U+2026 when the face supplies it, otherwise dots.
+        let auto = self.width("a\nb", spec.ellipsis(EllipsisMode::End));
+        if self.width("a…", spec) == auto && self.advance(font, "…") <= max_width {
+            return "…";
+        }
+        ["...", "..", "."]
+            .into_iter()
+            .find(|text| self.advance(font, text) <= max_width)
+            .unwrap_or("")
+    }
+
     fn line_height(&self, font: FontId) -> u32;
     fn ascent(&self, font: FontId) -> u32;
 }
 
+fn single_line(font: FontId) -> TextMeasureSpec {
+    TextMeasureSpec::new(font, u32::MAX / 4)
+        .max_lines(1)
+        .wrap(WrapMode::None)
+}
+
 impl RichMetrics for WidgetCanvas<'_> {
     #[inline]
-    fn measure(&self, font: FontId, s: &str, max_w: u32) -> u32 {
-        self.measure_text(font, s, max_w).width
+    fn width(&self, text: &str, spec: TextMeasureSpec) -> u32 {
+        self.measure_spec(text, spec).size.width
     }
 
     #[inline]
@@ -220,20 +244,20 @@ struct OptMeasurer<'a>(Option<&'a dyn TextMeasurer>);
 
 impl RichMetrics for OptMeasurer<'_> {
     #[inline]
-    fn measure(&self, font: FontId, s: &str, max_w: u32) -> u32 {
+    fn width(&self, text: &str, spec: TextMeasureSpec) -> u32 {
         if let Some(m) = self.0 {
-            m.measure_text(font, s, max_w, 0, false, TextAlign::Start)
-                .size
-                .width
+            m.measure(text, spec).size.width
         } else {
-            let cw = match font {
+            let cw = match spec.font {
                 FontId::Small12 => 7u32,
                 FontId::Body16 => 8u32,
                 FontId::Title20 => 10u32,
                 FontId::Display28 => 14u32,
                 _ => 8u32,
             };
-            (s.chars().count() as u32).saturating_mul(cw).min(max_w)
+            (text.chars().count() as u32)
+                .saturating_mul(cw)
+                .min(spec.max_width)
         }
     }
 
@@ -267,7 +291,7 @@ struct LinePiece {
     span_idx: usize,
     b_start: usize,
     b_len: usize,
-    width: u16,
+    width: u32,
     height: u16,
     ascent: u16,
     is_icon: bool,
@@ -286,8 +310,6 @@ impl LinePiece {
         is_pill: false,
     };
 }
-
-const MAX_LINE_PIECES: usize = 20;
 
 #[inline]
 fn is_cjk_char(ch: char) -> bool {
@@ -341,324 +363,423 @@ fn no_line_end(ch: char) -> bool {
 }
 
 #[inline]
-fn line_align_offset(align: TextAlign, max_width: u32, line_w: u32) -> i32 {
+fn line_align_offset(align: TextAlign, rtl: bool, max_width: u32, line_w: u32) -> i32 {
     let slack = max_width.saturating_sub(line_w);
     match align {
-        TextAlign::Start => 0,
         TextAlign::Center => (slack / 2) as i32,
-        TextAlign::End => slack as i32,
+        TextAlign::Start if rtl => slack as i32,
+        TextAlign::End if !rtl => slack as i32,
+        _ => 0,
     }
 }
 
-fn next_wrap_segment_bytes(
-    s: &str,
-    max_w: u32,
-    avail_w: u32,
-    font: FontId,
-    wrap: WrapMode,
-    m: &impl RichMetrics,
-) -> (usize, usize) {
-    if s.starts_with('\n') {
-        return (0, 1);
-    }
-    if wrap == WrapMode::None {
-        let len = s.find('\n').unwrap_or(s.len());
-        return (len, len);
-    }
-    let bytes = s.as_bytes();
-    let nl_end = bytes
-        .iter()
-        .position(|&b| b == b'\n')
-        .unwrap_or(bytes.len());
-    if wrap == WrapMode::None {
-        return (nl_end, nl_end);
-    }
-    let limit = avail_w.max(8);
-    if nl_end == 0 {
-        return (0, 0);
-    }
-    if m.measure(font, &s[..nl_end], max_w) <= limit {
-        return (nl_end, nl_end);
-    }
-
-    // Binary search longest UTF-8 char boundary in `0..=nl_end` fitting within `limit`.
-    let mut lo_ch = 0usize;
-    let mut lo_b = 0usize;
-    let mut char_bounds = [0usize; 256];
-    let mut ch_len = 0usize;
-    if bytes.len() <= 256 {
-        for (idx, ch) in s[..nl_end].char_indices() {
-            char_bounds[ch_len] = idx + ch.len_utf8();
-            ch_len += 1;
+// Keep the search endpoints on UTF-8 boundaries, including when the first glyph is too wide.
+fn fitting_prefix(text: &str, font: FontId, budget: u32, m: &impl RichMetrics) -> usize {
+    let mut lo = 0;
+    // Bound work on a long paragraph by the visible prefix of this line.
+    let mut hi = 16.min(text.len());
+    loop {
+        while !text.is_char_boundary(hi) {
+            hi += 1;
         }
-        let mut lo = 0usize;
-        let mut hi = ch_len;
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            let end = char_bounds[mid];
-            if m.measure(font, &s[..end], max_w) <= limit {
-                lo_b = end;
-                lo_ch = mid + 1;
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
+        if m.advance(font, &text[..hi]) > budget {
+            break;
         }
-        let _ = lo_ch;
-    } else {
-        let mut lo = 0usize;
-        let mut hi = nl_end;
-        while lo < hi {
-            let mid_raw = lo + (hi - lo).div_ceil(2);
-            let mut end = mid_raw.min(nl_end);
-            while end > lo && !s.is_char_boundary(end) {
-                end -= 1;
-            }
-            if end == lo {
-                end = mid_raw.min(nl_end);
-                while end < hi && !s.is_char_boundary(end) {
-                    end += 1;
-                }
-            }
-            if m.measure(font, &s[..end], max_w) <= limit {
-                lo_b = end;
-                lo = end;
-            } else {
-                hi = end.saturating_sub(1);
-                while hi > lo && !s.is_char_boundary(hi) {
-                    hi -= 1;
-                }
-            }
+        if hi == text.len() {
+            return hi;
+        }
+        lo = hi;
+        hi = hi.saturating_mul(2).min(text.len());
+    }
+    while lo < hi {
+        let mut mid = lo + (hi - lo).div_ceil(2);
+        while !text.is_char_boundary(mid) {
+            mid += 1;
+        }
+        if m.advance(font, &text[..mid]) <= budget {
+            lo = mid;
+        } else {
+            hi = mid - text[..mid].chars().next_back().unwrap().len_utf8();
         }
     }
-    if lo_b == 0
-        && let Some(ch) = s[..nl_end].chars().next()
-    {
-        return (ch.len_utf8(), ch.len_utf8());
-    }
-
-    if matches!(wrap, WrapMode::Word) {
-        let mut cur = lo_b;
-        while cur > 0 {
-            let prev_end = cur;
-            let ch = s[..cur].chars().next_back().unwrap_or(' ');
-            cur -= ch.len_utf8();
-            let prev = s[..cur].chars().next_back();
-            let cjk_ok = is_cjk_char(ch)
-                && !no_line_start(ch)
-                && prev.is_none_or(|p| !no_line_end(p) && p != ' ' && p != '\t');
-            let next_no_start = s[prev_end..].chars().next().is_some_and(no_line_start);
-            let is_break = matches!(ch, ' ' | '\t' | '-' | '/')
-                || (cjk_ok && !next_no_start)
-                || prev_end == bytes.len()
-                || bytes.get(prev_end) == Some(&b'\n');
-            if is_break {
-                return (prev_end, prev_end);
-            }
-        }
-    }
-    (lo_b, lo_b)
+    lo
 }
 
-#[derive(Clone, Copy)]
+fn word_boundary(text: &str, prefix: usize) -> usize {
+    for (start, ch) in text[..prefix].char_indices().rev() {
+        let end = start + ch.len_utf8();
+        let prev = text[..start].chars().next_back();
+        let cjk_ok = is_cjk_char(ch)
+            && !no_line_start(ch)
+            && prev.is_none_or(|p| !no_line_end(p) && p != ' ' && p != '\t');
+        let next_no_start = text[end..].chars().next().is_some_and(no_line_start);
+        if matches!(ch, ' ' | '\t' | '-' | '/') || (cjk_ok && !next_no_start) {
+            return end;
+        }
+    }
+    prefix
+}
+
+#[derive(Clone, Copy, Default)]
 struct RichCursor {
     span_idx: usize,
     byte_off: usize,
     icon_done: bool,
-    line_no: usize,
-    y: i32,
+    // Cache the next newline in a span so wrapping a long paragraph scans it once.
+    line_end: Option<usize>,
 }
 
-fn next_rich_line<M: RichMetrics>(
-    spans: &[TextSpan<'_>],
-    default_font: FontId,
-    max_width: u32,
-    opts: RichTextOptions,
-    m: &M,
-    cur: &mut RichCursor,
-    out: &mut [LinePiece; MAX_LINE_PIECES],
-) -> Option<(usize, u32, u32, u32, bool)> {
-    if cur.span_idx >= spans.len() {
-        return None;
-    }
-    if opts.max_lines > 0 && cur.line_no >= usize::from(opts.max_lines) {
-        return None;
-    }
-    let mut count = 0usize;
-    let mut cur_x = 0u32;
-    let mut line_h = 0u32;
-    let mut line_ascent = 0u32;
-
-    while cur.span_idx < spans.len() {
-        let span = spans[cur.span_idx];
-        let font = span.font.unwrap_or(default_font);
-        let lh = m.line_height(font);
-        let asc = m.ascent(font);
-
-        if span.icon != IconKind::None && !cur.icon_done {
-            let icon_sz = lh.saturating_sub(2).clamp(10, 16);
-            let iw = icon_sz + 3;
-            if (cur_x > 0 && cur_x + iw > max_width) || count >= MAX_LINE_PIECES {
+impl RichCursor {
+    fn skip_exhausted(&mut self, spans: &[TextSpan<'_>]) {
+        while let Some(span) = spans.get(self.span_idx) {
+            if (span.icon != IconKind::None && !self.icon_done) || self.byte_off < span.text.len() {
                 break;
             }
-            out[count] = LinePiece {
-                span_idx: cur.span_idx,
-                b_start: 0,
-                b_len: 0,
-                width: iw.min(u16::MAX as u32) as u16,
-                height: lh.min(u16::MAX as u32) as u16,
-                ascent: asc.min(u16::MAX as u32) as u16,
-                is_icon: true,
-                is_pill: span.bg.is_some() || span.border.is_some(),
+            *self = Self {
+                span_idx: self.span_idx + 1,
+                ..Self::default()
             };
-            count += 1;
-            cur_x += iw;
-            line_h = line_h.max(lh);
-            line_ascent = line_ascent.max(asc);
-            cur.icon_done = true;
-        }
-
-        let bytes = span.text.as_bytes();
-        if cur.byte_off >= bytes.len() {
-            cur.span_idx += 1;
-            cur.byte_off = 0;
-            cur.icon_done = false;
-            continue;
-        }
-        if bytes[cur.byte_off] == b'\n' {
-            cur.byte_off += 1;
-            if count == 0 {
-                line_h = m.line_height(default_font);
-                line_ascent = m.ascent(default_font);
-            }
-            cur.line_no += 1;
-            return Some((count, cur_x, line_h, line_ascent, false));
-        }
-
-        let is_pill = span.bg.is_some() || span.border.is_some();
-        let pad_x = if is_pill { 8u32 } else { 0 };
-        let avail = max_width.saturating_sub(cur_x);
-        if (avail <= pad_x + 4 && cur_x > 0) || count >= MAX_LINE_PIECES {
-            break;
-        }
-        let (take, adv) = next_wrap_segment_bytes(
-            &span.text[cur.byte_off..],
-            max_width,
-            max_width.saturating_sub(cur_x + pad_x),
-            font,
-            opts.wrap,
-            m,
-        );
-        if take == 0 && adv == 0 {
-            cur.span_idx += 1;
-            cur.byte_off = 0;
-            cur.icon_done = false;
-            continue;
-        }
-        let piece_txt = &span.text[cur.byte_off..cur.byte_off + take];
-        let tw = m.measure(font, piece_txt, max_width).saturating_add(pad_x);
-        if cur_x > 0 && cur_x + tw > max_width {
-            if piece_txt == " " {
-                cur.byte_off += adv;
-            }
-            break;
-        }
-        if cur_x == 0 && tw > max_width && opts.wrap == WrapMode::None {
-            let eff_h = if is_pill { lh + 2 } else { lh };
-            out[count] = LinePiece {
-                span_idx: cur.span_idx,
-                b_start: cur.byte_off,
-                b_len: take,
-                width: max_width.min(u16::MAX as u32) as u16,
-                height: eff_h.min(u16::MAX as u32) as u16,
-                ascent: asc.min(u16::MAX as u32) as u16,
-                is_icon: false,
-                is_pill,
-            };
-            count += 1;
-            cur_x = max_width;
-            line_h = line_h.max(eff_h);
-            line_ascent = line_ascent.max(asc);
-            cur.byte_off += adv;
-            if cur.byte_off >= bytes.len() {
-                cur.span_idx += 1;
-                cur.byte_off = 0;
-                cur.icon_done = false;
-            }
-            break;
-        }
-        let eff_h = if is_pill { lh + 2 } else { lh };
-        out[count] = LinePiece {
-            span_idx: cur.span_idx,
-            b_start: cur.byte_off,
-            b_len: take,
-            width: tw.min(u16::MAX as u32) as u16,
-            height: eff_h.min(u16::MAX as u32) as u16,
-            ascent: asc.min(u16::MAX as u32) as u16,
-            is_icon: false,
-            is_pill,
-        };
-        count += 1;
-        cur_x += tw;
-        line_h = line_h.max(eff_h);
-        line_ascent = line_ascent.max(asc);
-        cur.byte_off += adv;
-        if cur.byte_off >= bytes.len() {
-            cur.span_idx += 1;
-            cur.byte_off = 0;
-            cur.icon_done = false;
         }
     }
 
-    if count == 0 {
-        None
-    } else {
-        cur.line_no += 1;
-        let has_more = cur.span_idx < spans.len();
-        let hit_limit = opts.max_lines > 0 && cur.line_no >= usize::from(opts.max_lines);
-        Some((count, cur_x, line_h, line_ascent, has_more && hit_limit))
+    fn at_newline(&self, spans: &[TextSpan<'_>]) -> bool {
+        spans.get(self.span_idx).is_some_and(|span| {
+            (self.icon_done || span.icon == IconKind::None)
+                && span.text.as_bytes().get(self.byte_off) == Some(&b'\n')
+        })
+    }
+
+    fn consume_newline(&mut self, spans: &[TextSpan<'_>]) {
+        self.byte_off += 1;
+        self.line_end = None;
+        self.skip_exhausted(spans);
+    }
+
+    fn text_to_newline<'a>(&mut self, text: &'a str) -> &'a str {
+        let start = self.byte_off;
+        let end = self
+            .line_end
+            .get_or_insert_with(|| text[start..].find('\n').map_or(text.len(), |i| start + i));
+        &text[start..*end]
+    }
+
+    fn skip_separators(&mut self, spans: &[TextSpan<'_>]) {
+        self.skip_exhausted(spans);
+        while let Some(span) = spans.get(self.span_idx) {
+            if !self.icon_done && span.icon != IconKind::None {
+                break;
+            }
+            let rest = &span.text[self.byte_off..];
+            let trimmed = rest.trim_start_matches([' ', '\t']);
+            self.byte_off += rest.len() - trimmed.len();
+            if !trimmed.is_empty() {
+                break;
+            }
+            self.skip_exhausted(spans);
+        }
+    }
+
+    // Consume clipped content until the next explicit line. Icons belong before their span text.
+    fn skip_logical_line(&mut self, spans: &[TextSpan<'_>]) {
+        while let Some(span) = spans.get(self.span_idx) {
+            self.icon_done = true;
+            self.byte_off += self.text_to_newline(span.text).len();
+            if self.at_newline(spans) {
+                self.consume_newline(spans);
+                break;
+            }
+            self.skip_exhausted(spans);
+        }
     }
 }
 
-#[inline(never)]
-fn layout_rich_text_walk<M: RichMetrics>(
-    spans: &[TextSpan<'_>],
-    default_font: FontId,
-    max_width: u32,
+struct RichLayout<'a> {
+    spans: &'a [TextSpan<'a>],
+    font: FontId,
+    width: u32,
     opts: RichTextOptions,
-    m: &M,
-    mut on_line: impl FnMut(usize, i32, u32, u32, u32, &[LinePiece]) -> Result<(), BuildError>,
-) -> Result<Size, BuildError> {
-    if spans.is_empty() || max_width == 0 {
-        return Ok(Size::zero());
+}
+
+#[derive(Default)]
+struct PieceScanner {
+    cursor: RichCursor,
+    count: usize,
+    width: u32,
+    descent: u32,
+    ascent: u32,
+    last_span: Option<usize>,
+    done: bool,
+    clipped: bool,
+}
+
+impl PieceScanner {
+    fn height(&self) -> u32 {
+        self.ascent.saturating_add(self.descent)
     }
-    let gap = u32::from(opts.line_gap);
-    let mut pieces = [LinePiece::EMPTY; MAX_LINE_PIECES];
-    let mut cur = RichCursor {
-        span_idx: 0,
-        byte_off: 0,
-        icon_done: false,
-        line_no: 0,
-        y: 0,
-    };
-    let mut max_line_w = 0u32;
-    let mut any_line = false;
-    while let Some((cnt, w, lh, la, _)) = next_rich_line(
-        spans,
-        default_font,
-        max_width,
-        opts,
-        m,
-        &mut cur,
-        &mut pieces,
+
+    fn from(cursor: RichCursor) -> Self {
+        Self {
+            cursor,
+            ..Self::default()
+        }
+    }
+
+    fn finish_overflow(&mut self, layout: &RichLayout<'_>) {
+        self.done = true;
+        self.cursor.skip_separators(layout.spans);
+        if self.cursor.at_newline(layout.spans) {
+            self.cursor.consume_newline(layout.spans);
+        } else if layout.opts.wrap == WrapMode::None && self.cursor.span_idx < layout.spans.len() {
+            self.clipped = true;
+            self.cursor.skip_logical_line(layout.spans);
+        }
+    }
+
+    fn next(&mut self, layout: &RichLayout<'_>, m: &impl RichMetrics) -> Option<LinePiece> {
+        if self.done {
+            return None;
+        }
+        let spans = layout.spans;
+        self.cursor.skip_exhausted(spans);
+        let span = spans.get(self.cursor.span_idx)?;
+        if self.cursor.at_newline(spans) {
+            self.cursor.consume_newline(spans);
+            self.done = true;
+            return None;
+        }
+        let font = span.font.unwrap_or(layout.font);
+        let height = m.line_height(font);
+        let available = layout.width - self.width;
+        let mut piece = LinePiece {
+            span_idx: self.cursor.span_idx,
+            b_start: self.cursor.byte_off,
+            height: height.min(u32::from(u16::MAX)) as u16,
+            ascent: m.ascent(font).min(u32::from(u16::MAX)) as u16,
+            ..LinePiece::EMPTY
+        };
+        if !self.cursor.icon_done && span.icon != IconKind::None {
+            let icon_width = height.saturating_sub(2).clamp(10, 16) + 3;
+            if icon_width > available && self.count != 0 {
+                self.finish_overflow(layout);
+                return None;
+            }
+            piece.width = icon_width.min(available);
+            piece.is_icon = true;
+            self.cursor.icon_done = true;
+            if icon_width > available {
+                self.clipped = true;
+                self.finish_overflow(layout);
+            }
+        } else {
+            let text = self.cursor.text_to_newline(span.text);
+            piece.is_pill = span.bg.is_some() || span.border.is_some();
+            let pad = if piece.is_pill { 8 } else { 0 };
+            let fit = fitting_prefix(text, font, available.saturating_sub(pad), m);
+            let overflow = fit < text.len() || available < pad;
+            let mut end = if fit < text.len() && layout.opts.wrap == WrapMode::Word {
+                word_boundary(text, fit)
+            } else {
+                fit
+            };
+            if end == 0 && self.count == 0 {
+                // One oversized glyph still consumes a line and advances the cursor.
+                end = text.chars().next()?.len_utf8();
+                self.clipped = true;
+            }
+            self.cursor.byte_off += end;
+            if overflow {
+                self.finish_overflow(layout);
+            }
+            if end == 0 {
+                return None;
+            }
+            piece.b_len = end;
+            piece.width = m
+                .advance(font, &text[..end])
+                .saturating_add(pad)
+                .min(available);
+            if piece.is_pill {
+                piece.height = piece.height.saturating_add(2);
+            }
+        }
+        self.count += 1;
+        self.width += piece.width;
+        self.descent = self
+            .descent
+            .max(u32::from(piece.height.saturating_sub(piece.ascent)));
+        self.ascent = self.ascent.max(u32::from(piece.ascent));
+        self.last_span = Some(piece.span_idx);
+        Some(piece)
+    }
+}
+
+struct LineMarker {
+    text: &'static str,
+    font: FontId,
+    color: Option<Rgb565>,
+    width: u32,
+}
+
+struct RichLine {
+    start: RichCursor,
+    count: usize,
+    width: u32,
+    height: u32,
+    ascent: u32,
+    shortened_last: Option<LinePiece>,
+    marker: Option<LineMarker>,
+}
+
+impl RichLine {
+    // Measure first, then replay the pieces to position them after alignment/truncation.
+    // Storage is constant even when every character is a different styled span.
+    fn pieces(&self) -> PieceScanner {
+        PieceScanner::from(self.start)
+    }
+
+    fn next_piece(
+        &self,
+        scanner: &mut PieceScanner,
+        layout: &RichLayout<'_>,
+        m: &impl RichMetrics,
+    ) -> Option<LinePiece> {
+        if scanner.count >= self.count {
+            return None;
+        }
+        let p = scanner.next(layout, m)?;
+        Some(if scanner.count == self.count {
+            self.shortened_last.unwrap_or(p)
+        } else {
+            p
+        })
+    }
+
+    fn add_marker(
+        &mut self,
+        layout: &RichLayout<'_>,
+        last_span: Option<usize>,
+        m: &impl RichMetrics,
     ) {
-        any_line = true;
-        on_line(cur.line_no - 1, cur.y, w, lh, la, &pieces[..cnt])?;
-        max_line_w = max_line_w.max(w);
-        cur.y += (lh + gap) as i32;
+        let last = last_span.map(|i| layout.spans[i]);
+        let font = last.and_then(|s| s.font).unwrap_or(layout.font);
+        let text = m.ellipsis(font, layout.width);
+        if text.is_empty() {
+            return;
+        }
+        let width = m.advance(font, text);
+        let budget = layout.width.saturating_sub(width);
+        if self.width > budget {
+            let mut scanner = self.pieces();
+            self.width = 0;
+            self.count = 0;
+            while let Some(mut piece) = scanner.next(layout, m) {
+                if piece.width <= budget - self.width {
+                    self.width += piece.width;
+                    self.count += 1;
+                    continue;
+                }
+                let span = layout.spans[piece.span_idx];
+                let pad = if piece.is_pill { 8 } else { 0 };
+                if !piece.is_icon && pad < budget - self.width {
+                    let font = span.font.unwrap_or(layout.font);
+                    let txt = &span.text[piece.b_start..piece.b_start + piece.b_len];
+                    let end = fitting_prefix(txt, font, budget - self.width - pad, m);
+                    let prefix = txt[..end].trim_end_matches([' ', '\t']);
+                    if !prefix.is_empty() {
+                        piece.b_len = prefix.len();
+                        piece.width = m.advance(font, prefix) + pad;
+                        self.width += piece.width;
+                        self.count += 1;
+                        self.shortened_last = Some(piece);
+                    }
+                }
+                break;
+            }
+        }
+        self.width += width;
+        self.marker = Some(LineMarker {
+            text,
+            font,
+            width,
+            color: last
+                .filter(|s| s.bg.is_none() && s.border.is_none())
+                .and_then(|s| s.color),
+        });
     }
-    let total_h = (cur.y.max(0) as u32).saturating_sub(if any_line { gap } else { 0 });
-    Ok(Size::new(max_line_w, total_h))
+}
+
+#[derive(Default)]
+struct RichLines {
+    cursor: RichCursor,
+    count: usize,
+    y: u32,
+}
+
+impl RichLines {
+    fn scan(layout: &RichLayout<'_>, start: RichCursor, m: &impl RichMetrics) -> PieceScanner {
+        let mut scan = PieceScanner::from(start);
+        while scan.next(layout, m).is_some() {}
+        scan.cursor.skip_exhausted(layout.spans);
+        if scan.count == 0 {
+            scan.ascent = m.ascent(layout.font);
+            scan.descent = m.line_height(layout.font).saturating_sub(scan.ascent);
+        }
+        scan
+    }
+
+    fn next(
+        &mut self,
+        layout: &RichLayout<'_>,
+        height: Option<u32>,
+        m: &impl RichMetrics,
+    ) -> Option<(u32, RichLine)> {
+        self.cursor.skip_exhausted(layout.spans);
+        if layout.width == 0
+            || self.cursor.span_idx >= layout.spans.len()
+            || (layout.opts.max_lines > 0 && self.count >= usize::from(layout.opts.max_lines))
+            || height.is_some_and(|h| self.y >= h)
+        {
+            return None;
+        }
+        let start = self.cursor;
+        let scan = Self::scan(layout, start, m);
+        self.cursor = scan.cursor;
+        self.count += 1;
+        let top = self.y;
+        self.y = top
+            .saturating_add(scan.height())
+            .saturating_add(u32::from(layout.opts.line_gap));
+        let mut line = RichLine {
+            start,
+            count: scan.count,
+            width: scan.width,
+            height: scan.height(),
+            ascent: scan.ascent,
+            shortened_last: None,
+            marker: None,
+        };
+        if layout.opts.ellipsis {
+            let more = self.cursor.span_idx < layout.spans.len();
+            let at_limit =
+                layout.opts.max_lines > 0 && self.count >= usize::from(layout.opts.max_lines);
+            let next_hidden = more
+                && !at_limit
+                && height.is_some_and(|h| {
+                    self.y >= h
+                        || self
+                            .y
+                            .saturating_add(Self::scan(layout, self.cursor, m).height())
+                            > h
+                });
+            if scan.clipped || (more && at_limit) || next_hidden {
+                line.add_marker(layout, scan.last_span, m);
+            }
+            if next_hidden {
+                self.cursor.span_idx = layout.spans.len();
+            }
+        }
+        Some((top, line))
+    }
 }
 
 /// Measure the bounding size of wrapped [`TextSpan`]s using real font glyph metrics.
@@ -669,61 +790,64 @@ pub fn measure_rich_text(
     max_width: u32,
     opts: RichTextOptions,
 ) -> Size {
-    let m = OptMeasurer(measurer);
-    layout_rich_text_walk(
+    let layout = RichLayout {
         spans,
-        default_font,
-        max_width,
+        font: default_font,
+        width: max_width,
         opts,
-        &m,
-        |_, _, _, _, _, _| Ok(()),
-    )
-    .unwrap_or_else(|_| Size::zero())
+    };
+    let mut lines = RichLines::default();
+    let mut size = Size::zero();
+    while let Some((y, line)) = lines.next(&layout, None, &OptMeasurer(measurer)) {
+        size.width = size.width.max(line.width);
+        size.height = y.saturating_add(line.height);
+    }
+    size
 }
 
-/// Hit-test a local coordinate inside wrapped [`TextSpan`]s and return the tapped `link_id`.
+/// Hit-test a local coordinate in the same widget bounds used to paint the spans.
 pub fn hit_test_rich_text(
     measurer: Option<&dyn TextMeasurer>,
     spans: &[TextSpan<'_>],
     default_font: FontId,
-    max_width: u32,
+    bounds: Size,
     opts: RichTextOptions,
     point: Point,
 ) -> Option<u16> {
+    if point.x < 0
+        || point.y < 0
+        || point.x as u32 >= bounds.width
+        || point.y as u32 >= bounds.height
+    {
+        return None;
+    }
     let m = OptMeasurer(measurer);
-    let mut hit: Option<u16> = None;
-    let _ = layout_rich_text_walk(
+    let layout = RichLayout {
         spans,
-        default_font,
-        max_width,
+        font: default_font,
+        width: bounds.width,
         opts,
-        &m,
-        |_, y, line_w, lh, _, pcs| {
-            if hit.is_some() || point.y < y || point.y >= y + (lh as i32) {
-                return Ok(());
+    };
+    let mut lines = RichLines::default();
+    while let Some((y, line)) = lines.next(&layout, Some(bounds.height), &m) {
+        let py = point.y as u32;
+        if py < y {
+            break;
+        }
+        if py >= y.saturating_add(line.height) {
+            continue;
+        }
+        let mut x = line_align_offset(opts.align, opts.rtl, bounds.width, line.width);
+        let mut pieces = line.pieces();
+        while let Some(p) = line.next_piece(&mut pieces, &layout, &m) {
+            if point.x >= x && point.x < x.saturating_add_unsigned(p.width) {
+                return spans[p.span_idx].link_id;
             }
-            let eff_align = if opts.rtl {
-                match opts.align {
-                    TextAlign::Start => TextAlign::End,
-                    TextAlign::End => TextAlign::Start,
-                    TextAlign::Center => TextAlign::Center,
-                }
-            } else {
-                opts.align
-            };
-            let mut x = line_align_offset(eff_align, max_width, line_w);
-            for p in pcs {
-                let pw = i32::from(p.width);
-                if point.x >= x && point.x < x + pw {
-                    hit = spans.get(p.span_idx).and_then(|s| s.link_id);
-                    break;
-                }
-                x += pw;
-            }
-            Ok(())
-        },
-    );
-    hit
+            x = x.saturating_add_unsigned(p.width);
+        }
+        break;
+    }
+    None
 }
 
 /// Render inline styled [`TextSpan`]s with baseline alignment, wrapping, pill badges, and icons.
@@ -752,66 +876,20 @@ pub fn paint_rich_text_with(
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     let mono = canvas.is_monochrome();
 
-    struct MetricsWrap<'a, 'b>(&'a WidgetCanvas<'b>);
-    impl RichMetrics for MetricsWrap<'_, '_> {
-        #[inline]
-        fn measure(&self, font: FontId, s: &str, max_w: u32) -> u32 {
-            self.0.measure_text(font, s, max_w).width
-        }
-        #[inline]
-        fn line_height(&self, font: FontId) -> u32 {
-            self.0.line_height(font).max(1)
-        }
-        #[inline]
-        fn ascent(&self, font: FontId) -> u32 {
-            u32::from(self.0.ascent(font))
-        }
-    }
-
-    let gap = u32::from(opts.line_gap);
-    let mut pieces = [LinePiece::EMPTY; MAX_LINE_PIECES];
-    let mut cur = RichCursor {
-        span_idx: 0,
-        byte_off: 0,
-        icon_done: false,
-        line_no: 0,
-        y: 0,
+    let layout = RichLayout {
+        spans,
+        font: default_font,
+        width: sz.width,
+        opts,
     };
-
-    while cur.y < sz.height as i32 {
-        let next = {
-            let m = MetricsWrap(canvas);
-            next_rich_line(
-                spans,
-                default_font,
-                sz.width,
-                opts,
-                &m,
-                &mut cur,
-                &mut pieces,
-            )
-        };
-        let Some((cnt, line_w, lh, line_ascent, clipped_ellipsis)) = next else {
-            break;
-        };
-        let next_lh = canvas.line_height(default_font).max(1) as i32;
-        let height_clamped =
-            cur.span_idx < spans.len() && cur.y + (lh + gap) as i32 + next_lh > sz.height as i32;
-        let line_overflow =
-            line_w > sz.width || (opts.wrap == WrapMode::None && cur.span_idx < spans.len());
-        let eff_ellipsis = opts.ellipsis && (clipped_ellipsis || height_clamped || line_overflow);
-        let y = cur.y;
-        let eff_align = if opts.rtl || props.is_rtl() {
-            match opts.align {
-                TextAlign::Start => TextAlign::End,
-                TextAlign::End => TextAlign::Start,
-                TextAlign::Center => TextAlign::Center,
-            }
-        } else {
-            opts.align
-        };
-        let mut x = line_align_offset(eff_align, sz.width, line_w.min(sz.width));
-        for (pi, p) in pieces[..cnt].iter().enumerate() {
+    let mut lines = RichLines::default();
+    while let Some((y, line)) = lines.next(&layout, Some(sz.height), &*canvas) {
+        let lh = line.height;
+        let line_ascent = line.ascent;
+        let y = y as i32;
+        let mut x = line_align_offset(opts.align, opts.rtl || props.is_rtl(), sz.width, line.width);
+        let mut pieces = line.pieces();
+        while let Some(p) = line.next_piece(&mut pieces, &layout, &*canvas) {
             let span = spans[p.span_idx];
             let font = span.font.unwrap_or(default_font);
             let span_fg = if mono {
@@ -819,14 +897,14 @@ pub fn paint_rich_text_with(
             } else {
                 span.color.unwrap_or(props.fg)
             };
-            let pw = u32::from(p.width);
+            let pw = p.width;
             let baseline_y = y + line_ascent.saturating_sub(u32::from(p.ascent)) as i32;
 
             if p.is_icon {
-                let icon_sz = lh.saturating_sub(2).clamp(10, 16);
+                let icon_sz = u32::from(p.height).saturating_sub(2).clamp(10, 16);
                 let iy = y + (lh.saturating_sub(icon_sz) / 2) as i32;
                 canvas.icon(Rect::new(x, iy, icon_sz, icon_sz), span.icon, span_fg)?;
-                x += i32::from(p.width);
+                x += p.width as i32;
                 continue;
             }
 
@@ -879,190 +957,57 @@ pub fn paint_rich_text_with(
             };
             let text_rect = Rect::new(tx, ty, tw.max(1), u32::from(p.height));
 
-            let emit_ellipsis = eff_ellipsis && pi + 1 == cnt;
-            let mut drawn_w = tw;
-            if emit_ellipsis {
-                let probe_ell = canvas
-                    .measure_text_full(
-                        font,
-                        "a\u{2026}",
-                        u32::MAX / 4,
-                        1,
-                        EllipsisMode::None,
-                        TextAlign::Start,
-                        WrapMode::None,
-                        0,
-                        0,
-                    )
-                    .size
-                    .width;
-                let probe_auto = canvas
-                    .measure_text_full(
-                        font,
-                        "a\nb",
-                        64,
-                        1,
-                        EllipsisMode::End,
-                        TextAlign::Start,
-                        WrapMode::None,
-                        0,
-                        0,
-                    )
-                    .size
-                    .width;
-                let ell_str = if probe_ell == probe_auto {
-                    "\u{2026}"
-                } else {
-                    "..."
-                };
-                let ell_w = canvas.measure_text(font, ell_str, u32::MAX / 4).width;
-                let avail_space = (sz.width as i32 - tx)
-                    .saturating_sub(if p.is_pill { 4 } else { 0 })
-                    .max(0) as u32;
-                let raw_w = canvas
-                    .measure_text_full(
-                        font,
-                        raw_txt,
-                        u32::MAX / 4,
-                        1,
-                        EllipsisMode::None,
-                        TextAlign::Start,
-                        WrapMode::None,
-                        0,
-                        0,
-                    )
-                    .size
-                    .width;
-                let fits_trailing_ell = raw_w <= tw
-                    && (cur.span_idx < spans.len() || height_clamped || clipped_ellipsis)
-                    && avail_space >= tw.saturating_add(ell_w);
-                if fits_trailing_ell {
-                    canvas.text(text_rect, raw_txt, draw_fg, font, TextAlign::Start)?;
-                    canvas.text(
-                        Rect::new(tx + tw as i32, ty, ell_w + 4, u32::from(p.height)),
-                        ell_str,
-                        draw_fg,
-                        font,
-                        TextAlign::Start,
-                    )?;
-                    drawn_w = tw.saturating_add(ell_w);
-                } else {
-                    let budget = tw.min(avail_space).saturating_sub(ell_w);
-                    let mut keep_end = 0usize;
-                    let mut pre_w = 0u32;
-                    let mut lo = 0usize;
-                    let mut hi = raw_txt.len();
-                    while lo < hi {
-                        let mid_raw = lo + (hi - lo).div_ceil(2);
-                        let mut end = mid_raw.min(raw_txt.len());
-                        while end > lo && !raw_txt.is_char_boundary(end) {
-                            end -= 1;
-                        }
-                        if end == lo {
-                            end = mid_raw.min(raw_txt.len());
-                            while end < hi && !raw_txt.is_char_boundary(end) {
-                                end += 1;
-                            }
-                        }
-                        let cand_w = canvas
-                            .measure_text_full(
-                                font,
-                                &raw_txt[..end],
-                                u32::MAX / 4,
-                                1,
-                                EllipsisMode::None,
-                                TextAlign::Start,
-                                WrapMode::None,
-                                0,
-                                0,
-                            )
-                            .size
-                            .width;
-                        if cand_w <= budget {
-                            keep_end = end;
-                            pre_w = cand_w;
-                            lo = end;
-                        } else {
-                            hi = end.saturating_sub(1);
-                            while hi > lo && !raw_txt.is_char_boundary(hi) {
-                                hi -= 1;
-                            }
-                        }
-                    }
-                    let trimmed_len = raw_txt[..keep_end].trim_end_matches([' ', '\t']).len();
-                    if trimmed_len < keep_end {
-                        keep_end = trimmed_len;
-                        pre_w = canvas
-                            .measure_text_full(
-                                font,
-                                &raw_txt[..keep_end],
-                                u32::MAX / 4,
-                                1,
-                                EllipsisMode::None,
-                                TextAlign::Start,
-                                WrapMode::None,
-                                0,
-                                0,
-                            )
-                            .size
-                            .width;
-                    }
-                    if keep_end > 0 {
-                        canvas.text(
-                            Rect::new(tx, ty, pre_w.max(1), u32::from(p.height)),
-                            &raw_txt[..keep_end],
-                            draw_fg,
-                            font,
-                            TextAlign::Start,
-                        )?;
-                    }
-                    if avail_space >= ell_w {
-                        canvas.text(
-                            Rect::new(tx + pre_w as i32, ty, ell_w + 4, u32::from(p.height)),
-                            ell_str,
-                            draw_fg,
-                            font,
-                            TextAlign::Start,
-                        )?;
-                    }
-                    drawn_w = pre_w.saturating_add(ell_w).min(tw.max(avail_space));
-                }
-            } else {
-                canvas.text(text_rect, raw_txt, draw_fg, font, TextAlign::Start)?;
-                if span.bold {
-                    canvas.text(
-                        Rect::new(tx + 1, ty, tw.max(1), u32::from(p.height)),
-                        raw_txt,
-                        draw_fg,
-                        font,
-                        TextAlign::Start,
-                    )?;
-                }
+            canvas.text(text_rect, raw_txt, draw_fg, font, TextAlign::Start)?;
+            if span.bold {
+                canvas.text(
+                    Rect::new(tx + 1, ty, tw.max(1), u32::from(p.height)),
+                    raw_txt,
+                    draw_fg,
+                    font,
+                    TextAlign::Start,
+                )?;
             }
 
-            if span.underline || span.link_id.is_some() {
+            if tw > 0 && (span.underline || span.link_id.is_some()) {
                 let uy = ty + i32::from(p.ascent) + 1;
                 canvas.line(
                     Point::new(tx, uy),
-                    Point::new(tx + drawn_w as i32, uy),
+                    Point::new(tx + tw as i32 - 1, uy),
                     draw_fg,
                     1,
                     false,
                 )?;
             }
-            if span.strikethrough {
+            if tw > 0 && span.strikethrough {
                 let sy = ty + i32::from(p.ascent) - ((i32::from(p.ascent) * 3) / 8);
                 canvas.line(
                     Point::new(tx, sy),
-                    Point::new(tx + drawn_w as i32, sy),
+                    Point::new(tx + tw as i32 - 1, sy),
                     draw_fg,
                     1,
                     false,
                 )?;
             }
-            x += i32::from(p.width);
+            x += p.width as i32;
         }
-        cur.y += (lh + gap) as i32;
+        if let Some(marker) = line.marker {
+            let fg = if mono {
+                props.fg
+            } else {
+                marker.color.unwrap_or(props.fg)
+            };
+            let y = y + line
+                .ascent
+                .saturating_sub(u32::from(canvas.ascent(marker.font)))
+                as i32;
+            canvas.text(
+                Rect::new(x, y, marker.width, canvas.line_height(marker.font)),
+                marker.text,
+                contrast_text_on(container_bg, fg, props.fg),
+                marker.font,
+                TextAlign::Start,
+            )?;
+        }
     }
     Ok(())
 }

@@ -65,7 +65,9 @@ pub fn rich_text_hit(model: &ShowcaseModel, ev: PointerEvent) -> Option<u16> {
         theme.text,
         theme.accent,
     );
-    let opts = RichTextOptions::DEFAULT.with_max_lines(2, true);
+    let opts = RichTextOptions::DEFAULT
+        .with_max_lines(2, true)
+        .with_rtl(ev.rtl);
     let small = Lf4Font::from_bytes(super::SHOWCASE_SMALL_LF4).ok();
     if let Some(small_f) = small {
         let fonts = FontSet::new(model.body_font, small_f);
@@ -73,7 +75,7 @@ pub fn rich_text_hit(model: &ShowcaseModel, ev: PointerEvent) -> Option<u16> {
             Some(&fonts),
             &spans,
             model.body_font(),
-            ev.size.width,
+            ev.size,
             opts,
             ev.local,
         )
@@ -82,7 +84,7 @@ pub fn rich_text_hit(model: &ShowcaseModel, ev: PointerEvent) -> Option<u16> {
             Some(&model.body_font),
             &spans,
             model.body_font(),
-            ev.size.width,
+            ev.size,
             opts,
             ev.local,
         )

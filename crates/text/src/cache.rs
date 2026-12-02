@@ -533,6 +533,7 @@ pub struct StreamingFont<
     encoding: GlyphEncoding,
     subpixel_phases: u8,
     advance_q2: bool,
+    overhang_px: u32,
     has_kerning: bool,
     kern_bounds: Option<((u32, u32), (u32, u32))>,
     glyph_count: u16,
@@ -567,6 +568,7 @@ impl<
         let encoding = font.encoding();
         let subpixel_phases = font.subpixel_phases();
         let advance_q2 = font.advance_is_q2();
+        let overhang_px = font.overhang_px();
         let has_kerning = font.has_kerning();
         let glyph_count = font.glyph_count();
         Ok(Self {
@@ -577,6 +579,7 @@ impl<
             encoding,
             subpixel_phases,
             advance_q2,
+            overhang_px,
             has_kerning,
             kern_bounds,
             glyph_count,
@@ -657,6 +660,10 @@ impl<R: ReadAt, const ANCHORS: usize, const METRICS: usize, const GLYPHS: usize,
             0
         };
         asc + u32::from(self.descent) + u32::from(self.line_gap)
+    }
+
+    fn overhang_px(&self) -> u32 {
+        self.overhang_px
     }
 
     fn face_info(&self) -> FaceInfo {

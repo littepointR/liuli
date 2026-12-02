@@ -10,6 +10,7 @@ struct Model {
     page: u8,
     cancelled: usize,
     activated: usize,
+    fail_after_cancel: bool,
 }
 #[derive(Debug, Clone, Copy)]
 enum Msg {
@@ -18,6 +19,7 @@ enum Msg {
     Navigate,
     Cancel,
     Activate,
+    Recover,
 }
 impl App for GestureApp {
     type Model = Model;
@@ -32,6 +34,7 @@ impl App for GestureApp {
             Msg::Navigate => m.page += 1,
             Msg::Cancel => m.cancelled += 1,
             Msg::Activate => m.activated += 1,
+            Msg::Recover => m.fail_after_cancel = false,
         }
         Change::View
     }
@@ -44,7 +47,10 @@ impl App for GestureApp {
             ..NodeProps::new()
         };
         layout(Key(1), NodeProps::new(), move |ui| {
-            if !m.removed {
+            if m.fail_after_cancel && m.cancelled > 0 {
+                return Err(BuildError::ItemLimit);
+            }
+            if !m.removed && ui.viewport_size().width >= 64 {
                 ui.button(Key(2), props)?;
             }
             if m.modal {
@@ -63,6 +69,48 @@ impl App for GestureApp {
     fn on_action(_: &Model, a: UiAction) -> Option<Msg> {
         (a.kind == ActionKind::Activate).then_some(Msg::Activate)
     }
+}
+
+#[test]
+fn resize_keeps_committed_screen_when_gesture_cancel_view_fails() {
+    let mut storage = Storage::new();
+    let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();
+    let mut session = AppSession::<GestureApp>::new(
+        &mut storage,
+        Model {
+            fail_after_cancel: true,
+            ..Model::default()
+        },
+        FontSet::single(font),
+        Size::new(64, 64),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    for id in [1, 2] {
+        session
+            .step(
+                InstantMs(id.into()),
+                Some(RawInput::PointerDown {
+                    id: PointerId(id),
+                    pos: Point::new(10 * i32::from(id), 10),
+                }),
+                true,
+            )
+            .unwrap();
+    }
+    session.resize(InstantMs(3), 48, 64, true).unwrap();
+    assert_eq!(session.screen().width(), 48);
+    assert_eq!(session.engine().screen().w, 48);
+    assert_eq!(session.engine().model().cancelled, 1);
+    assert_eq!(
+        session.engine().last_build_error(),
+        Some(BuildError::ItemLimit)
+    );
+    assert!(session.engine().view_pending());
+    session.message(InstantMs(4), Msg::Recover, true).unwrap();
+    assert!(!session.engine().view_pending());
+    assert!(session.engine().active_tree().node_by_key(Key(2)).is_none());
 }
 #[test]
 fn view_commit_cancels_pair_before_next_input_and_drains_releases() {

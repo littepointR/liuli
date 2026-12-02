@@ -471,26 +471,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::Busy(()));
         }
         self.storage.clock.advance_to(now)?;
+        let prev_pending = self.invalidate_fonts_pending;
         let prev_fonts = core::mem::replace(&mut self.fonts, fonts);
         self.invalidate_fonts_pending = true;
-        let res = self.commit_view_inner(now);
-        self.invalidate_fonts_pending = false;
-        if let Err(err) = res {
+        if let Err(err) = self.commit_resource_change(now) {
             self.fonts = prev_fonts;
+            self.invalidate_fonts_pending = prev_pending;
             return Err(TransactionError::Build(err));
         }
-        #[cfg(feature = "layers")]
-        if let Some(layers) = self.storage.cmds[self.storage.active_cmd_idx as usize]
-            .layers
-            .as_mut()
-        {
-            for layer in layers {
-                layer.group.get_mut().ready = false;
-                layer.retained = Rect::ZERO;
-                layer.backdrop.get_mut().clear = None;
-            }
-        }
-        self.storage.damage.mark_full_screen(self.screen);
         Ok(())
     }
 
@@ -501,22 +489,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         self.storage.clock.advance_to(now)?;
         self.invalidate_fonts_pending = true;
-        let res = self.commit_view_inner(now);
-        self.invalidate_fonts_pending = false;
-        res.map_err(TransactionError::Build)?;
-        #[cfg(feature = "layers")]
-        if let Some(layers) = self.storage.cmds[self.storage.active_cmd_idx as usize]
-            .layers
-            .as_mut()
-        {
-            for layer in layers {
-                layer.group.get_mut().ready = false;
-                layer.retained = Rect::ZERO;
-                layer.backdrop.get_mut().clear = None;
-            }
-        }
-        self.storage.damage.mark_full_screen(self.screen);
-        Ok(())
+        self.commit_view_inner(now).map_err(TransactionError::Build)
     }
 
     /// Updates the focused segmented control's active segment cursor (e.g. on touch tap).
@@ -539,7 +512,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.storage.clock.advance_to(now)?;
         let prev_screen = self.screen;
         self.screen = next;
-        if let Err(err) = self.commit_view_inner(now) {
+        if let Err(err) = self.commit_resource_change(now) {
             self.screen = prev_screen;
             return Err(TransactionError::Build(err));
         }
@@ -844,6 +817,20 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.last_build_error
             .map(|error| (A::page_id(&self.model), self.build_key, error))
     }
+
+    // Once the primary view commits, its viewport and fonts belong to that view.
+    // A failed follow-up from gesture cancellation is recorded in build_failure()
+    // and retried via view_pending. Callers can already present the committed view.
+    fn commit_resource_change(&mut self, now: InstantMs) -> Result<(), BuildError> {
+        let previous_version = self.scene_version;
+        let result = self.commit_view_inner(now);
+        if self.scene_version == previous_version {
+            result
+        } else {
+            Ok(())
+        }
+    }
+
     #[inline]
     fn commit_view_inner(&mut self, now: InstantMs) -> Result<(), BuildError> {
         // A jump or a kinetic step may change the materialized rows. Build the
@@ -862,10 +849,26 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 .then(|| (id, tree.nodes[id.slot() as usize].key, self.active_page))
         });
         let recovering = self.view_pending;
+        let font_invalidated = self.invalidate_fonts_pending;
         self.commit_view_once(now)?;
         if recovering {
             // A failed model-driven paint may have left unchanged retained props.
             self.storage.damage.add(self.screen, self.screen);
+        }
+        if font_invalidated {
+            self.invalidate_fonts_pending = false;
+            #[cfg(feature = "layers")]
+            if let Some(layers) = self.storage.cmds[self.storage.active_cmd_idx as usize]
+                .layers
+                .as_mut()
+            {
+                for layer in layers {
+                    layer.group.get_mut().ready = false;
+                    layer.retained = Rect::ZERO;
+                    layer.backdrop.get_mut().clear = None;
+                }
+            }
+            self.storage.damage.mark_full_screen(self.screen);
         }
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         if let Some((id, key, page)) = previous {
@@ -1388,12 +1391,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         active_tree.expand_effect_damage(&mut self.storage.cand_damage, self.screen);
         cand_tree.expand_effect_damage(&mut self.storage.cand_damage, self.screen);
         #[cfg(feature = "layers")]
-        liuli_core::layers::reuse_groups(
-            &mut self.storage.cmds,
-            active_c_idx,
-            active_tree,
-            cand_tree,
-        );
+        if !self.invalidate_fonts_pending {
+            liuli_core::layers::reuse_groups(
+                &mut self.storage.cmds,
+                active_c_idx,
+                active_tree,
+                cand_tree,
+            );
+        }
         // Atomic commit: swap tree & command indices and apply state + damage
         self.storage.active_tree_idx = cand_t_idx as u8;
         self.storage.active_cmd_idx = cand_c_idx as u8;
@@ -3508,5 +3513,199 @@ mod tests {
                 .w,
             w12
         );
+    }
+
+    #[test]
+    fn invalidate_fonts_persists_across_build_error_and_reload_rollback() {
+        const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+
+        struct SwitchableFonts<'f> {
+            sets: [liuli_text::font::FontSet<'f>; 2],
+            active: &'f core::cell::Cell<usize>,
+        }
+
+        impl<'f> SwitchableFonts<'f> {
+            fn current(&self) -> &liuli_text::font::FontSet<'f> {
+                &self.sets[self.active.get().min(1)]
+            }
+        }
+
+        impl liuli_text::FontProvider for SwitchableFonts<'_> {
+            type Error = core::convert::Infallible;
+            fn line_height(&self, slot: liuli_core::view::FontId) -> u32 {
+                self.current().line_height(slot)
+            }
+            fn ascent(&self, slot: liuli_core::view::FontId) -> i16 {
+                self.current().ascent(slot)
+            }
+            fn descent(&self, slot: liuli_core::view::FontId) -> u16 {
+                self.current().descent(slot)
+            }
+            fn line_gap(&self, slot: liuli_core::view::FontId) -> u16 {
+                self.current().line_gap(slot)
+            }
+            fn overhang_pad(&self, slot: liuli_core::view::FontId) -> u32 {
+                self.current().overhang_pad(slot)
+            }
+            fn has_kerning(&self, slot: liuli_core::view::FontId) -> bool {
+                self.current().has_kerning(slot)
+            }
+            fn kerning(
+                &self,
+                slot: liuli_core::view::FontId,
+                l: char,
+                r: char,
+            ) -> Result<i16, Self::Error> {
+                self.current().kerning(slot, l, r)
+            }
+            fn resolve_char(
+                &self,
+                slot: liuli_core::view::FontId,
+                ch: char,
+            ) -> Result<liuli_text::ResolvedGlyph, Self::Error> {
+                self.current().resolve_char(slot, ch)
+            }
+            fn with_glyph_bytes<R>(
+                &self,
+                slot: liuli_core::view::FontId,
+                fb: bool,
+                metrics: liuli_text::GlyphMetrics,
+                f: impl FnOnce(&[u8], liuli_text::GlyphEncoding) -> R,
+            ) -> Result<R, Self::Error> {
+                self.current().with_glyph_bytes(slot, fb, metrics, f)
+            }
+        }
+
+        impl liuli_core::layout::TextMeasurer for SwitchableFonts<'_> {
+            fn line_height(&self, font: liuli_core::view::FontId) -> u32 {
+                liuli_core::layout::TextMeasurer::line_height(self.current(), font)
+            }
+            fn ascent(&self, font: liuli_core::view::FontId) -> u16 {
+                liuli_core::layout::TextMeasurer::ascent(self.current(), font)
+            }
+            fn measure(
+                &self,
+                text: &str,
+                spec: liuli_core::layout::TextMeasureSpec,
+            ) -> liuli_core::layout::TextMeasureOut {
+                self.current().measure(text, spec)
+            }
+        }
+
+        struct InvalidateApp;
+        impl App for InvalidateApp {
+            type Model = bool;
+            type Msg = bool;
+            fn update(fail: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+                *fail = msg;
+                Change::View
+            }
+            fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+                None
+            }
+            fn view(fail_paint: &Self::Model) -> impl Scene {
+                let fail = *fail_paint;
+                layout(
+                    Key(1),
+                    NodeProps::new()
+                        .width(Length::Px(200))
+                        .height(Length::Px(80)),
+                    move |ui| {
+                        ui.label(
+                            Key(10),
+                            NodeProps::new().text(liuli_core::view::TextRef::Static("Hello 123")),
+                        )?;
+                        if fail {
+                            ui.custom(
+                                Key(20),
+                                NodeProps::new()
+                                    .width(Length::Px(10))
+                                    .height(Length::Px(10))
+                                    .checked(true),
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )
+            }
+            fn paint_custom(
+                key: Key,
+                props: &StoredProps,
+                canvas: &mut liuli_core::paint::WidgetCanvas<'_>,
+            ) -> Result<(), BuildError> {
+                if props.checked() && key == Key(20) {
+                    let c = liuli_core::geometry::Rgb565::new(31, 0, 0);
+                    for _ in 0..=liuli_core::capacity::MAX_COMMANDS {
+                        canvas.fill(Rect::new(0, 0, 1, 1), c)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+
+        let body16 = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+        let small12 = Lf4Font::from_bytes(SMALL12_LF4).unwrap();
+        let active_small = core::cell::Cell::new(0usize);
+        let provider_small = SwitchableFonts {
+            sets: [
+                liuli_text::font::FontSet::single(small12),
+                liuli_text::font::FontSet::single(body16),
+            ],
+            active: &active_small,
+        };
+        let active_unused = core::cell::Cell::new(1usize);
+        let provider_other = SwitchableFonts {
+            sets: [
+                liuli_text::font::FontSet::single(small12),
+                liuli_text::font::FontSet::single(body16),
+            ],
+            active: &active_unused,
+        };
+
+        let mut storage = Storage::new();
+        let mut engine = Engine::<InvalidateApp, _>::new_in_place_with_provider(
+            &mut storage,
+            false,
+            provider_small,
+            Rect::new(0, 0, 200, 80),
+            InstantMs(0),
+        )
+        .unwrap();
+        let w12 = engine
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .layout_rect
+            .w;
+
+        // Swap provider in-place from small12 to body16 while a command overflow blocks commit.
+        engine.try_with_model(|m| *m = true).unwrap();
+        active_small.set(1);
+        let err = engine.invalidate_fonts(InstantMs(10)).unwrap_err();
+        assert_eq!(err, TransactionError::Build(BuildError::Commands));
+        assert!(engine.invalidate_fonts_pending);
+
+        // A failing reload_fonts must preserve the prior invalidate_fonts_pending flag on rollback.
+        let err2 = engine
+            .reload_fonts(provider_other, InstantMs(15))
+            .unwrap_err();
+        assert_eq!(err2, TransactionError::Build(BuildError::Commands));
+        assert!(engine.invalidate_fonts_pending);
+
+        // Clearing the overflow commits via try_message and re-measures the retained label!
+        engine.storage.damage.clear();
+        engine.try_message(false, InstantMs(20), false).unwrap();
+        assert!(!engine.invalidate_fonts_pending);
+        let w16 = engine
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .layout_rect
+            .w;
+        assert!(
+            w16 > w12,
+            "recovery commit must honor preserved invalidate_fonts_pending ({w16} > {w12})"
+        );
+        assert_eq!(engine.damage().as_slice(), &[Rect::new(0, 0, 200, 80)]);
     }
 }

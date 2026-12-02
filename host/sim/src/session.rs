@@ -55,6 +55,10 @@ impl<F: liuli::text::FontProvider> liuli::text::FontProvider for FontTraffic<'_,
         self.inner.line_gap(slot)
     }
 
+    fn overhang_pad(&self, slot: FontId) -> u32 {
+        self.inner.overhang_pad(slot)
+    }
+
     #[inline]
     fn has_kerning(&self, slot: FontId) -> bool {
         self.inner.has_kerning(slot)

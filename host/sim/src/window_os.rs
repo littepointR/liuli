@@ -42,6 +42,7 @@ pub(crate) enum OsEvent {
         x: i32,
         y: i32,
     },
+    PointerCaptureLost,
     RightDown,
     RightUp,
     Wheel {
@@ -395,6 +396,7 @@ mod imp {
         fn GetDC(hwnd: Hwnd) -> Hdc;
         fn ReleaseDC(hwnd: Hwnd, hdc: Hdc) -> i32;
         fn SetCapture(hwnd: Hwnd) -> Hwnd;
+        fn GetCapture() -> Hwnd;
         fn ReleaseCapture() -> i32;
         fn GetKeyState(n_virt_key: i32) -> i16;
         fn SetWindowLongPtrW(hwnd: Hwnd, n_index: i32, dw_new_long: isize) -> isize;
@@ -742,16 +744,20 @@ mod imp {
                 }
                 0
             }
-            WM_KILLFOCUS | WM_CAPTURECHANGED => {
+            WM_KILLFOCUS => {
                 state.ime_composing = false;
                 state.high_surrogate = 0;
                 state.events.push(OsEvent::FocusLost);
                 0
             }
+            WM_CAPTURECHANGED => {
+                state.events.push(OsEvent::PointerCaptureLost);
+                0
+            }
             WM_LBUTTONDOWN => {
-                unsafe { SetCapture(hwnd) };
                 let (x, y) = xy_lparam(l_param);
                 state.events.push(OsEvent::PointerDown { x, y });
+                unsafe { SetCapture(hwnd) };
                 0
             }
             WM_MOUSEMOVE => {
@@ -760,9 +766,12 @@ mod imp {
                 0
             }
             WM_LBUTTONUP => {
-                unsafe { ReleaseCapture() };
                 let (x, y) = xy_lparam(l_param);
                 state.events.push(OsEvent::PointerUp { x, y });
+                // ReleaseCapture can synchronously reenter with WM_CAPTURECHANGED.
+                if unsafe { GetCapture() } == hwnd {
+                    unsafe { ReleaseCapture() };
+                }
                 0
             }
             WM_RBUTTONDOWN => {

@@ -40,7 +40,7 @@ rich_text(ui.raw(), Key(300), Length::Fill(1), 44, theme)?;
 fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
     if key == Key(300) && ev.phase == PointerPhase::Up {
         let spans = build_spans(m);
-        if let Some(link) = hit_test_rich_text(None, &spans, FontId::Body16, ev.size.width, RichTextOptions::DEFAULT, ev.local) {
+        if let Some(link) = hit_test_rich_text(Some(&m.fonts), &spans, FontId::Body16, ev.size, RichTextOptions::DEFAULT, ev.local) {
             return Some(Msg::OpenLink(link));
         }
     }
@@ -79,5 +79,5 @@ paint_marquee_label(&marquee, props, state, canvas)?;
 | `TextSpan` | 富文本片段构造与样式链 | `new`/`badge`/`icon`；`with_font`/`with_color`/`with_bold`/`with_underline`/`with_strikethrough`/`with_bg`/`with_border`/`with_link` |
 | `RichTextOptions` | 折行、对齐与省略号策略 | `with_max_lines` / `with_align` / `with_wrap`（单色自动继承） |
 | `rich_text` / `paint_rich_text` / `paint_rich_text_with` | 节点声明与片段绘制 | 动态变化时调 `ui.set_custom_rev` 触发增量脏区 |
-| `measure_rich_text` / `hit_test_rich_text` | 包围盒预测量与链接点击坐标命中 | `Option<&dyn TextMeasurer>` 传真实字库精确度百 |
+| `measure_rich_text` / `hit_test_rich_text` | 包围盒预测量与链接点击坐标命中（传入控件实际宽高） | `Option<&dyn TextMeasurer>` 传真实字库精确度百 |
 | `Marquee` / `MarqueeMode` / `marquee_label` / `paint_marquee_label` | 聚焦或常驻跑马灯动画标签 | 空闲与未溢出时零唤醒休眠，聚焦停顿后往返平移 |

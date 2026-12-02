@@ -217,6 +217,9 @@ pub fn apply_modal_backdrop_scale(
     open_permille: u16,
     min_scale_permille: u16,
 ) -> Result<(), BuildError> {
+    if !SurfaceStyle::has_layers_support() {
+        return Ok(());
+    }
     let open_p = open_permille.min(1000);
     let min_scale = min_scale_permille.clamp(500, 1000);
     if min_scale >= 1000 || open_p == 0 {
@@ -1612,5 +1615,30 @@ impl Animation for NavigationDrawer {
         if self.slide.active_detent() == 0 {
             self.open = false;
         }
+    }
+}
+
+#[cfg(all(test, feature = "surfaces"))]
+mod tests {
+    use super::apply_modal_backdrop_scale;
+    use liuli::core::node::ScenePools;
+    use liuli::core::scene::Scene;
+    use liuli::core::view::{DraftTree, NodeProps, ViewBuilder};
+    use liuli::prelude::*;
+
+    #[test]
+    fn apply_modal_backdrop_scale_tolerates_surfaces_without_layers() {
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
+        let mut vb = ViewBuilder::new(&mut draft, &mut pools).with_viewport(Size::new(240, 320));
+        let res = Scene::build(
+            layout(Key(1), NodeProps::new(), |root| {
+                root.column(Key(2), NodeProps::new(), |_| Ok(()))?;
+                apply_modal_backdrop_scale(root, Key(2), 1000, 920)
+            }),
+            &mut vb,
+        )
+        .and_then(|()| vb.finish());
+        assert_eq!(res, Ok(()));
     }
 }

@@ -713,7 +713,6 @@ fn ellipsis_modes_wrap_none_trimming_and_ascii_dot_fallback() {
 
 #[test]
 fn round2_letter_spacing_combining_marks_vertical_ellipsis_and_overhang() {
-    use liuli_core::geometry::Rect;
     use liuli_core::view::{EllipsisMode, WrapMode};
     use liuli_text::{ProviderLayoutEvent, ProviderLayoutStyle, visit_layout_events_provider};
 
@@ -887,5 +886,110 @@ fn round2_letter_spacing_combining_marks_vertical_ellipsis_and_overhang() {
     )
     .unwrap();
     assert_eq!(drawn, 1);
-    let _ = Rect::ZERO;
+}
+
+#[test]
+fn band_culling_keeps_streamed_and_fallback_ink_on_the_primary_baseline() {
+    use liuli_text::cache::StreamingFont;
+    use liuli_text::font::{FontProvider, FontSet, HybridFontSet};
+    use liuli_text::{
+        LayoutEvent, ProviderLayoutEvent, ProviderLayoutStyle, TextLayoutStyle,
+        visit_layout_events_provider, visit_layout_events_styled,
+    };
+
+    let replacement: SyntheticGlyph = ('□', 8, 0, 10, 1, 1, &[0xFF]);
+    let primary_bytes = build_synthetic_lf4(&[replacement]);
+    let primary = Lf4Font::from_bytes(&primary_bytes).unwrap();
+    let mut fallback_bytes =
+        build_synthetic_lf4(&[('A', 8, 0, 90, 1, 170, &[0xFF; 170]), replacement]);
+    fallback_bytes[8..10].copy_from_slice(&40i16.to_le_bytes());
+    fallback_bytes[10..12].copy_from_slice(&32u16.to_le_bytes());
+    let fallback = Lf4Font::from_bytes(&fallback_bytes).unwrap();
+
+    let mut blocks = [0u8; 256];
+    let mut glyphs = [0u8; 512];
+    let mut scratch = [0u8; 256];
+    let stream = StreamingFont::<_, 8, 16, 16, 2>::open(
+        fallback_bytes.as_slice(),
+        &mut blocks,
+        &mut glyphs,
+        &mut scratch,
+    )
+    .unwrap();
+    let opts = TextLayoutOptions {
+        max_width: 64,
+        max_lines: 1,
+        ellipsis: false,
+        align: TextAlign::Start,
+    };
+    fn glyph_y<P: FontProvider>(
+        provider: &P,
+        opts: TextLayoutOptions,
+        band: (i32, i32),
+    ) -> Option<(i32, bool)>
+    where
+        P::Error: core::fmt::Debug,
+    {
+        let mut actual = None;
+        visit_layout_events_provider(
+            provider,
+            FontId::Body16,
+            "A",
+            opts,
+            ProviderLayoutStyle {
+                vis_y: Some(band),
+                ..Default::default()
+            },
+            |event| {
+                if let ProviderLayoutEvent::Glyph(g) = event {
+                    actual = Some((g.y, g.from_fallback));
+                }
+            },
+        )
+        .unwrap();
+        actual
+    }
+
+    // On the primary baseline A covers [-76, 94). These bands are beyond
+    // the overhang measured against the fallback face's own 40px ascent.
+    let set = FontSet::single(primary).with_fallback(fallback);
+    let hybrid = HybridFontSet::from_xip(FontSet::single(primary)).with_stream_fallback(&stream);
+    for band in [(-75, -74), (92, 93)] {
+        let expected = Some((-76, true));
+        assert_eq!(glyph_y(&set, opts, band), expected);
+        assert_eq!(glyph_y(&hybrid, opts, band), expected);
+        let mut actual = None;
+        visit_layout_events_styled(
+            &primary,
+            "A",
+            opts,
+            TextLayoutStyle {
+                fallback: Some(&fallback),
+                vis_y: Some(band),
+                ..Default::default()
+            },
+            |event| {
+                if let LayoutEvent::Glyph(g) = event {
+                    actual = Some((g.y, g.from_fallback));
+                }
+            },
+        );
+        assert_eq!(actual, expected);
+    }
+
+    // Direct streaming uses the taller face's own baseline.
+    assert_eq!(glyph_y(&stream, opts, (-49, -48)), Some((-50, false)));
+}
+
+#[test]
+fn band_culling_preserves_the_full_lf4_metric_range() {
+    use liuli_text::FontProvider;
+    let pixels = vec![0xff; u16::MAX as usize];
+    let bytes = build_synthetic_lf4(&[
+        ('A', 8, 0, i16::MIN, 1, u16::MAX, &pixels),
+        ('□', 8, 0, 10, 1, 1, &[0xff]),
+    ]);
+    let font = Lf4Font::from_bytes(&bytes).unwrap();
+    let ink_bottom = 14 + 32768 + u32::from(u16::MAX);
+    assert!(font.line_height() + font.overhang_pad(FontId::Body16) >= ink_bottom);
 }

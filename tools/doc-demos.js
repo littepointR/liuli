@@ -631,6 +631,12 @@
     return stage.mountChain;
   }
 
+  function tapCanvasKey(canvas, key, shiftKey = false) {
+    const init = { key, shiftKey, bubbles: true, cancelable: true };
+    canvas.dispatchEvent(new KeyboardEvent("keydown", init));
+    canvas.dispatchEvent(new KeyboardEvent("keyup", init));
+  }
+
   function dispatchStageKey(stage, code) {
     const spec = KEY_SPECS[code];
     if (!spec) return Promise.resolve();
@@ -644,12 +650,7 @@
         host.tick();
         return;
       }
-      stage.hwCanvas.dispatchEvent(new KeyboardEvent("keydown", {
-        key: spec.key,
-        shiftKey: !!spec.shiftKey,
-        bubbles: true,
-        cancelable: true
-      }));
+      tapCanvasKey(stage.hwCanvas, spec.key, !!spec.shiftKey);
     });
   }
 
@@ -975,12 +976,7 @@
         if (!host) return;
         if (!stage.textPrimed) {
           stage.textPrimed = true;
-          stage.hwCanvas.dispatchEvent(new KeyboardEvent("keydown", {
-            key: "Tab",
-            shiftKey: false,
-            bubbles: true,
-            cancelable: true
-          }));
+          tapCanvasKey(stage.hwCanvas, "Tab");
         }
         host.text(kind, value || "");
       });
