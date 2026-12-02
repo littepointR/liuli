@@ -216,6 +216,71 @@ fn settle_all(app: &mut AppSession<'_, 'static, MonoDemoApp>, t: &mut u64) {
 }
 
 #[test]
+fn oled_month_scroll_keeps_the_second_day_readable_and_selectable() {
+    let size = Size::new(128, 64);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<MonoDemoApp>::new(
+        &mut storage,
+        MonoDemoModel::for_size(size),
+        mono_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    // Recorded at 128×64: tap CLK, switch Pickers to Month, scroll to the last week.
+    liuli_sim::preview::replay_trace(
+        &mut app,
+        "liuli-trace 1\n\
+        16 kind=down&v=1&x=89&y=8\n48 kind=up&v=1&x=89&y=8\n\
+        448 tick\n464 kind=down&v=1&x=29&y=22\n496 kind=up&v=1&x=29&y=22\n\
+        528 kind=wheel&x=65&y=54&dx=0&dy=32\n928 tick\n",
+    )
+    .unwrap();
+    let cal = app
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_CLK_CAL)
+        .unwrap()
+        .layout_rect;
+    // The first Monday is the 2nd. The bottom stroke used to disappear even after scrolling.
+    let x = cal.x + 9;
+    let y = cal.y + 20;
+    let pixels = app.screen().words();
+    let ink = liuli::core::geometry::rgb565_to_u16(app.engine().model().active_theme().text);
+    for (dy, line) in ["111", "001", "111", "100", "111"].iter().enumerate() {
+        for (dx, bit) in line.bytes().enumerate() {
+            let index = (y as usize + dy) * 128 + x as usize + dx;
+            assert_eq!(
+                pixels[index] == ink,
+                bit == b'1',
+                "date 2 pixel ({dx}, {dy})"
+            );
+        }
+    }
+    let pos = Point::new(x + 1, y + 2);
+    app.step(
+        InstantMs(944),
+        Some(RawInput::PointerDown {
+            id: PointerId(1),
+            pos,
+        }),
+        true,
+    )
+    .unwrap();
+    app.step(
+        InstantMs(960),
+        Some(RawInput::PointerUp {
+            id: PointerId(1),
+            pos,
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(app.engine().model().cal.selected.day, 2);
+}
+
+#[test]
 fn mono_demo_all_pages_widgets_b1_press_and_ssd1306_verify() {
     let size = Size::new(128, 64);
     let mut storage = Storage::new();

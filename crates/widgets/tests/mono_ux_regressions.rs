@@ -17,7 +17,7 @@ enum Kind {
     FocusTokens,
     RollerMicro,
     CheckboxMicro,
-    CalendarMicro,
+    CalendarMicro(Length),
     DialogMicro,
 }
 
@@ -92,7 +92,7 @@ impl App for WidgetTestModel {
                     t,
                 ),
                 Kind::CheckboxMicro => checkbox(ui, Key(10), TextRef::Static("TEST"), false, t),
-                Kind::CalendarMicro => calendar(ui, Key(100), cal, Length::Fill(1), 56, t),
+                Kind::CalendarMicro(width) => calendar(ui, Key(100), cal, width, 56, t),
                 Kind::DialogMicro => dialog(
                     ui,
                     DialogKeys::new([Key(930), Key(933), Key(931), Key(932)]),
@@ -117,18 +117,21 @@ impl App for WidgetTestModel {
                 st,
                 canvas,
             ),
-            (Kind::CalendarMicro, 100) => paint_calendar(m.cal, props, st, canvas),
+            (Kind::CalendarMicro(_), 100) => paint_calendar(m.cal, props, st, canvas),
             _ => Ok(()),
         }
     }
 }
 
 fn render_micro(theme: Theme, kind: Kind) -> (Vec<u16>, Vec<Rect>) {
-    let model = WidgetTestModel {
+    render_micro_model(WidgetTestModel {
         kind,
         theme,
         cal: CalendarState::new(CalendarDate::new(2026, 11, 15)),
-    };
+    })
+}
+
+fn render_micro_model(model: WidgetTestModel) -> (Vec<u16>, Vec<Rect>) {
     let mut storage = Storage::new();
     let screen_rect = Rect::new(0, 0, 128, 64);
     let mut engine = Engine::<WidgetTestModel>::new_in_place_with_focus(
@@ -282,8 +285,65 @@ fn checkbox_and_monopage_text_are_vertically_centered() {
 }
 
 #[test]
+fn compact_calendar_draws_whole_digits_in_their_touch_cells() {
+    for (theme, width, rtl) in [
+        (Theme::MONO_DARK, Length::Fill(1), false),
+        (Theme::MONO_LIGHT, Length::Px(56), true),
+    ] {
+        let mut state = CalendarState::new(CalendarDate::new(2026, 11, 15)).with_rtl(rtl);
+        let (pixels, rects) = render_micro_model(WidgetTestModel {
+            kind: Kind::CalendarMicro(width),
+            theme,
+            cal: state,
+        });
+        let rect = rects.into_iter().find(|r| r.h == 56).unwrap();
+        // November 2026 begins on Sunday and ends in the sixth row.
+        for (day, column, row, bitmap) in [
+            (1, 6, 0, ["010", "110", "010", "010", "111"]),
+            (2, 0, 1, ["111", "001", "111", "100", "111"]),
+            (
+                30,
+                0,
+                5,
+                ["1110111", "0010101", "1110101", "0010101", "1110111"],
+            ),
+        ] {
+            let cell_w = rect.w as i32 / 7;
+            let column = if rtl { 6 - column } else { column };
+            let left = (rect.w as i32 - 7 * cell_w) / 2 + column * cell_w;
+            let top = 12 + row * 7;
+            let size = Size::new(rect.w, rect.h);
+            let local = Point::new(left + cell_w / 2, top + 3);
+            assert!(state.on_pointer(
+                size,
+                PointerEvent {
+                    phase: PointerPhase::Down,
+                    rtl: false,
+                    local,
+                    delta: Point::zero(),
+                    size,
+                }
+            ));
+            assert_eq!(state.selected.day, day);
+            let x = rect.x + left + (cell_w - bitmap[0].len() as i32) / 2;
+            let y = rect.y + top + 1;
+            for (dy, line) in bitmap.iter().enumerate() {
+                for (dx, bit) in line.bytes().enumerate() {
+                    let index = (y as usize + dy) * 128 + x as usize + dx;
+                    assert_eq!(
+                        pixels[index] == liuli::core::geometry::rgb565_to_u16(theme.text),
+                        bit == b'1',
+                        "date {day}, glyph pixel ({dx}, {dy})"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn micro_calendar_and_confirm_dialog_stay_within_128x64() {
-    let (_, cal_rects) = render_micro(Theme::MONO_DARK, Kind::CalendarMicro);
+    let (_, cal_rects) = render_micro(Theme::MONO_DARK, Kind::CalendarMicro(Length::Fill(1)));
     for r in cal_rects {
         assert!(
             r.right64() <= 128 && r.bottom64() <= 64,

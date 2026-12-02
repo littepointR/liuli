@@ -1109,6 +1109,68 @@ pub fn calendar(
     ui.set_custom_rev(key, state.revision())
 }
 
+// Each row is a three-pixel mask, most significant bit on the left.
+// The compact numerals keep a full month usable when the caption font cannot fit.
+const COMPACT_CALENDAR_DIGITS: [[u8; 5]; 10] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111], // 0
+    [0b010, 0b110, 0b010, 0b010, 0b111], // 1
+    [0b111, 0b001, 0b111, 0b100, 0b111], // 2
+    [0b111, 0b001, 0b111, 0b001, 0b111], // 3
+    [0b101, 0b101, 0b111, 0b001, 0b001], // 4
+    [0b111, 0b100, 0b111, 0b001, 0b111], // 5
+    [0b111, 0b100, 0b111, 0b101, 0b111], // 6
+    [0b111, 0b001, 0b010, 0b010, 0b010], // 7
+    [0b111, 0b101, 0b111, 0b101, 0b111], // 8
+    [0b111, 0b101, 0b111, 0b001, 0b111], // 9
+];
+
+/// The text is a formatted day or YYYY-MM, at most seven ASCII characters.
+fn paint_calendar_number(
+    canvas: &mut WidgetCanvas<'_>,
+    rect: Rect,
+    text: &str,
+    fg: Rgb565,
+    font: FontId,
+    line_height: u32,
+) -> Result<(), BuildError> {
+    if line_height <= rect.h && canvas.measure_text(font, text, u16::MAX.into()).width <= rect.w {
+        return canvas.text(
+            Rect::new(
+                rect.x,
+                rect.y + ((rect.h - line_height) / 2) as i32,
+                rect.w,
+                line_height,
+            ),
+            text,
+            fg,
+            font,
+            TextAlign::Center,
+        );
+    }
+    let cols = text.len() * 4 - 1;
+    let mut bits = [0u8; 21];
+    for (i, ch) in text.bytes().enumerate() {
+        let glyph = if ch == b'-' {
+            &[0, 0, 0b111, 0, 0]
+        } else {
+            &COMPACT_CALENDAR_DIGITS[usize::from(ch - b'0')]
+        };
+        for (y, &row) in glyph.iter().enumerate() {
+            for x in 0..3 {
+                if row & (0b100 >> x) != 0 {
+                    let bit = y * cols + i * 4 + x;
+                    bits[bit / 8] |= 1 << (bit % 8);
+                }
+            }
+        }
+    }
+    let pos = Point::new(
+        rect.x + (rect.w.saturating_sub(cols as u32) / 2) as i32,
+        rect.y + (rect.h.saturating_sub(5) / 2) as i32,
+    );
+    canvas.bit_matrix_chunk(pos, cols as u8, 5, 1, fg, bits)
+}
+
 pub fn paint_calendar(
     state: CalendarState,
     props: &StoredProps,
@@ -1175,14 +1237,16 @@ pub fn paint_calendar(
         (sz.height / 10).clamp(10, 16)
     };
     let icon_sz = (header_h.saturating_sub(4)).clamp(7, 12);
+    // Reserve enough space between the arrows for the compact YYYY-MM (27 pixels).
+    let arrow_region = (icon_sz + 6).min((sz.width - 27) / 2);
     let iy = ((header_h.saturating_sub(icon_sz)) / 2) as i32;
     canvas.icon(
-        Rect::new(6, iy, icon_sz, icon_sz),
+        Rect::new((arrow_region - icon_sz) as i32, iy, icon_sz, icon_sz),
         IconKind::ChevronLeft,
         props.fg,
     )?;
     canvas.icon(
-        Rect::new((sz.width - 6 - icon_sz) as i32, iy, icon_sz, icon_sz),
+        Rect::new((sz.width - arrow_region) as i32, iy, icon_sz, icon_sz),
         IconKind::ChevronRight,
         props.fg,
     )?;
@@ -1196,17 +1260,18 @@ pub fn paint_calendar(
     let font = props.font();
     let lh = canvas.line_height(font);
     let small_lh = canvas.line_height(FontId::Small12);
-    canvas.text(
+    paint_calendar_number(
+        canvas,
         Rect::new(
-            header_h as i32,
-            ((header_h.saturating_sub(lh)) / 2) as i32,
-            sz.width.saturating_sub(header_h * 2),
-            lh.min(header_h),
+            arrow_region as i32,
+            0,
+            sz.width - arrow_region * 2,
+            header_h,
         ),
         ym_str,
         props.fg,
         font,
-        TextAlign::Center,
+        lh,
     )?;
 
     let cell_w = (sz.width / 7).max(6);
@@ -1315,15 +1380,7 @@ pub fn paint_calendar(
 
         let mut db = [0u8; 4];
         let ds = format_2d(&mut db, d as u32, 1);
-        let draw_h = small_lh.min(cell_h);
-        let row_ty = cy + ((cell_h.saturating_sub(draw_h)) / 2) as i32;
-        canvas.text(
-            Rect::new(cx, row_ty, cell_w, draw_h),
-            ds,
-            fg,
-            FontId::Small12,
-            TextAlign::Center,
-        )?;
+        paint_calendar_number(canvas, Rect::new(cx, cy, cell_w, cell_h), ds, fg, font, lh)?;
         if is_mono && !enabled && !is_sel {
             canvas.fill(
                 Rect::new(
