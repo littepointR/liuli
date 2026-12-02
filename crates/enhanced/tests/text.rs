@@ -871,6 +871,22 @@ fn visual_hit_keeps_affinity_and_preedit_marks_underline_the_joined_cluster() {
     field.apply(TextInput::Left).unwrap();
     assert_eq!(field.editor().cursor(), "Aس".len());
 
+    // A composition before this mixed-direction boundary shifts its painted X, while
+    // cancellation must retain the same RTL edge for the following Left command.
+    field.place_caret_at_x(0);
+    field.apply(TextInput::Compose("X")).unwrap();
+    let mut prefix_width = 0;
+    shape_paragraph("XAسلامB", &fonts(), 20, |_, g| {
+        prefix_width += g.advance;
+        if g.cluster == 2 {
+            rtl_start = prefix_width;
+        }
+    });
+    field.place_caret_at_x(rtl_start);
+    assert_eq!(field.editor().cursor(), 1);
+    field.apply(TextInput::Left).unwrap();
+    assert_eq!(field.editor().cursor(), "Aس".len());
+
     let mut field = TextField::new("س".into(), fonts(), style, 64).unwrap();
     let underline = |f: &TextField<'_>| {
         let view = f.image().view();
@@ -888,4 +904,141 @@ fn visual_hit_keeps_affinity_and_preedit_marks_underline_the_joined_cluster() {
             .zip(committed)
             .any(|(&pre, ink)| pre == 15 && ink == 0)
     );
+}
+
+#[cfg(feature = "field")]
+#[test]
+fn preedit_taps_follow_the_displayed_graphemes_through_cancellation() {
+    use liuli_core::{geometry::Rgb565, input::TextInput};
+    use liuli_enhanced::field::{FieldStyle, TextField};
+
+    let make = |text: &str, width| {
+        let fonts = [
+            &include_bytes!("../../../apps/widget-demo/assets/showcase.ttf")[..],
+            &include_bytes!("fonts/Arabic.ttf")[..],
+            &include_bytes!("fonts/Devanagari.ttf")[..],
+        ]
+        .map(|bytes| ShapingFont::from_bytes(bytes, 0).unwrap())
+        .into();
+        TextField::new(
+            text.into(),
+            fonts,
+            FieldStyle {
+                width,
+                height: 32,
+                px: 18,
+                foreground: Rgb565::new(31, 63, 31),
+            },
+            256,
+        )
+        .unwrap()
+    };
+    let position = |f: &mut TextField<'_>, offset| {
+        // Visit both directions so the logical insertion point is also reachable in mixed text.
+        for movement in [TextInput::Left, TextInput::Right] {
+            for _ in 0..=f.editor().text().len() * 2 {
+                if f.editor().cursor() == offset {
+                    return;
+                }
+                f.apply(movement).unwrap();
+            }
+        }
+        panic!("missing caret at {offset}");
+    };
+    for (base, start, composition) in [
+        ("ABCD", 1, "12345"),
+        ("AسلامB", 1, "12"),
+        ("Aक्कB", 1, "न"),
+        ("ab", 1, "\u{301}"),
+        ("🇦🇧🇨🇩", 0, "🇪"),
+    ] {
+        let mut shown = base.to_owned();
+        shown.insert_str(start, composition);
+        for width in [23, 164] {
+            let prepare = || {
+                let mut field = make(base, width);
+                position(&mut field, start);
+                field.apply(TextInput::Compose(composition)).unwrap();
+                field
+            };
+            // The short viewport exercises scrolling with an unambiguous LTR caret.
+            if width == 23 && base != "ABCD" {
+                continue;
+            }
+            let mut reference = make(&shown, width);
+            for x in (0..i32::from(width)).step_by(3) {
+                let mut composed = prepare();
+                if width == 23 {
+                    position(&mut reference, start + composition.len());
+                }
+                reference.place_caret_at_x(x);
+                let visible = reference.editor().cursor();
+                let mapped = if visible <= start {
+                    visible
+                } else if visible < start + composition.len() {
+                    start
+                } else {
+                    visible - composition.len()
+                };
+                let mut committed = Editor::new(base.into());
+                let expected = (mapped..=base.len())
+                    .find(|&i| committed.set_cursor(i))
+                    .unwrap();
+                assert!(composed.place_caret_at_x(x));
+                assert_eq!(composed.editor().preedit(), None);
+                assert_eq!(
+                    composed.editor().cursor(),
+                    expected,
+                    "{base:?} {composition:?} width={width} x={x}"
+                );
+                composed.apply(TextInput::Commit("|")).unwrap();
+                committed.commit("|");
+                assert_eq!(composed.editor().text(), committed.text());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "field")]
+#[test]
+fn delayed_blink_keeps_phase_visibility_and_the_next_deadline() {
+    use liuli_core::{
+        geometry::Rgb565,
+        time::{InstantMs, NextWakeup},
+    };
+    use liuli_enhanced::field::{FieldStyle, TextField};
+    let make = || {
+        TextField::new(
+            "A".into(),
+            vec![ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()],
+            FieldStyle {
+                width: 60,
+                height: 24,
+                px: 16,
+                foreground: Rgb565::new(31, 63, 31),
+            },
+            8,
+        )
+        .unwrap()
+    };
+    for periods in 1..=6 {
+        for late in [0, 17, 529] {
+            let mut paced = make();
+            let mut delayed = make();
+            for field in [&mut paced, &mut delayed] {
+                field.set_focused(true, InstantMs(1000));
+            }
+            for n in 1..=periods {
+                assert!(paced.tick_blink(InstantMs(1000 + n * 530)));
+            }
+            let now = InstantMs(1000 + periods * 530 + late);
+            assert_eq!(delayed.tick_blink(now), periods % 2 == 1);
+            assert_eq!(delayed.cursor_visible(), paced.cursor_visible());
+            assert_eq!(
+                delayed.next_blink_wakeup(now),
+                NextWakeup::At(InstantMs(1000 + (periods + 1) * 530))
+            );
+            assert!(!delayed.tick_blink(now));
+        }
+    }
 }

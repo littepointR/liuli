@@ -16,7 +16,7 @@ use liuli_core::focus::{
 use liuli_core::geometry::Rect;
 #[cfg(liuli_repeat)]
 use liuli_core::input::{ActionKind, HoldKey};
-use liuli_core::input::{InputProfile, RawInput, UiAction};
+use liuli_core::input::{InputProfile, PointerEvent, RawInput, UiAction};
 use liuli_core::layout::{
     ScrollDeltaLog, ensure_visible_damaged, relayout_scroll_subtree_with_damage,
 };
@@ -106,6 +106,28 @@ impl<F: TextMeasurer> TextMeasurer for FontsOnlyMeasure<'_, F> {
         resolved: bool,
     ) -> liuli_core::layout::TextMeasureOut {
         self.0.measure_with_resolved_align(text, spec, resolved)
+    }
+}
+
+/// Route every phase through the behavior of the node that received the contact.
+#[inline]
+fn pointer_message<A: App>(
+    model: &A::Model,
+    tree: &RetainedTree,
+    (key, event): (Key, PointerEvent),
+) -> Option<A::Msg> {
+    if liuli_core::capacity::POINTER
+        && let Some(slot) = tree.find_slot_by_key(key).map(usize::from)
+        && let Some(handler) = liuli_core::part_style::effective_behavior(
+            &tree.nodes[slot].props,
+            &tree.part_styles.get(slot),
+        )
+        .and_then(|behavior| behavior.on_pointer)
+        && let Some(kind) = handler(&tree.nodes[slot].props, event)
+    {
+        A::on_action(model, UiAction { key, kind })
+    } else {
+        A::on_pointer(model, key, event)
     }
 }
 
@@ -1542,9 +1564,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.last_content_focus = Some(k);
         }
 
-        if let Some((ck, cev)) = prev_custom_cancel
+        if let Some(event) = prev_custom_cancel
             && cand_pointer.pointer_recipient(self.active_tree()) != prev_recipient
-            && let Some(msg) = A::on_pointer(&self.model, ck, cev)
+            && let Some(msg) =
+                pointer_message::<A>(&self.model, &self.storage.trees[active_t_idx], event)
             && A::update(&mut self.model, msg, now) == Change::View
         {
             self.view_pending = true;
@@ -2042,39 +2065,17 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         this.rollback_fast_path(tx);
                         return Err(TransactionError::Build(err));
                     }
-                    if let Some((cancel_key, ev)) = cancel_ev {
-                        let cancel_msg = {
-                            let cur_tree = &this.storage.trees[active_t_idx];
-                            if let Some(slot) = cur_tree.find_slot_by_key(cancel_key)
-                                && let Some(handler) = liuli_core::part_style::effective_behavior(
-                                    &cur_tree.nodes[usize::from(slot)].props,
-                                    &cur_tree.part_styles.get(usize::from(slot)),
-                                )
-                                .and_then(|b| b.on_pointer)
-                                && let Some(kind) =
-                                    handler(&cur_tree.nodes[usize::from(slot)].props, ev)
-                            {
-                                A::on_action(
-                                    &this.model,
-                                    UiAction {
-                                        key: cancel_key,
-                                        kind,
-                                    },
-                                )
-                            } else {
-                                A::on_pointer(&this.model, cancel_key, ev)
-                            }
-                        };
-                        if let Some(msg) = cancel_msg {
-                            if A::update(&mut this.model, msg, now) == Change::View {
-                                this.commit_view_inner(now).map_err(|err| {
-                                    this.view_pending = true;
-                                    this.last_build_error = Some(err);
-                                    TransactionError::Build(err)
-                                })?;
-                            } else {
-                                this.sync_animations(now, false);
-                            }
+                    if let Some(msg) = cancel_ev.and_then(|event| {
+                        pointer_message::<A>(&this.model, &this.storage.trees[active_t_idx], event)
+                    }) {
+                        if A::update(&mut this.model, msg, now) == Change::View {
+                            this.commit_view_inner(now).map_err(|err| {
+                                this.view_pending = true;
+                                this.last_build_error = Some(err);
+                                TransactionError::Build(err)
+                            })?;
+                        } else {
+                            this.sync_animations(now, false);
                         }
                     }
                 }
@@ -2382,30 +2383,19 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         } else {
             None
         };
-        let cancel_msg = interrupted_tap.and_then(|(k, ev)| A::on_pointer(&self.model, k, ev));
+        // A parent may decide whether to accept Down from the child's just-released model state.
+        let cancel_rebuild = interrupted_tap
+            .and_then(|event| pointer_message::<A>(&self.model, cur_tree, event))
+            .is_some_and(|msg| A::update(&mut self.model, msg, now) == Change::View);
         let message = local_back
             .or_else(|| effective_action.and_then(|act| A::on_action(&self.model, act)))
             .or_else(|| {
-                if liuli_core::capacity::POINTER
-                    && (liuli_core::capacity::has_kind(NodeKind::Custom)
-                        || liuli_core::capacity::has_kind(NodeKind::CustomContainer))
-                    && let Some((k, ev)) = pointer_ev
-                    && let Some(slot) = cur_tree.find_slot_by_key(k)
-                    && let Some(handler) = liuli_core::part_style::effective_behavior(
-                        &cur_tree.nodes[usize::from(slot)].props,
-                        &cur_tree.part_styles.get(usize::from(slot)),
-                    )
-                    .and_then(|b| b.on_pointer)
-                    && let Some(kind) = handler(&cur_tree.nodes[usize::from(slot)].props, ev)
-                {
-                    return A::on_action(&self.model, UiAction { key: k, kind });
-                }
                 pointer_ev
                     .filter(|_| !cancel_with_action)
-                    .and_then(|(k, ev)| A::on_pointer(&self.model, k, ev))
+                    .and_then(|event| pointer_message::<A>(&self.model, cur_tree, event))
             });
         // Focus may reveal more than one nested viewport in a single input transaction.
-        let mut rebuild = self.scroll.take_pending_view() || grab_rebuild;
+        let mut rebuild = self.scroll.take_pending_view() || grab_rebuild || cancel_rebuild;
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         if let Some(liuli_enhanced::gestures::Delivery::Gesture(id, event)) = cancelled_gesture
             && let Some(node) = cur_tree.node_by_id(id)
@@ -2453,9 +2443,6 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     ) == Change::View;
                 }
             }
-        }
-        if let Some(msg) = cancel_msg {
-            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
         }
         if let Some(msg) = message {
             rebuild |= A::update(&mut self.model, msg, now) == Change::View;
@@ -2819,8 +2806,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             any_change = true;
                         }
                     }
-                    if let Some((ck, cev)) = hold_cancel
-                        && let Some(msg) = A::on_pointer(&self.model, ck, cev)
+                    if let Some(event) = hold_cancel
+                        && let Some(msg) = pointer_message::<A>(
+                            &self.model,
+                            &self.storage.trees[active_t_idx],
+                            event,
+                        )
                         && A::update(&mut self.model, msg, now) == Change::View
                     {
                         view_dirty = true;

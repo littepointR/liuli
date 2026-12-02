@@ -542,6 +542,8 @@ pub struct ShowcaseModel {
     #[cfg(feature = "enhanced")]
     pub script: usize,
     #[cfg(feature = "enhanced")]
+    pub shaped_generation: u16,
+    #[cfg(feature = "enhanced")]
     pub shaped: Option<alloc::sync::Arc<liuli::enhanced::field::TextField<'static>>>,
     pub dropdown: DropdownState,
     pub dropdown_presence: OverlayPresence,
@@ -656,6 +658,8 @@ impl ShowcaseModel {
             bidi_focused: false,
             #[cfg(feature = "enhanced")]
             script: 0,
+            #[cfg(feature = "enhanced")]
+            shaped_generation: 0,
             #[cfg(feature = "enhanced")]
             shaped: None,
             dropdown: DropdownState::new(0),
@@ -1229,9 +1233,17 @@ impl ShowcaseModel {
     #[cfg(feature = "enhanced")]
     fn refresh_script(&mut self, theme: Theme) {
         let text = ["Pier A / سلام कि", "سلام", "कि / A"][self.script];
-        self.shaped = Some(alloc::sync::Arc::new(crate::pages::shaped_field(
-            theme, text,
-        )));
+        self.shaped = Some(Self::new_shaped(theme, text, &mut self.shaped_generation));
+    }
+
+    #[cfg(feature = "enhanced")]
+    fn new_shaped(
+        theme: Theme,
+        text: &str,
+        generation: &mut u16,
+    ) -> alloc::sync::Arc<liuli::enhanced::field::TextField<'static>> {
+        *generation = generation.wrapping_add(1);
+        alloc::sync::Arc::new(crate::pages::shaped_field(theme, text))
     }
 
     #[cfg(feature = "enhanced")]
@@ -2240,7 +2252,11 @@ impl App for ShowcaseApp {
             if let Some(ref mut arc_field) = model.shaped {
                 if alloc::sync::Arc::get_mut(arc_field).is_none() {
                     let cur = alloc::string::String::from(arc_field.editor().text());
-                    model.shaped = Some(alloc::sync::Arc::new(crate::pages::shaped_field(t, &cur)));
+                    model.shaped = Some(ShowcaseModel::new_shaped(
+                        t,
+                        &cur,
+                        &mut model.shaped_generation,
+                    ));
                 }
                 if let Some(ref mut fresh) = model.shaped
                     && let Some(field) = alloc::sync::Arc::get_mut(fresh)
@@ -2458,8 +2474,10 @@ impl App for ShowcaseApp {
                                     if alloc::sync::Arc::get_mut(arc_field).is_none() {
                                         let cur =
                                             alloc::string::String::from(arc_field.editor().text());
-                                        model.shaped = Some(alloc::sync::Arc::new(
-                                            crate::pages::shaped_field(t, &cur),
+                                        model.shaped = Some(ShowcaseModel::new_shaped(
+                                            t,
+                                            &cur,
+                                            &mut model.shaped_generation,
                                         ));
                                     }
                                     if let Some(ref mut fresh) = model.shaped
@@ -2493,8 +2511,10 @@ impl App for ShowcaseApp {
                         if let Some(ref mut arc_field) = model.shaped {
                             if alloc::sync::Arc::get_mut(arc_field).is_none() {
                                 let cur = alloc::string::String::from(arc_field.editor().text());
-                                model.shaped = Some(alloc::sync::Arc::new(
-                                    crate::pages::shaped_field(t, &cur),
+                                model.shaped = Some(ShowcaseModel::new_shaped(
+                                    t,
+                                    &cur,
+                                    &mut model.shaped_generation,
                                 ));
                             }
                             if let Some(ref mut fresh) = model.shaped
@@ -3044,12 +3064,14 @@ impl App for ShowcaseApp {
                                                                     alloc::string::String::from(
                                                                         arc_field.editor().text(),
                                                                     );
-                                                                model.shaped =
-                                                                    Some(alloc::sync::Arc::new(
-                                                                        crate::pages::shaped_field(
-                                                                            t, &cur,
-                                                                        ),
-                                                                    ));
+                                                                model.shaped = Some(
+                                                                    ShowcaseModel::new_shaped(
+                                                                        t,
+                                                                        &cur,
+                                                                        &mut model
+                                                                            .shaped_generation,
+                                                                    ),
+                                                                );
                                                             }
                                                             if let Some(ref mut fresh) =
                                                                 model.shaped
@@ -3099,8 +3121,10 @@ impl App for ShowcaseApp {
                                         #[cfg(feature = "enhanced")]
                                         if model.bidi_focused && model.shaped.is_some() {
                                             let t = model.theme();
-                                            model.shaped = Some(alloc::sync::Arc::new(
-                                                crate::pages::shaped_field(t, ""),
+                                            model.shaped = Some(ShowcaseModel::new_shaped(
+                                                t,
+                                                "",
+                                                &mut model.shaped_generation,
                                             ));
                                             let _ = model.ime_ctrl.ime.clear_composing();
                                             return Change::View;

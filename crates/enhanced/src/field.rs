@@ -176,13 +176,16 @@ impl<'a> TextField<'a> {
         if now < next {
             return false;
         }
-        self.cursor_visible = !self.cursor_visible;
         let elapsed = now.0.saturating_sub(next.0);
         let steps = elapsed / BLINK_PERIOD_MS + 1;
         self.next_blink_ms = Some(InstantMs(
             next.0.saturating_add(steps.saturating_mul(BLINK_PERIOD_MS)),
         ));
-        true
+        let changed = steps % 2 == 1;
+        if changed {
+            self.cursor_visible = !self.cursor_visible;
+        }
+        changed
     }
 
     pub fn next_blink_wakeup(&self, now: InstantMs) -> NextWakeup {
@@ -284,38 +287,14 @@ impl<'a> TextField<'a> {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Places the caret at the shaped cluster edge closest to field-local coordinate `local_x`.
+    /// Hit the visible shaped line, then dismiss any preedit. Hits inside preedit
+    /// resolve to its insertion point in the committed text.
     pub fn place_caret_at_x(&mut self, local_x: i32) -> bool {
         let Some(shaped) = &self.shaped else {
             return false;
         };
-        let cancelled_preedit =
-            self.editor.preedit().is_some() || self.editor.text() != shaped.text;
-        let old_cursor = self.editor.cursor();
-        let old_caret_x = self.caret_x;
-        let old_scroll = self.scroll;
-        let saved_editor = self.editor.clone();
-        if cancelled_preedit {
-            self.editor.cancel();
-            if render_mask_scratch(
-                &self.editor,
-                &self.fonts,
-                self.style,
-                &mut self.cache,
-                &mut self.shaped,
-                &mut self.mask_scratch,
-            )
-            .is_err()
-            {
-                self.editor = saved_editor;
-                return false;
-            }
-        }
-        let Some(shaped) = &self.shaped else {
-            return false;
-        };
         let target_x = local_x.saturating_add(self.scroll);
-        let Some((index, &(best_pos, new_caret_x))) = shaped
+        let Some((index, &(offset, x))) = shaped
             .carets
             .iter()
             .enumerate()
@@ -323,55 +302,38 @@ impl<'a> TextField<'a> {
         else {
             return false;
         };
-        if !self.editor.set_visual_cursor(best_pos, index) {
-            if cancelled_preedit {
-                self.editor = saved_editor;
-                let _ = render_mask_scratch(
-                    &self.editor,
-                    &self.fonts,
-                    self.style,
-                    &mut self.cache,
-                    &mut self.shaped,
-                    &mut self.mask_scratch,
-                );
-            }
-            return false;
-        }
-        let new_scroll = (new_caret_x - (i32::from(self.style.width) - 2)).max(0);
-        let cursor_changed = self.editor.cursor() != old_cursor;
-        let caret_changed = new_caret_x != old_caret_x;
-        let scroll_changed = new_scroll != old_scroll;
-        if cursor_changed || scroll_changed || caret_changed {
-            match render_mask_scratch(
-                &self.editor,
-                &self.fonts,
-                self.style,
-                &mut self.cache,
-                &mut self.shaped,
-                &mut self.mask_scratch,
-            ) {
-                Ok((cx, sc)) => {
-                    self.caret_x = cx;
-                    self.scroll = sc;
-                }
-                Err(_) => {
-                    self.editor = saved_editor;
-                    return false;
-                }
-            }
+
+        let (offset, index) = if let Some(preedit) = self.editor.preedit() {
+            committed_caret(&self.editor, &shaped.carets, index, preedit.len())
         } else {
-            self.caret_x = new_caret_x;
-            self.scroll = new_scroll;
-        }
-        if cursor_changed || scroll_changed || caret_changed || cancelled_preedit {
-            if self.commit_scratch(self.style, self.gamma).is_err() {
-                self.editor = saved_editor;
+            if self.editor.cursor() == offset && self.caret_x == x {
+                self.editor.set_visual_cursor(offset, index);
                 return false;
             }
-            self.revision = self.revision.wrapping_add(1);
-            return true;
+            (offset, index)
+        };
+        let mut next = self.editor.clone();
+        if !next.set_visual_cursor(offset, index) {
+            return false;
         }
-        false
+        let Ok((caret_x, scroll)) = render_mask_scratch(
+            &next,
+            &self.fonts,
+            self.style,
+            &mut self.cache,
+            &mut self.shaped,
+            &mut self.mask_scratch,
+        ) else {
+            return false;
+        };
+        if self.commit_scratch(self.style, self.gamma).is_err() {
+            return false;
+        }
+        self.editor = next;
+        self.caret_x = caret_x;
+        self.scroll = scroll;
+        self.revision = self.revision.wrapping_add(1);
+        true
     }
 
     pub fn paint(&self, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
@@ -455,6 +417,49 @@ fn set_mask_nibble_max(mask: &mut [u8], idx: usize, a: u8) {
             *slot = (*slot & 0x0F) | (a << 4);
         }
     }
+}
+
+// Removing the preedit collapses its byte range. At a bidirectional run edge
+// the same committed byte can have two positions; preserve the adjacent visual grapheme.
+fn committed_caret(
+    editor: &Editor,
+    visible: &[(usize, i32)],
+    hit: usize,
+    preedit_len: usize,
+) -> (usize, usize) {
+    let map = |pos: usize| pos - pos.saturating_sub(editor.cursor()).min(preedit_len);
+    let mapped = map(visible[hit].0);
+    let stops = crate::visual_carets(editor.text());
+    // Removing composition can join graphemes, e.g. a previously split regional-indicator pair.
+    let offset = stops
+        .iter()
+        .copied()
+        .filter(|&pos| pos >= mapped)
+        .min()
+        .unwrap_or(editor.text().len());
+    let left = visible[..hit]
+        .iter()
+        .rev()
+        .map(|&(pos, _)| map(pos))
+        .find(|&pos| pos != mapped);
+    let right = visible[hit + 1..]
+        .iter()
+        .map(|&(pos, _)| map(pos))
+        .find(|&pos| pos != mapped);
+    let index = stops
+        .iter()
+        .enumerate()
+        .filter(|&(_, &pos)| pos == offset)
+        .min_by_key(|&(i, _)| {
+            let prev = i.checked_sub(1).and_then(|j| stops.get(j)).copied();
+            let next = stops.get(i + 1).copied();
+            (
+                u8::from(left != prev) + u8::from(right != next),
+                Some(i) != editor.visual_stop(),
+            )
+        })
+        .map_or(0, |(i, _)| i);
+    (offset, index)
 }
 
 fn shaped_carets(

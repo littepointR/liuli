@@ -3809,3 +3809,87 @@ fn shaped_field_visual_arrows_move_in_screen_order_across_embedded_numbers() {
     app.text(InstantMs(now), TextInput::Right, true).unwrap();
     assert_eq!(caret(&app), left + advance as u32);
 }
+
+#[cfg(feature = "enhanced")]
+#[test]
+fn shaped_preedit_tap_inserts_at_the_visible_boundary() {
+    use liuli::enhanced::{ShapingFont, shape_paragraph};
+    let fonts = [
+        &include_bytes!("../assets/example.ttf")[..],
+        &include_bytes!("../assets/Arabic.ttf")[..],
+        &include_bytes!("../assets/Devanagari.ttf")[..],
+    ]
+    .map(|bytes| ShapingFont::from_bytes(bytes, 0).unwrap());
+    for size in [Size::new(800, 480), Size::new(240, 536)] {
+        let mut storage = Storage::new();
+        let mut app = AppSession::<ShowcaseApp>::new(
+            &mut storage,
+            ShowcaseModel::for_size(size),
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        let mut now = 0;
+        switch_tab(&mut app, &mut now, 15);
+        tap(&mut app, &mut now, 745);
+        tap(&mut app, &mut now, 743);
+        tap(&mut app, &mut now, 745);
+        for input in [
+            TextInput::Commit("ABCD"),
+            TextInput::Left,
+            TextInput::Left,
+            TextInput::Left,
+            TextInput::Compose("12345"),
+        ] {
+            now += 16;
+            app.text(InstantMs(now), input, true).unwrap();
+        }
+        let r = rect(&app, 745);
+        let style = app.engine().model().shaped.as_ref().unwrap().style();
+        let edge = |visible: &str, offset: usize| {
+            let mut x = r.x;
+            shape_paragraph(visible, &fonts, i32::from(style.px), |_, glyph| {
+                if glyph.cluster < offset {
+                    x += glyph.advance;
+                }
+            });
+            x
+        };
+        let shown = edge("A12345BCD", 7);
+        tap_pos(&mut app, &mut now, Point::new(shown, r.y + 10));
+        let fg = liuli::core::geometry::rgb565_to_u16(app.engine().model().theme().text);
+        assert_eq!(
+            app.engine()
+                .model()
+                .shaped
+                .as_ref()
+                .unwrap()
+                .editor()
+                .cursor(),
+            2
+        );
+        let committed = edge("ABCD", 2) as u32;
+        for y in r.y + 2..r.bottom64() as i32 - 2 {
+            assert_eq!(
+                app.screen().pixel(committed, y as u32),
+                fg,
+                "{size:?}: caret after B"
+            );
+        }
+        now += 16;
+        app.text(InstantMs(now), TextInput::Commit("|"), true)
+            .unwrap();
+        assert_eq!(
+            app.engine()
+                .model()
+                .shaped
+                .as_ref()
+                .unwrap()
+                .editor()
+                .text(),
+            "AB|CD"
+        );
+    }
+}

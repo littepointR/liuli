@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import re
+import shlex
 import tempfile
 import tomllib
 import zipfile
@@ -75,6 +76,27 @@ def check_panel_traces(stage, scratch, env):
     cargo("test", "--manifest-path", str(consumer / "Cargo.toml"), "--offline", "--lib", cwd=stage, env=env)
 
 
+def check_sdk_readme(stage, env):
+    readme = (stage / "README.md").read_text(encoding="utf8")
+    for target in re.findall(r"\[[^\]]+\]\(([^)\s]+)\)", readme):
+        path = target.split("#", 1)[0]
+        if path and "://" not in path and not (stage / path).is_file():
+            raise ValueError(f"missing SDK README link: {target}")
+
+    # Keep the printed quick start and both mandatory clean-room checks in sync.
+    commands = [
+        "python tools/build-ui.py --offline --app device-ui/Cargo.toml "
+        "--action run -- --example preview -- --headless",
+        "python tools/test-figma.py",
+    ]
+    blocks = re.findall(r"^```sh\n(.*?)^```$", readme, re.MULTILINE | re.DOTALL)
+    examples = [line.strip() for block in blocks for line in block.splitlines() if line.strip()]
+    if set(examples) != set(commands):
+        raise ValueError("SDK README commands differ from the clean-room checks")
+    for example in examples:
+        subprocess.run([sys.executable, "-B", *shlex.split(example)[1:]], cwd=stage, env=env, check=True)
+
+
 def package(output, fetch=False):
     output.mkdir(exist_ok=True, parents=True)
     cargo("package", "--workspace", "--no-verify", "--allow-dirty", "--locked", "--offline")
@@ -99,7 +121,7 @@ def package(output, fetch=False):
         shutil.copytree(ROOT / "apps/alarms/assets", app / "assets")
         shutil.copytree(ROOT / "docs", stage / "docs")
         shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
-        shutil.copyfile(ROOT / "README.md", stage / "README.md")
+        shutil.copyfile(ROOT / "templates/sdk/README.md", stage / "README.md")
         shutil.copyfile(ROOT / "checks/package-firmware.py", stage / "package-firmware.py")
         (stage/"tools").mkdir()
         shutil.copyfile(vendor / f"liuli-web-{VERSION}" / "canvas.mjs", stage / "tools/liuli-web.mjs")
@@ -181,9 +203,8 @@ def package(output, fetch=False):
         # Exercise the packaged product and template without the workspace, registry cache or network.
         env = dict(os.environ, CARGO_HOME=str(Path(scratch)/"cargo-home"), CARGO_NET_OFFLINE="true",
                    CARGO_TARGET_DIR=str(Path(scratch)/"build"))
-        subprocess.run([sys.executable,str(stage/"tools/build-ui.py"),"--app",str(app/"Cargo.toml"),"--offline","--action","run","--","--example","preview","--","--headless"],cwd=app,env=env,check=True)
+        check_sdk_readme(stage, env)
         check_panel_traces(stage, Path(scratch), env)
-        subprocess.run([sys.executable, "-B", str(stage / "tools/test-figma.py")], cwd=stage, env=env, check=True)
         cargo("generate-lockfile", "--offline", cwd=product, env=env)
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)
