@@ -26,8 +26,10 @@ def export(lines, output):
         r"cancel_all|(?:key_down|key_up|key_cancel)&key=(?:activate|adjust_prev|adjust_next)|"
         r"focused_pressed&v=[01]|"
         r"resize&x=\d+&y=\d+|"
-        r"profile&v=\d+"
-        r")))"
+        r"profile&v=\d+)"
+        r"|composition (?:cancel-first|press-first) (?P<composition_id>\d+) "
+        r"(?P<composition_x>-?\d+) (?P<composition_y>-?\d+)"
+        r"))"
     )
     with NamedTemporaryFile("w", dir=output.parent, encoding="ascii", newline="\n",
                             delete=False) as stream:
@@ -54,9 +56,14 @@ def export(lines, output):
                             raise ValueError(f"invalid timestamp at {seq}")
                         last_ms = int(match[1])
                         if body.split(" ", 1)[1] != "tick":
-                            pid = match[2] or match[3]
+                            pid = match[2] or match[3] or match["composition_id"]
                             if pid is not None and int(pid) > 255:
                                 raise ValueError(f"invalid pointer id at {seq}")
+                            if match["composition_id"] is not None and any(
+                                not -(1 << 31) <= int(match[field]) < (1 << 31)
+                                for field in ("composition_x", "composition_y")
+                            ):
+                                raise ValueError(f"invalid composition pointer coordinate at {seq}")
                             contacts += 1
                 stream.write(body + "\n")
                 expected += 1

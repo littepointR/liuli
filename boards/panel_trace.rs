@@ -57,6 +57,11 @@ fn compile(source: &str, panel: &Panel) -> Result<String, String> {
                     .map_err(|e| format!("line {number}, {ms} ms: {e}"))?;
                 writeln!(result, "({ms},Some(RawInput::{expr})),").unwrap();
             }
+            CoreTraceOp::CompositionPress { .. } | CoreTraceOp::TextHex { .. } => {
+                return Err(format!(
+                    "line {number}, {ms} ms: panel replay does not support IME text or composition presses"
+                ));
+            }
             _ => {
                 return Err(format!(
                     "line {number}, {ms} ms: unsupported panel replay event"
@@ -175,6 +180,16 @@ mod tests {
             ] {
                 let error = compile(&format!("liuli-trace 1\n42 {event}\n"), board).unwrap_err();
                 assert!(error.contains("42 ms"), "{event}: {error}");
+            }
+            for event in [
+                "composition cancel-first 0 5 6",
+                "composition press-first 1 5 6",
+            ] {
+                let error = compile(&format!("liuli-trace 1\n42 {event}\n"), board).unwrap_err();
+                assert!(
+                    error.contains("line 2, 42 ms") && error.contains("does not support IME"),
+                    "{error}"
+                );
             }
             for body in [
                 "",

@@ -5,6 +5,11 @@ use liuli::prelude::*;
 use liuli::text::FontProvider;
 use std::collections::VecDeque;
 
+pub(crate) enum CompositionRoute {
+    Owner(Key),
+    Recorded { cancel_first: bool },
+}
+
 pub(crate) struct TextFailure {
     pub message: String,
     // The operation was not delivered and its original editor is still eligible.
@@ -568,6 +573,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
             .map_err(|error| error.message)
     }
 
+    fn deliver_text<'i>(
+        &mut self,
+        now: InstantMs,
+        owner: Option<Key>,
+        input: TextInput<'i>,
+    ) -> (Result<bool, TransactionError<TextInput<'i>>>, bool) {
+        let result = if owner.is_none() || self.engine.text_target() == owner {
+            self.engine.try_text(input, now)
+        } else {
+            Ok(false)
+        };
+        // Only Build can fail after update_text has received the operation.
+        let delivered = matches!(result, Ok(true) | Err(TransactionError::Build(_)));
+        (result, delivered)
+    }
+
     pub(crate) fn text_for_with_receipt(
         &mut self,
         now: InstantMs,
@@ -592,14 +613,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         // A timer may revoke an editor even if the visible view stayed the same.
         let current = self.engine.text_target();
         let timer_changed = advanced || target != current;
-        let result = if owner.is_none() || current == owner {
-            self.engine.try_text(input, now)
-        } else {
-            Ok(false)
-        };
-        // try_text checks the clock, DMA and focus before calling update_text.
-        // Its Build error happens after the editor received the input.
-        let delivered = matches!(result, Ok(true) | Err(TransactionError::Build(_)));
+        let (result, delivered) = self.deliver_text(now, owner, input);
         if let Some(log) = trace.as_deref_mut() {
             if delivered {
                 log.record_text(now, input);
@@ -632,6 +646,105 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         }
         Ok(())
     }
+    pub(crate) fn composition_press(
+        &mut self,
+        now: InstantMs,
+        id: PointerId,
+        pos: Point,
+        route: CompositionRoute,
+        verify: bool,
+        mut trace: Option<&mut Trace>,
+    ) -> Result<&FrameSnapshot, TextFailure> {
+        let original = self.engine.text_target();
+        let owner = match route {
+            CompositionRoute::Owner(key) => original.filter(|&current| current == key),
+            CompositionRoute::Recorded { .. } => original,
+        };
+        self.trigger = format!("composition press {id:?} {pos:?} owner={owner:?}");
+        let start = std::time::Instant::now();
+        self.advance_recorded(now, trace.as_deref_mut())
+            .map_err(|message| TextFailure {
+                message,
+                retry_for_owner: owner.is_some() && owner == self.engine.text_target(),
+            })?;
+        // A fresh pointer down uses the committed view, including a recovered virtual window.
+        if self.engine.view_pending()
+            && let Err(error) = self.engine.commit_view(now)
+        {
+            if let Some(trace) = trace {
+                trace.record_tick(now);
+            }
+            return Err(TextFailure {
+                message: format!("recover view: {error:?}"),
+                retry_for_owner: owner.is_some() && owner == self.engine.text_target(),
+            });
+        }
+        let owner = owner.filter(|&key| self.engine.text_target() == Some(key));
+        let cancel_first = match route {
+            CompositionRoute::Owner(key) => {
+                let tree = self.engine.active_tree();
+                !liuli::core::focus::hit_test_interactive(tree, pos)
+                    .is_some_and(|slot| tree.nodes[usize::from(slot)].key == key)
+            }
+            CompositionRoute::Recorded { cancel_first } => cancel_first,
+        };
+        let press = RawInput::PointerDown { id, pos };
+        let mut pressed = false;
+        let mut cancelled = false;
+        let mut retry_for_owner = false;
+        let mut error = None;
+        for cancel in [cancel_first, !cancel_first] {
+            if cancel {
+                let Some(editor) = owner else { continue };
+                let (result, delivered) = self.deliver_text(now, Some(editor), TextInput::Cancel);
+                cancelled = delivered;
+                if let Err(e) = result {
+                    error.get_or_insert_with(|| {
+                        format!("text: {e:?}, view={:?}", self.engine.build_failure())
+                    });
+                    retry_for_owner =
+                        !delivered && owner.is_some() && owner == self.engine.text_target();
+                    if retry_for_owner {
+                        break;
+                    }
+                }
+            } else {
+                let (result, delivered) = self.engine.try_dispatch_with_receipt(press, now, false);
+                pressed = delivered;
+                if let Err(e) = result {
+                    error.get_or_insert_with(|| {
+                        format!("dispatch: {e:?}, view={:?}", self.engine.build_failure())
+                    });
+                }
+            }
+        }
+        if matches!(route, CompositionRoute::Recorded { .. }) && !(pressed && cancelled) {
+            error
+                .get_or_insert_with(|| "recorded composition did not reach both recipients".into());
+        }
+        if let Some(trace) = trace {
+            match (pressed, cancelled) {
+                (true, true) => trace.record_composition_press(now, id, pos, cancel_first),
+                (true, false) => trace.record_raw(now, press),
+                (false, true) => trace.record_text(now, TextInput::Cancel),
+                (false, false) => trace.record_tick(now),
+            }
+        }
+        self.pending_step_us = start.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
+        if error.is_none() || !self.engine.view_pending() {
+            if let Err(e) = self.present_and_record(now, verify) {
+                error.get_or_insert(e);
+            }
+        }
+        if let Some(message) = error {
+            return Err(TextFailure {
+                message,
+                retry_for_owner,
+            });
+        }
+        Ok(&self.snapshot)
+    }
+
     pub fn resize(
         &mut self,
         now: InstantMs,

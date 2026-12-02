@@ -4,7 +4,7 @@ use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
 use liuli::text::FontProvider;
 
-use crate::session::AppSession;
+use crate::session::{AppSession, CompositionRoute};
 
 pub const MAX_TRACE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: usize = 4096;
@@ -48,8 +48,16 @@ pub enum TraceOp {
     Tick,
     Input(RawInput),
     Text(OwnedTextOp),
+    CompositionPress {
+        id: PointerId,
+        pos: Point,
+        cancel_first: bool,
+    },
     FocusedPressed(bool),
-    Resize { width: u32, height: u32 },
+    Resize {
+        width: u32,
+        height: u32,
+    },
     Profile(InputProfile),
     Shot(String),
 }
@@ -143,6 +151,18 @@ impl Trace {
         }
     }
 
+    pub fn record_composition_press(
+        &mut self,
+        now: InstantMs,
+        id: PointerId,
+        pos: Point,
+        cancel_first: bool,
+    ) {
+        let mut entry = String::new();
+        liuli::core::trace::format_composition_press(id, pos, cancel_first, &mut entry)
+            .expect("String write");
+        self.append_entry(now, &entry);
+    }
     pub fn record_focused_pressed(&mut self, now: InstantMs, pressed: bool) {
         let v = u8::from(pressed);
         self.append_entry(now, &format!("kind=focused_pressed&v={v}"));
@@ -164,6 +184,11 @@ impl Trace {
 
     pub fn record_op(&mut self, now: InstantMs, op: &TraceOp) {
         match op {
+            TraceOp::CompositionPress {
+                id,
+                pos,
+                cancel_first,
+            } => self.record_composition_press(now, *id, *pos, *cancel_first),
             TraceOp::Tick => self.record_tick(now),
             TraceOp::Input(input) => self.record_raw(now, *input),
             TraceOp::Text(text) => self.record_text(now, text.as_text_input()),
@@ -243,6 +268,15 @@ pub fn parse_trace(trace: &str) -> Result<Vec<(InstantMs, TraceOp)>, String> {
 fn parse_trace_line(line: &str) -> Result<(InstantMs, TraceOp), String> {
     let (time, op) = liuli::core::trace::parse_trace_record(line).map_err(str::to_owned)?;
     let converted = match op {
+        liuli::core::trace::CoreTraceOp::CompositionPress {
+            id,
+            pos,
+            cancel_first,
+        } => TraceOp::CompositionPress {
+            id,
+            pos,
+            cancel_first,
+        },
         liuli::core::trace::CoreTraceOp::Tick => TraceOp::Tick,
         liuli::core::trace::CoreTraceOp::Input(inp) => TraceOp::Input(inp),
         liuli::core::trace::CoreTraceOp::FocusedPressed(p) => TraceOp::FocusedPressed(p),
@@ -289,6 +323,20 @@ pub fn replay_trace<A: App, F: FontProvider + TextMeasurer>(
     }
     for (i, (time, op)) in ops.into_iter().enumerate() {
         let res = match op {
+            TraceOp::CompositionPress {
+                id,
+                pos,
+                cancel_first,
+            } => session
+                .composition_press(
+                    time,
+                    id,
+                    pos,
+                    CompositionRoute::Recorded { cancel_first },
+                    true,
+                    None,
+                )
+                .map_err(|error| error.message),
             TraceOp::Tick | TraceOp::Shot(_) => session.step(time, None, true),
             TraceOp::Input(input) => session.step(time, Some(input), true),
             TraceOp::Text(text) => session.text(time, text.as_text_input(), true),

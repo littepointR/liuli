@@ -18,6 +18,16 @@ Each subsequent non-empty line has the form:
 
 Timestamps (`u64` milliseconds) must be non-decreasing across lines. The simulator advances timers and dispatches input before presenting the frame and checking each pixel against `render_reference_fullscreen`. A key or pointer cancellation runs before timers at the same timestamp so that a detached input cannot fire an overdue hold. Any syntax error, decreasing timestamp, unknown op, wrong arg count, invalid shot name, or failed `expect` reports the 1-based line number, timestamp, and op and exits non-zero.
 
+## Desktop input recordings
+
+The desktop recorder writes `liuli-trace 1` files for `replay_trace`. A pointer press that also ends an IME preedit can deliver two operations after one timer sample. A single record preserves their order:
+
+```text
+42 composition cancel-first 1 -3 18
+```
+
+After the timestamp, `composition` takes the order, pointer ID (0–255), and signed 32-bit logical x and y coordinates. `cancel-first` delivers the preedit cancellation before pointer down. `press-first` delivers pointer down before the cancellation. When only one operation was delivered, the recorder writes the ordinary `text cancel` or `kind=down` record. Separate input records with equal timestamps each retain their own timer sample. The H743 and S3 panel fixture players report an unsupported IME operation for a composition press.
+
 ## Supported Operations
 
 | Op | Args | Effect |

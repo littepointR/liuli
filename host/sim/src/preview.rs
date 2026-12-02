@@ -10,7 +10,9 @@ use liuli::prelude::*;
 use liuli::text::FontProvider;
 
 use crate::clock::ClockController;
-use crate::session::{AppSession, FrameLookupError, FrameSnapshot, TextFailure, rects_to_json};
+use crate::session::{
+    AppSession, CompositionRoute, FrameLookupError, FrameSnapshot, TextFailure, rects_to_json,
+};
 #[cfg(feature = "demos")]
 use crate::sim::{SimScenario, SimSession};
 use crate::trace::{Trace, parse_input_strict, parse_text};
@@ -206,6 +208,14 @@ trait PreviewSession {
         input: TextInput<'_>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure>;
+    fn composition_press(
+        &mut self,
+        now: InstantMs,
+        id: PointerId,
+        pos: Point,
+        key: Key,
+        trace: &mut Trace,
+    ) -> Result<(), TextFailure>;
     fn frame_report(&self, id: u64) -> Option<&str>;
     fn step(
         &mut self,
@@ -251,6 +261,24 @@ impl PreviewSession for SimSession<'_> {
             SimSession::Terminal(s) => {
                 s.text_for_with_receipt(now, owner, input, false, Some(trace))
             }
+        }
+    }
+    fn composition_press(
+        &mut self,
+        now: InstantMs,
+        id: PointerId,
+        pos: Point,
+        key: Key,
+        trace: &mut Trace,
+    ) -> Result<(), TextFailure> {
+        let route = CompositionRoute::Owner(key);
+        match self {
+            SimSession::Settings(s) => s
+                .composition_press(now, id, pos, route, false, Some(trace))
+                .map(|_| ()),
+            SimSession::Terminal(s) => s
+                .composition_press(now, id, pos, route, false, Some(trace))
+                .map(|_| ()),
         }
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
@@ -311,6 +339,24 @@ impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '
         trace: &mut Trace,
     ) -> Result<(), TextFailure> {
         self.text_for_with_receipt(now, owner, input, false, Some(trace))
+    }
+    fn composition_press(
+        &mut self,
+        now: InstantMs,
+        id: PointerId,
+        pos: Point,
+        key: Key,
+        trace: &mut Trace,
+    ) -> Result<(), TextFailure> {
+        self.composition_press(
+            now,
+            id,
+            pos,
+            CompositionRoute::Owner(key),
+            false,
+            Some(trace),
+        )
+        .map(|_| ())
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
         self.engine().style_source(key)
@@ -1095,33 +1141,17 @@ impl PreviewComposition {
         if self.pending_cancel.is_some() && !release {
             return previous;
         }
-        let (RawInput::PointerDown { pos, .. }, Some(owner)) = (input, owner) else {
+        let (RawInput::PointerDown { id, pos }, Some(owner)) = (input, owner) else {
             let step = session
                 .step(now, Some(input), false, Some(trace))
                 .map(|_| ());
             return previous.and(step);
         };
-        let tree = session.tree();
-        let same_editor = liuli::core::focus::hit_test_interactive(tree, pos)
-            .is_some_and(|slot| tree.nodes[usize::from(slot)].key == owner);
-        self.pending_cancel = Some(owner);
-        if same_editor {
-            // Native composition ends even if this physical press was rejected.
-            let press = session
-                .step(now, Some(input), false, Some(trace))
-                .map(|_| ());
-            let cancel = self.finish(session, trace, now);
-            previous.and(press).and(cancel)
-        } else {
-            let cancel = self.finish(session, trace, now);
-            if self.pending_cancel.is_some() {
-                return cancel;
-            }
-            let press = session
-                .step(now, Some(input), false, Some(trace))
-                .map(|_| ());
-            previous.and(cancel).and(press)
+        let result = session.composition_press(now, id, pos, owner, trace);
+        if matches!(&result,Err(error) if error.retry_for_owner) {
+            self.pending_cancel = Some(owner);
         }
+        previous.and(result.map_err(|error| error.message))
     }
 }
 

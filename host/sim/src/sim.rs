@@ -8,7 +8,7 @@ use liuli_settings::{
 };
 
 use crate::screen::MemoryScreen;
-use crate::session::{SessionOptions, rects_to_json};
+use crate::session::{CompositionRoute, SessionOptions, rects_to_json};
 use crate::trace::TraceOp;
 
 pub use crate::session::{AppSession, FrameLookupError, FrameSnapshot, MAX_PNG_HISTORY};
@@ -147,6 +147,20 @@ impl<'s> SimSession<'s> {
         verify: bool,
     ) -> Result<&FrameSnapshot, String> {
         match op {
+            TraceOp::CompositionPress {
+                id,
+                pos,
+                cancel_first,
+            } => {
+                let route = CompositionRoute::Recorded {
+                    cancel_first: *cancel_first,
+                };
+                match self {
+                    Self::Settings(s) => s.composition_press(now, *id, *pos, route, verify, None),
+                    Self::Terminal(s) => s.composition_press(now, *id, *pos, route, verify, None),
+                }
+                .map_err(|e| e.message)
+            }
             TraceOp::Tick | TraceOp::Shot(_) => self.step(now, None, verify),
             TraceOp::Input(input) => self.step(now, Some(*input), verify),
             TraceOp::Text(text) => self.text(now, text.as_text_input(), verify),

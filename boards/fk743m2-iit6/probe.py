@@ -167,6 +167,10 @@ def showcase_trace(commander, uid, trace, reference, page, label, observe=None, 
         for line in rows[1:]
         if line.strip() and not line.lstrip().startswith("#")
     ]
+    for step in steps:
+        stamp, _, operation = step.partition(" ")
+        if operation.startswith(("composition ", "text ")):
+            raise ValueError(f"{stamp} ms: H743 touch mailbox does not support IME text or composition presses")
     expected = reference.read_bytes()
     if len(expected) != 800*480*2:
         raise ValueError("expected an 800x480 RGB565 frame")

@@ -678,12 +678,10 @@ fn preview_composition_press_preserves_its_editor_and_trace_order() {
             down_a,
             up_a,
             "text compose 6669727374",
-            down_a,
-            "text cancel",
+            "composition press-first 1 3 3",
             up_a,
             "text compose 7365636f6e64",
-            "text cancel",
-            down_b,
+            "composition cancel-first 1 11 3",
             "kind=up&v=1&x=11&y=3",
             "text commit 6c6f63616c"
         ]
@@ -1138,5 +1136,228 @@ fn preview_finishes_the_original_composition_across_failed_pointer_transitions()
             "{target} {fault}\n{trace}"
         );
         assert_eq!(replay.screen().words(), pixels, "{target} {fault}\n{trace}");
+    }
+}
+
+#[test]
+fn composition_press_routes_after_a_single_timer_sample_and_replays_the_pixels() {
+    use liuli::prelude::*;
+    use liuli::text::misc_fixed::MEDIUM_6X10;
+    use liuli_sim::{session::AppSession, trace::replay_trace};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Layout {
+        Fixed,
+        Swap,
+        Remove,
+        Scroll,
+    }
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Event {
+        Press(Key, bool),
+        Compose,
+        Cancel,
+    }
+    use Event::*;
+    const A: Key = Key(2);
+    const B: Key = Key(3);
+    const LIST: Key = Key(4);
+    struct Model {
+        layout: Layout,
+        armed: bool,
+        changed: bool,
+        preedit: bool,
+        timer_samples: usize,
+        events: Vec<Event>,
+        scroll: ScrollPhysics,
+    }
+    impl Model {
+        fn new(layout: Layout) -> Self {
+            Self {
+                layout,
+                armed: false,
+                changed: false,
+                preedit: false,
+                timer_samples: 0,
+                events: Vec::new(),
+                scroll: ScrollPhysics::ZERO,
+            }
+        }
+    }
+    struct Editors;
+    impl App for Editors {
+        type Model = Model;
+        type Msg = Event;
+        const NESTED_SCROLL: bool = true;
+        fn view(m: &Model) -> impl Scene {
+            let color = match m.events.last() {
+                Some(Press(B, false)) => Rgb565::new(31, 0, 31),
+                Some(Cancel) => Rgb565::new(0, 63, 31),
+                _ if m.preedit => Rgb565::new(31, 0, 0),
+                _ => Rgb565::new(0, 0, 0),
+            };
+            layout(Key(1), NodeProps::new().bg(color), |root| {
+                let children = |ui: &mut Children<'_, '_>| {
+                    let order = if m.changed && m.layout == Layout::Swap {
+                        [B, A]
+                    } else {
+                        [A, B]
+                    };
+                    for key in order {
+                        if m.changed && m.layout == Layout::Remove && key == A {
+                            continue;
+                        }
+                        ui.custom(
+                            key,
+                            NodeProps::new()
+                                .size(Length::Px(12), Length::Px(12))
+                                .focusable(true)
+                                .clickable(true)
+                                .pointer_capture(PointerCaptureMode::Free),
+                        )?;
+                    }
+                    Ok(())
+                };
+                if m.layout == Layout::Scroll {
+                    root.scroll_y(
+                        LIST,
+                        NodeProps::new().size(Length::Px(24), Length::Px(12)),
+                        children,
+                    )
+                } else {
+                    root.row(LIST, NodeProps::new(), children)
+                }
+            })
+        }
+        fn scroll_controller(m: &mut Model, key: Key) -> Option<&mut ScrollPhysics> {
+            (m.layout == Layout::Scroll && key == LIST).then_some(&mut m.scroll)
+        }
+        fn on_timer(m: &mut Model, _: InstantMs) -> Change {
+            m.timer_samples += 1;
+            if !std::mem::take(&mut m.armed) || m.layout == Layout::Fixed {
+                return Change::Unchanged;
+            }
+            m.changed = true;
+            if m.layout == Layout::Scroll {
+                m.scroll.set_offset(12);
+            }
+            Change::View
+        }
+        fn accepts_text(_: &Model, key: Key) -> bool {
+            matches!(key, A | B)
+        }
+        fn on_action(_: &Model, _: UiAction) -> Option<Event> {
+            None
+        }
+        fn on_pointer(m: &Model, k: Key, e: PointerEvent) -> Option<Event> {
+            (e.phase == PointerPhase::Down).then_some(Press(k, m.preedit))
+        }
+        fn on_text(_: &Model, key: Key, e: TextInput<'_>) -> Option<Event> {
+            assert_eq!(key, A);
+            match e {
+                TextInput::Compose("输入") => Some(Compose),
+                TextInput::Cancel => Some(Cancel),
+                _ => None,
+            }
+        }
+        fn update(m: &mut Model, e: Event, _: InstantMs) -> Change {
+            match e {
+                Compose => {
+                    m.armed = true;
+                    m.preedit = true;
+                }
+                Cancel => m.preedit = false,
+                Press(..) => {}
+            }
+            m.events.push(e);
+            Change::View
+        }
+    }
+    let size = Size::new(32, 18);
+    for (layout, x, marked_owner, suffix) in [
+        (Layout::Swap, 4, A, vec![Cancel, Press(B, false)]),
+        (Layout::Swap, 16, A, vec![Press(A, true), Cancel]),
+        (Layout::Fixed, 4, A, vec![Press(A, true), Cancel]),
+        (Layout::Fixed, 16, A, vec![Cancel, Press(B, false)]),
+        (Layout::Fixed, 16, B, vec![Press(B, true)]),
+        (Layout::Remove, 4, A, vec![Press(B, true)]),
+        (Layout::Scroll, 4, A, vec![Cancel, Press(B, false)]),
+    ] {
+        let mut reference = None;
+        for prior_tick in [true, false] {
+            let server = PreviewServer::bind(0).unwrap();
+            let addr = server.addr();
+            let stop = server.stop_handle();
+            let handle = thread::spawn(move || {
+                let mut store = Box::new(Storage::new());
+                let mut app = AppSession::<Editors>::new(
+                    &mut store,
+                    Model::new(layout),
+                    FontSet::single(MEDIUM_6X10),
+                    size,
+                    InstantMs(0),
+                    true,
+                )
+                .unwrap();
+                server.serve_app(&mut app).unwrap();
+                let m = app.engine().model();
+                (
+                    m.events.clone(),
+                    m.timer_samples,
+                    app.screen().words().to_vec(),
+                )
+            });
+            let post = |path: &str, body: &str| {
+                let (h, b) = post_form(addr, path, body);
+                assert!(h.starts_with("HTTP/1.1 200"), "{path} {h} {b}")
+            };
+            post("/input", "kind=down&v=1&x=4&y=3");
+            post("/input", "kind=up&v=1&x=4&y=3");
+            post("/text?op=compose&owner=2", "输入");
+            if prior_tick {
+                post("/tick", "");
+            }
+            post(
+                &format!("/input?owner={}", marked_owner.0),
+                &format!("kind=down&v=1&x={x}&y=3"),
+            );
+            post("/input", &format!("kind=up&v=1&x={x}&y=3"));
+            let (_, bytes) = http_request(
+                addr,
+                &format!("GET /trace HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+            );
+            stop.store(true, Ordering::Relaxed);
+            let (events, samples, pixels) = handle.join().unwrap();
+            let expected = [vec![Press(A, false), Compose], suffix.clone()].concat();
+            assert_eq!(events, expected, "{layout:?} x={x}");
+            assert_eq!(samples, 5 + usize::from(prior_tick));
+            let trace = String::from_utf8(bytes).unwrap();
+            let mut store = Box::new(Storage::new());
+            let mut replay = AppSession::<Editors>::new(
+                &mut store,
+                Model::new(layout),
+                FontSet::single(MEDIUM_6X10),
+                size,
+                InstantMs(0),
+                true,
+            )
+            .unwrap();
+            replay_trace(&mut replay, &trace).unwrap();
+            assert_eq!(replay.engine().model().events, events, "{layout:?} {trace}");
+            // A normal idle /tick need not appear in the trace. The compound press always samples once.
+            if !prior_tick || layout != Layout::Fixed {
+                assert_eq!(
+                    replay.engine().model().timer_samples,
+                    samples,
+                    "{layout:?} {trace}"
+                );
+            }
+            assert_eq!(replay.screen().words(), pixels, "{layout:?} {trace}");
+            if let Some(reference) = &reference {
+                assert_eq!(&pixels, reference);
+            } else {
+                reference = Some(pixels);
+            }
+        }
     }
 }
