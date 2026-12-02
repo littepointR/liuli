@@ -64,7 +64,12 @@ async function test() {
       const p = new URLSearchParams(form);
       const kind = p.get("kind");
       const key = { next: "Tab", activate: "Enter", back: "Escape" }[kind];
-      if (key) {
+      if (kind === "key_down") {
+        canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+      } else if (kind === "key_cancel") {
+        canvas.dispatchEvent(new FocusEvent("blur"));
+        canvas.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", cancelable: true }));
+      } else if (key) {
         canvas.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
         if (key === "Enter") {
           canvas.dispatchEvent(new KeyboardEvent("keyup", { key, cancelable: true }));

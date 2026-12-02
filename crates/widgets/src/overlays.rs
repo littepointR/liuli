@@ -1215,9 +1215,6 @@ impl NavigationDrawer {
         action: UiAction,
         now: InstantMs,
     ) -> Change {
-        if items.is_empty() {
-            return Change::Unchanged;
-        }
         if action.key == overlay_key && action.kind == ActionKind::Dismiss {
             if self.dismiss_on_scrim {
                 self.set_open(false, now);

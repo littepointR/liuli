@@ -2390,7 +2390,13 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
                 None
             })
             .expect("Overview chart link must have a visible underline");
+        let tree = app.engine().active_tree();
+        let target = liuli::core::focus::hit_test_interactive(tree, link_point)
+            .expect("the painted link must receive the tap");
+        assert_eq!(tree.nodes[target as usize].key, Key(103));
         tap_pos(&mut app, &mut now, link_point);
+        assert_eq!(app.engine().model().overview_chart_mode, 1);
+        tap_pos(&mut app, &mut now, non_link_pt);
         assert_eq!(app.engine().model().overview_chart_mode, 1);
 
         // 2. Inputs -> Structured sub-tab (SpinBox, IPv4, DatePicker, TimePicker, WeekdayRepeat, RangeSlider, ColorTemp)
@@ -3532,4 +3538,92 @@ fn demo_swipe_left_delete_exits_full_viewport_and_collapses_smoothly_across_reso
             );
         }
     }
+}
+
+#[cfg(feature = "enhanced")]
+#[test]
+fn shaped_keyboard_field_paints_the_caret_at_the_tapped_bidi_boundary() {
+    use liuli::enhanced::{ShapingFont, shape_paragraph};
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0;
+    switch_tab(&mut app, &mut now, 15);
+    let field = app.engine().model().shaped.as_ref().unwrap();
+    let text = field.editor().text();
+    let rtl_start = text.find('س').unwrap();
+    let fonts = [
+        &include_bytes!("../assets/example.ttf")[..],
+        &include_bytes!("../assets/Arabic.ttf")[..],
+        &include_bytes!("../assets/Devanagari.ttf")[..],
+    ]
+    .map(|bytes| ShapingFont::from_bytes(bytes, 0).unwrap());
+    let mut pen = 0;
+    let mut rtl_edge = None;
+    shape_paragraph(text, &fonts, i32::from(field.style().px), |_, g| {
+        pen += g.advance;
+        if g.cluster == rtl_start {
+            rtl_edge = Some(pen);
+        }
+    });
+    let r = rect(&app, 745);
+    let x = r.x + rtl_edge.unwrap();
+    tap_pos(&mut app, &mut now, Point::new(x, r.y + r.h as i32 / 2));
+    let fg = liuli::core::geometry::rgb565_to_u16(app.engine().model().theme().text);
+    assert_eq!(
+        app.engine()
+            .model()
+            .shaped
+            .as_ref()
+            .unwrap()
+            .editor()
+            .cursor(),
+        rtl_start
+    );
+    for y in r.y + 2..r.bottom64() as i32 - 2 {
+        assert_eq!(
+            app.screen().pixel(x as u32, y as u32),
+            fg,
+            "caret at {x},{y}"
+        );
+    }
+    now += 16;
+    app.text(InstantMs(now), TextInput::Left, true).unwrap();
+    now += 16;
+    app.text(InstantMs(now), TextInput::Compose("َ"), true)
+        .unwrap();
+    let style = app.engine().model().shaped.as_ref().unwrap().style();
+    let underline_y = r.y as u32 + (u32::from(style.height) + u32::from(style.px)) / 2;
+    let underline = |app: &AppSession<'_, '_, ShowcaseApp>| {
+        (r.x as u32..r.right64() as u32)
+            .map(|px| app.screen().pixel(px, underline_y))
+            .collect::<Vec<_>>()
+    };
+    let preedit = underline(&app);
+    now += 16;
+    app.text(InstantMs(now), TextInput::Commit("َ"), true)
+        .unwrap();
+    assert!(
+        preedit
+            .iter()
+            .zip(underline(&app))
+            .filter(|(before, after)| **before == fg && *after != fg)
+            .count()
+            > 2
+    );
+    let sample_y = (r.y + 2) as u32;
+    let caret = (r.x as u32..r.right64() as u32)
+        .find(|&px| app.screen().pixel(px, sample_y) == fg)
+        .expect("committed text retains a visible caret");
+    tap(&mut app, &mut now, 740);
+    assert_ne!(app.engine().focus().focused_key(), Some(Key(745)));
+    assert_ne!(app.screen().pixel(caret, sample_y), fg);
 }

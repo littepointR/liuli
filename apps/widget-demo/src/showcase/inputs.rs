@@ -434,7 +434,7 @@ pub fn paint(
                 f.paint_with(
                     canvas,
                     model.theme().text,
-                    canvas.state.focused && f.cursor_visible(),
+                    canvas.has_input_focus() && f.cursor_visible(),
                 )
             } else {
                 Ok(())

@@ -53,17 +53,18 @@ LTDC 在垂直消隐时换到新帧，SDRAM 的 MPU 属性为普通、Write-Back
 
 ~~~sh
 tools/bin/liuli-widget-demo --studio --size 800x480 --headless
-tools/bin/liuli-widget-demo --size 800x480 --panel-frames target/fk743-frames
-python boards/fk743m2-iit6/jlink.py --compare target/fk743-frames
+tools/bin/liuli-widget-demo --studio --size 800x480 --panel-frames target/fk743-frames
+python boards/fk743m2-iit6/build.py --offline --backend st-hal --profile enhanced --studio --diagnostics --out target/fk743-studio-enhanced
+python boards/fk743m2-iit6/jlink.py --flash target/fk743-studio-enhanced/widget-demo.bin --compare target/fk743-frames
 ~~~
 
 Spool 增强档共 31 个检查点，覆盖三个主区、上下级页面切换，以及返回录音台。比较工具通过 SWD 写入原始按下、松开及逻辑坐标，等待固件确认提交，核对页面，再对当前 LTDC 扫描缓冲区的 768,000 字节做逐字节比对。固件在收到快照命令时将当前扫描像素按游程无损编码到预留 SDRAM，主机还原完整帧并逐字节比较。`--probe-api` 使用 SEGGER 动态库轮询每次提交的确认序号，分块重复读回一份稳定的快照，适合诊断间歇性 SWD 传输错误。`--raw-scanout` 可直接导出未压缩像素。物理触摸坐标和面板实际出画可另行观察。SDK 默认桌面程序启用了增强特性，基础档的参考帧须用仅启用 `desktop` 的 Widget Demo 生成。
 
-在解压后的 SDK 中，先用 `--studio` 构建用于此组检查点的固件。两个后端可共用同一档位的桌面参考帧。
+基础档使用同一组操作。构建固件时，`--studio` 选择 Spool，`--diagnostics` 启用回放所需的 SWD 邮箱。两个后端可共用同一档位的桌面参考帧。
 
 ~~~sh
-python tools/build-ui.py --locked --offline --app liuli-widget-demo/Cargo.toml --app-features desktop --action run -- --release --bin liuli-widget-demo -- --size 800x480 --panel-frames target/fk743-frames-basic
-python boards/fk743m2-iit6/build.py --offline --backend embassy --profile basic --studio --out target/fk743-studio-basic
+python tools/build-ui.py --locked --offline --app liuli-widget-demo/Cargo.toml --app-features desktop --action run -- --release --bin liuli-widget-demo -- --studio --size 800x480 --panel-frames target/fk743-frames-basic
+python boards/fk743m2-iit6/build.py --offline --backend embassy --profile basic --studio --diagnostics --out target/fk743-studio-basic
 python boards/fk743m2-iit6/jlink.py --speed 12000 --ram-writer --probe-api --flash target/fk743-studio-basic/widget-demo.bin --compare target/fk743-frames-basic
 ~~~
 

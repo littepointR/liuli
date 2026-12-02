@@ -1242,6 +1242,18 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
 
     // 1. Focus starts on Key(60); HOLD_CONFIRM short tap fires Activate ONCE on KeyUp, hold fires LongPress ONCE
     assert_eq!(eng.focus().focused_key(), Some(Key(60)));
+    eng.handle_input(RawInput::KeyDown(HoldKey::Activate), InstantMs(1))
+        .unwrap();
+    eng.handle_input(RawInput::KeyCancel(HoldKey::AdjustPrev), InstantMs(2))
+        .unwrap();
+    assert!(eng.repeat().is_active());
+    eng.handle_input(RawInput::KeyCancel(HoldKey::Activate), InstantMs(3))
+        .unwrap();
+    assert!(!eng.repeat().is_active());
+    assert!(!eng.active_tree().node_by_key(Key(60)).unwrap().pressed);
+    eng.handle_input(RawInput::KeyUp(HoldKey::Activate), InstantMs(4))
+        .unwrap();
+    assert_eq!((eng.model().activates, eng.model().long_presses), (0, 0));
     eng.try_dispatch(RawInput::KeyDown(HoldKey::Activate), InstantMs(10), false)
         .unwrap();
     assert_eq!(eng.model().activates, 0);
@@ -1263,6 +1275,13 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
     assert_eq!(eng.model().activates, 1);
 
     // 2. TouchScroll::wheel updates controller even when !NESTED_SCROLL, and ADAPTIVE_LAYOUT sees controller offset
+    eng.handle_input(RawInput::KeyDown(HoldKey::Activate), InstantMs(321))
+        .unwrap();
+    eng.try_set_input_profile(InputProfile::TOUCH_ONLY, InstantMs(322))
+        .unwrap();
+    assert!(!eng.repeat().is_active());
+    assert!(!eng.active_tree().node_by_key(Key(60)).unwrap().pressed);
+    assert_eq!((eng.model().activates, eng.model().long_presses), (1, 1));
     eng.set_input_profile(InputProfile::HYBRID);
     let sv_rect = eng.active_tree().node_by_key(Key(40)).unwrap().layout_rect;
     eng.try_dispatch(

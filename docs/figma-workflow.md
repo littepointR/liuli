@@ -14,7 +14,8 @@ python tools/liuli-figma.py tokens --input design/tokens.json --output src/token
 
 - `--input <path>`：必填，W3C Tokens JSON 文件路径。
 - `--output <path>`：可选，输出 `.rs` 文件路径；省略时输出到标准输出。
-- `--strict`：对无法解析的颜色或维度直接以非零退出码报错。
+- 颜色可用十六进制字符串或 sRGB 对象，例如 `{"colorSpace":"srgb","components":[1,0.5,0]}`。像素尺寸可写为 `12`、`"12px"` 或 `{"value":12,"unit":"px"}`，取整后输出为 `u16`。
+- `--strict` 在遇到无法转换的颜色、维度或对比度不足时以非零状态退出，并保留已有输出文件。常规模式会在标准错误中列出警告。
 - 颜色映射为 `rgb8(r, g, b)` / RGB565 常量，同时对含前背景配对的令牌自动校验 WCAG AA 对比度。
 
 ### 2. 编译 Figma JSON 为 `ViewBuilder` / `NodeProps` 代码 (`compile`)

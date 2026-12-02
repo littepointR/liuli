@@ -716,7 +716,6 @@ fn will_overflow_after_provider<P: FontProvider>(
 }
 
 enum ScanResult {
-    EllipsisOverflowStop,
     Ellipsis {
         prefix_start: usize,
         prefix_end: usize,
@@ -831,6 +830,13 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
         ended_by_newline: bool,
         stop_after: bool,
     ) -> Result<ScanResult, P::Error> {
+        let empty_line = || ScanResult::Line {
+            span_start: line_start,
+            span_end: line_start,
+            line_px: 0,
+            ended_by_newline,
+            at_end: next_line_start >= self.text.len(),
+        };
         let Some(ell_spec) = resolve_ellipsis_spec(
             self.provider,
             self.slot,
@@ -838,7 +844,7 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
             self.letter_spacing,
         )?
         else {
-            return Ok(ScanResult::EllipsisOverflowStop);
+            return Ok(empty_line());
         };
         let line_slice = &self.text[line_start..line_end];
         let budget_q2 = self.max_width_q2.saturating_sub(ell_spec.total_adv_q2);
@@ -979,7 +985,7 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                 let trimmed = trim_end_for_ellipsis(&self.text[line_start..prefix_end], false);
                 prefix_end = line_start + trimmed;
             } else {
-                return Ok(ScanResult::EllipsisOverflowStop);
+                return Ok(empty_line());
             }
             total_q2 = measure_ellipsis_line_q2(
                 self.provider,
@@ -1144,14 +1150,13 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                 is_last_allowed_line && next_line_start <= bytes.len() && ended_by_newline;
             if (full_w > self.max_width_q2 || vertical_overflow) && self.ellipsis.is_enabled() {
                 self.byte_idx = next_line_start;
-                let stop_after = is_last_allowed_line || self.byte_idx >= bytes.len();
                 return self.make_ellipsis_result(
                     self.ellipsis,
                     span_start,
                     line_end,
                     next_line_start,
                     ended_by_newline,
-                    stop_after,
+                    is_last_allowed_line,
                 );
             }
             let (vis_rel, vis_adv_q2) = if full_w > self.max_width_q2 {
@@ -1335,6 +1340,19 @@ pub fn visit_layout_events_provider<P: FontProvider>(
     text: &str,
     opts: TextLayoutOptions,
     style: ProviderLayoutStyle,
+    on_event: impl FnMut(ProviderLayoutEvent),
+) -> Result<TextMeasureOut, P::Error> {
+    visit_layout_events_with_resolved_align(provider, slot, text, opts, style, false, on_event)
+}
+
+/// Layout with physical edges for commands whose containing layout has already resolved alignment.
+pub fn visit_layout_events_with_resolved_align<P: FontProvider>(
+    provider: &P,
+    slot: FontId,
+    text: &str,
+    opts: TextLayoutOptions,
+    style: ProviderLayoutStyle,
+    resolved: bool,
     mut on_event: impl FnMut(ProviderLayoutEvent),
 ) -> Result<TextMeasureOut, P::Error> {
     if text.is_empty() || opts.max_width == 0 {
@@ -1345,7 +1363,14 @@ pub fn visit_layout_events_provider<P: FontProvider>(
             cacheable: true,
         });
     }
-    if let Some(shaped) = provider.visit_shaped_events(slot, text, opts, style, &mut on_event) {
+    if let Some(shaped) = provider.visit_shaped_events_with_resolved_align(
+        slot,
+        text,
+        opts,
+        style,
+        resolved,
+        &mut on_event,
+    ) {
         return shaped;
     }
 
@@ -1480,10 +1505,6 @@ pub fn visit_layout_events_provider<P: FontProvider>(
         let is_last_allowed_line = line_idx + 1 == max_lines;
 
         match scanner.next_line(is_last_allowed_line)? {
-            ScanResult::EllipsisOverflowStop => {
-                line_idx += 1;
-                break;
-            }
             ScanResult::Ellipsis {
                 prefix_start,
                 prefix_end,

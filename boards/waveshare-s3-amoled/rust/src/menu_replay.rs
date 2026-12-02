@@ -95,8 +95,11 @@ pub(super) fn run(
     for &(ms, event) in STEPS {
         let t = InstantMs(u64::from(ms));
         let start = unsafe { board_now_us() };
+        if let Some(input) = event.filter(|input| input.is_cancel()) {
+            e.handle_input(input, t).map_err(|_| ())?;
+        }
         e.tick(t).map_err(|_| ())?;
-        if let Some(input) = event {
+        if let Some(input) = event.filter(|input| !input.is_cancel()) {
             e.handle_input(input, t).map_err(|_| ())?;
         }
         let updated = unsafe { board_now_us() };

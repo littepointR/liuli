@@ -470,8 +470,16 @@ impl PaintCmd {
         };
         let style = TextStyleFlags::DEFAULT
             .with_gamma(gamma)
-            .with_subpixel(subpixel);
+            .with_subpixel(subpixel)
+            .with_resolved_align(packed & 0x80 != 0);
         (align, ellipsis, style)
+    }
+
+    fn with_resolved_inline_align(mut self, resolved: bool) -> Self {
+        if let Self::InlineText { packed_style, .. } = &mut self {
+            *packed_style = (*packed_style & 0x7f) | ((resolved as u8) << 7);
+        }
+        self
     }
 
     #[inline]
@@ -2927,7 +2935,7 @@ impl WidgetCanvas<'_> {
                 TextAlign::Start,
                 EllipsisMode::None,
             ) {
-                self.commands.push(cmd)?;
+                self.commands.push(cmd.with_resolved_inline_align(true))?;
             }
             off = end;
             if off < s.len() {
@@ -3059,7 +3067,8 @@ impl WidgetCanvas<'_> {
                 eff_align,
                 ellipsis,
             ) {
-                self.commands.push(cmd)?;
+                self.commands
+                    .push(cmd.with_resolved_inline_align(self.ctx.node.props.is_rtl()))?;
             }
             return Ok(());
         }
@@ -3157,7 +3166,7 @@ impl WidgetCanvas<'_> {
                         TextAlign::Start,
                         EllipsisMode::None,
                     ) {
-                        self.commands.push(cmd)?;
+                        self.commands.push(cmd.with_resolved_inline_align(true))?;
                     }
                 }
             }
@@ -3174,7 +3183,7 @@ impl WidgetCanvas<'_> {
                         TextAlign::Start,
                         EllipsisMode::None,
                     ) {
-                        self.commands.push(cmd)?;
+                        self.commands.push(cmd.with_resolved_inline_align(true))?;
                     }
                     let _ = self.emit_inline_chunks(
                         start_x.saturating_add(ell_w as i32),
@@ -3205,7 +3214,7 @@ impl WidgetCanvas<'_> {
                         TextAlign::Start,
                         EllipsisMode::None,
                     ) {
-                        self.commands.push(cmd)?;
+                        self.commands.push(cmd.with_resolved_inline_align(true))?;
                     }
                     let _ = self.emit_inline_chunks(
                         ell_x.saturating_add(ell_w as i32),
@@ -3335,6 +3344,11 @@ impl WidgetCanvas<'_> {
     #[inline]
     pub fn is_focused(&self) -> bool {
         self.ctx.state.focused
+    }
+
+    /// Whether the widget owns input focus, including pointer focus with a hidden focus ring.
+    pub fn has_input_focus(&self) -> bool {
+        self.ctx.focus.focused_slot == Some(self.slot)
     }
 
     pub fn line_height(&self, font: FontId) -> u32 {
@@ -4452,7 +4466,10 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
                 .text
                 .resolved_font(node.props.fit_font(), node.props.font());
             let ellipsis = node.props.ellipsis();
-            let text_style = node.props.text_style();
+            let text_style = node
+                .props
+                .text_style()
+                .with_resolved_align(node.props.is_rtl());
             let mut text_clip = clip;
             if ctx.text.valid() {
                 let text_size = ctx.text.size();
@@ -4774,7 +4791,7 @@ fn draw_control_content(
             })?;
         }
     }
-    let text_style = node.props.text_style();
+    let text_style = node.props.text_style().with_resolved_align(true);
     let text_clip = if ctx.text.valid()
         && ctx.text.align() == cmd_align
         && (cmd_align == TextAlign::Start || ctx.text.wrap_width() == wrap_w)

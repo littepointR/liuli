@@ -205,7 +205,8 @@ impl Contacts {
     ) -> Result<(), u32> {
         let now = InstantMs(now.0.max(self.last_time.0));
         self.last_time = now;
-        if !matches!(event, Event::CancelContacts) {
+        let cancel_first = matches!(event, Event::Input(input) if input.is_cancel());
+        if !matches!(event, Event::CancelContacts) && !cancel_first {
             ui.tick(now).map_err(|_| 18u32)?;
         }
         match event {
@@ -218,6 +219,9 @@ impl Contacts {
                     _ => {}
                 }
                 ui.handle_input(input, now).map_err(|_| 19u32)?;
+                if cancel_first {
+                    ui.tick(now).map_err(|_| 18u32)?;
+                }
             }
             Event::CancelContacts => {
                 for id in 0..16 {

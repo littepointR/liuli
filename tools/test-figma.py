@@ -95,8 +95,13 @@ def test_tokens_compile_lint_and_diff() -> None:
                 "surface": {"$value": "#161C26"},
                 "text": {"$value": "#F0F4F8"},
                 "accent": {"$value": "#2AA2F8"},
+                "highlight": {"$value": {"colorSpace": "srgb", "components": [1, 0.5, 0]}},
             },
-            "spacing": {"$type": "dimension", "md": {"$value": "12px"}},
+            "spacing": {
+                "$type": "dimension",
+                "md": {"$value": "12px"},
+                "lg": {"$value": {"value": 16, "unit": "px"}},
+            },
         }
         tok_in = d / "tokens.json"
         tok_out = d / "tokens.rs"
@@ -108,6 +113,16 @@ def test_tokens_compile_lint_and_diff() -> None:
         assert "surface_alt: rgb8(42, 52, 68)," in tok_rs, tok_rs
         assert "surface_raised:" in tok_rs and "surface_floating:" in tok_rs, tok_rs
         assert "pub const SPACING_MD: u16 = 12;" in tok_rs
+        assert "pub const COLOR_HIGHLIGHT: Rgb565 = rgb8(255, 128, 0);" in tok_rs
+        assert "pub const SPACING_LG: u16 = 16;" in tok_rs
+
+        tok_in.write_text(json.dumps({
+            "bad_color": {"$type": "color", "$value": "#xyz"},
+            "bad_space": {"$type": "dimension", "$value": {"value": 2, "unit": "rem"}},
+        }), encoding="utf-8")
+        invalid = run_cli("tokens", "--strict", "--input", str(tok_in), "--output", str(tok_out), check=False)
+        assert invalid.returncode == 1 and "bad_color" in invalid.stderr and "bad_space" in invalid.stderr
+        assert tok_out.read_text(encoding="utf-8") == tok_rs
 
         # 2. Figma compile
         fig_in = d / "screen.json"
@@ -120,6 +135,23 @@ def test_tokens_compile_lint_and_diff() -> None:
         assert ".align_cross(Align::Stretch)" in view_rs
         assert "c2.label(Key(3)," in view_rs
         assert "c2.button(Key(4)," in view_rs
+
+        first = {"id": "0:1", "name": "First", "type": "FRAME", "children": []}
+        target = sample_figma_doc()["document"]["children"][0]["children"][0]
+        lookups = [
+            ("DashboardScreen", [[first, target]]),
+            ("1:2", [[first], [target]]),
+        ]
+        multi = d / "multiple-frames.json"
+        for selector, frame_lists in lookups:
+            pages = [{"type": "CANVAS", "children": frames} for frames in frame_lists]
+            doc = {"document": {"type": "DOCUMENT", "children": pages}}
+            multi.write_text(json.dumps(doc), encoding="utf-8")
+            explicit = run_cli("compile", "--input", str(multi), "--frame", selector, "--fn-name", "build_dash")
+            assert explicit.stdout.rstrip() == view_rs.rstrip()
+            lint = run_cli("lint", "--input", str(multi), "--frame", selector, "--json")
+            assert json.loads(lint.stdout)["stats"]["nodes"] == 4
+            assert "// Figma frame: First" in run_cli("compile", "--input", str(multi)).stdout
 
         crate_dir = d / "crate"
         (crate_dir / "src").mkdir(parents=True, exist_ok=True)

@@ -277,6 +277,47 @@ impl App for DragCancelApp {
 }
 
 #[test]
+fn pointer_detach_cancels_drags_and_transforms_and_ignores_other_contacts() {
+    let mut storage = Storage::new();
+    let mut engine = Engine::<DragCancelApp>::new_in_place_with_profile(
+        &mut storage,
+        DragModel::default(),
+        FontSet::single(
+            Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
+                .unwrap(),
+        ),
+        Rect::new(0, 0, 200, 120),
+        InstantMs(0),
+        InputProfile::ENCODER,
+    )
+    .unwrap();
+    let down = |id| RawInput::PointerDown {
+        id: PointerId(id),
+        pos: Point::new(20 * i32::from(id), 40),
+    };
+    for id in [1, 2] {
+        assert!(!engine.handle_input(down(id), InstantMs(1)).unwrap());
+    }
+    assert!(!engine.model().transform_began);
+    engine.set_input_profile(InputProfile::TOUCH_ONLY);
+    engine.handle_input(down(1), InstantMs(2)).unwrap();
+    assert!(engine.model().drag_active);
+    engine.set_input_profile(InputProfile::ENCODER);
+    assert!(engine.model().drag_cancelled);
+    assert!(!engine.model().drag_active);
+    engine.set_input_profile(InputProfile::TOUCH_ONLY);
+    engine.handle_input(down(1), InstantMs(3)).unwrap();
+    engine.handle_input(down(2), InstantMs(4)).unwrap();
+    assert!(engine.model().transform_began);
+    engine.set_input_profile(InputProfile::ENCODER);
+    assert!(engine.model().transform_ended);
+    engine.set_input_profile(InputProfile::TOUCH_ONLY);
+    engine.handle_input(down(1), InstantMs(5)).unwrap();
+    assert!(engine.model().drag_active);
+    assert_eq!(engine.model().drag_ends, 0);
+}
+
+#[test]
 fn multitouch_takeover_sends_pointer_cancel_to_active_custom_drag() {
     let mut storage = Storage::new();
     let mut engine = Engine::<DragCancelApp>::new_in_place_with_profile(
@@ -464,4 +505,90 @@ fn multitouch_second_finger_cancel_emits_unpress_damage() {
         !eng.damage().is_empty(),
         "cancel_active_for_pair must preserve unpress damage"
     );
+}
+
+#[test]
+fn rtl_container_aligns_shaped_labels_to_the_same_edge_for_mixed_paragraphs() {
+    struct Labels;
+    impl App for Labels {
+        type Model = ();
+        type Msg = ();
+        fn on_action(_: &(), _: UiAction) -> Option<()> {
+            None
+        }
+        fn update(_: &mut (), _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn view(_: &()) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .dir(LayoutDir::Rtl)
+                    .bg(Rgb565::new(0, 0, 0)),
+                |root| {
+                    root.column(
+                        Key(4),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Fill(1)),
+                        |column| {
+                            for (key, align) in [(2, TextAlign::Start), (3, TextAlign::End)] {
+                                column.label(
+                                    Key(key),
+                                    NodeProps::new()
+                                        .width(Length::Px(120))
+                                        .height(Length::Content)
+                                        .max_lines(2)
+                                        .text_align(align)
+                                        .fg(Rgb565::new(31, 63, 31))
+                                        .text(TextRef::Static("مرحبا\nक्षि")),
+                                )?;
+                            }
+                            Ok(())
+                        },
+                    )
+                },
+            )
+        }
+    }
+    for band_height in [1, 160] {
+        let mut storage = Storage::new();
+        let mut engine = Engine::<Labels, ShapedFontSet>::new_in_place_with_profile(
+            &mut storage,
+            (),
+            make_shaped_fonts(),
+            Rect::new(0, 0, 120, 160),
+            InstantMs(0),
+            InputProfile::TOUCH_ONLY,
+        )
+        .unwrap();
+        let mut sink = FrameSink::new(120, 160);
+        engine
+            .present(&mut sink, &mut vec![0; 120 * band_height])
+            .unwrap();
+        for key in [2, 3] {
+            let r = engine
+                .active_tree()
+                .node_by_key(Key(key))
+                .unwrap()
+                .layout_rect;
+            for half in 0..2 {
+                let top = r.y as usize + half * r.h as usize / 2;
+                let bottom = r.y as usize + (half + 1) * r.h as usize / 2;
+                let columns: Vec<_> = (0..120)
+                    .filter(|&x| (top..bottom).any(|y| sink.pixels[y * 120 + x] != 0))
+                    .collect();
+                assert!(
+                    !columns.is_empty(),
+                    "missing label {key} line {half}, rect {r:?}"
+                );
+                assert!(
+                    columns
+                        .iter()
+                        .all(|&x| if key == 2 { x >= 60 } else { x < 60 }),
+                    "label {key} line {half} painted at {columns:?}"
+                );
+            }
+        }
+    }
 }

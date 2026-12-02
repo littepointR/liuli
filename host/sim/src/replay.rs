@@ -288,7 +288,7 @@ fn parse_replay_trace_op(
             require_argc(line_no, time_ms, op, args, 0)?;
             Ok(TraceOp::Input(RawInput::Back))
         }
-        "key_down" | "key_up" => {
+        "key_down" | "key_up" | "key_cancel" => {
             require_argc(line_no, time_ms, op, args, 1)?;
             let hk = match args[0] {
                 "activate" => HoldKey::Activate,
@@ -300,10 +300,10 @@ fn parse_replay_trace_op(
                     ));
                 }
             };
-            let inp = if op == "key_down" {
-                RawInput::KeyDown(hk)
-            } else {
-                RawInput::KeyUp(hk)
+            let inp = match op {
+                "key_down" => RawInput::KeyDown(hk),
+                "key_up" => RawInput::KeyUp(hk),
+                _ => RawInput::KeyCancel(hk),
             };
             Ok(TraceOp::Input(inp))
         }

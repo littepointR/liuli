@@ -312,12 +312,12 @@
     }
 
     function cancelAllContactsAndKeys() {
-      for (const pointerId of Array.from(contacts.keys())) {
-        cancelContact(pointerId);
-      }
       if (heldActivateKeys.size > 0) {
         heldActivateKeys.clear();
-        sendInput('key_up', null, null, null, { key: 'activate' });
+        sendInput('key_cancel', null, null, null, { key: 'activate' });
+      }
+      for (const pointerId of Array.from(contacts.keys())) {
+        cancelContact(pointerId);
       }
       if (lastHoverX !== null || lastHoverY !== null) {
         lastHoverX = null;

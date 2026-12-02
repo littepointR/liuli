@@ -3820,6 +3820,14 @@ fn rich_text_wraps_and_truncates_logical_lines() {
         .height,
         two_lines
     );
+    let two = measure(&[TextSpan::new("A\nB")], 80, nowrap);
+    for spans in [
+        [TextSpan::new("A\rB"), TextSpan::new("")],
+        [TextSpan::new("A\r"), TextSpan::new("\nB")],
+        [TextSpan::new("A\r\nB"), TextSpan::new("")],
+    ] {
+        assert_eq!(measure(&spans, 80, nowrap), two);
+    }
     let mut fragments = [TextSpan::new("A"); 32];
     fragments[31] = fragments[31].with_link(17);
     let cell = measure(&fragments[..1], 600, nowrap).width;
@@ -4072,4 +4080,55 @@ fn coincident_range_slider_paints_active_thumb_last() {
         has_focus_px,
         "coincident range_slider with active_thumb == 0 must keep focused thumb border visible"
     );
+}
+
+#[test]
+fn numeric_controls_share_range_endpoints_and_editable_places_across_inputs() {
+    let key = Key(4);
+    let adjust = UiAction {
+        key,
+        kind: ActionKind::Adjust(1),
+    };
+    let activate = UiAction {
+        key,
+        kind: ActionKind::Activate,
+    };
+    let mut spin = SpinBoxState::new(5, 0, 9, 1).with_digit_cursor(0);
+    assert!(!spin.on_action(activate));
+    assert!(spin.on_action(adjust));
+    assert_eq!((spin.cursor_digit, spin.value), (Some(0), 6));
+    let decimal = SpinBoxState::new(5, -9, 9, 1)
+        .with_decimals(2)
+        .with_digit_cursor(8);
+    assert_eq!(decimal.cursor_digit, Some(2));
+    let mut wide = SpinBoxState::new(0, i32::MIN, i32::MAX, 1).with_digit_cursor(9);
+    assert!(wide.on_action(adjust));
+    assert_eq!(wide.value, 1_000_000_000);
+
+    let size = Size::new(116, 32);
+    for (rtl, x) in [(false, 108), (true, 8)] {
+        let mut range = RangeSliderState::new(0, 90, 0, 100, 30).with_rtl(rtl);
+        let down = PointerEvent::new(PointerPhase::Down, Point::new(x, 16), Point::zero(), size);
+        range.on_pointer(size, down);
+        assert_eq!((range.active_thumb, range.high), (1, 100));
+    }
+}
+
+#[test]
+fn empty_drawer_obeys_dismiss_policy() {
+    let overlay = Key(22);
+    for dismiss in [false, true] {
+        let mut drawer = NavigationDrawer::new(80, 200).with_dismiss_on_scrim(dismiss);
+        drawer.set_open(true, InstantMs(0));
+        drawer.handle_action(
+            overlay,
+            &[],
+            UiAction {
+                key: overlay,
+                kind: ActionKind::Dismiss,
+            },
+            InstantMs(1),
+        );
+        assert_eq!(drawer.open, !dismiss);
+    }
 }

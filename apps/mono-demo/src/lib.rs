@@ -857,7 +857,7 @@ impl MonoDemoApp {
             }
             (KEY_NUM_SEG, ActionKind::Activate) => {
                 if m.num_sub == 0 {
-                    m.spin.cycle_digit_cursor(3);
+                    m.spin.cycle_digit_cursor(m.spin.max_power_10());
                 } else {
                     m.ipv4.advance_octet();
                     let _ = m.hex.on_action(UiAction {

@@ -134,7 +134,8 @@ where
             .map_err(|e| e.to_string())?;
         scratch.resize(words, 0);
         let step: Step = Box::new(move |event, now| {
-            if !matches!(event, Event::FirstFrame) {
+            let cancel_first = matches!(event, Event::Input(input) if input.is_cancel());
+            if !matches!(event, Event::FirstFrame) && !cancel_first {
                 engine
                     .tick(now)
                     .map_err(|e| format!("advance: {e:?}, {:?}", engine.build_failure()))?;
@@ -145,6 +146,9 @@ where
                     engine
                         .handle_input(input, now)
                         .map_err(|e| format!("input: {e:?}, {:?}", engine.build_failure()))?;
+                    if cancel_first {
+                        engine.tick(now).map_err(|e| format!("advance: {e:?}"))?;
+                    }
                 }
                 Event::Text(text) => {
                     engine
@@ -288,6 +292,7 @@ fn event(kind: u32, value: i32, x: i32, y: i32, ms: f64) -> Result<f64, String> 
         }
         22 => RawInput::KeyDown(decode_hold_key(value)?),
         23 => RawInput::KeyUp(decode_hold_key(value)?),
+        26 => RawInput::KeyCancel(decode_hold_key(value)?),
         24 => RawInput::PointerWheel {
             pos: Point::new(x, y),
             delta: Point::new(value >> 16, i32::from(value as i16)),
@@ -335,7 +340,7 @@ pub extern "C" fn liuli_web_drop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::cell::RefCell as CoreRefCell;
+    use std::{cell::RefCell, rc::Rc};
 
     struct DummyFont;
     impl liuli::core::layout::TextMeasurer for DummyFont {
@@ -412,17 +417,16 @@ mod tests {
     }
 
     struct WebTestModel {
-        hold_count: u32,
-        text_edits: u32,
+        actions: Rc<RefCell<Vec<ActionKind>>>,
+        text: Rc<RefCell<String>>,
     }
 
     struct WebTestApp;
     impl App for WebTestApp {
         type Model = WebTestModel;
-        type Msg = (u32, u32);
-        fn update(m: &mut WebTestModel, (h, t): (u32, u32), _: InstantMs) -> Change {
-            m.hold_count += h;
-            m.text_edits += t;
+        type Msg = ActionKind;
+        fn update(m: &mut WebTestModel, action: ActionKind, _: InstantMs) -> Change {
+            m.actions.borrow_mut().push(action);
             Change::View
         }
         fn view(_: &WebTestModel) -> impl liuli::scene::Scene {
@@ -443,14 +447,24 @@ mod tests {
                 ),
             )
         }
-        fn on_action(_: &WebTestModel, ev: UiAction) -> Option<(u32, u32)> {
-            (ev.kind == ActionKind::LongPress).then_some((1, 0))
+        fn on_action(_: &WebTestModel, ev: UiAction) -> Option<ActionKind> {
+            (ev.key == Key(2)).then_some(ev.kind)
         }
         fn accepts_text(_: &WebTestModel, key: Key) -> bool {
             key == Key(3)
         }
-        fn on_text(_: &WebTestModel, _: Key, _: TextInput<'_>) -> Option<(u32, u32)> {
-            Some((0, 1))
+        fn update_text(
+            m: &mut WebTestModel,
+            _: Key,
+            input: TextInput<'_>,
+            _: InstantMs,
+        ) -> Option<Change> {
+            if let TextInput::Commit(text) = input {
+                m.text.borrow_mut().push_str(text);
+                Some(Change::View)
+            } else {
+                None
+            }
         }
     }
 
@@ -459,22 +473,22 @@ mod tests {
         STARTED.set(false);
         SESSION.set(None);
 
-        let last_event_input: std::rc::Rc<CoreRefCell<Vec<RawInput>>> = Default::default();
-        let captured = last_event_input.clone();
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        let text = Rc::new(RefCell::new(String::new()));
+        let model = WebTestModel {
+            actions: Rc::clone(&actions),
+            text: Rc::clone(&text),
+        };
 
         let ok = mount(64, 32, move |storage, bounds| {
             let engine = Engine::<WebTestApp, DummyFont>::new_in_place_with_profile(
                 storage,
-                WebTestModel {
-                    hold_count: 0,
-                    text_edits: 0,
-                },
+                model,
                 DummyFont,
                 bounds,
                 InstantMs(0),
                 InputProfile::KEYPAD,
             )?;
-            let _ = &captured;
             Ok::<_, BuildError>(engine)
         });
         assert_eq!(ok, 1);
@@ -486,6 +500,7 @@ mod tests {
         // Opcode 22 KeyDown(Activate) & 23 KeyUp(Activate).
         assert!(liuli_web_event(22, 0, 0, 0, 10.0) != -2.0);
         assert!(liuli_web_event(23, 0, 0, 0, 20.0) != -2.0);
+        assert_eq!(*actions.borrow(), [ActionKind::Activate]);
 
         // Nav Next moves focus to Key(3) (accepts_text=true, needs_hold=false) with valid rect.
         assert!(liuli_web_event(7, 0, 0, 0, 30.0) != -2.0);
@@ -504,6 +519,7 @@ mod tests {
         // Opcode 16 Commit text pulls from host_stub::NEXT_TEXT cleanly.
         host_stub::NEXT_TEXT.with(|c| *c.borrow_mut() = b"ok".to_vec());
         assert!(liuli_web_event(16, 2, 0, 0, 40.0) != -2.0);
+        assert_eq!(text.borrow().as_str(), "ok");
 
         // Opcode 24 PointerWheel with signed negative dx=-2, dy=-3 must succeed.
         let packed = ((-2i32) << 16) | (((-3i16) as u16) as i32);
@@ -515,6 +531,12 @@ mod tests {
         assert_eq!(band_info.2, 128);
         assert_eq!(liuli_web_ime_state(0), 0b01);
 
+        assert!(liuli_web_event(6, 0, 0, 0, 70.0) != -2.0);
+        assert_eq!(liuli_web_ime_state(0), 0b10);
+        assert!(liuli_web_event(22, 0, 0, 0, 80.0) != -2.0);
+        assert!(liuli_web_event(26, 0, 0, 0, 1000.0) != -2.0);
+        assert!(liuli_web_event(23, 0, 0, 0, 1010.0) != -2.0);
+        assert_eq!(*actions.borrow(), [ActionKind::Activate]);
         liuli_web_drop();
         assert_eq!(liuli_web_ime_state(0), 0);
         STARTED.set(false);

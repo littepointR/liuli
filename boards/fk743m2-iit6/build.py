@@ -118,8 +118,8 @@ def main():
                     ev = "Some(RawInput::Back)"
                 elif k == "adjust":
                     ev = f"Some(RawInput::Adjust({int(fields['v'])}))"
-                elif k in ("key_down", "key_up"):
-                    var = "KeyDown" if k == "key_down" else "KeyUp"
+                elif k in ("key_down", "key_up", "key_cancel"):
+                    var = {"key_down": "KeyDown", "key_up": "KeyUp", "key_cancel": "KeyCancel"}[k]
                     hk = hold_map[fields.get("key", "activate")]
                     ev = f"Some(RawInput::{var}(HoldKey::{hk}))"
                 elif k == "wheel":

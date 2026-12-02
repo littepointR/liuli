@@ -618,7 +618,7 @@ fn reconcile_prepare<M: TextMeasurer>(
                 {
                     tm
                 } else {
-                    measurer.measure(
+                    measurer.measure_with_resolved_align(
                         new_text,
                         crate::layout::TextMeasureSpec::new(eff_font, wrap_w)
                             .max_lines(eff_max_lines)
@@ -627,6 +627,8 @@ fn reconcile_prepare<M: TextMeasurer>(
                             .wrap(np.wrap())
                             .letter_spacing(np.letter_spacing)
                             .line_spacing(np.line_spacing),
+                        (node.kind == NodeKind::Label && np.is_rtl())
+                            || matches!(node.kind, NodeKind::Button | NodeKind::Tab),
                     )
                 };
                 let fixed_width_label = node.kind == NodeKind::Label

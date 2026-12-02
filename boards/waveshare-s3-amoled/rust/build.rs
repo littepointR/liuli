@@ -53,11 +53,11 @@ fn main() {
                             let v: i16 = fields["v"].parse().unwrap();
                             format!("Some(RawInput::Adjust({v}))")
                         }
-                        "key_down" | "key_up" => {
-                            let var = if fields["kind"] == "key_down" {
-                                "KeyDown"
-                            } else {
-                                "KeyUp"
+                        "key_down" | "key_up" | "key_cancel" => {
+                            let var = match fields["kind"] {
+                                "key_down" => "KeyDown",
+                                "key_up" => "KeyUp",
+                                _ => "KeyCancel",
                             };
                             let hk = match fields.get("key").copied().unwrap_or("activate") {
                                 "activate" => "HoldKey::Activate",
@@ -76,7 +76,9 @@ fn main() {
                             let y: i32 = fields["y"].parse().unwrap();
                             let dx: i32 = fields.get("dx").copied().unwrap_or("0").parse().unwrap();
                             let dy: i32 = fields.get("dy").copied().unwrap_or("0").parse().unwrap();
-                            format!("Some(RawInput::PointerWheel{{pos:Point::new({x},{y}),delta:Point::new({dx},{dy})}})")
+                            format!(
+                                "Some(RawInput::PointerWheel{{pos:Point::new({x},{y}),delta:Point::new({dx},{dy})}})"
+                            )
                         }
                         other => {
                             let id: u8 = fields["v"].parse().expect("touch point ID");

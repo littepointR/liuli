@@ -887,6 +887,19 @@ pub trait FontProvider {
     ) -> Option<Result<liuli_core::layout::TextMeasureOut, Self::Error>> {
         None
     }
+
+    /// A resolved alignment uses physical edges independent of each paragraph's direction.
+    fn visit_shaped_events_with_resolved_align(
+        &self,
+        slot: FontId,
+        text: &str,
+        opts: crate::layout::TextLayoutOptions,
+        style: crate::layout::ProviderLayoutStyle,
+        _resolved: bool,
+        on_event: &mut dyn FnMut(crate::layout::ProviderLayoutEvent),
+    ) -> Option<Result<liuli_core::layout::TextMeasureOut, Self::Error>> {
+        self.visit_shaped_events(slot, text, opts, style, on_event)
+    }
 }
 
 #[inline]

@@ -4,6 +4,41 @@ use liuli_sim::preview::replay_trace;
 use liuli_sim::session::AppSession;
 
 #[test]
+fn resized_alarm_list_mounts_and_opens_the_same_rows_as_a_fresh_list() {
+    let run = |initial_height, final_height, y| {
+        let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();
+        let mut storage = Box::new(Storage::new());
+        let mut app = AppSession::<AlarmApp<LIST_VIEWPORT>>::new(
+            &mut storage,
+            Model::new(initial_height as u16),
+            FontSet::single(font),
+            Size::new(240, initial_height),
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        app.resize(InstantMs(10), 240, final_height, true).unwrap();
+        let tree = app.engine().active_tree();
+        let geometry = (
+            tree.active_count,
+            tree.node_by_key(Key(10)).unwrap().layout_rect,
+        );
+        let pos = Point::new(120, y);
+        let id = PointerId(1);
+        app.step(InstantMs(20), Some(RawInput::PointerDown { id, pos }), true)
+            .unwrap();
+        app.step(InstantMs(30), Some(RawInput::PointerUp { id, pos }), true)
+            .unwrap();
+        (geometry, app.engine().model().routes.current())
+    };
+    for (from, to, y, record) in [(160, 536, 400, 11), (536, 160, 145, 3)] {
+        let resized = run(from, to, y);
+        assert_eq!(resized, run(to, to, y));
+        assert_eq!(resized.1, Page::Detail(record));
+    }
+}
+
+#[test]
 fn virtual_list_tracks_inertia_and_stops_on_touch_hold_reverse_and_cancel() {
     let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();
     let mut storage = Storage::new();

@@ -11,8 +11,8 @@ use liuli_core::view::{
 use liuli_text::{
     FontProvider, FontSet, GlyphEncoding, GlyphFormat, LineDecor, ProviderLayoutEvent,
     ProviderLayoutStyle, TextLayoutOptions, a2_pixel, blend_rgb565_a4_u16, blend_rgb565_a8_u16,
-    blend_rgb565_lcd_a4_u16, gamma_remap_a4, gamma_remap_a8, lcd_rgb_pixel,
-    visit_layout_events_provider,
+    blend_rgb565_lcd_a4_u16, gamma_remap_a4, gamma_remap_a8,
+    layout::visit_layout_events_with_resolved_align, lcd_rgb_pixel,
 };
 
 use crate::band::BandTarget;
@@ -339,7 +339,7 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
         let subpixel = style.subpixel();
         let mut resource_error: Option<Self::Error> = None;
 
-        visit_layout_events_provider(
+        visit_layout_events_with_resolved_align(
             self.fonts,
             font_id,
             s,
@@ -356,6 +356,7 @@ impl<F: FontProvider> BandTextSource for ProviderTextSource<'_, F> {
                 vis_y,
                 ellipsis_mode: Some(ellipsis),
             },
+            style.resolved_align(),
             |ev| match ev {
                 ProviderLayoutEvent::Glyph(pg) => {
                     if resource_error.is_some() {

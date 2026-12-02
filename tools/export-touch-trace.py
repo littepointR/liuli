@@ -23,7 +23,7 @@ def export(lines, output):
         r"wheel&x=-?\d+&y=-?\d+(?:&dx=-?\d+)?(?:&dy=-?\d+)?|"
         r"next|prev|nav_up|nav_down|nav_left|nav_right|activate|back|"
         r"adjust&v=-?\d+|"
-        r"(?:key_down|key_up)&key=(?:activate|adjust_prev|adjust_next)|"
+        r"(?:key_down|key_up|key_cancel)&key=(?:activate|adjust_prev|adjust_next)|"
         r"focused_pressed&v=[01]|"
         r"resize&x=\d+&y=\d+|"
         r"profile&v=\d+"

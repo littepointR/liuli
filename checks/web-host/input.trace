@@ -1,5 +1,7 @@
 liuli-trace 1
 650 kind=next
+655 kind=key_down&key=activate
+675 kind=key_cancel&key=activate
 680 kind=activate
 700 kind=back
 800 kind=down&v=0&x=100&y=85

@@ -175,6 +175,21 @@ pub fn rich_text(
     height: u16,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    rich_text_with_input(ui, key, width, height, InputSpec::READ_ONLY, theme)
+}
+
+/// Declare rich text with an explicit input role. Use [`InputSpec::PAN_X`] for pointer
+/// link hits inside a vertical scroll view. A focusable role also lets the application
+/// handle activation from keys or a rotary button.
+#[track_caller]
+pub fn rich_text_with_input(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    width: Length,
+    height: u16,
+    input: InputSpec,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
     let theme = theme.borrow();
     let h = if height == 0 {
         Length::Content
@@ -186,6 +201,7 @@ pub fn rich_text(
         NodeProps::new()
             .width(width)
             .height(h)
+            .input(input)
             .fg(theme.text)
             .accent(theme.accent)
             .font(theme.font())
@@ -405,19 +421,48 @@ fn fitting_prefix(text: &str, font: FontId, budget: u32, m: &impl RichMetrics) -
     lo
 }
 
-fn word_boundary(text: &str, prefix: usize) -> usize {
+fn word_boundary(
+    spans: &[TextSpan<'_>],
+    piece: LinePiece,
+    prefix: usize,
+    first_piece: bool,
+) -> Option<usize> {
+    let span = spans[piece.span_idx];
+    let text = &span.text[piece.b_start..];
     for (start, ch) in text[..prefix].char_indices().rev() {
         let end = start + ch.len_utf8();
-        let prev = text[..start].chars().next_back();
-        let cjk_ok = is_cjk_char(ch)
-            && !no_line_start(ch)
-            && prev.is_none_or(|p| !no_line_end(p) && p != ' ' && p != '\t');
-        let next_no_start = text[end..].chars().next().is_some_and(no_line_start);
-        if matches!(ch, ' ' | '\t' | '-' | '/') || (cjk_ok && !next_no_start) {
-            return end;
+        if matches!(ch, ' ' | '\t' | '-' | '/') {
+            return Some(end);
+        }
+        if is_cjk_char(ch) && !no_line_start(ch) {
+            let prev = text[..start].chars().next_back().or_else(|| {
+                if first_piece || span.icon != IconKind::None {
+                    return None;
+                }
+                spans[..piece.span_idx].iter().rev().find_map(|s| {
+                    s.text
+                        .chars()
+                        .next_back()
+                        .or((s.icon != IconKind::None).then_some(' '))
+                })
+            });
+            let next = text[end..].chars().next().or_else(|| {
+                spans[piece.span_idx + 1..].iter().find_map(|s| {
+                    if s.icon != IconKind::None {
+                        Some(' ')
+                    } else {
+                        s.text.chars().next()
+                    }
+                })
+            });
+            if prev.is_none_or(|c| !no_line_end(c) && !matches!(c, ' ' | '\t'))
+                && next.is_none_or(|c| !no_line_start(c))
+            {
+                return Some(end);
+            }
         }
     }
-    prefix
+    None
 }
 
 #[derive(Clone, Copy, Default)]
@@ -445,21 +490,33 @@ impl RichCursor {
     fn at_newline(&self, spans: &[TextSpan<'_>]) -> bool {
         spans.get(self.span_idx).is_some_and(|span| {
             (self.icon_done || span.icon == IconKind::None)
-                && span.text.as_bytes().get(self.byte_off) == Some(&b'\n')
+                && matches!(span.text.as_bytes().get(self.byte_off), Some(b'\r' | b'\n'))
         })
     }
 
     fn consume_newline(&mut self, spans: &[TextSpan<'_>]) {
+        let cr = spans[self.span_idx].text.as_bytes()[self.byte_off] == b'\r';
         self.byte_off += 1;
         self.line_end = None;
         self.skip_exhausted(spans);
+        if cr
+            && spans.get(self.span_idx).is_some_and(|span| {
+                (self.icon_done || span.icon == IconKind::None)
+                    && span.text.as_bytes().get(self.byte_off) == Some(&b'\n')
+            })
+        {
+            self.byte_off += 1;
+            self.skip_exhausted(spans);
+        }
     }
 
     fn text_to_newline<'a>(&mut self, text: &'a str) -> &'a str {
         let start = self.byte_off;
-        let end = self
-            .line_end
-            .get_or_insert_with(|| text[start..].find('\n').map_or(text.len(), |i| start + i));
+        let end = self.line_end.get_or_insert_with(|| {
+            text[start..]
+                .find(['\r', '\n'])
+                .map_or(text.len(), |i| start + i)
+        });
         &text[start..*end]
     }
 
@@ -510,6 +567,9 @@ struct PieceScanner {
     last_span: Option<usize>,
     done: bool,
     clipped: bool,
+    // A legal word boundary can fall inside a previous styled piece.
+    word_stop: Option<(usize, usize)>,
+    needs_previous_break: bool,
 }
 
 impl PieceScanner {
@@ -571,13 +631,21 @@ impl PieceScanner {
                 self.finish_overflow(layout);
             }
         } else {
-            let text = self.cursor.text_to_newline(span.text);
+            let mut text = self.cursor.text_to_newline(span.text);
+            if let Some((idx, end)) = self.word_stop
+                && idx == piece.span_idx
+            {
+                text = &text[..end - piece.b_start];
+            }
             piece.is_pill = span.bg.is_some() || span.border.is_some();
             let pad = if piece.is_pill { 8 } else { 0 };
             let fit = fitting_prefix(text, font, available.saturating_sub(pad), m);
             let overflow = fit < text.len() || available < pad;
             let mut end = if fit < text.len() && layout.opts.wrap == WrapMode::Word {
-                word_boundary(text, fit)
+                word_boundary(spans, piece, fit, self.count == 0).unwrap_or_else(|| {
+                    self.needs_previous_break = self.count > 0;
+                    fit
+                })
             } else {
                 fit
             };
@@ -602,6 +670,9 @@ impl PieceScanner {
                 piece.height = piece.height.saturating_add(2);
             }
         }
+        if self.word_stop == Some((piece.span_idx, piece.b_start + piece.b_len)) {
+            self.finish_overflow(layout);
+        }
         self.count += 1;
         self.width += piece.width;
         self.descent = self
@@ -622,6 +693,7 @@ struct LineMarker {
 
 struct RichLine {
     start: RichCursor,
+    word_stop: Option<(usize, usize)>,
     count: usize,
     width: u32,
     height: u32,
@@ -634,7 +706,10 @@ impl RichLine {
     // Measure first, then replay the pieces to position them after alignment/truncation.
     // Storage is constant even when every character is a different styled span.
     fn pieces(&self) -> PieceScanner {
-        PieceScanner::from(self.start)
+        PieceScanner {
+            word_stop: self.word_stop,
+            ..PieceScanner::from(self.start)
+        }
     }
 
     fn next_piece(
@@ -719,6 +794,28 @@ impl RichLines {
     fn scan(layout: &RichLayout<'_>, start: RichCursor, m: &impl RichMetrics) -> PieceScanner {
         let mut scan = PieceScanner::from(start);
         while scan.next(layout, m).is_some() {}
+        if scan.needs_previous_break {
+            // The overflowing fragment begins mid-word. Find the last break in the
+            // visible pieces, then measure exactly that prefix (including its fonts).
+            let mut pieces = PieceScanner::from(start);
+            let mut stop = None;
+            while let Some(piece) = pieces.next(layout, m) {
+                if piece.is_icon {
+                    stop = Some((piece.span_idx, 0));
+                } else if let Some(end) =
+                    word_boundary(layout.spans, piece, piece.b_len, pieces.count == 1)
+                {
+                    stop = Some((piece.span_idx, piece.b_start + end));
+                }
+            }
+            if stop.is_some() {
+                scan = PieceScanner {
+                    word_stop: stop,
+                    ..PieceScanner::from(start)
+                };
+                while scan.next(layout, m).is_some() {}
+            }
+        }
         scan.cursor.skip_exhausted(layout.spans);
         if scan.count == 0 {
             scan.ascent = m.ascent(layout.font);
@@ -751,6 +848,7 @@ impl RichLines {
             .saturating_add(u32::from(layout.opts.line_gap));
         let mut line = RichLine {
             start,
+            word_stop: scan.word_stop,
             count: scan.count,
             width: scan.width,
             height: scan.height(),

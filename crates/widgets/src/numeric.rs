@@ -54,6 +54,17 @@ pub fn format_fixed_decimal<'a>(
     prefix: &str,
     suffix: &str,
 ) -> &'a str {
+    format_decimal_digits(out, value, decimals, prefix, suffix, 1)
+}
+
+fn format_decimal_digits<'a>(
+    out: &'a mut [u8],
+    value: i32,
+    decimals: u8,
+    prefix: &str,
+    suffix: &str,
+    integer_digits: usize,
+) -> &'a str {
     let mut pos = 0usize;
     push_str_utf8(out, &mut pos, prefix);
     let neg = value < 0;
@@ -63,7 +74,7 @@ pub fn format_fixed_decimal<'a>(
     }
     let dec = decimals.min(4);
     if dec == 0 {
-        push_u32_dec(out, &mut pos, abs_val, 1);
+        push_u32_dec(out, &mut pos, abs_val, integer_digits);
     } else {
         let mut scale = 1u32;
         for _ in 0..dec {
@@ -71,7 +82,7 @@ pub fn format_fixed_decimal<'a>(
         }
         let whole = abs_val / scale;
         let frac = abs_val % scale;
-        push_u32_dec(out, &mut pos, whole, 1);
+        push_u32_dec(out, &mut pos, whole, integer_digits);
         push_bytes(out, &mut pos, b".");
         push_u32_dec(out, &mut pos, frac, usize::from(dec));
     }
@@ -203,7 +214,12 @@ impl SpinBoxState {
 
     #[inline]
     pub const fn with_digit_cursor(mut self, place_power10: u8) -> Self {
-        self.cursor_digit = Some(if place_power10 > 6 { 6 } else { place_power10 });
+        let top = self.max_power_10();
+        self.cursor_digit = Some(if place_power10 > top {
+            top
+        } else {
+            place_power10
+        });
         self
     }
 
@@ -241,14 +257,11 @@ impl SpinBoxState {
         let a = self.min.unsigned_abs();
         let b = self.max.unsigned_abs();
         let mag = if a > b { a } else { b };
-        if mag >= 1_000_000 {
-            6
-        } else if mag >= 100_000 {
-            5
-        } else if mag >= 10_000 {
-            4
+        let power = if mag == 0 { 0 } else { mag.ilog10() } as u8;
+        if self.decimals > power {
+            self.decimals
         } else {
-            3
+            power
         }
     }
 
@@ -267,7 +280,7 @@ impl SpinBoxState {
     fn effective_step(&self) -> i64 {
         if let Some(pow) = self.cursor_digit {
             let mut s = 1i64;
-            for _ in 0..pow.min(6) {
+            for _ in 0..pow.min(9) {
                 s *= 10;
             }
             s
@@ -302,9 +315,12 @@ impl SpinBoxState {
     }
 
     pub fn cycle_digit_cursor(&mut self, max_power: u8) -> bool {
-        let top = max_power.clamp(1, 6);
+        let top = max_power.min(self.max_power_10());
         let cur = self.cursor_digit.unwrap_or(0);
-        let next = if cur == 0 { top } else { cur - 1 };
+        let next = if cur == 0 || cur > top { top } else { cur - 1 };
+        if self.cursor_digit == Some(next) {
+            return false;
+        }
         self.cursor_digit = Some(next);
         self.rev = self.rev.wrapping_add(1).max(1);
         true
@@ -518,12 +534,18 @@ pub fn paint_spin_box(
     let center_x = (btn_w as i32) + 2;
     let center_w = sz.width.saturating_sub(btn_w * 2 + 4);
     let mut txt_buf = [0u8; 32];
-    let text = format_fixed_decimal(
+    let text = format_decimal_digits(
         &mut txt_buf,
         state.value,
         state.decimals,
         state.prefix,
         state.suffix,
+        usize::from(
+            state
+                .cursor_digit
+                .unwrap_or(0)
+                .saturating_sub(state.decimals),
+        ) + 1,
     );
     let mono = canvas.is_monochrome();
     let highlight = paint_state.editing && (mono || state.cursor_digit.is_some());
@@ -1663,9 +1685,7 @@ impl RangeSliderState {
             };
             let raw = i32::from(min)
                 + ((clamped_x.min(u16::MAX as u32) * span + track_wu / 2) / track_wu) as i32;
-            let step = i32::from(step.max(1));
-            let snapped = i32::from(min) + (((raw - i32::from(min)) + step / 2) / step) * step;
-            snapped.clamp(i32::from(min), i32::from(max)) as i16
+            liuli::core::input::snap_stepped_value(min, max, step, raw as i16)
         };
         let x_of = |v: i16| -> i32 {
             let rel = (i32::from(v.clamp(min, max)) - i32::from(min)) as u32;

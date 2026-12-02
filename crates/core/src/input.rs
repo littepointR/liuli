@@ -456,12 +456,38 @@ pub enum RawInput {
     Back,
     KeyDown(HoldKey),
     KeyUp(HoldKey),
-    PointerDown { id: PointerId, pos: Point },
-    PointerMove { id: PointerId, pos: Point },
-    PointerUp { id: PointerId, pos: Point },
-    PointerCancel { id: PointerId },
-    PointerHover { id: PointerId, pos: Point },
-    PointerWheel { pos: Point, delta: Point },
+    /// The host lost this held key. Stop feedback and repeat without a release action.
+    KeyCancel(HoldKey),
+    PointerDown {
+        id: PointerId,
+        pos: Point,
+    },
+    PointerMove {
+        id: PointerId,
+        pos: Point,
+    },
+    PointerUp {
+        id: PointerId,
+        pos: Point,
+    },
+    PointerCancel {
+        id: PointerId,
+    },
+    PointerHover {
+        id: PointerId,
+        pos: Point,
+    },
+    PointerWheel {
+        pos: Point,
+        delta: Point,
+    },
+}
+
+impl RawInput {
+    /// Dispatch cancellations before sampling hold deadlines at the same timestamp.
+    pub const fn is_cancel(self) -> bool {
+        matches!(self, Self::KeyCancel(_) | Self::PointerCancel { .. })
+    }
 }
 
 /// A timestamped contact transition, clock advance, or recovery barrier.

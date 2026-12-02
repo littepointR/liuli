@@ -101,7 +101,7 @@ python boards/nucleo-u545re-q/verify.py --production --serial SERIAL --elf board
 
 ## 全控件单色保留树演示（`mono-showcase`）
 
-在保持默认 `--bin oled` 固件（通过 `build.rs` 使用 `oled-memory.x` 约束在 `32 KiB Flash / 6 KiB RAM`）零变化的同时，板级包提供 `--features showcase --bin mono-showcase`，使用器件完整的 `512 KiB Flash / 128 KiB RAM` 运行无堆全控件保留树示例 `apps/mono-demo`（静态规划容量为 `57` 节点、`10` 层深度、`33` 文本槽位）：
+板级包提供 `--features showcase --bin mono-showcase`，使用器件完整的 `512 KiB Flash / 128 KiB RAM` 运行无堆全控件保留树示例 `apps/mono-demo`。构建时，规划器输出当前版本的节点数、深度与文本槽位。
 
 - **7 个交互分区（`CTL` / `SEL` / `NUM` / `CLK` / `TXT` / `VIS` / `NAV`）**：涵盖基础按钮/开关/复选/进度条、单选/列表/下拉与虚拟滚动、微数字/步进/滑块/旋钮与单位展示、日期选择/时间选择/模拟表盘与秒表、软键盘与只读/富文本编辑反馈、柱状图/折线图/饼图/仪表盘与表格数据展示，以及 HMI 状态栏/指令网格/虚拟菜单/告警条/抽屉导航。
 - **单键物理交互与 U545 动效**：单键 `B1`（`PC13`）经 `Engine::set_focused_pressed` 驱动实时按压内缩与 `U545` 异速双缘弹簧游标/`IndicatorShape::Invert` 反白滑移；短按（`< 0.6 s`）在页内移焦，中按（`0.6–2 s`）激活或切换当前控件编辑态，长按（`≥ 2 s`）退出编辑/返回顶部标签栏或切往下一页；同时支持桌面端与 `240×160` 宽视口自适应排版。
@@ -109,16 +109,22 @@ python boards/nucleo-u545re-q/verify.py --production --serial SERIAL --elf board
 ### 构建、参考生成与实板校验命令
 
 ```bash
-# 生成 28 帧基准参考画面（10 个 B1 停稳/按键检查点 + 18 个连续运动/长按/内缩检查点）
-cargo run --manifest-path boards/nucleo-u545re-q/Cargo.toml --features showcase --example showcase_reference
+# 从仓库或离线 SDK 根目录生成 10 个 B1 检查点和 18 个运动检查点
+cargo run --manifest-path boards/nucleo-u545re-q/Cargo.toml --offline --locked --release --features showcase --example showcase_reference -- target/u545-showcase-reference
 
-# 构建日常与诊断版固件并生成 HEX
-python tools/build-ui.py --app apps/mono-demo/Cargo.toml --firmware boards/nucleo-u545re-q/Cargo.toml -- --target thumbv8m.main-none-eabi --release --features showcase --bin mono-showcase
-python tools/build-ui.py --app apps/mono-demo/Cargo.toml --firmware boards/nucleo-u545re-q/Cargo.toml -- --target thumbv8m.main-none-eabi --release --features "showcase,diagnostics" --bin mono-showcase
+# 构建两种配置，各自保留用于核对 Flash 的 ELF
+python tools/build-ui.py --offline --locked --app apps/mono-demo/Cargo.toml --firmware boards/nucleo-u545re-q/Cargo.toml -- --target-dir target/diagnostics --target thumbv8m.main-none-eabi --release --features showcase,diagnostics --bin mono-showcase
+python tools/build-ui.py --offline --locked --app apps/mono-demo/Cargo.toml --firmware boards/nucleo-u545re-q/Cargo.toml -- --target-dir target/production --target thumbv8m.main-none-eabi --release --features showcase --bin mono-showcase
 
-# 实板验证（诊断版含 I2C OLED 总线核对与动画帧检验；日常版校验 PC13 硬件弱上下拉）
-python boards/nucleo-u545re-q/verify_showcase.py --cli "<STM32_Programmer_CLI>" --serial <STLINK_SN> --elf boards/nucleo-u545re-q/target/thumbv8m.main-none-eabi/release/mono-showcase --reference target/u545-showcase-reference --require-i2c
-python boards/nucleo-u545re-q/verify_showcase.py --cli "<STM32_Programmer_CLI>" --serial <STLINK_SN> --elf boards/nucleo-u545re-q/target/thumbv8m.main-none-eabi/release/mono-showcase --reference target/u545-showcase-reference --production
+# 将 SERIAL 替换为本板探头序列号。先写入诊断固件，核对 I²C 提交与动画帧
+llvm-objcopy -O ihex boards/nucleo-u545re-q/target/diagnostics/thumbv8m.main-none-eabi/release/mono-showcase target/u545-diagnostics.hex
+STM32_Programmer_CLI -c port=SWD sn=SERIAL mode=UR reset=HWrst -d target/u545-diagnostics.hex -v -rst
+python boards/nucleo-u545re-q/verify_showcase.py --serial SERIAL --elf boards/nucleo-u545re-q/target/diagnostics/thumbv8m.main-none-eabi/release/mono-showcase --reference target/u545-showcase-reference --require-i2c
+
+# 写入日常固件，再校验 PC13 的按键输入
+llvm-objcopy -O ihex boards/nucleo-u545re-q/target/production/thumbv8m.main-none-eabi/release/mono-showcase target/u545-production.hex
+STM32_Programmer_CLI -c port=SWD sn=SERIAL mode=UR reset=HWrst -d target/u545-production.hex -v -rst
+python boards/nucleo-u545re-q/verify_showcase.py --serial SERIAL --elf boards/nucleo-u545re-q/target/production/thumbv8m.main-none-eabi/release/mono-showcase --reference target/u545-showcase-reference --production
 ```
 
 ### 实板复测记录 · 2026-11-30（经特性拆包、`Storage` 紧凑化与 160 MHz + 1 MHz FM+ 优化后）

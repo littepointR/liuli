@@ -74,6 +74,14 @@ impl<A: App, F: TextMeasurer> TextMeasurer for AppMeasure<'_, A, F> {
     ) -> liuli_core::layout::TextMeasureOut {
         self.0.measure(text, spec)
     }
+    fn measure_with_resolved_align(
+        &self,
+        text: &str,
+        spec: liuli_core::layout::TextMeasureSpec,
+        resolved: bool,
+    ) -> liuli_core::layout::TextMeasureOut {
+        self.0.measure_with_resolved_align(text, spec, resolved)
+    }
 }
 
 struct FontsOnlyMeasure<'a, F>(&'a F);
@@ -90,6 +98,14 @@ impl<F: TextMeasurer> TextMeasurer for FontsOnlyMeasure<'_, F> {
         spec: liuli_core::layout::TextMeasureSpec,
     ) -> liuli_core::layout::TextMeasureOut {
         self.0.measure(text, spec)
+    }
+    fn measure_with_resolved_align(
+        &self,
+        text: &str,
+        spec: liuli_core::layout::TextMeasureSpec,
+        resolved: bool,
+    ) -> liuli_core::layout::TextMeasureOut {
+        self.0.measure_with_resolved_align(text, spec, resolved)
     }
 }
 
@@ -368,34 +384,110 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.input_profile
     }
 
-    /// Update the active board/host [`InputProfile`] at runtime.
+    /// Best-effort profile change at the current engine time.
     pub fn set_input_profile(&mut self, profile: InputProfile) {
-        self.input_profile = profile;
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let tree = &self.storage.trees[active_t_idx];
-        if !profile.focus_nav {
-            if let Some(slot) = self.storage.focus.focused_slot(tree)
-                && self.storage.focus.ring_visible
-            {
-                self.storage
-                    .damage
-                    .add(tree.screen_visible_rect(slot), self.screen);
+        let _ = self.try_set_input_profile(profile, self.storage.clock.last().unwrap_or_default());
+    }
+
+    /// Update the board/host input profile, cancelling interactions from detached devices.
+    pub fn try_set_input_profile(
+        &mut self,
+        profile: InputProfile,
+        now: InstantMs,
+    ) -> Result<(), TransactionError<()>> {
+        if self.is_dma_busy() {
+            return Err(TransactionError::Busy(()));
+        }
+        self.storage.clock.advance_to(now)?;
+        let detach_pointer = self.input_profile.pointer && !profile.pointer;
+        let detach_keys = self.input_profile.focus_nav && !profile.focus_nav;
+        let cancel = |this: &mut Self, input| {
+            this.try_dispatch(input, now, false)
+                .map_err(|err| match err {
+                    TransactionError::Build(err) => TransactionError::Build(err),
+                    TransactionError::Busy(_) => TransactionError::Busy(()),
+                    TransactionError::WentBackwards => TransactionError::WentBackwards,
+                })
+        };
+        if detach_pointer {
+            if let Some(id) = self.storage.pointer_state().active_id() {
+                cancel(self, RawInput::PointerCancel { id })?;
             }
+            #[cfg(all(feature = "multitouch", liuli_pointer))]
+            {
+                let gesture = self.pair.cancel();
+                // After detach neither the remaining releases nor their contact IDs are guaranteed.
+                self.pair.reset();
+                if let liuli_enhanced::gestures::Delivery::Gesture(id, event) = gesture
+                    && let Some(node) = self.active_tree().node_by_id(id)
+                    && let Some(msg) = A::on_transform(&self.model, node.key, event)
+                    && A::update(&mut self.model, msg, now) == Change::View
+                {
+                    self.commit_view_inner(now)?;
+                }
+            }
+        }
+        if detach_keys {
+            cancel(
+                self,
+                RawInput::KeyCancel(liuli_core::input::HoldKey::Activate),
+            )?;
+        }
+        let active_t_idx = self.storage.active_tree_idx as usize;
+        let tree = &mut self.storage.trees[active_t_idx];
+        let previous_focus = self.storage.focus;
+        #[cfg(liuli_pointer)]
+        let previous_pointer = self.storage.pointer;
+        self.storage.cand_damage.clear();
+        #[cfg(liuli_pointer)]
+        if detach_pointer {
+            self.storage
+                .pointer
+                .clear(tree, &mut self.storage.cand_damage, self.screen);
+        }
+        if !profile.focus_nav {
             self.storage.focus.ring_visible = false;
             self.storage.focus.editing = false;
             self.storage.focus.edit_segment = 0;
             self.storage.focus.prune_invalid_without_alloc(tree);
         } else {
             self.storage.focus.ensure_valid(tree);
-            if profile.initial_focus_ring && !self.storage.focus.ring_visible {
+            if profile.initial_focus_ring {
                 self.storage.focus.ring_visible = true;
-                if let Some(slot) = self.storage.focus.focused_slot(tree) {
-                    self.storage
-                        .damage
-                        .add(tree.screen_visible_rect(slot), self.screen);
-                }
             }
         }
+        if previous_focus != self.storage.focus {
+            for slot in [
+                previous_focus.focused_slot(tree),
+                self.storage.focus.focused_slot(tree),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                self.storage
+                    .cand_damage
+                    .add(tree.screen_visible_rect(slot), self.screen);
+            }
+        }
+        if !self.storage.cand_damage.is_empty()
+            && let Err(err) = self.commit_commands(true, Some(now))
+        {
+            self.storage.focus = previous_focus;
+            #[cfg(liuli_pointer)]
+            {
+                self.storage.pointer = previous_pointer;
+            }
+            return Err(TransactionError::Build(err));
+        }
+        self.input_profile = profile;
+        #[cfg(liuli_repeat)]
+        if self.storage.repeat.source == RepeatSource::Key
+            && self.storage.repeat.hold_key != HoldKey::Activate
+            && (detach_keys || !profile.auto_repeat_editable)
+        {
+            self.storage.repeat.clear();
+        }
+        Ok(())
     }
 
     #[inline]
@@ -1859,7 +1951,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::WentBackwards);
         }
 
-        if !liuli_core::capacity::POINTER
+        if (!liuli_core::capacity::POINTER || !self.input_profile.pointer)
             && matches!(
                 input,
                 RawInput::PointerDown { .. }
@@ -2186,7 +2278,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     }
                 }
             }
-            RawInput::KeyUp(hold_key) => {
+            RawInput::KeyUp(hold_key) | RawInput::KeyCancel(hold_key) => {
                 if self.storage.repeat.source == RepeatSource::Key
                     && self.storage.repeat.hold_key == hold_key
                 {
@@ -3290,6 +3382,47 @@ mod tests {
         assert!(tree_after.nodes[btn_slot].pressed);
         assert_eq!(tree_after.nodes[scroll_slot].scroll_y, saved_scroll_y);
         assert_eq!(tree_after.nodes[btn_slot].layout_rect, saved_btn_rect);
+    }
+
+    #[test]
+    fn failed_profile_repaint_preserves_the_current_profile_and_can_retry() {
+        use liuli_core::input::InputProfile;
+        let mut storage = Storage::new();
+        let mut engine = Engine::<RollApp>::new_in_place(
+            &mut storage,
+            RollModel {
+                checked: false,
+                fail_paint: false,
+            },
+            Lf4Font::from_bytes(SETTINGS_LF4).unwrap(),
+            Rect::new(0, 0, 120, 60),
+            InstantMs(0),
+        )
+        .unwrap();
+        let previous = (
+            engine.input_profile(),
+            *engine.focus(),
+            engine.scene_version(),
+        );
+        engine.try_with_model(|m| m.fail_paint = true).unwrap();
+        assert_eq!(
+            engine.try_set_input_profile(InputProfile::ENCODER, InstantMs(1)),
+            Err(TransactionError::Build(BuildError::Commands))
+        );
+        assert_eq!(
+            (
+                engine.input_profile(),
+                *engine.focus(),
+                engine.scene_version()
+            ),
+            previous
+        );
+        engine.try_with_model(|m| m.fail_paint = false).unwrap();
+        engine
+            .try_set_input_profile(InputProfile::ENCODER, InstantMs(2))
+            .unwrap();
+        assert_eq!(engine.input_profile(), InputProfile::ENCODER);
+        assert!(engine.focus().ring_visible);
     }
 
     #[test]

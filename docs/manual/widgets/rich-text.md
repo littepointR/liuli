@@ -14,7 +14,7 @@
 
 :::cards
 @item 片段装饰与截断 | 排版能力
-支持自由组合文本颜色、粗体、下划线、删除线、图标与胶囊底框，超过最大行数自动附加省略号，全流程在栈帧内断行布局。
+支持自由组合文本颜色、粗体、下划线、删除线、图标与胶囊底框，按词折行可跨越样式片段。支持 LF、CR 和 CRLF 换行，超过最大行数可显示省略号。
 @item 1bpp 单色反差保证 | 二值策略
 启用单色模式后，所有彩色徽章改为锐利外描边并在内部自动反相计算文字颜色，彻底避免单色屏文字糊成黑块。
 :::
@@ -33,14 +33,23 @@
 :::tabs
 @tab 声明挂载
 ```rust
-rich_text(ui.raw(), Key(300), Length::Fill(1), 44, theme)?;
+rich_text_with_input(
+    ui.raw(), Key(300), Length::Fill(1), 44, InputSpec::PAN_X, theme,
+)?;
 ```
 @tab 事件响应
 ```rust
+const TEXT_OPTIONS: RichTextOptions = RichTextOptions::DEFAULT
+    .with_max_lines(2, true)
+    .with_align(TextAlign::Center);
+
 fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
     if key == Key(300) && ev.phase == PointerPhase::Up {
         let spans = build_spans(m);
-        if let Some(link) = hit_test_rich_text(Some(&m.fonts), &spans, FontId::Body16, ev.size, RichTextOptions::DEFAULT, ev.local) {
+        if let Some(link) = hit_test_rich_text(
+            Some(&m.fonts), &spans, m.theme.font(), ev.size,
+            TEXT_OPTIONS.with_rtl(ev.rtl), ev.local,
+        ) {
             return Some(Msg::OpenLink(link));
         }
     }
@@ -56,11 +65,7 @@ let spans = [
     TextSpan::new(" · 点击 "),
     TextSpan::new("查看详情").with_underline(true).with_link(101),
 ];
-let opts = RichTextOptions::DEFAULT
-    .with_max_lines(2, true)
-    .with_align(TextAlign::Center)
-    .with_wrap(WrapMode::Word);
-paint_rich_text_with(&spans, opts, props, canvas)?;
+paint_rich_text_with(&spans, TEXT_OPTIONS, props, canvas)?;
 ```
 @tab 聚焦跑马灯
 ```rust
@@ -78,6 +83,7 @@ paint_marquee_label(&marquee, props, state, canvas)?;
 |---|---|---|
 | `TextSpan` | 富文本片段构造与样式链 | `new`/`badge`/`icon`；`with_font`/`with_color`/`with_bold`/`with_underline`/`with_strikethrough`/`with_bg`/`with_border`/`with_link` |
 | `RichTextOptions` | 折行、对齐与省略号策略 | `with_max_lines` / `with_align` / `with_wrap`（单色自动继承） |
-| `rich_text` / `paint_rich_text` / `paint_rich_text_with` | 节点声明与片段绘制 | 动态变化时调 `ui.set_custom_rev` 触发增量脏区 |
-| `measure_rich_text` / `hit_test_rich_text` | 包围盒预测量与链接点击坐标命中（传入控件实际宽高） | `Option<&dyn TextMeasurer>` 传真实字库精确度百 |
+| `rich_text` / `rich_text_with_input` | 挂载纯展示文本或显式指定输入角色 | 触摸链接可用 `InputSpec::PAN_X`；按键或旋钮确认可用 `InputSpec::TRIGGER`，由应用处理 `Activate` |
+| `paint_rich_text` / `paint_rich_text_with` | 片段绘制 | 动态变化时调 `ui.set_custom_rev` 触发增量脏区 |
+| `measure_rich_text` / `hit_test_rich_text` | 包围盒预测量与链接点击坐标命中（传入控件实际宽高） | `Option<&dyn TextMeasurer>` 传入与绘制相同的字体、字号和排版选项 |
 | `Marquee` / `MarqueeMode` / `marquee_label` / `paint_marquee_label` | 聚焦或常驻跑马灯动画标签 | 空闲与未溢出时零唤醒休眠，聚焦停顿后往返平移 |

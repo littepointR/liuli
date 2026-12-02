@@ -711,6 +711,19 @@ fn mono_demo_encoder_and_keypad_edit_segmented_controls_without_helper_buttons()
     settle_all(&mut app, &mut t);
     assert_eq!(app.engine().model().page, MonoPage::Num);
 
+    // The 0..=500 SpinBox offers three places; the helper cycles back to units.
+    for _ in 0..24 {
+        if app.engine().focus().focused_key() == Some(KEY_NUM_SEG) {
+            break;
+        }
+        step_raw(&mut app, &mut t, Some(RawInput::Adjust(1)));
+    }
+    assert_eq!(app.engine().focus().focused_key(), Some(KEY_NUM_SEG));
+    for digit in [2, 1, 0] {
+        step_raw(&mut app, &mut t, Some(RawInput::Activate));
+        assert_eq!(app.engine().model().spin.cursor_digit, Some(digit));
+    }
+
     // Focus NUM Mode button -> switch to Net sub-mode (`num_sub = 1`: PinInput, Ipv4Input, HexInput)
     while app.engine().focus().focused_key() != Some(KEY_NUM_MODE) {
         step_raw(&mut app, &mut t, Some(RawInput::Adjust(1)));

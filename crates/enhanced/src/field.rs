@@ -291,7 +291,7 @@ impl<'a> TextField<'a> {
             return false;
         };
         let cancelled_preedit =
-            !self.editor.preedit().is_none() || self.editor.text() != shaped.text;
+            self.editor.preedit().is_some() || self.editor.text() != shaped.text;
         let old_cursor = self.editor.cursor();
         let old_caret_x = self.caret_x;
         let old_scroll = self.scroll;
@@ -316,14 +316,14 @@ impl<'a> TextField<'a> {
             return false;
         };
         let target_x = local_x.saturating_add(self.scroll);
-        let mut best_pos = self.editor.cursor();
+        let mut best_stop = (0, false);
         let mut best_dist = i64::MAX;
 
-        let mut try_stop = |pos: usize, stop_x: i32| {
+        let mut try_stop = |pos: usize, rtl: bool, stop_x: i32| {
             let dist = (i64::from(stop_x) - i64::from(target_x)).abs();
             if dist < best_dist {
                 best_dist = dist;
-                best_pos = pos;
+                best_stop = (pos, rtl);
             }
         };
 
@@ -347,12 +347,11 @@ impl<'a> TextField<'a> {
             for (idx, &pos) in stops.iter().enumerate() {
                 let n = if rtl { count - idx } else { idx };
                 let sx = x.saturating_add((i64::from(advance) * n as i64 / count as i64) as i32);
-                try_stop(pos, sx);
+                try_stop(pos, rtl, sx);
             }
         }
-        try_stop(0, 0);
-
-        if !self.editor.set_cursor(best_pos) {
+        let (best_pos, rtl) = best_stop;
+        if !self.editor.set_visual_cursor(best_pos, rtl) {
             if cancelled_preedit {
                 self.editor = saved_editor;
                 let _ = render_mask_scratch(
@@ -586,13 +585,21 @@ fn render_mask_scratch(
     let byte_len = (w * h).div_ceil(2);
     let mut next_mask = alloc::vec![0u8; byte_len];
     let baseline = (i32::from(style.height) + i32::from(style.px)) / 2 - 2;
-    let mut pre_x0 = i32::MAX;
-    let mut pre_x1 = i32::MIN;
+    // A preedit mark or ligature may share its first shaped cluster with committed text.
+    let first_pre_cluster = shaped.clusters.partition_point(|&start| start <= pre_start);
+    let underline_start = shaped.clusters[first_pre_cluster.saturating_sub(1)];
+    let underline_y = (baseline + 2).clamp(0, h as i32 - 1) as usize;
 
     for &(f, ref g, x) in &shaped.glyphs {
-        if !composition.is_empty() && g.cluster >= pre_start && g.cluster < pre_end {
-            pre_x0 = pre_x0.min(x);
-            pre_x1 = pre_x1.max(x.saturating_add(g.advance));
+        if !composition.is_empty() && (underline_start..pre_end).contains(&g.cluster) {
+            let left = x.saturating_sub(scroll).clamp(0, w as i32);
+            let right = x
+                .saturating_add(g.advance)
+                .saturating_sub(scroll)
+                .clamp(0, w as i32);
+            for px in left..right {
+                set_mask_nibble_max(&mut next_mask, underline_y * w + px as usize, 15);
+            }
         }
         let gx_base = x.saturating_add(g.x_offset).saturating_sub(scroll);
         let gy_base = baseline.saturating_sub(g.y_offset);
@@ -633,14 +640,6 @@ fn render_mask_scratch(
                 },
             )
             .map_err(FieldError::Glyph)?;
-        }
-    }
-    if pre_x0 < pre_x1 {
-        let uy = (baseline + 2).clamp(0, h as i32 - 1) as usize;
-        let sx0 = (pre_x0 - scroll).clamp(0, w as i32) as usize;
-        let sx1 = (pre_x1 - scroll).clamp(0, w as i32) as usize;
-        for px in sx0..sx1 {
-            set_mask_nibble_max(&mut next_mask, uy * w + px, 15);
         }
     }
     if let Some(s) = next_shaped {

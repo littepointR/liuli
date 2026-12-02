@@ -158,6 +158,7 @@ pub fn format_raw_input(input: RawInput, out: &mut dyn fmt::Write) -> fmt::Resul
         RawInput::Adjust(n) => write!(out, "kind=adjust&v={n}"),
         RawInput::KeyDown(k) => write!(out, "kind=key_down&key={}", hold_key_name(k)),
         RawInput::KeyUp(k) => write!(out, "kind=key_up&key={}", hold_key_name(k)),
+        RawInput::KeyCancel(k) => write!(out, "kind=key_cancel&key={}", hold_key_name(k)),
         RawInput::PointerDown { id, pos } => {
             write!(out, "kind=down&v={}&x={}&y={}", id.0, pos.x, pos.y)
         }
@@ -252,6 +253,9 @@ pub fn parse_form_op(body: &str) -> Result<CoreTraceOp<'_>, &'static str> {
             key_name,
         )?))),
         "key_up" => Ok(CoreTraceOp::Input(RawInput::KeyUp(parse_hold_key(
+            key_name,
+        )?))),
+        "key_cancel" => Ok(CoreTraceOp::Input(RawInput::KeyCancel(parse_hold_key(
             key_name,
         )?))),
         "down" => Ok(CoreTraceOp::Input(RawInput::PointerDown {
@@ -375,6 +379,7 @@ mod tests {
             RawInput::Adjust(-3),
             RawInput::KeyDown(HoldKey::Activate),
             RawInput::KeyUp(HoldKey::AdjustNext),
+            RawInput::KeyCancel(HoldKey::Activate),
             RawInput::PointerDown {
                 id: PointerId(2),
                 pos: Point::new(10, 20),

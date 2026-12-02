@@ -16,7 +16,7 @@ Each subsequent non-empty line has the form:
 <time_ms> <op> [args...]
 ```
 
-Timestamps (`u64` milliseconds) must be non-decreasing across lines. Every mutating op uses the shared deterministic simulation step (`advance` -> `dispatch` -> capture pre-present damage/bands -> `present_sync` -> snapshot + wakeup) and verifies pixel-for-pixel agreement against `render_reference_fullscreen`. Any syntax error, decreasing timestamp, unknown op, wrong arg count, invalid shot name, or failed `expect` reports the 1-based line number, timestamp, and op and exits non-zero.
+Timestamps (`u64` milliseconds) must be non-decreasing across lines. The simulator advances timers and dispatches input before presenting the frame and checking each pixel against `render_reference_fullscreen`. A key or pointer cancellation runs before timers at the same timestamp so that a detached input cannot fire an overdue hold. Any syntax error, decreasing timestamp, unknown op, wrong arg count, invalid shot name, or failed `expect` reports the 1-based line number, timestamp, and op and exits non-zero.
 
 ## Supported Operations
 
@@ -29,6 +29,7 @@ Timestamps (`u64` milliseconds) must be non-decreasing across lines. Every mutat
 | `back` | *(none)* | Dispatch `RawInput::Back` |
 | `key_down` | `<activate\|adjust_prev\|adjust_next>` | Dispatch `RawInput::KeyDown(hold_key)` |
 | `key_up` | `<activate\|adjust_prev\|adjust_next>` | Dispatch `RawInput::KeyUp(hold_key)` |
+| `key_cancel` | `<activate\|adjust_prev\|adjust_next>` | Cancel a held key on focus loss and stop its repeat and press feedback |
 | `down` | `<id:u8> <x:i32> <y:i32>` | Dispatch `RawInput::PointerDown` |
 | `move` | `<id:u8> <x:i32> <y:i32>` | Dispatch `RawInput::PointerMove` |
 | `up` | `<id:u8> <x:i32> <y:i32>` | Dispatch `RawInput::PointerUp` |

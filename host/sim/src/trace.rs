@@ -269,7 +269,10 @@ pub fn replay_trace<A: App, F: FontProvider + TextMeasurer>(
 ) -> Result<(), String> {
     let (meta, ops) = parse_trace_with_meta(trace)?;
     if let Some(profile) = meta.profile {
-        session.engine_mut().set_input_profile(profile);
+        session
+            .engine_mut()
+            .try_set_input_profile(profile, InstantMs(0))
+            .map_err(|e| format!("initial input profile: {e:?}"))?;
     }
     if let Some(sz) = meta.size {
         if sz.width != session.screen().width() || sz.height != session.screen().height() {
@@ -284,7 +287,10 @@ pub fn replay_trace<A: App, F: FontProvider + TextMeasurer>(
             TraceOp::FocusedPressed(pressed) => session.set_focused_pressed(time, pressed, true),
             TraceOp::Resize { width, height } => session.resize(time, width, height, true),
             TraceOp::Profile(p) => {
-                session.engine_mut().set_input_profile(p);
+                session
+                    .engine_mut()
+                    .try_set_input_profile(p, time)
+                    .map_err(|e| format!("trace op {} input profile: {e:?}", i + 1))?;
                 session.step(time, None, true)
             }
         };

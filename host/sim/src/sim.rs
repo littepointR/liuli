@@ -157,9 +157,10 @@ impl<'s> SimSession<'s> {
             },
             TraceOp::Profile(p) => {
                 match self {
-                    Self::Settings(s) => s.engine_mut().set_input_profile(*p),
-                    Self::Terminal(s) => s.engine_mut().set_input_profile(*p),
+                    Self::Settings(s) => s.engine_mut().try_set_input_profile(*p, now),
+                    Self::Terminal(s) => s.engine_mut().try_set_input_profile(*p, now),
                 }
+                .map_err(|e| format!("input profile: {e:?}"))?;
                 self.step(now, None, verify)
             }
         }

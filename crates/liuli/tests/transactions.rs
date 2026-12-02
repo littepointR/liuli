@@ -519,6 +519,12 @@ fn engine_dma_frame_lock_and_metrics_prevent_bypass() {
         Err(TransactionError::Busy(()))
     );
     assert!(!engine.focus().ring_visible);
+    let profile_before = engine.input_profile();
+    assert_eq!(
+        engine.try_set_input_profile(InputProfile::ENCODER, InstantMs(10)),
+        Err(TransactionError::Busy(()))
+    );
+    assert_eq!(engine.input_profile(), profile_before);
     assert!(matches!(
         engine.try_model_mut(),
         Err(TransactionError::Busy(()))
@@ -791,6 +797,69 @@ impl App for RepeatApp {
             _ => None,
         }
     }
+}
+
+#[test]
+fn profile_switch_publishes_focus_pixels_and_releases_an_attached_pointer() {
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<RepeatApp>::new_in_place_with_profile(
+        &mut storage,
+        RepeatModel {
+            page: 0,
+            count: 0,
+            slider: 50,
+            btn_enabled: true,
+            modal_open: false,
+            fail_page: false,
+            page_mem: [(None, 0); 2],
+        },
+        FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap()),
+        Rect::new(0, 0, 120, 120),
+        InstantMs(0),
+        InputProfile::TOUCH_ONLY,
+    )
+    .unwrap();
+    let mut display = VecTarget::new(120, 120);
+    let mut band = [0; 120 * 8];
+    engine.present_sync(&mut display, &mut band).unwrap();
+    let without_ring = display.fb.clone();
+    engine.set_input_profile(InputProfile::ENCODER);
+    engine.present_sync(&mut display, &mut band).unwrap();
+    assert!(engine.focus().ring_visible);
+    assert_ne!(display.fb, without_ring);
+    let incremental = display.fb.clone();
+    engine.commit_view(InstantMs(0)).unwrap();
+    engine.invalidate_screen().unwrap();
+    engine.present_sync(&mut display, &mut band).unwrap();
+    assert_eq!(display.fb, incremental);
+    engine.set_input_profile(InputProfile::TOUCH_ONLY);
+    engine.present_sync(&mut display, &mut band).unwrap();
+    assert_eq!(display.fb, without_ring);
+
+    let pos = Point::new(40, 30);
+    let down = RawInput::PointerDown {
+        id: PointerId(1),
+        pos,
+    };
+    let up = RawInput::PointerUp {
+        id: PointerId(1),
+        pos,
+    };
+    engine.handle_input(down, InstantMs(1)).unwrap();
+    assert!(engine.repeat().is_active());
+    engine
+        .try_set_input_profile(InputProfile::ENCODER, InstantMs(500))
+        .unwrap();
+    assert!(!engine.repeat().is_active());
+    assert!(engine.pointer().active_id().is_none());
+    assert!(!engine.active_tree().node_by_key(Key(10)).unwrap().pressed);
+    engine.tick(InstantMs(500)).unwrap();
+    assert!(!engine.handle_input(up, InstantMs(501)).unwrap());
+    assert_eq!(engine.model().count, 0);
+    engine.set_input_profile(InputProfile::HYBRID);
+    engine.handle_input(down, InstantMs(502)).unwrap();
+    engine.handle_input(up, InstantMs(503)).unwrap();
+    assert_eq!(engine.model().count, 1);
 }
 
 #[test]

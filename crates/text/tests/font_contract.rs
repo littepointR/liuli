@@ -993,3 +993,42 @@ fn band_culling_preserves_the_full_lf4_metric_range() {
     let ink_bottom = 14 + 32768 + u32::from(u16::MAX);
     assert!(font.line_height() + font.overhang_pad(FontId::Body16) >= ink_bottom);
 }
+
+#[test]
+fn no_wrap_omits_only_the_line_whose_ellipsis_does_not_fit() {
+    use liuli_core::view::WrapMode;
+    use liuli_text::{LayoutEvent, TextLayoutStyle, visit_layout_events_styled};
+
+    let bytes = build_synthetic_lf4(&[
+        ('I', 3, 0, 10, 1, 1, &[0xff]),
+        ('W', 10, 0, 10, 1, 1, &[0xff]),
+        ('…', 8, 0, 10, 1, 1, &[0xff]),
+        ('□', 8, 0, 10, 1, 1, &[0xff]),
+    ]);
+    let font = Lf4Font::from_bytes(&bytes).unwrap();
+    let opts = TextLayoutOptions {
+        max_width: 5,
+        max_lines: 0,
+        ellipsis: true,
+        align: TextAlign::Start,
+    };
+    for newline in ["\n", "\r\n"] {
+        let mut seen = Vec::new();
+        let out = visit_layout_events_styled(
+            &font,
+            &format!("WW{newline}I{newline}WW{newline}"),
+            opts,
+            TextLayoutStyle {
+                wrap: WrapMode::None,
+                ..Default::default()
+            },
+            |ev| {
+                if let LayoutEvent::Glyph(g) = ev {
+                    seen.push((g.line, g.glyph.metrics.unicode));
+                }
+            },
+        );
+        assert_eq!(seen, [(1, u32::from('I'))]);
+        assert_eq!(out.lines, 4);
+    }
+}

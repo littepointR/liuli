@@ -321,6 +321,24 @@ impl FocusState {
         }
     }
 
+    fn focus_pointer_target(
+        &mut self,
+        tree: &RetainedTree,
+        slot: u16,
+        damage: &mut DamageSet,
+        screen: Rect,
+    ) {
+        let node = &tree.nodes[usize::from(slot)];
+        if !node.props.focusable() || self.focused_key() == Some(node.key) {
+            return;
+        }
+        if let Some(old) = self.focused_slot(tree) {
+            damage.add(tree.screen_visible_rect(old), screen);
+        }
+        self.set_focused_key(Some(node.key));
+        damage.add(tree.screen_visible_rect(slot), screen);
+    }
+
     #[inline]
     pub fn set_focused_key(&mut self, key: Option<Key>) {
         match key {
@@ -1907,6 +1925,19 @@ pub fn dispatch_input_with_profile(
     scroll_log: &mut ScrollDeltaLog,
     mut scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
+    if let RawInput::KeyCancel(key) = input {
+        if key == HoldKey::Activate {
+            let pointer_slot = pointer.captured_slot();
+            let mut occupied = tree.occupied_mask;
+            while let Some(slot) = occupied.pop_first() {
+                if tree.nodes[slot].pressed && Some(slot as u16) != pointer_slot {
+                    tree.nodes[slot].pressed = false;
+                    damage.add(tree.screen_visible_rect(slot as u16), screen);
+                }
+            }
+        }
+        return (profile.focus_nav, None, None);
+    }
     if !matches!(
         input,
         RawInput::PointerDown { .. }
@@ -2052,8 +2083,8 @@ pub fn dispatch_input_with_profile(
                     tree.nodes[hit_slot as usize].pressed = true;
                     damage.add(tree.screen_visible_rect(hit_slot), screen);
                 }
-                if has_cand && tree.nodes[hit_slot as usize].props.focusable() {
-                    focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
+                if has_cand {
+                    focus.focus_pointer_target(tree, hit_slot, damage, screen);
                 }
                 pointer.capture = CaptureKind::EdgePanCandidate {
                     pan: tree.nodes[pan_slot as usize].id(pan_slot),
@@ -2070,9 +2101,7 @@ pub fn dispatch_input_with_profile(
             let lock_anc = find_lock_ancestor(tree, hit_slot, hit_scope);
             if let Some(scroll_slot) = scroll_anc {
                 if hit_cap == PointerCaptureMode::Free {
-                    if tree.nodes[hit_slot as usize].props.focusable() {
-                        focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
-                    }
+                    focus.focus_pointer_target(tree, hit_slot, damage, screen);
                     tree.nodes[hit_slot as usize].pressed = true;
                     damage.add(tree.screen_visible_rect(hit_slot), screen);
                     pointer.capture = CaptureKind::CustomPointer {
@@ -2088,9 +2117,7 @@ pub fn dispatch_input_with_profile(
                     tree.nodes[hit_slot as usize].pressed = true;
                     damage.add(tree.screen_visible_rect(hit_slot), screen);
                 }
-                if tree.nodes[hit_slot as usize].props.focusable() {
-                    focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
-                }
+                focus.focus_pointer_target(tree, hit_slot, damage, screen);
                 pointer.capture = CaptureKind::ScrollCandidate {
                     candidate: hit_id,
                     scroll: Some(scroll_id),
@@ -2100,9 +2127,7 @@ pub fn dispatch_input_with_profile(
                 };
                 (true, None, None)
             } else if hit_kind == NodeKind::Slider && !lock_anc.is_some_and(|l| l != hit_slot) {
-                if tree.nodes[hit_slot as usize].props.focusable() {
-                    focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
-                }
+                focus.focus_pointer_target(tree, hit_slot, damage, screen);
                 pointer.capture = CaptureKind::Slider { id: hit_id };
                 let (_, action) = update_slider_from_pos(tree, hit_slot, pos, damage, screen);
                 (true, action, None)
@@ -2114,9 +2139,7 @@ pub fn dispatch_input_with_profile(
                     || tree.nodes[hit_slot as usize].props.swipeable()))
                     || lock_anc.is_some_and(|l| l != hit_slot))
             {
-                if tree.nodes[hit_slot as usize].props.focusable() {
-                    focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
-                }
+                focus.focus_pointer_target(tree, hit_slot, damage, screen);
                 if is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
                     tree.nodes[hit_slot as usize].pressed = true;
                     damage.add(tree.screen_visible_rect(hit_slot), screen);
@@ -2130,9 +2153,7 @@ pub fn dispatch_input_with_profile(
                 };
                 (true, None, None)
             } else if hit_cap != PointerCaptureMode::None {
-                if tree.nodes[hit_slot as usize].props.focusable() {
-                    focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
-                }
+                focus.focus_pointer_target(tree, hit_slot, damage, screen);
                 tree.nodes[hit_slot as usize].pressed = true;
                 damage.add(tree.screen_visible_rect(hit_slot), screen);
                 pointer.capture = CaptureKind::CustomPointer {
@@ -2142,9 +2163,7 @@ pub fn dispatch_input_with_profile(
                 let pev = build_pointer_event(tree, hit_slot, PointerPhase::Down, pos, pos);
                 (true, None, Some(pev))
             } else if is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
-                if tree.nodes[hit_slot as usize].props.focusable() {
-                    focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
-                }
+                focus.focus_pointer_target(tree, hit_slot, damage, screen);
                 tree.nodes[hit_slot as usize].pressed = true;
                 damage.add(tree.screen_visible_rect(hit_slot), screen);
                 pointer.capture = CaptureKind::Button(hit_id);

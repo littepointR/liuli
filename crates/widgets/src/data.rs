@@ -626,7 +626,7 @@ fn paint_spinner_angles(
 
 pub use crate::rich_text::{
     RichTextOptions, TextSpan, hit_test_rich_text, measure_rich_text, paint_rich_text,
-    paint_rich_text_with, rich_text,
+    paint_rich_text_with, rich_text, rich_text_with_input,
 };
 
 /// Fixed-point multi-point series interpolator for smooth chart and sparkline updates (`no_std`, zero-alloc).

@@ -832,7 +832,6 @@ enum WindowAction {
     SaveTrace,
     SaveScreenshot,
     Close,
-    Hover(Point),
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
@@ -981,6 +980,11 @@ fn translate_os_events(
                 tracker.b1_hud_down = false;
                 tracker.f6_down = false;
                 tracker.ime_composing = false;
+                if tracker.enter_down || tracker.space_down {
+                    tracker.enter_down = false;
+                    tracker.space_down = false;
+                    out.push(WindowAction::Input(RawInput::KeyCancel(HoldKey::Activate)));
+                }
                 if tracker.left_down_panel {
                     tracker.left_down_panel = false;
                     out.push(WindowAction::Input(RawInput::PointerCancel {
@@ -993,18 +997,12 @@ fn translate_os_events(
                         pos: Point::new(-1, -1),
                     }));
                 }
-                if tracker.enter_down || tracker.space_down {
-                    tracker.enter_down = false;
-                    tracker.space_down = false;
-                    out.push(WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)));
-                }
                 out.push(WindowAction::FocusLostReset);
             }
             OsEvent::PointerDown { x, y } => match layout.hit_test(*x, *y) {
                 ClientHit::Panel(pt) => {
                     tracker.left_down_panel = true;
                     tracker.hover_pos = Some(pt);
-                    out.push(WindowAction::Hover(pt));
                     out.push(WindowAction::Input(RawInput::PointerDown {
                         id: PointerId(1),
                         pos: pt,
@@ -1033,7 +1031,6 @@ fn translate_os_events(
                     }));
                 } else if let ClientHit::Panel(pt) = layout.hit_test(*x, *y) {
                     tracker.hover_pos = Some(pt);
-                    out.push(WindowAction::Hover(pt));
                     out.push(WindowAction::Input(RawInput::PointerHover {
                         id: PointerId(1),
                         pos: pt,
@@ -1309,203 +1306,212 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
 
         os_events.clear();
         native.poll_events(&mut os_events);
-        actions.clear();
-        let mut resized = None;
-        translate_os_events(
-            &os_events,
-            &layout,
-            accepts_text,
-            &mut tracker,
-            &mut actions,
-            &mut resized,
-            &mut needs_redraw,
-        );
-        if let Some((nw, nh)) = resized {
-            dpi_scale = native.dpi_scale();
-            layout = ViewportLayout::compute_with_dpi(
-                nw,
-                nh,
-                panel_w,
-                panel_h,
-                config.show_hud,
-                dpi_scale,
-            );
-            needs_redraw = true;
-        }
-
         let wall_now = Instant::now();
         let b1_now = InstantMs(wall_now.saturating_duration_since(wall_start).as_millis() as u64);
         let mut now = clock.sample_wall(wall_now);
 
-        for action in actions.drain(..) {
-            match action {
-                WindowAction::Close => return Ok(()),
-                WindowAction::Hover(pt) => {
-                    tracker.hover_pos = Some(pt);
-                    if config.show_inspector {
-                        needs_redraw = true;
-                    }
-                }
-                WindowAction::FocusLostReset | WindowAction::CancelB1 => {
-                    tracker.b1 = B1Emulator::new();
-                    let prev_frame = session.snapshot().frame_id;
-                    session.set_focused_pressed(now, false, false)?;
-                    if session.snapshot().frame_id != prev_frame {
-                        trace.record_focused_pressed(now, false);
-                        refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                        needs_redraw = true;
-                    }
-                    if action == WindowAction::FocusLostReset
-                        && session.engine().text_target().is_some()
-                    {
-                        trace.record_text(now, TextInput::Cancel);
-                        session.text(now, TextInput::Cancel, false)?;
-                        refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                        needs_redraw = true;
-                    }
-                }
-                WindowAction::ToggleHud => {
-                    config.show_hud = !config.show_hud;
-                    let (cw, ch) = native.client_size();
-                    dpi_scale = native.dpi_scale();
-                    layout = ViewportLayout::compute_with_dpi(
-                        cw,
-                        ch,
-                        panel_w,
-                        panel_h,
-                        config.show_hud,
-                        dpi_scale,
-                    );
-                    needs_redraw = true;
-                }
-                WindowAction::CycleFilter => {
-                    config.filter = config.filter.next();
-                    needs_redraw = true;
-                }
-                WindowAction::ToggleDamage => {
-                    config.show_damage = !config.show_damage;
-                    needs_redraw = true;
-                }
-                WindowAction::ToggleInspector => {
-                    config.show_inspector = !config.show_inspector;
-                    needs_redraw = true;
-                }
-                WindowAction::TogglePause => {
-                    if clock.is_paused() {
-                        clock.resume(wall_now);
-                    } else {
-                        clock.pause(wall_now);
-                    }
-                    needs_redraw = true;
-                }
-                WindowAction::StepFrame => {
-                    if clock.is_paused() {
-                        now = clock.step_ms(16, wall_now);
+        for event in &os_events {
+            actions.clear();
+            let mut resized = None;
+            translate_os_events(
+                std::slice::from_ref(event),
+                &layout,
+                session.engine().text_target().is_some(),
+                &mut tracker,
+                &mut actions,
+                &mut resized,
+                &mut needs_redraw,
+            );
+            if let Some((nw, nh)) = resized {
+                dpi_scale = native.dpi_scale();
+                layout = ViewportLayout::compute_with_dpi(
+                    nw,
+                    nh,
+                    panel_w,
+                    panel_h,
+                    config.show_hud,
+                    dpi_scale,
+                );
+                needs_redraw = true;
+            }
+
+            for action in actions.drain(..) {
+                match action {
+                    WindowAction::Close => return Ok(()),
+                    WindowAction::FocusLostReset | WindowAction::CancelB1 => {
+                        tracker.b1 = B1Emulator::new();
                         let prev_frame = session.snapshot().frame_id;
-                        session.step(now, None, false)?;
+                        session.set_focused_pressed(now, false, false)?;
                         if session.snapshot().frame_id != prev_frame {
-                            trace.record_tick(now);
+                            trace.record_focused_pressed(now, false);
                             refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                            needs_redraw = true;
+                        }
+                        if action == WindowAction::FocusLostReset
+                            && session.engine().text_target().is_some()
+                        {
+                            trace.record_text(now, TextInput::Cancel);
+                            session.text(now, TextInput::Cancel, false)?;
+                            refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                            needs_redraw = true;
+                        }
+                    }
+                    WindowAction::ToggleHud => {
+                        config.show_hud = !config.show_hud;
+                        let (cw, ch) = native.client_size();
+                        dpi_scale = native.dpi_scale();
+                        layout = ViewportLayout::compute_with_dpi(
+                            cw,
+                            ch,
+                            panel_w,
+                            panel_h,
+                            config.show_hud,
+                            dpi_scale,
+                        );
+                        needs_redraw = true;
+                    }
+                    WindowAction::CycleFilter => {
+                        config.filter = config.filter.next();
+                        needs_redraw = true;
+                    }
+                    WindowAction::ToggleDamage => {
+                        config.show_damage = !config.show_damage;
+                        needs_redraw = true;
+                    }
+                    WindowAction::ToggleInspector => {
+                        config.show_inspector = !config.show_inspector;
+                        needs_redraw = true;
+                    }
+                    WindowAction::TogglePause => {
+                        if clock.is_paused() {
+                            clock.resume(wall_now);
+                        } else {
+                            clock.pause(wall_now);
                         }
                         needs_redraw = true;
                     }
-                }
-                WindowAction::CycleRate => {
-                    let next = match clock.rate() {
-                        1 => 4,
-                        4 => 16,
-                        _ => 1,
-                    };
-                    clock.set_rate(next, wall_now)?;
-                    needs_redraw = true;
-                }
-                WindowAction::SaveTrace => {
-                    let dir = PathBuf::from("target/sim-traces");
-                    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                    let path = dir.join(format!(
-                        "liuli-trace-{}-{}ms.trace",
-                        session.snapshot().frame_id,
-                        now.0
-                    ));
-                    std::fs::write(&path, trace.as_str()).map_err(|e| e.to_string())?;
-                    native.set_title(&format!("{} [Saved {}]", config.title, path.display()));
-                }
-                WindowAction::SaveScreenshot => {
-                    let dir = PathBuf::from("target/sim-screenshots");
-                    let _ = std::fs::create_dir_all(&dir);
-                    let path = dir.join(format!(
-                        "liuli-frame-{}-{}ms.png",
-                        session.snapshot().frame_id,
-                        now.0
-                    ));
-                    std::fs::write(&path, session.screen().to_png()).map_err(|e| e.to_string())?;
-                    native.set_title(&format!("{} [Saved {}]", config.title, path.display()));
-                }
-                WindowAction::B1Raw(raw) => {
-                    let (changed, ev) = tracker.b1.sample(raw, b1_now);
-                    if let Some(p) = changed {
-                        session.set_focused_pressed(now, p, false)?;
-                        trace.record_focused_pressed(now, p);
-                        refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                    WindowAction::StepFrame => {
+                        if clock.is_paused() {
+                            now = clock.step_ms(16, wall_now);
+                            let prev_frame = session.snapshot().frame_id;
+                            session.step(now, None, false)?;
+                            if session.snapshot().frame_id != prev_frame {
+                                trace.record_tick(now);
+                                refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                            }
+                            needs_redraw = true;
+                        }
+                    }
+                    WindowAction::CycleRate => {
+                        let next = match clock.rate() {
+                            1 => 4,
+                            4 => 16,
+                            _ => 1,
+                        };
+                        clock.set_rate(next, wall_now)?;
                         needs_redraw = true;
                     }
-                    if let Some(input) = ev {
+                    WindowAction::SaveTrace => {
+                        let dir = PathBuf::from("target/sim-traces");
+                        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                        let path = dir.join(format!(
+                            "liuli-trace-{}-{}ms.trace",
+                            session.snapshot().frame_id,
+                            now.0
+                        ));
+                        std::fs::write(&path, trace.as_str()).map_err(|e| e.to_string())?;
+                        native.set_title(&format!("{} [Saved {}]", config.title, path.display()));
+                    }
+                    WindowAction::SaveScreenshot => {
+                        let dir = PathBuf::from("target/sim-screenshots");
+                        let _ = std::fs::create_dir_all(&dir);
+                        let path = dir.join(format!(
+                            "liuli-frame-{}-{}ms.png",
+                            session.snapshot().frame_id,
+                            now.0
+                        ));
+                        std::fs::write(&path, session.screen().to_png())
+                            .map_err(|e| e.to_string())?;
+                        native.set_title(&format!("{} [Saved {}]", config.title, path.display()));
+                    }
+                    WindowAction::B1Raw(raw) => {
+                        let (changed, ev) = tracker.b1.sample(raw, b1_now);
+                        if let Some(p) = changed {
+                            session.set_focused_pressed(now, p, false)?;
+                            trace.record_focused_pressed(now, p);
+                            refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                            needs_redraw = true;
+                        }
+                        if let Some(input) = ev {
+                            trace.record_raw(now, input);
+                            session.step(now, Some(input), false)?;
+                            refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                            needs_redraw = true;
+                        }
+                    }
+                    WindowAction::Input(input) => {
                         trace.record_raw(now, input);
                         session.step(now, Some(input), false)?;
                         refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         needs_redraw = true;
                     }
-                }
-                WindowAction::Input(input) => {
-                    trace.record_raw(now, input);
-                    session.step(now, Some(input), false)?;
-                    refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                    needs_redraw = true;
-                }
-                WindowAction::TextCompose(s) => {
-                    if session.engine().text_target().is_some() {
-                        let ti = TextInput::Compose(&s);
-                        match session.text(now, ti, false) {
-                            Ok(_) => {
-                                trace.record_text(now, ti);
-                                refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                                needs_redraw = true;
+                    WindowAction::TextCompose(s) => {
+                        if session.engine().text_target().is_some() {
+                            let ti = TextInput::Compose(&s);
+                            match session.text(now, ti, false) {
+                                Ok(_) => {
+                                    trace.record_text(now, ti);
+                                    refresh_overlays(
+                                        session,
+                                        &mut dirty_overlay,
+                                        &mut bands_overlay,
+                                    );
+                                    needs_redraw = true;
+                                }
+                                Err(err) if err.contains("no focused text field") => {}
+                                Err(err) => return Err(err),
                             }
-                            Err(err) if err.contains("no focused text field") => {}
-                            Err(err) => return Err(err),
                         }
                     }
-                }
-                WindowAction::TextCommit(s) => {
-                    if session.engine().text_target().is_some() {
-                        let ti = TextInput::Commit(&s);
-                        match session.text(now, ti, false) {
-                            Ok(_) => {
-                                trace.record_text(now, ti);
-                                refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                                needs_redraw = true;
+                    WindowAction::TextCommit(s) => {
+                        if session.engine().text_target().is_some() {
+                            let ti = TextInput::Commit(&s);
+                            match session.text(now, ti, false) {
+                                Ok(_) => {
+                                    trace.record_text(now, ti);
+                                    refresh_overlays(
+                                        session,
+                                        &mut dirty_overlay,
+                                        &mut bands_overlay,
+                                    );
+                                    needs_redraw = true;
+                                }
+                                Err(err) if err.contains("no focused text field") => {}
+                                Err(err) => return Err(err),
                             }
-                            Err(err) if err.contains("no focused text field") => {}
-                            Err(err) => return Err(err),
                         }
                     }
-                }
-                WindowAction::TextKey(tk) => {
-                    if session.engine().text_target().is_some() {
-                        let ti = match tk {
-                            TextKey::Backspace => TextInput::Backspace,
-                            TextKey::Cancel => TextInput::Cancel,
-                            TextKey::Left => TextInput::Left,
-                            TextKey::Right => TextInput::Right,
-                        };
-                        match session.text(now, ti, false) {
-                            Ok(_) => {
-                                trace.record_text(now, ti);
-                                refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                                needs_redraw = true;
+                    WindowAction::TextKey(tk) => {
+                        if session.engine().text_target().is_some() {
+                            let ti = match tk {
+                                TextKey::Backspace => TextInput::Backspace,
+                                TextKey::Cancel => TextInput::Cancel,
+                                TextKey::Left => TextInput::Left,
+                                TextKey::Right => TextInput::Right,
+                            };
+                            match session.text(now, ti, false) {
+                                Ok(_) => {
+                                    trace.record_text(now, ti);
+                                    refresh_overlays(
+                                        session,
+                                        &mut dirty_overlay,
+                                        &mut bands_overlay,
+                                    );
+                                    needs_redraw = true;
+                                }
+                                Err(err) if err.contains("no focused text field") => {}
+                                Err(err) => return Err(err),
                             }
-                            Err(err) if err.contains("no focused text field") => {}
-                            Err(err) => return Err(err),
                         }
                     }
                 }
@@ -1642,7 +1648,6 @@ mod tests {
             assert_eq!(
                 actions,
                 [
-                    WindowAction::Hover(pt),
                     WindowAction::Input(RawInput::PointerDown { id, pos: pt }),
                     WindowAction::Input(if released {
                         RawInput::PointerUp { id, pos: pt }
@@ -1718,17 +1723,16 @@ mod tests {
                 WindowAction::ToggleHud,
                 WindowAction::SaveTrace,
                 WindowAction::Input(RawInput::KeyDown(HoldKey::Activate)),
-                WindowAction::Hover(Point::new(5, 5)),
                 WindowAction::Input(RawInput::PointerDown {
                     id: PointerId(1),
                     pos: Point::new(5, 5),
                 }),
+                WindowAction::Input(RawInput::KeyCancel(HoldKey::Activate)),
                 WindowAction::Input(RawInput::PointerCancel { id: PointerId(1) }),
                 WindowAction::Input(RawInput::PointerHover {
                     id: PointerId(1),
                     pos: Point::new(-1, -1),
                 }),
-                WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)),
                 WindowAction::FocusLostReset,
             ]
         );
@@ -1781,7 +1785,6 @@ mod tests {
                 WindowAction::TextCommit("告警".into()),
                 WindowAction::TextKey(TextKey::Cancel),
                 WindowAction::TextCommit("a b c".into()),
-                WindowAction::Hover(Point::new(1, 1)),
                 WindowAction::Input(RawInput::PointerHover {
                     id: PointerId(1),
                     pos: Point::new(1, 1),
@@ -1873,12 +1876,12 @@ mod tests {
             &mut resized,
             &mut redraw,
         );
-        let drag_move = match actions[2] {
+        let drag_move = match actions[1] {
             WindowAction::Input(RawInput::PointerMove { pos, .. }) => pos,
             ref other => panic!("expected PointerMove, got {other:?}"),
         };
         assert!(drag_move.x < 0 && drag_move.y >= 64, "got {drag_move:?}");
-        let drag_up = match actions[3] {
+        let drag_up = match actions[2] {
             WindowAction::Input(RawInput::PointerUp { pos, .. }) => pos,
             ref other => panic!("expected PointerUp, got {other:?}"),
         };
@@ -1888,7 +1891,7 @@ mod tests {
             "right click must not trigger B1Raw: {actions:?}"
         );
         assert_eq!(
-            actions[4..],
+            actions[3..],
             [
                 WindowAction::Input(RawInput::KeyDown(HoldKey::Activate)),
                 WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)),

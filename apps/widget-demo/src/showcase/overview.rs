@@ -3,7 +3,8 @@ use liuli::prelude::*;
 use liuli_widgets::{
     ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, GaugeSpec, RichTextOptions,
     TextSpan, Theme, ThresholdBand, gauge, hit_test_rich_text, paint_bar_chart, paint_donut_chart,
-    paint_rich_text_with, paint_status_grid, paint_telemetry_chart, paint_waveform, rgb8, spinner,
+    paint_rich_text_with, paint_status_grid, paint_telemetry_chart, paint_waveform, rgb8,
+    rich_text_with_input, spinner,
 };
 
 fn build_overview_spans<'a>(
@@ -130,16 +131,13 @@ pub fn build(
             .smooth_corners(model.theme_style == DemoTheme::Ios),
         |top| {
             spinner(top, Key(102), spin_sz, model.spinner_ms(), theme)?;
-            top.custom(
+            rich_text_with_input(
+                top,
                 Key(103),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Px(36))
-                    .fg(theme.text)
-                    .bg(theme.colors.surface_raised)
-                    .accent(theme.accent)
-                    .font(model.body_font())
-                    .pointer_capture(PointerCaptureMode::LockX),
+                Length::Fill(1),
+                36,
+                InputSpec::PAN_X,
+                theme.with_font(model.body_font()),
             )?;
             let rev103 = model
                 .sample_rev

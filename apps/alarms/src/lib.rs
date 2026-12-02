@@ -180,6 +180,20 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
         }
         Change::View
     }
+    const ADAPTIVE_LAYOUT: bool = true;
+
+    fn resolve_layout(m: &mut Model, layout: &mut LayoutContext<'_>) -> bool {
+        let (Some(page), Some(header)) = (layout.current_rect(Key(2)), layout.current_rect(Key(3)))
+        else {
+            return false;
+        };
+        let viewport =
+            (page.bottom64() - header.bottom64()).clamp(0, i64::from(MAX_VIEWPORT)) as u16;
+        let changed = m.viewport != viewport;
+        m.viewport = viewport;
+        changed
+    }
+
     fn view(m: &Model) -> impl Scene {
         let theme = if m.light { &Theme::LIGHT } else { &Theme::DARK };
         scene(Key(1), fill(theme), controls::<MAX_VIEWPORT>(m, theme))

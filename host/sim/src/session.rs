@@ -459,6 +459,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
             }
         };
         let step_t0 = std::time::Instant::now();
+        let mut input = input;
+        if let Some(cancel) = input.filter(|event| event.is_cancel()) {
+            self.engine
+                .try_dispatch(cancel, now, false)
+                .map_err(|e| format!("cancel: {e:?}, view={:?}", self.engine.build_failure()))?;
+            input = None;
+        }
         self.engine
             .try_advance(now, false)
             .map_err(|e| format!("advance: {e:?}, view={:?}", self.engine.build_failure()))?;

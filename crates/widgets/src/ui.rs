@@ -766,6 +766,18 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     #[inline]
+    pub fn rich_text_with_input(
+        &mut self,
+        key: Key,
+        width: Length,
+        height: u16,
+        input: InputSpec,
+    ) -> Result<(), BuildError> {
+        crate::data::rich_text_with_input(self.ui, key, width, height, input, self.theme)
+    }
+
+    #[track_caller]
+    #[inline]
     pub fn multi_line_editor<const CAP: usize>(
         &mut self,
         key: Key,

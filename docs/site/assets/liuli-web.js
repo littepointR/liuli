@@ -253,15 +253,15 @@ async function mount(canvas, source, options = {}) {
     release(id);
     step(pointer.cancel, slot);
   }
-  function releaseActivate() {
+  function cancelActivate() {
     if (heldActivate.size > 0) {
       heldActivate.clear();
-      step(23, 0);
+      step(26, 0);
     }
   }
   function cancelAll() {
+    cancelActivate();
     for (const id of contacts.keys()) cancel(id);
-    releaseActivate();
   }
   function contact(e) {
     const id = e.pointerId;

@@ -110,7 +110,6 @@ def package(output, fetch=False):
         contents = contents.replace('path = "../../crates/liuli", ', "")
         contents = contents.replace('path = "../../crates/widgets", ', "")
         contents = contents.replace('path = "../../apps/menu-demo", ', "")
-        contents = contents.replace('path = "../../apps/mono-demo", ', "")
         nucleo_manifest.write_text(contents)
         (nucleo / "Cargo.lock").unlink()
         fk743 = stage / "boards/fk743m2-iit6"
@@ -160,7 +159,9 @@ def package(output, fetch=False):
         shutil.copytree(vendor / f"liuli-widget-demo-{VERSION}", catalog)
         settings = stage/"liuli-settings"
         shutil.copytree(vendor / f"liuli-settings-{VERSION}", settings)
-        for consumer in (product, widgets, catalog, settings):
+        mono_demo = stage / "apps/mono-demo"
+        shutil.copytree(vendor / f"liuli-mono-demo-{VERSION}", mono_demo)
+        for consumer in (product, widgets, catalog, settings, mono_demo):
             with (consumer/"Cargo.toml").open("a") as manifest:
                 manifest.write("\n[workspace]\n")
         # Exercise the packaged product and template without the workspace, registry cache or network.
@@ -171,6 +172,7 @@ def package(output, fetch=False):
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)
         cargo("generate-lockfile", "--offline", cwd=fk743, env=env)
+        cargo("generate-lockfile", "--offline", cwd=mono_demo, env=env)
         cargo("generate-lockfile", "--offline", cwd=nucleo, env=env)
         cargo("test", "--lib", "--locked", "--offline", cwd=nucleo, env=env)
         fixed_fonts = vendor / f"liuli-text-{VERSION}" / "fonts/misc-fixed"
@@ -178,6 +180,8 @@ def package(output, fetch=False):
                         str(vendor/"embedded-graphics-0.8.2/fonts/src"), "--check"], check=True)
         cargo("run", "--locked", "--offline", "--example", "reference", "--release", "--",
               str(Path(scratch)/"oled-frames"), cwd=nucleo, env=env)
+        cargo("run", "--locked", "--offline", "--features", "showcase", "--example", "showcase_reference",
+              "--release", "--", str(Path(scratch)/"mono-showcase-frames"), cwd=nucleo, env=env)
         m33 = "thumbv8m.main-none-eabi"
         m33_lib = Path(subprocess.check_output(["rustc", "--print", "target-libdir", "--target", m33], text=True).strip())
         if any(m33_lib.glob("libcore-*.rlib")):
@@ -185,6 +189,12 @@ def package(output, fetch=False):
                   cwd=nucleo, env=env)
             (nucleo/"firmware").mkdir()
             shutil.copyfile(Path(env["CARGO_TARGET_DIR"])/m33/"release/oled", nucleo/"firmware/oled.elf")
+            for features in ("showcase", "showcase,diagnostics"):
+                subprocess.run([
+                    sys.executable, str(stage/"tools/build-ui.py"), "--offline", "--locked",
+                    "--app", str(mono_demo/"Cargo.toml"), "--firmware", str(nucleo/"Cargo.toml"),
+                    "--", "--target", m33, "--release", "--features", features, "--bin", "mono-showcase",
+                ], cwd=stage, env=env, check=True)
         # Cross-build the extracted MCU consumer when the target is installed.
         installed = subprocess.check_output(["rustc", "--print", "target-libdir", "--target",
                                              "thumbv7em-none-eabihf"], text=True).strip()

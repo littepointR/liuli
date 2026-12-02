@@ -741,3 +741,123 @@ fn round2_enhanced_bidi_wrap_single_line_word_and_descender_min_safe() {
     );
     assert!(out.iter().all(|&c| c < 5));
 }
+
+#[test]
+fn capped_empty_paragraph_renders_the_ellipsis_at_its_source_boundary() {
+    use liuli_core::view::{EllipsisMode, WrapMode};
+    use liuli_enhanced::{ParagraphOptions, shape_paragraph_wrapped};
+
+    let fonts = [ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()];
+    for wrap in [WrapMode::None, WrapMode::Word, WrapMode::Char] {
+        let opts = ParagraphOptions {
+            max_width: 120,
+            max_lines: 2,
+            ellipsis: EllipsisMode::End,
+            wrap,
+            ..Default::default()
+        };
+        let shape = |s: &str| {
+            let mut glyphs = Vec::new();
+            let lines = shape_paragraph_wrapped(s, &fonts, 20, opts, |g| glyphs.push(g));
+            (lines, glyphs)
+        };
+        for newline in ["\n", "\r\n"] {
+            let prefix = format!("A{newline}");
+            let expected = shape(&format!("{prefix}…"));
+            let got = shape(&format!("{prefix}{newline}B"));
+            assert_eq!(got, expected);
+            assert!(
+                got.1
+                    .iter()
+                    .any(|g| g.line == 1 && g.glyph.cluster == prefix.len())
+            );
+            assert!(shape(&prefix).1.iter().all(|g| g.line == 0));
+        }
+    }
+}
+
+#[test]
+fn shaped_provider_aligns_start_and_end_to_each_paragraph() {
+    use liuli_core::view::{FontId, TextAlign};
+    use liuli_enhanced::ShapedFontSet;
+    use liuli_text::{
+        ProviderLayoutEvent, ProviderLayoutStyle, TextLayoutOptions, visit_layout_events_provider,
+    };
+
+    let font = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
+    let set = ShapedFontSet::new(vec![font], 4096);
+    for align in [TextAlign::Start, TextAlign::End] {
+        let mut lines = Vec::new();
+        visit_layout_events_provider(
+            &set,
+            FontId::Body16,
+            "ABC\nمرحبا",
+            TextLayoutOptions {
+                max_width: 120,
+                max_lines: 0,
+                ellipsis: false,
+                align,
+            },
+            ProviderLayoutStyle::default(),
+            |ev| {
+                if let ProviderLayoutEvent::Line(l) = ev {
+                    lines.push(l)
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(lines.len(), 2);
+        let (left, right) = if align == TextAlign::Start {
+            (lines[0], lines[1])
+        } else {
+            (lines[1], lines[0])
+        };
+        assert_eq!(left.x_start, 0);
+        assert_eq!(right.x_end, 120);
+    }
+}
+
+#[cfg(feature = "field")]
+#[test]
+fn visual_hit_keeps_affinity_and_preedit_marks_underline_the_joined_cluster() {
+    use liuli_core::{geometry::Rgb565, input::TextInput};
+    use liuli_enhanced::field::{FieldStyle, TextField};
+    let fonts = || vec![ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()];
+    let style = FieldStyle {
+        width: 180,
+        height: 40,
+        px: 20,
+        foreground: Rgb565::new(31, 63, 31),
+    };
+    let mut field = TextField::new("AسلامB".into(), fonts(), style, 64).unwrap();
+    let mut pen = 0;
+    let mut rtl_start = 0;
+    shape_paragraph(field.editor().text(), &fonts(), 20, |_, g| {
+        pen += g.advance;
+        if g.cluster == 1 {
+            rtl_start = pen;
+        }
+    });
+    field.place_caret_at_x(rtl_start);
+    assert_eq!(field.editor().cursor(), 1);
+    field.apply(TextInput::Left).unwrap();
+    assert_eq!(field.editor().cursor(), "Aس".len());
+
+    let mut field = TextField::new("س".into(), fonts(), style, 64).unwrap();
+    let underline = |f: &TextField<'_>| {
+        let view = f.image().view();
+        (0..180)
+            .map(|x| view.pixel_rgba(x, 30).unwrap().1)
+            .collect::<Vec<_>>()
+    };
+    field.apply(TextInput::Compose("َ")).unwrap();
+    let preedit = underline(&field);
+    field.apply(TextInput::Commit("َ")).unwrap();
+    let committed = underline(&field);
+    assert!(
+        preedit
+            .iter()
+            .zip(committed)
+            .any(|(&pre, ink)| pre == 15 && ink == 0)
+    );
+}

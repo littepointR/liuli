@@ -45,6 +45,16 @@ impl Editor {
         self.preedit = None;
         true
     }
+    #[cfg(feature = "field")]
+    pub(crate) fn set_visual_cursor(&mut self, pos: usize, rtl: bool) -> bool {
+        if !self.set_cursor(pos) {
+            return false;
+        }
+        self.visual_stop = visual_carets_with_dir(&self.text)
+            .iter()
+            .position(|&stop| stop == (pos, rtl));
+        true
+    }
     pub fn previous(&mut self) {
         self.visual_stop = None;
         self.preedit = None;
@@ -564,10 +574,6 @@ fn shape_ellipsis_line(
         return glyphs;
     }
 
-    let bounds = grapheme_bounds(slice);
-    if bounds.is_empty() {
-        return Vec::new();
-    }
     let ell = choose_ellipsis_str(fonts);
     let ell_w = shape_width_only_spaced(ell, fonts, scale, letter_spacing, default_level);
     if ell_w > max_width {
@@ -597,6 +603,7 @@ fn shape_ellipsis_line(
         }
     }
 
+    let bounds = grapheme_bounds(slice);
     let n = bounds.len();
     let mut out_glyphs = match eff_mode {
         EllipsisMode::None => Vec::new(),
@@ -791,7 +798,7 @@ pub fn shape_paragraph_wrapped(
     opts: ParagraphOptions,
     emit: impl FnMut(ShapedLineGlyph),
 ) -> u16 {
-    shape_paragraph_wrapped_spaced(text, fonts, scale, opts, 0, emit)
+    shape_paragraph_wrapped_spaced(text, fonts, scale, opts, 0, false, emit)
 }
 
 fn shape_paragraph_wrapped_spaced(
@@ -800,6 +807,7 @@ fn shape_paragraph_wrapped_spaced(
     scale: i32,
     opts: ParagraphOptions,
     letter_spacing: i8,
+    paragraph_end: bool,
     mut emit: impl FnMut(ShapedLineGlyph),
 ) -> u16 {
     if fonts.is_empty() || text.is_empty() || opts.max_width <= 0 {
@@ -848,6 +856,7 @@ fn shape_paragraph_wrapped_spaced(
         let avail = opts.max_width.saturating_sub(line_w).max(0);
         match opts.align {
             ParagraphAlign::Left => 0,
+            ParagraphAlign::Right if rtl_line && paragraph_end => 0,
             ParagraphAlign::Right => avail,
             ParagraphAlign::Center => avail / 2,
             ParagraphAlign::Auto => {
@@ -870,13 +879,8 @@ fn shape_paragraph_wrapped_spaced(
         let para_level = bidi_para.paragraphs.first().map(|p| p.level);
         let rtl_line = para_level.is_some_and(|l| l.is_rtl());
 
-        if para_str.is_empty() {
-            line_idx += 1;
-            continue;
-        }
-
         let mut off = 0usize;
-        while off < para_str.len() && line_idx < max_lines {
+        loop {
             let is_last_allowed = line_idx + 1 == max_lines;
             let rest = &para_str[off..];
             let has_following_para = p_idx + 1 < logical_paras.len();
@@ -1074,6 +1078,9 @@ fn shape_paragraph_wrapped_spaced(
             }
             line_idx += 1;
             off += next_off.max(1);
+            if off >= para_str.len() || line_idx >= max_lines {
+                break;
+            }
         }
     }
     line_idx
@@ -1235,6 +1242,17 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
         style: liuli_text::ProviderLayoutStyle,
         on_event: &mut dyn FnMut(liuli_text::ProviderLayoutEvent),
     ) -> Option<Result<liuli_core::layout::TextMeasureOut, Self::Error>> {
+        self.visit_shaped_events_with_resolved_align(slot, text, opts, style, false, on_event)
+    }
+    fn visit_shaped_events_with_resolved_align(
+        &self,
+        slot: liuli_core::view::FontId,
+        text: &str,
+        opts: liuli_text::TextLayoutOptions,
+        style: liuli_text::ProviderLayoutStyle,
+        resolved: bool,
+        on_event: &mut dyn FnMut(liuli_text::ProviderLayoutEvent),
+    ) -> Option<Result<liuli_core::layout::TextMeasureOut, Self::Error>> {
         if self.fonts.is_empty() {
             return Some(Err(crate::glyphs::GlyphError::MissingGlyph));
         }
@@ -1256,12 +1274,14 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
                 ellipsis: eff_ellipsis,
                 wrap: style.wrap,
                 align: match opts.align {
+                    liuli_core::view::TextAlign::Start if resolved => ParagraphAlign::Left,
                     liuli_core::view::TextAlign::Start => ParagraphAlign::Auto,
                     liuli_core::view::TextAlign::Center => ParagraphAlign::Center,
                     liuli_core::view::TextAlign::End => ParagraphAlign::Right,
                 },
             },
             style.letter_spacing,
+            !resolved && opts.align == liuli_core::view::TextAlign::End,
             |sg| shaped.push(sg),
         );
 
@@ -1428,7 +1448,16 @@ impl liuli_core::layout::TextMeasurer for ShapedFontSet<'_> {
         text: &str,
         spec: liuli_core::layout::TextMeasureSpec,
     ) -> liuli_core::layout::TextMeasureOut {
-        match liuli_text::measure_text_provider(
+        self.measure_with_resolved_align(text, spec, false)
+    }
+
+    fn measure_with_resolved_align(
+        &self,
+        text: &str,
+        spec: liuli_core::layout::TextMeasureSpec,
+        resolved: bool,
+    ) -> liuli_core::layout::TextMeasureOut {
+        match liuli_text::layout::visit_layout_events_with_resolved_align(
             self,
             spec.font,
             text,
@@ -1445,6 +1474,8 @@ impl liuli_core::layout::TextMeasurer for ShapedFontSet<'_> {
                 vis_y: None,
                 ellipsis_mode: Some(spec.ellipsis),
             },
+            resolved,
+            |_| {},
         ) {
             Ok(out) => out,
             Err(_) => liuli_core::layout::TextMeasureOut {

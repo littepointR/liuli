@@ -630,13 +630,24 @@ pub enum SubpixelOrder {
     Bgr = 2,
 }
 
-/// Packed text rendering and decoration flags (`u8`, bits `0..=5` fit inside `StoredProps`, bit `6` encodes `WrapMode::None`).
+/// Packed text flags. Bits `0..=5` fit in `StoredProps`, bit 6 selects no wrap,
+/// and bit 7 marks alignment resolved to physical edges by the painter.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Default)]
 #[repr(transparent)]
 pub struct TextStyleFlags(pub u8);
 
 impl TextStyleFlags {
     pub const DEFAULT: Self = Self(0);
+
+    /// The containing layout has already mapped Start and End to physical edges.
+    pub const fn with_resolved_align(mut self, resolved: bool) -> Self {
+        self.0 = (self.0 & 0x7f) | ((resolved as u8) << 7);
+        self
+    }
+
+    pub const fn resolved_align(self) -> bool {
+        self.0 & 0x80 != 0
+    }
 
     #[inline]
     pub const fn wrap(self) -> WrapMode {

@@ -161,6 +161,16 @@ pub trait TextMeasurer {
 
     fn measure(&self, text: &str, spec: TextMeasureSpec) -> TextMeasureOut;
 
+    /// Measure with physical left/right edges when the containing layout has resolved alignment.
+    fn measure_with_resolved_align(
+        &self,
+        text: &str,
+        spec: TextMeasureSpec,
+        _resolved: bool,
+    ) -> TextMeasureOut {
+        self.measure(text, spec)
+    }
+
     fn measure_text(
         &self,
         font: FontId,
@@ -875,7 +885,7 @@ fn measure_leaf<M: TextMeasurer>(
             {
                 tm
             } else {
-                measurer.measure(
+                measurer.measure_with_resolved_align(
                     text_str,
                     TextMeasureSpec::new(eff_font, wrap_w)
                         .max_lines(eff_max_lines)
@@ -884,6 +894,7 @@ fn measure_leaf<M: TextMeasurer>(
                         .wrap(wrap)
                         .letter_spacing(letter_spacing)
                         .line_spacing(line_spacing),
+                    n.props.is_rtl(),
                 )
             };
             tree.text_geometry.set(
@@ -945,7 +956,7 @@ fn measure_leaf<M: TextMeasurer>(
             let tm = if let Some(tm) = precomputed {
                 tm
             } else {
-                measurer.measure(
+                measurer.measure_with_resolved_align(
                     text_str,
                     TextMeasureSpec::new(eff_font, wrap_w)
                         .max_lines(eff_max_lines)
@@ -954,6 +965,7 @@ fn measure_leaf<M: TextMeasurer>(
                         .wrap(wrap)
                         .letter_spacing(letter_spacing)
                         .line_spacing(line_spacing),
+                    true,
                 )
             };
             tree.text_geometry.set(
