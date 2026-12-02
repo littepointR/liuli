@@ -1,0 +1,5 @@
+liuli-trace 1
+# meta size=800x480 profile=hybrid
+0 shot catalog
+20 kind=next
+80 shot keyboard-focus

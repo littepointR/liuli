@@ -1,0 +1,31 @@
+[package]
+name = "liuli-lvgl-widgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "A native Profile, Analytics and Shop consumer for the LVGL Widgets capability comparison"
+
+[package.metadata.liuli]
+capacity-example = "lvgl-widgets-capacity"
+
+[dependencies]
+liuli = { workspace = true, features = ["design-system", "bitmap-pivot", "grid-tracks"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["design-system", "grid-tracks"] }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false, optional = true }
+
+[features]
+desktop = ["dep:liuli-sim"]
+
+[[bin]]
+name = "liuli-lvgl-widgets"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[dev-dependencies]
+liuli = { workspace = true, features = ["host-testing"] }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false }
+
+[[example]]
+name = "lvgl-widgets-capacity"
+required-features = ["liuli/scene-planner"]

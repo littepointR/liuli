@@ -106,6 +106,7 @@ def package(output, fetch=False):
         vendor = stage / "vendor"
         cargo("vendor", "--locked", "--offline", "--sync", str(ROOT/"boards/fk743m2-iit6/Cargo.toml"),
               "--sync", str(ROOT/"boards/nucleo-u545re-q/Cargo.toml"),
+              "--sync", str(ROOT/"boards/qemu-m4/Cargo.toml"),
               "--versioned-dirs", str(vendor))
         lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
         for pkg in (p for p in lock["package"] if "source" not in p):
@@ -186,6 +187,8 @@ def package(output, fetch=False):
         shutil.copytree(vendor / f"liuli-alarms-{VERSION}", product)
         widgets = stage / "liuli-widgets"
         shutil.copytree(vendor / f"liuli-widgets-{VERSION}", widgets)
+        # Cargo omits the path-only test dependency when publishing: the simulator's
+        # optional settings app also uses widgets. Resolve public-API tests inside the SDK.
         widgets_manifest = widgets / "Cargo.toml"
         widgets_manifest.write_text(
             widgets_manifest.read_text()
@@ -197,7 +200,18 @@ def package(output, fetch=False):
         shutil.copytree(vendor / f"liuli-settings-{VERSION}", settings)
         mono_demo = stage / "apps/mono-demo"
         shutil.copytree(vendor / f"liuli-mono-demo-{VERSION}", mono_demo)
-        for consumer in (product, widgets, catalog, settings, mono_demo):
+        comparison = stage / "apps/lvgl-widgets"
+        shutil.copytree(vendor / f"liuli-lvgl-widgets-{VERSION}", comparison)
+        qemu = stage / "boards/qemu-m4"
+        shutil.copytree(ROOT / "boards/qemu-m4", qemu, ignore=shutil.ignore_patterns("target", "__pycache__", "Cargo.lock"))
+        shutil.copytree(ROOT / "checks/lvgl-reference", stage / "checks/lvgl-reference",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        manifest = qemu / "Cargo.toml"
+        published = re.sub(r'path = "\.\./\.\./(?:crates|apps)/[^"]+"', f'version = "={VERSION}"', manifest.read_text())
+        manifest.write_text(published)
+        source = qemu / "src/main.rs"
+        source.write_text(source.read_text().replace("../../../apps/alarms/assets/", "../../../liuli-alarms/assets/"))
+        for consumer in (product, widgets, catalog, settings, mono_demo, comparison):
             with (consumer/"Cargo.toml").open("a") as manifest:
                 manifest.write("\n[workspace]\n")
         # Exercise the packaged product and template without the workspace, registry cache or network.
@@ -205,6 +219,14 @@ def package(output, fetch=False):
                    CARGO_TARGET_DIR=str(Path(scratch)/"build"))
         check_sdk_readme(stage, env)
         check_panel_traces(stage, Path(scratch), env)
+        engine_tests = Path(scratch) / "engine-consumer"
+        shutil.copytree(vendor / f"liuli-{VERSION}", engine_tests)
+        cargo("test", "--release", "--offline", "--manifest-path", str(engine_tests / "Cargo.toml"),
+              "--features", "grid-tracks", "--test", "grid_tracks", "--test", "editor_viewport",
+              cwd=stage, env=env)
+        cargo("generate-lockfile", "--offline", cwd=comparison, env=env)
+        cargo("generate-lockfile", "--offline", cwd=qemu, env=env)
+        cargo("test", "--release", "--locked", "--offline", "--tests", cwd=comparison, env=env)
         cargo("generate-lockfile", "--offline", cwd=product, env=env)
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)
@@ -236,6 +258,8 @@ def package(output, fetch=False):
         installed = subprocess.check_output(["rustc", "--print", "target-libdir", "--target",
                                              "thumbv7em-none-eabihf"], text=True).strip()
         if any(Path(installed).glob("libcore-*.rlib")):
+            cargo("build", "--release", "--locked", "--offline", "--features", "lvgl",
+                  "--target", "thumbv7em-none-eabihf", cwd=qemu, env=env)
             # MSVC needs short paths for the Embassy host proc-macro import libraries.
             with tempfile.TemporaryDirectory(prefix="fk-", dir=ROOT / "target") as cross:
                 firmware = fk743 / "firmware"

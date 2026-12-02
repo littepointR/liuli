@@ -12,6 +12,7 @@ members = [
     "apps/alarms",
     "apps/widget-demo",
     "apps/menu-demo",
+    "apps/lvgl-widgets",
     "apps/mono-demo",
     "host/sim",
     "host/web",

@@ -6,6 +6,26 @@ on:
   pull_request:
 
 jobs:
+  qemu-cortex-m4:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabihf
+          components: rustfmt
+      - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y qemu-system-arm gcc-arm-none-eabi libnewlib-dev libnewlib-arm-none-eabi ninja-build
+      - run: cargo fmt --manifest-path boards/qemu-m4/Cargo.toml -- --check
+      - run: python3 boards/qemu-m4/run.py
+      - run: python3 boards/qemu-m4/run.py --offline --demo lvgl --check-live
+      - run: python3 boards/qemu-m4/run_reference.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qemu-cortex-m4-frames
+          path: |
+            target/qemu-m4/frames
+            target/qemu-m4/upstream
+
   windows-workspace:
     runs-on: windows-latest
     steps:
@@ -63,7 +83,7 @@ jobs:
       - run: python checks/cost-probe/menu.py
       - shell: pwsh
         run: |
-          foreach ($feature in 'layers', 'layer-pool', 'owned-images', 'multitouch', 'complex-text', 'text-field', 'overlays', 'surfaces', 'part-painters', 'interactions', 'layout-plus', 'scroll-coord', 'design-system') {
+          foreach ($feature in 'layers', 'layer-pool', 'owned-images', 'multitouch', 'complex-text', 'text-field', 'overlays', 'surfaces', 'part-painters', 'interactions', 'layout-plus', 'scroll-coord', 'design-system', 'grid-tracks', 'bitmap-pivot') {
             cargo check --locked --target thumbv7em-none-eabihf -p liuli --no-default-features --features $feature
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }

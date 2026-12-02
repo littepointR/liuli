@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEMO_NAME · QEMU Cortex-M4</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#15171b;color:#edf0f4;font:16px system-ui,sans-serif}
+main{min-height:100vh;display:grid;align-content:center;justify-items:center;padding:20px;gap:12px}
+header,footer{max-width:100%;color:#bcc1cb}header{display:flex;gap:14px;align-items:baseline}
+h1{font-size:20px;font-weight:600;margin:0}canvas{display:block;max-width:100%;height:auto;touch-action:none;image-rendering:pixelated;outline-offset:3px;box-shadow:0 0 0 1px #3a4149}
+.guest-editor{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+footer{font-size:13px;text-align:center}output{color:#efafa5}
+</style>
+<main>
+<header><h1>DEMO_NAME</h1><span>QEMU Cortex-M4</span></header>
+<canvas tabindex="0" aria-label="Interactive emulated display"></canvas>
+<footer>Tap or drag · Scroll · Tab or arrows to navigate · Enter to activate · Esc to go back</footer>
+<output role="status"></output>
+</main>
+<script src="/ime.js"></script>
+<script>
+const canvas=document.querySelector("canvas"), ctx=canvas.getContext("2d");
+const statusText=document.querySelector("output");
+const pending=[]; let active=false,timer,next=-1;
+const editor=connectGuestEditor(canvas,enqueue);
+async function show(reply){
+  if(!reply.ok) throw new Error((await reply.text()) || reply.statusText);
+  next=Number(reply.headers.get("X-Next-Ms"));
+  editor.sync(JSON.parse(reply.headers.get("X-Editor")));
+  if(reply.status===204) return;
+  const image=await createImageBitmap(await reply.blob());
+  if(canvas.width!==image.width || canvas.height!==image.height) {
+    canvas.width=image.width;canvas.height=image.height;
+    canvas.style.width=(image.width<200?image.width*4:image.width)+"px";
+  }
+  ctx.drawImage(image,0,0);image.close();
+  canvas.dataset.frame=reply.headers.get("X-Frame");
+}
+function schedule(){
+  clearTimeout(timer);
+  if(next>=0 && !document.hidden) timer=setTimeout(()=>enqueue({kind:"tick"}),Math.max(20,next));
+}
+async function pump(){
+  if(active) return;
+  active=true;clearTimeout(timer);
+  try {
+    while(pending.length) {
+      const event=pending.shift();
+      await show(await fetch("/input",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(event)}));
+    }
+    schedule();
+  } catch(e) {statusText.textContent=e.message;pending.length=0;}
+  finally {active=false;}
+}
+function enqueue(e){
+  const last=pending[pending.length-1];
+  if(e.kind==="move" && last && last.kind==="move" && last.id===e.id) pending[pending.length-1]=e;
+  else pending.push(e);
+  pump();
+}
+function point(e){
+  const box=canvas.getBoundingClientRect();
+  return {x:Math.floor((e.clientX-box.left)*canvas.width/box.width),
+          y:Math.floor((e.clientY-box.top)*canvas.height/box.height)};
+}
+canvas.onpointerdown=e=>{e.preventDefault();canvas.setPointerCapture(e.pointerId);enqueue(editor.pointer({kind:"down",id:e.pointerId%256,...point(e)}));};
+canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId))enqueue({kind:"move",id:e.pointerId%256,...point(e)});};
+canvas.onpointerup=e=>{enqueue({kind:"up",id:e.pointerId%256,...point(e)});};
+canvas.onpointercancel=()=>enqueue({kind:"cancel_all"});
+canvas.addEventListener("wheel",e=>{
+  e.preventDefault(); const factor=e.deltaMode===1?16:e.deltaMode===2?canvas.height:1;
+  const delta=n=>Math.max(-32768,Math.min(32767,Math.round(n*factor)));
+  enqueue({kind:"wheel",...point(e),dx:delta(e.deltaX),dy:delta(e.deltaY)});
+},{passive:false});
+canvas.onkeydown=e=>{
+  const nav={Tab:e.shiftKey?"prev":"next",ArrowUp:"nav_up",ArrowDown:"nav_down",ArrowLeft:"nav_left",ArrowRight:"nav_right",Escape:"back"}[e.key];
+  if(nav){e.preventDefault();enqueue({kind:nav});}
+  else if(["Enter"," "].includes(e.key)){e.preventDefault();if(!e.repeat)enqueue({kind:"key_down",key:"activate"});}
+  else if(["+","-"].includes(e.key)){e.preventDefault();enqueue({kind:"adjust",v:e.key==="+"?1:-1});}
+};
+canvas.onkeyup=e=>{if(["Enter"," "].includes(e.key)){e.preventDefault();enqueue({kind:"key_up",key:"activate"});}};
+window.addEventListener("blur",()=>{editor.cancel();enqueue({kind:"cancel_all"});});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearTimeout(timer);else enqueue({kind:"tick"});});
+(async()=>{try{await show(await fetch("/frame.png"));if(!document.querySelector(".guest-editor"))canvas.focus();schedule();}catch(e){statusText.textContent=e.message;}})();
+</script>
+</html>

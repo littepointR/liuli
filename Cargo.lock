@@ -198,6 +198,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "liuli-lvgl-widgets"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+ "liuli-sim",
+ "liuli-widgets",
+]
+
+[[package]]
 name = "liuli-menu-demo"
 version = "1.0.0"
 dependencies = [

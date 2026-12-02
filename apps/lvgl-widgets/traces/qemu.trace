@@ -1,0 +1,22 @@
+liuli-trace 1
+# meta size=320x240 profile=hybrid
+0 shot profile
+20 kind=wheel&x=145&y=197&dx=0&dy=360
+52 kind=down&v=1&x=140&y=157
+84 kind=up&v=1&x=140&y=157
+124 shot birthday
+148 kind=back
+196 kind=down&v=1&x=130&y=16
+228 kind=up&v=1&x=130&y=16
+300 shot analytics
+332 kind=down&v=1&x=245&y=125
+364 kind=move&v=1&x=185&y=125
+396 kind=up&v=1&x=165&y=125
+428 kind=down&v=1&x=160&y=125
+460 kind=up&v=1&x=160&y=125
+500 shot revenue
+532 kind=wheel&x=155&y=192&dx=0&dy=1000
+600 shot speed
+632 kind=down&v=1&x=211&y=16
+664 kind=up&v=1&x=211&y=16
+720 shot shop

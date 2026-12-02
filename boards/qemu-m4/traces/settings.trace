@@ -1,0 +1,11 @@
+liuli-trace 1
+# meta size=320x240 profile=hybrid
+0 shot light
+10 kind=activate
+20 kind=adjust&v=2
+30 kind=activate
+40 kind=next
+50 kind=activate
+210 kind=next
+220 kind=activate
+380 shot dark

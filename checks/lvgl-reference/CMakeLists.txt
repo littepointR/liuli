@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.24)
+project(widgets_reference LANGUAGES C CXX)
+include(FetchContent)
+set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h" CACHE FILEPATH "")
+set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "")
+set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "")
+set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "")
+set(CONFIG_LV_USE_THORVG OFF CACHE BOOL "")
+set(LV_FETCH_DEPENDENCIES OFF CACHE BOOL "")
+FetchContent_Declare(upstream
+  URL https://codeload.github.com/lvgl/lvgl/tar.gz/80ca777e37a2b176770726a02e07a6fb79ef0b39
+  URL_HASH SHA256=1c10f77b8e5e7776366d56de5645958f3312b3926b71a2a811d819fc0ad0cbaa)
+FetchContent_MakeAvailable(upstream)
+file(GLOB_RECURSE widget_sources CONFIGURE_DEPENDS "${upstream_SOURCE_DIR}/demos/widgets/*.c")
+add_executable(widgets-reference reference.c ${widget_sources} "${upstream_SOURCE_DIR}/demos/lv_demos.c")
+target_link_libraries(widgets-reference PRIVATE lvgl)

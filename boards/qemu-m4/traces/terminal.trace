@@ -1,0 +1,6 @@
+liuli-trace 1
+# meta size=320x240 profile=hybrid
+0 shot dashboard
+20 kind=down&v=1&x=160&y=15
+36 kind=up&v=1&x=160&y=15
+300 shot settings

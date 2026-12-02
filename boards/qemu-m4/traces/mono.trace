@@ -1,0 +1,10 @@
+liuli-trace 1
+# meta size=128x64 profile=hybrid
+0 shot controls
+16 kind=down&v=1&x=89&y=8
+48 kind=up&v=1&x=89&y=8
+448 tick
+464 kind=down&v=1&x=29&y=22
+496 kind=up&v=1&x=29&y=22
+528 kind=wheel&x=65&y=54&dx=0&dy=32
+928 shot month
