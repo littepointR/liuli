@@ -134,7 +134,7 @@ fn pointer_message<A: App>(
     }
 }
 
-#[cfg(all(feature = "inspector", not(target_os = "none")))]
+#[cfg(feature = "input-trace")]
 #[derive(Default)]
 struct InputReceipt {
     primary: bool,
@@ -221,7 +221,7 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
         (liuli_core::capacity::SCROLL || liuli_core::capacity::MAX_ANIMATIONS > 0) as usize],
     scroll: crate::scroll::TouchScroll,
     pending_unbound_scroll: ScrollDeltaLog,
-    #[cfg(all(feature = "inspector", not(target_os = "none")))]
+    #[cfg(feature = "input-trace")]
     input_receipt: InputReceipt,
     last_build_error: Option<BuildError>,
     build_key: Option<Key>,
@@ -386,7 +386,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             band_height: DEFAULT_BAND_HEIGHT as u32,
             view_pending: false,
             pending_unbound_scroll: ScrollDeltaLog::new(),
-            #[cfg(all(feature = "inspector", not(target_os = "none")))]
+            #[cfg(feature = "input-trace")]
             input_receipt: InputReceipt::default(),
             timer_pending_after_dma: false,
             last_build_error: None,
@@ -1858,7 +1858,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     fn recover_input_frame(&mut self, tx: &FastPathTx) {
-        #[cfg(all(feature = "inspector", not(target_os = "none")))]
+        #[cfg(feature = "input-trace")]
         {
             self.input_receipt.primary = tx.notified;
         }
@@ -2056,7 +2056,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 rebuild |= A::update(&mut self.model, msg, now) == Change::View;
             }
         }
-        #[cfg(all(feature = "inspector", not(target_os = "none")))]
+        #[cfg(feature = "input-trace")]
         {
             self.input_receipt.primary = tx.notified || new_off != prev_off;
         }
@@ -2136,7 +2136,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     /// Dispatch a raw input and report whether a trace should retain the event.
     /// Successful calls retain even an unhandled input. On an error the flag is true
     /// when the application observed the input or the engine retained its interaction.
-    #[cfg(all(feature = "inspector", not(target_os = "none")))]
+    #[cfg(feature = "input-trace")]
     pub fn try_dispatch_with_receipt(
         &mut self,
         input: RawInput,
@@ -2192,12 +2192,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if let RawInput::PointerWheel { pos, delta } = input {
             return self.dispatch_wheel(pos, delta, now);
         }
-        #[cfg(all(
-            feature = "inspector",
-            not(target_os = "none"),
-            feature = "multitouch",
-            liuli_pointer
-        ))]
+        #[cfg(all(feature = "input-trace", feature = "multitouch", liuli_pointer))]
         let previous_pair = self.pair.clone();
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         let cancelled_gesture = if input == RawInput::CancelAll {
@@ -2231,7 +2226,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             match self.pair.feed(input, owner) {
                 Delivery::Pass => {}
                 Delivery::Consume => {
-                    #[cfg(all(feature = "inspector", not(target_os = "none")))]
+                    #[cfg(feature = "input-trace")]
                     {
                         self.input_receipt.recognizer = true;
                     }
@@ -2242,7 +2237,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     return Ok(true);
                 }
                 Delivery::Gesture(id, gesture) => {
-                    #[cfg(all(feature = "inspector", not(target_os = "none")))]
+                    #[cfg(feature = "input-trace")]
                     {
                         self.input_receipt.recognizer = true;
                     }
@@ -2263,12 +2258,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         // A single contact can still be tracked by the transform recognizer when
         // it passes the event on to primary routing and that transaction rolls back.
-        #[cfg(all(
-            feature = "inspector",
-            not(target_os = "none"),
-            feature = "multitouch",
-            liuli_pointer
-        ))]
+        #[cfg(all(feature = "input-trace", feature = "multitouch", liuli_pointer))]
         {
             self.input_receipt.recognizer = self.pair != previous_pair;
         }
@@ -2706,7 +2696,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         // A failed view may still retain input even when it only changed focus,
         // a key hold or pointer capture. An actual rollback overrides this receipt.
-        #[cfg(all(feature = "inspector", not(target_os = "none")))]
+        #[cfg(feature = "input-trace")]
         {
             self.input_receipt.primary = tx.notified
                 || had_local_damage

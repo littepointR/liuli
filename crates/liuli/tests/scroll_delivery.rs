@@ -678,7 +678,7 @@ fn ordinary_scroll_finishes_at_its_observed_offset_while_the_frame_is_pending() 
     }
 }
 
-#[cfg(feature = "inspector")]
+#[cfg(feature = "input-trace")]
 #[test]
 fn raw_trace_receipts_distinguish_preflight_rollback_and_delivered_input() {
     let error = Err(TransactionError::Build(BuildError::InvalidRange));
@@ -730,7 +730,7 @@ fn raw_trace_receipts_distinguish_preflight_rollback_and_delivered_input() {
     }
 }
 
-#[cfg(all(feature = "inspector", feature = "multitouch"))]
+#[cfg(all(feature = "input-trace", feature = "multitouch"))]
 #[test]
 fn failed_first_contact_is_recorded_when_the_transform_recognizer_keeps_it() {
     let mut storage = Storage::new();

@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 embedded-graphics.workspace = true
-liuli = { workspace = true, features = ["overlays", "inspector", "raster-profile", "scroll-copy", "surfaces", "misc-fixed"] }
+liuli = { workspace = true, features = ["overlays", "inspector", "input-trace", "raster-profile", "scroll-copy", "surfaces", "misc-fixed"] }
 liuli-settings = { workspace = true, optional = true }
 
 [features]
