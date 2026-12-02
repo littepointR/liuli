@@ -1358,31 +1358,31 @@ fn inputs_ime_pinyin_complex_scripts_dropdown_roller_and_multiline() {
         "Pinyin key + space should commit Chinese text from DICT"
     );
 
-    // Toggle EN mode, type via encoder/button UiAction on Key(741), then clear.
+    // Toggle EN mode, type via real RawInput nav/adjust/activate on SoftKeyboard Key(741), then clear.
     tap(&mut app, &mut now, 742);
-    app.message(
-        InstantMs(now + 16),
-        ShowcaseMsg::Action(UiAction {
-            key: Key(741),
-            kind: ActionKind::Adjust(1),
-        }),
-        true,
-    )
-    .unwrap();
-    now += 16;
-    app.message(
-        InstantMs(now + 16),
-        ShowcaseMsg::Action(UiAction {
-            key: Key(741),
-            kind: ActionKind::Activate,
-        }),
-        true,
-    )
-    .unwrap();
-    now += 16;
+    let len_before = app.engine().model().ime_ctrl.editor.text().len();
+    for _ in 0..32 {
+        if app.engine().focus().focused_key() == Some(Key(741)) {
+            break;
+        }
+        now += 16;
+        app.step(InstantMs(now), Some(RawInput::Nav(NavDir::Next)), true)
+            .unwrap();
+    }
+    assert_eq!(app.engine().focus().focused_key(), Some(Key(741)));
+    for input in [
+        RawInput::Activate,
+        RawInput::Nav(NavDir::Down),
+        RawInput::Nav(NavDir::Right),
+        RawInput::Activate,
+        RawInput::Back,
+    ] {
+        now += 16;
+        app.step(InstantMs(now), Some(input), true).unwrap();
+    }
     assert!(
-        !app.engine().model().ime_ctrl.editor.text().is_empty(),
-        "SoftKeyboard UiAction must commit text"
+        app.engine().model().ime_ctrl.editor.text().len() > len_before,
+        "SoftKeyboard RawInput replay must commit text"
     );
     let a = app
         .engine()

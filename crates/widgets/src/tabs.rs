@@ -250,11 +250,11 @@ fn bar_props(t: &Theme) -> NodeProps {
     } else {
         Some(t.surface)
     };
-    let mut props = NodeProps {
+    NodeProps {
         scroll: Some(t.scroll_policy(ScrollPolicy::FREE)),
         width: Length::Fill(1),
         height: Length::Content,
-        gap: if is_fill { 2 } else { t.spacing() },
+        gap: t.spacing(),
         bg,
         fg: t.text,
         accent: t.accent,
@@ -263,12 +263,7 @@ fn bar_props(t: &Theme) -> NodeProps {
         radius: t.radius(),
         style_source: t.source.declared().with_variant("tab-bar"),
         ..NodeProps::new()
-    };
-    if is_fill {
-        let inset = tab_parts.indicator_inset().unwrap_or(2);
-        props.padding = EdgeInsets::all(u16::from(inset));
     }
-    props
 }
 fn tab_item(
     ui: &mut Children<'_, '_>,

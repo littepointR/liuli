@@ -1320,6 +1320,7 @@ impl Default for ShowcaseModel {
     }
 }
 
+#[derive(Debug)]
 pub enum ShowcaseMsg {
     Action(UiAction),
     Pointer(Key, PointerEvent),
@@ -3251,12 +3252,11 @@ impl App for ShowcaseApp {
                 ui.overlay(
                     Key(52),
                     OverlayPolicy::Modeless,
-                    NodeProps {
-                        justify: Justify::End,
-                        align_cross: Align::Center,
-                        padding: EdgeInsets::all(10),
-                        ..NodeProps::new()
-                    },
+                    NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .stack_align(StackAlign::BottomCenter)
+                        .padding(EdgeInsets::all(10)),
                     |ov| {
                         liuli_widgets::toast(
                             ov,
