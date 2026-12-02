@@ -481,7 +481,10 @@ fn shaped_carets(
     for group in glyphs.chunk_by(|a, b| a.1.cluster == b.1.cluster) {
         let start = group[0].1.cluster;
         let end = clusters[clusters.partition_point(|&c| c <= start)];
-        let lo = widths.partition_point(|&(offset, _, _)| offset < start);
+        // A grapheme can span several shaping clusters, as in Devanagari conjuncts.
+        let lo = widths
+            .partition_point(|&(offset, _, _)| offset <= start)
+            .saturating_sub(1);
         let hi = widths.partition_point(|&(offset, _, _)| offset < end);
         let slice = &mut widths[lo..hi];
         let count = slice.iter().filter(|(_, advances, _)| *advances).count() as i64;
@@ -495,8 +498,9 @@ fn shaped_carets(
                 .enumerate()
             {
                 let i = i as i64;
-                *width =
+                let share =
                     ((i + 1) * i64::from(advance) / count - i * i64::from(advance) / count) as i32;
+                *width = width.saturating_add(share);
             }
         }
     }

@@ -288,6 +288,10 @@ fn parse_replay_trace_op(
             require_argc(line_no, time_ms, op, args, 0)?;
             Ok(TraceOp::Input(RawInput::Back))
         }
+        "cancel_all" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::CancelAll))
+        }
         "key_down" | "key_up" | "key_cancel" => {
             require_argc(line_no, time_ms, op, args, 1)?;
             let hk = match args[0] {

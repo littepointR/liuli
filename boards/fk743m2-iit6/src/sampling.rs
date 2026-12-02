@@ -212,6 +212,7 @@ impl Contacts {
         match event {
             Event::Input(input) => {
                 match input {
+                    RawInput::CancelAll => self.active = 0,
                     RawInput::PointerDown { id, .. } => self.active |= 1 << id.0,
                     RawInput::PointerUp { id, .. } | RawInput::PointerCancel { id } => {
                         self.active &= !(1 << id.0)

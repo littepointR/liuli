@@ -78,11 +78,18 @@ impl Trace {
     pub fn with_metadata(size: Size, profile: InputProfile) -> Self {
         let mut t = Self::new();
         let name = liuli::core::trace::profile_name(profile);
-        let _ = writeln!(
+        write!(
             t.data,
-            "# meta size={}x{} profile={name}",
+            "# meta size={}x{} profile=",
             size.width, size.height
-        );
+        )
+        .expect("String write");
+        if name == "custom" {
+            liuli::core::trace::format_profile_value(profile, &mut t.data).expect("String write");
+        } else {
+            t.data.push_str(name);
+        }
+        t.data.push('\n');
         t
     }
 
@@ -150,8 +157,9 @@ impl Trace {
     }
 
     pub fn record_profile(&mut self, now: InstantMs, profile: InputProfile) {
-        let bits = liuli::core::trace::pack_input_profile(profile);
-        self.append_entry(now, &format!("kind=profile&v={bits}"));
+        let mut entry = String::from("kind=profile&v=");
+        liuli::core::trace::format_profile_value(profile, &mut entry).expect("String write");
+        self.append_entry(now, &entry);
     }
 
     pub fn record_op(&mut self, now: InstantMs, op: &TraceOp) {
@@ -302,6 +310,48 @@ pub fn replay_trace<A: App, F: FontProvider + TextMeasurer>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorded_profiles_restore_initial_and_runtime_timing() {
+        let custom_bits = InputProfile {
+            wrap_ranged_at_bounds: true,
+            ..InputProfile::HYBRID
+        };
+        let tuned = InputProfile {
+            repeat_delay_ms: 17,
+            repeat_period_ms: 3,
+            drag_threshold_px: 2,
+            ..custom_bits
+        };
+        for initial in [InputProfile::HYBRID, custom_bits, tuned] {
+            let mut trace = Trace::with_metadata(Size::new(240, 536), initial);
+            trace.record_profile(InstantMs(42), tuned);
+            let (meta, ops) = parse_trace_with_meta(trace.as_str()).unwrap();
+            assert_eq!(meta.profile, Some(initial));
+            assert!(
+                matches!(ops.as_slice(), [(InstantMs(42), TraceOp::Profile(p))] if *p == tuned)
+            );
+        }
+        #[cfg(feature = "demos")]
+        {
+            use crate::sim::{SimScenario, SimSession};
+            let mut storage = Box::new(Storage::new());
+            let SimSession::Settings(mut session) =
+                SimSession::new(SimScenario::Settings, &mut storage, InstantMs(0), true).unwrap()
+            else {
+                unreachable!()
+            };
+            let mut trace = Trace::with_metadata(session.engine().screen().size(), custom_bits);
+            replay_trace(&mut session, trace.as_str()).unwrap();
+            assert_eq!(session.engine().input_profile(), custom_bits);
+            trace.record_profile(InstantMs(42), tuned);
+            replay_trace(&mut session, trace.as_str()).unwrap();
+            assert_eq!(session.engine().input_profile(), tuned);
+        }
+        for invalid in ["35:1:2", "35:x:10:20", "35:0:10:20:30"] {
+            assert!(liuli::core::trace::parse_profile_token(invalid).is_err());
+        }
+    }
 
     #[test]
     fn trace_roundtrip_handles_all_ops_and_bare_compose() {

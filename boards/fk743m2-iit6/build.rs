@@ -1,6 +1,26 @@
 use std::{env, path::Path, process::Command};
 
+#[cfg(feature = "frame-replay")]
+#[path = "../panel_trace.rs"]
+mod panel_trace;
+
 fn main() {
+    #[cfg(feature = "frame-replay")]
+    {
+        println!("cargo:rerun-if-env-changed=FK743_REPLAY_TRACE");
+        let trace =
+            env::var_os("FK743_REPLAY_TRACE").expect("FK743_REPLAY_TRACE needs a trace file");
+        let out = std::path::PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("frame_steps.rs");
+        panel_trace::write_steps(
+            Path::new(&trace),
+            &out,
+            &panel_trace::Panel {
+                size: liuli_core::geometry::Size::new(800, 480),
+                max_pointer_id: 15,
+                max_steps: 4096,
+            },
+        );
+    }
     println!("cargo:rerun-if-env-changed=FK743_TOUCH_POLL_MS");
     let poll: u16 = env::var("FK743_TOUCH_POLL_MS")
         .unwrap_or_else(|_| "4".into())

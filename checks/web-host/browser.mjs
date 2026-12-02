@@ -21,6 +21,15 @@ async function test() {
     assert(bad < 0, `frame ${index}, byte ${bad}, actual ${actual[bad]}, expected ${expected[start+bad]}`);
   }
 
+  function sendPointer(target, type, id, x, y) {
+    const rect = target.getBoundingClientRect();
+    target.dispatchEvent(new PointerEvent(type, {
+      pointerId: id, pointerType: "touch", button: 0,
+      clientX: rect.left + (target.clientLeft + 4 + (x + 0.5) * 1.5) * rect.width / target.offsetWidth,
+      clientY: rect.top + (target.clientTop + 4 + (y + 0.5) * 1.5) * rect.height / target.offsetHeight,
+    }));
+  }
+
   // Load the exact HTML entry point shipped to consumers and compare its first paint.
   const iframe = document.createElement("iframe");
   iframe.src = "./web-alarms/";
@@ -66,7 +75,7 @@ async function test() {
       const key = { next: "Tab", activate: "Enter", back: "Escape" }[kind];
       if (kind === "key_down") {
         canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
-      } else if (kind === "key_cancel") {
+      } else if (kind === "cancel_all") {
         canvas.dispatchEvent(new FocusEvent("blur"));
         canvas.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", cancelable: true }));
       } else if (key) {
@@ -74,20 +83,13 @@ async function test() {
         if (key === "Enter") {
           canvas.dispatchEvent(new KeyboardEvent("keyup", { key, cancelable: true }));
         }
-      } else if (ms === 860) {
-        canvas.dispatchEvent(new FocusEvent("blur"));
       } else {
         const largeId = ms >= 800 ? 512 : 0;
         // Two active identifiers with identical low eight bits must stay distinct.
         const id = largeId ? largeId + 256 * Number(p.get("v")) : Number(p.get("v"));
-        const rect = canvas.getBoundingClientRect();
         const x = Number(p.get("x")), y = Number(p.get("y"));
         const type = kind === "cancel" ? "lostpointercapture" : "pointer" + kind;
-        canvas.dispatchEvent(new PointerEvent(type, {
-          pointerId: id, pointerType: "touch", button: 0,
-          clientX: rect.left + (canvas.clientLeft + 4 + (x + 0.5) * 1.5) * rect.width / canvas.offsetWidth,
-          clientY: rect.top + (canvas.clientTop + 4 + (y + 0.5) * 1.5) * rect.height / canvas.offsetHeight,
-        }));
+        sendPointer(canvas, type, id, x, y);
       }
     }
     compare(canvas, ++frame);
@@ -111,6 +113,31 @@ async function test() {
   host.dispose();
   assert(pending.size === 0, "wakeups survived disposal");
   assert(!canvas.hasAttribute("tabindex") && canvas.style.touchAction === "", "mount changed page after disposal");
+  async function mixedHold(cancelAt) {
+    let now = 0;
+    const testCanvas = document.createElement("canvas");
+    document.body.append(testCanvas);
+    const testHost = await mount(testCanvas, module, { width: w, height: h, now: () => now });
+    testCanvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    now = 10;
+    testHost.holdKey(true);
+    now = 15;
+    sendPointer(testCanvas, "pointerdown", 5, 110, 78);
+    now = cancelAt;
+    testCanvas.dispatchEvent(new FocusEvent("blur"));
+    now += 1;
+    sendPointer(testCanvas, "pointerup", 5, 110, 78);
+    testHost.holdKey(false);
+    now = 1400;
+    testHost.tick();
+    const pixels = testCanvas.getContext("2d").getImageData(0, 0, w, h).data;
+    testHost.dispose();
+    testCanvas.remove();
+    return pixels;
+  }
+  const early = await mixedHold(20);
+  const late = await mixedHold(900);
+  assert(late.every((v, i) => v === early[i]), "blur fired a pending long press between two cancellations");
   const before = writes;
   canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
   assert(writes === before, "stale listener");

@@ -3720,4 +3720,28 @@ fn shaped_field_visual_arrows_move_in_screen_order_across_embedded_numbers() {
         previous = x;
     }
     assert_eq!(previous, left);
+
+    // This one editable grapheme is drawn by two glyphs with distinct cluster offsets.
+    let conjunct = "क्क";
+    let font =
+        liuli::enhanced::ShapingFont::from_bytes(include_bytes!("../assets/Devanagari.ttf"), 0)
+            .unwrap();
+    let px = app.engine().model().shaped.as_ref().unwrap().style().px;
+    let mut advance = 0;
+    liuli::enhanced::shape_paragraph(conjunct, &[font], i32::from(px), |_, g| {
+        advance += g.advance
+    });
+    now += 16;
+    app.text(InstantMs(now), TextInput::Commit(conjunct), true)
+        .unwrap();
+    assert_eq!(caret(&app), left + advance as u32);
+    tap_pos(
+        &mut app,
+        &mut now,
+        Point::new(left as i32 + advance / 2 - 1, r.y + r.h as i32 / 2),
+    );
+    assert_eq!(caret(&app), left);
+    now += 16;
+    app.text(InstantMs(now), TextInput::Right, true).unwrap();
+    assert_eq!(caret(&app), left + advance as u32);
 }

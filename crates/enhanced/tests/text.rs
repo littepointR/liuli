@@ -23,6 +23,34 @@ fn rtl_and_indic_clusters_use_fallback_fonts() {
             .all(|(f, g)| *f == 1 && g.id != 0 && g.cluster == 0)
     );
 }
+
+#[cfg(feature = "field")]
+#[test]
+fn field_hit_uses_the_whole_advance_of_a_multi_cluster_grapheme() {
+    use liuli_core::geometry::Rgb565;
+    use liuli_enhanced::field::{FieldStyle, TextField};
+
+    let text = "क्क";
+    let font = ShapingFont::from_bytes(include_bytes!("fonts/Devanagari.ttf"), 0).unwrap();
+    let mut glyphs = Vec::new();
+    shape_paragraph(text, core::slice::from_ref(&font), 20, |_, g| {
+        glyphs.push(g)
+    });
+    assert!(glyphs.iter().all(|g| g.id != 0));
+    assert!(glyphs.iter().any(|g| g.cluster > 0 && g.advance > 0));
+    let advance = glyphs.iter().map(|g| g.advance).sum::<i32>();
+    let style = FieldStyle {
+        width: 120,
+        height: 40,
+        px: 20,
+        foreground: Rgb565::new(31, 63, 31),
+    };
+    let mut field = TextField::new(text.into(), vec![font], style, 64).unwrap();
+    field.place_caret_at_x(advance / 2 - 1);
+    assert_eq!(field.editor().cursor(), 0);
+    field.place_caret_at_x(advance / 2 + 1);
+    assert_eq!(field.editor().cursor(), text.len());
+}
 #[test]
 fn ime_cancel_and_commit_respect_graphemes() {
     let mut e = Editor::new("A中e\u{301}".into());

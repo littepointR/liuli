@@ -159,11 +159,11 @@ export async function mount(canvas, source, options = {}) {
       });
       listen(imeEl, "keyup", keyUp);
       listen(imeEl, "blur", e => {
+        if (e.relatedTarget !== canvas) cancelAll();
         if (composing) {
           composing = false;
           emitText("cancel");
         }
-        if (e.relatedTarget !== canvas) cancelAll();
       });
     }
     const r = canvas.getBoundingClientRect();
@@ -267,11 +267,12 @@ export async function mount(canvas, source, options = {}) {
     }
   }
   function cancelAll() {
-    for (const keyId of Array.from(heldKeys.keys()).reverse()) {
-      heldKeys.delete(keyId);
-      step(26, keyId);
+    heldKeys.clear();
+    for (const id of contacts.keys()) {
+      forget(id);
+      release(id);
     }
-    for (const id of contacts.keys()) cancel(id);
+    step(27);
   }
   function contact(e) {
     const id = e.pointerId;

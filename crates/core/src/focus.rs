@@ -1936,8 +1936,11 @@ pub fn dispatch_input_with_profile(
     scroll_log: &mut ScrollDeltaLog,
     mut scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
-    if let RawInput::KeyCancel(key) = input {
-        if key == HoldKey::Activate {
+    let input = if matches!(input, RawInput::KeyCancel(_) | RawInput::CancelAll) {
+        if matches!(
+            input,
+            RawInput::CancelAll | RawInput::KeyCancel(HoldKey::Activate)
+        ) {
             focus.activate_key_down = false;
             let pointer_slot = pointer.captured_slot();
             let mut occupied = tree.occupied_mask;
@@ -1948,8 +1951,18 @@ pub fn dispatch_input_with_profile(
                 }
             }
         }
-        return (profile.focus_nav, None, None);
-    }
+        if input != RawInput::CancelAll {
+            return (profile.focus_nav, None, None);
+        }
+        if let Some(id) = pointer.active_id() {
+            RawInput::PointerCancel { id }
+        } else {
+            pointer.clear(tree, damage, screen);
+            return (true, None, None);
+        }
+    } else {
+        input
+    };
     if !matches!(
         input,
         RawInput::PointerDown { .. }

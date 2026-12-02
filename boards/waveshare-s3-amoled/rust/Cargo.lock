@@ -188,6 +188,7 @@ dependencies = [
  "embedded-graphics-core",
  "liuli",
  "liuli-alarms",
+ "liuli-core",
  "liuli-widget-demo",
 ]
 

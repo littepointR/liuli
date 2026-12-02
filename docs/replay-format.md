@@ -29,6 +29,7 @@ Timestamps (`u64` milliseconds) must be non-decreasing across lines. The simulat
 | `back` | *(none)* | Dispatch `RawInput::Back` |
 | `key_down` | `<activate\|adjust_prev\|adjust_next>` | Dispatch `RawInput::KeyDown(hold_key)` |
 | `key_up` | `<activate\|adjust_prev\|adjust_next>` | Dispatch `RawInput::KeyUp(hold_key)` |
+| `cancel_all` | *(none)* | Cancel all held keys and contacts on host focus loss before advancing timers |
 | `key_cancel` | `<activate\|adjust_prev\|adjust_next>` | Cancel a held key on focus loss and stop its repeat and press feedback |
 | `down` | `<id:u8> <x:i32> <y:i32>` | Dispatch `RawInput::PointerDown` |
 | `move` | `<id:u8> <x:i32> <y:i32>` | Dispatch `RawInput::PointerMove` |

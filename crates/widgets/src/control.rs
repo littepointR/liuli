@@ -20,6 +20,8 @@ use crate::numeric::{
 };
 
 /// Monomorphic contract for stateful widget controllers embedded inside an `App::Model`.
+/// Dispatch events to the stored controller in place. Event handlers can update
+/// interaction bookkeeping even when no view update is needed.
 pub trait WidgetControl {
     /// Monotonic revision passed to `Children::set_custom_rev` so retained painting stays in sync.
     fn revision(&self) -> u32 {
@@ -66,17 +68,17 @@ pub trait WidgetControl {
         false
     }
 
-    /// Handle a normalized `UiAction` targeting this control; returns `true` when state changed.
+    /// Handle a normalized `UiAction` targeting this control; returns `true` when the view needs an update.
     fn on_action(&mut self, _action: UiAction) -> bool {
         false
     }
 
-    /// Handle a local `PointerEvent` targeting this control; returns `true` when state changed.
+    /// Handle a local `PointerEvent` targeting this control; returns `true` when the view needs an update.
     fn on_pointer(&mut self, _event: PointerEvent) -> bool {
         false
     }
 
-    /// Handle a [`TextInput`] event targeting this control; returns `true` when state changed.
+    /// Handle a [`TextInput`] event targeting this control; returns `true` when the view needs an update.
     fn on_text(&mut self, _input: TextInput<'_>) -> bool {
         false
     }

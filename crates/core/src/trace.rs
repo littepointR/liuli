@@ -78,6 +78,7 @@ pub const fn unpack_input_profile(bits: u8) -> InputProfile {
     }
 }
 
+/// Name of a built-in profile, or `"custom"` when its complete configuration differs.
 pub fn profile_name(p: InputProfile) -> &'static str {
     if p == InputProfile::TOUCH_ONLY {
         "touch"
@@ -91,9 +92,25 @@ pub fn profile_name(p: InputProfile) -> &'static str {
         "keypad"
     } else if p == InputProfile::DESKTOP {
         "desktop"
-    } else {
+    } else if p == InputProfile::HYBRID {
         "hybrid"
+    } else {
+        "custom"
     }
+}
+
+/// Write the numeric profile token, preserving custom drag and repeat thresholds.
+pub fn format_profile_value(profile: InputProfile, out: &mut dyn fmt::Write) -> fmt::Result {
+    let bits = pack_input_profile(profile);
+    write!(out, "{bits}")?;
+    if unpack_input_profile(bits) != profile {
+        write!(
+            out,
+            ":{}:{}:{}",
+            profile.drag_threshold_px, profile.repeat_delay_ms, profile.repeat_period_ms
+        )?;
+    }
+    Ok(())
 }
 
 pub fn parse_profile_token(tok: &str) -> Result<InputProfile, &'static str> {
@@ -105,10 +122,29 @@ pub fn parse_profile_token(tok: &str) -> Result<InputProfile, &'static str> {
         "touch_encoder" => Ok(InputProfile::TOUCH_ENCODER),
         "keypad" => Ok(InputProfile::KEYPAD),
         "desktop" => Ok(InputProfile::DESKTOP),
-        _ => tok
-            .parse::<u8>()
-            .map(unpack_input_profile)
-            .map_err(|_| "invalid input profile token"),
+        _ => {
+            let (mask, timing) = tok
+                .split_once(':')
+                .map_or((tok, None), |(m, t)| (m, Some(t)));
+            let mut profile =
+                unpack_input_profile(mask.parse().map_err(|_| "invalid input profile token")?);
+            if let Some(timing) = timing {
+                let mut parts = timing.split(':');
+                let mut next_u16 = || {
+                    parts
+                        .next()
+                        .and_then(|p| p.parse::<u16>().ok())
+                        .ok_or("invalid profile timing")
+                };
+                profile.drag_threshold_px = next_u16()?;
+                profile.repeat_delay_ms = next_u16()?;
+                profile.repeat_period_ms = next_u16()?;
+                if parts.next().is_some() {
+                    return Err("extra profile timing field");
+                }
+            }
+            Ok(profile)
+        }
     }
 }
 
@@ -158,6 +194,7 @@ pub fn format_raw_input(input: RawInput, out: &mut dyn fmt::Write) -> fmt::Resul
         RawInput::Adjust(n) => write!(out, "kind=adjust&v={n}"),
         RawInput::KeyDown(k) => write!(out, "kind=key_down&key={}", hold_key_name(k)),
         RawInput::KeyUp(k) => write!(out, "kind=key_up&key={}", hold_key_name(k)),
+        RawInput::CancelAll => write!(out, "kind=cancel_all"),
         RawInput::KeyCancel(k) => write!(out, "kind=key_cancel&key={}", hold_key_name(k)),
         RawInput::PointerDown { id, pos } => {
             write!(out, "kind=down&v={}&x={}&y={}", id.0, pos.x, pos.y)
@@ -194,7 +231,7 @@ const fn hold_key_name(k: HoldKey) -> &'static str {
 pub fn parse_form_op(body: &str) -> Result<CoreTraceOp<'_>, &'static str> {
     let mut kind: Option<&str> = None;
     let mut key_name: Option<&str> = None;
-    let mut v: Option<i64> = None;
+    let mut value = None;
     let mut x: Option<i32> = None;
     let mut y: Option<i32> = None;
     let mut dx: Option<i32> = None;
@@ -210,7 +247,7 @@ pub fn parse_form_op(body: &str) -> Result<CoreTraceOp<'_>, &'static str> {
         match k {
             "kind" => kind = Some(val),
             "key" => key_name = Some(val),
-            "v" => v = Some(val.parse::<i64>().map_err(|_| "invalid numeric field v")?),
+            "v" => value = Some(val),
             "x" => x = Some(val.parse::<i32>().map_err(|_| "invalid numeric field x")?),
             "y" => y = Some(val.parse::<i32>().map_err(|_| "invalid numeric field y")?),
             "dx" => dx = Some(val.parse::<i32>().map_err(|_| "invalid numeric field dx")?),
@@ -220,6 +257,15 @@ pub fn parse_form_op(body: &str) -> Result<CoreTraceOp<'_>, &'static str> {
     }
 
     let k = kind.ok_or("missing 'kind' field in /input body")?;
+    if k == "profile" {
+        return Ok(CoreTraceOp::Profile(parse_profile_token(
+            value.ok_or("missing 'v' for profile")?,
+        )?));
+    }
+    let v = value
+        .map(str::parse::<i64>)
+        .transpose()
+        .map_err(|_| "invalid numeric field v")?;
     let parse_pointer_id = |val: Option<i64>| -> Result<PointerId, &'static str> {
         let raw = val.ok_or("missing pointer id 'v'")?;
         u8::try_from(raw)
@@ -255,6 +301,7 @@ pub fn parse_form_op(body: &str) -> Result<CoreTraceOp<'_>, &'static str> {
         "key_up" => Ok(CoreTraceOp::Input(RawInput::KeyUp(parse_hold_key(
             key_name,
         )?))),
+        "cancel_all" => Ok(CoreTraceOp::Input(RawInput::CancelAll)),
         "key_cancel" => Ok(CoreTraceOp::Input(RawInput::KeyCancel(parse_hold_key(
             key_name,
         )?))),
@@ -318,11 +365,6 @@ pub fn parse_form_op(body: &str) -> Result<CoreTraceOp<'_>, &'static str> {
                 height: h,
             })
         }
-        "profile" => {
-            let raw = v.ok_or("missing 'v' for profile")?;
-            let bits = u8::try_from(raw).map_err(|_| "profile bits out of u8 range")?;
-            Ok(CoreTraceOp::Profile(unpack_input_profile(bits)))
-        }
         _ => Err("unknown /input kind"),
     }
 }
@@ -380,6 +422,7 @@ mod tests {
             RawInput::KeyDown(HoldKey::Activate),
             RawInput::KeyUp(HoldKey::AdjustNext),
             RawInput::KeyCancel(HoldKey::Activate),
+            RawInput::CancelAll,
             RawInput::PointerDown {
                 id: PointerId(2),
                 pos: Point::new(10, 20),

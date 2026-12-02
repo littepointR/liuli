@@ -1969,7 +1969,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             | RawInput::KeyDown(_)
             | RawInput::KeyUp(_)
             | RawInput::KeyCancel(_) => self.input_profile.focus_nav,
-            RawInput::Back => true,
+            RawInput::Back | RawInput::CancelAll => true,
         };
         if !enabled {
             return Ok(false);
@@ -1978,6 +1978,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if let RawInput::PointerWheel { pos, delta } = input {
             return self.dispatch_wheel(pos, delta, now);
         }
+        #[cfg(all(feature = "multitouch", liuli_pointer))]
+        let cancelled_gesture = if input == RawInput::CancelAll {
+            let event = self.pair.cancel();
+            self.pair.reset();
+            Some(event)
+        } else {
+            None
+        };
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         {
             use liuli_enhanced::gestures::Delivery;
@@ -2293,7 +2301,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     self.storage.repeat.clear();
                 }
             }
-            RawInput::Nav(_) | RawInput::Back => {
+            RawInput::Nav(_) | RawInput::Back | RawInput::CancelAll => {
                 self.storage.repeat.clear();
             }
             RawInput::KeyDown(_)
@@ -2381,6 +2389,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             });
         // Focus may reveal more than one nested viewport in a single input transaction.
         let mut rebuild = self.scroll.take_pending_view() || grab_rebuild;
+        #[cfg(all(feature = "multitouch", liuli_pointer))]
+        if let Some(liuli_enhanced::gestures::Delivery::Gesture(id, event)) = cancelled_gesture
+            && let Some(node) = cur_tree.node_by_id(id)
+            && let Some(msg) = A::on_transform(&self.model, node.key, event)
+        {
+            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+        }
         let (scroll_slots, scroll_prevs) = tx.scroll_log.entries();
         for (&raw_slot, &prev_y) in scroll_slots.iter().zip(scroll_prevs) {
             let node = &self.storage.trees[active_t_idx].nodes[usize::from(raw_slot)];
@@ -2427,7 +2442,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         if matches!(
             input,
-            RawInput::PointerUp { .. } | RawInput::PointerCancel { .. }
+            RawInput::PointerUp { .. } | RawInput::PointerCancel { .. } | RawInput::CancelAll
         ) {
             if liuli_core::capacity::MAX_ANIMATIONS != 0 {
                 let tree_ref = &self.storage.trees[active_t_idx];

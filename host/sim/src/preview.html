@@ -312,18 +312,13 @@
     }
 
     function cancelAllContactsAndKeys() {
-      if (heldActivateKeys.size > 0) {
-        heldActivateKeys.clear();
-        sendInput('key_cancel', null, null, null, { key: 'activate' });
+      heldActivateKeys.clear();
+      for (const id of contacts.keys()) {
+        if (img.hasPointerCapture(id)) img.releasePointerCapture(id);
       }
-      for (const pointerId of Array.from(contacts.keys())) {
-        cancelContact(pointerId);
-      }
-      if (lastHoverX !== null || lastHoverY !== null) {
-        lastHoverX = null;
-        lastHoverY = null;
-        sendInput('hover', 0, -1, -1);
-      }
+      contacts.clear();
+      lastHoverX = lastHoverY = null;
+      sendInput('cancel_all');
     }
 
     img.addEventListener('pointerdown', (ev) => {
@@ -390,6 +385,9 @@
       }
     }, { passive: false });
     window.addEventListener('blur', cancelAllContactsAndKeys);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) cancelAllContactsAndKeys();
+    });
 
     const ime = document.getElementById('ime');
     function sendText(op, body = '') {

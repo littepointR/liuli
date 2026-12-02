@@ -2,7 +2,7 @@
 use super::*;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-const STEPS: &[(u32, Option<RawInput>)] = include!(env!("FK743_FRAME_STEPS"));
+const STEPS: &[(u32, Option<RawInput>)] = include!(concat!(env!("OUT_DIR"), "/frame_steps.rs"));
 static ORIGIN: AtomicU32 = AtomicU32::new(0);
 fn frame_us() -> u64 {
     u64::from(hw::cycles().wrapping_sub(ORIGIN.load(Ordering::Relaxed)) / hw::CPU_MHZ)

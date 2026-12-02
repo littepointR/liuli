@@ -4,6 +4,29 @@ use liuli_sim::preview::replay_trace;
 use liuli_sim::session::AppSession;
 
 #[test]
+fn focus_loss_cancels_a_held_key_and_a_held_row_before_their_deadlines_run() {
+    let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();
+    let mut storage = Box::new(Storage::new());
+    let mut app = AppSession::<AlarmApp<LIST_VIEWPORT>>::new(
+        &mut storage,
+        Model::new(536),
+        FontSet::single(font),
+        Size::new(240, 536),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    replay_trace(&mut app, "liuli-trace 1\n1 kind=next\n10 kind=key_down&key=activate\n15 kind=down&v=5&x=110&y=78\n1500 kind=cancel_all\n1501 kind=key_up&key=activate\n1502 kind=up&v=5&x=110&y=78\n1600 tick\n").unwrap();
+    assert_eq!(app.engine().model().routes.current(), Page::List);
+    replay_trace(
+        &mut app,
+        "liuli-trace 1\n1620 kind=down&v=5&x=110&y=78\n1630 kind=up&v=5&x=110&y=78\n",
+    )
+    .unwrap();
+    assert_eq!(app.engine().model().routes.current(), Page::Detail(1));
+}
+
+#[test]
 fn resized_alarm_list_mounts_and_opens_the_same_rows_as_a_fresh_list() {
     let run = |initial_height, final_height, y| {
         let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();

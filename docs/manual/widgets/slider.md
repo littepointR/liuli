@@ -31,37 +31,67 @@
 ## 接入示例
 
 :::tabs
+@tab 模型与消息
+```rust
+struct Model {
+    volume: i16,
+    kelvin: i16,
+    temp_band: Control<RangeSliderState>,
+}
+
+fn initial_model() -> Model {
+    Model {
+        volume: 50,
+        kelvin: 4500,
+        temp_band: Control::new(Key(11), RangeSliderState::new(20, 80, 0, 100, 10)),
+    }
+}
+
+enum Msg {
+    Volume(i16),
+    Kelvin(i16),
+    Band(InputDispatch<'static>),
+}
+```
 @tab 声明挂载
 ```rust
 let mut ui = ThemedUi::new(root, theme);
 ui.slider_range(Key(10), 0, 100, 5, model.volume)?;
 ui.ticked_slider(Key(13), 0..=100, model.volume, 10, 6)?;
-range_slider(ui.raw(), Key(11), model.temp_band, Length::Fill(1), theme)?;
+model.temp_band.mount(ui.raw(), Length::Fill(1), theme)?;
 color_temp_slider(ui.raw(), Key(12), model.kelvin, 2700, 6500, theme)?;
 ```
 @tab 事件响应
 ```rust
 fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
     match (ev.key, ev.kind) {
-        (Key(10), ActionKind::SetValue(v)) => Some(Msg::Volume(v)),
-        (Key(11), _) => {
-            let mut band = m.temp_band;
-            band.on_action(ev).then_some(Msg::TempBand(band))
-        }
+        (Key(10) | Key(13), ActionKind::SetValue(v)) => Some(Msg::Volume(v)),
         (Key(12), ActionKind::SetValue(k)) => Some(Msg::Kelvin(k)),
+        _ if m.temp_band.contains_key(ev.key) => Some(Msg::Band(InputDispatch::action(ev))),
         _ => None,
     }
 }
+
 fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
-    if key == Key(11) {
-        let mut next = m.temp_band;
-        if next.on_pointer(ev.size, ev) { return Some(Msg::TempBand(next)); }
+    m.temp_band.contains_key(key).then_some(Msg::Band(InputDispatch::pointer(key, ev)))
+}
+
+fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+    match msg {
+        Msg::Band(input) => return input.control(&mut m.temp_band).finish(),
+        Msg::Volume(v) => m.volume = v,
+        Msg::Kelvin(k) => m.kelvin = k,
     }
-    None
+    Change::View
 }
 ```
-@tab 绘制定制
+@tab 绘制回调
 ```rust
+fn paint_model(m: &Model, key: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    PaintDispatch::new(key, p, c).control(&m.temp_band)?;
+    Ok(())
+}
+
 fn paint_override(_m: &Model, k: Key, _: NodeKind, p: &StoredProps, s: PaintState, c: &mut WidgetCanvas<'_>) -> Result<PaintOverride, BuildError> {
     if k == Key(13) { return paint_ticked_slider(p, s, 6, c); }
     Ok(PaintOverride::Default)

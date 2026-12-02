@@ -980,23 +980,11 @@ fn translate_os_events(
                 tracker.b1_hud_down = false;
                 tracker.f6_down = false;
                 tracker.ime_composing = false;
-                if tracker.enter_down || tracker.space_down {
-                    tracker.enter_down = false;
-                    tracker.space_down = false;
-                    out.push(WindowAction::Input(RawInput::KeyCancel(HoldKey::Activate)));
-                }
-                if tracker.left_down_panel {
-                    tracker.left_down_panel = false;
-                    out.push(WindowAction::Input(RawInput::PointerCancel {
-                        id: PointerId(1),
-                    }));
-                }
-                if tracker.hover_pos.take().is_some() {
-                    out.push(WindowAction::Input(RawInput::PointerHover {
-                        id: PointerId(1),
-                        pos: Point::new(-1, -1),
-                    }));
-                }
+                tracker.enter_down = false;
+                tracker.space_down = false;
+                tracker.left_down_panel = false;
+                tracker.hover_pos = None;
+                out.push(WindowAction::Input(RawInput::CancelAll));
                 out.push(WindowAction::FocusLostReset);
             }
             OsEvent::PointerDown { x, y } => match layout.hit_test(*x, *y) {
@@ -1727,12 +1715,7 @@ mod tests {
                     id: PointerId(1),
                     pos: Point::new(5, 5),
                 }),
-                WindowAction::Input(RawInput::KeyCancel(HoldKey::Activate)),
-                WindowAction::Input(RawInput::PointerCancel { id: PointerId(1) }),
-                WindowAction::Input(RawInput::PointerHover {
-                    id: PointerId(1),
-                    pos: Point::new(-1, -1),
-                }),
+                WindowAction::Input(RawInput::CancelAll),
                 WindowAction::FocusLostReset,
             ]
         );

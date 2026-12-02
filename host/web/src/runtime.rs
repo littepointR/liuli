@@ -293,6 +293,7 @@ fn event(kind: u32, value: i32, x: i32, y: i32, ms: f64) -> Result<f64, String> 
         22 => RawInput::KeyDown(decode_hold_key(value)?),
         23 => RawInput::KeyUp(decode_hold_key(value)?),
         26 => RawInput::KeyCancel(decode_hold_key(value)?),
+        27 => RawInput::CancelAll,
         24 => RawInput::PointerWheel {
             pos: Point::new(x, y),
             delta: Point::new(value >> 16, i32::from(value as i16)),

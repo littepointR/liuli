@@ -458,6 +458,8 @@ pub enum RawInput {
     KeyUp(HoldKey),
     /// The host lost this held key. Stop feedback and repeat without a release action.
     KeyCancel(HoldKey),
+    /// The host lost focus. Cancel contacts and held keys together before sampling timers.
+    CancelAll,
     PointerDown {
         id: PointerId,
         pos: Point,
@@ -486,7 +488,10 @@ pub enum RawInput {
 impl RawInput {
     /// Dispatch cancellations before sampling hold deadlines at the same timestamp.
     pub const fn is_cancel(self) -> bool {
-        matches!(self, Self::KeyCancel(_) | Self::PointerCancel { .. })
+        matches!(
+            self,
+            Self::CancelAll | Self::KeyCancel(_) | Self::PointerCancel { .. }
+        )
     }
 }
 

@@ -39,28 +39,54 @@
 <h2 id="交互方式"><a class="anchor-link" href="#交互方式" title="复制小节链接">#</a>交互方式</h2>
 <div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>横向锁轴拖拽</strong><span class="card-badge">触摸交互</span></div><div class="info-card-body"><p>首次横向滑动超过手势阈值即锁定水平轴拖拽，避免误触发外层竖直列表滚动；区间滑块自动吸附距离手指最近的低值或高值游标。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>旋钮增量与句柄切换</strong><span class="card-badge">键盘输入</span></div><div class="info-card-body"><p>通过增量动作直接按步长微调数值；按下激活可在区间滑块的下限与上限手柄之间切换，长按方向键四百毫秒后按八十毫秒连发步进。</p></div></div></div>
 <h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
-<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="事件响应">事件响应</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="绘制定制">绘制定制</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> ui = <span class="tok-ty">ThemedUi</span>::new(root, theme);
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="模型与消息">模型与消息</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="事件响应">事件响应</button><button type="button" class="tab-btn" data-tidx="3" data-tlabel="绘制回调">绘制回调</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">struct</span> <span class="tok-ty">Model</span> {
+    volume: <span class="tok-ty">i16</span>,
+    kelvin: <span class="tok-ty">i16</span>,
+    temp_band: <span class="tok-ty">Control</span>&lt;<span class="tok-ty">RangeSliderState</span>&gt;,
+}
+
+<span class="tok-kw">fn</span> initial_model() -&gt; <span class="tok-ty">Model</span> {
+    <span class="tok-ty">Model</span> {
+        volume: <span class="tok-num">50</span>,
+        kelvin: <span class="tok-num">4500</span>,
+        temp_band: <span class="tok-ty">Control</span>::new(<span class="tok-ty">Key</span>(<span class="tok-num">11</span>), <span class="tok-ty">RangeSliderState</span>::new(<span class="tok-num">20</span>, <span class="tok-num">80</span>, <span class="tok-num">0</span>, <span class="tok-num">100</span>, <span class="tok-num">10</span>)),
+    }
+}
+
+<span class="tok-kw">enum</span> <span class="tok-ty">Msg</span> {
+    <span class="tok-ty">Volume</span>(<span class="tok-ty">i16</span>),
+    <span class="tok-ty">Kelvin</span>(<span class="tok-ty">i16</span>),
+    <span class="tok-ty">Band</span>(<span class="tok-ty">InputDispatch</span>&lt;&#x27;<span class="tok-kw">static</span>&gt;),
+}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> ui = <span class="tok-ty">ThemedUi</span>::new(root, theme);
 ui.slider_range(<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-num">0</span>, <span class="tok-num">100</span>, <span class="tok-num">5</span>, model.volume)?;
 ui.ticked_slider(<span class="tok-ty">Key</span>(<span class="tok-num">13</span>), <span class="tok-num">0</span>..=<span class="tok-num">100</span>, model.volume, <span class="tok-num">10</span>, <span class="tok-num">6</span>)?;
-range_slider(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">11</span>), model.temp_band, <span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>), theme)?;
-color_temp_slider(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">12</span>), model.kelvin, <span class="tok-num">2700</span>, <span class="tok-num">6500</span>, theme)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> on_action(m: &amp;<span class="tok-ty">Model</span>, ev: <span class="tok-ty">UiAction</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
+model.temp_band.mount(ui.raw(), <span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>), theme)?;
+color_temp_slider(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">12</span>), model.kelvin, <span class="tok-num">2700</span>, <span class="tok-num">6500</span>, theme)?;</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> on_action(m: &amp;<span class="tok-ty">Model</span>, ev: <span class="tok-ty">UiAction</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
     <span class="tok-kw">match</span> (ev.key, ev.kind) {
-        (<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">SetValue</span>(v)) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Volume</span>(v)),
-        (<span class="tok-ty">Key</span>(<span class="tok-num">11</span>), _) =&gt; {
-            <span class="tok-kw">let</span> <span class="tok-kw">mut</span> band = m.temp_band;
-            band.on_action(ev).then_some(<span class="tok-ty">Msg</span>::<span class="tok-ty">TempBand</span>(band))
-        }
+        (<span class="tok-ty">Key</span>(<span class="tok-num">10</span>) | <span class="tok-ty">Key</span>(<span class="tok-num">13</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">SetValue</span>(v)) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Volume</span>(v)),
         (<span class="tok-ty">Key</span>(<span class="tok-num">12</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">SetValue</span>(k)) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Kelvin</span>(k)),
+        _ <span class="tok-kw">if</span> m.temp_band.contains_key(ev.key) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Band</span>(<span class="tok-ty">InputDispatch</span>::action(ev))),
         _ =&gt; <span class="tok-ty">None</span>,
     }
 }
+
 <span class="tok-kw">fn</span> on_pointer(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, ev: <span class="tok-ty">PointerEvent</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
-    <span class="tok-kw">if</span> key == <span class="tok-ty">Key</span>(<span class="tok-num">11</span>) {
-        <span class="tok-kw">let</span> <span class="tok-kw">mut</span> next = m.temp_band;
-        <span class="tok-kw">if</span> next.on_pointer(ev.size, ev) { <span class="tok-kw">return</span> <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">TempBand</span>(next)); }
+    m.temp_band.contains_key(key).then_some(<span class="tok-ty">Msg</span>::<span class="tok-ty">Band</span>(<span class="tok-ty">InputDispatch</span>::pointer(key, ev)))
+}
+
+<span class="tok-kw">fn</span> update(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, msg: <span class="tok-ty">Msg</span>, _: <span class="tok-ty">InstantMs</span>) -&gt; <span class="tok-ty">Change</span> {
+    <span class="tok-kw">match</span> msg {
+        <span class="tok-ty">Msg</span>::<span class="tok-ty">Band</span>(input) =&gt; <span class="tok-kw">return</span> input.control(&amp;<span class="tok-kw">mut</span> m.temp_band).finish(),
+        <span class="tok-ty">Msg</span>::<span class="tok-ty">Volume</span>(v) =&gt; m.volume = v,
+        <span class="tok-ty">Msg</span>::<span class="tok-ty">Kelvin</span>(k) =&gt; m.kelvin = k,
     }
-    <span class="tok-ty">None</span>
-}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_override(_m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, _: <span class="tok-ty">NodeKind</span>, p: &amp;<span class="tok-ty">StoredProps</span>, s: <span class="tok-ty">PaintState</span>, c: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;<span class="tok-ty">PaintOverride</span>, <span class="tok-ty">BuildError</span>&gt; {
+    <span class="tok-ty">Change</span>::<span class="tok-ty">View</span>
+}</code></pre></div></div><div class="tab-panel" data-pidx="3" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, p: &amp;<span class="tok-ty">StoredProps</span>, c: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+    <span class="tok-ty">PaintDispatch</span>::new(key, p, c).control(&amp;m.temp_band)?;
+    <span class="tok-ty">Ok</span>(())
+}
+
+<span class="tok-kw">fn</span> paint_override(_m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, _: <span class="tok-ty">NodeKind</span>, p: &amp;<span class="tok-ty">StoredProps</span>, s: <span class="tok-ty">PaintState</span>, c: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;<span class="tok-ty">PaintOverride</span>, <span class="tok-ty">BuildError</span>&gt; {
     <span class="tok-kw">if</span> k == <span class="tok-ty">Key</span>(<span class="tok-num">13</span>) { <span class="tok-kw">return</span> paint_ticked_slider(p, s, <span class="tok-num">6</span>, c); }
     <span class="tok-ty">Ok</span>(<span class="tok-ty">PaintOverride</span>::<span class="tok-ty">Default</span>)
 }</code></pre></div></div></div>

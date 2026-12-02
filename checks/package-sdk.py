@@ -64,22 +64,15 @@ def bundle_probe_wheels(board, fetch):
     subprocess.run([*pip, "--no-index", "--find-links", str(cache), "--dest", str(board / "wheels")], check=True)
 
 
-def check_replay_rejections(s3, h743, scratch):
-    trace = scratch / "unsupported.trace"
-    generator = scratch / ("s3-trace.exe" if os.name == "nt" else "s3-trace")
-    env = dict(os.environ, CARGO_MANIFEST_DIR=str(s3 / "rust"), OUT_DIR=str(scratch),
-               CARGO_FEATURE_MENU_REPLAY="1", LIULI_REPLAY_TRACE=str(trace))
-    subprocess.run(["rustc", "--edition=2024", s3 / "rust/build.rs", "-o", generator],
-                   env=env, check=True)
-    commands = [[str(generator)], [sys.executable, str(h743 / "build.py"), "--offline",
-                                  "--out", str(scratch / "frame-test"), "--replay-trace", str(trace)]]
-    for query in ["kind=focused_pressed&v=1", "kind=profile&v=0", "kind=resize&x=240&y=160",
-                  "text commit 61", "kind=activte"]:
-        trace.write_text(f"liuli-trace 1\n42 {query}\n", encoding="ascii")
-        for cmd in commands:
-            result = subprocess.run(cmd, env=env, capture_output=True, text=True)
-            if result.returncode == 0 or "42 ms" not in result.stderr:
-                raise ValueError(f"{cmd[0]} failed to reject {query}: {result.stderr}")
+def check_panel_traces(stage, scratch, env):
+    consumer = scratch / "panel-trace-tests"
+    consumer.mkdir()
+    source = json.dumps((stage / "boards/panel_trace.rs").as_posix())
+    (consumer / "Cargo.toml").write_text(
+        '[workspace]\n[package]\nname="panel-trace-tests"\nversion="0.1.0"\nedition="2024"\n'
+        f'[lib]\npath={source}\n[dependencies]\nliuli-core="={VERSION}"\n'
+    )
+    cargo("test", "--manifest-path", str(consumer / "Cargo.toml"), "--offline", "--lib", cwd=stage, env=env)
 
 
 def package(output, fetch=False):
@@ -130,6 +123,7 @@ def package(output, fetch=False):
         contents = contents.replace('path = "../../apps/menu-demo", ', "")
         nucleo_manifest.write_text(contents)
         (nucleo / "Cargo.lock").unlink()
+        shutil.copyfile(ROOT / "boards/panel_trace.rs", stage / "boards/panel_trace.rs")
         fk743 = stage / "boards/fk743m2-iit6"
         shutil.copytree(ROOT / "boards/fk743m2-iit6", fk743,
                         ignore=shutil.ignore_patterns("target", "__pycache__"))
@@ -138,7 +132,7 @@ def package(output, fetch=False):
         bundle_probe_wheels(fk743, fetch)
         fk_manifest = fk743 / "Cargo.toml"
         contents = fk_manifest.read_text()
-        for path in ("../../crates/liuli", "../../apps/widget-demo"):
+        for path in ("../../crates/core", "../../crates/liuli", "../../apps/widget-demo"):
             contents = contents.replace(f'path = "{path}", ', "")
         fk_manifest.write_text(contents)
         (fk743 / "Cargo.lock").unlink()
@@ -148,13 +142,14 @@ def package(output, fetch=False):
         board_tool = board / "build.py"
         board_tool.write_text(board_tool.read_text().replace("apps/alarms/Cargo.toml", "liuli-alarms/Cargo.toml").replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         manifest = board / "rust/Cargo.toml"
-        text = manifest.read_text()
+        text = manifest.read_text().replace('path = "../../../crates/core", ', "")
         for path in ("../../../crates/liuli", "../../../apps/alarms", "../../../apps/widget-demo"):
             text = text.replace(f'path="{path}"', f'version="={VERSION}"')
         manifest.write_text(text)
         # The BSP lock in the checkout describes workspace path dependencies.
         (board / "rust/Cargo.lock").unlink()
         # The starter links the same application crate used by its desktop preview.
+        shutil.copyfile(stage / "boards/panel_trace.rs", app / "panel_trace.rs")
         starter_board = app / "board"
         shutil.copytree(board, starter_board, ignore=shutil.ignore_patterns("bench-fonts"))
         starter_tool = starter_board / "build.py"
@@ -186,7 +181,7 @@ def package(output, fetch=False):
         env = dict(os.environ, CARGO_HOME=str(Path(scratch)/"cargo-home"), CARGO_NET_OFFLINE="true",
                    CARGO_TARGET_DIR=str(Path(scratch)/"build"))
         subprocess.run([sys.executable,str(stage/"tools/build-ui.py"),"--app",str(app/"Cargo.toml"),"--offline","--action","run","--","--example","preview","--","--headless"],cwd=app,env=env,check=True)
-        check_replay_rejections(board, fk743, Path(scratch))
+        check_panel_traces(stage, Path(scratch), env)
         cargo("generate-lockfile", "--offline", cwd=product, env=env)
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)

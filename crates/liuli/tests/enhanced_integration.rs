@@ -318,7 +318,7 @@ fn pointer_detach_cancels_drags_and_transforms_and_ignores_other_contacts() {
 }
 
 #[test]
-fn retrying_device_detach_publishes_failed_gesture_cancel_view_once() {
+fn retrying_device_detach_or_focus_loss_publishes_failed_gesture_cancel_view_once() {
     struct PairApp;
     struct PairModel {
         cancels: i16,
@@ -354,53 +354,71 @@ fn retrying_device_detach_publishes_failed_gesture_cancel_view_once() {
             Change::View
         }
     }
-    let mut storage = Storage::new();
-    let mut engine = Engine::<PairApp>::new_in_place_with_profile(
-        &mut storage,
-        PairModel {
-            cancels: 0,
-            fail_once: true.into(),
-        },
-        FontSet::single(
-            Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
-                .unwrap(),
-        ),
-        Rect::new(0, 0, 100, 80),
-        InstantMs(0),
-        InputProfile::HYBRID,
-    )
-    .unwrap();
-    for id in [1, 2] {
-        engine
-            .handle_input(
-                RawInput::PointerDown {
-                    id: PointerId(id),
-                    pos: Point::new(10 + i32::from(id) * 5, 15),
-                },
-                InstantMs(u64::from(id)),
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        engine.try_set_input_profile(InputProfile::ENCODER, InstantMs(10)),
-        Err(TransactionError::Build(BuildError::Commands))
-    );
-    assert!(engine.view_pending());
-    assert_eq!(engine.input_profile(), InputProfile::HYBRID);
-    engine
-        .try_set_input_profile(InputProfile::ENCODER, InstantMs(11))
+    for detach in [true, false] {
+        let mut storage = Storage::new();
+        let mut engine = Engine::<PairApp>::new_in_place_with_profile(
+            &mut storage,
+            PairModel {
+                cancels: 0,
+                fail_once: true.into(),
+            },
+            FontSet::single(
+                Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
+                    .unwrap(),
+            ),
+            Rect::new(0, 0, 100, 80),
+            InstantMs(0),
+            InputProfile::HYBRID,
+        )
         .unwrap();
-    assert!(!engine.view_pending());
-    assert_eq!(engine.model().cancels, 1);
-    assert_eq!(
-        engine
-            .active_tree()
-            .node_by_key(Key(2))
-            .unwrap()
-            .props
-            .value,
-        1
-    );
+        for id in [1, 2] {
+            engine
+                .handle_input(
+                    RawInput::PointerDown {
+                        id: PointerId(id),
+                        pos: Point::new(10 + i32::from(id) * 5, 15),
+                    },
+                    InstantMs(u64::from(id)),
+                )
+                .unwrap();
+        }
+        let cancel = |engine: &mut Engine<'_, '_, PairApp>, now| {
+            if detach {
+                engine
+                    .try_set_input_profile(InputProfile::ENCODER, now)
+                    .map_err(|e| match e {
+                        TransactionError::Build(e) => e,
+                        other => panic!("{other:?}"),
+                    })
+            } else {
+                engine
+                    .handle_input(RawInput::CancelAll, now)
+                    .map(|_| ())
+                    .map_err(|e| match e {
+                        TransactionError::Build(e) => e,
+                        other => panic!("{other:?}"),
+                    })
+            }
+        };
+        assert_eq!(
+            cancel(&mut engine, InstantMs(10)),
+            Err(BuildError::Commands)
+        );
+        assert!(engine.view_pending());
+        assert_eq!(engine.input_profile(), InputProfile::HYBRID);
+        cancel(&mut engine, InstantMs(11)).unwrap();
+        assert!(!engine.view_pending());
+        assert_eq!(engine.model().cancels, 1);
+        assert_eq!(
+            engine
+                .active_tree()
+                .node_by_key(Key(2))
+                .unwrap()
+                .props
+                .value,
+            1
+        );
+    }
 }
 
 #[test]

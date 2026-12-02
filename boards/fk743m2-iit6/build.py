@@ -86,65 +86,7 @@ def main():
     cmd.extend(["--no-default-features", "--features", ",".join(features)])
     env = dict(os.environ, FK743_TOUCH_POLL_MS=str(args.touch_poll_ms))
     if args.replay_trace:
-        from urllib.parse import parse_qsl
-        raw_lines = [l.strip() for l in args.replay_trace.read_text(encoding="utf-8").splitlines() if l.strip()]
-        if raw_lines[:1] != ["liuli-trace 1"]:
-            parser.error("expected liuli-trace 1 header")
-        body_lines = [l for l in raw_lines[1:] if not l.startswith("#")]
-        if not 1 <= len(body_lines) <= 4096:
-            parser.error("expected 1..4096 trace steps")
-        steps = []
-        last = 0
-        nav_map = {"next":"Next","prev":"Prev","nav_up":"Up","nav_down":"Down","nav_left":"Left","nav_right":"Right"}
-        hold_map = {"activate":"Activate","adjust_prev":"AdjustPrev","adjust_next":"AdjustNext"}
-        ptr_map = {"down":"Down","move":"Move","hover":"Hover","up":"Up"}
-        for row in body_lines:
-            ms_s, query = row.split(" ", 1)
-            ms = int(ms_s)
-            if not last <= ms <= 0xFFFF_FFFF:
-                parser.error("expected monotonic 32-bit millisecond timestamps")
-            last = ms
-            ev = "None"
-            if query == "tick" or query.startswith("shot "):
-                pass
-            elif query.startswith("text "):
-                parser.error(f"{ms} ms: panel replay does not support text events")
-            else:
-                fields = dict(parse_qsl(query, strict_parsing=True))
-                k = fields.get("kind")
-                if k in nav_map:
-                    ev = f"Some(RawInput::Nav(NavDir::{nav_map[k]}))"
-                elif k == "activate":
-                    ev = "Some(RawInput::Activate)"
-                elif k == "back":
-                    ev = "Some(RawInput::Back)"
-                elif k == "adjust":
-                    ev = f"Some(RawInput::Adjust({int(fields['v'])}))"
-                elif k in ("key_down", "key_up", "key_cancel"):
-                    var = {"key_down": "KeyDown", "key_up": "KeyUp", "key_cancel": "KeyCancel"}[k]
-                    hk = hold_map[fields.get("key", "activate")]
-                    ev = f"Some(RawInput::{var}(HoldKey::{hk}))"
-                elif k == "wheel":
-                    x, y = int(fields["x"]), int(fields["y"])
-                    dx, dy = int(fields.get("dx", "0")), int(fields.get("dy", "0"))
-                    ev = f"Some(RawInput::PointerWheel{{pos:Point::new({x},{y}),delta:Point::new({dx},{dy})}})"
-                elif k == "cancel":
-                    ident = int(fields["v"])
-                    if not 0 <= ident < 16:
-                        parser.error("GT911 supports touch IDs 0..15")
-                    ev = f"Some(RawInput::PointerCancel{{id:PointerId({ident})}})"
-                elif k in ptr_map:
-                    ident = int(fields["v"])
-                    if not 0 <= ident < 16:
-                        parser.error("GT911 supports touch IDs 0..15")
-                    ev = f"Some(RawInput::Pointer{ptr_map[k]}{{id:PointerId({ident}),pos:Point::new({int(fields['x'])},{int(fields['y'])})}})"
-                else:
-                    parser.error(f"{ms} ms: unsupported panel replay event {k!r}")
-            steps.append(f"({ms},{ev})")
-        out.mkdir(parents=True, exist_ok=True)
-        fixture = out / "frame_steps.rs"
-        fixture.write_text("&[" + ",\n".join(steps) + "]", encoding="ascii")
-        env["FK743_FRAME_STEPS"] = str(fixture)
+        env["FK743_REPLAY_TRACE"] = str(args.replay_trace.resolve(strict=True))
     env["LIULI_LAYER_BLOCK_BYTES"] = str(args.layer_block_bytes)
     env.setdefault("LIULI_METRICS", "1" if args.diagnostics or args.replay_trace else "0")
     env.setdefault("LIULI_DMA", "0")

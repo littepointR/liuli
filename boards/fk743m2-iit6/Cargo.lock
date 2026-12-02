@@ -745,6 +745,7 @@ dependencies = [
  "embedded-graphics-core",
  "linked_list_allocator",
  "liuli",
+ "liuli-core",
  "liuli-widget-demo",
 ]
 
