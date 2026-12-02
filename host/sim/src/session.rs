@@ -435,9 +435,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
                     RawInput::PointerDown { pos, .. }
                     | RawInput::PointerMove { pos, .. }
                     | RawInput::PointerHover { pos, .. }
-                    | RawInput::PointerUp { pos, .. } => {
-                        liuli::core::focus::active_scope_root(tree)
-                            .and_then(|root| liuli::core::focus::hit_test_in_scope(tree, root, pos))
+                    | RawInput::PointerUp { pos, .. }
+                    | RawInput::PointerWheel { pos, .. } => {
+                        liuli::core::focus::hit_test_interactive(tree, pos)
                     }
                     _ => self.engine.focus().focused_slot(tree),
                 };
@@ -487,6 +487,31 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         }
         self.pending_step_us = step_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         self.present_and_record(now, verify)?;
+        Ok(&self.snapshot)
+    }
+    pub fn resize(
+        &mut self,
+        now: InstantMs,
+        width: u32,
+        height: u32,
+        verify_ref: bool,
+    ) -> Result<&FrameSnapshot, String> {
+        if width == 0 || height == 0 {
+            return Err("display dimensions must be positive".into());
+        }
+        let changed = self
+            .engine
+            .resize(Size::new(width, height), now)
+            .map_err(|e| format!("resize: {e:?}"))?;
+        if changed || self.screen.width() != width || self.screen.height() != height {
+            self.screen = MemoryScreen::new(width, height);
+            let words = width as usize * self.engine.band_height().min(height) as usize;
+            if self.scratch.len() < words {
+                self.scratch.resize(words, 0);
+            }
+            self.trigger = format!("resize {width}x{height}");
+            self.present_and_record(now, verify_ref)?;
+        }
         Ok(&self.snapshot)
     }
     pub fn set_focused_pressed(

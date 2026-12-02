@@ -373,3 +373,49 @@ liuli-trace 1
     liuli_sim::preview::replay_trace(&mut session, trace).unwrap();
     assert!(*session.engine().model());
 }
+
+#[test]
+fn trace_roundtrip_replays_metadata_wheel_and_resize() {
+    use liuli_sim::trace::Trace;
+
+    let mut storage = Box::new(Storage::new());
+    let mut session = AppSession::<TinyTestApp>::new(
+        &mut storage,
+        false,
+        FontSet::single(MEDIUM_6X10),
+        Size::new(128, 64),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut trace = Trace::with_metadata(Size::new(128, 64), InputProfile::TOUCH_ENCODER);
+    trace.record_raw(
+        InstantMs(16),
+        RawInput::PointerWheel {
+            pos: Point::new(20, 20),
+            delta: Point::new(0, 1),
+        },
+    );
+    trace.record_resize(InstantMs(32), 160, 96);
+    trace.record_raw(InstantMs(48), RawInput::Activate);
+
+    let text = trace.as_str();
+    assert!(
+        text.contains("# meta size=128x64 profile=touch_encoder\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("16 kind=wheel&x=20&y=20&dx=0&dy=1\n"),
+        "{text}"
+    );
+    assert!(text.contains("32 kind=resize&x=160&y=96\n"), "{text}");
+
+    liuli_sim::preview::replay_trace(&mut session, text).unwrap();
+    assert!(*session.engine().model());
+    assert_eq!(session.screen().width(), 160);
+    assert_eq!(session.screen().height(), 96);
+    assert_eq!(
+        session.engine().input_profile(),
+        InputProfile::TOUCH_ENCODER
+    );
+}

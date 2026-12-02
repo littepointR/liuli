@@ -9,7 +9,6 @@ use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::pixelcolor::raw::RawU16;
 use embedded_graphics::primitives::Rectangle;
 use liuli::core::color::rgb565_to_gray8;
-use liuli::core::focus::{active_scope_root, hit_test_in_scope};
 use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
 use liuli::render::DisplaySink;
@@ -677,7 +676,7 @@ impl WindowCompositor {
                 )
             } else {
                 format!(
-                    "{}x{} {}x | #{} {}ms | F1:HUD F2:Mode F6:B1 F8:Trace",
+                    "{}x{} {}x | #{} {}ms | F1:HUD F2:Mode F3:Dmg F4:Insp F6:B1 F8:Trace",
                     layout.panel_w,
                     layout.panel_h,
                     layout.scale.max(1),
@@ -848,19 +847,20 @@ fn inspect_engine_rects<A: App, F: FontProvider + TextMeasurer>(
     hover_pos: Option<Point>,
 ) -> (Option<Rect>, Option<Rect>) {
     let tree = engine.active_tree();
-    let focus_rect = engine.focus().focused_slot(tree).map(|s| {
+    let focus_rect = engine.focus().focused_slot(tree).and_then(|s| {
         let n = &tree.nodes[s as usize];
         let body = tree
             .focus_outline(n.key)
             .map(|fo| fo.body)
             .unwrap_or(n.layout_rect);
-        body.intersect(n.clip_rect)
+        let projected = tree.projected_rect(s, body);
+        (!projected.is_empty()).then_some(projected)
     });
     let hover_rect = hover_pos
-        .and_then(|pos| active_scope_root(tree).and_then(|r| hit_test_in_scope(tree, r, pos)))
-        .map(|s| {
-            let n = &tree.nodes[s as usize];
-            n.layout_rect.intersect(n.clip_rect)
+        .and_then(|pos| liuli::core::focus::hit_test_interactive(tree, pos))
+        .and_then(|s| {
+            let projected = tree.projected_screen_rect(s);
+            (!projected.is_empty()).then_some(projected)
         });
     (focus_rect, hover_rect)
 }
@@ -891,6 +891,7 @@ struct InteractionTracker {
     b1_hud_down: bool,
     f6_down: bool,
     enter_down: bool,
+    space_down: bool,
     b1: B1Emulator,
     hover_pos: Option<Point>,
 }
@@ -902,6 +903,7 @@ impl InteractionTracker {
             b1_hud_down: false,
             f6_down: false,
             enter_down: false,
+            space_down: false,
             b1: B1Emulator::new(),
             hover_pos: None,
         }
@@ -966,8 +968,9 @@ fn translate_os_events(
                         id: PointerId(1),
                     }));
                 }
-                if tracker.enter_down {
+                if tracker.enter_down || tracker.space_down {
                     tracker.enter_down = false;
+                    tracker.space_down = false;
                     out.push(WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)));
                 }
                 out.push(WindowAction::FocusLostReset);
@@ -997,8 +1000,8 @@ fn translate_os_events(
             },
             OsEvent::PointerMove { x, y } => {
                 if tracker.left_down_panel {
-                    let pt = clamp_to_panel(layout, *x, *y);
-                    tracker.hover_pos = Some(pt);
+                    let pt = map_to_panel_unclamped(layout, *x, *y);
+                    tracker.hover_pos = Some(clamp_to_panel(layout, *x, *y));
                     out.push(WindowAction::Input(RawInput::PointerMove {
                         id: PointerId(1),
                         pos: pt,
@@ -1019,21 +1022,14 @@ fn translate_os_events(
                 }
                 if tracker.left_down_panel {
                     tracker.left_down_panel = false;
-                    let pt = clamp_to_panel(layout, *x, *y);
+                    let pt = map_to_panel_unclamped(layout, *x, *y);
                     out.push(WindowAction::Input(RawInput::PointerUp {
                         id: PointerId(1),
                         pos: pt,
                     }));
                 }
             }
-            OsEvent::RightDown => {
-                tracker.f6_down = true;
-                out.push(WindowAction::B1Raw(tracker.b1_raw_down()));
-            }
-            OsEvent::RightUp => {
-                tracker.f6_down = false;
-                out.push(WindowAction::B1Raw(tracker.b1_raw_down()));
-            }
+            OsEvent::RightDown | OsEvent::RightUp => {}
             OsEvent::Wheel { x, y, dx, dy } => {
                 let pos = if let (Some(cx), Some(cy)) = (x, y) {
                     if let ClientHit::Panel(pt) = layout.hit_test(*cx, *cy) {
@@ -1090,13 +1086,18 @@ fn translate_os_events(
                     })));
                 }
                 OsKey::Enter if !*repeat => {
-                    if !tracker.enter_down {
-                        tracker.enter_down = true;
+                    let was_down = tracker.enter_down || tracker.space_down;
+                    tracker.enter_down = true;
+                    if !was_down {
                         out.push(WindowAction::Input(RawInput::KeyDown(HoldKey::Activate)));
                     }
                 }
                 OsKey::Space if !accepts_text && !*repeat => {
-                    out.push(WindowAction::Input(RawInput::Activate));
+                    let was_down = tracker.enter_down || tracker.space_down;
+                    tracker.space_down = true;
+                    if !was_down {
+                        out.push(WindowAction::Input(RawInput::KeyDown(HoldKey::Activate)));
+                    }
                 }
                 OsKey::Escape if !*repeat => {
                     if accepts_text {
@@ -1136,7 +1137,17 @@ fn translate_os_events(
                 OsKey::Enter => {
                     if tracker.enter_down {
                         tracker.enter_down = false;
-                        out.push(WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)));
+                        if !tracker.space_down {
+                            out.push(WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)));
+                        }
+                    }
+                }
+                OsKey::Space => {
+                    if tracker.space_down {
+                        tracker.space_down = false;
+                        if !tracker.enter_down {
+                            out.push(WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)));
+                        }
                     }
                 }
                 _ => {}
@@ -1167,14 +1178,22 @@ fn translate_os_events(
     }
 }
 
-fn clamp_to_panel(layout: &ViewportLayout, x: i32, y: i32) -> Point {
-    let lx = (((x - layout.dest.x) as i64) * i64::from(layout.panel_w))
-        / i64::from(layout.dest.w.max(1));
-    let ly = (((y - layout.dest.y) as i64) * i64::from(layout.panel_h))
-        / i64::from(layout.dest.h.max(1));
+fn map_to_panel_unclamped(layout: &ViewportLayout, x: i32, y: i32) -> Point {
+    let lx = (i64::from(x - layout.dest.x) * i64::from(layout.panel_w))
+        .div_euclid(i64::from(layout.dest.w.max(1)));
+    let ly = (i64::from(y - layout.dest.y) * i64::from(layout.panel_h))
+        .div_euclid(i64::from(layout.dest.h.max(1)));
     Point::new(
-        lx.clamp(0, i64::from(layout.panel_w.saturating_sub(1))) as i32,
-        ly.clamp(0, i64::from(layout.panel_h.saturating_sub(1))) as i32,
+        lx.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i32,
+        ly.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i32,
+    )
+}
+
+fn clamp_to_panel(layout: &ViewportLayout, x: i32, y: i32) -> Point {
+    let pt = map_to_panel_unclamped(layout, x, y);
+    Point::new(
+        pt.x.clamp(0, layout.panel_w.saturating_sub(1) as i32),
+        pt.y.clamp(0, layout.panel_h.saturating_sub(1) as i32),
     )
 }
 
@@ -1193,7 +1212,10 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
     let wall_start = Instant::now();
     let mut clock = ClockController::new(InstantMs(session.snapshot().now_ms), wall_start);
     let mut tracker = InteractionTracker::new();
-    let mut trace = Trace::new();
+    let mut trace = Trace::with_metadata(
+        Size::new(panel_w, panel_h),
+        session.engine().input_profile(),
+    );
     let mut os_events = Vec::new();
     let mut actions = Vec::new();
     let mut dirty_overlay = session.snapshot().damage.clone();
@@ -1399,30 +1421,51 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                     needs_redraw = true;
                 }
                 WindowAction::TextCompose(s) => {
-                    let ti = TextInput::Compose(&s);
-                    trace.record_text(now, ti);
-                    session.text(now, ti, false)?;
-                    refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                    needs_redraw = true;
+                    if session.engine().text_target().is_some() {
+                        let ti = TextInput::Compose(&s);
+                        match session.text(now, ti, false) {
+                            Ok(_) => {
+                                trace.record_text(now, ti);
+                                refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                                needs_redraw = true;
+                            }
+                            Err(err) if err.contains("no focused text field") => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
                 }
                 WindowAction::TextCommit(s) => {
-                    let ti = TextInput::Commit(&s);
-                    trace.record_text(now, ti);
-                    session.text(now, ti, false)?;
-                    refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                    needs_redraw = true;
+                    if session.engine().text_target().is_some() {
+                        let ti = TextInput::Commit(&s);
+                        match session.text(now, ti, false) {
+                            Ok(_) => {
+                                trace.record_text(now, ti);
+                                refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                                needs_redraw = true;
+                            }
+                            Err(err) if err.contains("no focused text field") => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
                 }
                 WindowAction::TextKey(tk) => {
-                    let ti = match tk {
-                        TextKey::Backspace => TextInput::Backspace,
-                        TextKey::Cancel => TextInput::Cancel,
-                        TextKey::Left => TextInput::Left,
-                        TextKey::Right => TextInput::Right,
-                    };
-                    trace.record_text(now, ti);
-                    session.text(now, ti, false)?;
-                    refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                    needs_redraw = true;
+                    if session.engine().text_target().is_some() {
+                        let ti = match tk {
+                            TextKey::Backspace => TextInput::Backspace,
+                            TextKey::Cancel => TextInput::Cancel,
+                            TextKey::Left => TextInput::Left,
+                            TextKey::Right => TextInput::Right,
+                        };
+                        match session.text(now, ti, false) {
+                            Ok(_) => {
+                                trace.record_text(now, ti);
+                                refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                                needs_redraw = true;
+                            }
+                            Err(err) if err.contains("no focused text field") => {}
+                            Err(err) => return Err(err),
+                        }
+                    }
                 }
             }
         }
@@ -1505,7 +1548,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
             next_ms.map(|target_ms| {
                 let virt_delta = target_ms.saturating_sub(now.0);
                 let rate = u64::from(clock.rate().max(1));
-                Duration::from_millis(virt_delta.div_ceil(rate).clamp(1, 33))
+                Duration::from_millis(virt_delta.div_ceil(rate).max(1))
             })
         };
         if tracker.b1.is_pressed() {
@@ -1587,7 +1630,6 @@ mod tests {
             vec![
                 WindowAction::ToggleHud,
                 WindowAction::SaveTrace,
-                WindowAction::Input(RawInput::Activate),
                 WindowAction::Input(RawInput::KeyDown(HoldKey::Activate)),
                 WindowAction::Hover(Point::new(5, 5)),
                 WindowAction::Input(RawInput::PointerDown {
@@ -1601,6 +1643,7 @@ mod tests {
         );
         assert!(!tracker.left_down_panel);
         assert!(!tracker.enter_down);
+        assert!(!tracker.space_down);
 
         // 2. Text mode: IME compose/commit/cancel, paste normalization, PUA rejection.
         actions.clear();
@@ -1632,6 +1675,70 @@ mod tests {
                 WindowAction::TextCommit("告警".into()),
                 WindowAction::TextKey(TextKey::Cancel),
                 WindowAction::TextCommit("a b c".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn unclamped_drag_release_right_click_noop_and_space_hold() {
+        let layout = ViewportLayout::compute(440, 200, 128, 64, true);
+        let mut tracker = InteractionTracker::new();
+        let mut actions = Vec::new();
+        let mut resized = None;
+        let mut redraw = false;
+
+        let events = vec![
+            OsEvent::PointerDown {
+                x: layout.dest.x + 10,
+                y: layout.dest.y + 10,
+            },
+            // Dragging and releasing outside the panel stays unclamped for active capture.
+            OsEvent::PointerMove {
+                x: layout.dest.x - 12,
+                y: layout.dest.y + layout.dest.h as i32 + 9,
+            },
+            OsEvent::PointerUp {
+                x: layout.dest.x - 12,
+                y: layout.dest.y + layout.dest.h as i32 + 9,
+            },
+            // Right click must never synthesize B1Raw.
+            OsEvent::RightDown,
+            OsEvent::RightUp,
+            // Space holds/releases HoldKey::Activate cleanly.
+            OsEvent::KeyDown {
+                key: OsKey::Space,
+                repeat: false,
+            },
+            OsEvent::KeyUp(OsKey::Space),
+        ];
+        translate_os_events(
+            &events,
+            &layout,
+            false,
+            &mut tracker,
+            &mut actions,
+            &mut resized,
+            &mut redraw,
+        );
+        let drag_move = match actions[2] {
+            WindowAction::Input(RawInput::PointerMove { pos, .. }) => pos,
+            ref other => panic!("expected PointerMove, got {other:?}"),
+        };
+        assert!(drag_move.x < 0 && drag_move.y >= 64, "got {drag_move:?}");
+        let drag_up = match actions[3] {
+            WindowAction::Input(RawInput::PointerUp { pos, .. }) => pos,
+            ref other => panic!("expected PointerUp, got {other:?}"),
+        };
+        assert_eq!(drag_up, drag_move);
+        assert!(
+            !actions.iter().any(|a| matches!(a, WindowAction::B1Raw(_))),
+            "right click must not trigger B1Raw: {actions:?}"
+        );
+        assert_eq!(
+            actions[4..],
+            [
+                WindowAction::Input(RawInput::KeyDown(HoldKey::Activate)),
+                WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)),
             ]
         );
     }

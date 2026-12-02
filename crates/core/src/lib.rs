@@ -39,6 +39,7 @@ pub mod style_source;
 #[cfg(feature = "layers")]
 pub mod surface;
 pub mod time;
+pub mod trace;
 pub mod view;
 
 #[cfg(test)]

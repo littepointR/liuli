@@ -253,12 +253,17 @@
       });
     }
 
-    function sendInput(kind, v, x, y) {
+    function sendInput(kind, v, x, y, extra) {
       return enqueue(async () => {
         const params = new URLSearchParams({ kind });
-        if (v !== undefined) params.set('v', String(v));
-        if (x !== undefined) params.set('x', String(x));
-        if (y !== undefined) params.set('y', String(y));
+        if (v !== undefined && v !== null) params.set('v', String(v));
+        if (x !== undefined && x !== null) params.set('x', String(x));
+        if (y !== undefined && y !== null) params.set('y', String(y));
+        if (extra) {
+          for (const [k, val] of Object.entries(extra)) {
+            if (val !== undefined && val !== null) params.set(k, String(val));
+          }
+        }
         const res = await fetch('/input', { method: 'POST', body: params.toString() });
         if (res.ok) applyState(await res.json());
         else document.getElementById('input-error').textContent = await res.text();
@@ -281,11 +286,44 @@
       return sendClock(op);
     }
 
-    function mapCoords(ev) {
+    function mapCoordsRaw(ev) {
       const r = img.getBoundingClientRect();
-      const x = Math.max(0, Math.min(SCREEN_WIDTH - 1, Math.floor((ev.clientX - r.left) * SCREEN_WIDTH / r.width)));
-      const y = Math.max(0, Math.min(SCREEN_HEIGHT - 1, Math.floor((ev.clientY - r.top) * SCREEN_HEIGHT / r.height)));
+      const x = Math.floor((ev.clientX - r.left) * SCREEN_WIDTH / Math.max(1, r.width));
+      const y = Math.floor((ev.clientY - r.top) * SCREEN_HEIGHT / Math.max(1, r.height));
       return [x, y];
+    }
+
+    function mapCoords(ev) {
+      const [rx, ry] = mapCoordsRaw(ev);
+      const x = Math.max(0, Math.min(SCREEN_WIDTH - 1, rx));
+      const y = Math.max(0, Math.min(SCREEN_HEIGHT - 1, ry));
+      return [x, y];
+    }
+
+    let lastHoverX = null;
+    let lastHoverY = null;
+    const heldActivateKeys = new Set();
+
+    function cancelContact(pointerId) {
+      const id = contacts.get(pointerId);
+      if (id === undefined) return;
+      contacts.delete(pointerId);
+      sendInput('cancel', id);
+    }
+
+    function cancelAllContactsAndKeys() {
+      for (const pointerId of Array.from(contacts.keys())) {
+        cancelContact(pointerId);
+      }
+      if (heldActivateKeys.size > 0) {
+        heldActivateKeys.clear();
+        sendInput('key_up', null, null, null, { key: 'activate' });
+      }
+      if (lastHoverX !== null || lastHoverY !== null) {
+        lastHoverX = null;
+        lastHoverY = null;
+        sendInput('hover', 0, -1, -1);
+      }
     }
 
     img.addEventListener('pointerdown', (ev) => {
@@ -294,35 +332,58 @@
         fetch('/inspect?x=' + x + '&y=' + y).then(r=>r.text()).then(t=>document.getElementById('inspected').textContent=t || '无命中节点');
         return;
       }
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
       if (contacts.has(ev.pointerId)) return;
       const occupied = new Set(contacts.values());
       let id = 1;
       while (occupied.has(id)) id++;
       if (id > 255) return;
       contacts.set(ev.pointerId, id);
-      img.setPointerCapture(ev.pointerId);
+      try { img.setPointerCapture(ev.pointerId); } catch (_) {}
       const [x, y] = mapCoords(ev);
       sendInput('down', id, x, y);
     });
     img.addEventListener('pointermove', (ev) => {
       const id = contacts.get(ev.pointerId);
-      if (id === undefined) return;
-      const [x, y] = mapCoords(ev);
-      sendInput('move', id, x, y);
+      if (id !== undefined) {
+        const [x, y] = mapCoordsRaw(ev);
+        sendInput('move', id, x, y);
+      } else if (contacts.size === 0 && ev.pointerType !== 'touch') {
+        const [x, y] = mapCoords(ev);
+        if (x !== lastHoverX || y !== lastHoverY) {
+          lastHoverX = x;
+          lastHoverY = y;
+          sendInput('hover', 0, x, y);
+        }
+      }
     });
     img.addEventListener('pointerup', (ev) => {
       const id = contacts.get(ev.pointerId);
       if (id === undefined) return;
       contacts.delete(ev.pointerId);
-      const [x, y] = mapCoords(ev);
+      const [x, y] = mapCoordsRaw(ev);
       sendInput('up', id, x, y);
     });
-    img.addEventListener('pointercancel', (ev) => {
-      const id = contacts.get(ev.pointerId);
-      if (id === undefined) return;
-      contacts.delete(ev.pointerId);
-      sendInput('cancel', id);
+    img.addEventListener('pointercancel', (ev) => cancelContact(ev.pointerId));
+    img.addEventListener('lostpointercapture', (ev) => cancelContact(ev.pointerId));
+    img.addEventListener('pointerleave', (ev) => {
+      if (contacts.size === 0 && ev.pointerType !== 'touch' && (lastHoverX !== null || lastHoverY !== null)) {
+        lastHoverX = null;
+        lastHoverY = null;
+        sendInput('hover', 0, -1, -1);
+      }
     });
+    img.addEventListener('wheel', (ev) => {
+      ev.preventDefault();
+      const [x, y] = mapCoords(ev);
+      const quant = (d) => d === 0 ? 0 : (Math.abs(d) >= 16 ? Math.trunc(d / 16) : Math.sign(d));
+      const dx = quant(ev.deltaX);
+      const dy = quant(ev.deltaY);
+      if (dx !== 0 || dy !== 0) {
+        sendInput('wheel', null, x, y, { dx, dy });
+      }
+    }, { passive: false });
+    window.addEventListener('blur', cancelAllContactsAndKeys);
 
     const ime = document.getElementById('ime');
     function sendText(op, body = '') {
@@ -353,12 +414,29 @@
     });
     window.addEventListener('keydown', (ev) => {
       if (ev.target === ime) return;
-      if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') { ev.preventDefault(); sendInput('prev'); }
-      else if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') { ev.preventDefault(); sendInput('next'); }
-      else if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); sendInput('activate'); }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
+      if (ev.key === 'Tab') { ev.preventDefault(); sendInput(ev.shiftKey ? 'prev' : 'next'); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); sendInput('nav_up'); }
+      else if (ev.key === 'ArrowDown') { ev.preventDefault(); sendInput('nav_down'); }
+      else if (ev.key === 'ArrowLeft') { ev.preventDefault(); sendInput('nav_left'); }
+      else if (ev.key === 'ArrowRight') { ev.preventDefault(); sendInput('nav_right'); }
+      else if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        if (!ev.repeat) {
+          const wasEmpty = heldActivateKeys.size === 0;
+          heldActivateKeys.add(ev.key);
+          if (wasEmpty) sendInput('key_down', null, null, null, { key: 'activate' });
+        }
+      }
       else if (ev.key === 'Escape' || ev.key === 'Backspace') { ev.preventDefault(); sendInput('back'); }
       else if (ev.key === '+' || ev.key === '=') { sendInput('adjust', 1); }
       else if (ev.key === '-' || ev.key === '_') { sendInput('adjust', -1); }
+    });
+    window.addEventListener('keyup', (ev) => {
+      if (ev.target === ime) return;
+      if ((ev.key === 'Enter' || ev.key === ' ') && heldActivateKeys.delete(ev.key) && heldActivateKeys.size === 0) {
+        sendInput('key_up', null, null, null, { key: 'activate' });
+      }
     });
 
     setInterval(() => {

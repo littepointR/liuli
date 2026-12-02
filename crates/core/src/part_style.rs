@@ -2084,12 +2084,19 @@ impl LayoutExtras {
         })
     }
 
-    #[cfg(feature = "interactions")]
     #[inline]
     pub fn hit_slop(&self, node: usize) -> u8 {
-        self.id(node)
-            .checked_sub(1)
-            .map_or(0, |i| self.items[usize::from(i)].hit_slop)
+        #[cfg(feature = "interactions")]
+        {
+            self.id(node)
+                .checked_sub(1)
+                .map_or(0, |i| self.items[usize::from(i)].hit_slop)
+        }
+        #[cfg(not(feature = "interactions"))]
+        {
+            let _ = node;
+            0
+        }
     }
 
     #[cfg(feature = "interactions")]
@@ -2099,12 +2106,19 @@ impl LayoutExtras {
         })
     }
 
-    #[cfg(feature = "interactions")]
     #[inline]
     pub fn paint_overflow(&self, node: usize) -> u8 {
-        self.id(node)
-            .checked_sub(1)
-            .map_or(0, |i| self.items[usize::from(i)].paint_overflow)
+        #[cfg(feature = "interactions")]
+        {
+            self.id(node)
+                .checked_sub(1)
+                .map_or(0, |i| self.items[usize::from(i)].paint_overflow)
+        }
+        #[cfg(not(feature = "interactions"))]
+        {
+            let _ = node;
+            0
+        }
     }
 
     #[cfg(feature = "interactions")]

@@ -87,26 +87,55 @@ def main():
     env = dict(os.environ, FK743_TOUCH_POLL_MS=str(args.touch_poll_ms))
     if args.replay_trace:
         from urllib.parse import parse_qsl
-        lines = args.replay_trace.read_text(encoding="utf-8").splitlines()
-        if lines[:1] != ["liuli-trace 1"] or not 1 <= len(lines)-1 <= 256:
-            parser.error("expected liuli-trace 1 with 1..256 input samples")
+        raw_lines = [l.strip() for l in args.replay_trace.read_text(encoding="utf-8").splitlines() if l.strip()]
+        if raw_lines[:1] != ["liuli-trace 1"]:
+            parser.error("expected liuli-trace 1 header")
+        body_lines = [l for l in raw_lines[1:] if not l.startswith("#")]
+        if not 1 <= len(body_lines) <= 4096:
+            parser.error("expected 1..4096 trace steps")
         steps = []
         last = 0
-        for row in lines[1:]:
-            ms, query = row.split(" ", 1)
-            ms = int(ms)
-            if not last <= ms < 60_000:
-                parser.error("expected monotonic timestamps below one minute")
+        nav_map = {"next":"Next","prev":"Prev","nav_up":"Up","nav_down":"Down","nav_left":"Left","nav_right":"Right"}
+        hold_map = {"activate":"Activate","adjust_prev":"AdjustPrev","adjust_next":"AdjustNext"}
+        ptr_map = {"down":"Down","move":"Move","hover":"Hover","up":"Up"}
+        for row in body_lines:
+            ms_s, query = row.split(" ", 1)
+            ms = int(ms_s)
+            if not last <= ms <= 0xFFFF_FFFF:
+                parser.error("expected monotonic 32-bit millisecond timestamps")
             last = ms
             ev = "None"
-            if query != "tick":
+            if query == "tick" or query.startswith(("text ", "shot ")):
+                pass
+            else:
                 fields = dict(parse_qsl(query, strict_parsing=True))
-                ident = int(fields["v"])
-                if not 0 <= ident < 16:
-                    parser.error("GT911 supports touch IDs 0..15")
-                kind = {"down":"Down","move":"Move","up":"Up","cancel":"Cancel"}[fields["kind"]]
-                pos = "" if kind == "Cancel" else f',pos:Point::new({int(fields["x"])},{int(fields["y"])})'
-                ev = f"Some(RawInput::Pointer{kind}{{id:PointerId({ident}){pos}}})"
+                k = fields.get("kind")
+                if k in nav_map:
+                    ev = f"Some(RawInput::Nav(NavDir::{nav_map[k]}))"
+                elif k == "activate":
+                    ev = "Some(RawInput::Activate)"
+                elif k == "back":
+                    ev = "Some(RawInput::Back)"
+                elif k == "adjust":
+                    ev = f"Some(RawInput::Adjust({int(fields['v'])}))"
+                elif k in ("key_down", "key_up"):
+                    var = "KeyDown" if k == "key_down" else "KeyUp"
+                    hk = hold_map[fields.get("key", "activate")]
+                    ev = f"Some(RawInput::{var}(HoldKey::{hk}))"
+                elif k == "wheel":
+                    x, y = int(fields["x"]), int(fields["y"])
+                    dx, dy = int(fields.get("dx", "0")), int(fields.get("dy", "0"))
+                    ev = f"Some(RawInput::PointerWheel{{pos:Point::new({x},{y}),delta:Point::new({dx},{dy})}})"
+                elif k == "cancel":
+                    ident = int(fields["v"])
+                    if not 0 <= ident < 16:
+                        parser.error("GT911 supports touch IDs 0..15")
+                    ev = f"Some(RawInput::PointerCancel{{id:PointerId({ident})}})"
+                elif k in ptr_map:
+                    ident = int(fields["v"])
+                    if not 0 <= ident < 16:
+                        parser.error("GT911 supports touch IDs 0..15")
+                    ev = f"Some(RawInput::Pointer{ptr_map[k]}{{id:PointerId({ident}),pos:Point::new({int(fields['x'])},{int(fields['y'])})}})"
             steps.append(f"({ms},{ev})")
         out.mkdir(parents=True, exist_ok=True)
         fixture = out / "frame_steps.rs"

@@ -50,4 +50,4 @@ name = "window"
 path = "tests/window.rs"
 
 [dev-dependencies]
-liuli = { workspace = true, features = ["host-testing"] }
+liuli = { workspace = true, features = ["host-testing", "overlays", "layers"] }

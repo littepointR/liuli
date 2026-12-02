@@ -1,0 +1,422 @@
+//! Zero-allocation `#![no_std]` canonical `liuli-trace 1` wire codec.
+
+use core::fmt;
+
+use crate::geometry::{Point, Size};
+use crate::input::{HoldKey, InputProfile, NavDir, PointerId, RawInput};
+use crate::time::InstantMs;
+
+pub const TRACE_HEADER: &str = "liuli-trace 1";
+
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub enum CoreTraceOp<'a> {
+    Tick,
+    Input(RawInput),
+    FocusedPressed(bool),
+    Resize { width: u32, height: u32 },
+    Profile(InputProfile),
+    Shot(&'a str),
+    TextHex { kind: &'a str, hex: &'a str },
+}
+
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+pub struct TraceMeta {
+    pub size: Option<Size>,
+    pub profile: Option<InputProfile>,
+}
+
+const BIT_POINTER: u8 = 1 << 0;
+const BIT_FOCUS_NAV: u8 = 1 << 1;
+const BIT_INITIAL_RING: u8 = 1 << 2;
+const BIT_KEEP_RING_ON_PTR: u8 = 1 << 3;
+const BIT_DIRECT_ADJUST: u8 = 1 << 4;
+const BIT_AUTO_REPEAT: u8 = 1 << 5;
+
+#[inline]
+pub const fn pack_input_profile(p: InputProfile) -> u8 {
+    (if p.pointer { BIT_POINTER } else { 0 })
+        | (if p.focus_nav { BIT_FOCUS_NAV } else { 0 })
+        | (if p.initial_focus_ring {
+            BIT_INITIAL_RING
+        } else {
+            0
+        })
+        | (if p.keep_focus_ring_on_pointer {
+            BIT_KEEP_RING_ON_PTR
+        } else {
+            0
+        })
+        | (if p.direct_adjust_single_editable {
+            BIT_DIRECT_ADJUST
+        } else {
+            0
+        })
+        | (if p.auto_repeat_editable {
+            BIT_AUTO_REPEAT
+        } else {
+            0
+        })
+}
+
+#[inline]
+pub const fn unpack_input_profile(bits: u8) -> InputProfile {
+    InputProfile {
+        pointer: (bits & BIT_POINTER) != 0,
+        focus_nav: (bits & BIT_FOCUS_NAV) != 0,
+        initial_focus_ring: (bits & BIT_INITIAL_RING) != 0,
+        keep_focus_ring_on_pointer: (bits & BIT_KEEP_RING_ON_PTR) != 0,
+        direct_adjust_single_editable: (bits & BIT_DIRECT_ADJUST) != 0,
+        auto_repeat_editable: (bits & BIT_AUTO_REPEAT) != 0,
+        ..InputProfile::HYBRID
+    }
+}
+
+pub fn profile_name(p: InputProfile) -> &'static str {
+    if p == InputProfile::TOUCH_ONLY {
+        "touch"
+    } else if p == InputProfile::ENCODER {
+        "encoder"
+    } else if p == InputProfile::TOUCH_ENCODER {
+        "touch_encoder"
+    } else if p == InputProfile::KEYPAD {
+        "keypad"
+    } else if p == InputProfile::DESKTOP {
+        "desktop"
+    } else {
+        "hybrid"
+    }
+}
+
+pub fn parse_profile_token(tok: &str) -> Result<InputProfile, &'static str> {
+    match tok {
+        "hybrid" => Ok(InputProfile::HYBRID),
+        "touch" | "touch_only" => Ok(InputProfile::TOUCH_ONLY),
+        "encoder" | "single_button" => Ok(InputProfile::ENCODER),
+        "touch_encoder" => Ok(InputProfile::TOUCH_ENCODER),
+        "keypad" => Ok(InputProfile::KEYPAD),
+        "desktop" => Ok(InputProfile::DESKTOP),
+        _ => tok
+            .parse::<u8>()
+            .map(unpack_input_profile)
+            .map_err(|_| "invalid input profile token"),
+    }
+}
+
+/// Parse `# meta size=WxH profile=<name_or_bits>` comment lines.
+/// Returns `Ok(true)` if the line is a `#` comment line (consumed), `Ok(false)` otherwise.
+pub fn parse_meta_comment(line: &str, meta: &mut TraceMeta) -> Result<bool, &'static str> {
+    let trimmed = line.trim();
+    let Some(rest) = trimmed.strip_prefix('#') else {
+        return Ok(false);
+    };
+    let Some(fields) = rest.trim_start().strip_prefix("meta ") else {
+        return Ok(true);
+    };
+    for tok in fields.split_ascii_whitespace() {
+        let Some((k, v)) = tok.split_once('=') else {
+            return Err("malformed meta token");
+        };
+        match k {
+            "size" => {
+                let (ws, hs) = v.split_once('x').ok_or("malformed size token")?;
+                let w: u32 = ws.parse().map_err(|_| "invalid meta width")?;
+                let h: u32 = hs.parse().map_err(|_| "invalid meta height")?;
+                if w == 0 || h == 0 {
+                    return Err("zero viewport dimension in meta");
+                }
+                meta.size = Some(Size::new(w, h));
+            }
+            "profile" => {
+                meta.profile = Some(parse_profile_token(v)?);
+            }
+            _ => return Err("unknown meta field"),
+        }
+    }
+    Ok(true)
+}
+
+pub fn format_raw_input(input: RawInput, out: &mut dyn fmt::Write) -> fmt::Result {
+    match input {
+        RawInput::Nav(NavDir::Next) => out.write_str("kind=next"),
+        RawInput::Nav(NavDir::Prev) => out.write_str("kind=prev"),
+        RawInput::Nav(NavDir::Up) => out.write_str("kind=nav_up"),
+        RawInput::Nav(NavDir::Down) => out.write_str("kind=nav_down"),
+        RawInput::Nav(NavDir::Left) => out.write_str("kind=nav_left"),
+        RawInput::Nav(NavDir::Right) => out.write_str("kind=nav_right"),
+        RawInput::Activate => out.write_str("kind=activate"),
+        RawInput::Back => out.write_str("kind=back"),
+        RawInput::Adjust(n) => write!(out, "kind=adjust&v={n}"),
+        RawInput::KeyDown(k) => write!(out, "kind=key_down&key={}", hold_key_name(k)),
+        RawInput::KeyUp(k) => write!(out, "kind=key_up&key={}", hold_key_name(k)),
+        RawInput::PointerDown { id, pos } => {
+            write!(out, "kind=down&v={}&x={}&y={}", id.0, pos.x, pos.y)
+        }
+        RawInput::PointerMove { id, pos } => {
+            write!(out, "kind=move&v={}&x={}&y={}", id.0, pos.x, pos.y)
+        }
+        RawInput::PointerHover { id, pos } => {
+            write!(out, "kind=hover&v={}&x={}&y={}", id.0, pos.x, pos.y)
+        }
+        RawInput::PointerUp { id, pos } => {
+            write!(out, "kind=up&v={}&x={}&y={}", id.0, pos.x, pos.y)
+        }
+        RawInput::PointerCancel { id } => write!(out, "kind=cancel&v={}", id.0),
+        RawInput::PointerWheel { pos, delta } => {
+            write!(
+                out,
+                "kind=wheel&x={}&y={}&dx={}&dy={}",
+                pos.x, pos.y, delta.x, delta.y
+            )
+        }
+    }
+}
+
+#[inline]
+const fn hold_key_name(k: HoldKey) -> &'static str {
+    match k {
+        HoldKey::Activate => "activate",
+        HoldKey::AdjustPrev => "adjust_prev",
+        HoldKey::AdjustNext => "adjust_next",
+    }
+}
+
+pub fn parse_form_op(body: &str) -> Result<CoreTraceOp<'_>, &'static str> {
+    let mut kind: Option<&str> = None;
+    let mut key_name: Option<&str> = None;
+    let mut v: Option<i64> = None;
+    let mut x: Option<i32> = None;
+    let mut y: Option<i32> = None;
+    let mut dx: Option<i32> = None;
+    let mut dy: Option<i32> = None;
+
+    for pair in body.trim().split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, val) = pair
+            .split_once('=')
+            .ok_or("malformed form pair in /input body")?;
+        match k {
+            "kind" => kind = Some(val),
+            "key" => key_name = Some(val),
+            "v" => v = Some(val.parse::<i64>().map_err(|_| "invalid numeric field v")?),
+            "x" => x = Some(val.parse::<i32>().map_err(|_| "invalid numeric field x")?),
+            "y" => y = Some(val.parse::<i32>().map_err(|_| "invalid numeric field y")?),
+            "dx" => dx = Some(val.parse::<i32>().map_err(|_| "invalid numeric field dx")?),
+            "dy" => dy = Some(val.parse::<i32>().map_err(|_| "invalid numeric field dy")?),
+            _ => return Err("unknown /input field"),
+        }
+    }
+
+    let k = kind.ok_or("missing 'kind' field in /input body")?;
+    let parse_pointer_id = |val: Option<i64>| -> Result<PointerId, &'static str> {
+        let raw = val.ok_or("missing pointer id 'v'")?;
+        u8::try_from(raw)
+            .map(PointerId)
+            .map_err(|_| "pointer id out of u8 range")
+    };
+    let parse_hold_key = |name: Option<&str>| -> Result<HoldKey, &'static str> {
+        match name.unwrap_or("activate") {
+            "activate" => Ok(HoldKey::Activate),
+            "adjust_prev" => Ok(HoldKey::AdjustPrev),
+            "adjust_next" => Ok(HoldKey::AdjustNext),
+            _ => Err("unknown hold key"),
+        }
+    };
+
+    match k {
+        "next" => Ok(CoreTraceOp::Input(RawInput::Nav(NavDir::Next))),
+        "prev" => Ok(CoreTraceOp::Input(RawInput::Nav(NavDir::Prev))),
+        "nav_up" => Ok(CoreTraceOp::Input(RawInput::Nav(NavDir::Up))),
+        "nav_down" => Ok(CoreTraceOp::Input(RawInput::Nav(NavDir::Down))),
+        "nav_left" => Ok(CoreTraceOp::Input(RawInput::Nav(NavDir::Left))),
+        "nav_right" => Ok(CoreTraceOp::Input(RawInput::Nav(NavDir::Right))),
+        "activate" => Ok(CoreTraceOp::Input(RawInput::Activate)),
+        "back" => Ok(CoreTraceOp::Input(RawInput::Back)),
+        "adjust" => {
+            let raw = v.ok_or("missing 'v' for adjust")?;
+            let adj = i16::try_from(raw).map_err(|_| "adjust value out of i16 range")?;
+            Ok(CoreTraceOp::Input(RawInput::Adjust(adj)))
+        }
+        "key_down" => Ok(CoreTraceOp::Input(RawInput::KeyDown(parse_hold_key(
+            key_name,
+        )?))),
+        "key_up" => Ok(CoreTraceOp::Input(RawInput::KeyUp(parse_hold_key(
+            key_name,
+        )?))),
+        "down" => Ok(CoreTraceOp::Input(RawInput::PointerDown {
+            id: parse_pointer_id(v)?,
+            pos: Point::new(
+                x.ok_or("missing 'x' coordinate")?,
+                y.ok_or("missing 'y' coordinate")?,
+            ),
+        })),
+        "move" => Ok(CoreTraceOp::Input(RawInput::PointerMove {
+            id: parse_pointer_id(v)?,
+            pos: Point::new(
+                x.ok_or("missing 'x' coordinate")?,
+                y.ok_or("missing 'y' coordinate")?,
+            ),
+        })),
+        "hover" => Ok(CoreTraceOp::Input(RawInput::PointerHover {
+            id: parse_pointer_id(v)?,
+            pos: Point::new(
+                x.ok_or("missing 'x' coordinate")?,
+                y.ok_or("missing 'y' coordinate")?,
+            ),
+        })),
+        "up" => Ok(CoreTraceOp::Input(RawInput::PointerUp {
+            id: parse_pointer_id(v)?,
+            pos: Point::new(
+                x.ok_or("missing 'x' coordinate")?,
+                y.ok_or("missing 'y' coordinate")?,
+            ),
+        })),
+        "cancel" => Ok(CoreTraceOp::Input(RawInput::PointerCancel {
+            id: parse_pointer_id(v)?,
+        })),
+        "wheel" => Ok(CoreTraceOp::Input(RawInput::PointerWheel {
+            pos: Point::new(
+                x.ok_or("missing 'x' coordinate")?,
+                y.ok_or("missing 'y' coordinate")?,
+            ),
+            delta: Point::new(dx.unwrap_or(0), dy.unwrap_or(0)),
+        })),
+        "focused_pressed" => {
+            let raw = v.ok_or("missing 'v' for focused_pressed")?;
+            match raw {
+                0 => Ok(CoreTraceOp::FocusedPressed(false)),
+                1 => Ok(CoreTraceOp::FocusedPressed(true)),
+                _ => Err("invalid focused_pressed value"),
+            }
+        }
+        "resize" => {
+            let w = u32::try_from(x.ok_or("missing 'x' width")?)
+                .ok()
+                .filter(|&w| w > 0)
+                .ok_or("invalid resize width")?;
+            let h = u32::try_from(y.ok_or("missing 'y' height")?)
+                .ok()
+                .filter(|&h| h > 0)
+                .ok_or("invalid resize height")?;
+            Ok(CoreTraceOp::Resize {
+                width: w,
+                height: h,
+            })
+        }
+        "profile" => {
+            let raw = v.ok_or("missing 'v' for profile")?;
+            let bits = u8::try_from(raw).map_err(|_| "profile bits out of u8 range")?;
+            Ok(CoreTraceOp::Profile(unpack_input_profile(bits)))
+        }
+        _ => Err("unknown /input kind"),
+    }
+}
+
+pub fn parse_trace_record(line: &str) -> Result<(InstantMs, CoreTraceOp<'_>), &'static str> {
+    let (time_str, op_str) = line.split_once(' ').ok_or("missing event")?;
+    let time = InstantMs(time_str.parse().map_err(|_| "invalid time")?);
+    let op = if op_str == "tick" {
+        CoreTraceOp::Tick
+    } else if let Some(name) = op_str.strip_prefix("shot ") {
+        CoreTraceOp::Shot(name)
+    } else if let Some(event) = op_str.strip_prefix("text ") {
+        let (kind, hex) = event.split_once(' ').unwrap_or((event, ""));
+        CoreTraceOp::TextHex { kind, hex }
+    } else {
+        parse_form_op(op_str)?
+    };
+    Ok((time, op))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Buf([u8; 96], usize);
+    impl Buf {
+        fn as_str(&self) -> &str {
+            core::str::from_utf8(&self.0[..self.1]).unwrap()
+        }
+    }
+    impl fmt::Write for Buf {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            let rem = self.0.len().saturating_sub(self.1);
+            if s.len() > rem {
+                return Err(fmt::Error);
+            }
+            self.0[self.1..self.1 + s.len()].copy_from_slice(s.as_bytes());
+            self.1 += s.len();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn no_std_codec_roundtrips_all_inputs_meta_resize_and_profiles() {
+        let inputs = [
+            RawInput::Nav(NavDir::Next),
+            RawInput::Nav(NavDir::Prev),
+            RawInput::Nav(NavDir::Up),
+            RawInput::Nav(NavDir::Down),
+            RawInput::Nav(NavDir::Left),
+            RawInput::Nav(NavDir::Right),
+            RawInput::Activate,
+            RawInput::Back,
+            RawInput::Adjust(-3),
+            RawInput::KeyDown(HoldKey::Activate),
+            RawInput::KeyUp(HoldKey::AdjustNext),
+            RawInput::PointerDown {
+                id: PointerId(2),
+                pos: Point::new(10, 20),
+            },
+            RawInput::PointerMove {
+                id: PointerId(2),
+                pos: Point::new(-5, 30),
+            },
+            RawInput::PointerHover {
+                id: PointerId(0),
+                pos: Point::new(40, 50),
+            },
+            RawInput::PointerUp {
+                id: PointerId(2),
+                pos: Point::new(60, 70),
+            },
+            RawInput::PointerCancel { id: PointerId(2) },
+            RawInput::PointerWheel {
+                pos: Point::new(15, 25),
+                delta: Point::new(-12, 36),
+            },
+        ];
+        for inp in inputs {
+            let mut b = Buf([0u8; 96], 0);
+            format_raw_input(inp, &mut b).unwrap();
+            assert_eq!(parse_form_op(b.as_str()).unwrap(), CoreTraceOp::Input(inp));
+        }
+
+        let mut meta = TraceMeta::default();
+        assert!(
+            parse_meta_comment("# meta size=800x480 profile=touch_encoder", &mut meta).unwrap()
+        );
+        assert_eq!(meta.size, Some(Size::new(800, 480)));
+        assert_eq!(meta.profile, Some(InputProfile::TOUCH_ENCODER));
+        assert_eq!(
+            parse_trace_record("100 kind=resize&x=240&y=536").unwrap(),
+            (
+                InstantMs(100),
+                CoreTraceOp::Resize {
+                    width: 240,
+                    height: 536
+                }
+            )
+        );
+        let bits = pack_input_profile(InputProfile::KEYPAD);
+        assert_eq!(
+            unpack_input_profile(bits).pointer,
+            InputProfile::KEYPAD.pointer
+        );
+        assert_eq!(
+            unpack_input_profile(bits).initial_focus_ring,
+            InputProfile::KEYPAD.initial_focus_ring
+        );
+    }
+}

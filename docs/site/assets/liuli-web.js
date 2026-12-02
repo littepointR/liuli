@@ -3,10 +3,11 @@
 "use strict";
 // ES module shipped with the matching liuli-web crate. Each mount owns a Wasm instance.
 const mounted = new WeakSet();
-const pointer = { down: 1, move: 2, up: 3, cancel: 4, hover: 5 };
+const pointer = { down: 1, move: 2, up: 3, cancel: 4, hover: 5, wheel: 24 };
 const keys = new Map([
   ["ArrowLeft", 8], ["ArrowRight", 9], ["ArrowUp", 10], ["ArrowDown", 11],
-  ["Enter", 12], [" ", 12], ["Escape", 13], ["+", 14], ["-", 14],
+  ["Enter", 12], [" ", 12], ["Escape", 13], ["Backspace", 13],
+  ["+", 14], ["=", 14], ["-", 14], ["_", 14],
 ]);
 const textEvents = new Map([
   ["compose", 15], ["commit", 16], ["cancel", 17], ["backspace", 18], ["left", 19], ["right", 20],
@@ -87,8 +88,11 @@ async function mount(canvas, source, options = {}) {
   const events = new AbortController();
   const contacts = new Map();
   const ids = new Set();
-  const oldTab = canvas.getAttribute("tabindex"), oldTouch = canvas.style.touchAction;
-  let wasm, screen, origin, pendingText, message;
+  const oldTab = canvas.getAttribute("tabindex");
+  const oldTouch = canvas.style.touchAction;
+  const oldRendering = canvas.style.imageRendering;
+  const heldActivate = new Set();
+  let wasm, screen, origin, pendingText, message, imeEl = null, composing = false;
   let frame = null, timer = null, closed = false;
 
   function unschedule() {
@@ -99,17 +103,75 @@ async function mount(canvas, source, options = {}) {
   function release(id) {
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   }
+  function emitText(kind, value = "") {
+    if (!textEvents.has(kind)) throw new TypeError("unknown text edit");
+    pendingText = new TextEncoder().encode(value);
+    try { step(textEvents.get(kind), pendingText.length); }
+    finally { pendingText = null; }
+  }
+  function syncIme() {
+    if (!wasm || closed) return;
+    const flags = wasm.liuli_web_ime_state?.(0) ?? 0;
+    const acceptsText = (flags & 1) !== 0;
+    const doc = canvas.ownerDocument;
+    if (!acceptsText) {
+      if (imeEl) {
+        composing = false;
+        imeEl.value = "";
+        if (doc.activeElement === imeEl) canvas.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!doc?.body) return;
+    if (!imeEl) {
+      imeEl = doc.createElement("textarea");
+      imeEl.setAttribute("aria-hidden", "true");
+      imeEl.tabIndex = -1;
+      Object.assign(imeEl.style, {
+        position: "fixed", left: "0px", top: "0px", width: "1px", height: "1px",
+        opacity: "0", pointerEvents: "none", border: "0", padding: "0",
+      });
+      doc.body.append(imeEl);
+      listen(imeEl, "compositionstart", () => { composing = true; });
+      listen(imeEl, "compositionupdate", e => emitText("compose", e.data || ""));
+      listen(imeEl, "compositionend", e => {
+        composing = false;
+        emitText(e.data ? "commit" : "cancel", e.data || "");
+        imeEl.value = "";
+      });
+      listen(imeEl, "input", e => {
+        if (composing || e.isComposing || e.inputType === "insertFromComposition") return;
+        if (imeEl.value) emitText("commit", imeEl.value);
+        imeEl.value = "";
+      });
+      listen(imeEl, "keydown", e => {
+        if (composing || e.isComposing) return;
+        const op = { Backspace: "backspace", ArrowLeft: "left", ArrowRight: "right", Escape: "cancel" }[e.key];
+        if (op) { e.preventDefault(); emitText(op); return; }
+        if (e.key === "Tab" || e.key === "ArrowUp" || e.key === "ArrowDown") key(e);
+      });
+    }
+    if (doc.activeElement === canvas || doc.activeElement === imeEl) {
+      imeEl.focus({ preventScroll: true });
+    }
+  }
   function stop(dropInstance) {
     if (closed) return;
     closed = true;
     events.abort();
     unschedule();
+    heldActivate.clear();
     for (const id of contacts.keys()) release(id);
     contacts.clear();
     ids.clear();
+    if (imeEl) {
+      imeEl.remove();
+      imeEl = null;
+    }
     if (oldTab === null) canvas.removeAttribute("tabindex");
     else canvas.setAttribute("tabindex", oldTab);
     canvas.style.touchAction = oldTouch;
+    canvas.style.imageRendering = oldRendering;
     mounted.delete(canvas);
     try { if (dropInstance) wasm?.liuli_web_drop?.(); }
     finally { wasm = screen = pendingText = null; }
@@ -134,6 +196,7 @@ async function mount(canvas, source, options = {}) {
       wake = wasm.liuli_web_event(kind, value, x, y, ms);
       if (wake === -2) throw new Error(message);
       screen.commit();
+      syncIme();
     } catch (error) {
       // Keep the last completed Canvas frame. A trapped Wasm instance may
       // still hold an active Rust borrow, so release it without re-entering it.
@@ -159,8 +222,15 @@ async function mount(canvas, source, options = {}) {
     release(id);
     step(pointer.cancel, slot);
   }
+  function releaseActivate() {
+    if (heldActivate.size > 0) {
+      heldActivate.clear();
+      step(23, 0);
+    }
+  }
   function cancelAll() {
     for (const id of contacts.keys()) cancel(id);
+    releaseActivate();
   }
   function contact(e) {
     const id = e.pointerId;
@@ -195,11 +265,30 @@ async function mount(canvas, source, options = {}) {
     const kind = e.key === "Tab" ? (e.shiftKey ? 6 : 7) : keys.get(e.key);
     if (kind === undefined) return;
     e.preventDefault();
-    if (e.repeat && (kind === 12 || kind === 13)) return;
-    step(kind, e.key === "-" ? -1 : 1);
+    if (kind === 12) {
+      const flags = wasm.liuli_web_ime_state?.(0) ?? 0;
+      if ((flags & 2) !== 0) {
+        if (!e.repeat) {
+          const wasEmpty = heldActivate.size === 0;
+          heldActivate.add(e.key);
+          if (wasEmpty) step(22, 0);
+        }
+        return;
+      }
+      if (e.repeat) return;
+      step(12, 1);
+      return;
+    }
+    if (e.repeat && kind === 13) return;
+    step(kind, (e.key === "-" || e.key === "_") ? -1 : 1);
   }
-  function listen(target, type, fn) {
-    target.addEventListener(type, guarded(fn), { signal: events.signal });
+  function keyUp(e) {
+    if ((e.key === "Enter" || e.key === " ") && heldActivate.delete(e.key) && heldActivate.size === 0) {
+      step(23, 0);
+    }
+  }
+  function listen(target, type, fn, extra = {}) {
+    target.addEventListener(type, guarded(fn), { signal: events.signal, ...extra });
   }
   mounted.add(canvas);
   try {
@@ -226,6 +315,7 @@ async function mount(canvas, source, options = {}) {
     screen = framebuffer(ctx, width, height);
     if (oldTab === null) canvas.tabIndex = 0;
     canvas.style.touchAction = "none";
+    canvas.style.imageRendering = "pixelated";
     origin = now();
     step(21);
     for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
@@ -234,9 +324,22 @@ async function mount(canvas, source, options = {}) {
     listen(canvas, "pointerleave", e => {
       if (!contacts.size && e.pointerType !== "touch") step(pointer.hover, 0, -1, -1);
     });
+    listen(canvas, "wheel", e => {
+      e.preventDefault();
+      const xy = position(canvas, e);
+      if (!xy) return;
+      const quant = d => d === 0 ? 0 : (Math.abs(d) >= 16 ? Math.trunc(d / 16) : Math.sign(d));
+      const dx = Math.max(-32768, Math.min(32767, quant(e.deltaX)));
+      const dy = Math.max(-32768, Math.min(32767, quant(e.deltaY)));
+      if (dx !== 0 || dy !== 0) step(pointer.wheel, (dx << 16) | (dy & 0xffff), ...xy);
+    }, { passive: false });
     listen(canvas, "keydown", key);
+    listen(canvas, "keyup", keyUp);
     listen(canvas, "contextrestored", () => screen.restore());
-    listen(canvas, "blur", cancelAll);
+    listen(canvas, "blur", e => {
+      if (imeEl && e.relatedTarget === imeEl) return;
+      cancelAll();
+    });
     listen(win, "blur", cancelAll);
     listen(canvas.ownerDocument, "visibilitychange", () => {
       if (canvas.ownerDocument.hidden) { cancelAll(); unschedule(); }
@@ -244,11 +347,18 @@ async function mount(canvas, source, options = {}) {
     });
     return {
       tick: () => step(),
-      text(kind, value = "") {
-        if (!textEvents.has(kind)) throw new TypeError("unknown text edit");
-        pendingText = new TextEncoder().encode(value);
-        try { step(textEvents.get(kind), pendingText.length); }
-        finally { pendingText = null; }
+      text: emitText,
+      resize(newW, newH) {
+        for (const n of [newW, newH]) {
+          if (!Number.isSafeInteger(n) || n <= 0 || n > 0x7fffffff) throw new RangeError("invalid viewport");
+        }
+        canvas.width = newW;
+        canvas.height = newH;
+        screen = framebuffer(ctx, newW, newH);
+        step(25, 0, newW, newH);
+      },
+      holdKey(down, keyId = 0) {
+        step(down ? 22 : 23, keyId);
       },
       dispose,
     };

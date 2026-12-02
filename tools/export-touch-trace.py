@@ -12,7 +12,23 @@ def export(lines, output):
     expected = 0
     last_ms = 0
     contacts = 0
-    pattern = re.compile(r"(\d+) (tick|kind=(down|move|up)&v=(\d+)&x=-?\d+&y=-?\d+|kind=cancel&v=(\d+))")
+    pattern = re.compile(
+        r"(?:#.*|(\d+) (?:"
+        r"tick|"
+        r"text (?:compose(?: [0-9a-fA-F]*)?|commit [0-9a-fA-F]+|cancel|backspace|left|right)|"
+        r"shot [A-Za-z0-9_-]+|"
+        r"kind=(?:"
+        r"(?:down|move|hover|up)&v=(\d+)&x=-?\d+&y=-?\d+|"
+        r"cancel&v=(\d+)|"
+        r"wheel&x=-?\d+&y=-?\d+(?:&dx=-?\d+)?(?:&dy=-?\d+)?|"
+        r"next|prev|nav_up|nav_down|nav_left|nav_right|activate|back|"
+        r"adjust&v=-?\d+|"
+        r"(?:key_down|key_up)&key=(?:activate|adjust_prev|adjust_next)|"
+        r"focused_pressed&v=[01]|"
+        r"resize&x=\d+&y=\d+|"
+        r"profile&v=\d+"
+        r")))"
+    )
     with NamedTemporaryFile("w", dir=output.parent, encoding="ascii", newline="\n",
                             delete=False) as stream:
         temporary = Path(stream.name)
@@ -31,17 +47,21 @@ def export(lines, output):
                         raise ValueError("missing boot header; start capture before reset")
                 else:
                     match = pattern.fullmatch(body)
-                    if not match or int(match[1]) < last_ms:
-                        raise ValueError(f"invalid timestamp or pointer record at {seq}")
-                    last_ms = int(match[1])
-                    if match[2] != "tick":
-                        if int(match[4] or match[5]) > 255:
-                            raise ValueError(f"invalid pointer id at {seq}")
-                        contacts += 1
+                    if not match:
+                        raise ValueError(f"invalid trace record at {seq}: {body}")
+                    if match[1] is not None:
+                        if int(match[1]) < last_ms:
+                            raise ValueError(f"invalid timestamp at {seq}")
+                        last_ms = int(match[1])
+                        if body.split(" ", 1)[1] != "tick":
+                            pid = match[2] or match[3]
+                            if pid is not None and int(pid) > 255:
+                                raise ValueError(f"invalid pointer id at {seq}")
+                            contacts += 1
                 stream.write(body + "\n")
                 expected += 1
             if not contacts:
-                raise ValueError("no touch events; capture from boot and interact with the screen")
+                raise ValueError("no input events; capture from boot and interact with the screen")
             stream.close()
             os.replace(temporary, output)
         finally:

@@ -1,9 +1,43 @@
-//! Optional UART envelope. Its payload is the existing desktop trace syntax.
+//! Optional UART envelope backed by the shared `liuli::core::trace` wire formatter.
 use core::ffi::{c_char, c_int};
+use core::fmt::{self, Write as _};
+use liuli::core::trace::format_raw_input;
 use liuli::prelude::{InstantMs, RawInput};
 
 unsafe extern "C" {
     fn printf(format: *const c_char, ...) -> c_int;
+}
+
+struct FixedTraceBuf {
+    buf: [u8; 128],
+    len: usize,
+}
+
+impl FixedTraceBuf {
+    const fn new() -> Self {
+        Self {
+            buf: [0u8; 128],
+            len: 0,
+        }
+    }
+
+    fn push_nul(&mut self) -> *const c_char {
+        let idx = self.len.min(self.buf.len() - 1);
+        self.buf[idx] = 0;
+        self.buf.as_ptr().cast()
+    }
+}
+
+impl fmt::Write for FixedTraceBuf {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let rem = self.buf.len().saturating_sub(1).saturating_sub(self.len);
+        if s.len() > rem {
+            return Err(fmt::Error);
+        }
+        self.buf[self.len..self.len + s.len()].copy_from_slice(s.as_bytes());
+        self.len += s.len();
+        Ok(())
+    }
 }
 
 pub(super) struct Recorder {
@@ -29,37 +63,19 @@ impl Recorder {
         };
     }
     pub fn input(&mut self, now: InstantMs, input: RawInput) {
-        let elapsed = now.saturating_sub(self.origin);
-        let (kind, id, pos) = match input {
-            RawInput::PointerDown { id, pos } => (c"down", id, Some(pos)),
-            RawInput::PointerMove { id, pos } => (c"move", id, Some(pos)),
-            RawInput::PointerHover { id, pos } => (c"hover", id, Some(pos)),
-            RawInput::PointerUp { id, pos } => (c"up", id, Some(pos)),
-            RawInput::PointerCancel { id } => (c"cancel", id, None),
-            _ => return,
-        };
-        self.sequence = self.sequence.wrapping_add(1);
-        if let Some(pos) = pos {
-            unsafe {
-                printf(
-                    c"LIULI_TRACE %u %llu kind=%s&v=%u&x=%d&y=%d\n".as_ptr(),
-                    self.sequence,
-                    elapsed,
-                    kind.as_ptr(),
-                    u32::from(id.0),
-                    pos.x,
-                    pos.y,
-                )
-            };
-        } else {
-            unsafe {
-                printf(
-                    c"LIULI_TRACE %u %llu kind=cancel&v=%u\n".as_ptr(),
-                    self.sequence,
-                    elapsed,
-                    u32::from(id.0),
-                )
-            };
+        let mut buf = FixedTraceBuf::new();
+        if format_raw_input(input, &mut buf).is_err() {
+            return;
         }
+        self.sequence = self.sequence.wrapping_add(1);
+        let elapsed = now.saturating_sub(self.origin);
+        unsafe {
+            printf(
+                c"LIULI_TRACE %u %llu %s\n".as_ptr(),
+                self.sequence,
+                elapsed,
+                buf.push_nul(),
+            )
+        };
     }
 }

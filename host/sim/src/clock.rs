@@ -37,6 +37,7 @@ pub struct ClockController {
     rate_x: u32,
     virtual_now: InstantMs,
     last_wall: Instant,
+    rem_ns: u64,
 }
 
 impl ClockController {
@@ -46,6 +47,7 @@ impl ClockController {
             rate_x: 1,
             virtual_now: start,
             last_wall: wall_now,
+            rem_ns: 0,
         }
     }
 
@@ -65,14 +67,22 @@ impl ClockController {
     }
 
     pub fn sample_wall(&mut self, wall_now: Instant) -> InstantMs {
-        let elapsed_ms = wall_now
+        if self.paused {
+            self.last_wall = wall_now;
+            self.rem_ns = 0;
+            return self.virtual_now;
+        }
+        let elapsed_ns = wall_now
             .saturating_duration_since(self.last_wall)
-            .as_millis() as u64;
+            .as_nanos();
         self.last_wall = wall_now;
-        if !self.paused && elapsed_ms > 0 {
-            self.virtual_now = self
-                .virtual_now
-                .saturating_add(elapsed_ms.saturating_mul(self.rate_x as u64));
+        let scaled_ns = elapsed_ns
+            .saturating_mul(u128::from(self.rate_x))
+            .saturating_add(u128::from(self.rem_ns));
+        let delta_ms = (scaled_ns / 1_000_000) as u64;
+        self.rem_ns = (scaled_ns % 1_000_000) as u64;
+        if delta_ms > 0 {
+            self.virtual_now = self.virtual_now.saturating_add(delta_ms);
         }
         self.virtual_now
     }
@@ -82,11 +92,13 @@ impl ClockController {
             let _ = self.sample_wall(wall_now);
             self.paused = true;
         }
+        self.rem_ns = 0;
         self.last_wall = wall_now;
     }
 
     pub fn resume(&mut self, wall_now: Instant) {
         self.paused = false;
+        self.rem_ns = 0;
         self.last_wall = wall_now;
     }
 
@@ -98,12 +110,14 @@ impl ClockController {
         }
         let _ = self.sample_wall(wall_now);
         self.rate_x = rate;
+        self.rem_ns = 0;
         self.last_wall = wall_now;
         Ok(())
     }
 
     pub fn step_ms(&mut self, delta_ms: u64, wall_now: Instant) -> InstantMs {
         self.virtual_now = self.virtual_now.saturating_add(delta_ms);
+        self.rem_ns = 0;
         self.last_wall = wall_now;
         self.virtual_now
     }
@@ -114,6 +128,7 @@ impl ClockController {
         {
             self.virtual_now = target;
         }
+        self.rem_ns = 0;
         self.last_wall = wall_now;
         self.virtual_now
     }

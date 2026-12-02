@@ -1,11 +1,11 @@
 //! Browser host for an application built as a `wasm32-unknown-unknown` cdylib.
-#![cfg_attr(not(target_arch = "wasm32"), no_std)]
+#![cfg_attr(not(any(target_arch = "wasm32", test)), no_std)]
 pub use liuli;
 
 /// The matching ES module, also supplied as `canvas.mjs` in the Cargo archive.
 pub const CANVAS_MODULE: &str = include_str!("../canvas.mjs");
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 #[doc(hidden)]
 pub mod runtime;
 

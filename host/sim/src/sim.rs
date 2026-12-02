@@ -151,6 +151,17 @@ impl<'s> SimSession<'s> {
             TraceOp::Input(input) => self.step(now, Some(*input), verify),
             TraceOp::Text(text) => self.text(now, text.as_text_input(), verify),
             TraceOp::FocusedPressed(pressed) => self.set_focused_pressed(now, *pressed, verify),
+            TraceOp::Resize { width, height } => match self {
+                Self::Settings(s) => s.resize(now, *width, *height, verify),
+                Self::Terminal(s) => s.resize(now, *width, *height, verify),
+            },
+            TraceOp::Profile(p) => {
+                match self {
+                    Self::Settings(s) => s.engine_mut().set_input_profile(*p),
+                    Self::Terminal(s) => s.engine_mut().set_input_profile(*p),
+                }
+                self.step(now, None, verify)
+            }
         }
     }
     pub fn active_tree(&self) -> &RetainedTree {

@@ -701,9 +701,8 @@ impl core::ops::DerefMut for RetainedTree {
 }
 
 impl RetainedTree {
-    #[cfg(any(feature = "overlays", feature = "layout-plus"))]
     #[inline]
-    pub(crate) fn child_effective_z(&self, parent_kind: NodeKind, slot: usize) -> i16 {
+    pub fn child_effective_z(&self, parent_kind: NodeKind, slot: usize) -> i16 {
         #[cfg(feature = "overlays")]
         let explicit = self.layout_extras.z_index(slot);
         #[cfg(not(feature = "overlays"))]

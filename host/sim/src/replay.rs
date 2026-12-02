@@ -240,6 +240,39 @@ fn parse_replay_trace_op(
             require_argc(line_no, time_ms, op, args, 0)?;
             Ok(TraceOp::Input(RawInput::Nav(NavDir::Prev)))
         }
+        "nav_up" | "up_dir" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::Nav(NavDir::Up)))
+        }
+        "nav_down" | "down_dir" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::Nav(NavDir::Down)))
+        }
+        "nav_left" | "left" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::Nav(NavDir::Left)))
+        }
+        "nav_right" | "right" => {
+            require_argc(line_no, time_ms, op, args, 0)?;
+            Ok(TraceOp::Input(RawInput::Nav(NavDir::Right)))
+        }
+        "nav" => {
+            require_argc(line_no, time_ms, op, args, 1)?;
+            let dir = match args[0] {
+                "next" => NavDir::Next,
+                "prev" => NavDir::Prev,
+                "up" => NavDir::Up,
+                "down" => NavDir::Down,
+                "left" => NavDir::Left,
+                "right" => NavDir::Right,
+                other => {
+                    return Err(format!(
+                        "line {line_no} (t={time_ms} ms, op={op}): unknown nav dir '{other}'"
+                    ));
+                }
+            };
+            Ok(TraceOp::Input(RawInput::Nav(dir)))
+        }
         "activate" => {
             require_argc(line_no, time_ms, op, args, 0)?;
             Ok(TraceOp::Input(RawInput::Activate))
@@ -318,6 +351,92 @@ fn parse_replay_trace_op(
         "advance" => {
             require_argc(line_no, time_ms, op, args, 0)?;
             Ok(TraceOp::Tick)
+        }
+        "wheel" => {
+            require_argc(line_no, time_ms, op, args, 4)?;
+            let x: i32 = args[0]
+                .parse()
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad x: {e}"))?;
+            let y: i32 = args[1]
+                .parse()
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad y: {e}"))?;
+            let dx: i32 = args[2]
+                .parse()
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad dx: {e}"))?;
+            let dy: i32 = args[3]
+                .parse()
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad dy: {e}"))?;
+            Ok(TraceOp::Input(RawInput::PointerWheel {
+                pos: Point::new(x, y),
+                delta: Point::new(dx, dy),
+            }))
+        }
+        "focused_pressed" => {
+            require_argc(line_no, time_ms, op, args, 1)?;
+            let v: u8 = args[0]
+                .parse()
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad value: {e}"))?;
+            match v {
+                0 => Ok(TraceOp::FocusedPressed(false)),
+                1 => Ok(TraceOp::FocusedPressed(true)),
+                _ => Err(format!(
+                    "line {line_no} (t={time_ms} ms, op={op}): expected 0 or 1"
+                )),
+            }
+        }
+        "resize" => {
+            require_argc(line_no, time_ms, op, args, 2)?;
+            let width: u32 = args[0]
+                .parse()
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): bad width: {e}"))?;
+            let height: u32 = args[1].parse().map_err(|e| {
+                format!("line {line_no} (t={time_ms} ms, op={op}): bad height: {e}")
+            })?;
+            if width == 0 || height == 0 {
+                return Err(format!(
+                    "line {line_no} (t={time_ms} ms, op={op}): zero resize dimension"
+                ));
+            }
+            Ok(TraceOp::Resize { width, height })
+        }
+        "profile" => {
+            require_argc(line_no, time_ms, op, args, 1)?;
+            let profile = liuli::core::trace::parse_profile_token(args[0])
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
+            Ok(TraceOp::Profile(profile))
+        }
+        "text" => {
+            if args.is_empty() || args.len() > 2 {
+                return Err(format!(
+                    "line {line_no} (t={time_ms} ms, op={op}): expects 1 or 2 args, got {}",
+                    args.len()
+                ));
+            }
+            let kind = args[0];
+            let hex = args.get(1).copied().unwrap_or("");
+            if hex.len() > crate::trace::MAX_TEXT_BYTES * 2
+                || hex.len() % 2 != 0
+                || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(format!(
+                    "line {line_no} (t={time_ms} ms, op={op}): invalid text hex"
+                ));
+            }
+            let mut bytes = Vec::with_capacity(hex.len() / 2);
+            for idx in (0..hex.len()).step_by(2) {
+                bytes.push(
+                    u8::from_str_radix(&hex[idx..idx + 2], 16).map_err(|_| {
+                        format!("line {line_no} (t={time_ms} ms, op={op}): bad hex")
+                    })?,
+                );
+            }
+            let body = std::str::from_utf8(&bytes)
+                .map_err(|_| format!("line {line_no} (t={time_ms} ms, op={op}): invalid UTF-8"))?;
+            let text_in = crate::trace::parse_text(kind, body)
+                .map_err(|e| format!("line {line_no} (t={time_ms} ms, op={op}): {e}"))?;
+            Ok(TraceOp::Text(crate::trace::OwnedTextOp::from_input(
+                text_in,
+            )))
         }
         unknown => Err(format!(
             "line {line_no} (t={time_ms} ms): unknown op '{unknown}'"

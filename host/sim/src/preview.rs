@@ -210,8 +210,21 @@ trait PreviewSession {
     fn state_json(&self, paused: bool, rate: u32) -> String;
     fn profile_json(&self) -> String;
     fn tree(&self) -> &RetainedTree;
+    fn focus_summary(&self) -> String;
     fn snapshot(&self) -> &FrameSnapshot;
     fn size(&self) -> (u32, u32);
+}
+fn format_focus_summary(focus: &liuli::core::focus::FocusState, tree: &RetainedTree) -> String {
+    let focused = focus.focused_key().map(|k| k.0);
+    let scope_key =
+        liuli::core::focus::active_scope_root(tree).map(|r| tree.nodes[r as usize].key.0);
+    format!(
+        "key={focused:?} ring={} editing={} seg={} scope={scope_key:?} overlays={}",
+        focus.ring_visible,
+        focus.editing,
+        focus.edit_segment,
+        tree.overlay_slots().len(),
+    )
 }
 #[cfg(feature = "demos")]
 impl PreviewSession for SimSession<'_> {
@@ -249,6 +262,9 @@ impl PreviewSession for SimSession<'_> {
     }
     fn tree(&self) -> &RetainedTree {
         self.active_tree()
+    }
+    fn focus_summary(&self) -> String {
+        format_focus_summary(self.focus(), self.active_tree())
     }
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
         self.next_wakeup(now)
@@ -289,6 +305,9 @@ impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '
     }
     fn tree(&self) -> &RetainedTree {
         self.engine().active_tree()
+    }
+    fn focus_summary(&self) -> String {
+        format_focus_summary(self.engine().focus(), self.engine().active_tree())
     }
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
         self.engine().next_wakeup(now, false)
@@ -467,22 +486,67 @@ fn read_http_request(stream: &mut TcpStream) -> std::io::Result<ReadRequestOutco
     }))
 }
 
-// Pick the last painted visible descendant, including non-interactive labels and custom paint.
-fn pick_visible(tree: &RetainedTree, slot: u16, point: Point) -> Option<u16> {
+// Pick the last painted visible descendant in z-order, including non-interactive labels and custom paint.
+fn pick_visible_subtree(tree: &RetainedTree, slot: u16, point: Point) -> Option<u16> {
     let node = &tree.nodes[usize::from(slot)];
-    if !node.occupied || !node.props.visible() {
+    if !node.occupied
+        || !node.props.visible()
+        || tree
+            .effects
+            .get(usize::from(slot))
+            .layer()
+            .is_some_and(|l| l.opacity == 0)
+    {
         return None;
     }
     let mut hit = tree
         .local_point(slot, point)
         .is_some_and(|p| node.visible_rect.contains_point(p))
         .then_some(slot);
+    let mut children: Vec<(u16, i16)> = Vec::new();
     let mut child = node.first_child.get_u16();
-    while let Some(slot) = child {
-        hit = pick_visible(tree, slot, point).or(hit);
-        child = tree.nodes[usize::from(slot)].next_sibling.get_u16();
+    while let Some(c) = child {
+        let cn = &tree.nodes[usize::from(c)];
+        if cn.kind != liuli::prelude::NodeKind::Modal {
+            children.push((c, tree.child_effective_z(node.kind, usize::from(c))));
+        }
+        child = cn.next_sibling.get_u16();
+    }
+    children.sort_by_key(|&(_, z)| z);
+    for (c, _) in children {
+        hit = pick_visible_subtree(tree, c, point).or(hit);
     }
     hit
+}
+
+fn pick_visible_topmost(tree: &RetainedTree, scope_root: u16, point: Point) -> Option<u16> {
+    let modal_slot = tree.modal.get_u16();
+    for link in tree.overlay_slots().iter().rev() {
+        let Some(ov) = link.get_u16() else {
+            continue;
+        };
+        if Some(ov) == modal_slot && modal_slot == Some(scope_root) {
+            break;
+        }
+        if ov == scope_root {
+            continue;
+        }
+        let ov_node = &tree.nodes[usize::from(ov)];
+        if !ov_node.props.overlay_policy().traps_focus()
+            && let Some(hit) = pick_visible_subtree(tree, ov, point)
+        {
+            let transparent_wrapper = hit == ov
+                && ov_node.props.bg().is_none()
+                && ov_node.props.border_width == 0
+                && !ov_node.props.clickable()
+                && !tree.part_style(ov_node.key).has_painter()
+                && tree.effects.get(usize::from(ov)) == liuli::prelude::SurfaceStyle::FLAT;
+            if !transparent_wrapper {
+                return Some(hit);
+            }
+        }
+    }
+    pick_visible_subtree(tree, scope_root, point)
 }
 fn handle_connection(
     stream: &mut TcpStream,
@@ -552,16 +616,79 @@ fn handle_connection(
             let tree = session.tree();
             let point = Point::new(x, y);
             let scope = liuli::core::focus::active_scope_root(tree);
-            let hit =
-                scope.and_then(|root| liuli::core::focus::hit_test_in_scope(tree, root, point));
+            let hit = liuli::core::focus::hit_test_interactive(tree, point);
             let mut chain = vec![format!(
-                "input_target={:?}",
-                hit.map(|slot| tree.nodes[usize::from(slot)].key)
+                "input_target={:?} focus=({})",
+                hit.map(|slot| tree.nodes[usize::from(slot)].key),
+                session.focus_summary(),
             )];
-            let mut current = scope.and_then(|root| pick_visible(tree, root, point));
+            let mut current = scope.and_then(|root| pick_visible_topmost(tree, root, point));
             while let Some(slot) = current {
                 let node = &tree.nodes[slot as usize];
-                chain.push(format!("key={} {:?} width={:?} height={:?} measured={:?} layout={:?} clip={:?} visible={:?} font={:?} fg={:?} bg={:?}",node.key.0,node.kind,node.props.width_len(),node.props.height_len(),node.measured_size,node.layout_rect,node.clip_rect,node.visible_rect,node.props.font(),node.props.fg,node.props.bg()));
+                let projected = tree.projected_rect(slot, node.visible_rect);
+                chain.push(format!(
+                    "key={} {:?} width={:?} height={:?} measured={:?} layout={:?} clip={:?} visible={:?} projected={:?} font={:?} fg={:?} bg={:?}",
+                    node.key.0,
+                    node.kind,
+                    node.props.width_len(),
+                    node.props.height_len(),
+                    node.measured_size,
+                    node.layout_rect,
+                    node.clip_rect,
+                    node.visible_rect,
+                    projected,
+                    node.props.font(),
+                    node.props.fg,
+                    node.props.bg()
+                ));
+                let z = node.parent.get_u16().map_or(0, |p| {
+                    tree.child_effective_z(tree.nodes[usize::from(p)].kind, usize::from(slot))
+                });
+                let spec = node.props.input_spec();
+                let focus_scope = node.props.focus_scope();
+                let overlay_policy = node.props.overlay_policy();
+                let hit_slop = tree.layout_extras.hit_slop(slot as usize);
+                let paint_overflow = tree.layout_extras.paint_overflow(slot as usize);
+                if z != 0
+                    || !matches!(focus_scope, liuli::prelude::FocusScope::None)
+                    || !matches!(overlay_policy, liuli::prelude::OverlayPolicy::Modal)
+                    || spec != liuli::prelude::InputSpec::READ_ONLY
+                    || hit_slop != 0
+                    || paint_overflow != 0
+                {
+                    chain.push(format!(
+                        "  meta z={z} focus_scope={focus_scope:?} overlay={overlay_policy:?} input=(focus={},click={},edit={},repeat={},long={},swipe={},cap={:?},seg={}) hit_slop={hit_slop} paint_overflow={paint_overflow}",
+                        spec.focusable,
+                        spec.clickable,
+                        spec.editable,
+                        spec.repeatable,
+                        spec.long_press,
+                        spec.swipeable,
+                        spec.pointer_capture,
+                        spec.segments,
+                    ));
+                }
+                if node.kind.is_scroll_view() {
+                    chain.push(format!(
+                        "  scroll y={} content_h={} limit={:?} policy={:?}",
+                        node.scroll_y,
+                        node.content_height,
+                        node.scroll_limit(),
+                        node.props.scroll_policy(),
+                    ));
+                }
+                let text = tree.text_str(node.props.text());
+                let tc = tree.text_cache(slot as usize);
+                if !text.is_empty() || tc.valid() {
+                    chain.push(format!(
+                        "  text={text:?} cache=(valid={},size={:?},lines={},wrap_w={},align={:?})",
+                        tc.valid(),
+                        tc.size(),
+                        tc.lines(),
+                        tc.wrap_width(),
+                        tc.align(),
+                    ));
+                }
                 if let Some(ring) = tree.focus_outline(node.key) {
                     use liuli::prelude::{FocusTarget, HitArea, Outline};
                     let part = match node.props.geometry.map(|g| g.focus) {
@@ -578,16 +705,25 @@ fn handle_connection(
                         ring.body, ring.bounds, ring.outer, node.props.focus_ring().width
                     ));
                 }
+                let part_style = tree.part_style(node.key);
                 if let Some(tab) = node.active_tab() {
                     chain.push(format!("  active_tab={}", tab.0));
                 } else if node.kind == liuli::prelude::NodeKind::Tab {
-                    let style = tree.part_style(node.key);
                     chain.push(format!(
                         "  selected={} title={:?} indicator={:?} motion={:?} indicator_color={:?} inset={} radius={} divider_height={}",
                         node.props.checked(),
-                        tree.text_str(node.props.text()), style.indicator_layout(), style.indicator_transition,
-                        style.indicator_color().unwrap_or(node.props.accent), style.indicator_inset().unwrap_or(0),
-                        style.indicator_radius().unwrap_or(0), style.track_thickness().unwrap_or(1)
+                        tree.text_str(node.props.text()), part_style.indicator_layout(), part_style.indicator_transition,
+                        part_style.indicator_color().unwrap_or(node.props.accent), part_style.indicator_inset().unwrap_or(0),
+                        part_style.indicator_radius().unwrap_or(0), part_style.track_thickness().unwrap_or(1)
+                    ));
+                }
+                if !part_style.is_empty() || part_style.has_painter() {
+                    chain.push(format!(
+                        "  part_style present=0x{:08x} painter={} indicator={:?} corners={:?}",
+                        part_style.present,
+                        part_style.has_painter(),
+                        part_style.indicator_layout(),
+                        part_style.corner_radii(),
                     ));
                 }
                 let effect = tree.effects.get(usize::from(slot));
@@ -717,9 +853,12 @@ fn handle_connection(
         }
         ("POST", "/tick") => {
             let now = clock.sample_wall(Instant::now());
-            trace.record_tick(now);
+            let prev_frame = session.snapshot().frame_id;
             if let Err(err) = session.step(now, None, false) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
+            }
+            if session.snapshot().frame_id != prev_frame {
+                trace.record_tick(now);
             }
             let json = session.state_json(clock.is_paused(), clock.rate());
             write_http(

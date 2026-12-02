@@ -366,3 +366,180 @@ fn preview_server_exposes_profile_and_watch_apis() {
     handle.join().expect("preview server exits cleanly");
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn clock_controller_accumulates_sub_millisecond_samples() {
+    use liuli::prelude::InstantMs;
+    use liuli_sim::clock::ClockController;
+
+    let t0 = std::time::Instant::now();
+    let mut clk = ClockController::new(InstantMs(100), t0);
+    // 500 us leaves 0ms virtual progress first, then accumulates to +1ms on the second 500 us.
+    assert_eq!(
+        clk.sample_wall(t0 + Duration::from_micros(500)),
+        InstantMs(100)
+    );
+    assert_eq!(
+        clk.sample_wall(t0 + Duration::from_micros(1000)),
+        InstantMs(101)
+    );
+    clk.pause(t0 + Duration::from_micros(1500));
+    assert_eq!(
+        clk.sample_wall(t0 + Duration::from_millis(5)),
+        InstantMs(101)
+    );
+}
+
+#[test]
+fn preview_inspect_respects_modeless_overlay_z_order_projection_and_idle_tick_trace() {
+    use liuli::prelude::*;
+    use liuli::scene::{Scene, layout};
+    use liuli::text::misc_fixed::MEDIUM_6X10;
+    use liuli_sim::session::AppSession;
+
+    struct InspectApp;
+    impl App for InspectApp {
+        type Model = ();
+        type Msg = ();
+        fn update(_: &mut (), _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn view(_: &()) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new().size(Length::Px(120), Length::Px(80)),
+                |root| {
+                    root.stack(
+                        Key(2),
+                        NodeProps::new().size(Length::Px(40), Length::Px(40)),
+                        |s| {
+                            s.button(
+                                Key(10),
+                                NodeProps::new().size(Length::Px(40), Length::Px(40)),
+                            )?;
+                            s.button(
+                                Key(11),
+                                NodeProps::new().size(Length::Px(40), Length::Px(40)),
+                            )?;
+                            Ok(())
+                        },
+                    )?;
+                    root.set_z_index(Key(10), 5)?;
+                    root.set_z_index(Key(11), 1)?;
+                    root.button(
+                        Key(12),
+                        NodeProps::new()
+                            .size(Length::Px(40), Length::Px(40))
+                            .focusable(true),
+                    )?;
+                    root.set_offset(Key(12), 40, 0)?;
+                    root.decorate(
+                        Key(12),
+                        SurfaceStyle::FLAT.with_layer(Layer::OPAQUE.with_scale_permille(500)),
+                    )?;
+                    root.overlay(
+                        Key(20),
+                        OverlayPolicy::Modeless,
+                        NodeProps::new().size(Length::Px(40), Length::Px(40)),
+                        |ov| {
+                            ov.button(
+                                Key(22),
+                                NodeProps::new()
+                                    .size(Length::Px(40), Length::Px(40))
+                                    .input(liuli::core::input::InputSpec::TRIGGER),
+                            )
+                        },
+                    )?;
+                    root.set_offset(Key(20), 80, 0)
+                },
+            )
+        }
+        fn on_action(_: &(), _: UiAction) -> Option<()> {
+            None
+        }
+    }
+
+    let server = PreviewServer::bind(0).expect("bind inspect preview server");
+    let addr = server.addr();
+    let stop = server.stop_handle();
+    let handle = thread::spawn(move || {
+        let mut storage = Box::new(Storage::new());
+        let mut session = AppSession::<InspectApp>::new(
+            &mut storage,
+            (),
+            FontSet::single(MEDIUM_6X10),
+            Size::new(120, 80),
+            InstantMs(0),
+            false,
+        )
+        .unwrap();
+        server.serve_app(&mut session).unwrap();
+    });
+    thread::sleep(Duration::from_millis(25));
+
+    // 1. Z-order: higher z_index sibling Key(10) wins over later sibling Key(11) at (20, 20).
+    let (h1, b1) = http_request(
+        addr,
+        &format!("GET /inspect?x=20&y=20 HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(h1.starts_with("HTTP/1.1 200 OK"), "{h1}");
+    let s1 = String::from_utf8(b1).unwrap();
+    assert!(s1.contains("focus=("), "missing focus summary: {s1}");
+    assert!(
+        s1.contains("key=10 Button"),
+        "expected higher-z sibling Key(10), got:\n{s1}"
+    );
+
+    // 2. Unblocked modeless overlay button Key(22) at (90, 15) wins both input_target & pick_visible.
+    let (h2, b2) = http_request(
+        addr,
+        &format!("GET /inspect?x=90&y=15 HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(h2.starts_with("HTTP/1.1 200 OK"), "{h2}");
+    let s2 = String::from_utf8(b2).unwrap();
+    assert!(
+        s2.contains("input_target=Some(Key(22))"),
+        "expected modeless overlay target Key(22), got:\n{s2}"
+    );
+    assert!(
+        s2.contains("key=22 Button"),
+        "expected modeless overlay visual Key(22), got:\n{s2}"
+    );
+
+    // 3. Scaled 2D layer at (60, 20) reports projected bounds (50% of 40x40 centered at (60, 20) -> 20x20).
+    let (h3, b3) = http_request(
+        addr,
+        &format!("GET /inspect?x=60&y=20 HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(h3.starts_with("HTTP/1.1 200 OK"), "{h3}");
+    let s3 = String::from_utf8(b3).unwrap();
+    assert!(
+        s3.contains("projected=Rect { x: 50, y: 10, w: 20, h: 20 }"),
+        "expected scaled projected rect for Key(12), got:\n{s3}"
+    );
+
+    // 4. Idle /tick calls with no frame advance must not bloat /trace.
+    let (_, tr0) = http_request(
+        addr,
+        &format!("GET /trace HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    let tr0_str = String::from_utf8(tr0).unwrap();
+    for _ in 0..3 {
+        let (ht, _) = http_request(
+            addr,
+            &format!(
+                "POST /tick HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        assert!(ht.starts_with("HTTP/1.1 200 OK"), "{ht}");
+    }
+    let (_, tr1) = http_request(
+        addr,
+        &format!("GET /trace HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    let tr1_str = String::from_utf8(tr1).unwrap();
+    assert_eq!(tr0_str, tr1_str, "idle ticks must not append trace lines");
+
+    stop.store(true, Ordering::Relaxed);
+    handle.join().expect("inspect preview server exits cleanly");
+}

@@ -6,12 +6,47 @@ use std::convert::Infallible;
 use std::fmt::Debug;
 use std::ptr::NonNull;
 
+#[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "liuli_web")]
 unsafe extern "C" {
     fn band(x: i32, y: i32, w: u32, h: u32, pixels: *const u16);
     fn report(message: *const u8, len: usize);
     fn copy_text(out: *mut u8, len: usize);
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod host_stub {
+    use std::cell::RefCell;
+
+    thread_local! {
+        pub(super) static LAST_BAND: RefCell<Option<(i32, i32, u32, u32, Vec<u16>)>> = const { RefCell::new(None) };
+        pub(super) static LAST_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+        pub(super) static NEXT_TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) unsafe fn band(x: i32, y: i32, w: u32, h: u32, pixels: *const u16) {
+        let len = (w as usize).saturating_mul(h as usize);
+        let slice = unsafe { core::slice::from_raw_parts(pixels, len) };
+        LAST_BAND.with(|cell| *cell.borrow_mut() = Some((x, y, w, h, slice.to_vec())));
+    }
+
+    pub(super) unsafe fn report(message: *const u8, len: usize) {
+        let slice = unsafe { core::slice::from_raw_parts(message, len) };
+        let msg = String::from_utf8_lossy(slice).into_owned();
+        LAST_ERROR.with(|cell| *cell.borrow_mut() = Some(msg));
+    }
+
+    pub(super) unsafe fn copy_text(out: *mut u8, len: usize) {
+        NEXT_TEXT.with(|cell| {
+            let data = cell.borrow();
+            let count = len.min(data.len());
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), out, count) };
+        });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+use host_stub::{band, copy_text, report};
 
 struct Canvas;
 impl DisplaySink for Canvas {
@@ -23,19 +58,28 @@ impl DisplaySink for Canvas {
     }
 }
 
+#[derive(Copy, Clone, Default, Eq, PartialEq, Debug)]
+struct ImeSnapshot {
+    accepts_text: bool,
+    needs_hold: bool,
+    rect: Rect,
+}
+
 enum Event<'a> {
     FirstFrame,
     Tick,
     Input(RawInput),
     Text(TextInput<'a>),
+    Resize(Size),
 }
-type Step = Box<dyn FnMut(Event<'_>, InstantMs) -> Result<NextWakeup, String>>;
+type Step = Box<dyn FnMut(Event<'_>, InstantMs) -> Result<(NextWakeup, ImeSnapshot), String>>;
 
 // The engine borrows its pinned allocation across browser callbacks. There is
 // exactly one owner. Rust drops fields in declaration order, so the closure
 // (and its engine) is destroyed before Storage and its retained layers.
 struct Session {
     step: Step,
+    ime: Cell<ImeSnapshot>,
     _storage: StorageOwner,
 }
 struct StorageOwner(NonNull<Storage>);
@@ -106,14 +150,55 @@ where
                         .try_text(text, now)
                         .map_err(|e| format!("text: {e:?}, {:?}", engine.build_failure()))?;
                 }
+                Event::Resize(size) => {
+                    if size.width == 0
+                        || size.height == 0
+                        || size.width > i32::MAX as u32
+                        || size.height > i32::MAX as u32
+                    {
+                        return Err("invalid logical viewport".into());
+                    }
+                    let needed = (size.width as usize)
+                        .checked_mul(engine.band_height().min(size.height) as usize)
+                        .ok_or("stripe size overflow")?;
+                    if needed > scratch.len() {
+                        scratch
+                            .try_reserve_exact(needed - scratch.len())
+                            .map_err(|e| e.to_string())?;
+                        scratch.resize(needed, 0);
+                    }
+                    engine
+                        .resize(size, now)
+                        .map_err(|e| format!("resize: {e:?}, {:?}", engine.build_failure()))?;
+                }
             }
             engine
                 .present(&mut Canvas, &mut scratch)
                 .map_err(|e| format!("present: {e:?}"))?;
-            Ok(engine.wakeup(now))
+            let tree = engine.active_tree();
+            let focused_slot = engine.focus().focused_slot(tree);
+            let accepts_text = engine.text_target().is_some();
+            let needs_hold = focused_slot.is_some_and(|s| {
+                let spec = tree.nodes[s as usize].props.input_spec();
+                spec.long_press || spec.repeatable
+            });
+            let rect = if accepts_text {
+                focused_slot.map_or(Rect::ZERO, |s| tree.projected_screen_rect(s))
+            } else {
+                Rect::ZERO
+            };
+            Ok((
+                engine.wakeup(now),
+                ImeSnapshot {
+                    accepts_text,
+                    needs_hold,
+                    rect,
+                },
+            ))
         });
         SESSION.set(Some(Session {
             step,
+            ime: Cell::new(ImeSnapshot::default()),
             _storage: owner,
         }));
         Ok(())
@@ -133,12 +218,23 @@ fn run(event: Event<'_>, ms: f64) -> Result<f64, String> {
     }
     SESSION.with_borrow_mut(|slot| {
         let session = slot.as_mut().ok_or("application is not mounted")?;
-        Ok(match (session.step)(event, InstantMs(ms as u64))? {
+        let (wakeup, ime) = (session.step)(event, InstantMs(ms as u64))?;
+        session.ime.set(ime);
+        Ok(match wakeup {
             NextWakeup::OnEvent => -1.0,
             NextWakeup::Now => 0.0,
             NextWakeup::At(at) => at.0 as f64,
         })
     })
+}
+
+fn decode_hold_key(value: i32) -> Result<HoldKey, &'static str> {
+    match value {
+        0 => Ok(HoldKey::Activate),
+        1 => Ok(HoldKey::AdjustPrev),
+        2 => Ok(HoldKey::AdjustNext),
+        _ => Err("unknown hold key"),
+    }
 }
 
 fn event(kind: u32, value: i32, x: i32, y: i32, ms: f64) -> Result<f64, String> {
@@ -185,6 +281,17 @@ fn event(kind: u32, value: i32, x: i32, y: i32, ms: f64) -> Result<f64, String> 
             };
             return run(Event::Text(input), ms);
         }
+        22 => RawInput::KeyDown(decode_hold_key(value)?),
+        23 => RawInput::KeyUp(decode_hold_key(value)?),
+        24 => RawInput::PointerWheel {
+            pos: Point::new(x, y),
+            delta: Point::new(value >> 16, i32::from(value as i16)),
+        },
+        25 => {
+            let w = u32::try_from(x).map_err(|_| "invalid resize width")?;
+            let h = u32::try_from(y).map_err(|_| "invalid resize height")?;
+            return run(Event::Resize(Size::new(w, h)), ms);
+        }
         _ => return Err("unknown browser input".into()),
     };
     run(Event::Input(input), ms)
@@ -199,6 +306,207 @@ pub extern "C" fn liuli_web_event(kind: u32, value: i32, x: i32, y: i32, ms: f64
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn liuli_web_ime_state(out_rect: *mut i32) -> u32 {
+    let snap = SESSION.with_borrow(|slot| slot.as_ref().map(|s| s.ime.get()).unwrap_or_default());
+    if !out_rect.is_null() {
+        let rect = snap.rect;
+        unsafe {
+            out_rect.add(0).write(rect.x);
+            out_rect.add(1).write(rect.y);
+            out_rect.add(2).write(rect.w as i32);
+            out_rect.add(3).write(rect.h as i32);
+        }
+    }
+    u32::from(snap.accepts_text) | (u32::from(snap.needs_hold) << 1)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn liuli_web_drop() {
     SESSION.set(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cell::RefCell as CoreRefCell;
+
+    struct DummyFont;
+    impl liuli::core::layout::TextMeasurer for DummyFont {
+        fn line_height(&self, _: FontId) -> u32 {
+            10
+        }
+        fn measure(
+            &self,
+            text: &str,
+            _: liuli::core::layout::TextMeasureSpec,
+        ) -> liuli::core::layout::TextMeasureOut {
+            let w = (text.chars().count() as u32).saturating_mul(6);
+            liuli::core::layout::TextMeasureOut {
+                size: Size::new(w, 10),
+                ink: Rect::new(0, 0, w, 10),
+                lines: 1,
+                cacheable: true,
+            }
+        }
+    }
+    impl FontProvider for DummyFont {
+        type Error = Infallible;
+        fn line_height(&self, _: FontId) -> u32 {
+            10
+        }
+        fn ascent(&self, _: FontId) -> i16 {
+            8
+        }
+        fn descent(&self, _: FontId) -> u16 {
+            2
+        }
+        fn line_gap(&self, _: FontId) -> u16 {
+            0
+        }
+        fn has_kerning(&self, _: FontId) -> bool {
+            false
+        }
+        fn kerning(&self, _: FontId, _: char, _: char) -> Result<i16, Infallible> {
+            Ok(0)
+        }
+        fn resolve_char(
+            &self,
+            _: FontId,
+            ch: char,
+        ) -> Result<liuli::text::ResolvedGlyph, Infallible> {
+            Ok(liuli::text::ResolvedGlyph {
+                metrics: liuli::text::GlyphMetrics {
+                    unicode: ch as u32,
+                    advance: 6,
+                    bearing_x: 0,
+                    bearing_y: 8,
+                    width: 4,
+                    height: 6,
+                    data_offset: 0,
+                },
+                info: liuli::text::FaceInfo {
+                    format: liuli::text::GlyphFormat::A1,
+                    encoding: liuli::text::GlyphEncoding::Raw,
+                    phases: 1,
+                    advance_q2: false,
+                },
+                from_fallback: false,
+            })
+        }
+        fn with_glyph_bytes<R>(
+            &self,
+            _: FontId,
+            _: bool,
+            _: liuli::text::GlyphMetrics,
+            f: impl FnOnce(&[u8], liuli::text::GlyphEncoding) -> R,
+        ) -> Result<R, Infallible> {
+            Ok(f(&[0u8; 6], liuli::text::GlyphEncoding::Raw))
+        }
+    }
+
+    struct WebTestModel {
+        hold_count: u32,
+        text_edits: u32,
+    }
+
+    struct WebTestApp;
+    impl App for WebTestApp {
+        type Model = WebTestModel;
+        type Msg = (u32, u32);
+        fn update(m: &mut WebTestModel, (h, t): (u32, u32), _: InstantMs) -> Change {
+            m.hold_count += h;
+            m.text_edits += t;
+            Change::View
+        }
+        fn view(_: &WebTestModel) -> impl liuli::scene::Scene {
+            liuli::scene::scene(
+                Key(1),
+                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                (
+                    liuli::component::leaf(Key(2), NodeKind::Button, || {
+                        NodeProps::new()
+                            .size(Length::Px(40), Length::Px(12))
+                            .input(liuli::core::input::InputSpec::HOLD_CONFIRM)
+                    }),
+                    liuli::component::leaf(Key(3), NodeKind::Button, || {
+                        NodeProps::new()
+                            .size(Length::Px(40), Length::Px(12))
+                            .focusable(true)
+                    }),
+                ),
+            )
+        }
+        fn on_action(_: &WebTestModel, ev: UiAction) -> Option<(u32, u32)> {
+            (ev.kind == ActionKind::LongPress).then_some((1, 0))
+        }
+        fn accepts_text(_: &WebTestModel, key: Key) -> bool {
+            key == Key(3)
+        }
+        fn on_text(_: &WebTestModel, _: Key, _: TextInput<'_>) -> Option<(u32, u32)> {
+            Some((0, 1))
+        }
+    }
+
+    #[test]
+    fn runtime_handles_hold_wheel_resize_and_ime_state() {
+        STARTED.set(false);
+        SESSION.set(None);
+
+        let last_event_input: std::rc::Rc<CoreRefCell<Vec<RawInput>>> = Default::default();
+        let captured = last_event_input.clone();
+
+        let ok = mount(64, 32, move |storage, bounds| {
+            let engine = Engine::<WebTestApp, DummyFont>::new_in_place_with_profile(
+                storage,
+                WebTestModel {
+                    hold_count: 0,
+                    text_edits: 0,
+                },
+                DummyFont,
+                bounds,
+                InstantMs(0),
+                InputProfile::KEYPAD,
+            )?;
+            let _ = &captured;
+            Ok::<_, BuildError>(engine)
+        });
+        assert_eq!(ok, 1);
+
+        // FirstFrame -> focus lands on Key(2) (HOLD_CONFIRM): accepts_text=false, needs_hold=true.
+        assert!(liuli_web_event(21, 0, 0, 0, 0.0) != -2.0);
+        let mut rect = [0i32; 4];
+        let flags0 = liuli_web_ime_state(rect.as_mut_ptr());
+        assert_eq!(flags0, 0b10);
+
+        // Opcode 22 KeyDown(Activate) & 23 KeyUp(Activate).
+        assert!(liuli_web_event(22, 0, 0, 0, 10.0) != -2.0);
+        assert!(liuli_web_event(23, 0, 0, 0, 20.0) != -2.0);
+
+        // Nav Next moves focus to Key(3) (accepts_text=true, needs_hold=false) with valid rect.
+        assert!(liuli_web_event(7, 0, 0, 0, 30.0) != -2.0);
+        let flags1 = liuli_web_ime_state(rect.as_mut_ptr());
+        assert_eq!(flags1, 0b01);
+        assert!(
+            rect[2] > 0 && rect[3] > 0,
+            "expected IME rect, got {rect:?}"
+        );
+
+        // Opcode 16 Commit text pulls from host_stub::NEXT_TEXT cleanly.
+        host_stub::NEXT_TEXT.with(|c| *c.borrow_mut() = b"ok".to_vec());
+        assert!(liuli_web_event(16, 2, 0, 0, 40.0) != -2.0);
+
+        // Opcode 24 PointerWheel with signed negative dx=-2, dy=-3 must succeed.
+        let packed = ((-2i32) << 16) | (((-3i16) as u16) as i32);
+        assert!(liuli_web_event(24, packed, 10, 10, 50.0) != -2.0);
+
+        // Opcode 25 Resize grows scratch and presents full 128x64 viewport.
+        assert!(liuli_web_event(25, 0, 128, 64, 60.0) != -2.0);
+        let band_info = host_stub::LAST_BAND.with(|c| c.borrow().clone()).unwrap();
+        assert_eq!(band_info.2, 128);
+        assert_eq!(liuli_web_ime_state(core::ptr::null_mut()), 0b01);
+
+        liuli_web_drop();
+        assert_eq!(liuli_web_ime_state(core::ptr::null_mut()), 0);
+        STARTED.set(false);
+    }
 }

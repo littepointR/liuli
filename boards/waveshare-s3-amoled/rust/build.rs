@@ -19,31 +19,78 @@ fn main() {
         assert_eq!(lines.next(), Some("liuli-trace 1"));
         let mut output = String::from("&[");
         for line in lines {
-            let (ms, event) = line.split_once(' ').unwrap();
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let (ms, event) = trimmed.split_once(' ').unwrap();
             let ms: u32 = ms.parse().unwrap();
-            let input = match event {
+            let input: String = match event {
                 "tick" => "None".into(),
+                "kind=next" => "Some(RawInput::Nav(NavDir::Next))".into(),
+                "kind=prev" => "Some(RawInput::Nav(NavDir::Prev))".into(),
+                "kind=nav_up" => "Some(RawInput::Nav(NavDir::Up))".into(),
+                "kind=nav_down" => "Some(RawInput::Nav(NavDir::Down))".into(),
+                "kind=nav_left" => "Some(RawInput::Nav(NavDir::Left))".into(),
+                "kind=nav_right" => "Some(RawInput::Nav(NavDir::Right))".into(),
+                "kind=activate" => "Some(RawInput::Activate)".into(),
                 "kind=back" => "Some(RawInput::Back)".into(),
+                s if s.starts_with("text ")
+                    || s.starts_with("shot ")
+                    || s.starts_with("kind=focused_pressed") =>
+                {
+                    "None".into()
+                }
                 _ => {
                     let fields: std::collections::BTreeMap<_, _> = event
                         .split('&')
-                        .map(|kv| kv.split_once('=').unwrap())
+                        .filter_map(|kv| kv.split_once('='))
                         .collect();
-                    let id: u8 = fields["v"].parse().expect("touch point ID");
-                    if fields["kind"] == "cancel" {
-                        format!("Some(RawInput::PointerCancel{{id:PointerId({id})}})")
-                    } else {
-                        let kind = match fields["kind"] {
-                            "down" => "PointerDown",
-                            "up" => "PointerUp",
-                            "move" => "PointerMove",
-                            kind => panic!("unsupported touch trace event {kind}"),
-                        };
-                        let x: i32 = fields["x"].parse().unwrap();
-                        let y: i32 = fields["y"].parse().unwrap();
-                        format!(
-                            "Some(RawInput::{kind}{{id:PointerId({id}),pos:Point::new({x},{y})}})"
-                        )
+                    match fields["kind"] {
+                        "adjust" => {
+                            let v: i16 = fields["v"].parse().unwrap();
+                            format!("Some(RawInput::Adjust({v}))")
+                        }
+                        "key_down" | "key_up" => {
+                            let var = if fields["kind"] == "key_down" {
+                                "KeyDown"
+                            } else {
+                                "KeyUp"
+                            };
+                            let hk = match fields.get("key").copied().unwrap_or("activate") {
+                                "activate" => "HoldKey::Activate",
+                                "adjust_prev" => "HoldKey::AdjustPrev",
+                                "adjust_next" => "HoldKey::AdjustNext",
+                                other => panic!("unsupported hold key {other}"),
+                            };
+                            format!("Some(RawInput::{var}({hk}))")
+                        }
+                        "cancel" => {
+                            let id: u8 = fields["v"].parse().expect("touch point ID");
+                            format!("Some(RawInput::PointerCancel{{id:PointerId({id})}})")
+                        }
+                        "wheel" => {
+                            let x: i32 = fields["x"].parse().unwrap();
+                            let y: i32 = fields["y"].parse().unwrap();
+                            let dx: i32 = fields.get("dx").copied().unwrap_or("0").parse().unwrap();
+                            let dy: i32 = fields.get("dy").copied().unwrap_or("0").parse().unwrap();
+                            format!("Some(RawInput::PointerWheel{{pos:Point::new({x},{y}),delta:Point::new({dx},{dy})}})")
+                        }
+                        other => {
+                            let id: u8 = fields["v"].parse().expect("touch point ID");
+                            let kind = match other {
+                                "down" => "PointerDown",
+                                "up" => "PointerUp",
+                                "move" => "PointerMove",
+                                "hover" => "PointerHover",
+                                kind => panic!("unsupported touch trace event {kind}"),
+                            };
+                            let x: i32 = fields["x"].parse().unwrap();
+                            let y: i32 = fields["y"].parse().unwrap();
+                            format!(
+                                "Some(RawInput::{kind}{{id:PointerId({id}),pos:Point::new({x},{y})}})"
+                            )
+                        }
                     }
                 }
             };

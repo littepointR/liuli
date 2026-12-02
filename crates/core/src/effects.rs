@@ -282,6 +282,29 @@ impl Projection {
         (1u64 << 34).div_ceil(fit) as u32
     }
 
+    /// Map a point on the unprojected plane into its projected screen position inside `rect`.
+    #[inline]
+    pub fn project_point(self, rect: Rect, p: Point) -> Point {
+        if self.0 == 0 || rect.w == 0 || rect.h == 0 {
+            return p;
+        }
+        const Q: i64 = 1024;
+        let sin = i64::from(crate::bitmap::sine(self.0)) / 16;
+        let cos = i64::from(crate::bitmap::sine(self.0.wrapping_add(64))) / 16;
+        let fit = 3 * Q - sin.abs();
+        let w = i64::from(rect.w);
+        let h = i64::from(rect.h);
+        let u = ((2 * (i64::from(p.x) - i64::from(rect.x)) - w) * Q) / w;
+        let v = ((2 * (i64::from(p.y) - i64::from(rect.y)) - h) * Q) / h;
+        let denom = (3 * Q * Q + u * sin).max(1);
+        let xs_norm = (u * cos * fit) / denom;
+        let gain = (3 * Q + (u * sin) / Q).max(1);
+        let ys_norm = (v * fit) / gain;
+        let sx = rect.x + (((xs_norm + Q) * w + Q) / (2 * Q)) as i32;
+        let sy = rect.y + (((ys_norm + Q) * h + Q) / (2 * Q)) as i32;
+        Point::new(sx, sy)
+    }
+
     /// Map a screen pixel centre back to the plane. Input and rendering share the rounding.
     pub fn unproject(self, rect: Rect, p: Point) -> Option<Point> {
         self.column(rect, p.x)?.at(p.y)
@@ -537,6 +560,62 @@ impl Layer {
             .y
             .saturating_add(((rect.h as i64 - sh as i64) / 2) as i32);
         Rect::new(sx, sy, sw, sh)
+    }
+
+    /// Map a child sub-rectangle in `layer_rect`'s local coordinates into `layer`'s screen coordinates.
+    #[inline]
+    pub fn project_subrect(self, layer_rect: Rect, sub: Rect) -> Rect {
+        if sub.is_empty() || layer_rect.is_empty() {
+            return Rect::ZERO;
+        }
+        let mut proj = if self.projection.0 == 0 {
+            sub
+        } else {
+            let x1 = sub.right64().saturating_sub(1) as i32;
+            let y1 = sub.bottom64().saturating_sub(1) as i32;
+            let corners = [
+                self.projection
+                    .project_point(layer_rect, Point::new(sub.x, sub.y)),
+                self.projection
+                    .project_point(layer_rect, Point::new(x1, sub.y)),
+                self.projection
+                    .project_point(layer_rect, Point::new(sub.x, y1)),
+                self.projection
+                    .project_point(layer_rect, Point::new(x1, y1)),
+            ];
+            let min_x = corners.iter().map(|p| p.x).min().unwrap_or(sub.x);
+            let min_y = corners.iter().map(|p| p.y).min().unwrap_or(sub.y);
+            let max_x = corners.iter().map(|p| p.x).max().unwrap_or(x1);
+            let max_y = corners.iter().map(|p| p.y).max().unwrap_or(y1);
+            Rect::new(
+                min_x,
+                min_y,
+                (max_x.saturating_sub(min_x).saturating_add(1)).max(1) as u32,
+                (max_y.saturating_sub(min_y).saturating_add(1)).max(1) as u32,
+            )
+        };
+        if self.scale_permille != 1000 {
+            let out = self.output_bounds(layer_rect);
+            let lw = i64::from(layer_rect.w.max(1));
+            let lh = i64::from(layer_rect.h.max(1));
+            let ow = i64::from(out.w);
+            let oh = i64::from(out.h);
+            let nx0 =
+                out.x + (((i64::from(proj.x) - i64::from(layer_rect.x)) * ow + lw / 2) / lw) as i32;
+            let ny0 =
+                out.y + (((i64::from(proj.y) - i64::from(layer_rect.y)) * oh + lh / 2) / lh) as i32;
+            let nx1 =
+                out.x + (((proj.right64() - i64::from(layer_rect.x)) * ow + lw / 2) / lw) as i32;
+            let ny1 =
+                out.y + (((proj.bottom64() - i64::from(layer_rect.y)) * oh + lh / 2) / lh) as i32;
+            proj = Rect::new(
+                nx0,
+                ny0,
+                (nx1.saturating_sub(nx0)).max(1) as u32,
+                (ny1.saturating_sub(ny0)).max(1) as u32,
+            );
+        }
+        proj
     }
 
     /// Map a screen coordinate back into `rect`'s unscaled, unprojected layout coordinate space.
@@ -1092,6 +1171,45 @@ impl RetainedTree {
         }
         Some(p)
     }
+
+    /// Map a rectangle in `slot`'s layout space into final screen coordinates across all ancestor `Layer` transforms.
+    pub fn projected_rect(&self, slot: u16, rect: Rect) -> Rect {
+        if rect.is_empty() {
+            return Rect::ZERO;
+        }
+        let mut cur = rect;
+        let mut node_opt = Some(slot);
+        while let Some(index) = node_opt {
+            let slot_idx = usize::from(index);
+            let n = &self.nodes[slot_idx];
+            cur = cur.intersect(n.clip_rect);
+            if cur.is_empty() {
+                return Rect::ZERO;
+            }
+            if !self.effects.is_empty()
+                && let Some(layer) = self.effects.get(slot_idx).layer()
+            {
+                if layer.opacity == 0 {
+                    return Rect::ZERO;
+                }
+                cur = layer.project_subrect(n.layout_rect, cur);
+            }
+            node_opt = n.parent.get_u16();
+        }
+        cur
+    }
+
+    /// Map `slot`'s layout rectangle into final screen coordinates across all ancestor `Layer` transforms.
+    #[inline]
+    pub fn projected_screen_rect(&self, slot: u16) -> Rect {
+        let Some(n) = self.nodes.get(usize::from(slot)) else {
+            return Rect::ZERO;
+        };
+        if !n.occupied {
+            return Rect::ZERO;
+        }
+        self.projected_rect(slot, n.layout_rect)
+    }
 }
 
 #[cfg(test)]
@@ -1174,5 +1292,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn layer_project_subrect_and_projection_point_map_transforms() {
+        let root = Rect::new(20, 40, 100, 80);
+        let child = Rect::new(45, 60, 40, 20);
+
+        let identity = Layer::OPAQUE;
+        assert_eq!(identity.project_subrect(root, child), child);
+        assert_eq!(
+            Projection(0).project_point(root, Point::new(45, 60)),
+            Point::new(45, 60)
+        );
+
+        let scaled_down = Layer::OPAQUE.with_scale_permille(500);
+        assert_eq!(
+            scaled_down.project_subrect(root, root),
+            Rect::new(45, 60, 50, 40)
+        );
+        let scaled_sub = scaled_down.project_subrect(root, child);
+        assert_eq!(scaled_sub.x, 58);
+        assert_eq!(scaled_sub.y, 70);
+        assert!(scaled_sub.w >= 20 && scaled_sub.h >= 10);
+
+        let tilted = Layer::OPAQUE.with_projection(Projection(32));
+        let proj_child = tilted.project_subrect(root, child);
+        assert!(!proj_child.is_empty());
+        assert!(proj_child.w <= root.w && proj_child.h <= root.h);
+        let proj_pt = Projection(32).project_point(root, Point::new(70, 80));
+        assert!(root.contains_point(proj_pt));
     }
 }
