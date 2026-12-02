@@ -4,7 +4,7 @@ name = "cost-probe"
 version = "0.1.0"
 edition = "2024"
 [dependencies]
-liuli = { path = "../../crates/liuli", features = ["host-testing"] }
+liuli = { path = "../../crates/liuli" }
 liuli-widgets = { path = "../../crates/widgets", optional = true }
 [features]
 widgets = ["dep:liuli-widgets"]

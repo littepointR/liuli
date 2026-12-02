@@ -1584,7 +1584,7 @@
       scene: SCENES.DMA_BANDS,
       title: "八行条带渲染与双缓冲传输演进器",
       subtitle: "实屏条带光栅 + Ping-Pong DMA 传输状态透视",
-      code: 'let mut dma = DmaCoordinator::new(&mut BAND_A.0, &mut BAND_B.0);\nengine.poll_dma(&mut dma_sink, &mut dma);',
+      code: 'let mut dma = DmaCoordinator::new(&mut BAND_A.0, &mut BAND_B.0);\nengine.poll_dma(&mut dma, &mut dma_sink);',
       onAfterPaint: function (m) {
         if (!bandRows) return;
         let html = '<div class="pg-ctrl-title">活跃 8px 条带窗口 (共 ' + m.bands + ' 条)</div>';
@@ -1833,7 +1833,7 @@
       scene: SCENES.TEXTBOX_IME,
       title: "文本编辑与中文拼音 / T9 软键盘",
       subtitle: "点击实屏软键盘拼写中文候选，或通过 liuli-web TextInput 文本桥直接写入",
-      code: 'text_box_with_focus(r.raw(), Key(101), &m.ime_ed, "input...", true, t)?;\nsoft_keyboard(c.raw(), Key(102), &m.ime, 132, t)?;',
+      code: 'text_box_with_focus(r.raw(), Key(101), &m.ime_ctrl.editor, "input...", true, t)?;\nsoft_keyboard(c.raw(), Key(102), &m.ime_ctrl.ime, 132, t)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "liuli-web 文本桥注入 (TextInput)", [
           { label: "提交 \"OK\"", kind: "commit", val: "OK", active: true },
@@ -1849,7 +1849,7 @@
       scene: SCENES.RICHTEXT,
       title: "多样式富文本与片段点击命中",
       subtitle: "轻点实屏文本区触发窄行动态重折演示与点击链接计数",
-      code: 'paint_rich_text_with(&spans, RichTextOptions::DEFAULT.with_mono(mono), props, canvas);',
+      code: 'paint_rich_text_with(&spans, RichTextOptions::DEFAULT, props, canvas);',
       buildControls: null
     });
   }
@@ -1859,7 +1859,7 @@
       scene: SCENES.GAUGE,
       title: "表盘、报警分段弧与无重排加载圈",
       subtitle: "由 Real Timer Tick 按帧驱动指针扫动与加载旋转",
-      code: 'ui.gauge(Key(101), spec)?;\npaint_segmented_arc_gauge(segs, 10, 6, 8, mono, "LOAD", props, canvas)?;',
+      code: 'ui.gauge(Key(101), spec)?;\npaint_segmented_arc_gauge(segs, 10, 6, 8, "LOAD", props, canvas)?;',
       buildControls: null
     });
   }
@@ -1888,7 +1888,7 @@
       scene: SCENES.WAVEFORM,
       title: "高速波形、电平条与热力状态矩阵",
       subtitle: "48ms 周期定时采点推动环形缓冲区与峰值保持",
-      code: 'paint_waveform(&m.wave, -100, 100, true, mono, props, canvas)?;\npaint_status_grid(2, 4, &vals, 0, 100, ok_c, err_c, mono, props, canvas)?;',
+      code: 'paint_waveform(&m.wave, -100, 100, true, props, canvas)?;\npaint_status_grid(2, 4, &vals, 0, 100, ok_c, err_c, props, canvas)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "采集控制", [
           { label: "运行实时采集", a: 1, active: true },

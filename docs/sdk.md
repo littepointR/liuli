@@ -148,7 +148,7 @@ let theme = Theme::DARK.map_parts(|p| p.with_rules(RULES));
 
 **主题与实例的覆盖顺序。** 控件类别默认值先应用，同一主题中匹配该 `WidgetClass` 的规则按声明顺序合并，最后合并 `NodeProps::with_parts` 或声明后的 `Children::style_parts(key, parts)`。每次合并只覆盖显式提供的属性。`with_rules` 安装整张规则表。对子树使用派生的主题，对某个实例使用按键覆盖。文本、指示器和焦点环分别取色。
 
-**第三方控件。** 控件包可以定义 `const METER: WidgetClass = WidgetClass("vendor.meter");`。声明自绘节点时使用 `NodeProps::new().with_parts(theme.parts.resolve(METER))`。在 `App::measure_custom_styled` 中读取 `PartMetrics` 决定固有尺寸，在 `paint_custom` 中通过 `canvas.parts()`、`foreground()`、`background()` 和 `selection_indicator(control, content)` 读取相同样式和状态。颜色和指示器几何变动只需重绘，参与自绘测量的部件尺寸变动会触发重新测量。旧的 `measure_custom` 实现继续工作。
+**第三方控件。** 控件包可以定义 `const METER: WidgetClass = WidgetClass("vendor.meter");`。声明自绘节点时使用 `NodeProps::new().with_parts(theme.parts.resolve(METER))`。在 `App::measure_custom` 中通过第 5 个参数 `metrics: PartMetrics` 读取固有尺寸（默认实现可忽略 `_metrics`），在 `paint_custom` 中通过 `canvas.parts()`、`foreground()`、`background()` 和 `selection_indicator(control, content)` 读取相同样式和状态。颜色和指示器几何变动只需重绘，参与自绘测量的部件尺寸变动会触发重新测量。
 
 每个场景最多保存 12 份不同的非空部件样式，相同样式由多个节点共用。容量耗尽通过 `BuildError::PartStyles` 报告。诊断代码通过 `RetainedTree::part_style(key)` 读取合并结果，替代直接访问底层 `part_styles.get(slot)`。使用桌面检查器点选页签，也能查看指示器几何、颜色、过渡和分隔线厚度。
 
@@ -304,10 +304,10 @@ let fonts = FontSet::single(medium_6x10()).with_title(bold_8x13());
 
 device-ui/assets/fonts.toml 中的 source、charset 和 output 都相对配置文件。每个 [[font]] 提供源字体、Unicode 字符集文件、字号和一个源字体具备的回退字符。budget 限制所有槽位生成的总字节数。把纯数字项目的 fallback 设置为项目中已有的字符即可；配置文件支持多项和自定义像素字号。
 
-~~~
-tools/bin/liuli-fontpack pack --project device-ui/assets/fonts.toml
-tools/bin/liuli-fontpack verify --project device-ui/assets/fonts.toml
-tools/bin/liuli-image logo.ppm device-ui/assets/logo.l565
+~~~sh
+cargo run -p liuli-fontpack --locked -- pack --project device-ui/assets/fonts.toml
+cargo run -p liuli-fontpack --locked -- verify --project device-ui/assets/fonts.toml
+cargo run -p liuli-sim --bin liuli-image --locked -- logo.ppm device-ui/assets/logo.l565
 ~~~
 
 图片工具接收二进制 RGB8 PPM（P6）。在应用里用 Bitmap::from_asset(include_bytes!("../assets/logo.l565")) 建立静态图片，在 paint_custom 里向 canvas.bitmap 传入目标矩形、旋转角和 0 到 15 的透明度。一个整圈是 256 个角度单位。样例使用的字体子集随附 OFL 许可证；替换字体时保留新字体的再分发许可。

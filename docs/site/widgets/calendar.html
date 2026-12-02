@@ -56,8 +56,8 @@ calendar(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">210</sp
         <span class="tok-kw">if</span> next.on_pointer(ev.size, ev) { <span class="tok-kw">return</span> <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Calendar</span>(next)); }
     }
     <span class="tok-ty">None</span>
-}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, p: &amp;<span class="tok-ty">StoredProps</span>, ps: <span class="tok-ty">PaintState</span>, c: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
-    <span class="tok-kw">if</span> k == <span class="tok-ty">Key</span>(<span class="tok-num">210</span>) { <span class="tok-kw">return</span> paint_calendar(m.cal, p, ps, c); }
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, p: &amp;<span class="tok-ty">StoredProps</span>, c: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+    <span class="tok-kw">if</span> k == <span class="tok-ty">Key</span>(<span class="tok-num">210</span>) { <span class="tok-kw">return</span> paint_calendar(m.cal, p, c.state, c); }
     <span class="tok-ty">Ok</span>(())
 }</code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>

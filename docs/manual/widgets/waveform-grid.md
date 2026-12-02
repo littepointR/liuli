@@ -49,7 +49,7 @@ fn animation_paints_only(k: Key) -> bool { k == Key(421) }
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(m: &Model, k: Key, props: &StoredProps, _ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     match k {
         Key(421) => paint_waveform(&m.scope, -100, 100, true, props, canvas),
         Key(422) => paint_vu_meter(m.db, 100, m.peak, 10, true, props, canvas),

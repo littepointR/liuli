@@ -86,11 +86,12 @@ def test_tokens_compile_lint_and_diff() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
 
-        # 1. W3C Tokens generation
+        # 1. W3C Tokens generation (verify exact `surface` beats `surface_alt` and tonal elevation derivation)
         tokens_json = {
             "color": {
                 "$type": "color",
                 "background": {"$value": "#0C1016"},
+                "surface_alt": {"$value": "#2A3444"},
                 "surface": {"$value": "#161C26"},
                 "text": {"$value": "#F0F4F8"},
                 "accent": {"$value": "#2AA2F8"},
@@ -103,6 +104,9 @@ def test_tokens_compile_lint_and_diff() -> None:
         run_cli("tokens", "--input", str(tok_in), "--output", str(tok_out), "--strict")
         tok_rs = tok_out.read_text(encoding="utf-8")
         assert "pub const GENERATED_SCHEME: ColorScheme = ColorScheme {" in tok_rs
+        assert "surface: rgb8(22, 28, 38)," in tok_rs, tok_rs
+        assert "surface_alt: rgb8(42, 52, 68)," in tok_rs, tok_rs
+        assert "surface_raised:" in tok_rs and "surface_floating:" in tok_rs, tok_rs
         assert "pub const SPACING_MD: u16 = 12;" in tok_rs
 
         # 2. Figma compile
@@ -152,10 +156,10 @@ def test_tokens_compile_lint_and_diff() -> None:
             check=True,
         )
 
-        # 3. Figma lint: passing doc vs low-contrast & node-overflow doc
+        # 3. Figma lint: passing doc matches compile's RetainedTree count/depth (root wrapper + 3 Figma nodes = 4 nodes, depth 3)
         ok_lint = run_cli("lint", "--input", str(fig_in), "--json")
         ok_rep = json.loads(ok_lint.stdout)
-        assert ok_rep["ok"] and ok_rep["stats"]["nodes"] == 3
+        assert ok_rep["ok"] and ok_rep["stats"]["nodes"] == 4 and ok_rep["stats"]["max_depth"] == 3, ok_rep
 
         bad_doc = sample_figma_doc()
         # Low contrast dark gray on dark background + exceed 64 nodes

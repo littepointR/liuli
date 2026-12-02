@@ -23,7 +23,7 @@ cargo run -p liuli-fontpack --locked -- verify --project apps/alarms/assets/font
 ```
 @tab 游程图片编码
 ```sh
-tools/bin/liuli-image logo.ppm apps/my-app/assets/logo.l565 --v2 --rle --chroma-key F81F
+cargo run -p liuli-sim --bin liuli-image --locked -- logo.ppm apps/my-app/assets/logo.l565 --v2 --rle --chroma-key F81F
 ```
 @tab 多语言静态生成
 ```powershell

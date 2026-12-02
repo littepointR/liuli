@@ -35,7 +35,7 @@
 ```rust
 // Model: DropdownState::new(0), RollerState::new(&["115200", "921600", "2000000"], 1, true)
 dropdown(
-    ui.raw(), Key(50), Key(51), Key(52), 1000,
+    ui.raw(), [Key(50), Key(51), Key(52)], 1000,
     &["ST7789", "ILI9341", "SSD1306"], model.dd, theme,
 )?;
 
@@ -59,9 +59,9 @@ fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
 ```
 @tab 绘制与浮层
 ```rust
-fn paint_model(m: &Model, key: Key, props: &StoredProps, ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     if key == Key(60) {
-        return paint_roller(m.roller, props, ps, canvas);
+        return paint_roller(m.roller, props, canvas.state, canvas);
     }
     Ok(())
 }

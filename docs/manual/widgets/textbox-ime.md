@@ -54,7 +54,8 @@ match soft_keyboard_on_pointer(&mut model.ime, &DEFAULT_PINYIN_DICT, ev) {
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(m: &Model, k: Key, props: &StoredProps, ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    let ps = canvas.state;
     match k {
         Key(310) => paint_text_box(&m.ssid, props, ps, canvas),
         Key(320) => paint_soft_keyboard(&m.ime, &DEFAULT_PINYIN_DICT, props, canvas),

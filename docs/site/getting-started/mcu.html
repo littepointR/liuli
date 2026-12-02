@@ -36,20 +36,17 @@
 <h2 id="接入步骤"><a class="anchor-link" href="#接入步骤" title="复制小节链接">#</a>接入步骤</h2>
 <div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>离线推导真实容量上限</h3><p>使用规划工具静态测量页面节点的实际峰值，自动生成编译期精准容器容量而非手工猜测宏定义：</p>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell">python tools/build-ui.py <span class="tok-attr">--app</span> apps/settings/Cargo.toml <span class="tok-attr">--plan-only</span> <span class="tok-attr">--offline</span></code></pre></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>静态零初值就位与原地构建</h3><p>把引擎核心存储和条带缓冲放到未初始化静置内存区，并借助未初始化就位构造规避启动时大结构体压垮调用栈：</p>
-<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> core::mem::<span class="tok-ty">MaybeUninit</span>;
-<span class="tok-kw">use</span> liuli::prelude::*;
+<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli::prelude::*;
 <span class="tok-kw">use</span> liuli_render::dma::<span class="tok-ty">AlignedBand</span>;
 
 <span class="tok-kw">static</span> <span class="tok-kw">mut</span> UI_STORAGE: <span class="tok-ty">Storage</span> = <span class="tok-ty">Storage</span>::ZERO;
 <span class="tok-kw">static</span> <span class="tok-kw">mut</span> BAND_A: <span class="tok-ty">AlignedBand</span>&lt;{ <span class="tok-num">320</span> * <span class="tok-num">8</span> }&gt; = <span class="tok-ty">AlignedBand</span>::zeroed();
-<span class="tok-kw">static</span> <span class="tok-kw">mut</span> UI_ENGINE: <span class="tok-ty">MaybeUninit</span>&lt;<span class="tok-ty">Engine</span>&lt;<span class="tok-ty">MyApp</span>, <span class="tok-ty">FontSet</span>&lt;&#x27;<span class="tok-kw">static</span>&gt;&gt;&gt; = <span class="tok-ty">MaybeUninit</span>::uninit();
 
-<span class="tok-kw">let</span> engine = <span class="tok-ty">Engine</span>::new_in_place_with_fonts(
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> engine = <span class="tok-ty">Engine</span>::&lt;&#x27;<span class="tok-kw">static</span>, &#x27;<span class="tok-kw">static</span>, <span class="tok-ty">MyApp</span>, <span class="tok-ty">FontSet</span>&lt;&#x27;<span class="tok-kw">static</span>&gt;&gt;::new_in_place_with_fonts(
     <span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> *core::ptr::addr_of_mut!(UI_STORAGE) },
-    <span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> UI_ENGINE },
     <span class="tok-ty">MyModel</span>::default(),
     app_fonts(),
-    <span class="tok-ty">Size</span>::new(<span class="tok-num">320</span>, <span class="tok-num">240</span>),
+    <span class="tok-ty">Rect</span>::new(<span class="tok-num">0</span>, <span class="tok-num">0</span>, <span class="tok-num">320</span>, <span class="tok-num">240</span>),
     clock.now(),
 ).expect(<span class="tok-str">&quot;scene fits in static capacity&quot;</span>);</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>挂接显示输出与按需休眠</h3><div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="同步低功耗主循环">同步低功耗主循环</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="显示输出接口实现">显示输出接口实现</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">loop</span> {
     <span class="tok-kw">let</span> now = clock.now();
@@ -70,7 +67,7 @@
 <span class="tok-kw">impl</span> <span class="tok-ty">DisplaySink</span> <span class="tok-kw">for</span> <span class="tok-ty">MyDisplay</span> {
     <span class="tok-kw">type</span> <span class="tok-ty">Error</span> = ();
     <span class="tok-kw">fn</span> flush_rect(&amp;<span class="tok-kw">mut</span> <span class="tok-kw">self</span>, rect: <span class="tok-ty">Rect</span>, pixels: &amp;[<span class="tok-ty">u16</span>]) -&gt; <span class="tok-ty">Result</span>&lt;(), ()&gt; {
-        <span class="tok-kw">self</span>.set_addr_window(rect.x, rect.y, rect.width, rect.height)?;
+        <span class="tok-kw">self</span>.set_addr_window(rect.x, rect.y, rect.w, rect.h)?;
         <span class="tok-kw">self</span>.write_rgb565_pixels(pixels)
     }
 }</code></pre></div></div></div></div></div></div>

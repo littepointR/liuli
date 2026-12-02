@@ -35,10 +35,10 @@
 :::tabs
 @tab 静态多语言模板格式化
 ```rust
-use liuli_core::i18n::{format_template, plural_cjk, plural_en};
+use liuli_core::i18n::{TemplateDisplay, plural_cjk, plural_en};
 
-let raw = LOCALES[locale_id.0].get(keys::ALARM_COUNT);
-let msg_ref = ui.text_fmt(format_args!("{}", format_template(raw, &[&count])))?;
+let raw = LOCALES[locale_id.0 as usize].get(keys::ALARM_COUNT);
+let msg_ref = ui.text_fmt(format_args!("{}", TemplateDisplay::new(raw, &[&count])))?;
 ```
 @tab 复杂脚本与双向文字框
 ```rust

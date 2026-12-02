@@ -73,8 +73,8 @@ use liuli_widgets::{
 
 if canvas.is_monochrome() {
     fill_pattern_rect(canvas, warn_rect, FillPattern::DiagSlash { step: 3 }, props.fg, None)?;
-    draw_dashed_line(canvas, p0, p1, StrokeDash::Dashed, props.fg, 1)?;
-    draw_series_marker(canvas, pt, SeriesMarker::Diamond, 3, props.fg, Some(bg))?;
+    draw_dashed_line(canvas, p0, p1, props.fg, 1, StrokeDash::Dashed { on: 4, off: 2 })?;
+    draw_series_marker(canvas, pt, SeriesMarker::Diamond, props.fg, Some(bg))?;
 }
 ```
 @tab 全控件单色保留树演示

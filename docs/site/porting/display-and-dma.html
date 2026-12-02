@@ -40,7 +40,7 @@
 <span class="tok-kw">impl</span> <span class="tok-ty">DisplaySink</span> <span class="tok-kw">for</span> <span class="tok-ty">MyLcd</span> {
     <span class="tok-kw">type</span> <span class="tok-ty">Error</span> = ();
     <span class="tok-kw">fn</span> flush_rect(&amp;<span class="tok-kw">mut</span> <span class="tok-kw">self</span>, rect: <span class="tok-ty">Rect</span>, pixels: &amp;[<span class="tok-ty">u16</span>]) -&gt; <span class="tok-ty">Result</span>&lt;(), ()&gt; {
-        <span class="tok-kw">self</span>.set_window(rect.x, rect.y, rect.width, rect.height)?;
+        <span class="tok-kw">self</span>.set_window(rect.x, rect.y, rect.w, rect.h)?;
         <span class="tok-kw">self</span>.push_pixels(pixels)
     }
 }</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> sink = <span class="tok-ty">ByteWindowSink</span>::new(&amp;<span class="tok-kw">mut</span> my_byte_bus, <span class="tok-ty">ByteOrder</span>::<span class="tok-ty">BigEndian</span>);
@@ -54,7 +54,7 @@
 <span class="tok-kw">let</span> <span class="tok-kw">mut</span> dma = <span class="tok-ty">DmaCoordinator</span>::new(<span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> BAND_A.<span class="tok-num">0</span> }, <span class="tok-kw">unsafe</span> { &amp;<span class="tok-kw">mut</span> BAND_B.<span class="tok-num">0</span> })
     .with_wire_order(<span class="tok-ty">ByteOrder</span>::<span class="tok-ty">BigEndian</span>);
 
-<span class="tok-kw">let</span> _ = engine.poll_dma(&amp;<span class="tok-kw">mut</span> dma_sink, &amp;<span class="tok-kw">mut</span> dma);</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>撕裂同步与总线异常重装</h3><p>当接入面板帧同步信号脉冲时，将边沿中断接入防撕裂门控以锁定传输起跑窗口；若发生硬件超时等传输故障，待通道停止后重新交回两条缓冲并标记整屏重建即可：</p>
+<span class="tok-kw">let</span> _ = engine.poll_dma(&amp;<span class="tok-kw">mut</span> dma, &amp;<span class="tok-kw">mut</span> dma_sink);</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>撕裂同步与总线异常重装</h3><p>当接入面板帧同步信号脉冲时，将边沿中断接入防撕裂门控以锁定传输起跑窗口；若发生硬件超时等传输故障，待通道停止后重新交回两条缓冲并标记整屏重建即可：</p>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust">te_gate.on_te_edge();
 <span class="tok-kw">if</span> err == <span class="tok-ty">PresentError</span>::<span class="tok-ty">DmaFaulted</span> {
     dma.recover_from_fault(buf_a, buf_b);

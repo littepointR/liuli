@@ -34,7 +34,7 @@
 @tab 声明挂载
 ```rust
 let mut ui = ThemedUi::new(root, theme);
-ui.toggle_row(Key(20), Key(21), TextRef::Static("蜂鸣提示"), model.beep)?;
+ui.toggle_row(Key(20), Key(200), Key(21), TextRef::Static("蜂鸣提示"), model.beep)?;
 ui.toggle(Key(25), model.fast_mode)?;
 checkbox(ui.raw(), Key(22), TextRef::Static("记住校准参数"), model.remember, theme)?;
 radio(ui.raw(), Key(23), TextRef::Static("自动量程"), model.mode == 0, theme)?;
@@ -60,7 +60,8 @@ fn on_action(_m: &Model, ev: UiAction) -> Option<Msg> {
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(_m: &Model, key: Key, props: &StoredProps, state: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    let state = canvas.state;
     match key {
         Key(22) => paint_checkbox(props, state, canvas),
         Key(23) => paint_radio(props, state, canvas),

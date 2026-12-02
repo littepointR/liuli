@@ -65,7 +65,7 @@ match engine.try_dispatch(input, now, dma.is_active()) {
 ```rust
 engine.invalidate_screen();       // 熄屏唤醒或外部修改显存后标记全屏重绘
 let _ = engine.reemit_commands(); // 不重建业务树，仅重放绘制命令
-let _ = engine.reload_fonts(new_fonts);
+let _ = engine.reload_fonts(new_fonts, now);
 ```
 :::
 

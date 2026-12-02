@@ -90,6 +90,7 @@ export async function mount(canvas, source, options = {}) {
   const oldRendering = canvas.style.imageRendering;
   const heldActivate = new Set();
   let wasm, screen, origin, pendingText, message, imeEl = null, composing = false;
+  let wheelAccX = 0, wheelAccY = 0;
   let frame = null, timer = null, closed = false;
 
   function unschedule() {
@@ -147,7 +148,24 @@ export async function mount(canvas, source, options = {}) {
         if (op) { e.preventDefault(); emitText(op); return; }
         if (e.key === "Tab" || e.key === "ArrowUp" || e.key === "ArrowDown") key(e);
       });
+      listen(imeEl, "keyup", keyUp);
+      listen(imeEl, "blur", e => {
+        if (composing) {
+          composing = false;
+          emitText("cancel");
+        }
+        if (e.relatedTarget !== canvas) cancelAll();
+      });
     }
+    const r = canvas.getBoundingClientRect();
+    const ix = wasm.liuli_web_ime_state?.(1);
+    const iy = wasm.liuli_web_ime_state?.(2);
+    const iw = wasm.liuli_web_ime_state?.(3);
+    const ih = wasm.liuli_web_ime_state?.(4);
+    const left = Number.isFinite(iw) && iw > 0 && r.width > 0 ? r.left + (ix * r.width) / canvas.width : r.left;
+    const top = Number.isFinite(ih) && ih > 0 && r.height > 0 ? r.top + (iy * r.height) / canvas.height : r.top;
+    imeEl.style.left = `${Math.round(left)}px`;
+    imeEl.style.top = `${Math.round(top)}px`;
     if (doc.activeElement === canvas || doc.activeElement === imeEl) {
       imeEl.focus({ preventScroll: true });
     }
@@ -325,9 +343,15 @@ export async function mount(canvas, source, options = {}) {
       e.preventDefault();
       const xy = position(canvas, e);
       if (!xy) return;
-      const quant = d => d === 0 ? 0 : (Math.abs(d) >= 16 ? Math.trunc(d / 16) : Math.sign(d));
-      const dx = Math.max(-32768, Math.min(32767, quant(e.deltaX)));
-      const dy = Math.max(-32768, Math.min(32767, quant(e.deltaY)));
+      const scale = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? 160 : 1);
+      wheelAccX += e.deltaX * scale;
+      wheelAccY += e.deltaY * scale;
+      const stepX = Math.trunc(wheelAccX / 16);
+      const stepY = Math.trunc(wheelAccY / 16);
+      wheelAccX -= stepX * 16;
+      wheelAccY -= stepY * 16;
+      const dx = Math.max(-32768, Math.min(32767, stepX));
+      const dy = Math.max(-32768, Math.min(32767, stepY));
       if (dx !== 0 || dy !== 0) step(pointer.wheel, (dx << 16) | (dy & 0xffff), ...xy);
     }, { passive: false });
     listen(canvas, "keydown", key);

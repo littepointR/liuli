@@ -118,13 +118,30 @@ def cmd_tokens(args: argparse.Namespace) -> int:
     def pick(candidates: list[str], fallback: tuple[int, int, int]) -> tuple[int, int, int]:
         for key_sub in candidates:
             for k, v in colors.items():
+                kl = k.lower()
+                if kl == key_sub or kl.split(".")[-1] == key_sub:
+                    return v
+        for key_sub in candidates:
+            for k, v in colors.items():
                 if key_sub in k.lower():
                     return v
         return fallback
 
+    def mix_rgb(a: tuple[int, int, int], b: tuple[int, int, int], num: int, den: int) -> tuple[int, int, int]:
+        return (
+            round(a[0] + (b[0] - a[0]) * num / den),
+            round(a[1] + (b[1] - a[1]) * num / den),
+            round(a[2] + (b[2] - a[2]) * num / den),
+        )
+
     bg = pick(["background", "bg"], (12, 16, 22))
-    surface = pick(["surface_alt", "card", "surface"], (22, 28, 38))
+    surface = pick(["surface", "card", "surface_alt"], (22, 28, 38))
     surface_alt = pick(["surface_alt", "elevated", "surface2"], surface)
+    is_light = rel_luminance(bg) > 0.35
+    default_raised = mix_rgb(surface, (255, 255, 255), 1, 8) if is_light else mix_rgb(surface, (255, 255, 255), 1, 14)
+    default_floating = mix_rgb(surface, (255, 255, 255), 1, 4) if is_light else mix_rgb(surface, (255, 255, 255), 1, 8)
+    surface_raised = pick(["surface_raised", "surface.raised"], default_raised)
+    surface_floating = pick(["surface_floating", "surface.floating"], default_floating)
     border = pick(["border", "outline", "stroke"], (58, 72, 92))
     text = pick(["text.primary", "text", "foreground", "fg", "on_surface"], (240, 244, 248))
     text_muted = pick(["muted", "secondary", "subtext"], (156, 170, 188))
@@ -161,11 +178,13 @@ def cmd_tokens(args: argparse.Namespace) -> int:
     def fmt_rgb8(c: tuple[int, int, int]) -> str:
         return f"rgb8({c[0]}, {c[1]}, {c[2]})"
 
-    base_scheme = "ColorScheme::LIULI_LIGHT" if rel_luminance(bg) > 0.35 else "ColorScheme::LIULI_DARK"
+    base_scheme = "ColorScheme::LIULI_LIGHT" if is_light else "ColorScheme::LIULI_DARK"
     lines.extend([
         "pub const GENERATED_SCHEME: ColorScheme = ColorScheme {",
         f"    background: {fmt_rgb8(bg)},",
         f"    surface: {fmt_rgb8(surface)},",
+        f"    surface_raised: {fmt_rgb8(surface_raised)},",
+        f"    surface_floating: {fmt_rgb8(surface_floating)},",
         f"    surface_alt: {fmt_rgb8(surface_alt)},",
         f"    border: {fmt_rgb8(border)},",
         f"    text: {fmt_rgb8(text)},",
@@ -498,7 +517,18 @@ def cmd_lint(args: argparse.Namespace) -> int:
         for ch in node.get("children", []):
             walk(ch, depth + 1, my_bg)
 
-    walk(root, 1, None)
+    needs_root_shell = (
+        root.get("visible", True)
+        and root.get("layoutMode") in ("HORIZONTAL", "VERTICAL")
+        and any(c.get("visible", True) for c in root.get("children", []))
+    )
+    if needs_root_shell:
+        # `compile` wraps Auto-Layout root frames inside a 1-node `layout(Key(1), root_shell, ...)`.
+        stats["nodes"] = 1
+        stats["max_depth"] = 1
+        walk(root, 2, None)
+    else:
+        walk(root, 1, None)
 
     if stats["nodes"] > profile["max_nodes"]:
         errors.append({

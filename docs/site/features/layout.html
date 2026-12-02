@@ -43,7 +43,7 @@
 
     <span class="tok-kw">fn</span> resolve_layout(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, layout: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">LayoutContext</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">bool</span> {
         <span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(rect) = layout.current_rect(K_HOST) {
-            <span class="tok-kw">let</span> narrow = rect.width &lt; <span class="tok-num">260</span>;
+            <span class="tok-kw">let</span> narrow = rect.w &lt; <span class="tok-num">260</span>;
             <span class="tok-kw">if</span> m.narrow != narrow {
                 m.narrow = narrow;
                 <span class="tok-kw">return</span> <span class="tok-kw">true</span>;

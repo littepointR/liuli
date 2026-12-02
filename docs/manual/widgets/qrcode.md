@@ -47,7 +47,7 @@ model.qr = QrCode::encode_bytes(new_url.as_bytes(), QrEcc::Low);
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(m: &Model, k: Key, p: &StoredProps, _ps: PaintState, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(m: &Model, k: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     if k == Key(700)
         && let Some(ref q) = m.qr
     {

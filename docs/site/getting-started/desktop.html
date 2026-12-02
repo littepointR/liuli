@@ -85,7 +85,7 @@ liuli_web::export_app!(create);</code></pre></div>
                 <span class="tok-kw">let</span> <span class="tok-kw">mut</span> ui = <span class="tok-ty">ThemedUi</span>::new(root, <span class="tok-ty">Theme</span>::DARK);
                 ui.title(<span class="tok-ty">Key</span>(<span class="tok-num">2</span>), <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;亮度设置&quot;</span>))?;
                 ui.slider(K_SLIDER, val)?;
-                ui.toggle_row(<span class="tok-ty">Key</span>(<span class="tok-num">20</span>), K_TOGGLE, <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;自动调节&quot;</span>), auto)?;
+                ui.toggle_row(<span class="tok-ty">Key</span>(<span class="tok-num">20</span>), <span class="tok-ty">Key</span>(<span class="tok-num">200</span>), K_TOGGLE, <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;自动调节&quot;</span>), auto)?;
                 ui.button(K_RESET, <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;重置&quot;</span>), <span class="tok-ty">IconKind</span>::<span class="tok-ty">Reset</span>, <span class="tok-ty">ButtonVariant</span>::<span class="tok-ty">Secondary</span>)
             },
         )

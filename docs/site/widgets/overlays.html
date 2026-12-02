@@ -47,8 +47,19 @@ model.sheet.view(ui.raw(), [<span class="tok-ty">Key</span>(<span class="tok-num
 anchored_popover(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">720</span>), <span class="tok-ty">AnchorSpec</span>::below(<span class="tok-ty">Key</span>(<span class="tok-num">10</span>), <span class="tok-num">4</span>), <span class="tok-num">220</span>, theme, |p| ...)?;
 <span class="tok-com">// 自定义关闭策略：anchored_popover_with_policy(..., OverlayPolicy::Modal, ...)</span>
 <span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(txt) = model.toast.current() {
-    toast(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">730</span>), txt, theme)?;
-    model.toast.presence().apply_toast(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">730</span>))?;
+    ui.raw().overlay(
+        <span class="tok-ty">Key</span>(<span class="tok-num">731</span>),
+        <span class="tok-ty">OverlayPolicy</span>::<span class="tok-ty">Modeless</span>,
+        <span class="tok-ty">NodeProps</span>::new()
+            .width(<span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>))
+            .height(<span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>))
+            .stack_align(<span class="tok-ty">StackAlign</span>::<span class="tok-ty">BottomCenter</span>)
+            .padding(<span class="tok-ty">EdgeInsets</span>::all(<span class="tok-num">8</span>)),
+        |ov| {
+            toast(ov, <span class="tok-ty">Key</span>(<span class="tok-num">730</span>), txt, theme)?;
+            model.toast.presence().apply_toast(ov, <span class="tok-ty">Key</span>(<span class="tok-num">730</span>))
+        },
+    )?;
 }</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> animations(m: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Model</span>, bind: &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">FnMut</span>(<span class="tok-ty">Key</span>, &amp;<span class="tok-kw">mut</span> <span class="tok-kw">dyn</span> <span class="tok-ty">Animation</span>)) {
     bind(<span class="tok-ty">Key</span>(<span class="tok-num">700</span>), &amp;<span class="tok-kw">mut</span> m.sheet);
     bind(<span class="tok-ty">Key</span>(<span class="tok-num">741</span>), &amp;<span class="tok-kw">mut</span> m.overlay_slot);

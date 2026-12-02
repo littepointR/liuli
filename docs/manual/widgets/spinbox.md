@@ -60,7 +60,7 @@ fn on_pointer(m: &mut Model, k: Key, ev: PointerEvent) -> bool {
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(m: &Model, key: Key, props: &StoredProps, _ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     PaintDispatch::new(key, props, canvas)
         .control(&m.voltage)?;
     Ok(())

@@ -58,8 +58,8 @@ fn on_pointer(m: &Model, k: Key, ev: PointerEvent) -> Option<Msg> {
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(m: &Model, k: Key, p: &StoredProps, ps: PaintState, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    if k == Key(210) { return paint_calendar(m.cal, p, ps, c); }
+fn paint_model(m: &Model, k: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    if k == Key(210) { return paint_calendar(m.cal, p, c.state, c); }
     Ok(())
 }
 ```

@@ -62,9 +62,9 @@ fn on_pointer(_m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(_m: &Model, key: Key, props: &StoredProps, state: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     if key == Key(40) {
-        return paint_arc_knob(props, state, canvas);
+        return paint_arc_knob(props, canvas.state, canvas);
     }
     Ok(())
 }

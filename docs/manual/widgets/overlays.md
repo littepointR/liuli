@@ -41,8 +41,19 @@ model.sheet.view(ui.raw(), [Key(700), Key(701), Key(702)], viewport.width as u16
 anchored_popover(ui.raw(), Key(720), AnchorSpec::below(Key(10), 4), 220, theme, |p| ...)?;
 // 自定义关闭策略：anchored_popover_with_policy(..., OverlayPolicy::Modal, ...)
 if let Some(txt) = model.toast.current() {
-    toast(ui.raw(), Key(730), txt, theme)?;
-    model.toast.presence().apply_toast(ui.raw(), Key(730))?;
+    ui.raw().overlay(
+        Key(731),
+        OverlayPolicy::Modeless,
+        NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Fill(1))
+            .stack_align(StackAlign::BottomCenter)
+            .padding(EdgeInsets::all(8)),
+        |ov| {
+            toast(ov, Key(730), txt, theme)?;
+            model.toast.presence().apply_toast(ov, Key(730))
+        },
+    )?;
 }
 ```
 @tab 弹簧与事件

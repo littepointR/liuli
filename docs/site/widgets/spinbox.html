@@ -58,7 +58,7 @@ voltage.mount(ui.raw(), <span class="tok-ty">Length</span>::<span class="tok-ty"
     <span class="tok-ty">InputDispatch</span>::pointer(k, ev)
         .control(&amp;<span class="tok-kw">mut</span> m.voltage)
         .handled()
-}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, _ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
     <span class="tok-ty">PaintDispatch</span>::new(key, props, canvas)
         .control(&amp;m.voltage)?;
     <span class="tok-ty">Ok</span>(())

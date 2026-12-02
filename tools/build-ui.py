@@ -93,7 +93,7 @@ def main():
                     parser.error(f"invalid aux capacity token: {item}")
                 k, v = item.split("=", 1)
                 aux_env[f"LIULI_{k.upper()}"] = str(int(v))
-    if args.plan_only:
+    if args.plan_only or args.plan_aux:
         print(*output)
         if args.plan_aux:
             for extra in lines[1:]:

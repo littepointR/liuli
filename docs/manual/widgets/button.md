@@ -63,10 +63,15 @@ fn on_action(_m: &Model, ev: UiAction) -> Option<Msg> {
 let parts = ComponentParts::DEFAULT.with_button(
     WidgetPartStyle::new().with_pressed_bg(rgb8(210, 120, 40)),
 );
-ui.with_ink_ripple(|s| {
-    s.with_parts(parts, |u| {
-        u.button(Key(13), TextRef::Static("急停"), IconKind::Warning, ButtonVariant::Danger)
-    })
+let props = with_ink_ripple(
+    NodeProps::new()
+        .text(TextRef::Static("急停"))
+        .icon(IconKind::Warning),
+    theme.accent,
+    220,
+);
+ui.with_parts(parts, |u| {
+    u.raw().button(Key(13), NodeProps { ..u.theme().button(ButtonVariant::Danger) }.overlay_color(props.overlay_color).part_painter(props.part_painter))
 })?;
 ```
 :::

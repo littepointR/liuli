@@ -61,10 +61,43 @@ def escape_rust_str(s: str) -> str:
 def validate_catalog(catalog: dict[str, dict[str, str]], default_locale: str) -> list[str]:
     if default_locale not in catalog:
         raise ValueError(f"default locale '{default_locale}' missing from catalog")
-    base_keys = sorted(catalog[default_locale].keys())
+    ordered_locales = [default_locale] + sorted(k for k in catalog if k != default_locale)
+    all_keys = sorted({k for entries in catalog.values() for k in entries})
+    base_entries = catalog[default_locale]
     errors: list[str] = []
-    for key in base_keys:
-        base_args = sorted(set(PLACEHOLDER_RE.findall(catalog[default_locale][key])))
+
+    if len(ordered_locales) > 256:
+        errors.append(f"locale count {len(ordered_locales)} exceeds LocaleId(u8) max 256")
+    if len(all_keys) > 65536:
+        errors.append(f"key count {len(all_keys)} exceeds TextKey(u16) max 65536")
+
+    seen_loc_idents: dict[str, str] = {}
+    for loc in ordered_locales:
+        ident = rust_const_ident(loc)
+        prev = seen_loc_idents.get(ident)
+        if prev is not None:
+            errors.append(f"locale identifier collision: '{loc}' and '{prev}' both map to LOCALE_{ident}")
+        else:
+            seen_loc_idents[ident] = loc
+
+    seen_key_idents: dict[str, str] = {}
+    for key in all_keys:
+        ident = rust_const_ident(key)
+        prev = seen_key_idents.get(ident)
+        if prev is not None:
+            errors.append(f"key identifier collision: '{key}' and '{prev}' both map to '{ident}'")
+        else:
+            seen_key_idents[ident] = key
+
+    for key in all_keys:
+        base_val = base_entries.get(key)
+        if base_val is None:
+            extras = [loc for loc in ordered_locales if loc != default_locale and key in catalog[loc]]
+            errors.append(
+                f"key '{key}' present in non-default locale(s) {extras} is missing from default locale '{default_locale}'"
+            )
+            continue
+        base_args = sorted(set(PLACEHOLDER_RE.findall(base_val)))
         for loc, entries in catalog.items():
             if loc == default_locale:
                 continue
@@ -176,6 +209,38 @@ def run_self_test() -> int:
         )
         bad_issues = validate_catalog(load_catalog(d), "en")
         assert len(bad_issues) == 2, bad_issues
+
+        # Extra key present only in non-default locale must be rejected.
+        (d / "zh.json").write_text(
+            json.dumps({"hello": "你好 {0}", "ok": "确定", "extra_only": "仅中文"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        extra_issues = validate_catalog(load_catalog(d), "en")
+        assert any("extra_only" in msg for msg in extra_issues), extra_issues
+
+        # Rust constant identifier collision must be rejected.
+        (d / "zh.json").write_text(
+            json.dumps({"hello": "你好 {0}", "ok": "确定"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        (d / "en.json").write_text(
+            json.dumps({"hello": "Hi {0}", "ok": "OK", "foo-bar": "A", "foo_bar": "B"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        (d / "zh.json").write_text(
+            json.dumps({"hello": "你好 {0}", "ok": "确定", "foo-bar": "甲", "foo_bar": "乙"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        coll_issues = validate_catalog(load_catalog(d), "en")
+        assert any("collision" in msg for msg in coll_issues), coll_issues
+
+        # Bounds checks: LocaleId <= 255 and TextKey <= 65535.
+        big_keys = {f"k_{i}": f"v{i}" for i in range(65537)}
+        bounds_issues = validate_catalog({"en": big_keys}, "en")
+        assert any("TextKey" in msg for msg in bounds_issues), bounds_issues
+        many_locales = {f"l{i}": {"ok": "OK"} for i in range(257)}
+        loc_issues = validate_catalog(many_locales, "l0")
+        assert any("LocaleId" in msg for msg in loc_issues), loc_issues
     print("liuli-i18n self-test OK")
     return 0
 

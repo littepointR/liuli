@@ -783,19 +783,33 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<Lf4InspectReport, String> {
     if bytes.len() < HEADER_SIZE || &bytes[..4] != LF4_MAGIC {
         return Err("not a valid LF4 asset".into());
     }
-    let u16_at = |o: usize| u16::from_le_bytes([bytes[o], bytes[o + 1]]);
-    let i16_at = |o: usize| i16::from_le_bytes([bytes[o], bytes[o + 1]]);
-    let u32_at =
-        |o: usize| u32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+    let u16_at = |o: usize| -> Result<u16, String> {
+        let s = bytes
+            .get(o..o + 2)
+            .ok_or_else(|| format!("truncated LF4 u16 at offset {o}"))?;
+        Ok(u16::from_le_bytes([s[0], s[1]]))
+    };
+    let i16_at = |o: usize| -> Result<i16, String> {
+        let s = bytes
+            .get(o..o + 2)
+            .ok_or_else(|| format!("truncated LF4 i16 at offset {o}"))?;
+        Ok(i16::from_le_bytes([s[0], s[1]]))
+    };
+    let u32_at = |o: usize| -> Result<u32, String> {
+        let s = bytes
+            .get(o..o + 4)
+            .ok_or_else(|| format!("truncated LF4 u32 at offset {o}"))?;
+        Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    };
 
-    let version = u16_at(4);
-    let glyph_count = u16_at(6);
-    let ascent = i16_at(8);
-    let descent = u16_at(10);
-    let line_gap = u16_at(12);
+    let version = u16_at(4)?;
+    let glyph_count = u16_at(6)?;
+    let ascent = i16_at(8)?;
+    let descent = u16_at(10)?;
+    let line_gap = u16_at(12)?;
     let line_height = (ascent.max(0) as u32) + u32::from(descent) + u32::from(line_gap);
-    let table_offset = u32_at(16) as usize;
-    let bitmap_offset = u32_at(20) as usize;
+    let table_offset = u32_at(16)? as usize;
+    let bitmap_offset = u32_at(20)? as usize;
 
     let (format, is_rle, compact_index, subpixel_phases, advance_q2, kern_offset, header_bytes) =
         if version == LF4_VERSION_V2 {
@@ -820,7 +834,7 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<Lf4InspectReport, String> {
                 _ => return Err("unsupported subpixel phases".into()),
             };
             let q2 = (flags & 0x08) != 0;
-            let ko = u32_at(28) as usize;
+            let ko = u32_at(28)? as usize;
             (fmt, is_rle, compact, phases, q2, ko, LF4_V2_HEADER_SIZE)
         } else if version == LF4_VERSION {
             (PackFormat::A4, false, false, 1, false, 0, HEADER_SIZE)
@@ -829,12 +843,27 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<Lf4InspectReport, String> {
         };
 
     let kern_pairs = if kern_offset != 0 {
-        u32_at(kern_offset) as usize
+        if kern_offset < header_bytes || kern_offset + 4 > bytes.len() {
+            return Err("truncated LF4 kerning header".into());
+        }
+        u32_at(kern_offset)? as usize
     } else {
         0
     };
     let kern_bytes = if kern_offset != 0 {
-        4 + kern_pairs * 12
+        let pair_bytes = kern_pairs
+            .checked_mul(12)
+            .ok_or_else(|| "LF4 kerning table size overflow".to_string())?;
+        let total_kern = 4usize
+            .checked_add(pair_bytes)
+            .ok_or_else(|| "LF4 kerning size overflow".to_string())?;
+        let kern_end = kern_offset
+            .checked_add(total_kern)
+            .ok_or_else(|| "LF4 kerning end overflow".to_string())?;
+        if kern_end > bytes.len() {
+            return Err("truncated LF4 kerning table".into());
+        }
+        total_kern
     } else {
         0
     };
@@ -843,15 +872,29 @@ pub fn inspect_bytes(bytes: &[u8]) -> Result<Lf4InspectReport, String> {
     } else {
         ENTRY_SIZE
     };
-    let index_bytes = usize::from(glyph_count) * entry_size;
+    let index_bytes = usize::from(glyph_count)
+        .checked_mul(entry_size)
+        .ok_or_else(|| "LF4 index table size overflow".to_string())?;
+    let table_end = table_offset
+        .checked_add(index_bytes)
+        .ok_or_else(|| "LF4 index end overflow".to_string())?;
+    if table_offset < header_bytes || table_end > bytes.len() || bitmap_offset > bytes.len() {
+        return Err("truncated LF4 index or bitmap section".into());
+    }
     let mut uncompressed_bitmap_bytes = 0usize;
     let mut max_glyph_bytes = 0usize;
     for i in 0..usize::from(glyph_count) {
         let off = table_offset + i * entry_size;
         let (w, h) = if compact_index {
-            (u16::from(bytes[off + 7]), u16::from(bytes[off + 8]))
+            let bw = *bytes
+                .get(off + 7)
+                .ok_or_else(|| "truncated LF4 compact width".to_string())?;
+            let bh = *bytes
+                .get(off + 8)
+                .ok_or_else(|| "truncated LF4 compact height".to_string())?;
+            (u16::from(bw), u16::from(bh))
         } else {
-            (u16_at(off + 10), u16_at(off + 12))
+            (u16_at(off + 10)?, u16_at(off + 12)?)
         };
         let raw_len = format.row_bytes(w) * usize::from(h) * usize::from(subpixel_phases);
         uncompressed_bitmap_bytes += raw_len;
@@ -1062,5 +1105,21 @@ mod tests {
         let rep = inspect_bytes(&range_bytes).unwrap();
         assert_eq!(rep.glyph_count, 3);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn inspect_bytes_rejects_truncated_lf4_without_panicking() {
+        let mut hdr = vec![0u8; LF4_V2_HEADER_SIZE];
+        hdr[..4].copy_from_slice(LF4_MAGIC);
+        hdr[4..6].copy_from_slice(&LF4_VERSION_V2.to_le_bytes());
+        hdr[6..8].copy_from_slice(&4u16.to_le_bytes());
+        hdr[16..20].copy_from_slice(&(LF4_V2_HEADER_SIZE as u32).to_le_bytes());
+        hdr[20..24].copy_from_slice(&999u32.to_le_bytes());
+        hdr[24] = PackFormat::A4 as u8;
+        assert!(inspect_bytes(&hdr).is_err());
+
+        let mut bad_kern = hdr.clone();
+        bad_kern[28..32].copy_from_slice(&128u32.to_le_bytes());
+        assert!(inspect_bytes(&bad_kern).is_err());
     }
 }

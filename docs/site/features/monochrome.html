@@ -68,8 +68,8 @@ page.pressed(pressed, now);
 
 <span class="tok-kw">if</span> canvas.is_monochrome() {
     fill_pattern_rect(canvas, warn_rect, <span class="tok-ty">FillPattern</span>::<span class="tok-ty">DiagSlash</span> { step: <span class="tok-num">3</span> }, props.fg, <span class="tok-ty">None</span>)?;
-    draw_dashed_line(canvas, p0, p1, <span class="tok-ty">StrokeDash</span>::<span class="tok-ty">Dashed</span>, props.fg, <span class="tok-num">1</span>)?;
-    draw_series_marker(canvas, pt, <span class="tok-ty">SeriesMarker</span>::<span class="tok-ty">Diamond</span>, <span class="tok-num">3</span>, props.fg, <span class="tok-ty">Some</span>(bg))?;
+    draw_dashed_line(canvas, p0, p1, props.fg, <span class="tok-num">1</span>, <span class="tok-ty">StrokeDash</span>::<span class="tok-ty">Dashed</span> { on: <span class="tok-num">4</span>, off: <span class="tok-num">2</span> })?;
+    draw_series_marker(canvas, pt, <span class="tok-ty">SeriesMarker</span>::<span class="tok-ty">Diamond</span>, props.fg, <span class="tok-ty">Some</span>(bg))?;
 }</code></pre></div></div><div class="tab-panel" data-pidx="3" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">bash</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-bash"><span class="tok-com"># 原生桌面交互模拟窗口（默认 OLED 滤镜，可接 --filter oled-cyan|oled-amber|lcd|eink 或 --web）
 </span>python tools/build-ui.py <span class="tok-attr">--app</span> apps/mono-demo/Cargo.toml <span class="tok-attr">--action</span> run <span class="tok-attr">--app-features</span> desktop -- <span class="tok-attr">--release</span> <span class="tok-attr">--bin</span> liuli-mono-demo
 

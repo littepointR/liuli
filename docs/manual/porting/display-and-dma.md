@@ -24,7 +24,7 @@ use liuli_render::DisplaySink;
 impl DisplaySink for MyLcd {
     type Error = ();
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), ()> {
-        self.set_window(rect.x, rect.y, rect.width, rect.height)?;
+        self.set_window(rect.x, rect.y, rect.w, rect.h)?;
         self.push_pixels(pixels)
     }
 }
@@ -50,7 +50,7 @@ static mut BAND_B: AlignedBand<{ 320 * 8 }> = AlignedBand::zeroed();
 let mut dma = DmaCoordinator::new(unsafe { &mut BAND_A.0 }, unsafe { &mut BAND_B.0 })
     .with_wire_order(ByteOrder::BigEndian);
 
-let _ = engine.poll_dma(&mut dma_sink, &mut dma);
+let _ = engine.poll_dma(&mut dma, &mut dma_sink);
 ```
 
 ### 撕裂同步与总线异常重装

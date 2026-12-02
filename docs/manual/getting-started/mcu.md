@@ -24,20 +24,17 @@ python tools/build-ui.py --app apps/settings/Cargo.toml --plan-only --offline
 把引擎核心存储和条带缓冲放到未初始化静置内存区，并借助未初始化就位构造规避启动时大结构体压垮调用栈：
 
 ```rust
-use core::mem::MaybeUninit;
 use liuli::prelude::*;
 use liuli_render::dma::AlignedBand;
 
 static mut UI_STORAGE: Storage = Storage::ZERO;
 static mut BAND_A: AlignedBand<{ 320 * 8 }> = AlignedBand::zeroed();
-static mut UI_ENGINE: MaybeUninit<Engine<MyApp, FontSet<'static>>> = MaybeUninit::uninit();
 
-let engine = Engine::new_in_place_with_fonts(
+let mut engine = Engine::<'static, 'static, MyApp, FontSet<'static>>::new_in_place_with_fonts(
     unsafe { &mut *core::ptr::addr_of_mut!(UI_STORAGE) },
-    unsafe { &mut UI_ENGINE },
     MyModel::default(),
     app_fonts(),
-    Size::new(320, 240),
+    Rect::new(0, 0, 320, 240),
     clock.now(),
 ).expect("scene fits in static capacity");
 ```
@@ -70,7 +67,7 @@ use liuli_render::DisplaySink;
 impl DisplaySink for MyDisplay {
     type Error = ();
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), ()> {
-        self.set_addr_window(rect.x, rect.y, rect.width, rect.height)?;
+        self.set_addr_window(rect.x, rect.y, rect.w, rect.h)?;
         self.write_rgb565_pixels(pixels)
     }
 }

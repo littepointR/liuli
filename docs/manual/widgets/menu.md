@@ -40,7 +40,7 @@ const ITEMS: &[MenuItem<'static, AppAct>] = &[
 const MENU: Menu<'static, AppAct, 16, 480, 28> = Menu::new(Key(100), ITEMS, "返回");
 
 // presentation 支持 MenuPresentation::{Auto, SinglePane, SplitPane}
-MENU.view(ui.raw(), &model.menu_state, viewport, theme)?;
+ui.raw().show(MENU.component(&model.menu_state, theme))?;
 ```
 @tab 事件响应
 ```rust

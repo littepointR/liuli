@@ -2,6 +2,7 @@
 """Compile real liuli scenes via host/web (`liuli-web`) to offline WASM for interactive docs."""
 from __future__ import annotations
 
+import argparse
 import base64
 import os
 import shutil
@@ -217,8 +218,7 @@ pub struct DocModel {
     dur: DurationPickerState,
     repeat: WeekdayRepeatState,
     cal: CalendarState,
-    ime_ed: FixedTextEditor<64>,
-    ime: ImeState,
+    ime_ctrl: ImeController<64>,
     rich_narrow: bool,
     rich_clicks: u16,
     rich_ptr: bool,
@@ -282,11 +282,11 @@ impl DocModel {
         }
         let qr = QrCode::encode_bytes(b"https://liuli.dev/v1", QrEcc::Medium).unwrap();
         let dark = !matches!(profile, PROF_ST7565 | PROF_EINK_SSD1680);
-        let ime = ImeState::new(if is_1bpp_micro(profile) {
+        let ime_mode = if is_1bpp_micro(profile) {
             InputMode::EnLower
         } else {
             InputMode::ZhPinyin
-        });
+        };
         let sheet_detents = if is_1bpp_micro(profile) {
             [0, 36, 52]
         } else if h <= 160 {
@@ -318,7 +318,11 @@ impl DocModel {
             dropdown: DropdownState::new(1),
             roller: RollerState::new(&["48kHz", "96kHz", "192kHz", "PCM24", "DSD64", "FLAC"], 2, true),
             roller_ptr: false,
-            spin: SpinBoxState::new(2450, 0, 3600, 10).with_decimals(2).with_digit_cursor(1),
+            spin: SpinBoxState::new(2450, 0, 3600, 10)
+                .with_decimals(2)
+                .with_digit_cursor(1)
+                .with_suffix(" V")
+                .with_buttons(!is_1bpp_micro(profile)),
             pin: {
                 let mut p = PinInputState::new(false);
                 let _ = p.push_digit(4);
@@ -333,8 +337,7 @@ impl DocModel {
             repeat: WeekdayRepeatState::new(WeekdayRepeat::WEEKDAYS),
             cal: CalendarState::new(CalendarDate::new(2026, 11, 15))
                 .with_bounds(Some(CalendarDate::new(2026, 11, 5)), Some(CalendarDate::new(2026, 11, 28))),
-            ime_ed: FixedTextEditor::from_text("liuli"),
-            ime,
+            ime_ctrl: ImeController::with_editor(ime_mode, FixedTextEditor::from_text("liuli")),
             rich_narrow: false,
             rich_clicks: 0,
             rich_ptr: false,
@@ -557,7 +560,6 @@ impl DocModel {
             PROF_AMOLED => {
                 let mut t = Theme::DARK;
                 t.colors.background = Rgb565::BLACK;
-                t.background = Rgb565::BLACK;
                 t
             }
             _ => if self.dark { Theme::DARK } else { Theme::LIGHT },
@@ -601,7 +603,6 @@ impl DocModel {
                 height: fh,
                 px,
                 foreground: t.text,
-                background: t.surface,
             },
             256,
         )
@@ -705,7 +706,8 @@ impl App for DocApp {
         input: TextInput<'_>,
         now: InstantMs,
     ) -> Option<Change> {
-        if m.scene == SCENE_TEXTBOX_IME && key == Key(101) && m.ime_ed.apply(input) {
+        if m.scene == SCENE_TEXTBOX_IME && key == Key(101) && m.ime_ctrl.editor.apply(input) {
+            let _ = m.ime_ctrl.ime.clear_composing();
             m.now = now;
             return Some(Change::View);
         }
@@ -1045,7 +1047,7 @@ impl App for DocApp {
                     }
                 }
                 SCENE_SPINBOX => {
-                    if m.spin.on_pointer(ev.size, ev, !m.is_micro()) { Change::View } else { Change::Unchanged }
+                    if m.spin.on_pointer(ev.size, ev) { Change::View } else { Change::Unchanged }
                 }
                 SCENE_SEGMENTED => {
                     let ch = match key.0 {
@@ -1078,12 +1080,14 @@ impl App for DocApp {
                 }
                 SCENE_TEXTBOX_IME => {
                     if key == Key(102) {
-                        let ime_ev = soft_keyboard_on_pointer(&mut m.ime, &DEFAULT_PINYIN_DICT, ev);
-                        let _ = m.ime_ed.apply_ime(ime_ev);
-                        return Change::View;
-                    } else if ev.phase == PointerPhase::Down {
+                        let rev = m.ime_ctrl.ime.revision();
+                        let (ch, done) = m.ime_ctrl.on_keyboard_pointer(&DEFAULT_PINYIN_DICT, ev);
+                        if ch || done || m.ime_ctrl.ime.revision() != rev {
+                            return Change::View;
+                        }
+                    } else {
                         let font = if m.is_micro() { medium_6x10() } else { color_fonts().get(FontId::Body16).clone() };
-                        if m.ime_ed.set_cursor_from_x(ev.local.x - 6, 0, Some(&font)) {
+                        if m.ime_ctrl.on_textbox_pointer(ev, Some(&font)) {
                             return Change::View;
                         }
                     }
@@ -1214,32 +1218,53 @@ impl App for DocApp {
                     if m.cal.on_action(ev) { Change::View } else { Change::Unchanged }
                 }
                 SCENE_TEXTBOX_IME => {
+                    if ev.key == Key(102) {
+                        match ev.kind {
+                            ActionKind::Nav(dir) => {
+                                if m.ime_ctrl.on_keyboard_nav(&DEFAULT_PINYIN_DICT, dir) {
+                                    return Change::View;
+                                }
+                            }
+                            kind => {
+                                let rev = m.ime_ctrl.ime.revision();
+                                let (ch, done) = m.ime_ctrl.on_keyboard_action(&DEFAULT_PINYIN_DICT, kind);
+                                if ch || done || m.ime_ctrl.ime.revision() != rev {
+                                    return Change::View;
+                                }
+                            }
+                        }
+                        return Change::Unchanged;
+                    }
                     if let ActionKind::Activate = ev.kind {
                         match ev.key.0 {
                             103 => {
-                                let next = match m.ime.mode() {
+                                let next = match m.ime_ctrl.ime.mode() {
                                     InputMode::EnLower => InputMode::ZhPinyin,
                                     InputMode::ZhPinyin => InputMode::ZhT9,
                                     InputMode::ZhT9 => InputMode::Numeric,
                                     _ => InputMode::EnLower,
                                 };
-                                m.ime.set_mode(next);
+                                m.ime_ctrl.ime.set_mode(next);
                                 return Change::View;
                             }
                             104 | 108 => {
-                                m.ime_ed.clear();
+                                m.ime_ctrl.editor.clear();
+                                let _ = m.ime_ctrl.cancel_preedit();
                                 return Change::View;
                             }
                             105 => {
-                                let _ = m.ime_ed.apply(TextInput::Commit("OK"));
+                                let _ = m.ime_ctrl.editor.apply(TextInput::Commit("OK"));
+                                let _ = m.ime_ctrl.ime.clear_composing();
                                 return Change::View;
                             }
                             106 => {
-                                let _ = m.ime_ed.apply(TextInput::Commit("1"));
+                                let _ = m.ime_ctrl.editor.apply(TextInput::Commit("1"));
+                                let _ = m.ime_ctrl.ime.clear_composing();
                                 return Change::View;
                             }
                             107 => {
-                                let _ = m.ime_ed.apply(TextInput::Backspace);
+                                let _ = m.ime_ctrl.editor.apply(TextInput::Backspace);
+                                let _ = m.ime_ctrl.ime.clear_composing();
                                 return Change::View;
                             }
                             _ => {}
@@ -1344,6 +1369,12 @@ impl App for DocApp {
                     }
                 }
                 SCENE_HMI => {
+                    if ev.key == Key(220) {
+                        if let ActionKind::SetValue(v) = ev.kind {
+                            m.wizard_step = v.clamp(0, 2) as u8;
+                            return Change::View;
+                        }
+                    }
                     if ev.kind == ActionKind::Activate {
                         match ev.key.0 {
                             200 => m.accordion_open = !m.accordion_open,
@@ -1594,7 +1625,6 @@ impl App for DocApp {
                 return Ok(());
             }
         }
-        let mono = m.active_theme().is_monochrome();
         let st = canvas.state;
         match (m.scene, key.0) {
             (SCENE_SWITCH_CHECK, 103) => paint_checkbox(props, st, canvas),
@@ -1603,7 +1633,7 @@ impl App for DocApp {
             (SCENE_SLIDER, 104) => paint_color_temp_slider(props, st, canvas),
             (SCENE_ARC_KNOB, 110..=111) => paint_arc_knob(props, st, canvas),
             (SCENE_DROPDOWN_ROLLER, 120) => paint_roller(m.roller, props, st, canvas),
-            (SCENE_SPINBOX, 100) => paint_spin_box(m.spin, SpinBoxSpec::DEFAULT.with_suffix(" V").with_buttons(!m.is_micro()), props, st, canvas),
+            (SCENE_SPINBOX, 100) => paint_spin_box(m.spin, props, st, canvas),
             (SCENE_SEGMENTED, 101) => paint_pin_input(&m.pin, props, st, canvas),
             (SCENE_SEGMENTED, 102) => paint_ipv4_input(m.ipv4, props, st, canvas),
             (SCENE_SEGMENTED, 103) => paint_hex_input(m.hex, props, st, canvas),
@@ -1612,8 +1642,8 @@ impl App for DocApp {
             (SCENE_DATETIME, 103) => paint_duration_picker(m.dur, props, st, canvas),
             (SCENE_DATETIME, 104) => paint_weekday_repeat(m.repeat, None, props, st, canvas),
             (SCENE_CALENDAR, 100) => paint_calendar(m.cal, props, st, canvas),
-            (SCENE_TEXTBOX_IME, 101) => paint_text_box(&m.ime_ed, "input...", props, st, None, canvas),
-            (SCENE_TEXTBOX_IME, 102) => paint_soft_keyboard(&m.ime, &DEFAULT_PINYIN_DICT, props, m.active_theme(), canvas),
+            (SCENE_TEXTBOX_IME, 101) => paint_text_box(&m.ime_ctrl.editor, props, st, canvas),
+            (SCENE_TEXTBOX_IME, 102) => paint_soft_keyboard(&m.ime_ctrl.ime, &DEFAULT_PINYIN_DICT, props, canvas),
             (SCENE_RICHTEXT, 101) => {
                 let t = m.active_theme();
                 let spans = [
@@ -1622,31 +1652,30 @@ impl App for DocApp {
                     TextSpan::new("v1.0 ").with_strikethrough(true),
                     TextSpan::new("Inspect").with_underline(true).with_link(1),
                 ];
-                paint_rich_text_with(&spans, RichTextOptions::DEFAULT.with_mono(mono), props, canvas)
+                paint_rich_text_with(&spans, RichTextOptions::DEFAULT, props, canvas)
             }
             (SCENE_GAUGE, 101) => {
                 let d = if m.is_micro() { 40 } else if m.is_round() { 58 } else if m.is_compact_h() { 70 } else { 86 };
                 paint_gauge(GaugeSpec { min: 0, max: 100, value: m.gauge_val, ticks: 9, diameter: d, label: TextRef::Static("RPM") }, props, canvas)
             }
-            (SCENE_GAUGE, 102) => paint_segmented_arc_gauge((m.gauge_val / 10).max(1) as u8, 10, 6, 8, mono, if m.is_micro() { "LD" } else { "LOAD" }, props, canvas),
+            (SCENE_GAUGE, 102) => paint_segmented_arc_gauge((m.gauge_val / 10).max(1) as u8, 10, 6, 8, if m.is_micro() { "LD" } else { "LOAD" }, props, canvas),
             (SCENE_GAUGE, 103) => paint_meter(props, canvas),
             (SCENE_GAUGE, 104) => paint_spinner(m.now, props, canvas),
             (SCENE_CHART, 101) => {
                 let s0 = ChartSeries { name: "CH1", color: props.accent, values: &[18, 42, 65, 55, 84, 72, 68, 78] };
                 let s1 = ChartSeries { name: "CH2", color: rgb8(245, 158, 11), values: &[30, 28, 36, 48, 52, 60, 46, 54] };
                 match m.chart_mode {
-                    1 => paint_area_chart(s0, ChartAxisSpec::DEFAULT.with_mono(mono), props, canvas),
+                    1 => paint_area_chart(s0, ChartAxisSpec::DEFAULT, props, canvas),
                     2 => paint_donut_chart(
                         &[DonutSlice { label: "DMA", value: 62, color: props.accent }, DonutSlice { label: "CPU", value: 38, color: rgb8(245, 158, 11) }],
                         55,
                         "62%",
-                        mono,
                         props,
                         canvas,
                     ),
                     _ => paint_telemetry_chart(
                         &[s0, s1],
-                        ChartAxisSpec::DEFAULT.with_auto_range(true).with_unit("%").with_mono(mono),
+                        ChartAxisSpec::DEFAULT.with_auto_range(true).with_unit("%"),
                         Some(ThresholdBand::new(rgb8(239, 68, 68)).with_upper(80).with_lower(20)),
                         ChartCursor { sample_index: Some(m.chart_cursor) },
                         props,
@@ -1654,9 +1683,9 @@ impl App for DocApp {
                     ),
                 }
             }
-            (SCENE_WAVEFORM, 101) => paint_waveform(&m.wave, -100, 100, true, mono, props, canvas),
-            (SCENE_WAVEFORM, 102) => paint_vu_meter(u16::from(m.wave.peak_hold.clamp(0, 100) as u8), 100, 88, 10, false, mono, props, canvas),
-            (SCENE_WAVEFORM, 103) => paint_status_grid(2, 4, &[20, 65, 92, 40, 80, 15, 55, 70], 0, 100, rgb8(34, 197, 94), rgb8(239, 68, 68), mono, props, canvas),
+            (SCENE_WAVEFORM, 101) => paint_waveform(&m.wave, -100, 100, true, props, canvas),
+            (SCENE_WAVEFORM, 102) => paint_vu_meter(u16::from(m.wave.peak_hold.clamp(0, 100) as u8), 100, 88, 10, false, props, canvas),
+            (SCENE_WAVEFORM, 103) => paint_status_grid(2, 4, &[20, 65, 92, 40, 80, 15, 55, 70], 0, 100, rgb8(34, 197, 94), rgb8(239, 68, 68), props, canvas),
             (SCENE_HMI, 210) => paint_tree_row(TreeNodeSpec::new(TextRef::Static("Sensor Bus"), 1).with_children(true, m.tree_expanded).with_selected(m.tree_expanded), props, st, canvas),
             (SCENE_HMI, 220) => paint_wizard_steps(&["Init", "Cal", "Run"], m.wizard_step, 0, props, canvas),
             (SCENE_QRCODE, 100) => paint_qr_code(&m.qr, if m.is_micro() { 1 } else { 2 }, props, canvas),
@@ -1681,14 +1710,14 @@ impl App for DocApp {
                 paint_gauge(GaugeSpec { min: 0, max: 100, value: 64, ticks: 8, diameter: d, label: TextRef::Static("DMA") }, props, canvas)
             }
             (SCENE_DMA_BANDS, 102) => {
-                paint_waveform(&m.wave, -100, 100, true, mono, props, canvas)?;
+                paint_waveform(&m.wave, -100, 100, true, props, canvas)?;
                 if m.dma_highlight_band >= 0 {
                     let band_y = m.dma_highlight_band * 8;
                     let sz = canvas.size();
                     if band_y >= 0 && (band_y as u32) < sz.height {
                         let band_h = 16u32.min(sz.height.saturating_sub(band_y as u32));
                         if band_h >= 2 && sz.width > 4 {
-                            let h_col = if mono { props.fg } else { props.focus_color };
+                            let h_col = if canvas.is_monochrome() { props.fg } else { props.focus_color };
                             canvas.stroke_rect(Rect::new(1, band_y, sz.width - 2, band_h), h_col, 1)?;
                         }
                     }
@@ -1800,11 +1829,11 @@ fn view_switch_check(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), 
         return ui.column(Key(10), NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(3), |c| {
             c.row(Key(11), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(4).align_cross(Align::Center), |r| {
                 r.raw().row(Key(201), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(3).align_cross(Align::Center), |a| {
-                    a.label(Key(211), NodeProps::new().width(Length::Fill(1)).height(Length::Content).fg(t.text).font(t.font).text(TextRef::Static("Auto")))?;
+                    a.label(Key(211), NodeProps::new().width(Length::Fill(1)).height(Length::Content).fg(t.text).font(t.font()).text(TextRef::Static("Auto")))?;
                     a.toggle(Key(101), t.toggle(m.toggle_a))
                 })?;
                 r.raw().row(Key(202), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(3).align_cross(Align::Center), |b| {
-                    b.label(Key(212), NodeProps::new().width(Length::Fill(1)).height(Length::Content).fg(t.text).font(t.font).text(TextRef::Static("Sync")))?;
+                    b.label(Key(212), NodeProps::new().width(Length::Fill(1)).height(Length::Content).fg(t.text).font(t.font()).text(TextRef::Static("Sync")))?;
                     b.toggle(Key(102), t.toggle(m.toggle_b))
                 })
             })?;
@@ -1974,8 +2003,8 @@ fn view_textbox_ime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), B
     let t = ui.theme();
     if m.is_micro() {
         return ui.column(Key(10), NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(3), |c| {
-            text_box_with_focus(c.raw(), Key(101), &m.ime_ed, "input...", true, t)?;
-            let lbl = c.raw().text_fmt(format_args!("Text ({} ch)", m.ime_ed.text().chars().count()))?;
+            text_box_with_focus(c.raw(), Key(101), &m.ime_ctrl.editor, "input...", true, t)?;
+            let lbl = c.raw().text_fmt(format_args!("Text ({} ch)", m.ime_ctrl.editor.text().chars().count()))?;
             c.label(Key(109), t.caption().text(lbl))?;
             c.row(Key(11), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(2), |r| {
                 r.raw().button(Key(105), NodeProps { padding: EdgeInsets::symmetric(2, 1), text: TextRef::Static("+OK"), ..t.button(ButtonVariant::Secondary) })?;
@@ -1989,8 +2018,8 @@ fn view_textbox_ime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), B
     let kb_h = if m.is_compact_h() { 96 } else if m.is_round() { 116 } else { 132 };
     ui.column(Key(10), NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(4), |c| {
         c.row(Key(11), NodeProps::new().width(Length::Fill(1)).height(Length::Px(row_h)).gap(4), |r| {
-            text_box_with_focus(r.raw(), Key(101), &m.ime_ed, "input...", true, t)?;
-            let mode_lbl = match m.ime.mode() {
+            text_box_with_focus(r.raw(), Key(101), &m.ime_ctrl.editor, "input...", true, t)?;
+            let mode_lbl = match m.ime_ctrl.ime.mode() {
                 InputMode::ZhPinyin => "CN",
                 InputMode::ZhT9 => "T9",
                 InputMode::Numeric => "123",
@@ -1999,7 +2028,7 @@ fn view_textbox_ime(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), B
             r.raw().button(Key(103), NodeProps { width: Length::Px(38), height: Length::Fill(1), padding: EdgeInsets::ZERO, text: TextRef::Static(mode_lbl), ..t.button(ButtonVariant::Secondary) })?;
             r.raw().button(Key(104), NodeProps { width: Length::Px(38), height: Length::Fill(1), padding: EdgeInsets::ZERO, text: TextRef::Static("Clr"), ..t.button(ButtonVariant::Outline) })
         })?;
-        soft_keyboard(c.raw(), Key(102), &m.ime, kb_h, t)
+        soft_keyboard(c.raw(), Key(102), &m.ime_ctrl.ime, kb_h, t)
     })
 }
 
@@ -2028,7 +2057,7 @@ fn view_richtext(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                 border_color: Some(t.border),
                 border_width: 1,
                 radius: t.shape.radius_md,
-                font: t.font,
+                font: t.font(),
                 clickable: true,
                 focusable: true,
                 ..NodeProps::new()
@@ -2055,7 +2084,7 @@ fn view_gauge(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
                         .bg(t.surface_alt)
                         .fg(t.text)
                         .accent(t.accent)
-                        .font(t.font)
+                        .font(t.font())
                         .text(TextRef::Static("RPM"))
                         .range(0, 100, 1)
                         .value(m.gauge_val)
@@ -2065,7 +2094,7 @@ fn view_gauge(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
                         .state_motion(t.motion.state(MotionState::Value, None))
                 },
             )?;
-            r.raw().custom(Key(102), NodeProps::new().size(Length::Px(d), Length::Px(d)).fg(t.text).accent(t.accent).bg(t.surface_alt).font(t.font))?;
+            r.raw().custom(Key(102), NodeProps::new().size(Length::Px(d), Length::Px(d)).fg(t.text).accent(t.accent).bg(t.surface_alt).font(t.font()))?;
             spinner(r.raw(), Key(104), spin_d, m.now, t)
         })?;
         c.raw().custom(Key(103), NodeProps::new().width(Length::Fill(1)).height(Length::Px(meter_h)).range(0, 100, 1).value(m.gauge_val).bg(t.surface_alt).accent(t.accent))
@@ -2185,7 +2214,7 @@ fn view_tabs_nav(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
             return c.card(Key(105 + u32::from(depth > 0) * 2), SurfaceSpec::CARD, |card| {
                 card.row(Key(109), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(4).align_cross(Align::Center), |r| {
                     let msg = if depth == 0 { names[m.tabs_idx as usize % 3] } else { "Depth = 1" };
-                    r.raw().label(Key(106 + u32::from(depth > 0) * 2), NodeProps::new().width(Length::Fill(1)).height(Length::Content).fg(t.text).font(t.font).text(TextRef::Static(msg)))?;
+                    r.raw().label(Key(106 + u32::from(depth > 0) * 2), NodeProps::new().width(Length::Fill(1)).height(Length::Content).fg(t.text).font(t.font()).text(TextRef::Static(msg)))?;
                     if depth == 0 {
                         r.raw().button(Key(120), NodeProps { width: Length::Px(52), height: Length::Px(16), padding: EdgeInsets::ZERO, text: TextRef::Static("Push->"), ..t.button(ButtonVariant::Primary) })
                     } else {
@@ -2304,7 +2333,16 @@ fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                 })?;
             }
             if m.toast_until.is_some() {
-                toast(c.raw(), Key(960), TextRef::Static(if m.is_micro() { "Saved" } else { "Action Saved" }), t)?;
+                c.raw().overlay(
+                    Key(961),
+                    OverlayPolicy::Modeless,
+                    NodeProps::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .stack_align(StackAlign::BottomCenter)
+                        .padding(EdgeInsets::all(if m.is_micro() { 3 } else { 8 })),
+                    |ov| toast(ov, Key(960), TextRef::Static(if m.is_micro() { "Saved" } else { "Action Saved" }), t),
+                )?;
             }
             Ok(())
         })
@@ -2432,7 +2470,7 @@ fn view_indev(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
     if m.is_micro() {
         return ui.column(Key(10), NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(3).justify(Justify::Center), |c| {
             c.row(Key(11), NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(4).align_cross(Align::Center), |r| {
-                r.raw().label(Key(200), NodeProps::new().width(Length::Fill(1)).height(Length::Content).fg(t.text).font(t.font).text(TextRef::Static("Focus En")))?;
+                r.raw().label(Key(200), NodeProps::new().width(Length::Fill(1)).height(Length::Content).fg(t.text).font(t.font()).text(TextRef::Static("Focus En")))?;
                 r.toggle(Key(101), m.indev_chk)
             })?;
             number_editor(c.raw(), Key(102), 0..=100, m.indev_val, 5, t)?;
@@ -2465,7 +2503,7 @@ fn view_themes(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
         });
     }
     let btn_h = if m.is_compact_h() { 20 } else { 24 };
-    let narrow_font = if m.w < 220 { FontId::Small12 } else { t.font };
+    let narrow_font = if m.w < 220 { FontId::Small12 } else { t.font() };
     ui.column(Key(10), NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(if m.is_compact_h() { 4 } else { 6 }), |c| {
         c.grid(Key(11), 4, NodeProps::new().width(Length::Fill(1)).height(Length::Content).gap(3), |g| {
             for (i, n) in names.into_iter().enumerate() {
@@ -2685,6 +2723,14 @@ def ensure_offline_vendor(vendor_dir: Path, work_dir: Path, cargo_home_tmp: Path
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="run host `cargo check --offline` on the generated scene crate without wasm32",
+    )
+    args = parser.parse_args()
+
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     TARGET_DIR.mkdir(parents=True, exist_ok=True)
     (WORK_DIR / "src").mkdir(parents=True, exist_ok=True)
@@ -2729,6 +2775,18 @@ def main() -> int:
     env["LIULI_MAX_PART_STYLES"] = "96"
     env["LIULI_MAX_LAYOUT_EXTRAS"] = "64"
     env["LIULI_MAX_ANIMATIONS"] = "24"
+
+    if args.check:
+        cmd = [
+            "cargo",
+            "check",
+            "--manifest-path",
+            str(WORK_DIR / "Cargo.toml"),
+            "--offline",
+        ]
+        print("Checking generated liuli-web scene crate in", WORK_DIR)
+        res = subprocess.run(cmd, cwd=str(WORK_DIR), env=env)
+        return res.returncode
 
     cmd = [
         "cargo",

@@ -40,7 +40,7 @@ impl App for MyApp {
 
     fn resolve_layout(m: &mut Model, layout: &mut LayoutContext<'_>) -> bool {
         if let Some(rect) = layout.current_rect(K_HOST) {
-            let narrow = rect.width < 260;
+            let narrow = rect.w < 260;
             if m.narrow != narrow {
                 m.narrow = narrow;
                 return true;

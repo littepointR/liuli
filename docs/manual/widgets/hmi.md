@@ -57,12 +57,13 @@ fn on_action(_m: &Model, ev: UiAction) -> Option<Msg> {
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(m: &Model, k: Key, props: &StoredProps, ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    let mono = theme.is_monochrome();
+fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    let mono = canvas.is_monochrome();
+    let ps = canvas.state;
     match k {
         Key(615) => paint_tree_row(TreeNodeSpec::new(TextRef::Static("Bus0"), 0), props, ps, canvas),
         Key(620) => paint_wizard_steps(&["配网", "校验", "完成"], m.step, 0, props, canvas),
-        _ => paint_banner_accent_stripe(props.rect(), mono, BannerKind::Danger.accent_color(theme), canvas),
+        _ => paint_banner_accent_stripe(Rect::from_point_size(Point::zero(), canvas.size()), mono, BannerKind::Danger.accent_color(theme), canvas),
     }
 }
 ```

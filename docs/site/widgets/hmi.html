@@ -55,12 +55,13 @@ softkey_bar(ui.raw(), <span class="tok-num">670</span>, &amp;[<span class="tok-s
         (<span class="tok-ty">Key</span>(<span class="tok-num">672</span>), <span class="tok-ty">ActionKind</span>::<span class="tok-ty">Activate</span>) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Calibrate</span>),    <span class="tok-com">// softkey[1] = base + 2</span>
         _ =&gt; <span class="tok-ty">None</span>,
     }
-}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
-    <span class="tok-kw">let</span> mono = theme.is_monochrome();
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, k: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+    <span class="tok-kw">let</span> mono = canvas.is_monochrome();
+    <span class="tok-kw">let</span> ps = canvas.state;
     <span class="tok-kw">match</span> k {
         <span class="tok-ty">Key</span>(<span class="tok-num">615</span>) =&gt; paint_tree_row(<span class="tok-ty">TreeNodeSpec</span>::new(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;Bus0&quot;</span>), <span class="tok-num">0</span>), props, ps, canvas),
         <span class="tok-ty">Key</span>(<span class="tok-num">620</span>) =&gt; paint_wizard_steps(&amp;[<span class="tok-str">&quot;配网&quot;</span>, <span class="tok-str">&quot;校验&quot;</span>, <span class="tok-str">&quot;完成&quot;</span>], m.step, <span class="tok-num">0</span>, props, canvas),
-        _ =&gt; paint_banner_accent_stripe(props.rect(), mono, <span class="tok-ty">BannerKind</span>::<span class="tok-ty">Danger</span>.accent_color(theme), canvas),
+        _ =&gt; paint_banner_accent_stripe(<span class="tok-ty">Rect</span>::from_point_size(<span class="tok-ty">Point</span>::zero(), canvas.size()), mono, <span class="tok-ty">BannerKind</span>::<span class="tok-ty">Danger</span>.accent_color(theme), canvas),
     }
 }</code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>

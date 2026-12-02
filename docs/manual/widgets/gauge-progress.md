@@ -47,7 +47,7 @@ fn animation_paints_only(k: Key) -> bool { k == Key(402) }
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(_m: &Model, k: Key, props: &StoredProps, _ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(_m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     match k {
         Key(400) => paint_gauge(spec, props, canvas),
         Key(405) => paint_segmented_arc_gauge(8, 12, 7, 10, "PWR", props, canvas),

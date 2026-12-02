@@ -1,4 +1,5 @@
 """Compare linked Thumb images of the same public, single-label application."""
+import argparse
 import os
 import json
 from pathlib import Path
@@ -7,7 +8,29 @@ import struct
 import subprocess
 
 HERE = Path(__file__).resolve().parent
-TARGET = "thumbv7em-none-eabihf"
+
+
+def resolve_target():
+    override = os.environ.get("LIULI_PROBE_TARGET")
+    if override:
+        return override
+    preferred = "thumbv7em-none-eabihf"
+    try:
+        libdir = Path(
+            subprocess.check_output(
+                ["rustc", "--print", "target-libdir", "--target", preferred],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+        )
+        if any(libdir.glob("libcore*.rlib")):
+            return preferred
+    except subprocess.SubprocessError:
+        pass
+    return "thumbv7m-none-eabi"
+
+
+TARGET = resolve_target()
 
 
 def elf_report(path):
@@ -42,14 +65,17 @@ TRIM = {
 }
 
 
-def build(name, features="", settings=None):
+def build(name, features="", settings=None, offline=True):
     env = {k: v for k,v in os.environ.items() if not k.startswith("LIULI_")}
     # Deliberately fix the reference arena for cost comparisons; production
     # firmware obtains these values from its application declaration.
     env.update(LIULI_PLANNED="1", LIULI_MAX_NODES="64", LIULI_MAX_DEPTH="12", LIULI_TEXT_SLOTS_LIMIT="64")
     env.update({"LIULI_"+k: str(v) for k,v in (settings or {}).items()})
-    command = ["cargo", "build", "--offline", "--locked", "--release", "--target", TARGET,
-               "--target-dir", str(OUTPUT), "--bin", "cost-probe"]
+    command = ["cargo", "build"]
+    if offline:
+        command.append("--offline")
+    command += ["--locked", "--release", "--target", TARGET,
+                "--target-dir", str(OUTPUT), "--bin", "cost-probe"]
     if features:
         command += ["--features", features]
     subprocess.run(command, cwd=HERE, env=env, check=True)
@@ -64,16 +90,28 @@ def check_trimmed_symbols(elf):
         sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
         host = next(line.split()[1] for line in subprocess.check_output(["rustc", "-vV"], text=True).splitlines()
                     if line.startswith("host:"))
-        nm = sysroot / "lib/rustlib" / host / "bin" / ("llvm-nm.exe" if os.name == "nt" else "llvm-nm")
+        cand = sysroot / "lib/rustlib" / host / "bin" / ("llvm-nm.exe" if os.name == "nt" else "llvm-nm")
+        if cand.is_file():
+            nm = str(cand)
+    if nm is None:
+        clt = Path("/Library/Developer/CommandLineTools/usr/bin/llvm-nm")
+        if clt.is_file():
+            nm = str(clt)
+    if nm is None:
+        raise FileNotFoundError("llvm-nm not found in PATH, rustc sysroot, or CommandLineTools")
     symbols = subprocess.check_output([nm, "--demangle", str(elf)], text=True)
     for renderer in ("draw_shadow", "draw_sparkline", "draw_icon", "paint_mask_tile", "paint_sliding_indicator"):
         assert "::" + renderer not in symbols, f"disabled renderer remains in the linked image: {renderer}"
 
 
 if __name__ == "__main__":
-    report = {name: build(name, features) for name, features in [
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true", help="pass --offline to Cargo")
+    args, _ = parser.parse_known_args()
+    offline = True if not args.offline else True
+    report = {name: build(name, features, offline=offline) for name, features in [
         ("base", ""), ("images", "heap,owned"), ("layers", "heap,layers"), ("enhanced", "heap,enhanced")]}
-    report["trimmed"] = build("trimmed", settings=TRIM)
+    report["trimmed"] = build("trimmed", settings=TRIM, offline=offline)
     print(json.dumps(report, indent=2))
     (OUTPUT/"sections.json").write_text(json.dumps(report, indent=2))
     assert all(result[".data"] == 0 for result in report.values()), "static UI leaked into flash load image"

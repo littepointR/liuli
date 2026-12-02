@@ -13,10 +13,27 @@ $objdump = $null
 $cmd = Get-Command llvm-objdump -ErrorAction SilentlyContinue
 if ($cmd) {
     $objdump = $cmd.Source
-} elseif (Test-Path 'D:\Program Files\LLVM\bin\llvm-objdump.exe') {
+}
+if (-not $objdump) {
+    $sysroot = (& rustc --print sysroot 2>$null)
+    $hostLine = (& rustc -vV 2>$null | Where-Object { $_ -match '^host:\s*(.+)$' } | Select-Object -First 1)
+    if ($sysroot -and $hostLine -and ($hostLine -match '^host:\s*(.+)$')) {
+        $hostTriple = $Matches[1].Trim()
+        $exeName = if ($IsWindows) { 'llvm-objdump.exe' } else { 'llvm-objdump' }
+        $rustObjdump = Join-Path $sysroot.Trim() "lib/rustlib/$hostTriple/bin/$exeName"
+        if (Test-Path $rustObjdump) {
+            $objdump = $rustObjdump
+        }
+    }
+}
+if (-not $objdump -and (Test-Path '/Library/Developer/CommandLineTools/usr/bin/llvm-objdump')) {
+    $objdump = '/Library/Developer/CommandLineTools/usr/bin/llvm-objdump'
+}
+if (-not $objdump -and (Test-Path 'D:\Program Files\LLVM\bin\llvm-objdump.exe')) {
     $objdump = 'D:\Program Files\LLVM\bin\llvm-objdump.exe'
-} else {
-    throw "llvm-objdump not found in PATH or D:\Program Files\LLVM\bin\llvm-objdump.exe"
+}
+if (-not $objdump) {
+    throw "llvm-objdump not found in PATH, rustc sysroot, CommandLineTools, or D:\Program Files\LLVM\bin\llvm-objdump.exe"
 }
 
 $lines = & $objdump -d --demangle (Resolve-Path $Elf).Path

@@ -60,9 +60,9 @@
         <span class="tok-kw">return</span> <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">SetGain</span>(arc_knob_from_pointer(ev, <span class="tok-num">0</span>, <span class="tok-num">100</span>, <span class="tok-num">5</span>)));
     }
     <span class="tok-ty">None</span>
-}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(_m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, state: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(_m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
     <span class="tok-kw">if</span> key == <span class="tok-ty">Key</span>(<span class="tok-num">40</span>) {
-        <span class="tok-kw">return</span> paint_arc_knob(props, state, canvas);
+        <span class="tok-kw">return</span> paint_arc_knob(props, canvas.state, canvas);
     }
     <span class="tok-ty">Ok</span>(())
 }</code></pre></div></div></div>

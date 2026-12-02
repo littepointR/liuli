@@ -41,7 +41,7 @@
 <h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
 <div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="事件响应">事件响应</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="绘制与浮层">绘制与浮层</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// Model: DropdownState::new(0), RollerState::new(&amp;[&quot;115200&quot;, &quot;921600&quot;, &quot;2000000&quot;], 1, true)</span>
 dropdown(
-    ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">50</span>), <span class="tok-ty">Key</span>(<span class="tok-num">51</span>), <span class="tok-ty">Key</span>(<span class="tok-num">52</span>), <span class="tok-num">1000</span>,
+    ui.raw(), [<span class="tok-ty">Key</span>(<span class="tok-num">50</span>), <span class="tok-ty">Key</span>(<span class="tok-num">51</span>), <span class="tok-ty">Key</span>(<span class="tok-num">52</span>)], <span class="tok-num">1000</span>,
     &amp;[<span class="tok-str">&quot;ST7789&quot;</span>, <span class="tok-str">&quot;ILI9341&quot;</span>, <span class="tok-str">&quot;SSD1306&quot;</span>], model.dd, theme,
 )?;
 
@@ -57,9 +57,9 @@ roller(
     <span class="tok-com">// let (ch, picked) = m.dd.on_action(ev, Key(51), Key(52), 1000, 3);</span>
     <span class="tok-com">// Roller 同时支持 m.roller.on_pointer(ev.size, ev) 竖向跟手拖拽与 m.roller.handle_action(ev.kind) 步进</span>
     <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Dispatch</span>(ev))
-}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, ps: <span class="tok-ty">PaintState</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
     <span class="tok-kw">if</span> key == <span class="tok-ty">Key</span>(<span class="tok-num">60</span>) {
-        <span class="tok-kw">return</span> paint_roller(m.roller, props, ps, canvas);
+        <span class="tok-kw">return</span> paint_roller(m.roller, props, canvas.state, canvas);
     }
     <span class="tok-ty">Ok</span>(())
 }</code></pre></div></div></div>

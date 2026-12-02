@@ -49,7 +49,7 @@ if ui.optional(model.confirm_open) {
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features enhanced --plan-only --offline
 
 # 同步核算阴影、部件覆写与弹层等辅助表容量
-python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features enhanced --plan-aux --offline
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features enhanced --plan-only --plan-aux --offline
 ```
 :::
 
@@ -58,7 +58,7 @@ python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features enhanc
 :::details 查看全部 [env] 级静态边界与 0/1 裁剪变量
 | 分类 | 配置变量名 |
 |---|---|
-| 树与绘表上限 | `LIULI_MAX_NODES`、`LIULI_MAX_DEPTH`、`LIULI_MAX_TEXT_SLOTS`、`LIULI_MAX_TEXT_BYTES`、`LIULI_MAX_COMMANDS`、`LIULI_MAX_DAMAGE` |
+| 树与绘表上限 | `LIULI_MAX_NODES`、`LIULI_MAX_DEPTH`、`LIULI_TEXT_SLOTS_LIMIT`、`LIULI_MAX_TEXT_BYTES`、`LIULI_MAX_COMMANDS`、`LIULI_MAX_DAMAGE` |
 | 按需辅助池 (可置 0) | `LIULI_MAX_EFFECTS`、`LIULI_MAX_ANIMATIONS`、`LIULI_MAX_PART_STYLES`、`LIULI_MAX_LAYOUT_EXTRAS`、`LIULI_MAX_SPARKLINES` |
 | 核心开关 (0/1 裁剪) | `LIULI_MASKS`、`LIULI_SHADOWS`、`LIULI_ICONS`、`LIULI_TAB_INDICATOR`、`LIULI_SCROLL`、`LIULI_POINTER`、`LIULI_REPEAT`、`LIULI_METRICS`、`LIULI_DMA` |
 | 手感与缓存调优 | `LIULI_DRAG_THRESHOLD_PX`、`LIULI_REPEAT_DELAY_MS`、`LIULI_REPEAT_PERIOD_MS`、`LIULI_FONT_SLOTS`、`LIULI_KERN_CACHE_SLOTS`、`LIULI_IME_CANDIDATES` |

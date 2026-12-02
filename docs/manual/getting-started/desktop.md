@@ -94,7 +94,7 @@ impl App for MyApp {
                 let mut ui = ThemedUi::new(root, Theme::DARK);
                 ui.title(Key(2), TextRef::Static("亮度设置"))?;
                 ui.slider(K_SLIDER, val)?;
-                ui.toggle_row(Key(20), K_TOGGLE, TextRef::Static("自动调节"), auto)?;
+                ui.toggle_row(Key(20), Key(200), K_TOGGLE, TextRef::Static("自动调节"), auto)?;
                 ui.button(K_RESET, TextRef::Static("重置"), IconKind::Reset, ButtonVariant::Secondary)
             },
         )

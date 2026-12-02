@@ -56,7 +56,8 @@ fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
 ```
 @tab 绘制回调
 ```rust
-fn paint_model(m: &Model, k: Key, props: &StoredProps, ps: PaintState, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    let ps = canvas.state;
     match k {
         Key(200) => paint_date_picker(m.dp, props, ps, canvas),
         Key(201) => paint_time_picker(m.tp, props, ps, canvas),
