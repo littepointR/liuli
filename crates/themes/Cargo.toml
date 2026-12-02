@@ -7,7 +7,7 @@ license.workspace = true
 description = "Complete optional MD1, MD2, MD3, iOS, and Fluent design systems built purely on public liuli APIs"
 
 [dependencies]
-liuli = { workspace = true, default-features = false, features = ["overlays", "part-painters", "interactions", "layout-plus", "scroll-coord", "widget-behaviors"] }
+liuli = { version = "=1.0.0", path = "../liuli", default-features = false, features = ["overlays", "part-painters", "interactions", "layout-plus", "scroll-coord", "widget-behaviors"] }
 liuli-widgets = { version = "=1.0.0", path = "../widgets", default-features = false, features = ["interactive-overlays"] }
 
 [features]

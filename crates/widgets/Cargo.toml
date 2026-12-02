@@ -6,7 +6,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
-liuli = { workspace = true, default-features = false }
+liuli = { version = "=1.0.0", path = "../liuli", default-features = false }
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "misc-fixed"] }
