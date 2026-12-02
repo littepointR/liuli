@@ -167,43 +167,62 @@ fn sample_x(plot: Rect, idx: usize, total: usize) -> i32 {
     }
 }
 
-/// Compute the inner plot rectangle used by [`paint_telemetry_chart`] and [`paint_area_chart`]
-/// so pointer scrubbing (`chart_index_from_x`) shares the exact same frame geometry.
+/// Inner plot rectangle for the standard 16-pixel caption line used by the desktop showcase.
+/// Use [`telemetry_plot_rect_with_line_height`] when the `Small12` font slot has other metrics.
 #[inline]
 pub fn telemetry_plot_rect(sz: Size, axis: &ChartAxisSpec<'_>, series_count: usize) -> Rect {
-    compute_plot_frame(sz, axis, series_count).0
+    telemetry_plot_rect_with_line_height(sz, axis, series_count, 16)
 }
 
-/// Shared coordinate frame setup for [`paint_telemetry_chart`] and [`paint_area_chart`].
-fn compute_plot_frame(sz: Size, axis: &ChartAxisSpec<'_>, series_count: usize) -> (Rect, i32, i32) {
-    let legend_h = if axis.show_legend && series_count > 0 && sz.height >= 80 {
-        16i32
-    } else {
-        0
-    };
-    let x_axis_h = if !axis.x_labels.is_empty() && sz.height >= 64 {
-        14i32
-    } else {
-        0
-    };
-    let y_axis_w = if axis.y_ticks > 0 && sz.width >= 110 {
-        32i32
+/// Compute the plot rectangle for pointer scrubbing with the same `Small12` line height as painting.
+pub fn telemetry_plot_rect_with_line_height(
+    sz: Size,
+    axis: &ChartAxisSpec<'_>,
+    series_count: usize,
+    line_height: u32,
+) -> Rect {
+    let sz = Size::new(
+        sz.width.min(i32::MAX as u32),
+        sz.height.min(i32::MAX as u32),
+    );
+    let line_height = line_height.max(1);
+    let bottom_pad = if !axis.x_labels.is_empty()
+        && sz.height >= 64
+        && line_height <= sz.height.saturating_sub(14)
+    {
+        line_height.max(16) + 4
     } else {
         6
     };
-    let right_pad = 6i32;
-    let top_pad = 6 + legend_h;
-    let bot_pad = 6 + x_axis_h;
-    let pw = sz.width.saturating_sub((y_axis_w + right_pad) as u32);
-    let ph = sz.height.saturating_sub((top_pad + bot_pad) as u32);
-    (Rect::new(y_axis_w, top_pad, pw, ph), legend_h, x_axis_h)
+    let legend_h = line_height.max(16);
+    let top_pad = if axis.show_legend
+        && series_count > 0
+        && sz.height >= 80
+        && legend_h <= sz.height.saturating_sub(bottom_pad + 10)
+    {
+        6 + legend_h
+    } else {
+        6
+    };
+    let axis_width = line_height.saturating_mul(2).max(32);
+    let left_pad = if axis.y_ticks > 0 && axis_width <= sz.width.saturating_sub(78) {
+        axis_width
+    } else {
+        6
+    };
+    Rect::new(
+        left_pad as i32,
+        top_pad as i32,
+        sz.width.saturating_sub(left_pad + 6),
+        sz.height.saturating_sub(top_pad + bottom_pad),
+    )
 }
 
 fn draw_chart_axes_and_legend(
     canvas: &mut WidgetCanvas<'_>,
     sz: Size,
     plot: Rect,
-    legend_h: i32,
+    line_height: u32,
     axis: &ChartAxisSpec<'_>,
     series: &[ChartSeries<'_>],
     y_min: i16,
@@ -214,7 +233,11 @@ fn draw_chart_axes_and_legend(
 ) -> Result<(), BuildError> {
     let grid_col = if mono { fg } else { mix_rgb565(bg, fg, 36) };
     let label_col = if mono { fg } else { mix_rgb565(bg, fg, 165) };
-    let ticks = axis.y_ticks.clamp(1, 5);
+    let mut ticks = axis.y_ticks.clamp(1, 5);
+    if plot.x >= 24 {
+        let label_slots = (plot.h.saturating_sub(1) / line_height).min(4) as u8 + 1;
+        ticks = ticks.min(label_slots);
+    }
     if plot.w >= 4 && plot.h >= 4 {
         for r in 0..ticks {
             let gy = if ticks <= 1 {
@@ -234,14 +257,20 @@ fn draw_chart_axes_and_legend(
                     StrokeDash::Solid
                 },
             )?;
-            if plot.x >= 24 {
-                let val = y_max as i32
-                    - ((i32::from(y_max) - i32::from(y_min)) * i32::from(r))
-                        / i32::from((ticks - 1).max(1));
+            if plot.x >= 24 && line_height <= sz.height {
+                let val = if ticks == 1 {
+                    (i32::from(y_max) + i32::from(y_min)) / 2
+                } else {
+                    i32::from(y_max)
+                        - (i32::from(y_max) - i32::from(y_min)) * i32::from(r)
+                            / i32::from(ticks - 1)
+                };
                 let mut buf = [0u8; 10];
                 let lbl = format_fixed_decimal(&mut buf, val, 0, "", "");
+                let label_y =
+                    (gy - (line_height / 2) as i32).clamp(0, (sz.height - line_height) as i32);
                 canvas.text(
-                    Rect::new(2, gy - 6, (plot.x - 4) as u32, 12),
+                    Rect::new(2, label_y, (plot.x - 4) as u32, line_height),
                     lbl,
                     label_col,
                     FontId::Small12,
@@ -251,7 +280,10 @@ fn draw_chart_axes_and_legend(
         }
     }
 
-    if !axis.x_labels.is_empty() && plot.y + (plot.h as i32) + 12 <= sz.height as i32 {
+    if !axis.x_labels.is_empty()
+        && sz.height >= 64
+        && plot.bottom64() + 2 + i64::from(line_height) <= i64::from(sz.height)
+    {
         let count = axis.x_labels.len();
         let ly = plot.y + plot.h as i32 + 2;
         let max_slot_w = if count <= 1 {
@@ -318,7 +350,7 @@ fn draw_chart_axes_and_legend(
                 continue;
             }
             canvas.text_ellipsis(
-                Rect::new(lx, ly, lw, 12),
+                Rect::new(lx, ly, lw, line_height),
                 lbl,
                 label_col,
                 FontId::Small12,
@@ -329,7 +361,9 @@ fn draw_chart_axes_and_legend(
         }
     }
 
-    if legend_h > 0 && !series.is_empty() {
+    if plot.y > 6 && !series.is_empty() {
+        let marker_y = (plot.y / 2) + 2;
+        let label_y = marker_y - (line_height / 2) as i32;
         let mut lx = plot.x;
         let max_x = sz.width as i32 - 6;
         for (si, s) in series.iter().enumerate() {
@@ -340,13 +374,13 @@ fn draw_chart_axes_and_legend(
             if mono {
                 draw_series_marker(
                     canvas,
-                    Point::new(lx + 4, 11),
+                    Point::new(lx + 4, marker_y),
                     SeriesMarker::for_series(si),
                     fg,
                     Some(bg),
                 )?;
             } else {
-                canvas.fill(Rect::new(lx, 7, 8, 8), s.color)?;
+                canvas.fill(Rect::new(lx, marker_y - 4, 8, 8), s.color)?;
             }
             let name_w = canvas
                 .measure_text_full(
@@ -364,7 +398,7 @@ fn draw_chart_axes_and_legend(
                 .width;
             let draw_w = name_w.max(16).min(rem_w);
             canvas.text_ellipsis(
-                Rect::new(lx + 11, 5, draw_w, 12),
+                Rect::new(lx + 11, label_y, draw_w, line_height),
                 s.name,
                 fg,
                 FontId::Small12,
@@ -399,13 +433,24 @@ pub fn paint_telemetry_chart(
     let mono = canvas.is_monochrome()
         || (series.len() > 1 && series.windows(2).all(|w| w[0].color == w[1].color));
     let (y_min, y_max) = axis.resolve_range(series);
-    let (plot, legend_h, _) = compute_plot_frame(sz, &axis, series.len());
+    let line_height = canvas.line_height(FontId::Small12).max(1);
+    let plot = telemetry_plot_rect_with_line_height(sz, &axis, series.len(), line_height);
     if plot.w < 4 || plot.h < 4 {
         return Ok(());
     }
 
     draw_chart_axes_and_legend(
-        canvas, sz, plot, legend_h, &axis, series, y_min, y_max, bg, props.fg, mono,
+        canvas,
+        sz,
+        plot,
+        line_height,
+        &axis,
+        series,
+        y_min,
+        y_max,
+        bg,
+        props.fg,
+        mono,
     )?;
 
     if let Some(th) = threshold {
@@ -497,6 +542,9 @@ pub fn paint_telemetry_chart(
         {
             let cy = value_to_y(plot, val, y_min, y_max);
             canvas.circle(Point::new(cx, cy), 3, Some(cur_col), Some(bg), 1)?;
+            if line_height > plot.h.saturating_sub(3) {
+                return Ok(());
+            }
             let mut rbuf = [0u8; 16];
             let rtxt = format_fixed_decimal(&mut rbuf, i32::from(val), 0, "", axis.unit);
             let txt_w = canvas
@@ -515,11 +563,17 @@ pub fn paint_telemetry_chart(
                 .width;
             let pw = txt_w.saturating_add(8).max(16).min(plot.w);
             let px = (cx - (pw as i32) / 2).clamp(plot.x, plot.x + (plot.w - pw) as i32);
-            let pill = Rect::new(px, plot.y + 1, pw, 14);
+            let pill = Rect::new(px, plot.y + 1, pw, line_height + 2);
             let pill_fill = if mono { props.fg } else { props.accent };
             canvas.rounded_rect(pill, pill_fill, 3, Some(cur_col), 1)?;
             let tfg = contrast_text_on(pill_fill, props.fg, bg);
-            canvas.text(pill, rtxt, tfg, FontId::Small12, TextAlign::Center)?;
+            canvas.text(
+                Rect::new(px, pill.y + 1, pw, line_height),
+                rtxt,
+                tfg,
+                FontId::Small12,
+                TextAlign::Center,
+            )?;
         }
     }
     Ok(())
@@ -543,7 +597,8 @@ pub fn paint_area_chart(
     canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
     let mono = canvas.is_monochrome();
     let (y_min, y_max) = axis.resolve_range(&[series]);
-    let (plot, legend_h, _) = compute_plot_frame(sz, &axis, 1);
+    let line_height = canvas.line_height(FontId::Small12).max(1);
+    let plot = telemetry_plot_rect_with_line_height(sz, &axis, 1, line_height);
     if plot.w < 4 || plot.h < 4 {
         return Ok(());
     }
@@ -551,7 +606,7 @@ pub fn paint_area_chart(
         canvas,
         sz,
         plot,
-        legend_h,
+        line_height,
         &axis,
         &[series],
         y_min,

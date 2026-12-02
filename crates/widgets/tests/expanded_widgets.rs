@@ -965,6 +965,44 @@ fn charts_hmi_and_iso_qr_v1_through_v4_render_cleanly_in_color_and_mono() {
                     theme.is_monochrome()
                 )
             });
+            if mode == 0 {
+                let line_height = fonts().line_height(FontId::Small12);
+                for (key, count) in [(Key(101), 2), (Key(102), 1)] {
+                    let chart = eng.active_tree().node_by_key(key).unwrap().layout_rect;
+                    let plot = telemetry_plot_rect_with_line_height(
+                        Size::new(chart.w, chart.h),
+                        &ChartAxisSpec::DEFAULT,
+                        count,
+                        line_height,
+                    );
+                    let legends: Vec<_> = eng
+                        .active_commands()
+                        .as_slice()
+                        .iter()
+                        .filter_map(|cmd| {
+                            if let liuli::core::paint::PaintCmd::InlineText {
+                                pos,
+                                clip,
+                                bytes,
+                                len: 3,
+                                ..
+                            } = cmd
+                                && chart.contains_point(*pos)
+                                && matches!(&bytes[..3], b"CH1" | b"CH2")
+                            {
+                                Some(clip)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    assert_eq!(legends.len(), count);
+                    for clip in legends {
+                        assert_eq!(clip.h, line_height);
+                        assert!(clip.bottom64() <= i64::from(chart.y + plot.y));
+                    }
+                }
+            }
             let distinct = scr.words().iter().any(|&px| px != scr.words()[0]);
             assert!(distinct, "mode={mode} theme must render non-blank output");
             if theme.is_monochrome() {

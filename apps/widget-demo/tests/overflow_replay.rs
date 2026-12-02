@@ -190,3 +190,87 @@ fn narrow_portrait_and_locale_switch_overflow_replay() {
         }
     }
 }
+
+#[test]
+fn overview_chart_legend_and_axis_labels_keep_all_glyph_pixels_in_both_locales() {
+    use liuli::text::{TextLayoutOptions, a4_pixel, blend_rgb565_a4_u16, visit_layout_glyphs};
+
+    let size = Size::new(800, 480);
+    let mut storage = Box::new(Storage::new());
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let face = Lf4Font::from_bytes(SHOWCASE_SMALL_LF4).unwrap();
+    let mut clock = 0;
+    for legend in [["负载", "温度"], ["Load", "Temp"]] {
+        if legend[0] == "Load" {
+            tap_key(&mut app, &mut clock, None, 8);
+        }
+        let chart = app.engine().active_tree().node_by_key(Key(120)).unwrap();
+        let bg = rgb565_to_u16(chart.props.bg().unwrap());
+        for label in [legend[0], legend[1], "100", "0", "1", "4", "8"] {
+            let (origin, clip, width, align, fg) = app
+                .engine()
+                .active_commands()
+                .as_slice()
+                .iter()
+                .find_map(|cmd| match *cmd {
+                    PaintCmd::InlineText {
+                        pos,
+                        clip,
+                        wrap_width,
+                        color,
+                        packed_style,
+                        bytes,
+                        len,
+                        ..
+                    } if chart.visible_rect.contains_point(pos)
+                        && &bytes[..usize::from(len)] == label.as_bytes() =>
+                    {
+                        Some((
+                            pos,
+                            clip,
+                            u32::from(wrap_width),
+                            PaintCmd::unpack_inline_style(packed_style).0,
+                            rgb565_to_u16(color),
+                        ))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing chart label {label}"));
+            let opts = TextLayoutOptions {
+                max_width: width,
+                max_lines: 1,
+                ellipsis: false,
+                align,
+            };
+            visit_layout_glyphs(&face, label, opts, |g| {
+                let m = g.glyph.metrics;
+                for gy in 0..m.height {
+                    for gx in 0..m.width {
+                        let alpha = a4_pixel(g.glyph.data, m.width, gx, gy);
+                        if alpha == 0 {
+                            continue;
+                        }
+                        let p = Point::new(
+                            origin.x + g.x + i32::from(gx),
+                            origin.y + g.y + i32::from(gy),
+                        );
+                        assert!(clip.contains_point(p), "{label} clipped at {p:?}");
+                        assert_eq!(
+                            app.screen().pixel(p.x as u32, p.y as u32),
+                            blend_rgb565_a4_u16(fg, bg, alpha),
+                            "{label} at {p:?}"
+                        );
+                    }
+                }
+            });
+        }
+    }
+}

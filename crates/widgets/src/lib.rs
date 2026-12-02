@@ -48,7 +48,7 @@ pub use charts::{
     ChartAxisSpec, ChartCursor, DonutSlice, HBarItem, ThresholdBand, WaveformBuffer,
     chart_index_from_x, paint_area_chart, paint_donut_chart, paint_horizontal_bar_chart,
     paint_segmented_arc_gauge, paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart,
-    paint_vu_meter, paint_waveform, telemetry_plot_rect,
+    paint_vu_meter, paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
 };
 pub use control::{Control, InputDispatch, PaintDispatch, WidgetControl};
 pub use controls::{

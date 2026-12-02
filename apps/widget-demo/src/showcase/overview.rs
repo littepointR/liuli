@@ -67,15 +67,10 @@ pub fn rich_text_link(model: &mut ShowcaseModel, ev: PointerEvent) -> Option<u16
         theme.accent,
     );
     let opts = RichTextOptions::DEFAULT.with_max_lines(2, true);
-    let small = Lf4Font::from_bytes(super::SHOWCASE_SMALL_LF4).ok();
-    let fonts = small.map(|f| FontSet::new(model.body_font, f));
-    let measurer: &dyn liuli::core::layout::TextMeasurer = match &fonts {
-        Some(set) => set,
-        None => &model.body_font,
-    };
+    let fonts = FontSet::new(model.body_font, super::SHOWCASE_SMALL_FONT);
     model
         .overview_link_press
-        .on_pointer(Some(measurer), &spans, model.body_font(), opts, ev)
+        .on_pointer(Some(&fonts), &spans, model.body_font(), opts, ev)
 }
 
 pub fn build(

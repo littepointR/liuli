@@ -21,11 +21,16 @@ use liuli_widgets::{
     QrEcc, RangeSliderState, RollerState, SpinBoxState, SwipeDismiss, TabLayout, TabPage, Tabs,
     Theme, TimeOfDay, TimePickerState, TransitionFrame, TransitionKind, WaveformBuffer,
     WeekdayRepeat, WeekdayRepeatState, banner_action_triggered, chart_index_from_x,
-    data_table_row_action, softkey_bar_action, telemetry_plot_rect,
+    data_table_row_action, softkey_bar_action, telemetry_plot_rect_with_line_height,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
 pub const SHOWCASE_SMALL_LF4: &[u8] = include_bytes!("../assets/showcase_small.lf4");
+
+const SHOWCASE_SMALL_FONT: Lf4Font<'static> = match Lf4Font::from_bytes(SHOWCASE_SMALL_LF4) {
+    Ok(font) => font,
+    Err(_) => panic!("invalid bundled showcase caption font"),
+};
 
 const SPINNER_PERIOD_MS: u64 = 32;
 const SAMPLE_PERIOD_MS: u64 = 320;
@@ -34,8 +39,7 @@ const TOAST_DURATION_MS: u64 = 1400;
 
 pub fn showcase_fonts() -> Result<FontSet<'static>, liuli::text::FontError> {
     let body = Lf4Font::from_bytes(SHOWCASE_BODY_LF4)?;
-    let small = Lf4Font::from_bytes(SHOWCASE_SMALL_LF4)?;
-    Ok(FontSet::new(body, small))
+    Ok(FontSet::new(body, SHOWCASE_SMALL_FONT))
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
@@ -2437,7 +2441,12 @@ impl App for ShowcaseApp {
                             .with_range(0, 100)
                             .with_x_labels(&["1", "4", "8"]);
                         axis.y_ticks = 2;
-                        let plot = telemetry_plot_rect(ev.size, &axis, 2);
+                        let plot = telemetry_plot_rect_with_line_height(
+                            ev.size,
+                            &axis,
+                            2,
+                            SHOWCASE_SMALL_FONT.line_height(),
+                        );
                         let idx = chart_index_from_x(plot, model.chart_a.len(), ev.local.x);
                         if idx != model.chart_cursor {
                             model.chart_cursor = idx;

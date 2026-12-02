@@ -375,17 +375,49 @@ fn marquee_focus_sleep_wakeup_and_narrow_widget_overflows() {
     assert_eq!(tree_node.props.max_lines, 1);
 
     // 4. Chart X-axis collision skipping: 5 labels across ~110px plot should skip colliding middle ticks.
-    let x_lbl_inline_cmds: Vec<Rect> = session
+    let chart = session
         .engine()
-        .active_commands()
-        .as_slice()
-        .iter()
-        .filter_map(|c| match *c {
-            PaintCmd::InlineText { clip, pos, .. } if pos.y > 0 && clip.h == 12 => Some(clip),
-            _ => None,
-        })
-        .collect();
-    assert!(!x_lbl_inline_cmds.is_empty());
+        .active_tree()
+        .node_by_key(K_CHART)
+        .unwrap()
+        .layout_rect;
+    let caption_height = fonts().line_height(FontId::Small12);
+    let axis = ChartAxisSpec::DEFAULT
+        .with_x_labels(&["00:00:00", "01:00:00", "02:00:00", "03:00:00", "04:00:00"]);
+    let plot = telemetry_plot_rect_with_line_height(
+        Size::new(chart.w, chart.h),
+        &axis,
+        CHART_DATA.len(),
+        caption_height,
+    );
+    let mut axis_labels = Vec::new();
+    for cmd in session.engine().active_commands().as_slice() {
+        if let PaintCmd::InlineText {
+            pos,
+            clip,
+            bytes,
+            len,
+            ..
+        } = cmd
+            && chart.contains_point(*pos)
+            && axis
+                .x_labels
+                .contains(&core::str::from_utf8(&bytes[..usize::from(*len)]).unwrap())
+        {
+            assert!(clip.y >= chart.y + plot.y + plot.h as i32);
+            assert_eq!(clip.h, caption_height);
+            axis_labels.push(*clip);
+        }
+    }
+    assert!(
+        (2..axis.x_labels.len()).contains(&axis_labels.len()),
+        "{axis_labels:?}"
+    );
+    assert!(
+        axis_labels
+            .windows(2)
+            .all(|pair| pair[0].right64() < i64::from(pair[1].x))
+    );
 
     // 5. RichText hit_test_rich_text honors TextAlign::Center alignment.
     let centered_opts = RichTextOptions::DEFAULT.with_align(TextAlign::Center);
@@ -489,4 +521,29 @@ fn mono_menu_preserves_right_value_and_retained_menu_uses_middle_ellipsis() {
         .node_by_key(menu.item_key(1))
         .unwrap();
     assert_eq!(item_node.props.ellipsis(), EllipsisMode::Middle);
+}
+
+#[test]
+fn chart_scrubbing_keeps_stock_geometry_and_reserves_space_for_large_captions() {
+    let size = Size::new(320, 120);
+    let axis = ChartAxisSpec::DEFAULT.with_x_labels(&["0", "10"]);
+    let stock = telemetry_plot_rect(size, &axis, 2);
+    assert_eq!(stock, Rect::new(32, 22, 282, 78));
+    for height in [10, 12, 16] {
+        assert_eq!(
+            telemetry_plot_rect_with_line_height(size, &axis, 2, height),
+            stock
+        );
+    }
+    let large = telemetry_plot_rect_with_line_height(size, &axis, 2, 24);
+    assert!(large.x > stock.x && large.y > stock.y && large.bottom64() < stock.bottom64());
+    assert_eq!(chart_index_from_x(large, 10, large.x), Some(0));
+    assert_eq!(
+        chart_index_from_x(large, 10, large.right64() as i32 - 1),
+        Some(9)
+    );
+    assert_eq!(
+        telemetry_plot_rect_with_line_height(size, &axis, 2, u32::MAX),
+        Rect::new(6, 6, 308, 108)
+    );
 }
