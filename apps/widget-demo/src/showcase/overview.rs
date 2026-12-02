@@ -2,7 +2,7 @@ use super::{DemoTheme, ShowcaseModel, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
     ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, GaugeSpec, RichTextOptions,
-    TextSpan, Theme, ThresholdBand, gauge, hit_test_rich_text, paint_bar_chart, paint_donut_chart,
+    TextSpan, Theme, ThresholdBand, gauge, paint_bar_chart, paint_donut_chart,
     paint_rich_text_with, paint_status_grid, paint_telemetry_chart, paint_waveform, rgb8,
     rich_text_with_input, spinner,
 };
@@ -51,7 +51,7 @@ fn build_overview_spans<'a>(
     ]
 }
 
-pub fn rich_text_hit(model: &ShowcaseModel, ev: PointerEvent) -> Option<u16> {
+pub fn rich_text_link(model: &mut ShowcaseModel, ev: PointerEvent) -> Option<u16> {
     let theme = model.theme();
     let mut buf = super::StackBuf::<24>::new();
     let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}%", model.load));
@@ -66,30 +66,16 @@ pub fn rich_text_hit(model: &ShowcaseModel, ev: PointerEvent) -> Option<u16> {
         theme.text,
         theme.accent,
     );
-    let opts = RichTextOptions::DEFAULT
-        .with_max_lines(2, true)
-        .with_rtl(ev.rtl);
+    let opts = RichTextOptions::DEFAULT.with_max_lines(2, true);
     let small = Lf4Font::from_bytes(super::SHOWCASE_SMALL_LF4).ok();
-    if let Some(small_f) = small {
-        let fonts = FontSet::new(model.body_font, small_f);
-        hit_test_rich_text(
-            Some(&fonts),
-            &spans,
-            model.body_font(),
-            ev.size,
-            opts,
-            ev.local,
-        )
-    } else {
-        hit_test_rich_text(
-            Some(&model.body_font),
-            &spans,
-            model.body_font(),
-            ev.size,
-            opts,
-            ev.local,
-        )
-    }
+    let fonts = small.map(|f| FontSet::new(model.body_font, f));
+    let measurer: &dyn liuli::core::layout::TextMeasurer = match &fonts {
+        Some(set) => set,
+        None => &model.body_font,
+    };
+    model
+        .overview_link_press
+        .on_pointer(Some(measurer), &spans, model.body_font(), opts, ev)
 }
 
 pub fn build(
@@ -136,7 +122,7 @@ pub fn build(
                 Key(103),
                 Length::Fill(1),
                 36,
-                InputSpec::PAN_X,
+                InputSpec::TAP,
                 theme.with_font(model.body_font()),
             )?;
             let rev103 = model

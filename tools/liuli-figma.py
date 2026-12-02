@@ -319,7 +319,7 @@ def escape_rs(s: str) -> str:
         s.replace("\\", "\\\\")
         .replace('"', '\\"')
         .replace("\n", "\\n")
-        .replace("\r", "")
+        .replace("\r", "\\r")
         .replace("\t", "\\t")
     )
 
@@ -410,7 +410,7 @@ def emit_node(
     key_id = next_key[0]
     next_key[0] += 1
     pad = " " * indent
-    name = str(node.get("name", "node"))
+    name = " ".join(str(node.get("name", "node")).splitlines())
     ntype = node.get("type", "FRAME")
     props = props_expr(node, is_root)
 

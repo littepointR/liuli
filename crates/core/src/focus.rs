@@ -255,6 +255,33 @@ impl PointerState {
         }
     }
 
+    fn tap_candidate(&self, tree: &RetainedTree) -> Option<(NodeId, Point)> {
+        let (id, start) = match self.capture {
+            CaptureKind::ScrollCandidate {
+                candidate,
+                start_pos,
+                ..
+            } => (candidate, start_pos),
+            #[cfg(feature = "interactions")]
+            CaptureKind::EdgePanCandidate {
+                candidate: Some(id),
+                start_pos,
+                ..
+            } => (id, start_pos),
+            _ => return None,
+        };
+        let node = tree.node_by_id(id)?;
+        (node.props.pointer_capture() == PointerCaptureMode::Tap).then_some((id, start))
+    }
+
+    /// Target that has received a pointer down and may require cancellation on a rebuild or transfer.
+    pub fn pointer_recipient(&self, tree: &RetainedTree) -> Option<(NodeId, Point)> {
+        match self.capture {
+            CaptureKind::CustomPointer { id, start_pos } => Some((id, start_pos)),
+            _ => self.tap_candidate(tree),
+        }
+    }
+
     pub fn captured_slot(&self) -> Option<u16> {
         self.captured_id().map(NodeId::slot)
     }
@@ -1924,6 +1951,7 @@ pub fn dispatch_input_with_scroll(
 }
 
 /// Route an input event under an explicit board/host [`InputProfile`].
+#[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn dispatch_input_with_profile(
     tree: &mut RetainedTree,
@@ -1934,7 +1962,7 @@ pub fn dispatch_input_with_profile(
     screen: Rect,
     damage: &mut DamageSet,
     scroll_log: &mut ScrollDeltaLog,
-    mut scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
+    scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
     let input = if matches!(input, RawInput::KeyCancel(_) | RawInput::CancelAll) {
         if matches!(
@@ -1977,6 +2005,96 @@ pub fn dispatch_input_with_profile(
         return (false, None, None);
     }
 
+    let previous = match input {
+        RawInput::PointerMove { id, .. }
+        | RawInput::PointerUp { id, .. }
+        | RawInput::PointerCancel { id }
+            if pointer.active_id() == Some(id) =>
+        {
+            pointer.tap_candidate(tree)
+        }
+        _ => None,
+    };
+    let (consumed, action, event) = route_pointer_input(
+        tree,
+        focus,
+        pointer,
+        profile,
+        input,
+        screen,
+        damage,
+        scroll_log,
+        scroll_input,
+    );
+    if consumed
+        && let Some(tap) = route_tap(tree, pointer, previous, input, profile, screen, damage)
+        && event.is_none_or(|(_, ev)| ev.phase != PointerPhase::Down)
+    {
+        // A swipe/slider may claim the same move; its action accompanies the losing tap's cancellation.
+        let action = if matches!(input, RawInput::PointerMove { .. }) {
+            action
+        } else {
+            None
+        };
+        return (true, action, Some(tap));
+    }
+    (consumed, action, event)
+}
+
+// Observe physical contact while the normal scroll/edge-pan arbiter decides ownership.
+// This also handles a release arriving with no intermediate move sample.
+#[allow(clippy::too_many_arguments)]
+fn route_tap(
+    tree: &mut RetainedTree,
+    pointer: &mut PointerState,
+    previous: Option<(NodeId, Point)>,
+    input: RawInput,
+    profile: &InputProfile,
+    screen: Rect,
+    damage: &mut DamageSet,
+) -> Option<(Key, PointerEvent)> {
+    if let RawInput::PointerDown { pos, .. } = input {
+        let (id, start) = pointer.tap_candidate(tree)?;
+        return Some(build_pointer_event(
+            tree,
+            id.slot(),
+            PointerPhase::Down,
+            pos,
+            start,
+        ));
+    }
+    let (id, start) = previous?;
+    let (pos, mut phase) = match input {
+        RawInput::PointerMove { pos, .. } => (pos, PointerPhase::Move),
+        RawInput::PointerUp { pos, .. } => (pos, PointerPhase::Up),
+        RawInput::PointerCancel { .. } => (start, PointerPhase::Cancel),
+        _ => return None,
+    };
+    let crossed_threshold = pos.x.abs_diff(start.x).max(pos.y.abs_diff(start.y))
+        >= u32::from(profile.drag_threshold_px.max(1));
+    if crossed_threshold || (phase == PointerPhase::Up && !pointer_hits_slot(tree, id.slot(), pos))
+    {
+        phase = PointerPhase::Cancel;
+        if pointer.captured_id() == Some(id) {
+            release_pressed_if_valid(tree, id, damage, screen);
+            pointer.capture = CaptureKind::None;
+        }
+    }
+    Some(build_pointer_event(tree, id.slot(), phase, pos, start))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn route_pointer_input(
+    tree: &mut RetainedTree,
+    focus: &mut FocusState,
+    pointer: &mut PointerState,
+    profile: &InputProfile,
+    input: RawInput,
+    screen: Rect,
+    damage: &mut DamageSet,
+    scroll_log: &mut ScrollDeltaLog,
+    mut scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
+) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
     if profile.focus_nav {
         focus.ensure_valid(tree);
         focus.remember_panel_focus(tree);
@@ -2156,13 +2274,14 @@ pub fn dispatch_input_with_profile(
                 pointer.capture = CaptureKind::Slider { id: hit_id };
                 let (_, action) = update_slider_from_pos(tree, hit_slot, pos, damage, screen);
                 (true, action, None)
-            } else if hit_cap != PointerCaptureMode::Free
-                && ((matches!(
-                    hit_cap,
-                    PointerCaptureMode::LockX | PointerCaptureMode::LockY
-                ) && (tree.nodes[hit_slot as usize].props.clickable()
-                    || tree.nodes[hit_slot as usize].props.swipeable()))
-                    || lock_anc.is_some_and(|l| l != hit_slot))
+            } else if hit_cap == PointerCaptureMode::Tap
+                || hit_cap != PointerCaptureMode::Free
+                    && ((matches!(
+                        hit_cap,
+                        PointerCaptureMode::LockX | PointerCaptureMode::LockY
+                    ) && (tree.nodes[hit_slot as usize].props.clickable()
+                        || tree.nodes[hit_slot as usize].props.swipeable()))
+                        || lock_anc.is_some_and(|l| l != hit_slot))
             {
                 focus.focus_pointer_target(tree, hit_slot, damage, screen);
                 if is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {

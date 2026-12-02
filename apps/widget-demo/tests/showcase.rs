@@ -2396,10 +2396,74 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
         let target = liuli::core::focus::hit_test_interactive(tree, link_point)
             .expect("the painted link must receive the tap");
         assert_eq!(tree.nodes[target as usize].key, Key(103));
+        let plain = Point::new(non_link_pt.x, link_point.y);
+        drag(&mut app, &mut now, plain, link_point, 16);
+        assert_eq!(app.engine().model().overview_chart_mode, 0);
+        let id = PointerId(1);
+        for event in [
+            RawInput::PointerDown {
+                id,
+                pos: link_point,
+            },
+            RawInput::PointerMove { id, pos: plain },
+            RawInput::PointerMove {
+                id,
+                pos: link_point,
+            },
+            RawInput::PointerUp {
+                id,
+                pos: link_point,
+            },
+            RawInput::PointerDown {
+                id,
+                pos: link_point,
+            },
+            RawInput::PointerCancel { id },
+            RawInput::PointerUp {
+                id,
+                pos: link_point,
+            },
+        ] {
+            now += 16;
+            app.step(InstantMs(now), Some(event), true).unwrap();
+        }
+        assert_eq!(app.engine().model().overview_chart_mode, 0);
         tap_pos(&mut app, &mut now, link_point);
         assert_eq!(app.engine().model().overview_chart_mode, 1);
         tap_pos(&mut app, &mut now, non_link_pt);
         assert_eq!(app.engine().model().overview_chart_mode, 1);
+
+        if let Some(scroller) = app.engine().active_tree().node_by_key(Key(100))
+            && scroller
+                .scroll_limit()
+                .is_some_and(|limit| limit > scroller.scroll_y)
+        {
+            let previous = scroller.scroll_y;
+            drag(
+                &mut app,
+                &mut now,
+                link_point,
+                Point::new(link_point.x, link_point.y - 42),
+                80,
+            );
+            assert!(
+                app.engine()
+                    .active_tree()
+                    .node_by_key(Key(100))
+                    .unwrap()
+                    .scroll_y
+                    > previous
+            );
+            assert_eq!(app.engine().model().overview_chart_mode, 1);
+        }
+
+        // Scrolling can place the secondary chart elsewhere on the screen; compare its local pixels.
+        let chart = ensure_visible(&mut app, &mut now, 100, 121);
+        assert_eq!(
+            crop_rect(&app, chart),
+            mode_frames[1],
+            "{size:?}: link selected the second chart"
+        );
 
         // 2. Inputs -> Structured sub-tab (SpinBox, IPv4, DatePicker, TimePicker, WeekdayRepeat, RangeSlider, ColorTemp)
         switch_tab(&mut app, &mut now, 15);

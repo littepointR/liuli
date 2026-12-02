@@ -492,6 +492,7 @@ pub struct ShowcaseModel {
     pub spark_history: [i16; 12],
     pub overview_anim: OverviewAnim,
     pub overview_chart_mode: u8,
+    pub overview_link_press: liuli_widgets::RichTextLinkPress,
     pub chart_cursor: Option<usize>,
     pub waveform: WaveformBuffer<24>,
 
@@ -610,6 +611,7 @@ impl ShowcaseModel {
             spark_history,
             overview_anim: OverviewAnim::new(chart_a, chart_b, spark_history),
             overview_chart_mode: 0,
+            overview_link_press: Default::default(),
             chart_cursor: Some(5),
             waveform,
 
@@ -2401,8 +2403,8 @@ impl App for ShowcaseApp {
                     Change::View
                 }
                 ShowcaseMsg::Pointer(key, ev) => match key.0 {
-                    103 if ev.phase == PointerPhase::Up => {
-                        if overview::rich_text_hit(model, ev) == Some(1) {
+                    103 => {
+                        if overview::rich_text_link(model, ev) == Some(1) {
                             model.overview_chart_mode = (model.overview_chart_mode + 1) % 4;
                             model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
                             Change::View

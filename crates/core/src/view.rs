@@ -1872,15 +1872,15 @@ const FLAG_RANGED_VALUE: u8 = 1 << 5;
 const SCOPE_FLAG_RTL: u8 = 1 << 6;
 const SCOPE_FLAG_CLIP_CHILDREN: u8 = 1 << 7;
 
-const EXT_POINTER_CAPTURE_MASK: u16 = 0b11;
-const EXT_FLAG_EDITABLE: u16 = 1 << 2;
+const EXT_POINTER_CAPTURE_MASK: u16 = 0b111;
+const EXT_FLAG_EDITABLE: u16 = 1 << 11;
 const EXT_PAINT_MODE_SHIFT: u16 = 3;
 const EXT_PAINT_MODE_MASK: u16 = 0b01 << EXT_PAINT_MODE_SHIFT;
 const EXT_WRAP_NONE: u16 = 1 << 4;
-const EXT_STACK_ALIGN_SHIFT: u16 = 5;
-const EXT_STACK_ALIGN_MASK: u16 = 0x0F << EXT_STACK_ALIGN_SHIFT;
-const EXT_JUSTIFY_SHIFT: u16 = 9;
-const EXT_JUSTIFY_MASK: u16 = 0b111 << EXT_JUSTIFY_SHIFT;
+// Nine stack positions and six main-axis alignments fit in six bits together.
+const STACK_POSITIONS: u16 = StackAlign::BottomEnd as u16 + 1;
+const EXT_ALIGNMENT_SHIFT: u16 = 5;
+const EXT_ALIGNMENT_MASK: u16 = 0x3f << EXT_ALIGNMENT_SHIFT;
 const EXT_FIT_FONT: u16 = 1 << 15;
 
 const FLAG_TEXT_DYN: u16 = 1 << 8;
@@ -2063,7 +2063,7 @@ impl StoredProps {
         if matches!(p.text, TextRef::Dynamic(_)) {
             flags |= FLAG_TEXT_DYN;
         }
-        let mut ext_flags = (p.pointer_capture as u16) & EXT_POINTER_CAPTURE_MASK;
+        let mut ext_flags = p.pointer_capture as u16;
         ext_flags |= ((p.anim_easing as u16) >> 1) << 12;
         if p.editable {
             ext_flags |= EXT_FLAG_EDITABLE;
@@ -2075,8 +2075,8 @@ impl StoredProps {
             ext_flags |= EXT_FIT_FONT;
         }
         ext_flags |= ((p.paint_mode as u16) << EXT_PAINT_MODE_SHIFT) & EXT_PAINT_MODE_MASK;
-        ext_flags |= ((p.stack_align as u16) << EXT_STACK_ALIGN_SHIFT) & EXT_STACK_ALIGN_MASK;
-        ext_flags |= ((p.justify as u16) << EXT_JUSTIFY_SHIFT) & EXT_JUSTIFY_MASK;
+        let alignment = p.justify as u16 * STACK_POSITIONS + p.stack_align as u16;
+        ext_flags |= alignment << EXT_ALIGNMENT_SHIFT;
         #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
         let mode_flags = ((p.state_motion_mask.0 << MODE_STATE_MOTION_SHIFT)
             & MODE_STATE_MOTION_MASK)
@@ -2423,15 +2423,18 @@ impl StoredProps {
     }
 
     #[inline]
+    const fn packed_alignment(&self) -> u16 {
+        (self.ext_flags & EXT_ALIGNMENT_MASK) >> EXT_ALIGNMENT_SHIFT
+    }
+
+    #[inline]
     pub const fn stack_align(&self) -> StackAlign {
-        StackAlign::from_raw(
-            ((self.ext_flags & EXT_STACK_ALIGN_MASK) >> EXT_STACK_ALIGN_SHIFT) as u8,
-        )
+        StackAlign::from_raw((self.packed_alignment() % STACK_POSITIONS) as u8)
     }
 
     #[inline]
     pub const fn justify(&self) -> Justify {
-        Justify::from_raw(((self.ext_flags & EXT_JUSTIFY_MASK) >> EXT_JUSTIFY_SHIFT) as u8)
+        Justify::from_raw((self.packed_alignment() / STACK_POSITIONS) as u8)
     }
 
     #[inline]

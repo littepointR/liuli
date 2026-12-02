@@ -1193,12 +1193,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             }
             requested_focus = layout.requested_focus;
         }
-        let prev_custom_cancel = match cand_pointer.capture {
-            CaptureKind::CustomPointer { id, start_pos } => {
-                build_pointer_cancel_event(active_tree, id, start_pos)
-            }
-            _ => None,
-        };
+        let prev_recipient = cand_pointer.pointer_recipient(active_tree);
+        let prev_custom_cancel = prev_recipient
+            .and_then(|(id, start)| build_pointer_cancel_event(active_tree, id, start));
         if outcome.capture_target_invalidated {
             cand_pointer.set_active_id(None);
             cand_pointer.capture = CaptureKind::None;
@@ -1546,7 +1543,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
 
         if let Some((ck, cev)) = prev_custom_cancel
-            && !matches!(cand_pointer.capture, CaptureKind::CustomPointer { .. })
+            && cand_pointer.pointer_recipient(self.active_tree()) != prev_recipient
             && let Some(msg) = A::on_pointer(&self.model, ck, cev)
             && A::update(&mut self.model, msg, now) == Change::View
         {
@@ -1940,7 +1937,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         Ok(true)
     }
 
-    #[inline]
+    // Let fixed-input firmware callers discard unused device routes at link time.
+    #[cfg_attr(target_os = "none", inline(always))]
+    #[cfg_attr(not(target_os = "none"), inline)]
     pub fn try_dispatch(
         &mut self,
         input: RawInput,
@@ -2368,6 +2367,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             });
         let mut had_local_damage = !self.storage.cand_damage.is_empty();
         let consumed = consumed || local_back.is_some();
+        // Drag transfer can end the child's tap and start a parent's pointer stream in one input.
+        let cancel_with_action = effective_action.is_some()
+            && pointer_ev
+                .is_some_and(|(_, ev)| ev.phase == liuli_core::input::PointerPhase::Cancel);
+        let interrupted_tap = if cancel_with_action {
+            pointer_ev
+        } else if matches!(input, RawInput::PointerMove { .. })
+            && pointer_ev.is_some_and(|(_, ev)| ev.phase == liuli_core::input::PointerPhase::Down)
+        {
+            saved_pointer
+                .pointer_recipient(cur_tree)
+                .and_then(|(id, start)| build_pointer_cancel_event(cur_tree, id, start))
+        } else {
+            None
+        };
+        let cancel_msg = interrupted_tap.and_then(|(k, ev)| A::on_pointer(&self.model, k, ev));
         let message = local_back
             .or_else(|| effective_action.and_then(|act| A::on_action(&self.model, act)))
             .or_else(|| {
@@ -2385,7 +2400,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 {
                     return A::on_action(&self.model, UiAction { key: k, kind });
                 }
-                pointer_ev.and_then(|(k, ev)| A::on_pointer(&self.model, k, ev))
+                pointer_ev
+                    .filter(|_| !cancel_with_action)
+                    .and_then(|(k, ev)| A::on_pointer(&self.model, k, ev))
             });
         // Focus may reveal more than one nested viewport in a single input transaction.
         let mut rebuild = self.scroll.take_pending_view() || grab_rebuild;
@@ -2436,6 +2453,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     ) == Change::View;
                 }
             }
+        }
+        if let Some(msg) = cancel_msg {
+            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
         }
         if let Some(msg) = message {
             rebuild |= A::update(&mut self.model, msg, now) == Change::View;
@@ -2764,16 +2784,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         let is_ptr = self.storage.repeat.source == RepeatSource::Pointer;
                         let prev_pointer = *self.storage.pointer_state();
                         if is_ptr {
-                            hold_cancel = match prev_pointer.capture {
-                                CaptureKind::CustomPointer { id, start_pos } => {
-                                    build_pointer_cancel_event(
-                                        &self.storage.trees[active_t_idx],
-                                        id,
-                                        start_pos,
-                                    )
-                                }
-                                _ => None,
-                            };
+                            let tree = &self.storage.trees[active_t_idx];
+                            hold_cancel =
+                                prev_pointer
+                                    .pointer_recipient(tree)
+                                    .and_then(|(id, start)| {
+                                        build_pointer_cancel_event(tree, id, start)
+                                    });
                         }
                         self.storage.cand_damage.clear();
                         let vis = self.storage.trees[active_t_idx]
@@ -2901,7 +2918,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     /// Dispatches a raw hardware input event under the active monotonic clock.
-    #[inline]
+    #[inline(always)]
     pub fn handle_input(
         &mut self,
         input: RawInput,

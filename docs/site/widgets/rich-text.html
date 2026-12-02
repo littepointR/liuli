@@ -37,39 +37,43 @@
 <h2 id="视觉表现"><a class="anchor-link" href="#视觉表现" title="复制小节链接">#</a>视觉表现</h2>
 <div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>片段装饰与截断</strong><span class="card-badge">排版能力</span></div><div class="info-card-body"><p>支持自由组合文本颜色、粗体、下划线、删除线、图标与胶囊底框，按词折行可跨越样式片段。支持 LF、CR 和 CRLF 换行，超过最大行数可显示省略号。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>1bpp 单色反差保证</strong><span class="card-badge">二值策略</span></div><div class="info-card-body"><p>启用单色模式后，所有彩色徽章改为锐利外描边并在内部自动反相计算文字颜色，彻底避免单色屏文字糊成黑块。</p></div></div></div>
 <h2 id="交互方式"><a class="anchor-link" href="#交互方式" title="复制小节链接">#</a>交互方式</h2>
-<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>片段级超链接命中</strong><span class="card-badge">触摸交互</span></div><div class="info-card-body"><p>触控时依托排版器实时计算折叠行坐标并回传命中的链接编号，适合通知栏内嵌查看详情或立即处理等快捷操作。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>变长测量协同</strong><span class="card-badge">自适应高度</span></div><div class="info-card-body"><p>建树之前即可离线测算真实多行包围盒宽高，适应不同语种长度膨胀；文本变化时递增修订版本号即可自动触发局部刷新。</p></div></div></div>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>片段级超链接命中</strong><span class="card-badge">触摸交互</span></div><div class="info-card-body"><p>在同一链接按下并释放即可打开。手指移出链接、滑动达到输入配置的拖动阈值、父容器接管滚动或输入取消，都会撤销本次点击。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>变长测量协同</strong><span class="card-badge">自适应高度</span></div><div class="info-card-body"><p>建树之前即可离线测算真实多行包围盒宽高，适应不同语种长度膨胀；文本变化时递增修订版本号即可自动触发局部刷新。</p></div></div></div>
 <h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
 <div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="声明挂载">声明挂载</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="事件响应">事件响应</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="绘制回调">绘制回调</button><button type="button" class="tab-btn" data-tidx="3" data-tlabel="聚焦跑马灯">聚焦跑马灯</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust">rich_text_with_input(
-    ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">300</span>), <span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>), <span class="tok-num">44</span>, <span class="tok-ty">InputSpec</span>::PAN_X, theme,
+    ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">300</span>), <span class="tok-ty">Length</span>::<span class="tok-ty">Fill</span>(<span class="tok-num">1</span>), <span class="tok-num">44</span>, <span class="tok-ty">InputSpec</span>::TAP, theme,
 )?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">const</span> TEXT_OPTIONS: <span class="tok-ty">RichTextOptions</span> = <span class="tok-ty">RichTextOptions</span>::DEFAULT
     .with_max_lines(<span class="tok-num">2</span>, <span class="tok-kw">true</span>)
     .with_align(<span class="tok-ty">TextAlign</span>::<span class="tok-ty">Center</span>);
 
-<span class="tok-kw">fn</span> on_pointer(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, ev: <span class="tok-ty">PointerEvent</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
-    <span class="tok-kw">if</span> key == <span class="tok-ty">Key</span>(<span class="tok-num">300</span>) &amp;&amp; ev.phase == <span class="tok-ty">PointerPhase</span>::<span class="tok-ty">Up</span> {
-        <span class="tok-kw">let</span> spans = build_spans(m);
-        <span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(link) = hit_test_rich_text(
-            <span class="tok-ty">Some</span>(&amp;m.fonts), &amp;spans, m.theme.font(), ev.size,
-            TEXT_OPTIONS.with_rtl(ev.rtl), ev.local,
-        ) {
-            <span class="tok-kw">return</span> <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">OpenLink</span>(link));
-        }
-    }
-    <span class="tok-ty">None</span>
-}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> spans = [
-    <span class="tok-ty">TextSpan</span>::icon(<span class="tok-ty">IconKind</span>::<span class="tok-ty">Info</span>, theme.accent),
-    <span class="tok-ty">TextSpan</span>::new(<span class="tok-str">&quot; 设备运行 &quot;</span>),
-    <span class="tok-ty">TextSpan</span>::badge(<span class="tok-str">&quot;正常&quot;</span>, theme.background, theme.success),
-    <span class="tok-ty">TextSpan</span>::new(<span class="tok-str">&quot; · 点击 &quot;</span>),
-    <span class="tok-ty">TextSpan</span>::new(<span class="tok-str">&quot;查看详情&quot;</span>).with_underline(<span class="tok-kw">true</span>).with_link(<span class="tok-num">101</span>),
-];
-paint_rich_text_with(&amp;spans, TEXT_OPTIONS, props, canvas)?;</code></pre></div></div><div class="tab-panel" data-pidx="3" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> marquee = <span class="tok-ty">Marquee</span>::new().with_mode(<span class="tok-ty">MarqueeMode</span>::<span class="tok-ty">OnFocus</span>).with_pause_ms(<span class="tok-num">600</span>);
+<span class="tok-com">// 在 Model 中为这个控件保存 link_press: RichTextLinkPress，初值为 Default::default()。</span>
+<span class="tok-kw">fn</span> on_pointer(_: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, ev: <span class="tok-ty">PointerEvent</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
+    (key == <span class="tok-ty">Key</span>(<span class="tok-num">300</span>)).then_some(<span class="tok-ty">Msg</span>::<span class="tok-ty">LinkPointer</span>(ev))
+}
+
+<span class="tok-com">// 在 update 的 Msg::LinkPointer(ev) 分支调用。spans、fonts 和字号与绘制保持一致。</span>
+<span class="tok-kw">let</span> spans = build_spans(m.theme);
+<span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>(link) = m.link_press.on_pointer(
+    <span class="tok-ty">Some</span>(&amp;m.fonts), &amp;spans, m.theme.font(), TEXT_OPTIONS, ev,
+) {
+    m.open_link(link);
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> build_spans(theme: <span class="tok-ty">Theme</span>) -&gt; [<span class="tok-ty">TextSpan</span>&lt;&#x27;<span class="tok-kw">static</span>&gt;; <span class="tok-num">5</span>] {
+    [
+        <span class="tok-ty">TextSpan</span>::icon(<span class="tok-ty">IconKind</span>::<span class="tok-ty">Info</span>, theme.accent),
+        <span class="tok-ty">TextSpan</span>::new(<span class="tok-str">&quot; 设备运行 &quot;</span>),
+        <span class="tok-ty">TextSpan</span>::badge(<span class="tok-str">&quot;正常&quot;</span>, theme.background, theme.success),
+        <span class="tok-ty">TextSpan</span>::new(<span class="tok-str">&quot; · 点击 &quot;</span>),
+        <span class="tok-ty">TextSpan</span>::new(<span class="tok-str">&quot;查看详情&quot;</span>).with_underline(<span class="tok-kw">true</span>).with_link(<span class="tok-num">101</span>),
+    ]
+}
+
+<span class="tok-com">// 在 paint_model 中调用。</span>
+paint_rich_text_with(&amp;build_spans(m.theme), TEXT_OPTIONS, props, canvas)?;</code></pre></div></div><div class="tab-panel" data-pidx="3" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> marquee = <span class="tok-ty">Marquee</span>::new().with_mode(<span class="tok-ty">MarqueeMode</span>::<span class="tok-ty">OnFocus</span>).with_pause_ms(<span class="tok-num">600</span>);
 marquee.set_focused(<span class="tok-kw">true</span>, now);
 marquee_label(ui.raw(), <span class="tok-ty">Key</span>(<span class="tok-num">301</span>), theme.caption().text(long_text), &amp;marquee)?;
 <span class="tok-com">// paint_model 中调用:</span>
 paint_marquee_label(&amp;marquee, props, state, canvas)?;</code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
-<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>TextSpan</code></td><td>富文本片段构造与样式链</td><td><code>new</code>/<code>badge</code>/<code>icon</code>；<code>with_font</code>/<code>with_color</code>/<code>with_bold</code>/<code>with_underline</code>/<code>with_strikethrough</code>/<code>with_bg</code>/<code>with_border</code>/<code>with_link</code></td></tr><tr data-filterable><td><code>RichTextOptions</code></td><td>折行、对齐与省略号策略</td><td><code>with_max_lines</code> / <code>with_align</code> / <code>with_wrap</code>（单色自动继承）</td></tr><tr data-filterable><td><code>rich_text</code> / <code>rich_text_with_input</code></td><td>挂载纯展示文本或显式指定输入角色</td><td>触摸链接可用 <code>InputSpec::PAN_X</code>；按键或旋钮确认可用 <code>InputSpec::TRIGGER</code>，由应用处理 <code>Activate</code></td></tr><tr data-filterable><td><code>paint_rich_text</code> / <code>paint_rich_text_with</code></td><td>片段绘制</td><td>动态变化时调 <code>ui.set_custom_rev</code> 触发增量脏区</td></tr><tr data-filterable><td><code>measure_rich_text</code> / <code>hit_test_rich_text</code></td><td>包围盒预测量与链接点击坐标命中（传入控件实际宽高）</td><td><code>Option&lt;&amp;dyn TextMeasurer&gt;</code> 传入与绘制相同的字体、字号和排版选项</td></tr><tr data-filterable><td><code>Marquee</code> / <code>MarqueeMode</code> / <code>marquee_label</code> / <code>paint_marquee_label</code></td><td>聚焦或常驻跑马灯动画标签</td><td>空闲与未溢出时零唤醒休眠，聚焦停顿后往返平移</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>TextSpan</code></td><td>富文本片段构造与样式链</td><td><code>new</code>/<code>badge</code>/<code>icon</code>；<code>with_font</code>/<code>with_color</code>/<code>with_bold</code>/<code>with_underline</code>/<code>with_strikethrough</code>/<code>with_bg</code>/<code>with_border</code>/<code>with_link</code></td></tr><tr data-filterable><td><code>RichTextOptions</code></td><td>折行、对齐与省略号策略</td><td><code>with_max_lines</code> / <code>with_align</code> / <code>with_wrap</code>（单色自动继承）</td></tr><tr data-filterable><td><code>rich_text</code> / <code>rich_text_with_input</code></td><td>挂载纯展示文本或显式指定输入角色</td><td>触摸链接使用 <code>InputSpec::TAP</code>。加上 <code>.with_focusable(true)</code> 可同时接收键盘或旋钮的 <code>Activate</code>；应用选择默认链接。整块确认可用 <code>InputSpec::TRIGGER</code></td></tr><tr data-filterable><td><code>RichTextLinkPress::on_pointer</code></td><td>接收按下、移动、释放及取消，在同一链接完成点击时返回编号</td><td>每个控件保存独立状态，按事件携带的方向和实际尺寸命中当前排版</td></tr><tr data-filterable><td><code>paint_rich_text</code> / <code>paint_rich_text_with</code></td><td>片段绘制</td><td>动态变化时调 <code>ui.set_custom_rev</code> 触发增量脏区</td></tr><tr data-filterable><td><code>measure_rich_text</code> / <code>hit_test_rich_text</code></td><td>包围盒预测量与链接点击坐标命中（传入控件实际宽高）</td><td><code>Option&lt;&amp;dyn TextMeasurer&gt;</code> 传入与绘制相同的字体、字号和排版选项</td></tr><tr data-filterable><td><code>Marquee</code> / <code>MarqueeMode</code> / <code>marquee_label</code> / <code>paint_marquee_label</code></td><td>聚焦或常驻跑马灯动画标签</td><td>空闲与未溢出时零唤醒休眠，聚焦停顿后往返平移</td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../widgets/textbox-ime.html"><small>← 上一篇</small><div>TextBox &amp; 软键盘</div></a><a data-dir="next" style="text-align:right" href="../widgets/gauge-progress.html"><small>下一篇 →</small><div>Gauge &amp; Progress</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

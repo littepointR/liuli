@@ -51,12 +51,15 @@ pub enum PointerCaptureMode {
     Free = 1,
     LockX = 2,
     LockY = 3,
+    /// Observe a tap from contact down until release or drag arbitration.
+    Tap = 4,
 }
 
 impl PointerCaptureMode {
     #[inline]
     pub const fn from_raw(raw: u8) -> Self {
-        match raw & 0b11 {
+        match raw {
+            4 => Self::Tap,
             1 => Self::Free,
             2 => Self::LockX,
             3 => Self::LockY,
@@ -153,6 +156,12 @@ impl InputSpec {
     /// Non-focusable 2D pointer surface (such as an on-screen `soft_keyboard`).
     pub const POINTER_FREE: Self = Self {
         pointer_capture: PointerCaptureMode::Free,
+        ..Self::READ_ONLY
+    };
+
+    /// Coordinate-sensitive tap target. Drag ownership stays with the surrounding viewport.
+    pub const TAP: Self = Self {
+        pointer_capture: PointerCaptureMode::Tap,
         ..Self::READ_ONLY
     };
 
@@ -1227,7 +1236,7 @@ mod tests {
 
     #[test]
     fn input_spec_packs_into_stored_props_with_zero_size_bloat() {
-        use crate::view::{Align, NodeProps, StoredProps};
+        use crate::view::{Align, Justify, NodeProps, StackAlign, StoredProps};
 
         let presets = [
             InputSpec::READ_ONLY,
@@ -1239,6 +1248,7 @@ mod tests {
             InputSpec::WHEEL_Y,
             InputSpec::CANVAS_2D,
             InputSpec::POINTER_FREE,
+            InputSpec::TAP,
             InputSpec::PAN_X,
             InputSpec::PAN_Y,
             InputSpec::HANDLE_Y,
@@ -1255,6 +1265,20 @@ mod tests {
             base_size <= max_size,
             "StoredProps size {base_size} exceeds {max_size}"
         );
+
+        for stack in 0..=StackAlign::BottomEnd as u8 {
+            for justify in 0..=Justify::SpaceEvenly as u8 {
+                let p = NodeProps::new()
+                    .stack_align(StackAlign::from_raw(stack))
+                    .justify(Justify::from_raw(justify));
+                for role in presets {
+                    let stored = StoredProps::from_props(p.input(role));
+                    assert_eq!(stored.stack_align(), p.stack_align);
+                    assert_eq!(stored.justify(), p.justify);
+                    assert_eq!(stored.input_spec(), role);
+                }
+            }
+        }
 
         for spec in presets {
             for seg in [1u8, 2, 3, 4, 7, 8, 16] {

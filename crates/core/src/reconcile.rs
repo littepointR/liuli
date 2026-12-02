@@ -745,7 +745,8 @@ fn reconcile_prepare<M: TextMeasurer>(
         let focus_lost = focused_slot == Some(old_slot as u16)
             && (!candidate.is_effectively_enabled_and_visible(c_idx as u16) || !np.focusable());
         let cap_lost = captured_slot == Some(old_slot as u16)
-            && !candidate.is_effectively_enabled_and_visible(c_idx as u16);
+            && (op.pointer_capture() != np.pointer_capture()
+                || !candidate.is_effectively_enabled_and_visible(c_idx as u16));
 
         let focus_ink_changed = (op.focus_ring_raw & 0x7F) != (np.focus_ring_raw & 0x7F)
             || op.focusable() != np.focusable()

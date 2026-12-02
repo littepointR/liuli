@@ -56,10 +56,10 @@ pub use controls::{
     ticked_slider,
 };
 pub use data::{
-    AnimatedSeries, ChartSeries, GaugeSpec, RichTextOptions, TableColumn, TextSpan, data_table,
-    data_table_row_action, gauge, hit_test_rich_text, measure_rich_text, paint_bar_chart,
-    paint_gauge, paint_multi_line_chart, paint_rich_text, paint_rich_text_with, paint_spinner,
-    rich_text, rich_text_with_input, spinner,
+    AnimatedSeries, ChartSeries, GaugeSpec, RichTextLinkPress, RichTextOptions, TableColumn,
+    TextSpan, data_table, data_table_row_action, gauge, hit_test_rich_text, measure_rich_text,
+    paint_bar_chart, paint_gauge, paint_multi_line_chart, paint_rich_text, paint_rich_text_with,
+    paint_spinner, rich_text, rich_text_with_input, spinner,
 };
 pub use datetime::{
     CalendarDate, CalendarState, DatePickerState, DurationPickerState, TimeOfDay, TimePickerState,

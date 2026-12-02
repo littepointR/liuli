@@ -121,6 +121,7 @@ pub struct RichTextOptions {
     pub line_gap: u8,
     pub align: TextAlign,
     pub wrap: WrapMode,
+    /// Use right-to-left alignment when this flag or the widget's layout direction is RTL.
     pub rtl: bool,
 }
 
@@ -164,6 +165,52 @@ impl RichTextOptions {
         self.rtl = rtl;
         self
     }
+
+    fn with_host_direction(self, host_rtl: bool) -> Self {
+        self.with_rtl(self.rtl || host_rtl)
+    }
+}
+
+/// Tracks the link under the original press for a widget mounted with [`InputSpec::TAP`].
+/// Store one instance per interactive rich-text widget and forward each pointer phase.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RichTextLinkPress {
+    pressed: Option<u16>,
+}
+
+impl RichTextLinkPress {
+    /// Return the activated link on release. Every sample uses the current painted layout.
+    pub fn on_pointer(
+        &mut self,
+        measurer: Option<&dyn TextMeasurer>,
+        spans: &[TextSpan<'_>],
+        default_font: FontId,
+        opts: RichTextOptions,
+        ev: PointerEvent,
+    ) -> Option<u16> {
+        if ev.phase == PointerPhase::Cancel {
+            self.pressed = None;
+            return None;
+        }
+        if ev.phase != PointerPhase::Down && self.pressed.is_none() {
+            return None;
+        }
+        let hit = hit_test_rich_text(
+            measurer,
+            spans,
+            default_font,
+            ev.size,
+            opts.with_host_direction(ev.rtl),
+            ev.local,
+        );
+        match ev.phase {
+            PointerPhase::Down => self.pressed = hit,
+            PointerPhase::Move if self.pressed != hit => self.pressed = None,
+            PointerPhase::Up => return self.pressed.take().filter(|old| Some(*old) == hit),
+            _ => {}
+        }
+        None
+    }
 }
 
 /// Declare a rich-text custom container rendered with [`paint_rich_text`].
@@ -178,8 +225,8 @@ pub fn rich_text(
     rich_text_with_input(ui, key, width, height, InputSpec::READ_ONLY, theme)
 }
 
-/// Declare rich text with an explicit input role. Use [`InputSpec::PAN_X`] for pointer
-/// link hits inside a vertical scroll view. A focusable role also lets the application
+/// Declare rich text with an explicit input role. Use [`InputSpec::TAP`] with
+/// [`RichTextLinkPress`] for links inside a scroll view. A focusable role also lets the application
 /// handle activation from keys or a rotary button.
 #[track_caller]
 pub fn rich_text_with_input(
@@ -969,6 +1016,7 @@ pub fn paint_rich_text_with(
         return Ok(());
     }
     let default_font = props.font();
+    let opts = opts.with_host_direction(props.is_rtl());
     let container_bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
@@ -985,7 +1033,7 @@ pub fn paint_rich_text_with(
         let lh = line.height;
         let line_ascent = line.ascent;
         let y = y as i32;
-        let mut x = line_align_offset(opts.align, opts.rtl || props.is_rtl(), sz.width, line.width);
+        let mut x = line_align_offset(opts.align, opts.rtl, sz.width, line.width);
         let mut pieces = line.pieces();
         while let Some(p) = line.next_piece(&mut pieces, &layout, &*canvas) {
             let span = spans[p.span_idx];
