@@ -35,6 +35,9 @@
 <div class="specs-bar"><div class="spec-pill"><span>动态堆</span><strong>零分配</strong></div><div class="spec-pill"><span>初始化数据段</span><strong>零拷贝</strong></div><div class="spec-pill"><span>条带缓冲</span><strong>5120 字节</strong></div><div class="spec-pill"><span>适配架构</span><strong>Cortex-M / ESP32 / RISC-V</strong></div></div>
 <h2 id="接入步骤"><a class="anchor-link" href="#接入步骤" title="复制小节链接">#</a>接入步骤</h2>
 <div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>离线推导真实容量上限</h3><p>使用规划工具静态测量页面节点的实际峰值，自动生成编译期精准容器容量而非手工猜测宏定义：</p>
+<p>在 SDK 根目录运行。</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell">python tools/build-ui.py <span class="tok-attr">--app</span> liuli-settings/Cargo.toml <span class="tok-attr">--plan-only</span> <span class="tok-attr">--offline</span></code></pre></div>
+<p>在源码仓库根目录运行。</p>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell">python tools/build-ui.py <span class="tok-attr">--app</span> apps/settings/Cargo.toml <span class="tok-attr">--plan-only</span> <span class="tok-attr">--offline</span></code></pre></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>静态零初值就位与原地构建</h3><p>把引擎核心存储和条带缓冲放到未初始化静置内存区，并借助未初始化就位构造规避启动时大结构体压垮调用栈：</p>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli::prelude::*;
 <span class="tok-kw">use</span> liuli_render::dma::<span class="tok-ty">AlignedBand</span>;

@@ -15,6 +15,14 @@
 
 使用规划工具静态测量页面节点的实际峰值，自动生成编译期精准容器容量而非手工猜测宏定义：
 
+在 SDK 根目录运行。
+
+```powershell
+python tools/build-ui.py --app liuli-settings/Cargo.toml --plan-only --offline
+```
+
+在源码仓库根目录运行。
+
 ```powershell
 python tools/build-ui.py --app apps/settings/Cargo.toml --plan-only --offline
 ```

@@ -13,26 +13,56 @@
 :::steps
 ### 启动原生窗口与热预览
 
+命令从解压后的 SDK 根目录或源码仓库根目录运行。SDK 已附带 `tools/bin/liuli-widget-demo`（Windows 使用 `.exe`），可直接启动彩屏预览。
+
 运行命令将直接弹出零外部依赖的原生桌面模拟窗口（Windows / Linux / macOS 全平台支持 HiDPI/Retina 像素对齐、系统原生输入法预编辑与剪贴板粘贴；若系统无图形显示会话则自动回退到本地热预览网页服务）。支持 `--filter` 切换 `rgb`/`oled`/`oled-cyan`/`oled-amber`/`lcd`/`eink` 光学滤镜、`--scale` 指定整数倍率、`--web` 显式启动网页预览；窗口内可用方向键 / `Space` / 鼠标 / 滚轮操作，文本框聚焦时支持 `Ctrl+V` / `Cmd+V` 粘贴，`F1` 显隐状态栏、`F2` 轮换屏幕滤镜、`F3` 切换脏矩形与传输条带叠加、`F4` 焦点悬停框、`F5` 暂停时钟、`F6` 或鼠标右键 / HUD `[B1]` 模拟单键按压内缩与短中长按、`F8` 导出 `.trace` 回放轨迹、`F9` 暂停单步、`F10` 倍速时钟、`F12` 截屏：
 
 :::tabs
 @tab 常规桌面预览
+在 SDK 根目录运行。
+
+```powershell
+python tools/build-ui.py --offline --app liuli-widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release
+```
+
+在源码仓库根目录运行。
+
 ```powershell
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release
 ```
 @tab 单色 OLED 桌面窗口
+SDK 和源码仓库使用同一条命令。
+
 ```powershell
 python tools/build-ui.py --app apps/mono-demo/Cargo.toml --action run --app-features desktop -- --release --bin liuli-mono-demo -- --filter oled-cyan
 ```
 @tab 240×536 竖屏
+在 SDK 根目录运行。
+
+```powershell
+python tools/build-ui.py --offline --app liuli-widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --size 240x536
+```
+
+在源码仓库根目录运行。
+
 ```powershell
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --size 240x536
 ```
 @tab 800×480 宽屏 Studio / 网页回退
+在 SDK 根目录运行。
+
+```powershell
+python tools/build-ui.py --offline --app liuli-widget-demo/Cargo.toml --app-features desktop --action run -- --bin liuli-widget-demo --release -- --studio --size 800x480 --web
+```
+
+在源码仓库根目录运行。
+
 ```powershell
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop --action run -- --bin liuli-widget-demo --release -- --studio --size 800x480 --web
 ```
 @tab Web 浏览器宿主
+将 SDK 的 `tools/liuli-web.mjs` 或源码仓库的 `host/web/canvas.mjs` 复制到网页目录，命名为 `liuli-web.mjs`，与构建出的 `app.wasm` 一起提供给页面。
+
 ```rust
 // 应用 crate 依赖 host/web（liuli-web）：
 pub fn create(storage: &mut Storage, screen: Rect) -> Result<Engine<'_, 'static, MyApp>, BuildError> {
