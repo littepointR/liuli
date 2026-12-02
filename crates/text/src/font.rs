@@ -1321,13 +1321,14 @@ impl<S: FontFace> FontProvider for HybridFontSet<'_, S> {
     }
 
     fn cache_stats(&self) -> FontCacheStats {
-        let mut seen: [*const S; 5] = [core::ptr::null(); 5];
+        let mut seen: [*const S; liuli_core::capacity::FONT_SLOTS + 1] =
+            [core::ptr::null(); liuli_core::capacity::FONT_SLOTS + 1];
         let mut count = 0usize;
         let mut total = FontCacheStats::default();
         for slot in self.slots.iter().chain(self.fallback.iter()) {
             if let FontSlot::Stream(s) = *slot {
                 let ptr = core::ptr::from_ref(s);
-                if !seen[..count].contains(&ptr) {
+                if !seen[..count].contains(&ptr) && count < seen.len() {
                     seen[count] = ptr;
                     count += 1;
                     total = total.saturating_add(s.cache_stats());

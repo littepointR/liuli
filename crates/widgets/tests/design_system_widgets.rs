@@ -5,7 +5,7 @@ use liuli::prelude::*;
 use liuli_sim::screen::MemoryScreen;
 use liuli_widgets::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/settings.lf4");
 
 struct WidgetModel {
     viewport: Size,

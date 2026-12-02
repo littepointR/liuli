@@ -6,6 +6,12 @@ use liuli_widgets::{
     Density, Menu, MenuItem, MenuOutcome, MenuPresentation, MenuState, Motion, Theme,
 };
 
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/settings.lf4");
+
+fn menu_fonts() -> FontSet<'static> {
+    FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).expect("body"))
+}
+
 type Item = MenuItem<'static, u16>;
 const CHILDREN: &[Item] = &[
     Item {
@@ -185,7 +191,7 @@ fn same_navigation_uses_the_allocated_container() {
         let mut app = AppSession::<Consumer>::new(
             &mut storage,
             model(width, policy),
-            liuli_settings::app_fonts(),
+            menu_fonts(),
             size,
             InstantMs(0),
             true,
@@ -234,15 +240,9 @@ fn virtual_rows_follow_encoder_and_restore_after_back() {
         .map(|id| Item::branch(id, "Program", CHILDREN))
         .collect();
     let mut storage = Storage::new();
-    let mut app = AppSession::<Consumer>::new(
-        &mut storage,
-        m,
-        liuli_settings::app_fonts(),
-        size,
-        InstantMs(0),
-        true,
-    )
-    .unwrap();
+    let mut app =
+        AppSession::<Consumer>::new(&mut storage, m, menu_fonts(), size, InstantMs(0), true)
+            .unwrap();
     let mut now = 0;
     for _ in 0..24 {
         step(&mut app, &mut now, RawInput::Adjust(1));
@@ -264,7 +264,7 @@ fn reorder_and_remove_use_item_identity() {
     let mut app = AppSession::<Consumer>::new(
         &mut storage,
         model(Length::Fill(1), MenuPresentation::Auto),
-        liuli_settings::app_fonts(),
+        menu_fonts(),
         Size::new(128, 64),
         InstantMs(0),
         true,
@@ -290,7 +290,7 @@ fn modal_and_empty_branch_return_to_their_own_trigger() {
     let mut app = AppSession::<Consumer>::new(
         &mut storage,
         m,
-        liuli_settings::app_fonts(),
+        menu_fonts(),
         Size::new(128, 64),
         InstantMs(0),
         true,
@@ -359,7 +359,7 @@ fn bottom_of_a_nested_list_keeps_its_offset_while_its_child_is_open() {
     let mut app = AppSession::<Consumer>::new(
         &mut storage,
         m,
-        liuli_settings::app_fonts(),
+        menu_fonts(),
         Size::new(128, 64),
         InstantMs(0),
         true,

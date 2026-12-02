@@ -1112,8 +1112,15 @@ impl ImeDict for StaticPinyinDict {
                 return (0, false, query.len());
             }
         }
-        let mut plen = query.len().saturating_sub(1);
-        while plen >= 1 {
+        let mut plen = query.len();
+        while plen > 0 {
+            plen -= 1;
+            while plen > 0 && !query.is_char_boundary(plen) {
+                plen -= 1;
+            }
+            if plen == 0 {
+                break;
+            }
             let sub = &query[..plen];
             let (sn, smore) = self.exact_only_query(sub, t9, offset, out);
             if sn > 0 {
@@ -1125,7 +1132,6 @@ impl ImeDict for StaticPinyinDict {
                     return (0, false, plen);
                 }
             }
-            plen -= 1;
         }
         (0, false, query.len())
     }

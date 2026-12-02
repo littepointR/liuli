@@ -707,8 +707,8 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                     PaintCmd::Overlay { .. }
                         | PaintCmd::RoundedOverlay { .. }
                         | PaintCmd::Group { .. }
-                ) && (matches!(c, PaintCmd::PathEdges { .. } | PaintCmd::Empty) || {
-                    let cb = c.bounds().intersect(clip);
+                ) && (matches!(c, PaintCmd::Empty) || {
+                    let cb = c.bounds();
                     cb.is_empty() || rect_contains(full_area, cb)
                 })
             }) {
@@ -845,24 +845,49 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                     end_row += 1;
                 }
                 let row_h = end_row - row;
-                let w_off = (y0 - band_rect.y) as usize * band_rect.w as usize;
-                let w_len = row_h as usize * band_rect.w as usize;
-                let mut sub_target = BandTarget::new::<()>(
-                    &mut target.words_mut()[w_off..w_off + w_len],
-                    Rect::new(band_rect.x, y0, band_rect.w, row_h),
-                )
-                .expect("band row slice");
-                sub_target.set_local_gradient_phase(true);
-                replayed += paint_flat(
-                    &mut sub_target,
-                    cmds,
-                    resources,
-                    blend,
-                    accel,
-                    text_source,
-                    next + 1..group_end,
-                    clear,
-                )?;
+                if area.x == band_rect.x && area.w == band_rect.w {
+                    let w_off = (y0 - band_rect.y) as usize * band_rect.w as usize;
+                    let w_len = row_h as usize * band_rect.w as usize;
+                    let mut sub_target = BandTarget::new::<()>(
+                        &mut target.words_mut()[w_off..w_off + w_len],
+                        Rect::new(band_rect.x, y0, band_rect.w, row_h),
+                    )
+                    .expect("band row slice");
+                    sub_target.set_local_gradient_phase(true);
+                    replayed += paint_flat(
+                        &mut sub_target,
+                        cmds,
+                        resources,
+                        blend,
+                        accel,
+                        text_source,
+                        next + 1..group_end,
+                        clear,
+                    )?;
+                } else {
+                    for ry in 0..row_h {
+                        let y = y0.saturating_add_unsigned(ry);
+                        let w_off = (y - band_rect.y) as usize * band_rect.w as usize
+                            + (area.x - band_rect.x) as usize;
+                        let w_len = area.w as usize;
+                        let mut sub_target = BandTarget::new::<()>(
+                            &mut target.words_mut()[w_off..w_off + w_len],
+                            Rect::new(area.x, y, area.w, 1),
+                        )
+                        .expect("band row slice");
+                        sub_target.set_local_gradient_phase(true);
+                        replayed += paint_flat(
+                            &mut sub_target,
+                            cmds,
+                            resources,
+                            blend,
+                            accel,
+                            text_source,
+                            next + 1..group_end,
+                            clear,
+                        )?;
+                    }
+                }
                 row = end_row;
                 continue;
             }

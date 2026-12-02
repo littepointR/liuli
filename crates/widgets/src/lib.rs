@@ -1158,7 +1158,8 @@ mod tests {
 
     use super::*;
 
-    const TEST_LF4: &[u8] = liuli_settings::SETTINGS_LF4_BYTES;
+    const TEST_LF4: &[u8] = include_bytes!("../tests/assets/settings.lf4");
+    const TEST_SMALL12_LF4: &[u8] = include_bytes!("../tests/assets/small12.lf4");
 
     #[test]
     fn component_parts_propagate_via_themed_ui_without_wasting_default_slots() {
@@ -1621,7 +1622,7 @@ mod tests {
         }
 
         let font = Lf4Font::from_bytes(TEST_LF4).unwrap();
-        let small = liuli_settings::small12_font();
+        let small = Lf4Font::from_bytes(TEST_SMALL12_LF4).unwrap();
         let screen_rect = Rect::new(0, 0, 320, 240);
         let mut storage = Storage::new();
         let mut engine = Engine::<ImeTestApp>::new_in_place_with_fonts(
@@ -2170,7 +2171,7 @@ mod tests {
         let mut anims = liuli::core::time::AnimPool::new();
         let mut dmg = DamageSet::new();
         let screen = Rect::new(0, 0, 320, 480);
-        let lf4 = liuli_settings::SETTINGS_LF4_BYTES;
+        let lf4 = TEST_LF4;
         let fonts = liuli::text::FontSet::single(liuli::text::Lf4Font::from_bytes(lf4).unwrap());
         liuli::core::reconcile::reconcile_into(
             &draft,
@@ -2762,5 +2763,17 @@ mod tests {
         engine.try_advance(InstantMs(420), false).unwrap();
         assert!(!engine.model().presence.is_mounted());
         assert!(engine.active_tree().node_by_key(Key(10)).is_none());
+    }
+
+    #[test]
+    fn static_pinyin_dict_query_with_prefix_handles_multibyte_utf8_safely() {
+        let mut out = [""; 4];
+        assert_eq!(
+            DEFAULT_PINYIN_DICT.query_with_prefix("中文", false, 0, &mut out),
+            (0, false, "中文".len())
+        );
+        let (n, _more, matched) =
+            DEFAULT_PINYIN_DICT.query_with_prefix("nihao中文", false, 0, &mut out);
+        assert!(n > 0 && matched <= "nihao".len());
     }
 }

@@ -1938,3 +1938,99 @@ fn six_new_engine_seams_radial_morph_proximity_edge_pan_and_scaled_layer() {
         );
     }
 }
+
+#[test]
+fn modal_with_isolating_layer_dims_pixels_outside_modal_bounds() {
+    use liuli::core::effects::{Layer, SurfaceStyle};
+
+    struct ModalScrimApp;
+    impl App for ModalScrimApp {
+        type Model = bool;
+        type Msg = ();
+        fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+            None
+        }
+        fn view(open: &Self::Model) -> impl Scene {
+            let open = *open;
+            layout(
+                Key(1),
+                NodeProps {
+                    width: Length::Px(120),
+                    height: Length::Px(80),
+                    bg: Some(Rgb565::new(30, 60, 30)),
+                    ..NodeProps::new()
+                },
+                move |ui| {
+                    if open {
+                        ui.modal(
+                            Key(2),
+                            NodeProps {
+                                width: Length::Px(40),
+                                height: Length::Px(30),
+                                bg: Some(Rgb565::new(0, 0, 0)),
+                                overlay_color: Rgb565::new(0, 0, 0),
+                                overlay_alpha: 8,
+                                ..NodeProps::new()
+                            },
+                            |_| Ok(()),
+                        )?;
+                        ui.decorate(
+                            Key(2),
+                            SurfaceStyle {
+                                layer: Some(Layer {
+                                    opacity: 12,
+                                    ..Layer::OPAQUE
+                                }),
+                                ..SurfaceStyle::FLAT
+                            },
+                        )?;
+                        ui.set_offset(Key(2), 40, 25)?;
+                    }
+                    Ok(())
+                },
+            )
+        }
+    }
+
+    let font = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+    let mut s_plain = Storage::new();
+    let mut e_plain = Engine::<ModalScrimApp>::new_in_place(
+        &mut s_plain,
+        false,
+        font,
+        Rect::new(0, 0, 120, 80),
+        InstantMs(0),
+    )
+    .unwrap();
+    let mut t_plain = VecTarget::new(120, 80);
+    let mut scratch = vec![0u16; 120 * 16];
+    e_plain.present_sync(&mut t_plain, &mut scratch).unwrap();
+
+    let mut s_modal = Storage::new();
+    let mut e_modal = Engine::<ModalScrimApp>::new_in_place(
+        &mut s_modal,
+        true,
+        font,
+        Rect::new(0, 0, 120, 80),
+        InstantMs(0),
+    )
+    .unwrap();
+    let mut t_modal = VecTarget::new(120, 80);
+    e_modal.present_sync(&mut t_modal, &mut scratch).unwrap();
+
+    let mr = e_modal
+        .active_tree()
+        .node_by_key(Key(2))
+        .unwrap()
+        .layout_rect;
+    assert!(mr.w == 40 && mr.h == 30 && mr.x > 0 && mr.y > 0);
+    // Corner pixel at (2, 2) is outside centered modal bounds and must still be dimmed by scrim.
+    assert_ne!(
+        t_modal.fb[2 * 120 + 2],
+        t_plain.fb[2 * 120 + 2],
+        "modal fullscreen scrim must dim pixels outside isolating modal layer"
+    );
+}

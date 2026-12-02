@@ -12,6 +12,18 @@ pub(crate) fn push_bytes(buf: &mut [u8], pos: &mut usize, bytes: &[u8]) {
     }
 }
 
+#[inline]
+pub(crate) fn push_str_utf8(buf: &mut [u8], pos: &mut usize, s: &str) {
+    let mut take = s.len().min(buf.len().saturating_sub(*pos));
+    while take > 0 && !s.is_char_boundary(take) {
+        take -= 1;
+    }
+    if take > 0 {
+        buf[*pos..*pos + take].copy_from_slice(&s.as_bytes()[..take]);
+        *pos += take;
+    }
+}
+
 pub(crate) fn push_u32_dec(buf: &mut [u8], pos: &mut usize, mut val: u32, min_digits: usize) {
     let mut tmp = [0u8; 12];
     let mut len = 0usize;
@@ -43,7 +55,7 @@ pub fn format_fixed_decimal<'a>(
     suffix: &str,
 ) -> &'a str {
     let mut pos = 0usize;
-    push_bytes(out, &mut pos, prefix.as_bytes());
+    push_str_utf8(out, &mut pos, prefix);
     let neg = value < 0;
     let abs_val = value.unsigned_abs();
     if neg {
@@ -63,7 +75,7 @@ pub fn format_fixed_decimal<'a>(
         push_bytes(out, &mut pos, b".");
         push_u32_dec(out, &mut pos, frac, usize::from(dec));
     }
-    push_bytes(out, &mut pos, suffix.as_bytes());
+    push_str_utf8(out, &mut pos, suffix);
     core::str::from_utf8(&out[..pos]).unwrap_or("")
 }
 
@@ -1815,17 +1827,22 @@ pub fn paint_range_slider(
     for (idx, tx) in [(0u8, lx), (1u8, hx)] {
         let active = (paint_state.focused || paint_state.editing) && state.active_thumb == idx;
         let fill = if mono && !active { bg } else { props.fg };
-        let border = if active {
+        let mut border = if active {
             props.focus_color
         } else {
             props.accent
         };
+        let mut border_w = if active { 2 } else { 1 };
+        if !mono && crate::tokens::contrast_ratio_x10(fill, border) < 30 {
+            border = contrast_text_on(fill, bg, Rgb565::new(0, 0, 0));
+            border_w = 2;
+        }
         canvas.circle(
             Point::new(tx, cy),
             thumb_r,
             Some(fill),
             Some(border),
-            if active { 2 } else { 1 },
+            border_w,
         )?;
     }
     Ok(())

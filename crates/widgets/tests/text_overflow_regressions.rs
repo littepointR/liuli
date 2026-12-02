@@ -6,8 +6,8 @@ use liuli::render::mono::{MonoFont, MonoFrame};
 use liuli_sim::session::AppSession;
 use liuli_widgets::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
-const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/settings.lf4");
+const SMALL12_LF4: &[u8] = include_bytes!("assets/small12.lf4");
 
 fn fonts() -> FontSet<'static> {
     FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).expect("body")).with_slot(

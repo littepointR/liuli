@@ -10,8 +10,7 @@ liuli = { workspace = true, default-features = false }
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "misc-fixed"] }
-liuli-settings.workspace = true
-liuli-sim={version="=1.0.0",path="../../host/sim",default-features=false}
+liuli-sim = { path = "../../host/sim", default-features = false }
 
 [features]
 default = ["widget-behaviors"]

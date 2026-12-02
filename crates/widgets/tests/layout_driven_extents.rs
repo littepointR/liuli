@@ -1,8 +1,17 @@
 #![cfg(feature = "design-system")]
 
 use liuli::prelude::*;
-use liuli_settings::app_fonts;
 use liuli_sim::session::AppSession;
+
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/settings.lf4");
+const SMALL12_LF4: &[u8] = include_bytes!("assets/small12.lf4");
+
+fn app_fonts() -> FontSet<'static> {
+    FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).expect("body")).with_slot(
+        FontId::Small12,
+        Lf4Font::from_bytes(SMALL12_LF4).expect("small"),
+    )
+}
 use liuli_widgets::{
     BottomSheet, CalendarState, Control, DatePickerState, DialogKeys, DialogSpec,
     DurationPickerState, MultiLineState, NavigationDrawer, OverlayPresence, PaintDispatch,

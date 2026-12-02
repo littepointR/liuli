@@ -7,7 +7,7 @@ use liuli_widgets::{
     paint_pin_input, paint_weekday_repeat, pin_input, weekday_repeat, with_ink_ripple,
 };
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/settings.lf4");
 const WHITE: Rgb565 = Rgb565::new(31, 63, 31);
 const BLUE: Rgb565 = Rgb565::new(4, 24, 31);
 const RED: Rgb565 = Rgb565::new(31, 0, 0);

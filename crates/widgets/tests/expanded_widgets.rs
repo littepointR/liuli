@@ -6,7 +6,7 @@ use liuli::render::drivers::{DisplayCmdBus, Ssd1306};
 use liuli_sim::screen::MemoryScreen;
 use liuli_widgets::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/settings.lf4");
 
 fn fonts() -> FontSet<'static> {
     FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).expect("settings font"))
@@ -3676,4 +3676,24 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
         }
     ));
     assert!(rng_inh.high > 80);
+
+    // 6. Round 3: format_fixed_decimal preserves UTF-8 prefix/suffix on overflow, and
+    //    NavigationDrawer::handle_pointer honors inherited LayoutDir::Rtl (ev.rtl).
+    let mut dec_buf = [0u8; 10];
+    assert_eq!(
+        format_fixed_decimal(&mut dec_buf, 12345678, 0, "", "℃"),
+        "12345678"
+    );
+    let mut drawer_inh = NavigationDrawer::new(120, 600);
+    let r_drawer = drawer_inh.handle_pointer(
+        PointerEvent {
+            phase: PointerPhase::Move,
+            rtl: true,
+            local: Point::new(200, 100),
+            delta: Point::new(-60, 0),
+            size: Size::new(240, 240),
+        },
+        InstantMs(20),
+    );
+    assert!(r_drawer == Change::View && drawer_inh.current_open_permille() > 0);
 }

@@ -305,6 +305,24 @@ pub const fn filled_input_parts() -> WidgetPartStyle {
     WidgetPartStyle::new().with_painter(Some(&MD3_INPUT_PAINTER))
 }
 
+/// High-contrast MD3 slider part style (primary active track & thumb with contrasting border).
+#[inline]
+pub const fn slider_parts(scheme: Md3Scheme, variant: ThemeVariant) -> WidgetPartStyle {
+    if variant.is_dark() {
+        WidgetPartStyle::new()
+            .with_track_color(scheme.surface_container_highest)
+            .with_knob_color(scheme.primary)
+            .with_knob_border(scheme.on_primary, 2)
+            .with_focused_border(scheme.surface)
+    } else {
+        WidgetPartStyle::new()
+            .with_track_color(scheme.surface_container_highest)
+            .with_knob_color(scheme.on_primary)
+            .with_knob_border(scheme.primary, 2)
+            .with_focused_border(scheme.on_primary_container)
+    }
+}
+
 /// High-contrast MD3 toggle part style across Light & Dark tonal themes.
 #[inline]
 pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
@@ -375,6 +393,7 @@ pub fn theme(seed_rgb: Rgb565, variant: ThemeVariant, font: FontId) -> Theme {
     let parts = ComponentParts {
         rules: MD3_RULES,
         button: pill_button_parts(),
+        slider: slider_parts(scheme, variant),
         toggle: toggle_parts(variant),
         tab: tab_parts(scheme),
         text_input: filled_input_parts(),

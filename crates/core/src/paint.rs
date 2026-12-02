@@ -3742,6 +3742,19 @@ fn emit_commands_inner(
             #[cfg(not(feature = "surfaces"))]
             let eff_outline = sil.outline;
 
+            if crate::capacity::MAX_MODALS > 0
+                && node.kind == NodeKind::Modal
+                && node.has_active_scrim()
+            {
+                out.set_effect_error_key(Some(node.key));
+                out.push(PaintCmd::Overlay {
+                    rect: screen,
+                    clip: screen,
+                    color: node.props.overlay_color,
+                    alpha: node.props.overlay_alpha.min(15),
+                })?;
+                out.set_effect_error_key(None);
+            }
             #[cfg(feature = "layers")]
             let backdrop_end = out.count();
             group_at[top] = 0;
@@ -4422,17 +4435,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
         | NodeKind::TabBar
         | NodeKind::Wrap
         | NodeKind::CustomContainer => emit_box_bg_and_border(ctx, out),
-        NodeKind::Modal if crate::capacity::MAX_MODALS > 0 => {
-            if node.has_active_scrim() {
-                out.push(PaintCmd::Overlay {
-                    rect: ctx.screen,
-                    clip: ctx.screen,
-                    color: node.props.overlay_color,
-                    alpha: node.props.overlay_alpha.min(15),
-                })?;
-            }
-            emit_box_bg_and_border(ctx, out)
-        }
+        NodeKind::Modal if crate::capacity::MAX_MODALS > 0 => emit_box_bg_and_border(ctx, out),
         NodeKind::Modal => Ok(()),
         NodeKind::Label => {
             emit_box_bg_and_border(ctx, out)?;

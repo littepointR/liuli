@@ -1082,11 +1082,8 @@ impl NavigationDrawer {
     /// dragging the open/closing panel) and release onto `[0, 1000]` permille with 1:1 finger tracking.
     pub fn handle_pointer(&mut self, ev: PointerEvent, now: InstantMs) -> Change {
         let ref_w = self.sync_drag_panel_width(ev.size);
-        let dir_sign = if self.side.is_right(self.is_rtl) {
-            -1
-        } else {
-            1
-        };
+        let eff_rtl = self.is_rtl || ev.rtl;
+        let dir_sign = if self.side.is_right(eff_rtl) { -1 } else { 1 };
         let signed_dx = ev.delta.x.saturating_mul(dir_sign);
         match ev.phase {
             PointerPhase::Down => {

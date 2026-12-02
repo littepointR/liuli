@@ -470,6 +470,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         self.storage.clock.advance_to(now)?;
         self.fonts = fonts;
+        let active_t_idx = self.storage.active_tree_idx as usize;
+        self.storage.trees[active_t_idx].invalidate_text_measurements();
+        let mut mask = self.storage.trees[active_t_idx].occupied_mask;
+        while let Some(idx) = mask.pop_first() {
+            let node = &mut self.storage.trees[active_t_idx].nodes[idx];
+            node.dirty_measure = true;
+            node.dirty_paint = true;
+        }
+        self.commit_view_inner(now)
+            .map_err(TransactionError::Build)?;
         #[cfg(feature = "layers")]
         if let Some(layers) = self.storage.cmds[self.storage.active_cmd_idx as usize]
             .layers
@@ -481,16 +491,6 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 layer.backdrop.get_mut().clear = None;
             }
         }
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        self.storage.trees[active_t_idx].invalidate_text_measurements();
-        let mut mask = self.storage.trees[active_t_idx].occupied_mask;
-        while let Some(idx) = mask.pop_first() {
-            let node = &mut self.storage.trees[active_t_idx].nodes[idx];
-            node.dirty_measure = true;
-            node.dirty_paint = true;
-        }
-        self.commit_view_inner(now)
-            .map_err(TransactionError::Build)?;
         self.storage.damage.mark_full_screen(self.screen);
         Ok(())
     }
@@ -513,7 +513,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::Busy(()));
         }
         self.storage.clock.advance_to(now)?;
+        let prev_screen = self.screen;
         self.screen = next;
+        if let Err(err) = self.commit_view_inner(now) {
+            self.screen = prev_screen;
+            return Err(TransactionError::Build(err));
+        }
         #[cfg(feature = "layers")]
         if let Some(layers) = self.storage.cmds[self.storage.active_cmd_idx as usize]
             .layers
@@ -525,15 +530,6 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 layer.backdrop.get_mut().clear = None;
             }
         }
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let mut mask = self.storage.trees[active_t_idx].occupied_mask;
-        while let Some(idx) = mask.pop_first() {
-            let node = &mut self.storage.trees[active_t_idx].nodes[idx];
-            node.dirty_measure = true;
-            node.dirty_paint = true;
-        }
-        self.commit_view_inner(now)
-            .map_err(TransactionError::Build)?;
         self.storage.damage.mark_full_screen(self.screen);
         Ok(true)
     }
@@ -3340,5 +3336,36 @@ mod tests {
         assert_eq!(err, TransactionError::Build(BuildError::Commands));
         assert_eq!(engine.custom_anim_value(Key(20), 0), None);
         assert!(engine.damage().is_empty());
+    }
+
+    #[test]
+    fn resize_restores_previous_screen_and_allows_retry_on_build_error() {
+        let font = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+        let initial = Rect::new(0, 0, 120, 60);
+        let target = liuli_core::geometry::Size::new(240, 120);
+        let mut storage = Storage::new();
+        let mut engine = Engine::<RollApp>::new_in_place(
+            &mut storage,
+            RollModel {
+                checked: false,
+                fail_paint: false,
+            },
+            font,
+            initial,
+            InstantMs(0),
+        )
+        .unwrap();
+
+        engine.try_with_model(|m| m.fail_paint = true).unwrap();
+        let err = engine.resize(target, InstantMs(10)).unwrap_err();
+        assert_eq!(err, TransactionError::Build(BuildError::Commands));
+        assert_eq!(engine.screen(), initial);
+
+        engine.try_with_model(|m| m.fail_paint = false).unwrap();
+        assert_eq!(engine.resize(target, InstantMs(20)), Ok(true));
+        assert_eq!(
+            engine.screen(),
+            Rect::new(0, 0, target.width, target.height)
+        );
     }
 }

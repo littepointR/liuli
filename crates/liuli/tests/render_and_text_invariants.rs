@@ -897,3 +897,49 @@ fn combining_mark_ignores_letter_spacing_and_start_ellipsis_keeps_diacritic() {
     .unwrap();
     assert!(!suffix_glyphs.contains(&('\u{0301}' as u32)));
 }
+
+#[cfg(feature = "surfaces")]
+#[test]
+fn mask_group_row_direct_never_leaks_wider_child_horizontally() {
+    use liuli::core::composition::{Mask, SurfaceComposition};
+
+    const COMP: SurfaceComposition = SurfaceComposition {
+        mask: Mask::Opaque,
+        clip_content: false,
+        ..SurfaceComposition::DEFAULT
+    };
+
+    let mut cmds = CommandList::new();
+    let fonts = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
+    let bg = Rgb565::new(0, 0, 0);
+    let fill = Rgb565::new(31, 0, 0);
+    let screen = Rect::new(0, 0, 32, 8);
+    cmds.push(PaintCmd::MaskGroup {
+        slot: 0,
+        rect: Rect::new(8, 0, 10, 8),
+        clip: Rect::new(8, 0, 10, 8),
+        composition: &COMP,
+        radius: 0,
+        end: 2,
+    })
+    .unwrap();
+    // Child fill spans wider than MaskGroup's rect (x = 0..32 vs x = 8..18).
+    cmds.push(PaintCmd::FillRect {
+        rect: Rect::new(0, 0, 32, 8),
+        clip: Rect::new(0, 0, 32, 8),
+        color: fill,
+    })
+    .unwrap();
+    let mut band = vec![rgb565_to_u16(bg); 32 * 8];
+    let mut target = BandTarget::new::<()>(&mut band, screen).unwrap();
+    render_band(&mut target, &cmds, &EmptyRes, &fonts);
+    for x in 0..8 {
+        assert_eq!(band[x], rgb565_to_u16(bg), "left pixel {x} leaked");
+    }
+    for x in 8..18 {
+        assert_eq!(band[x], rgb565_to_u16(fill), "inside pixel {x} missing");
+    }
+    for x in 18..32 {
+        assert_eq!(band[x], rgb565_to_u16(bg), "right pixel {x} leaked");
+    }
+}

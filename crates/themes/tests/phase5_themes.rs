@@ -750,6 +750,16 @@ fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob_and_showcase() {
             "MD3 {name} Dark slider knob contrast {} < 45",
             contrast_ratio_x10(dark.slider(50).fg, dark.surface)
         );
+        let dark_slider = dark.slider(50);
+        let knob_border = dark_slider
+            .parts
+            .knob_border_color()
+            .expect("MD3 dark slider sets high-contrast knob border");
+        assert!(
+            contrast_ratio_x10(knob_border, dark_slider.fg) >= 30
+                && contrast_ratio_x10(knob_border, dark_slider.accent) >= 30,
+            "MD3 {name} Dark slider knob border contrast insufficient"
+        );
     }
 
     // 3. ShowcaseModel regressions: ShowcasePage::Detail scene::capacity, Mono Dark snackbar OK contrast,
