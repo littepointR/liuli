@@ -15,6 +15,8 @@ liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = 
 liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false, optional = true }
 
 [features]
+default = ["ime-zh-font"]
+ime-zh-font = ["liuli-widgets/ime-zh-font"]
 desktop = ["dep:liuli-sim"]
 
 [[bin]]

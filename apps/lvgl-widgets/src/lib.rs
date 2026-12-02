@@ -13,10 +13,16 @@ use liuli_widgets::{
 };
 pub use pages::{BIRTHDAY, PROFILE_NAME, PROFILE_PASSWORD};
 
-pub fn fonts() -> FontSet<'static> {
-    FontSet::single(
-        Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).expect("bundled LF4 font"),
-    )
+const BODY16: Lf4Font<'static> = match Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")) {
+    Ok(font) => font,
+    Err(_) => panic!("invalid bundled primary font"),
+};
+
+pub const fn fonts() -> FontSet<'static> {
+    let set = FontSet::single(BODY16);
+    #[cfg(feature = "ime-zh-font")]
+    let set = set.with_fallback(liuli_widgets::ime::ZH_BODY16);
+    set
 }
 static AVATAR: Bitmap = Bitmap::from_asset(include_bytes!("../assets/avatar.l565")).unwrap();
 static CLOTHES: Bitmap = Bitmap::from_asset(include_bytes!("../assets/clothes.l565")).unwrap();

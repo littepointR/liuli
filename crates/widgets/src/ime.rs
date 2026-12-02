@@ -4,6 +4,16 @@ use liuli::text::Lf4Font;
 use crate::Theme;
 use crate::pinyin_dict::{DEFAULT_PHRASES, DEFAULT_SYLLABLES, PackedDictEntry};
 
+/// Noto Sans CJK SC 16 px subset covering the bundled IME character set.
+/// Add it with `FontSet::with_fallback` to keep a product's primary face.
+/// The 204,108-byte LF4 asset is shared with the IME example and lives in flash.
+#[cfg(feature = "ime-zh-font")]
+pub const ZH_BODY16: Lf4Font<'static> =
+    match Lf4Font::from_bytes(include_bytes!("../examples/assets/ime_body16.lf4")) {
+        Ok(font) => font,
+        Err(_) => panic!("invalid bundled Chinese IME font"),
+    };
+
 const TEXT_BOX_PAD_X: i32 = 8;
 use liuli::core::capacity::IME_DISPLAY_BYTES as MAX_DISPLAY_BYTES;
 const MAX_PREEDIT_BYTES: usize = liuli::core::capacity::IME_PREEDIT_BYTES;

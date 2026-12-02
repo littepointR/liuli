@@ -258,6 +258,8 @@ def package(output, fetch=False):
         installed = subprocess.check_output(["rustc", "--print", "target-libdir", "--target",
                                              "thumbv7em-none-eabihf"], text=True).strip()
         if any(Path(installed).glob("libcore-*.rlib")):
+            cargo("check", "--release", "--locked", "--offline", "--no-default-features",
+                  "--target", "thumbv7em-none-eabihf", cwd=comparison, env=env)
             cargo("build", "--release", "--locked", "--offline", "--features", "lvgl",
                   "--target", "thumbv7em-none-eabihf", cwd=qemu, env=env)
             # MSVC needs short paths for the Embassy host proc-macro import libraries.

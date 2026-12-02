@@ -172,3 +172,74 @@ fn physical_navigation_moves_text_ownership_and_rotary_operates_the_date_dialog(
         Some(liuli_lvgl_widgets::BIRTHDAY)
     );
 }
+
+/// Render one platform composition and commit in the real short-screen Profile,
+/// capturing only the editable field. Identical input timing also fixes caret phase.
+fn name_pixels(set: FontSet<'static>, committed: &str) -> Vec<u16> {
+    let size = Size::new(320, 240);
+    let mut storage = Box::new(Storage::new());
+    let mut model = Model::new(size);
+    model.name.editor = liuli_widgets::FixedTextEditor::new();
+    let mut t = InstantMs(0);
+    let mut session =
+        AppSession::<WidgetsApp>::new(&mut storage, model, set, size, t, true).unwrap();
+    reveal(&mut session, &mut t, PROFILE_NAME);
+    session.tap_key(&mut t, PROFILE_NAME, true).unwrap();
+    check_editor_above_keyboard(&session, PROFILE_NAME);
+    t.0 += 16;
+    session.text(t, TextInput::Compose("ni"), true).unwrap();
+    t.0 += 16;
+    session.text(t, TextInput::Commit(committed), true).unwrap();
+    assert_eq!(session.engine().model().name.editor.text(), committed);
+    assert!(session.engine().model().name.editor.preedit().is_empty());
+    let field = session
+        .engine()
+        .active_tree()
+        .node_by_key(PROFILE_NAME)
+        .unwrap()
+        .layout_rect;
+    #[cfg(feature = "ime-zh-font")]
+    if committed == "你"
+        && set == fonts()
+        && let Some(dir) = std::env::var_os("LIULI_WIDGET_FRAMES")
+    {
+        let dir = std::path::PathBuf::from(dir).join("320x240");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("profile-name-zh.png"), session.screen().to_png()).unwrap();
+    }
+    let screen = session.screen();
+    (field.y as u32..field.bottom64() as u32)
+        .flat_map(|y| (field.x as u32..field.right64() as u32).map(move |x| screen.pixel(x, y)))
+        .collect()
+}
+
+#[test]
+fn profile_uses_primary_latin_and_a_stable_missing_character_glyph() {
+    let primary = FontSet::single(*fonts().body16());
+    assert!(primary.body16().lookup_exact('E').is_some());
+    assert!(primary.body16().lookup_exact('龘').is_none());
+    assert_eq!(name_pixels(fonts(), "Elena"), name_pixels(primary, "Elena"));
+    assert_eq!(name_pixels(fonts(), "龘"), name_pixels(primary, "龘"));
+    assert_eq!(name_pixels(fonts(), "龘"), name_pixels(fonts(), "𰻞"));
+    #[cfg(not(feature = "ime-zh-font"))]
+    assert_eq!(name_pixels(fonts(), "你"), name_pixels(primary, "龘"));
+}
+
+#[cfg(feature = "ime-zh-font")]
+#[test]
+fn chinese_name_pixels_match_the_licensed_face_for_each_known_character() {
+    let face = liuli_widgets::ime::ZH_BODY16;
+    let missing = name_pixels(fonts(), "龘");
+    for sample in ["你", "张", "王", "李", "明"] {
+        let ch = sample.chars().next().unwrap();
+        assert!(fonts().body16().lookup_exact(ch).is_none());
+        assert!(face.lookup_exact(ch).is_some());
+        let actual = name_pixels(fonts(), sample);
+        let reference = name_pixels(FontSet::single(face), sample);
+        assert!(actual == reference, "{ch} must render the exact IME glyph");
+        assert!(
+            actual != missing,
+            "{ch} must be distinct from the missing glyph"
+        );
+    }
+}

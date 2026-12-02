@@ -8,6 +8,10 @@
 cargo run --release -p liuli-lvgl-widgets --features desktop
 ```
 
+姓名字段使用应用自带的英文字体。默认启用的 `ime-zh-font` 会在主字体缺字时查找 16 px 的 Noto Sans CJK SC 输入法子集。它包含 1,668 个字形，可显示“你”“张”“王”“李”“明”等字。两套字体都缺少的字显示为主字体的缺字符号，编辑器仍保存输入的原文。
+
+这个只读 LF4 子集占 204,108 字节。其他应用可单独启用 `liuli-widgets/ime-zh-font`，并调用 `FontSet::with_fallback(liuli_widgets::ime::ZH_BODY16)`。小容量配置可关闭演示应用的默认特性，例如桌面验证使用 `cargo run --release -p liuli-lvgl-widgets --no-default-features --features desktop`。对应的 SIL OFL 1.1 许可证和完整字符清单位于 `liuli-widgets` 发布包的 `examples/assets/FONT-LICENSE.txt` 和 `examples/assets/ime_charset.txt`。
+
 在仓库或解压后的 SDK 根目录运行 Cortex-M4 版，打开浏览器即可操作 320×240 的来宾画面。回放模式会保存 Profile、生日弹层、Analytics、营收组选中、仪表和 Shop 六个画面。
 
 ```sh

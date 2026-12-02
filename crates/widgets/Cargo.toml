@@ -13,6 +13,7 @@ liuli = { workspace = true, features = ["host-testing", "misc-fixed"] }
 liuli-sim = { path = "../../host/sim", default-features = false }
 
 [features]
+ime-zh-font = []
 default = ["widget-behaviors"]
 widget-behaviors = ["liuli/widget-behaviors"]
 menu = ["liuli/controlled-scroll"]
