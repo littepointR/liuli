@@ -1945,6 +1945,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 .focused_slot(&self.storage.trees[active_t_idx]),
             _ => None,
         };
+        #[cfg(liuli_repeat)]
+        let mut braked_moving_scroll = false;
         let cur_tree = &self.storage.trees[active_t_idx];
         if let Some(mut smask) = cur_tree.scroll_views.first().copied() {
             while let Some(idx) = smask.pop_first() {
@@ -1962,9 +1964,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     && let Some((controller, origin)) =
                         self.scroll
                             .controller::<A>(&mut self.model, node.id(idx as u16), node.key)
-                    && (interrupt || controller.offset().saturating_add(origin) != node.scroll_y)
                 {
-                    controller.set_offset(node.scroll_y - origin);
+                    #[cfg(liuli_repeat)]
+                    if interrupt && controller.is_active() {
+                        braked_moving_scroll = true;
+                    }
+                    if interrupt || controller.offset().saturating_add(origin) != node.scroll_y {
+                        controller.set_offset(node.scroll_y - origin);
+                    }
                 }
             }
         }
@@ -1990,6 +1997,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         && is_interactive_leaf_or_row(&cur_tree.nodes[tid.slot() as usize])
                         && (cur_tree.nodes[tid.slot() as usize].props.repeatable()
                             || cur_tree.nodes[tid.slot() as usize].props.long_press())
+                        && !(braked_moving_scroll
+                            && cur_tree.nodes[tid.slot() as usize].props.long_press()
+                            && !cur_tree.nodes[tid.slot() as usize].props.repeatable())
                     {
                         self.storage.repeat = RepeatState {
                             source: RepeatSource::Pointer,

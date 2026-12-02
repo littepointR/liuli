@@ -63,7 +63,7 @@ fn paint_model(_m: &Model, k: Key, props: &StoredProps, _ps: PaintState, canvas:
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `GaugeSpec` / `gauge` / `paint_gauge` | `270°` 定点 `sin_cos_q12` 指针仪表 | `min`/`max`/`value`/`ticks`/`diameter`/`label` |
-| `meter` | 自完备极简数值条/指示表 | `range` 与 `value`，自动响应单色继承 |
+| `meter` / `meter_component` | 自完备极简数值条/指示表 | `range` 与 `value`，自动响应单色继承；含声明式组件封装 |
 | `paint_segmented_arc_gauge` | 分段告警阈值弧形仪表 | 设定 `warn_from`、`danger_from` 与标签文字，自动读取 `canvas.is_monochrome()` |
 | `ThemedUi::progress_bar` / `progress_bar` / `progress_bar_styled` | `0..=100` 百分比进度条 | 可注入自定义前后景配色 |
 | `ThemedUi::spinner` / `spinner` / `paint_spinner` | 毫秒时间驱动加载圈 | 建议注册 `App::animation_paints_only` 配 `state_motion(MotionState::Value)` |

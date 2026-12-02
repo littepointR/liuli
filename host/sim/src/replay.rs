@@ -682,7 +682,7 @@ fn check_expectation(
         "toast" => {
             let actual = match session.engine() {
                 SimEngine::Settings(_) => "none",
-                SimEngine::Terminal(e) => e.model().toast.map(|t| t.text).unwrap_or("none"),
+                SimEngine::Terminal(e) => e.model().toast.current().unwrap_or("none"),
             };
             if actual != expected {
                 return Err(format!(

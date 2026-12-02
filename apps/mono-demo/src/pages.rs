@@ -811,7 +811,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             )?;
             if m.nav_sub == 0 {
                 crate::with_nav_menu(m.progress_val, m.variant, |menu| {
-                    content.show(menu.component(&m.menu, t))
+                    content.show(m.menu.view(menu, t))
                 })?;
             } else {
                 page_scroll(content, t, |col| {

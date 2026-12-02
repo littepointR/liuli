@@ -886,7 +886,6 @@ pub fn roller(
     let cur = state.selected.min(max_idx.max(0) as usize) as i16;
     let cur_str = state.options.get(cur as usize).copied().unwrap_or("");
     let text = ui.text_dyn(cur_str)?;
-    let (target_milli, ring_count) = state.resolved_milli();
     ui.custom(
         key,
         NodeProps {
@@ -910,7 +909,12 @@ pub fn roller(
         },
     )?;
     ui.set_custom_rev(key, state.revision())?;
-    ui.set_custom_target(key, 0, target_milli, ring_count, state.is_dragging())
+    #[cfg(feature = "widget-behaviors")]
+    {
+        let (target_milli, ring_count) = state.resolved_milli();
+        ui.set_custom_target(key, 0, target_milli, ring_count, state.is_dragging())?;
+    }
+    Ok(())
 }
 
 /// Draw a roller's previous/current/next rows and center selection highlight bar.

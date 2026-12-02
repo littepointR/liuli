@@ -17,6 +17,7 @@ VECTORS = false
 
 [dependencies]
 liuli.workspace = true
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", default-features = false }
 
 [[example]]
 name = "settings-capacity"

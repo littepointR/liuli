@@ -201,10 +201,15 @@ fn main() -> ! {
         let input_changed = prev_held != now_held || ev.is_some();
 
         let wake = engine.wakeup(now);
+        let wake_due = match wake {
+            NextWakeup::Now => wall >= next_frame,
+            NextWakeup::At(target) => now >= target && wall >= next_frame,
+            NextWakeup::OnEvent => false,
+        };
         let due = if cfg!(feature = "diagnostics") && step_trigger {
             true
         } else {
-            force || input_changed || (wall >= next_frame && !matches!(wake, NextWakeup::OnEvent))
+            force || input_changed || wake_due
         };
 
         if bus_probed && !pending && due {

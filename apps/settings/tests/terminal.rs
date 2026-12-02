@@ -188,7 +188,7 @@ fn terminal_three_pages_memory_restore_toast_and_diagnostics_loop_free() {
         .dispatch(RawInput::Activate, InstantMs(180), false)
         .unwrap();
     assert!(!engine.model().settings.reset_modal_open);
-    assert!(engine.model().toast.is_some());
+    assert!(engine.model().toast.current().is_some());
     assert_eq!(engine.focus().focused_key(), Some(tk::SET_BTN_RESET));
     engine.present_sync(&mut target, &mut scratch).unwrap();
 
@@ -256,7 +256,7 @@ fn terminal_three_pages_memory_restore_toast_and_diagnostics_loop_free() {
             .advance(InstantMs(180 + TOAST_DURATION_MS), false)
             .unwrap()
     );
-    assert!(engine.model().toast.is_none());
+    assert!(engine.model().toast.current().is_none());
     engine.present_sync(&mut target, &mut scratch).unwrap();
     assert_eq!(
         engine.next_wakeup(InstantMs(2000), false),
@@ -278,10 +278,31 @@ fn terminal_three_pages_memory_restore_toast_and_diagnostics_loop_free() {
         .message(TerminalMsg::RefreshDiagnostics, InstantMs(2010), false)
         .unwrap();
     engine.present_sync(&mut target, &mut scratch).unwrap();
-    assert!(engine.model().toast.is_some());
+    assert!(engine.model().toast.current().is_some());
     assert_eq!(
         engine.next_wakeup(InstantMs(2010), false),
         NextWakeup::At(InstantMs(2010 + TOAST_DURATION_MS))
+    );
+
+    // Real TabBar/Tab & Modeless Toast overlay contract checks
+    let tab_bar_node = engine.active_tree().node_by_key(tk::TAB_BAR).unwrap();
+    assert_eq!(tab_bar_node.kind, NodeKind::TabBar);
+    assert_eq!(
+        engine
+            .active_tree()
+            .node_by_key(tk::TAB_DIAGNOSTICS)
+            .unwrap()
+            .kind,
+        NodeKind::Tab
+    );
+    assert_eq!(
+        engine
+            .active_tree()
+            .node_by_key(tk::TOAST_LAYER)
+            .unwrap()
+            .props
+            .overlay_policy(),
+        OverlayPolicy::Modeless
     );
 
     // Back from Diagnostics returns to Dashboard and restores saved focus + scroll!

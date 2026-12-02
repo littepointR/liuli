@@ -2,9 +2,10 @@
 #![forbid(unsafe_code)]
 use liuli::component::{Component, Either, container, leaf, text_leaf};
 use liuli::prelude::*;
-use liuli_widgets::{Navigator, Theme, VirtualRows, paint_meter};
+use liuli_widgets::{DialogKeys, DialogOutcome, Navigator, Theme, VirtualRows};
 const LIST: Key = Key(10);
 const METER: Key = Key(20);
+const CONFIRM_KEYS: DialogKeys = DialogKeys::new([Key(30), Key(31), Key(32), Key(33)]);
 const FIRST: u32 = 100;
 const COUNT: u32 = 1000;
 const ROW: u16 = 32;
@@ -77,12 +78,13 @@ fn controls<const MAX_VIEWPORT: u16>(
                 t.scroll_policy(ScrollPolicy::FREE),
                 move |id| {
                     text_leaf(Key(FIRST + id), NodeKind::Button, move |buf| {
-                        Ok(NodeProps {
-                            text: buf.format(format_args!("告警 {:04}", id + 1))?,
-                            long_press: true,
-                            swipeable: true,
-                            ..t.control()
-                        })
+                        Ok(t.control()
+                            .text(buf.format(format_args!("告警 {:04}", id + 1))?)
+                            .input(InputSpec {
+                                long_press: true,
+                                swipeable: true,
+                                ..InputSpec::TRIGGER
+                            }))
                     })
                 },
             ),
@@ -99,14 +101,7 @@ fn controls<const MAX_VIEWPORT: u16>(
                         ..NodeProps::new()
                     })
                 }),
-                leaf(METER, NodeKind::Custom, move || NodeProps {
-                    value,
-                    height: Length::Px(12),
-                    width: Length::Fill(1),
-                    bg: Some(t.surface),
-                    accent: t.accent,
-                    ..NodeProps::new()
-                }),
+                liuli_widgets::meter_component(METER, 0..=100, value, t),
                 if edit {
                     Either::First((
                         liuli_widgets::numeric_control(Key(5), 0..=100, value, 1, t),
@@ -131,7 +126,7 @@ fn controls<const MAX_VIEWPORT: u16>(
         ),
         m.confirm.then(|| {
             liuli_widgets::dialog_component(
-                liuli_widgets::DialogKeys::new([Key(30), Key(31), Key(32), Key(33)]),
+                CONFIRM_KEYS,
                 liuli_widgets::DialogSpec::confirm("确认", "取消"),
                 t,
             )
@@ -190,13 +185,18 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
         scene(Key(1), fill(theme), controls::<MAX_VIEWPORT>(m, theme))
     }
     fn on_action(_: &Model, a: UiAction) -> Option<Msg> {
+        if let Some(out) = CONFIRM_KEYS.resolve(a) {
+            return Some(match out {
+                DialogOutcome::Confirm => Msg::Save,
+                DialogOutcome::Cancel => Msg::Back,
+            });
+        }
         Some(match (a.key.0, a.kind) {
-            (_, ActionKind::Dismiss) | (8 | 33, ActionKind::Activate) => Msg::Back,
+            (_, ActionKind::Dismiss) | (8, ActionKind::Activate) => Msg::Back,
             (5, ActionKind::SetValue(v)) => Msg::Adjust(v),
             (3, ActionKind::Activate) => Msg::Theme,
             (6, ActionKind::Activate) => Msg::Ask,
             (7, ActionKind::Activate) => Msg::Edit,
-            (32, ActionKind::Activate) => Msg::Save,
             (
                 k,
                 ActionKind::Activate
@@ -206,16 +206,6 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
             ) if (FIRST..FIRST + COUNT).contains(&k) => Msg::Open(k - FIRST),
             _ => return None,
         })
-    }
-    fn paint_custom(
-        key: Key,
-        p: &StoredProps,
-        canvas: &mut WidgetCanvas<'_>,
-    ) -> Result<(), BuildError> {
-        if key == METER {
-            paint_meter(p, canvas)?;
-        }
-        Ok(())
     }
     fn on_scroll(_: &Model, key: Key, y: i32) -> Option<Msg> {
         (key == LIST).then_some(Msg::Scroll(y))

@@ -530,7 +530,7 @@ fn terminal_three_page_full_lifecycle_performs_zero_heap_allocations() {
         engine
             .try_dispatch(RawInput::Activate, InstantMs(now_ms), false)
             .map_err(|_| "confirm reset")?;
-        if engine.model().toast.is_none() {
+        if engine.model().toast.current().is_none() {
             return Err("expected toast after reset");
         }
         let _ = engine
@@ -542,7 +542,7 @@ fn terminal_three_page_full_lifecycle_performs_zero_heap_allocations() {
         let _ = engine
             .try_advance(InstantMs(now_ms), false)
             .map_err(|_| "expire toast")?;
-        if engine.model().toast.is_some() {
+        if engine.model().toast.current().is_some() {
             return Err("expected toast expired");
         }
 

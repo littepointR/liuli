@@ -538,6 +538,33 @@ pub fn meter(
     )
 }
 
+/// Declarative [`liuli::component::Component`] counterpart of [`meter`].
+#[track_caller]
+pub fn meter_component(
+    key: Key,
+    range: core::ops::RangeInclusive<i16>,
+    value: i16,
+    theme: &Theme,
+) -> impl liuli::component::Component {
+    let theme = *theme;
+    liuli::component::text_leaf(key, NodeKind::Custom, move |_| {
+        let (min, max) = range.into_inner();
+        if min > max {
+            return Err(BuildError::InvalidRange);
+        }
+        Ok(NodeProps::new()
+            .width(Length::Fill(1))
+            .height(Length::Px(u32::from(theme.density.progress_height.max(6))))
+            .bg(theme.surface_alt)
+            .accent(theme.accent)
+            .radius(theme.shape.radius_sm)
+            .geometry(&METER_GEOMETRY)
+            .monochrome(theme.is_monochrome())
+            .range(min, max, 1)
+            .value(value.clamp(min, max)))
+    })
+}
+
 /// A threshold meter rendered entirely through the public custom-widget API.
 pub fn paint_meter(props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     let sil = canvas.body_silhouette();
@@ -661,6 +688,7 @@ pub struct DialogKeys {
     pub panel: Key,
     pub title: Key,
     pub body: Key,
+    pub actions_row: Option<Key>,
     pub confirm: Key,
     pub cancel: Key,
 }
@@ -674,6 +702,7 @@ impl DialogKeys {
             panel: keys[1],
             title: Key(keys[1].0 ^ 0xD1A1_0001),
             body: Key(keys[1].0 ^ 0xD1A1_0002),
+            actions_row: None,
             confirm: keys[2],
             cancel: keys[3],
         }
@@ -689,6 +718,7 @@ impl DialogKeys {
             cancel: base.sub(3),
             title: base.sub(4),
             body: base.sub(5),
+            actions_row: None,
         }
     }
 
@@ -697,6 +727,13 @@ impl DialogKeys {
     pub const fn with_text_keys(mut self, title: Key, body: Key) -> Self {
         self.title = title;
         self.body = body;
+        self
+    }
+
+    /// Arrange `confirm` and `cancel` side-by-side inside a dedicated [`NodeKind::Row`] key.
+    #[inline]
+    pub const fn with_actions_row(mut self, row: Key) -> Self {
+        self.actions_row = Some(row);
         self
     }
 
@@ -724,6 +761,7 @@ pub struct DialogSpec {
     pub confirm: TextRef,
     pub cancel: Option<TextRef>,
     pub destructive: bool,
+    pub cancel_first: bool,
 }
 
 impl DialogSpec {
@@ -736,6 +774,7 @@ impl DialogSpec {
             confirm: confirm.into(),
             cancel: Some(cancel.into()),
             destructive: false,
+            cancel_first: false,
         }
     }
 
@@ -748,6 +787,7 @@ impl DialogSpec {
             confirm: confirm.into(),
             cancel: None,
             destructive: false,
+            cancel_first: false,
         }
     }
 
@@ -765,10 +805,18 @@ impl DialogSpec {
         self
     }
 
-    /// Mark the confirm button as destructive (`ButtonVariant::Danger`).
+    /// Mark the confirm button as destructive (`ButtonVariant::Danger`) and focus `cancel` first.
     #[inline]
     pub const fn destructive(mut self, destructive: bool) -> Self {
         self.destructive = destructive;
+        self.cancel_first = destructive;
+        self
+    }
+
+    /// Control whether `cancel` appears and focuses before `confirm`.
+    #[inline]
+    pub const fn cancel_first(mut self, cancel_first: bool) -> Self {
+        self.cancel_first = cancel_first;
         self
     }
 }
@@ -859,21 +907,51 @@ fn dialog_inner(
                         },
                     )?;
                 }
-                actions.button(
-                    keys.confirm,
-                    NodeProps {
-                        text: spec.confirm,
-                        ..confirm_props
-                    },
-                )?;
-                if let Some(cancel) = spec.cancel {
-                    actions.button(
-                        keys.cancel,
-                        NodeProps {
-                            text: cancel,
-                            ..theme.secondary_button()
-                        },
+                let emit_buttons =
+                    |container: &mut Children<'_, '_>, fill_row: bool| -> Result<(), BuildError> {
+                        let confirm_w = NodeProps {
+                            text: spec.confirm,
+                            width: if fill_row {
+                                Length::Fill(1)
+                            } else {
+                                confirm_props.width
+                            },
+                            ..confirm_props
+                        };
+                        if let Some(cancel) = spec.cancel {
+                            let cancel_base = theme.secondary_button();
+                            let cancel_w = NodeProps {
+                                text: cancel,
+                                width: if fill_row {
+                                    Length::Fill(1)
+                                } else {
+                                    cancel_base.width
+                                },
+                                ..cancel_base
+                            };
+                            if spec.cancel_first {
+                                container.button(keys.cancel, cancel_w)?;
+                                container.button(keys.confirm, confirm_w)
+                            } else {
+                                container.button(keys.confirm, confirm_w)?;
+                                container.button(keys.cancel, cancel_w)
+                            }
+                        } else {
+                            container.button(keys.confirm, confirm_w)
+                        }
+                    };
+                if let Some(row_key) = keys.actions_row {
+                    actions.row(
+                        row_key,
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(theme.spacing())
+                            .align_cross(Align::Stretch),
+                        |row| emit_buttons(row, true),
                     )?;
+                } else {
+                    emit_buttons(actions, false)?;
                 }
                 Ok(())
             })?;
@@ -933,6 +1011,54 @@ pub fn dialog_component(
     } else {
         theme.primary_button()
     };
+    let action_leaf = |key: Key, props: NodeProps| leaf(key, NodeKind::Button, move || props);
+    let action_leaves = move |fill_row: bool| {
+        let confirm_w = NodeProps {
+            text: spec.confirm,
+            width: if fill_row {
+                Length::Fill(1)
+            } else {
+                confirm_props.width
+            },
+            ..confirm_props
+        };
+        let cancel_base = theme.secondary_button();
+        if let Some(cancel) = spec.cancel {
+            let cancel_w = NodeProps {
+                text: cancel,
+                width: if fill_row {
+                    Length::Fill(1)
+                } else {
+                    cancel_base.width
+                },
+                ..cancel_base
+            };
+            let (k1, p1, k2, p2) = if spec.cancel_first {
+                (keys.cancel, cancel_w, keys.confirm, confirm_w)
+            } else {
+                (keys.confirm, confirm_w, keys.cancel, cancel_w)
+            };
+            liuli::component::Either::First((action_leaf(k1, p1), action_leaf(k2, p2)))
+        } else {
+            liuli::component::Either::Second(action_leaf(keys.confirm, confirm_w))
+        }
+    };
+    let actions_area = if let Some(row_key) = keys.actions_row {
+        liuli::component::Either::First(container(
+            row_key,
+            NodeKind::Row,
+            move || {
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .gap(theme.spacing())
+                    .align_cross(Align::Stretch)
+            },
+            action_leaves(true),
+        ))
+    } else {
+        liuli::component::Either::Second(action_leaves(false))
+    };
     container(
         keys.modal,
         NodeKind::Modal,
@@ -965,16 +1091,7 @@ pub fn dialog_component(
                         ..theme.paragraph()
                     })
                 }),
-                leaf(keys.confirm, NodeKind::Button, move || NodeProps {
-                    text: spec.confirm,
-                    ..confirm_props
-                }),
-                spec.cancel.map(|cancel| {
-                    leaf(keys.cancel, NodeKind::Button, move || NodeProps {
-                        text: cancel,
-                        ..theme.secondary_button()
-                    })
-                }),
+                actions_area,
             ),
         ),
     )
@@ -1261,6 +1378,7 @@ mod tests {
                 false,
             )
             .unwrap();
+        #[cfg(feature = "widget-behaviors")]
         assert_eq!(engine.model().knob, 50);
 
         let bx = badge_btn_rect.x + 20;
@@ -1288,15 +1406,19 @@ mod tests {
         assert_eq!(LAST_BADGE_HITS.load(Ordering::Relaxed), 1);
 
         engine.present_sync(&mut mem, &mut scratch).unwrap();
-        let non_bg = (knob_rect.y..knob_rect.y + knob_rect.h as i32)
-            .flat_map(|y| {
-                (knob_rect.x..knob_rect.x + knob_rect.w as i32).map(move |x| (x as u32, y as u32))
-            })
-            .filter(|&(x, y)| {
-                mem.pixel(x, y) != liuli::core::geometry::rgb565_to_u16(Theme::DARK.background)
-            })
-            .count();
-        assert!(non_bg > 50);
+        #[cfg(feature = "widget-behaviors")]
+        {
+            let non_bg = (knob_rect.y..knob_rect.y + knob_rect.h as i32)
+                .flat_map(|y| {
+                    (knob_rect.x..knob_rect.x + knob_rect.w as i32)
+                        .map(move |x| (x as u32, y as u32))
+                })
+                .filter(|&(x, y)| {
+                    mem.pixel(x, y) != liuli::core::geometry::rgb565_to_u16(Theme::DARK.background)
+                })
+                .count();
+            assert!(non_bg > 50);
+        }
     }
 
     #[test]

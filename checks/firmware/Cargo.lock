@@ -92,6 +92,7 @@ name = "liuli-settings"
 version = "1.0.0"
 dependencies = [
  "liuli",
+ "liuli-widgets",
 ]
 
 [[package]]
@@ -99,6 +100,13 @@ name = "liuli-text"
 version = "1.0.0"
 dependencies = [
  "liuli-core",
+]
+
+[[package]]
+name = "liuli-widgets"
+version = "1.0.0"
+dependencies = [
+ "liuli",
 ]
 
 [[package]]

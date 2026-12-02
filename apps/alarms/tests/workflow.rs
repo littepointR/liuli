@@ -271,3 +271,102 @@ fn rotary_navigation_crosses_materialized_window() {
     assert!(app.engine().model().offset > 650);
     assert!(app.engine().focus().focused_key().unwrap().0 > 140);
 }
+
+#[test]
+fn brake_touch_on_moving_virtual_list_never_fires_false_long_press() {
+    let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();
+    let mut storage = Storage::new();
+    let mut app = AppSession::<AlarmApp<LIST_VIEWPORT>>::new(
+        &mut storage,
+        Model::new(536),
+        FontSet::single(font),
+        Size::new(240, 536),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let id = PointerId(1);
+    let pos = Point::new(120, 240);
+    app.step(
+        InstantMs(10),
+        Some(RawInput::PointerDown {
+            id,
+            pos: Point::new(120, 400),
+        }),
+        true,
+    )
+    .unwrap();
+    app.step(
+        InstantMs(26),
+        Some(RawInput::PointerMove {
+            id,
+            pos: Point::new(120, 340),
+        }),
+        true,
+    )
+    .unwrap();
+    app.step(
+        InstantMs(42),
+        Some(RawInput::PointerMove {
+            id,
+            pos: Point::new(120, 260),
+        }),
+        true,
+    )
+    .unwrap();
+    app.step(
+        InstantMs(46),
+        Some(RawInput::PointerUp {
+            id,
+            pos: Point::new(120, 250),
+        }),
+        true,
+    )
+    .unwrap();
+    app.step(InstantMs(62), None, true).unwrap();
+    assert!(app.engine().model().offset > 150);
+    assert_ne!(app.engine().wakeup(InstantMs(62)), NextWakeup::OnEvent);
+
+    // Braking an actively scrolling list and holding for 900ms must NOT trigger LongPress.
+    app.step(InstantMs(70), Some(RawInput::PointerDown { id, pos }), true)
+        .unwrap();
+    let braked_offset = app.engine().model().offset;
+    app.step(InstantMs(980), None, true).unwrap();
+    assert_eq!(app.engine().model().routes.current(), Page::List);
+    assert_eq!(app.engine().model().offset, braked_offset);
+
+    // Dragging slightly to avoid a tap, then pausing >120ms before lifting leaves the list stationary on Page::List.
+    app.step(
+        InstantMs(990),
+        Some(RawInput::PointerMove {
+            id,
+            pos: Point::new(120, 210),
+        }),
+        true,
+    )
+    .unwrap();
+    app.step(
+        InstantMs(1120),
+        Some(RawInput::PointerUp {
+            id,
+            pos: Point::new(120, 210),
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(app.engine().wakeup(InstantMs(1120)), NextWakeup::OnEvent);
+    assert_eq!(app.engine().model().routes.current(), Page::List);
+
+    // Pressing and holding 900ms on the now-stationary row DOES fire LongPress and open Page::Detail.
+    app.step(
+        InstantMs(1150),
+        Some(RawInput::PointerDown { id, pos }),
+        true,
+    )
+    .unwrap();
+    app.step(InstantMs(2060), None, true).unwrap();
+    assert!(matches!(
+        app.engine().model().routes.current(),
+        Page::Detail(_)
+    ));
+}

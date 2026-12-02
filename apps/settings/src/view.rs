@@ -55,6 +55,15 @@ pub mod keys {
     pub const BTN_CONFIRM: Key = Key(106);
 }
 
+const MODAL_DIALOG_KEYS: liuli_widgets::DialogKeys = liuli_widgets::DialogKeys::new([
+    keys::MODAL,
+    keys::MODAL_CARD,
+    keys::BTN_CONFIRM,
+    keys::BTN_CANCEL,
+])
+.with_text_keys(keys::MODAL_TITLE, keys::MODAL_BODY)
+.with_actions_row(keys::MODAL_BTNS);
+
 pub struct SettingsApp;
 
 impl SettingsApp {
@@ -141,11 +150,10 @@ impl App for SettingsApp {
             (keys::BTN_RESET | keys::ROW_RESET, ActionKind::Activate) => {
                 Some(SettingsMsg::OpenResetModal)
             }
-            (keys::BTN_CANCEL, ActionKind::Activate) | (keys::MODAL, ActionKind::Dismiss) => {
-                Some(SettingsMsg::CancelReset)
-            }
-            (keys::BTN_CONFIRM, ActionKind::Activate) => Some(SettingsMsg::ConfirmReset),
-            _ => None,
+            _ => MODAL_DIALOG_KEYS.resolve(event).map(|out| match out {
+                liuli_widgets::DialogOutcome::Confirm => SettingsMsg::ConfirmReset,
+                liuli_widgets::DialogOutcome::Cancel => SettingsMsg::CancelReset,
+            }),
         }
     }
 
@@ -339,77 +347,16 @@ impl App for SettingsApp {
 
                 // 4. Optional Modal
                 if ui.optional(model.reset_modal_open) {
-                    let mut modal_p = NodeProps::new();
-                    modal_p.width = Length::Fill(1);
-                    modal_p.height = Length::Fill(1);
-                    modal_p.overlay_color = t.overlay;
-                    modal_p.overlay_alpha = 9;
-                    ui.modal(keys::MODAL, modal_p, |ui| {
-                        let modal_w = ui.viewport_size().width.saturating_sub(24).clamp(120, 252);
-                        let mut card_p = NodeProps::new();
-                        card_p.width = Length::Px(modal_w);
-                        card_p.height = Length::Content;
-                        card_p.padding = EdgeInsets::all(14);
-                        card_p.gap = 8;
-                        card_p.align_cross = Align::Stretch;
-                        card_p.bg = Some(t.surface);
-                        card_p.border_color = Some(t.border);
-                        card_p.border_width = 1;
-                        card_p.radius = 10;
-                        ui.column(keys::MODAL_CARD, card_p, |ui| {
-                            let mut mt_p = NodeProps::new();
-                            mt_p.width = Length::Fill(1);
-                            mt_p.height = Length::Content;
-                            mt_p.fg = t.text;
-                            mt_p.text = TextRef::Static("恢复默认设置？");
-                            mt_p.max_lines = 1;
-                            ui.label(keys::MODAL_TITLE, mt_p)?;
-
-                            let mut mb_p = NodeProps::new();
-                            mb_p.width = Length::Fill(1);
-                            mb_p.height = Length::Content;
-                            mb_p.fg = t.text_muted;
-                            mb_p.text = TextRef::Static("将恢复出厂默认值。");
-                            mb_p.max_lines = 2;
-                            ui.label(keys::MODAL_BODY, mb_p)?;
-
-                            let mut btn_row = NodeProps::new();
-                            btn_row.width = Length::Fill(1);
-                            btn_row.height = Length::Px(40);
-                            btn_row.padding = EdgeInsets::all(4);
-                            btn_row.gap = 10;
-                            btn_row.align_cross = Align::Stretch;
-                            ui.row(keys::MODAL_BTNS, btn_row, |ui| {
-                                let mut cancel_p = t.control();
-                                cancel_p.width = Length::Fill(1);
-                                cancel_p.height = Length::Px(32);
-                                cancel_p.padding = EdgeInsets::symmetric(8, 4);
-                                cancel_p.bg = Some(t.surface_alt);
-                                cancel_p.border_color = Some(t.border);
-                                cancel_p.border_width = 1;
-                                cancel_p.radius = 6;
-                                cancel_p.fg = t.text;
-                                cancel_p.accent = t.surface_alt;
-                                cancel_p.text = TextRef::Static("取消");
-                                cancel_p.max_lines = 1;
-                                cancel_p.focusable = true;
-                                ui.button(keys::BTN_CANCEL, cancel_p)?;
-
-                                let mut confirm_p = t.control();
-                                confirm_p.width = Length::Fill(1);
-                                confirm_p.height = Length::Px(32);
-                                confirm_p.padding = EdgeInsets::symmetric(8, 4);
-                                confirm_p.bg = Some(t.danger);
-                                confirm_p.radius = 6;
-                                confirm_p.fg = t.on_accent;
-                                confirm_p.accent = t.danger;
-                                confirm_p.text = TextRef::Static("恢复");
-                                confirm_p.max_lines = 1;
-                                confirm_p.focusable = true;
-                                ui.button(keys::BTN_CONFIRM, confirm_p)
-                            })
-                        })
-                    })?;
+                    let wt = t.widget_theme();
+                    liuli_widgets::dialog(
+                        ui,
+                        MODAL_DIALOG_KEYS,
+                        liuli_widgets::DialogSpec::confirm("恢复", "取消")
+                            .with_title("恢复默认设置？")
+                            .with_body("将恢复出厂默认值。")
+                            .destructive(true),
+                        &wt,
+                    )?;
                 }
 
                 Ok(())

@@ -6,7 +6,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
-liuli = { workspace = true, features = ["widget-behaviors"] }
+liuli = { workspace = true }
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "misc-fixed"] }
@@ -14,6 +14,8 @@ liuli-settings.workspace = true
 liuli-sim={version="=1.0.0",path="../../host/sim",default-features=false}
 
 [features]
+default = ["widget-behaviors"]
+widget-behaviors = ["liuli/widget-behaviors"]
 menu = ["liuli/controlled-scroll"]
 menu-motion = ["menu"]
 mono = ["menu", "liuli/mono"]
@@ -21,5 +23,5 @@ flow-motion = ["mono"]
 flow-elevation = ["menu"]
 scene-planner = ["liuli/scene-planner"]
 surfaces = ["liuli/surfaces"]
-mono-design-system = ["liuli/mono-design-system", "menu-motion", "mono"]
+mono-design-system = ["widget-behaviors", "liuli/mono-design-system", "menu-motion", "mono"]
 design-system = ["mono-design-system", "surfaces"]

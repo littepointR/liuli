@@ -1,4 +1,4 @@
-//! TIM7 owns the GT911 bus between discovery attempts. Only thread mode dispatches to the UI.
+//! TIM7 schedules GT911 polling; thread mode owns I2C reads and UI dispatch.
 #[cfg(not(feature = "frame-replay"))]
 use crate::touch::Touch;
 use core::cell::RefCell;
@@ -26,6 +26,8 @@ static QUEUE: Mutex<RefCell<TouchQueue<64>>> = Mutex::new(RefCell::new(TouchQueu
 static DEVICE: Mutex<RefCell<Option<Touch>>> = Mutex::new(RefCell::new(None));
 #[cfg(not(feature = "frame-replay"))]
 static ONLINE: AtomicBool = AtomicBool::new(false);
+#[cfg(not(feature = "frame-replay"))]
+static POLL_DUE: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "diagnostics")]
 #[cfg(not(feature = "frame-replay"))]
 static ERRORS: AtomicU32 = AtomicU32::new(0);
@@ -78,11 +80,15 @@ pub fn pop_due(cutoff: u32) -> Option<(u32, Event)> {
     interrupt::free(|cs| QUEUE.borrow(cs).borrow_mut().pop_due(cutoff))
 }
 pub fn pending() -> bool {
+    #[cfg(not(feature = "frame-replay"))]
+    poll_if_due();
     interrupt::free(|cs| !QUEUE.borrow(cs).borrow().is_empty())
 }
 #[cfg(feature = "embassy")]
 pub async fn wait() {
     core::future::poll_fn(|cx| {
+        #[cfg(not(feature = "frame-replay"))]
+        poll_if_due();
         interrupt::free(|cs| {
             if !QUEUE.borrow(cs).borrow().is_empty() {
                 core::task::Poll::Ready(())
@@ -102,7 +108,21 @@ extern "C" fn TIM7() {
         crate::frame_replay::sample_due(millis());
     }
     #[cfg(not(feature = "frame-replay"))]
-    poll_device();
+    {
+        POLL_DUE.store(true, Ordering::Release);
+        #[cfg(feature = "embassy")]
+        interrupt::free(|cs| {
+            if let Some(w) = WAITER.borrow(cs).take() {
+                w.wake();
+            }
+        });
+    }
+}
+#[cfg(not(feature = "frame-replay"))]
+fn poll_if_due() {
+    if POLL_DUE.swap(false, Ordering::AcqRel) {
+        poll_device();
+    }
 }
 #[cfg(not(feature = "frame-replay"))]
 fn poll_device() {
@@ -152,6 +172,7 @@ impl Contacts {
         cutoff: u32,
         now: InstantMs,
     ) -> Result<(), u32> {
+        poll_if_due();
         while let Some((ms, event)) = pop_due(cutoff) {
             let time = InstantMs(now.0.saturating_sub(u64::from(cutoff.wrapping_sub(ms))));
             self.dispatch(ui, event, time)?;

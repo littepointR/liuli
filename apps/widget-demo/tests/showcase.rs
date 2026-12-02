@@ -2671,6 +2671,18 @@ fn mono_1bit_profiles_u545_animations_compact_layout_and_menu_slide_replay() {
         assert_ne!(mid_pop, app.screen().words());
         assert_eq!(app.engine().wakeup(InstantMs(now)), NextWakeup::OnEvent);
 
+        // Moving focus via Nav after submenu pop and rebuilding via an unrelated state change preserves focus.
+        now += 16;
+        app.step(InstantMs(now), Some(RawInput::Nav(NavDir::Next)), true)
+            .unwrap();
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(10024)));
+        now += 16;
+        app.recover(InstantMs(now), |m| m.dark = !m.dark).unwrap();
+        assert_eq!(app.engine().focus().focused_key(), Some(Key(10024)));
+        assert_eq!(app.engine().model().menu.selected(), Some(2));
+        now += 16;
+        app.recover(InstantMs(now), |m| m.dark = !m.dark).unwrap();
+
         // 5. Switch to Mono1BitLight (Key 285): verify crisp 0xFFFF background and stage toggle/press.
         switch_tab(&mut app, &mut now, 12);
         let _ = ensure_visible(&mut app, &mut now, 200, 285);

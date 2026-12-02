@@ -302,7 +302,7 @@ fn build_menu(
         val,
     );
     with_menu(zh, val, model.menu_inverse, |menu| {
-        PAGE.mount(ui, &values, menu, &model.menu, t)
+        PAGE.mount(ui, &values, menu, &model.menu.state, t)
     })
 }
 

@@ -137,25 +137,48 @@ fn touch_decoders_and_xpt2046_calibration_decode_accurately() {
     assert_eq!(out[0], TouchPoint::new(3, Point::new(120, 240)));
     assert_eq!(out[1], TouchPoint::new(5, Point::new(300, 80)));
 
-    // FT3168 2 points (1 Contact + 1 Lift Up filtered)
+    // FT3168: Lift-Up in slot 0 does not block active slot 1, Reserved & duplicate IDs skipped,
+    // 3+ contacts decode up to out.len(), and bezel coordinates clamp cleanly.
     let ft_buf = [
         0x02, // TD_STATUS = 2
+        0x40,
+        0x10, // Lift up (event = 1) in slot 0 -> ignored
+        0x10,
+        0x10,
+        0,
+        0,
         0x80 | 0x01,
-        0x2C, // Contact, X = 300
+        0x2C, // Contact, X = 300 in slot 1 -> written
         0x20,
         0xC8, // ID = 2, Y = 200
         0,
         0,
-        0x40,
-        0x10, // Lift up (event = 1) -> ignored
-        0x10,
-        0x10,
-        0,
-        0,
     ];
-    let fn_cnt = Ft3168Decoder::decode(&ft_buf, &mut out);
+    let fn_cnt = Ft3168Decoder::decode(&ft_buf, &mut out[..1]);
     assert_eq!(fn_cnt, 1);
     assert_eq!(out[0], TouchPoint::new(2, Point::new(300, 200)));
+
+    let ft_multi_buf = [
+        0x03, // TD_STATUS = 3 contacts with Reserved + duplicate ID + bezel coords
+        0x00, 240, // Press Down, id=0, x=240 (bezel on 240px width)
+        0x02, 0x18, // id=0, y=536 (bezel on 536px height)
+        0, 0, 0xC0, 10, // event=3 (Reserved) -> ignored
+        0x10, 20, 0, 0, 0x80, 50, // Contact id=0 (duplicate of slot 0) -> skipped
+        0x00, 60, 0, 0, 0x80,
+        120, // Contact id=3, x=120, y=200 (fits 2nd output slot if decoded, or ignored if only 3 reported)
+        0x30, 200, 0, 0,
+    ];
+    let mut out2 = [TouchPoint::new(0, Point::new(0, 0)); 2];
+    let c3 = Ft3168Decoder::decode_clamped(&ft_multi_buf, 240, 536, &mut out2);
+    assert_eq!(c3, 1);
+    assert_eq!(out2[0], TouchPoint::new(0, Point::new(239, 535)));
+
+    let ft_three_valid = [
+        0x03, 0x00, 10, 0x00, 20, 0, 0, 0x80, 30, 0x10, 40, 0, 0, 0x80, 50, 0x20, 60, 0, 0,
+    ];
+    assert_eq!(Ft3168Decoder::decode(&ft_three_valid, &mut out2), 2);
+    assert_eq!(out2[0], TouchPoint::new(0, Point::new(10, 20)));
+    assert_eq!(out2[1], TouchPoint::new(1, Point::new(30, 40)));
 
     // CST816
     assert_eq!(Cst816Decoder::decode(&[0, 0, 0, 0, 0, 0]), None);

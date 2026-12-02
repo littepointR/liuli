@@ -16,7 +16,7 @@ use liuli::prelude::*;
 use liuli_widgets::{
     AnimatedSeries, BottomSheet, ButtonVariant, CalendarDate, ChartAxisSpec, CollapsingHeader,
     ColorMode, DatePickerState, DialogKeys, DialogSpec, DropdownState, EffectsConfig,
-    FixedTextEditor, ImeEvent, ImeState, InputMode, Ipv4InputState, MenuOutcome, MenuState,
+    FixedTextEditor, ImeEvent, ImeState, InputMode, Ipv4InputState, MenuController, MenuOutcome,
     MultiLineState, NavigationDrawer, OverlayPresence, OverscrollGlow, PageTransition,
     PullToRefresh, QrCode, QrEcc, RangeSliderState, RollerState, SpinBoxState, SwipeDismiss,
     TabLayout, TabPage, Tabs, Theme, TimeOfDay, TimePickerState, TransitionFrame, TransitionKind,
@@ -521,7 +521,7 @@ pub struct ShowcaseModel {
     pub vlist_jump: PageTransition,
     pub strip_physics: ScrollPhysics,
     pub coord_scroll_y: i32,
-    pub menu: MenuState<3>,
+    pub menu: MenuController<3>,
     pub menu_inverse: bool,
     pub collapsing: CollapsingHeader,
     pub scroll_anim: ScrollDemoAnim,
@@ -636,7 +636,7 @@ impl ShowcaseModel {
             vlist_jump: PageTransition::IDLE,
             strip_physics: ScrollPhysics::ZERO,
             coord_scroll_y: 0,
-            menu: MenuState::default(),
+            menu: MenuController::new(),
             menu_inverse: false,
             collapsing: CollapsingHeader::new(34, 68),
             scroll_anim: ScrollDemoAnim::new(),
@@ -2069,11 +2069,15 @@ impl App for ShowcaseApp {
             let val = model.level.clamp(0, 100) as u8;
             let theme = menu_theme(model.theme(), model.menu_inverse);
             liuli_menu_demo::with_menu(model.is_zh(), val, model.menu_inverse, |m| {
-                m.resolve_layout(&mut model.menu, theme, layout)
+                model.menu.resolve_layout(&m, theme, layout)
             })
         } else {
             false
         }
+    }
+
+    fn layout_committed(model: &mut Self::Model) {
+        model.menu.layout_committed();
     }
 
     fn local_back(model: &Self::Model, focus: Option<Key>) -> Option<Self::Msg> {
@@ -2083,11 +2087,7 @@ impl App for ShowcaseApp {
         if model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::Menu {
             let val = model.level.clamp(0, 100) as u8;
             return liuli_menu_demo::with_menu(false, val, model.menu_inverse, |m| {
-                m.can_back(&model.menu, focus)
-                    .then_some(ShowcaseMsg::Action(UiAction {
-                        key: m.back_key(),
-                        kind: ActionKind::Dismiss,
-                    }))
+                model.menu.local_back(&m, focus).map(ShowcaseMsg::Action)
             });
         }
         None
@@ -2380,7 +2380,7 @@ impl App for ShowcaseApp {
                 ShowcaseMsg::MenuOffset(key, y) => {
                     let val = model.level.clamp(0, 100) as u8;
                     liuli_menu_demo::with_menu(model.is_zh(), val, model.menu_inverse, |m| {
-                        m.scroll(&mut model.menu, key, y)
+                        model.menu.on_scroll(&m, key, y)
                     })
                 }
                 ShowcaseMsg::EditorText(changed) | ShowcaseMsg::ImeText(changed) => {
@@ -2879,7 +2879,7 @@ impl App for ShowcaseApp {
                                         model.is_zh(),
                                         val,
                                         model.menu_inverse,
-                                        |m| m.handle(&mut model.menu, ev, t, now),
+                                        |m| model.menu.on_action(&m, ev, t, now),
                                     );
                                     match res {
                                         MenuOutcome::Action(liuli_menu_demo::Setting::Level(v)) => {

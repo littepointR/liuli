@@ -15,7 +15,7 @@ pub use font::{
 pub use model::{SettingsModel, SettingsMsg};
 pub use terminal::{
     DiagnosticsSnapshot, PageId, PageMemory, SAMPLE_INTERVAL_MS, TOAST_DURATION_MS, TerminalApp,
-    TerminalModel, TerminalMsg, ToastState, terminal_keys,
+    TerminalModel, TerminalMsg, terminal_keys,
 };
 pub use theme::{DARK_THEME, LIGHT_THEME, Theme};
 pub use view::{SettingsApp, keys};

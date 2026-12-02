@@ -599,6 +599,7 @@ pub fn date_picker(
         },
     )?;
     ui.set_custom_rev(key, state.revision())?;
+    #[cfg(feature = "widget-behaviors")]
     for ch in 0..3u8 {
         let (target, ring, imm) = state.col_target_and_ring(usize::from(ch));
         ui.set_custom_target(key, ch, target, ring, imm)?;
@@ -1548,6 +1549,7 @@ pub fn time_picker(
         },
     )?;
     ui.set_custom_rev(key, state.revision())?;
+    #[cfg(feature = "widget-behaviors")]
     for ch in 0..state.field_count() {
         let (target, ring, imm) = state.col_target_and_ring(usize::from(ch));
         ui.set_custom_target(key, ch, target, ring, imm)?;
@@ -2069,6 +2071,7 @@ pub fn duration_picker_sized(
         },
     )?;
     ui.set_custom_rev(key, state.revision())?;
+    #[cfg(feature = "widget-behaviors")]
     for ch in 0..3u8 {
         let (target, ring, imm) = state.col_target_and_ring(usize::from(ch));
         ui.set_custom_target(key, ch, target, ring, imm)?;

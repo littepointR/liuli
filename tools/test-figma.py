@@ -111,11 +111,46 @@ def test_tokens_compile_lint_and_diff() -> None:
         fig_in.write_text(json.dumps(sample_figma_doc()), encoding="utf-8")
         run_cli("compile", "--input", str(fig_in), "--output", str(fig_out), "--fn-name", "build_dash")
         view_rs = fig_out.read_text(encoding="utf-8")
-        assert "pub fn build_dash(vb: &mut ViewBuilder<'_>)" in view_rs
+        assert "pub fn build_dash() -> impl Scene" in view_rs
         assert ".justify(Justify::SpaceBetween)" in view_rs
         assert ".align_cross(Align::Stretch)" in view_rs
-        assert "ui.label(Key(2)," in view_rs
-        assert "ui.button(Key(3)," in view_rs
+        assert "c2.label(Key(3)," in view_rs
+        assert "c2.button(Key(4)," in view_rs
+
+        crate_dir = d / "crate"
+        (crate_dir / "src").mkdir(parents=True, exist_ok=True)
+        (crate_dir / "Cargo.toml").write_text(
+            "\n".join([
+                "[package]",
+                'name = "liuli-figma-selftest"',
+                'version = "0.1.0"',
+                'edition = "2024"',
+                "",
+                "[dependencies]",
+                f'liuli = {{ path = "{(ROOT / "crates" / "liuli").as_posix()}", default-features = false }}',
+                f'liuli-widgets = {{ path = "{(ROOT / "crates" / "widgets").as_posix()}", default-features = false }}',
+                "",
+            ]),
+            encoding="utf-8",
+        )
+        (crate_dir / "src" / "tokens.rs").write_text(tok_rs, encoding="utf-8")
+        (crate_dir / "src" / "view.rs").write_text(view_rs, encoding="utf-8")
+        (crate_dir / "src" / "lib.rs").write_text(
+            "#![no_std]\npub mod tokens;\npub mod view;\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                "cargo",
+                "check",
+                "--offline",
+                "--manifest-path",
+                str(crate_dir / "Cargo.toml"),
+                "--target-dir",
+                str(ROOT / "target" / "tool-selftest"),
+            ],
+            check=True,
+        )
 
         # 3. Figma lint: passing doc vs low-contrast & node-overflow doc
         ok_lint = run_cli("lint", "--input", str(fig_in), "--json")

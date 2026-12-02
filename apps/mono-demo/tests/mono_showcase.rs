@@ -464,6 +464,29 @@ fn mono_demo_all_pages_widgets_b1_press_and_ssd1306_verify() {
     assert_eq!(app.engine().model().menu.depth(), 0);
     settle_all(&mut app, &mut t);
 
+    // Move focus to the next root menu item after popping, then trigger an unrelated UI rebuild.
+    step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Next)));
+    let expected_second_item = Key(KEY_NAV_MENU.0 + 24);
+    assert_eq!(
+        app.engine().focus().focused_key(),
+        Some(expected_second_item)
+    );
+    app.message(
+        InstantMs(t + 16),
+        liuli_mono_demo::MonoMsg::Action(UiAction {
+            key: liuli_mono_demo::KEY_CTL_INV,
+            kind: ActionKind::Activate,
+        }),
+        true,
+    )
+    .unwrap();
+    t += 16;
+    assert_eq!(
+        app.engine().focus().focused_key(),
+        Some(expected_second_item)
+    );
+    assert_eq!(app.engine().model().menu.selected(), Some(2));
+
     tap_key(&mut app, &mut t, KEY_NAV_OPEN_SHEET);
     settle_all(&mut app, &mut t);
     assert!(app.engine().model().sheet.open);

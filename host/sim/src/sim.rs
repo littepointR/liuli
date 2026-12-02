@@ -304,7 +304,7 @@ impl<'s> SimSession<'s> {
                     .node_by_key(m.active_page.scroll_key())
                     .map(|n| n.scroll_y)
                     .unwrap_or(0);
-                let toast_str = m.toast.map(|t| t.text).unwrap_or("");
+                let toast_str = m.toast.current().unwrap_or("");
                 format!(
                     "{{\"scenario\":\"terminal\",\"page\":\"{}\",\"frame_id\":{},\"last_completed_frame_id\":{},\"now_ms\":{},\"paused\":{},\"rate_x\":{},\"status\":\"{}\",\"brightness\":{},\"sound\":{},\"dark_theme\":{},\"live_monitoring\":{},\"temp_deci_c\":{},\"load_pct\":{},\"samples\":{},\"toast\":\"{}\",\"modal_open\":{},\"focus_key\":{},\"editing\":{},\"scroll_y\":{},\"wakeup\":\"{}\",\"measured_nodes\":{},\"bands\":{},\"pixels_sent\":{},\"commands_replayed\":{},\"last_bands\":{},\"last_pixels\":{},\"damage\":{},\"band_rects\":{}}}",
                     page_str,

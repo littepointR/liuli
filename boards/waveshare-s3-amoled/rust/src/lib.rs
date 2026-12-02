@@ -56,7 +56,7 @@ unsafe extern "C" {
     fn board_pixels(x: i32, y: i32, w: u32, h: u32, bytes: *const u16) -> i32;
     fn board_flush() -> i32;
     fn board_now_us() -> i64;
-    fn board_touch(points: *mut Contact) -> i32;
+    fn board_touch_raw(out: *mut u8) -> i32;
     #[cfg(any(feature = "benchmark", feature = "effects-benchmark"))]
     fn board_wait();
     fn board_wait_input(deadline_ms: u32, since_read_ms: u32, active: i32) -> i32;
@@ -110,18 +110,8 @@ impl DisplaySink for Display<'_> {
     }
 }
 
-#[derive(Copy, Clone, Default)]
-#[repr(C)]
-struct Contact {
-    x: i32,
-    y: i32,
-    id: u8,
-}
-impl Contact {
-    fn pos(self) -> Point {
-        Point::new(self.x, self.y)
-    }
-}
+use liuli::render::drivers::Ft3168Decoder;
+
 trait FrameGlyphs: liuli::text::FontProvider {
     fn start(&self) {}
     fn finish(&self) {}
@@ -246,12 +236,21 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
         wire: [w0, w1],
         slot: 0,
     };
-    let Ok(mut engine) = Engine::<BoardApp>::new_in_place_with_fonts(
+    let board_profile = if cfg!(all(
+        feature = "menu-replay",
+        not(any(feature = "benchmark", feature = "effects-benchmark"))
+    )) {
+        InputProfile::HYBRID
+    } else {
+        InputProfile::TOUCH_ONLY
+    };
+    let Ok(mut engine) = Engine::<BoardApp>::new_in_place_with_profile(
         storage,
         application::model(HEIGHT as u16),
         fonts,
         Rect::new(0, 0, WIDTH, HEIGHT),
         now,
+        board_profile,
     ) else {
         return -2;
     };
@@ -306,14 +305,13 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     loop {
         let start = unsafe { board_now_us() };
         let now = InstantMs((start / 1000 + clock_offset) as u64);
-        let mut points = [Contact::default(); 2];
+        let mut raw = [0u8; 13];
         let status = if read_touch {
             last_read = now;
-            unsafe { board_touch(points.as_mut_ptr()) }
+            unsafe { board_touch_raw(raw.as_mut_ptr()) }
         } else {
             0
         };
-        let count = status.clamp(0, 2) as usize;
         if (cfg!(feature = "input-trace") || engine.wakeup(now) == NextWakeup::Now)
             && engine.tick(now).is_err()
         {
@@ -322,9 +320,11 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
         #[cfg(feature = "input-trace")]
         trace.tick(now);
         let mut contacts = [TouchPoint::new(0, Point::zero()); 2];
-        for (dst, src) in contacts.iter_mut().zip(&points[..count]) {
-            *dst = TouchPoint::new(src.id, src.pos());
-        }
+        let count = if read_touch && status == 0 {
+            Ft3168Decoder::decode_clamped(&raw, WIDTH, HEIGHT, &mut contacts)
+        } else {
+            0
+        };
         let mut dispatch = |input| {
             let result = engine.handle_input(input, now);
             #[cfg(feature = "input-trace")]

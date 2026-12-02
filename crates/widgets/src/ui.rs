@@ -669,6 +669,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         self.ui.set_custom_rev(key, rev)
     }
 
+    #[cfg(feature = "widget-behaviors")]
     #[inline]
     pub fn set_custom_target(
         &mut self,

@@ -404,20 +404,52 @@ impl Ft3168Decoder {
         };
         let count = usize::from(status & 0x0F);
         let available = buf.len().saturating_sub(1) / Self::POINT_STRIDE;
-        let limit = count.min(available).min(out.len());
+        let limit = count.min(available);
         let mut written = 0usize;
+        let mut seen_ids = 0u16;
         for i in 0..limit {
+            if written >= out.len() {
+                break;
+            }
             let p = &buf[1 + i * Self::POINT_STRIDE..1 + (i + 1) * Self::POINT_STRIDE];
             let event = p[0] >> 6;
-            // 0 = Press Down, 2 = Contact; 1 = Lift Up (skip so TouchTracker emits PointerUp).
-            if event == 1 {
+            // 0 = Press Down, 2 = Contact; 1 = Lift Up, 3 = Reserved (skip so TouchTracker emits PointerUp).
+            if event == 1 || event == 3 {
                 continue;
             }
-            let x = i32::from((u16::from(p[0] & 0x0F) << 8) | u16::from(p[1]));
             let id = p[2] >> 4;
+            if id < 16 {
+                let bit = 1u16 << id;
+                if (seen_ids & bit) != 0 {
+                    continue;
+                }
+                seen_ids |= bit;
+            }
+            let x = i32::from((u16::from(p[0] & 0x0F) << 8) | u16::from(p[1]));
             let y = i32::from((u16::from(p[2] & 0x0F) << 8) | u16::from(p[3]));
             out[written] = TouchPoint::new(id, Point::new(x, y));
             written += 1;
+        }
+        written
+    }
+
+    /// Decode FT3168 touch points and clamp active panel bezel coordinates into `width x height`.
+    pub fn decode_clamped(buf: &[u8], width: u32, height: u32, out: &mut [TouchPoint]) -> usize {
+        let written = Self::decode(buf, out);
+        let max_x = width.saturating_sub(1).min(i32::MAX as u32) as i32;
+        let max_y = height.saturating_sub(1).min(i32::MAX as u32) as i32;
+        for pt in &mut out[..written] {
+            let x = if width > 0 {
+                pt.pos.x.clamp(0, max_x)
+            } else {
+                0
+            };
+            let y = if height > 0 {
+                pt.pos.y.clamp(0, max_y)
+            } else {
+                0
+            };
+            pt.pos = Point::new(x, y);
         }
         written
     }

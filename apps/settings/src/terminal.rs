@@ -43,6 +43,15 @@ impl PageId {
             Self::Diagnostics => terminal_keys::DIAG_SCROLL,
         }
     }
+
+    #[inline]
+    pub const fn tab_key(self) -> Key {
+        match self {
+            Self::Dashboard => terminal_keys::TAB_DASHBOARD,
+            Self::Settings => terminal_keys::TAB_SETTINGS,
+            Self::Diagnostics => terminal_keys::TAB_DIAGNOSTICS,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
@@ -59,12 +68,6 @@ pub struct DiagnosticsSnapshot {
     pub last_commands: u32,
     pub total_frames: u32,
     pub captured_at_ms: u64,
-}
-
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub struct ToastState {
-    pub text: &'static str,
-    pub expires_at: InstantMs,
 }
 
 pub mod terminal_keys {
@@ -186,10 +189,19 @@ pub struct TerminalModel {
     pub load_bias: i16,
     pub temp_history: SampleRing<32>,
     pub sample_seq: u64,
-    pub toast: Option<ToastState>,
+    pub toast: liuli_widgets::ToastController<&'static str>,
     pub latest_frame: DiagnosticsSnapshot,
     pub displayed_diag: DiagnosticsSnapshot,
 }
+
+const MODAL_DIALOG_KEYS: liuli_widgets::DialogKeys = liuli_widgets::DialogKeys::new([
+    terminal_keys::MODAL,
+    terminal_keys::MODAL_CARD,
+    terminal_keys::BTN_CONFIRM,
+    terminal_keys::BTN_CANCEL,
+])
+.with_text_keys(terminal_keys::MODAL_TITLE, terminal_keys::MODAL_BODY)
+.with_actions_row(terminal_keys::MODAL_BTNS);
 
 impl TerminalModel {
     pub fn new(now: InstantMs) -> Self {
@@ -206,7 +218,7 @@ impl TerminalModel {
             load_bias: 0,
             temp_history: history,
             sample_seq: 0,
-            toast: None,
+            toast: liuli_widgets::ToastController::instant(),
             latest_frame: DiagnosticsSnapshot::default(),
             displayed_diag: DiagnosticsSnapshot::default(),
         }
@@ -251,10 +263,7 @@ impl TerminalModel {
     }
 
     pub fn show_toast(&mut self, text: &'static str, now: InstantMs) {
-        self.toast = Some(ToastState {
-            text,
-            expires_at: now.saturating_add(TOAST_DURATION_MS),
-        });
+        self.toast.show(text, TOAST_DURATION_MS, now);
     }
 }
 
@@ -469,13 +478,19 @@ impl App for TerminalApp {
                     None
                 }
             }
-            (tk::MODAL, ActionKind::Dismiss) | (tk::BTN_CANCEL, ActionKind::Activate) => {
+            (tk::MODAL, ActionKind::Dismiss) => {
                 Some(TerminalMsg::Settings(SettingsMsg::CancelReset))
             }
-            (tk::BTN_CONFIRM, ActionKind::Activate) => {
-                Some(TerminalMsg::Settings(SettingsMsg::ConfirmReset))
+            _ if model.settings.reset_modal_open => {
+                MODAL_DIALOG_KEYS.resolve(event).map(|out| match out {
+                    liuli_widgets::DialogOutcome::Confirm => {
+                        TerminalMsg::Settings(SettingsMsg::ConfirmReset)
+                    }
+                    liuli_widgets::DialogOutcome::Cancel => {
+                        TerminalMsg::Settings(SettingsMsg::CancelReset)
+                    }
+                })
             }
-            _ if model.settings.reset_modal_open => None,
             (tk::TAB_DASHBOARD, ActionKind::Activate) => {
                 Some(TerminalMsg::SelectPage(PageId::Dashboard))
             }
@@ -524,7 +539,7 @@ impl App for TerminalApp {
         } else {
             None
         };
-        let toast_due = model.toast.map(|t| t.expires_at);
+        let toast_due = model.toast.deadline();
         match (sample_due, toast_due) {
             (Some(a), Some(b)) => Some(if a <= b { a } else { b }),
             (Some(a), None) => Some(a),
@@ -534,13 +549,7 @@ impl App for TerminalApp {
     }
 
     fn on_timer(model: &mut Self::Model, now: InstantMs) -> Change {
-        let mut changed = false;
-        if let Some(toast) = model.toast
-            && now >= toast.expires_at
-        {
-            model.toast = None;
-            changed = true;
-        }
+        let mut changed = model.toast.tick(now);
         if model.sample_tick(now) {
             changed = true;
         }
@@ -584,32 +593,38 @@ impl App for TerminalApp {
                     tab_bar_p.border_color = Some(t.border);
                     tab_bar_p.border_width = 1;
                     tab_bar_p.align_cross = Align::Center;
-                    ui.row(tk::TAB_BAR, tab_bar_p, |ui| {
-                        build_tab_btn(
-                            ui,
-                            tk::TAB_DASHBOARD,
-                            "仪表盘",
-                            IconKind::Gauge,
-                            model.active_page == PageId::Dashboard,
-                            t,
-                        )?;
-                        build_tab_btn(
-                            ui,
-                            tk::TAB_SETTINGS,
-                            "设置",
-                            IconKind::Sliders,
-                            model.active_page == PageId::Settings,
-                            t,
-                        )?;
-                        build_tab_btn(
-                            ui,
-                            tk::TAB_DIAGNOSTICS,
-                            "诊断",
-                            IconKind::Diagnostics,
-                            model.active_page == PageId::Diagnostics,
-                            t,
-                        )
-                    })?;
+                    tab_bar_p.focus_scope = FocusScope::GroupDeferredWrap;
+                    ui.tab_bar(
+                        tk::TAB_BAR,
+                        liuli::core::view::TabLayout::Columns(3),
+                        tab_bar_p,
+                        |ui| {
+                            build_tab_btn(
+                                ui,
+                                tk::TAB_DASHBOARD,
+                                "仪表盘",
+                                IconKind::Gauge,
+                                model.active_page == PageId::Dashboard,
+                                t,
+                            )?;
+                            build_tab_btn(
+                                ui,
+                                tk::TAB_SETTINGS,
+                                "设置",
+                                IconKind::Sliders,
+                                model.active_page == PageId::Settings,
+                                t,
+                            )?;
+                            build_tab_btn(
+                                ui,
+                                tk::TAB_DIAGNOSTICS,
+                                "诊断",
+                                IconKind::Diagnostics,
+                                model.active_page == PageId::Diagnostics,
+                                t,
+                            )
+                        },
+                    )?;
 
                     // 2. Active page content (186 px via Fill(1))
                     match ui.variant(
@@ -642,9 +657,10 @@ impl App for TerminalApp {
                     })
                 })?;
 
-                // 4. Optional non-focusable click-through Toast
-                if ui.optional(model.toast.is_some()) {
-                    let text = model.toast.map_or("", |toast| toast.text);
+                // 4. Optional non-focusable Modeless Toast overlay
+                if ui.optional(model.toast.current().is_some()) {
+                    let text = model.toast.current().unwrap_or("");
+                    let wt = t.widget_theme();
                     let mut layer_p = NodeProps::new();
                     layer_p.width = Length::Fill(1);
                     layer_p.height = Length::Fill(1);
@@ -654,105 +670,30 @@ impl App for TerminalApp {
                         bottom: 32,
                         left: 0,
                     };
-                    layer_p.justify = Justify::End;
-                    layer_p.align_cross = Align::Center;
-                    ui.column(tk::TOAST_LAYER, layer_p, |ui| {
+                    layer_p.stack_align = StackAlign::BottomCenter;
+                    ui.overlay(tk::TOAST_LAYER, OverlayPolicy::Modeless, layer_p, |ui| {
                         let mut box_p = NodeProps::new();
                         box_p.width = Length::Px(156);
-                        box_p.height = Length::Px(30);
-                        box_p.padding = EdgeInsets::symmetric(12, 5);
-                        box_p.bg = Some(t.accent);
-                        box_p.border_color = Some(t.border);
-                        box_p.border_width = 1;
-                        box_p.radius = 8;
-                        box_p.align_cross = Align::Center;
+                        box_p.height = Length::Content;
+                        box_p.align_cross = Align::Stretch;
                         ui.column(tk::TOAST_BOX, box_p, |ui| {
-                            let mut tl_p = NodeProps::new();
-                            tl_p.width = Length::Fill(1);
-                            tl_p.height = Length::Content;
-                            tl_p.fg = t.on_accent;
-                            tl_p.font = FontId::Body16;
-                            tl_p.text_align = TextAlign::Center;
-                            tl_p.text = TextRef::Static(text);
-                            tl_p.max_lines = 1;
-                            ui.label(tk::TOAST_LABEL, tl_p)
+                            liuli_widgets::toast(ui, tk::TOAST_LABEL, TextRef::Static(text), &wt)
                         })
                     })?;
                 }
 
                 // 5. Optional Confirm Reset Modal
                 if ui.optional(model.settings.reset_modal_open) {
-                    let mut modal_p = NodeProps::new();
-                    modal_p.width = Length::Fill(1);
-                    modal_p.height = Length::Fill(1);
-                    modal_p.overlay_color = t.overlay;
-                    modal_p.overlay_alpha = 9;
-                    ui.modal(tk::MODAL, modal_p, |ui| {
-                        let modal_w = ui.viewport_size().width.saturating_sub(24).clamp(120, 252);
-                        let mut card_p = NodeProps::new();
-                        card_p.width = Length::Px(modal_w);
-                        card_p.height = Length::Content;
-                        card_p.padding = EdgeInsets::all(14);
-                        card_p.gap = 8;
-                        card_p.align_cross = Align::Stretch;
-                        card_p.bg = Some(t.surface);
-                        card_p.border_color = Some(t.border);
-                        card_p.border_width = 1;
-                        card_p.radius = 10;
-                        ui.column(tk::MODAL_CARD, card_p, |ui| {
-                            let mut mt_p = NodeProps::new();
-                            mt_p.width = Length::Fill(1);
-                            mt_p.height = Length::Content;
-                            mt_p.fg = t.text;
-                            mt_p.text = TextRef::Static("恢复默认设置？");
-                            mt_p.max_lines = 1;
-                            ui.label(tk::MODAL_TITLE, mt_p)?;
-
-                            let mut mb_p = NodeProps::new();
-                            mb_p.width = Length::Fill(1);
-                            mb_p.height = Length::Content;
-                            mb_p.fg = t.text_muted;
-                            mb_p.text = TextRef::Static("将恢复出厂默认值。");
-                            mb_p.max_lines = 2;
-                            ui.label(tk::MODAL_BODY, mb_p)?;
-
-                            let mut btn_row = NodeProps::new();
-                            btn_row.width = Length::Fill(1);
-                            btn_row.height = Length::Px(40);
-                            btn_row.padding = EdgeInsets::all(4);
-                            btn_row.gap = 10;
-                            btn_row.align_cross = Align::Stretch;
-                            ui.row(tk::MODAL_BTNS, btn_row, |ui| {
-                                let mut cancel_p = t.control();
-                                cancel_p.width = Length::Fill(1);
-                                cancel_p.height = Length::Px(32);
-                                cancel_p.padding = EdgeInsets::symmetric(8, 4);
-                                cancel_p.bg = Some(t.surface_alt);
-                                cancel_p.border_color = Some(t.border);
-                                cancel_p.border_width = 1;
-                                cancel_p.radius = 6;
-                                cancel_p.fg = t.text;
-                                cancel_p.accent = t.surface_alt;
-                                cancel_p.text = TextRef::Static("取消");
-                                cancel_p.max_lines = 1;
-                                cancel_p.focusable = true;
-                                ui.button(tk::BTN_CANCEL, cancel_p)?;
-
-                                let mut confirm_p = t.control();
-                                confirm_p.width = Length::Fill(1);
-                                confirm_p.height = Length::Px(32);
-                                confirm_p.padding = EdgeInsets::symmetric(8, 4);
-                                confirm_p.bg = Some(t.danger);
-                                confirm_p.radius = 6;
-                                confirm_p.fg = t.on_accent;
-                                confirm_p.accent = t.danger;
-                                confirm_p.text = TextRef::Static("恢复");
-                                confirm_p.max_lines = 1;
-                                confirm_p.focusable = true;
-                                ui.button(tk::BTN_CONFIRM, confirm_p)
-                            })
-                        })
-                    })?;
+                    let wt = t.widget_theme();
+                    liuli_widgets::dialog(
+                        ui,
+                        MODAL_DIALOG_KEYS,
+                        liuli_widgets::DialogSpec::confirm("恢复", "取消")
+                            .with_title("恢复默认设置？")
+                            .with_body("将恢复出厂默认值。")
+                            .destructive(true),
+                        &wt,
+                    )?;
                 }
 
                 Ok(())
@@ -783,5 +724,7 @@ fn build_tab_btn(
     bp.text = TextRef::Static(label);
     bp.max_lines = 1;
     bp.focusable = true;
-    ui.button(key, bp)
+    bp.clickable = true;
+    bp.checked = active;
+    ui.leaf(key, NodeKind::Tab, bp)
 }

@@ -1,4 +1,5 @@
 #![no_std]
+use liuli::component::{Component, container, leaf};
 use liuli::prelude::*;
 use liuli_widgets::Theme;
 
@@ -14,10 +15,9 @@ impl App for Device {
         let theme = if *value { Theme::LIGHT } else { Theme::DARK };
         scene(
             Key(1),
-            NodeProps {
-                bg: Some(theme.background),
-                ..NodeProps::new()
-            },
+            NodeProps::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(theme.background),
             controls(theme),
         )
     }
@@ -26,9 +26,20 @@ impl App for Device {
     }
 }
 
-fn controls(theme: Theme) -> impl liuli::component::Component {
-    liuli::component::leaf(Key(2), NodeKind::Button, move || NodeProps {
-        text: TextRef::Static("Theme"),
-        ..theme.control()
-    })
+fn controls(theme: Theme) -> impl Component {
+    container(
+        Key(3),
+        NodeKind::Column,
+        move || {
+            NodeProps::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .padding(EdgeInsets::all(theme.spacing()))
+                .align_cross(Align::Center)
+                .justify(Justify::Center)
+        },
+        leaf(Key(2), NodeKind::Button, move || NodeProps {
+            text: TextRef::Static("Theme"),
+            ..theme.primary_button()
+        }),
+    )
 }

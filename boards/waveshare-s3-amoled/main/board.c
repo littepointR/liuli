@@ -209,35 +209,19 @@ int board_pixels(int x, int y, unsigned w, unsigned h, const uint16_t *pixels) {
   pending_active = (e == ESP_OK);
   return e;
 }
-typedef struct {
-  int32_t x, y;
-  uint8_t id;
-} board_contact_t;
-int board_touch(board_contact_t *points) {
-  uint8_t reg = 2, data[11];
-  if (i2c_master_transmit_receive(touch, &reg, 1, data, sizeof(data), 50) !=
-      ESP_OK)
-    return -1;
-  const unsigned count = data[0] & 15;
-  if (count > 2)
+int board_touch_raw(uint8_t out[13]) {
+  uint8_t reg = 2;
+  if (i2c_master_transmit_receive(touch, &reg, 1, out, 13, 50) != ESP_OK)
     return -1;
 #ifdef LIULI_DIAGNOSTICS
   static unsigned peak = 0;
+  const unsigned count = out[0] & 15;
   if (count > peak) {
     peak = count;
     ESP_LOGI("liuli", "touch_contacts_peak=%u", peak);
   }
 #endif
-  for (unsigned i = 0; i < count; i++) {
-    const uint8_t *pt = &data[1 + 6 * i];
-    points[i] = (board_contact_t){.x = ((pt[0] & 15) << 8) | pt[1],
-                                  .y = ((pt[2] & 15) << 8) | pt[3],
-                                  .id = pt[2] >> 4};
-    if (points[i].x >= 240 || points[i].y >= 536 ||
-        (i && points[0].id == points[i].id))
-      return -1;
-  }
-  return count;
+  return 0;
 }
 int board_sleep_cycle(void) {
   esp_err_t err = board_flush();

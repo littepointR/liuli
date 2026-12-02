@@ -739,7 +739,7 @@ impl<K: Copy + Eq> Animation for OverlaySlot<K> {
 }
 
 /// Timed ephemeral toast lifecycle combining show deadline + [`OverlayPresence`] enter/exit fade.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ToastController<T: Copy = TextRef> {
     payload: Option<T>,
     until: Option<InstantMs>,
@@ -760,6 +760,36 @@ impl<T: Copy> ToastController<T> {
             until: None,
             presence: OverlayPresence::IDLE,
         }
+    }
+
+    #[inline]
+    pub const fn instant() -> Self {
+        Self {
+            payload: None,
+            until: None,
+            presence: OverlayPresence::new(0, 0),
+        }
+    }
+
+    #[inline]
+    pub const fn deadline(&self) -> Option<InstantMs> {
+        self.until
+    }
+
+    pub fn tick(&mut self, now: InstantMs) -> bool {
+        let mut changed = false;
+        if let Some(deadline) = self.until
+            && now >= deadline
+        {
+            self.until = None;
+            self.presence.set_open(false, now);
+            changed = true;
+        }
+        changed |= self.presence.advance(now);
+        if !self.presence.is_mounted() && self.payload.take().is_some() {
+            changed = true;
+        }
+        changed
     }
 
     pub fn show(&mut self, payload: T, duration_ms: u64, now: InstantMs) {
@@ -807,19 +837,7 @@ impl<T: Copy> ToastController<T> {
 
 impl<T: Copy> Animation for ToastController<T> {
     fn advance(&mut self, now: InstantMs) -> bool {
-        let mut changed = false;
-        if let Some(deadline) = self.until
-            && now >= deadline
-        {
-            self.until = None;
-            self.presence.set_open(false, now);
-            changed = true;
-        }
-        changed |= self.presence.advance(now);
-        if !self.presence.is_mounted() && self.payload.take().is_some() {
-            changed = true;
-        }
-        changed
+        self.tick(now)
     }
 
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup {

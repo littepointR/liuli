@@ -32,6 +32,53 @@ impl Theme {
             ..NodeProps::new()
         }
     }
+
+    pub fn widget_theme(&self) -> liuli_widgets::Theme {
+        let dark = self.id != 0;
+        let base = if dark {
+            liuli_widgets::Theme::DARK
+        } else {
+            liuli_widgets::Theme::LIGHT
+        };
+        let colors = liuli_widgets::ColorScheme {
+            background: self.bg,
+            surface: self.surface,
+            surface_raised: self.header_bg,
+            surface_floating: self.surface,
+            surface_alt: self.surface_alt,
+            border: self.border,
+            border_strong: self.border,
+            text: self.text,
+            text_muted: self.text_muted,
+            text_disabled: self.text_muted,
+            accent: self.accent,
+            on_accent: self.on_accent,
+            danger: self.danger,
+            on_danger: self.on_accent,
+            success: self.accent,
+            warning: self.focus,
+            focus: self.focus,
+            overlay: self.overlay,
+            knob: self.knob,
+            is_dark: dark,
+            color_mode: liuli_widgets::ColorMode::FullColor,
+        };
+        let interaction = liuli_widgets::InteractionStyle {
+            focus: FocusRingStyle {
+                rounded: false,
+                ..FocusRingStyle::DEFAULT
+            },
+            modal_scrim_alpha: 9,
+            ..if dark {
+                liuli_widgets::InteractionStyle::DARK
+            } else {
+                liuli_widgets::InteractionStyle::LIGHT
+            }
+        };
+        base.with_colors(colors)
+            .with_interaction(interaction)
+            .with_effects(liuli_widgets::EffectsConfig::FLAT)
+    }
 }
 
 const fn rgb8(r: u8, g: u8, b: u8) -> Rgb565 {

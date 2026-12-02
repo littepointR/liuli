@@ -9,10 +9,10 @@ use liuli_themes::ThemeVariant;
 use liuli_widgets::{
     BottomSheet, CalendarDate, CalendarState, CollapsingHeader, DatePickerState, DropdownState,
     DurationPickerState, FixedTextEditor, HexInputState, ImeState, InputMode, Ipv4InputState, Menu,
-    MenuItem, MenuOutcome, MenuState, Motion, MultiLineState, NavigationDrawer, OverlayPresence,
-    OverscrollGlow, PinInputState, PullToRefresh, QrCode, QrEcc, RangeSliderState, RollerState,
-    SpinBoxState, SpringCursor, SwipeDismiss, Theme, TimeOfDay, TimePickerState, U545_BOUNCY_CURVE,
-    WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, soft_keyboard_on_pointer,
+    MenuController, MenuItem, MenuOutcome, Motion, MultiLineState, NavigationDrawer,
+    OverlayPresence, OverscrollGlow, PinInputState, PullToRefresh, QrCode, QrEcc, RangeSliderState,
+    RollerState, SpinBoxState, SpringCursor, SwipeDismiss, Theme, TimeOfDay, TimePickerState,
+    U545_BOUNCY_CURVE, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, soft_keyboard_on_pointer,
     text_box_on_pointer,
 };
 
@@ -414,7 +414,7 @@ pub struct MonoDemoModel {
 
     // NAV state (`0` = Hierarchical Menu, `1` = Overlays & HMI)
     pub nav_sub: u8,
-    pub menu: MenuState<3>,
+    pub menu: MenuController<3>,
     pub sheet: BottomSheet<3>,
     pub drawer: NavigationDrawer,
     pub toast: OverlayPresence,
@@ -510,7 +510,7 @@ impl MonoDemoModel {
             table_sel: Some(0),
 
             nav_sub: 0,
-            menu: MenuState::default(),
+            menu: MenuController::new(),
             sheet: BottomSheet::new([0, 42, 56], OverlayPolicy::LightDismiss),
             drawer: NavigationDrawer::new(88, 240),
             toast: OverlayPresence::IDLE,
@@ -635,7 +635,6 @@ pub enum MonoMsg {
     Pointer(Key, PointerEvent),
     FocusTab,
     CycleTab,
-    PopMenu,
     CloseSubOverlay,
 }
 
@@ -645,7 +644,7 @@ impl MonoDemoApp {
     fn handle_nav_action(m: &mut MonoDemoModel, act: UiAction, now: InstantMs) -> Change {
         let t = m.active_theme();
         let outcome = with_nav_menu(m.progress_val, m.variant, |menu| {
-            menu.handle(&mut m.menu, act, t, now)
+            m.menu.on_action(&menu, act, t, now)
         });
         match outcome {
             MenuOutcome::Action(NavAction::SetLevel(lvl)) => {
@@ -1050,10 +1049,14 @@ impl App for MonoDemoApp {
         if m.page == MonoPage::Nav && m.nav_sub == 0 {
             let t = m.active_theme();
             need_rebuild |= with_nav_menu(m.progress_val, m.variant, |menu| {
-                menu.resolve_layout(&mut m.menu, t, layout)
+                m.menu.resolve_layout(&menu, t, layout)
             });
         }
         need_rebuild
+    }
+
+    fn layout_committed(m: &mut Self::Model) {
+        m.menu.layout_committed();
     }
 
     fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
@@ -1095,7 +1098,7 @@ impl App for MonoDemoApp {
             m.sel_scroll_y = update.offset;
         } else if m.page == MonoPage::Nav && m.nav_sub == 0 {
             return with_nav_menu(m.progress_val, m.variant, |menu| {
-                menu.scroll(&mut m.menu, update.key, update.offset)
+                m.menu.on_scroll(&menu, update.key, update.offset)
             });
         }
         Change::Unchanged
@@ -1162,8 +1165,13 @@ impl App for MonoDemoApp {
         if m.page == MonoPage::Nav && (m.sheet.open || m.drawer.open || m.toast.is_open()) {
             return Some(MonoMsg::CloseSubOverlay);
         }
-        if m.page == MonoPage::Nav && m.nav_sub == 0 && m.menu.depth() > 0 {
-            return Some(MonoMsg::PopMenu);
+        if m.page == MonoPage::Nav
+            && m.nav_sub == 0
+            && let Some(act) = with_nav_menu(m.progress_val, m.variant, |menu| {
+                m.menu.local_back(&menu, focused)
+            })
+        {
+            return Some(MonoMsg::Action(act));
         }
         if focused.is_some_and(Self::is_tab_key) {
             Some(MonoMsg::CycleTab)
@@ -1185,17 +1193,6 @@ impl App for MonoDemoApp {
                 m.switch_page(next, now);
                 m.pending_focus = Some(next.tab_key());
                 Change::View
-            }
-            MonoMsg::PopMenu => {
-                let back_key = with_nav_menu(m.progress_val, m.variant, |menu| menu.back_key());
-                Self::handle_nav_action(
-                    m,
-                    UiAction {
-                        key: back_key,
-                        kind: ActionKind::Activate,
-                    },
-                    now,
-                )
             }
             MonoMsg::CloseSubOverlay => {
                 m.dropdown.open = false;

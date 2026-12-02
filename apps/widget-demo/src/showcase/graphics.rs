@@ -138,11 +138,9 @@ pub fn build(
                                             .padding(EdgeInsets::ZERO)
                                             .font(FontId::Small12)
                                             .text(TextRef::Static(if model.gfx_glass {
-                                                if zh { i18n::ZH_ENTRIES[32] } else { "Glass" }
-                                            } else if zh {
-                                                i18n::ZH_ENTRIES[33]
+                                                c.glass_label
                                             } else {
-                                                "Solid"
+                                                c.solid_label
                                             })),
                                     )
                                 },
