@@ -298,6 +298,10 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
     let mut copied = 0;
     let present = sink.present_cost();
     let y_align = sink.y_align().max(1);
+    let x_align = sink.x_align().max(1);
+    if x_align > 1 {
+        damage.align_x(x_align, screen);
+    }
     if y_align > 1 {
         damage.align_y(y_align, screen);
     }
@@ -332,6 +336,9 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
             Ok(true) => {
                 copied = to.area64().min(u64::from(u32::MAX)) as u32;
                 *damage = redraw;
+                if x_align > 1 {
+                    damage.align_x(x_align, screen);
+                }
                 if y_align > 1 {
                     damage.align_y(y_align, screen);
                 }

@@ -1,3 +1,5 @@
+#![cfg(feature = "gestures")]
+
 use liuli_core::{
     geometry::Point,
     input::{GesturePhase, PointerId, RawInput},
@@ -240,5 +242,66 @@ fn draining_swallows_new_contact_until_all_release_and_respects_slop_and_min_bas
             owner
         ),
         Delivery::Consume
+    ));
+}
+
+#[test]
+fn single_finger_tap_passes_and_five_contacts_drain_without_eviction() {
+    let owner = Some(NodeId::new(1, 1));
+    let mut single = TouchPair::default();
+    assert!(matches!(
+        single.feed(
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos: Point::new(10, 10)
+            },
+            owner
+        ),
+        Delivery::Pass
+    ));
+    assert!(matches!(
+        single.feed(
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos: Point::new(10, 10)
+            },
+            None
+        ),
+        Delivery::Pass
+    ));
+    assert_eq!(single.owner(), None);
+
+    let mut five = TouchPair::default();
+    for id in 0..5 {
+        let _ = five.feed(
+            RawInput::PointerDown {
+                id: PointerId(id),
+                pos: Point::new(i32::from(id) * 10, 0),
+            },
+            owner,
+        );
+    }
+    let _ = five.cancel();
+    for id in 0..5 {
+        assert!(matches!(
+            five.feed(
+                RawInput::PointerUp {
+                    id: PointerId(id),
+                    pos: Point::zero()
+                },
+                None
+            ),
+            Delivery::Consume
+        ));
+    }
+    assert!(matches!(
+        five.feed(
+            RawInput::PointerDown {
+                id: PointerId(9),
+                pos: Point::new(4, 4)
+            },
+            owner
+        ),
+        Delivery::Pass
     ));
 }

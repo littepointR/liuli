@@ -1291,14 +1291,21 @@ impl<B: DisplayCmdBus> Ssd1680<B> {
     }
 
     pub fn set_ram_window(&mut self, rect: Rect) -> Result<(), B::Error> {
-        if rect.is_empty() {
+        let vis = rect.intersect(Rect::new(
+            0,
+            0,
+            u32::from(self.width),
+            u32::from(self.height),
+        ));
+        if vis.is_empty() {
             return Ok(());
         }
-        let x_start_byte = (rect.x.max(0) as u16) / 8;
-        let x_end_byte = (((rect.x.max(0) as u32 + rect.w).saturating_sub(1)) / 8) as u16;
+        let x0 = vis.x as u16;
+        let x_start_byte = x0 / 8;
+        let x_end_byte = ((u32::from(x0) + vis.w).saturating_sub(1) / 8) as u16;
         let x_end_byte = x_end_byte.max(x_start_byte);
-        let y0 = rect.y.max(0) as u16;
-        let y1 = y0.saturating_add(rect.h.saturating_sub(1).min(u32::from(u16::MAX)) as u16);
+        let y0 = vis.y as u16;
+        let y1 = y0.saturating_add(vis.h.saturating_sub(1).min(u32::from(u16::MAX)) as u16);
         self.bus
             .write_command(0x44, &[x_start_byte as u8, x_end_byte as u8])?;
         self.bus.write_command(
@@ -1322,7 +1329,16 @@ impl<B: DisplayCmdBus> Ssd1680<B> {
         bw_bytes: &[u8],
         mode: EpdRefreshMode,
     ) -> Result<(), B::Error> {
-        self.set_ram_window(rect)?;
+        let vis = rect.intersect(Rect::new(
+            0,
+            0,
+            u32::from(self.width),
+            u32::from(self.height),
+        ));
+        if vis.is_empty() {
+            return Ok(());
+        }
+        self.set_ram_window(vis)?;
         self.bus.write_command(0x24, &[])?;
         self.bus.write_pixels(bw_bytes)?;
         let seq = match mode {

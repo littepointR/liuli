@@ -343,3 +343,87 @@ fn paged_mono_chunks_narrow_page_buf_and_touch_decoders_filter_bad_packets() {
     assert_eq!(Gt911Decoder::decode(0x82, &gt_buf, &mut out), Some(1));
     assert_eq!(out[0].pos, Point::new(10, 20));
 }
+
+#[test]
+fn round2_rotated_paged_mono_ssd1680_and_vector_invariants() {
+    use liuli_core::geometry::{Rgb565, Size};
+    use liuli_core::paint::GRADIENT_VERTICAL;
+    use liuli_render::BandTarget;
+    use liuli_render::display::RotatedDisplaySink;
+    use liuli_render::vector::{
+        draw_gradient_border, draw_gradient_rect, draw_smooth_rounded_rect,
+    };
+
+    // 1. Deg180 RotatedDisplaySink over PagedMonoSink preserves sibling rows at MAX_PIXELS = 512
+    let mut ssd = Ssd1306::new(MockCmdBus::default(), 128, 64);
+    let mut page_buf = [0u8; 128];
+    let mut rot180 = RotatedDisplaySink::<_, 512>::new(
+        ssd.as_sink(&mut page_buf, 128),
+        Size::new(128, 64),
+        Rotation::Deg180,
+    );
+    assert_eq!(rot180.y_align(), 8);
+    rot180
+        .flush_rect(Rect::new(0, 0, 128, 8), &[0xFFFF; 128 * 8])
+        .unwrap();
+    let ssd_inner = rot180.into_inner();
+    assert_eq!(ssd_inner.y_align(), 8);
+
+    // Deg90 over PagedMonoSink advertises x_align = 8 so DamageSet expands to full page cols
+    let mut ssd90 = Ssd1306::new(MockCmdBus::default(), 128, 64);
+    let mut pb90 = [0u8; 128];
+    let rot90 = RotatedDisplaySink::<_, 1024>::new(
+        ssd90.as_sink(&mut pb90, 128),
+        Size::new(128, 64),
+        Rotation::Deg90,
+    );
+    assert_eq!(rot90.x_align(), 8);
+
+    // 2. Ssd1680 ignores empty/offscreen rects without writing 0x24
+    let mut epd = Ssd1680::new(MockCmdBus::default(), 128, 250);
+    epd.flush_bw_rect(Rect::new(0, 0, 0, 8), &[0xAA; 8], EpdRefreshMode::Partial)
+        .unwrap();
+    epd.flush_bw_rect(Rect::new(-16, 0, 8, 8), &[0xAA; 8], EpdRefreshMode::Partial)
+        .unwrap();
+    assert!(epd.bus().cmds.is_empty());
+
+    // 3. Vector rasterizers do not overflow i32 on huge rects
+    let mut words = [0u16; 32 * 16];
+    let mut target = BandTarget::new::<()>(&mut words, Rect::new(0, 0, 32, 16)).unwrap();
+    let black = Rgb565::new(0, 0, 0);
+    let white = Rgb565::new(31, 63, 31);
+    draw_gradient_rect(
+        &mut target,
+        Rect::new(0, 0, 32, 16),
+        Rect::new(0, -10_000_000, 32, 20_000_000),
+        Rect::new(0, 0, 32, 16),
+        black,
+        white,
+        GRADIENT_VERTICAL,
+        0,
+    );
+    draw_smooth_rounded_rect(
+        &mut target,
+        Rect::new(0, 0, 32, 16),
+        Rect::new(10, 0, i32::MAX as u32, 16),
+        Rect::new(0, 0, 32, 16),
+        Some(white),
+        None,
+        [2; 4],
+        0,
+        false,
+        15,
+    );
+    draw_gradient_border(
+        &mut target,
+        Rect::new(0, 0, 32, 16),
+        Rect::new(10, 0, i32::MAX as u32, 16),
+        Rect::new(0, 0, 32, 16),
+        black,
+        white,
+        GRADIENT_VERTICAL,
+        [2; 4],
+        1,
+        15,
+    );
+}

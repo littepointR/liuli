@@ -688,6 +688,7 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
             };
         let band_rect = target.band_rect();
         let area = rect.intersect(clip).intersect(band_rect);
+        let full_area = rect.intersect(clip);
         let group_end = usize::from(end).clamp(next + 1, range.end);
         let rect_contains = |outer: Rect, inner: Rect| -> bool {
             !outer.is_empty()
@@ -696,7 +697,7 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                 && inner.right64() <= outer.right64()
                 && inner.bottom64() <= outer.bottom64()
         };
-        let opaque_bg = if !area.is_empty()
+        let opaque_bg = if !full_area.is_empty()
             && !target.has_alpha()
             && next + 1 < group_end
             && next_mask(cmds, next + 1, group_end) == group_end
@@ -707,8 +708,8 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                         | PaintCmd::RoundedOverlay { .. }
                         | PaintCmd::Group { .. }
                 ) && (matches!(c, PaintCmd::PathEdges { .. } | PaintCmd::Empty) || {
-                    let cb = c.bounds().intersect(band_rect);
-                    cb.is_empty() || rect_contains(area, cb)
+                    let cb = c.bounds().intersect(clip);
+                    cb.is_empty() || rect_contains(full_area, cb)
                 })
             }) {
             match cmds.cmds[next + 1] {
@@ -716,13 +717,13 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                     rect: bg_r,
                     clip: bg_c,
                     ..
-                } if rect_contains(bg_r.intersect(bg_c), area) => Some((bg_r, 0u8)),
+                } if rect_contains(bg_r.intersect(bg_c), full_area) => Some((bg_r, 0u8)),
                 PaintCmd::FillRoundedRect {
                     rect: bg_r,
                     clip: bg_c,
                     radius: cr,
                     ..
-                } if rect_contains(bg_r.intersect(bg_c), area) => Some((bg_r, cr)),
+                } if rect_contains(bg_r.intersect(bg_c), full_area) => Some((bg_r, cr)),
                 #[cfg(feature = "surfaces")]
                 PaintCmd::SmoothRoundedRect {
                     rect: bg_r,
@@ -732,7 +733,7 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                     radii,
                     border_width,
                     ..
-                } if rect_contains(bg_r.intersect(bg_c), area) => Some((
+                } if rect_contains(bg_r.intersect(bg_c), full_area) => Some((
                     bg_r,
                     radii[0]
                         .max(radii[1])
@@ -2452,17 +2453,11 @@ pub fn map_sparkline_point(
     let w_span = rect.w.saturating_sub(1);
     let h_span = rect.h.saturating_sub(1);
     let x = if total <= 1 || w_span == 0 {
-        rect.x + (w_span / 2) as i32
+        rect.x.saturating_add((w_span / 2) as i32)
     } else {
-        let mut i = idx.min(total - 1) as u32;
-        let mut denom = (total - 1) as u32;
-        let mut w = w_span.min(u16::MAX as u32);
-        while i > u16::MAX as u32 || denom > u16::MAX as u32 {
-            i >>= 1;
-            denom >>= 1;
-            w = (w + 1).max(1);
-        }
-        rect.x + ((i * w) / denom.max(1)) as i32
+        let num = (idx.min(total - 1) as u64).saturating_mul(u64::from(w_span));
+        let den = (total - 1) as u64;
+        rect.x.saturating_add((num / den) as i32)
     };
     let y = if h_span == 0 {
         rect.y
@@ -3149,17 +3144,8 @@ fn blit_a4_cov(
     if cov == 0 {
         return;
     }
-    if has_alpha {
-        let c = if perceptual && target.alpha_at(idx) == 15 {
-            gamma_remap_a4(cov, fg_raw, target.words()[idx])
-        } else {
-            cov
-        };
-        if c == 15 && target.alpha_at(idx) == 15 {
-            target.put_opaque(idx, fg_raw);
-        } else if c != 0 {
-            target.blend_pixel_a4(idx, fg_raw, c);
-        }
+    if has_alpha && target.alpha_at(idx) < 15 {
+        target.blend_pixel_a4(idx, fg_raw, cov);
         return;
     }
     let words = target.words_mut();
@@ -3273,7 +3259,7 @@ fn blit_glyph_row(
                 }
                 let lx = (px - band_x) as usize;
                 let idx = row_off + lx;
-                if has_alpha {
+                if has_alpha && target.alpha_at(idx) < 15 {
                     let a4 = ((u16::from(a8) * 15 + 127) / 255) as u8;
                     target.blend_pixel_a4(idx, fg_raw, a4);
                 } else {
@@ -3301,7 +3287,7 @@ fn blit_glyph_row(
                 }
                 let lx = (px - band_x) as usize;
                 let idx = row_off + lx;
-                if has_alpha || subpixel == SubpixelOrder::None {
+                if (has_alpha && target.alpha_at(idx) < 15) || subpixel == SubpixelOrder::None {
                     let cov = ((u16::from(r) + u16::from(g) * 2 + u16::from(b) + 2) >> 2) as u8;
                     blit_a4_cov(target, has_alpha, idx, fg_raw, cov, perceptual);
                 } else {
@@ -3709,5 +3695,13 @@ mod no_eg_parity_tests {
                 assert_eq!(a, b, "sparkline sw={sw} len={}", samples.len());
             }
         }
+    }
+
+    #[test]
+    fn sparkline_large_counts_and_mask_group_band_equivalence() {
+        let p_last = map_sparkline_point(Rect::new(0, 0, 100, 20), 99_999, 100_000, 50, 0, 100);
+        assert!(p_last.x >= 0 && p_last.x < 100);
+        let p_wide = map_sparkline_point(Rect::new(0, 0, 65536, 20), 524_284, 524_285, 50, 0, 100);
+        assert_eq!(p_wide.x, 65535);
     }
 }

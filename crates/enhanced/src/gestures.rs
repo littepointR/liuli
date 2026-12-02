@@ -15,7 +15,7 @@ pub struct TouchPair {
     owner: Option<NodeId>,
     first: Option<Contact>,
     second: Option<Contact>,
-    draining: [Option<PointerId>; 4],
+    draining: [Option<PointerId>; 8],
     slop_px: u16,
     started: bool,
 }
@@ -162,12 +162,15 @@ impl TouchPair {
             RawInput::PointerUp { id, .. } | RawInput::PointerCancel { id } => {
                 if self.first.is_some_and(|c| c.id == id) || self.second.is_some_and(|c| c.id == id)
                 {
+                    let single_release = !self.started && self.second.is_none();
                     let delivery = if self.started {
                         self.event(if matches!(input, RawInput::PointerCancel { .. }) {
                             GesturePhase::Cancel
                         } else {
                             GesturePhase::End
                         })
+                    } else if single_release {
+                        Delivery::Pass
                     } else {
                         Delivery::Consume
                     };

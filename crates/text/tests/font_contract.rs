@@ -710,3 +710,182 @@ fn ellipsis_modes_wrap_none_trimming_and_ascii_dot_fallback() {
         vec![(0, '.'), (0, '.')]
     );
 }
+
+#[test]
+fn round2_letter_spacing_combining_marks_vertical_ellipsis_and_overhang() {
+    use liuli_core::geometry::Rect;
+    use liuli_core::view::{EllipsisMode, WrapMode};
+    use liuli_text::{ProviderLayoutEvent, ProviderLayoutStyle, visit_layout_events_provider};
+
+    let mut glyphs = vec![
+        (' ', 8, 0, 10, 1, 1, &[0x00u8][..]),
+        ('.', 2, 0, 10, 1, 1, &[0xFF]),
+        ('A', 8, 0, 20, 1, 22, &[0xFF; 22]),
+        ('H', 8, 0, 10, 1, 1, &[0xFF]),
+        ('W', 10, 0, 10, 1, 1, &[0xFF]),
+        ('e', 8, 0, 10, 1, 1, &[0xFF]),
+        ('f', 8, 0, 10, 1, 1, &[0xFF]),
+        ('h', 8, 0, 10, 1, 1, &[0xFF]),
+        ('l', 8, 0, 10, 1, 1, &[0xFF]),
+        ('o', 8, 0, 10, 1, 1, &[0xFF]),
+        ('r', 8, 0, 10, 1, 1, &[0xFF]),
+        ('t', 8, 0, 10, 1, 1, &[0xFF]),
+        ('u', 8, 0, 10, 1, 1, &[0xFF]),
+        ('\u{0301}', 0, 0, 10, 1, 1, &[0xFF]),
+        ('…', 12, 0, 10, 1, 1, &[0xFF]),
+        ('\u{3099}', 0, 0, 10, 1, 1, &[0xFF]),
+        ('か', 10, 0, 10, 1, 1, &[0xFF]),
+        ('□', 8, 0, 10, 1, 1, &[0xFF]),
+    ];
+    glyphs.sort_by_key(|g| g.0 as u32);
+    let b = build_synthetic_lf4(&glyphs);
+    let f = Lf4Font::from_bytes(&b).unwrap();
+
+    // 1. Negative letter_spacing never pushes wider next glyph to x < 0
+    let mut xs = Vec::new();
+    let _ = visit_layout_events_provider(
+        &f,
+        FontId::Body16,
+        ".W",
+        TextLayoutOptions {
+            max_width: 100,
+            max_lines: 1,
+            ellipsis: false,
+            align: TextAlign::Start,
+        },
+        ProviderLayoutStyle {
+            letter_spacing: -6,
+            ..Default::default()
+        },
+        |ev| {
+            if let ProviderLayoutEvent::Glyph(g) = ev {
+                xs.push(g.x);
+            }
+        },
+    )
+    .unwrap();
+    assert!(xs.iter().all(|&x| x >= 0), "got xs = {xs:?}");
+
+    // 2. Combining marks stay glued to CJK / narrow bases
+    let mut lines_cjk = Vec::new();
+    let _ = visit_layout_events_provider(
+        &f,
+        FontId::Body16,
+        "か\u{3099}か",
+        TextLayoutOptions {
+            max_width: 12,
+            max_lines: 4,
+            ellipsis: false,
+            align: TextAlign::Start,
+        },
+        ProviderLayoutStyle {
+            wrap: WrapMode::Word,
+            ..Default::default()
+        },
+        |ev| {
+            if let ProviderLayoutEvent::Glyph(g) = ev {
+                lines_cjk.push((g.line, char::from_u32(g.metrics.unicode).unwrap()));
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(lines_cjk[0].0, lines_cjk[1].0);
+
+    let mut lines_narrow = Vec::new();
+    let _ = visit_layout_events_provider(
+        &f,
+        FontId::Body16,
+        "e\u{0301}",
+        TextLayoutOptions {
+            max_width: 4,
+            max_lines: 4,
+            ellipsis: false,
+            align: TextAlign::Start,
+        },
+        ProviderLayoutStyle::default(),
+        |ev| {
+            if let ProviderLayoutEvent::Glyph(g) = ev {
+                lines_narrow.push(g.line);
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(lines_narrow, vec![0, 0]);
+
+    // 3. Vertical-only overflow falls back to End ellipsis even under Start mode
+    let mut vchars = Vec::new();
+    let _ = visit_layout_events_provider(
+        &f,
+        FontId::Body16,
+        "three\nfour",
+        TextLayoutOptions {
+            max_width: 44,
+            max_lines: 1,
+            ellipsis: true,
+            align: TextAlign::Start,
+        },
+        ProviderLayoutStyle {
+            ellipsis_mode: Some(EllipsisMode::Start),
+            ..Default::default()
+        },
+        |ev| {
+            if let ProviderLayoutEvent::Glyph(g) = ev {
+                vchars.push(char::from_u32(g.metrics.unicode).unwrap());
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(vchars.last(), Some(&'…'));
+
+    // 4. Trailing spaces on single-line WrapMode::Word do not trigger false ellipsis
+    let mut wchars = Vec::new();
+    let _ = visit_layout_events_provider(
+        &f,
+        FontId::Body16,
+        "Hello ",
+        TextLayoutOptions {
+            max_width: 40,
+            max_lines: 1,
+            ellipsis: true,
+            align: TextAlign::Start,
+        },
+        ProviderLayoutStyle {
+            wrap: WrapMode::Word,
+            ellipsis_mode: Some(EllipsisMode::End),
+            ..Default::default()
+        },
+        |ev| {
+            if let ProviderLayoutEvent::Glyph(g) = ev {
+                wchars.push(char::from_u32(g.metrics.unicode).unwrap());
+            }
+        },
+    )
+    .unwrap();
+    assert!(!wchars.contains(&'…'));
+
+    // 5. Tall overhanging glyph is not clipped out when vis_y scans band y=-10..-8
+    let mut drawn = 0usize;
+    let _ = visit_layout_events_provider(
+        &f,
+        FontId::Body16,
+        "A",
+        TextLayoutOptions {
+            max_width: 64,
+            max_lines: 1,
+            ellipsis: false,
+            align: TextAlign::Start,
+        },
+        ProviderLayoutStyle {
+            vis_y: Some((-10, -8)),
+            ..Default::default()
+        },
+        |ev| {
+            if matches!(ev, ProviderLayoutEvent::Glyph(_)) {
+                drawn += 1;
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(drawn, 1);
+    let _ = Rect::ZERO;
+}

@@ -29,6 +29,11 @@ pub trait DisplaySink {
         1
     }
 
+    /// Required horizontal column alignment quantum (`1` for pixel-addressable panels, `8` when rotated 90/270° over 8-row page-addressed panels).
+    fn x_align(&self) -> u32 {
+        1
+    }
+
     /// A sink that retains the last completed frame can supply a calibrated
     /// [`ScrollHistory`](crate::scroll_copy::ScrollHistory). Clear the history if pixels
     /// change while it is detached, including frames committed by another producer.
@@ -70,6 +75,10 @@ impl<S: DisplaySink + ?Sized> DisplaySink for &mut S {
 
     fn y_align(&self) -> u32 {
         (**self).y_align()
+    }
+
+    fn x_align(&self) -> u32 {
+        (**self).x_align()
     }
     #[inline]
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
@@ -526,10 +535,32 @@ impl<S: DisplaySink, const MAX_PIXELS: usize> DisplaySink for RotatedDisplaySink
     }
 
     fn y_align(&self) -> u32 {
-        if matches!(self.rotation, Rotation::Deg0 | Rotation::Deg180) {
-            self.inner.y_align()
-        } else {
-            1
+        let inner_y = self.inner.y_align().max(1);
+        match self.rotation {
+            Rotation::Deg0 => inner_y,
+            Rotation::Deg180 => {
+                if self.physical_size.height % inner_y == 0 {
+                    inner_y
+                } else {
+                    self.physical_size.height.max(1)
+                }
+            }
+            Rotation::Deg90 | Rotation::Deg270 => self.inner.x_align().max(1),
+        }
+    }
+
+    fn x_align(&self) -> u32 {
+        let inner_y = self.inner.y_align().max(1);
+        match self.rotation {
+            Rotation::Deg0 | Rotation::Deg180 => self.inner.x_align().max(1),
+            Rotation::Deg90 => inner_y,
+            Rotation::Deg270 => {
+                if self.physical_size.height % inner_y == 0 {
+                    inner_y
+                } else {
+                    self.physical_size.height.max(1)
+                }
+            }
         }
     }
 
@@ -553,8 +584,13 @@ impl<S: DisplaySink, const MAX_PIXELS: usize> DisplaySink for RotatedDisplaySink
             return Ok(());
         }
 
-        let max_tile_w = MAX_PIXELS.min(phys_w);
         let inner_align = usize::try_from(self.inner.y_align().max(1)).unwrap_or(1);
+        let desired_h = if inner_align > 1 {
+            inner_align.min(phys_h).min(MAX_PIXELS)
+        } else {
+            1
+        };
+        let max_tile_w = (MAX_PIXELS / desired_h.max(1)).max(1).min(phys_w);
         let raw_tile_h = (MAX_PIXELS / max_tile_w).max(1).min(phys_h);
         let max_tile_h = if inner_align > 1 && phys_h > raw_tile_h && raw_tile_h >= inner_align {
             (raw_tile_h / inner_align) * inner_align

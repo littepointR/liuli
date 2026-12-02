@@ -292,7 +292,10 @@ impl<'a> TextField<'a> {
         };
         let cancelled_preedit =
             !self.editor.preedit().is_none() || self.editor.text() != shaped.text;
+        let old_cursor = self.editor.cursor();
+        let old_caret_x = self.caret_x;
         let old_scroll = self.scroll;
+        let saved_editor = self.editor.clone();
         if cancelled_preedit {
             self.editor.cancel();
             if render_mask_scratch(
@@ -305,6 +308,7 @@ impl<'a> TextField<'a> {
             )
             .is_err()
             {
+                self.editor = saved_editor;
                 return false;
             }
         }
@@ -348,34 +352,54 @@ impl<'a> TextField<'a> {
         }
         try_stop(0, 0);
 
-        let old_cursor = self.editor.cursor();
         if !self.editor.set_cursor(best_pos) {
+            if cancelled_preedit {
+                self.editor = saved_editor;
+                let _ = render_mask_scratch(
+                    &self.editor,
+                    &self.fonts,
+                    self.style,
+                    &mut self.cache,
+                    &mut self.shaped,
+                    &mut self.mask_scratch,
+                );
+            }
             return false;
         }
         let new_caret_x = compute_caret_x(shaped, best_pos, self.editor.visual_stop());
         let new_scroll = (new_caret_x - (i32::from(self.style.width) - 2)).max(0);
         let cursor_changed = self.editor.cursor() != old_cursor;
+        let caret_changed = new_caret_x != old_caret_x;
         let scroll_changed = new_scroll != old_scroll;
-        if (cursor_changed || scroll_changed)
-            && let Ok((cx, sc)) = render_mask_scratch(
+        if cursor_changed || scroll_changed || caret_changed {
+            match render_mask_scratch(
                 &self.editor,
                 &self.fonts,
                 self.style,
                 &mut self.cache,
                 &mut self.shaped,
                 &mut self.mask_scratch,
-            )
-        {
-            self.caret_x = cx;
-            self.scroll = sc;
+            ) {
+                Ok((cx, sc)) => {
+                    self.caret_x = cx;
+                    self.scroll = sc;
+                }
+                Err(_) => {
+                    self.editor = saved_editor;
+                    return false;
+                }
+            }
         } else {
             self.caret_x = new_caret_x;
             self.scroll = new_scroll;
         }
-        if cursor_changed || scroll_changed || cancelled_preedit {
-            let _ = self.commit_scratch(self.style, self.gamma);
+        if cursor_changed || scroll_changed || caret_changed || cancelled_preedit {
+            if self.commit_scratch(self.style, self.gamma).is_err() {
+                self.editor = saved_editor;
+                return false;
+            }
             self.revision = self.revision.wrapping_add(1);
-            return cursor_changed || cancelled_preedit;
+            return true;
         }
         false
     }
@@ -529,7 +553,9 @@ fn render_mask_scratch(
     let reuse = shaped_cache
         .as_ref()
         .is_some_and(|c| c.px == style.px && c.text == text);
-    if !reuse {
+    let next_shaped = if reuse {
+        None
+    } else {
         let mut glyphs: Vec<(usize, Glyph, i32)> = Vec::new();
         let mut pen = 0i32;
         shape_paragraph(&text, fonts, i32::from(style.px), |f, g| {
@@ -543,20 +569,22 @@ fn render_mask_scratch(
         clusters.push(text.len());
         clusters.sort_unstable();
         clusters.dedup();
-        *shaped_cache = Some(ShapedLine {
+        Some(ShapedLine {
             text,
             px: style.px,
             glyphs,
             clusters,
             bidi_rtl,
-        });
-    }
-    let shaped = shaped_cache.as_ref().unwrap();
+        })
+    };
+    let shaped = next_shaped
+        .as_ref()
+        .or(shaped_cache.as_ref())
+        .expect("shaped cache initialized");
     let caret = compute_caret_x(shaped, cursor, editor.visual_stop());
     let scroll = (caret - (w as i32 - 2)).max(0);
     let byte_len = (w * h).div_ceil(2);
-    mask.clear();
-    mask.resize(byte_len, 0);
+    let mut next_mask = alloc::vec![0u8; byte_len];
     let baseline = (i32::from(style.height) + i32::from(style.px)) / 2 - 2;
     let mut pre_x0 = i32::MAX;
     let mut pre_x1 = i32::MIN;
@@ -587,7 +615,7 @@ fn render_mask_scratch(
                     }
                     let px = x0.saturating_add(i32::from(sx));
                     if px >= 0 && (px as usize) < w {
-                        set_mask_nibble_max(mask, row_off + px as usize, cov);
+                        set_mask_nibble_max(&mut next_mask, row_off + px as usize, cov);
                     }
                 }
             }
@@ -600,7 +628,7 @@ fn render_mask_scratch(
                 65536,
                 |px, py, a| {
                     if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
-                        set_mask_nibble_max(mask, py as usize * w + px as usize, a);
+                        set_mask_nibble_max(&mut next_mask, py as usize * w + px as usize, a);
                     }
                 },
             )
@@ -612,8 +640,12 @@ fn render_mask_scratch(
         let sx0 = (pre_x0 - scroll).clamp(0, w as i32) as usize;
         let sx1 = (pre_x1 - scroll).clamp(0, w as i32) as usize;
         for px in sx0..sx1 {
-            set_mask_nibble_max(mask, uy * w + px, 15);
+            set_mask_nibble_max(&mut next_mask, uy * w + px, 15);
         }
     }
+    if let Some(s) = next_shaped {
+        *shaped_cache = Some(s);
+    }
+    *mask = next_mask;
     Ok((caret, scroll))
 }

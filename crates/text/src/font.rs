@@ -128,6 +128,7 @@ pub struct Lf4Font<'a> {
     count: u16,
     ascii_lo: u16,
     ascii_hi: u16,
+    overhang_px: u16,
     ascii_first: u8,
     flags: u8,
 }
@@ -274,9 +275,31 @@ impl<'a> Lf4Font<'a> {
         let mut ascii_first = 0u32;
         let mut ascii_last = 0u32;
 
+        let ascent_pos = if ascent > 0 { ascent as i32 } else { 0 };
+        let lh_sum = ascent_pos + (descent as i32) + (line_gap as i32);
+        let lh = if lh_sum > 1 { lh_sum } else { 1 };
+        let mut overhang_px = 0u16;
+
         let mut i = 0usize;
         while i < count as usize {
             let entry = read_entry_mode(bytes, table_offset + i * entry_size, compact_index);
+            let top_over = (entry.bearing_y as i32) - ascent_pos;
+            let bot_over = (ascent_pos - (entry.bearing_y as i32) + (entry.height as i32)) - lh;
+            let max_over = if top_over > bot_over {
+                top_over
+            } else {
+                bot_over
+            };
+            let ov = if max_over <= 0 {
+                0
+            } else if max_over >= (u16::MAX as i32) {
+                u16::MAX
+            } else {
+                max_over as u16
+            };
+            if ov > overhang_px {
+                overhang_px = ov;
+            }
             if matches!(char::from_u32(entry.unicode), None) {
                 return Err(FontError::InvalidScalar);
             }
@@ -367,6 +390,7 @@ impl<'a> Lf4Font<'a> {
             count,
             ascii_lo,
             ascii_hi,
+            overhang_px,
             ascii_first: ascii_first as u8,
             flags: fn_flags,
         })
@@ -796,6 +820,9 @@ pub trait FontProvider {
     fn ascent(&self, slot: FontId) -> i16;
     fn descent(&self, slot: FontId) -> u16;
     fn line_gap(&self, slot: FontId) -> u16;
+    fn overhang_pad(&self, slot: FontId) -> u32 {
+        (self.line_height(slot) / 2).max(8)
+    }
     fn has_kerning(&self, slot: FontId) -> bool;
     fn kerning(&self, slot: FontId, left: char, right: char) -> Result<i16, Self::Error>;
     fn has_exact_char(&self, _slot: FontId, _ch: char) -> Result<bool, Self::Error> {
@@ -882,6 +909,13 @@ impl FontProvider for Lf4Font<'_> {
     }
 
     #[inline(always)]
+    fn overhang_pad(&self, _: FontId) -> u32 {
+        (Lf4Font::line_height(self) / 2)
+            .max(8)
+            .max(u32::from(self.overhang_px))
+    }
+
+    #[inline(always)]
     fn has_kerning(&self, _: FontId) -> bool {
         Lf4Font::has_kerning(self)
     }
@@ -934,6 +968,15 @@ impl FontProvider for FontSet<'_> {
     #[inline(always)]
     fn line_gap(&self, slot: FontId) -> u16 {
         self.get(slot).line_gap()
+    }
+
+    #[inline(always)]
+    fn overhang_pad(&self, slot: FontId) -> u32 {
+        let primary = self.get(slot);
+        let fb = self.fallback().map_or(0, |f| f.overhang_px);
+        (primary.line_height() / 2)
+            .max(8)
+            .max(u32::from(primary.overhang_px.max(fb)))
     }
 
     #[inline(always)]

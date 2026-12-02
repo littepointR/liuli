@@ -1,3 +1,5 @@
+#![cfg(feature = "text")]
+
 use liuli_enhanced::{Editor, ShapingFont, shape_paragraph};
 #[test]
 fn rtl_and_indic_clusters_use_fallback_fonts() {
@@ -142,6 +144,7 @@ fn glyph_cache_lru_matches_uncached_and_bounds_memory() {
     assert_eq!(big.misses(), misses_before);
 }
 
+#[cfg(feature = "field")]
 #[test]
 fn text_field_preedit_underline_gamma_and_cache_reuse() {
     use liuli_core::geometry::{Rgb565, rgb565_to_u16};
@@ -507,6 +510,7 @@ fn glyph_cache_accounts_for_entry_metadata_overhead() {
     assert_eq!(tiny.bytes_used(), 0);
 }
 
+#[cfg(feature = "field")]
 #[test]
 fn shaped_font_set_uncacheable_fallback_trailing_nl_spacing_rtl_start_and_field_scroll() {
     use liuli_core::geometry::Rgb565;
@@ -674,4 +678,66 @@ fn shaped_font_set_uncacheable_fallback_trailing_nl_spacing_rtl_start_and_field_
     assert!(tf.place_caret_at_x(0));
     assert!(tf.editor().preedit().is_none());
     assert_ne!(snap_rgba(&tf), before);
+}
+
+#[test]
+fn round2_enhanced_bidi_wrap_single_line_word_and_descender_min_safe() {
+    use liuli_core::view::{EllipsisMode, WrapMode};
+    use liuli_enhanced::{ParagraphAlign, ParagraphOptions, shape_paragraph_wrapped};
+
+    let ar = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
+    let sc = ShapingFont::from_bytes(
+        include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"),
+        0,
+    )
+    .unwrap();
+    let fonts = [ar, sc];
+
+    // 1. Continuation line starting with Latin inside RTL paragraph keeps RTL base level
+    let mut line1_rtl = false;
+    let mut line1 = Vec::new();
+    let s = "مرحبا foo مرحبا!";
+    shape_paragraph_wrapped(
+        s,
+        &fonts,
+        16,
+        ParagraphOptions {
+            max_width: 90,
+            max_lines: 4,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::Word,
+            align: ParagraphAlign::Auto,
+        },
+        |g| {
+            if g.line == 1 {
+                line1_rtl = g.rtl_line;
+                line1.push((g.glyph.cluster, g.x));
+            }
+        },
+    );
+    assert!(line1_rtl && !line1.is_empty());
+    // In RTL base direction, earlier logical Latin word ("foo") sits to the RIGHT of later Arabic word ("مرحبا").
+    let foo_x = line1.iter().min_by_key(|c| c.0).unwrap().1;
+    let bang_x = line1.iter().max_by_key(|c| c.0).unwrap().1;
+    assert!(
+        foo_x > bang_x,
+        "expected foo_x ({foo_x}) > bang_x ({bang_x}), line1={line1:?}"
+    );
+
+    // 2. Single-line WrapMode::Word with EllipsisMode::None breaks at word boundary
+    let mut out = Vec::new();
+    shape_paragraph_wrapped(
+        "hello world",
+        &fonts,
+        16,
+        ParagraphOptions {
+            max_width: 60,
+            max_lines: 1,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::Word,
+            align: ParagraphAlign::Left,
+        },
+        |g| out.push(g.glyph.cluster),
+    );
+    assert!(out.iter().all(|&c| c < 5));
 }

@@ -256,39 +256,39 @@ fn next_char(s: &str, idx: &mut usize) -> char {
 }
 
 #[inline]
-fn is_combining_zero_adv(ch: char, raw_adv_q2: i64) -> bool {
-    raw_adv_q2 == 0 && (ch as u32) >= 0x0300
+fn is_combining_mark(ch: char, raw_adv_q2: i64) -> bool {
+    let u = ch as u32;
+    (raw_adv_q2 == 0 && u >= 0x0300)
+        || matches!(
+            u,
+            0x0300..=0x036F
+                | 0x1AB0..=0x1AFF
+                | 0x1DC0..=0x1DFF
+                | 0x20D0..=0x20FF
+                | 0x3099..=0x309C
+                | 0xFE20..=0xFE2F
+        )
 }
 
 #[inline]
-fn adv_q2_provider<P: FontProvider>(
+fn step_pen_q2<P: FontProvider>(
     provider: &P,
     slot: FontId,
-    ch: char,
+    pen_q2: u64,
+    prev_glyph_x_q2: u64,
     prev: Option<char>,
+    ch: char,
     res: &ResolvedGlyph,
     letter_spacing: i8,
-) -> Result<i64, P::Error> {
-    let base = if res.info.advance_q2 {
-        i64::from(res.metrics.advance)
+) -> Result<(u64, u64), P::Error> {
+    let g_adv = glyph_raw_adv_q2(res).max(0) as u64;
+    let delta = pair_delta_q2_provider(provider, slot, prev, ch, res, letter_spacing)?;
+    let gx = if prev.is_some() {
+        (pen_q2 as i64 + delta).max(prev_glyph_x_q2 as i64) as u64
     } else {
-        i64::from(res.metrics.advance) * 4
+        pen_q2
     };
-    let kern = if let Some(p) = prev
-        && !res.from_fallback
-        && provider.has_kerning(slot)
-    {
-        let k = i64::from(provider.kerning(slot, p, ch)?);
-        if res.info.advance_q2 { k } else { k * 4 }
-    } else {
-        0
-    };
-    let ls = if prev.is_some() && !is_combining_zero_adv(ch, base) {
-        i64::from(letter_spacing) * 4
-    } else {
-        0
-    };
-    Ok((base + kern + ls).max(0))
+    Ok((gx, gx.saturating_add(g_adv)))
 }
 
 #[inline]
@@ -361,7 +361,7 @@ fn pair_delta_q2_provider<P: FontProvider>(
         0
     };
     let base = glyph_raw_adv_q2(res);
-    let ls = if is_combining_zero_adv(ch, base) {
+    let ls = if is_combining_mark(ch, base) {
         0
     } else {
         i64::from(letter_spacing) * 4
@@ -401,7 +401,17 @@ fn resolve_ellipsis_spec<P: FontProvider>(
         if single > max_width_q2 {
             return Ok(None);
         }
-        let step = adv_q2_provider(provider, slot, '.', Some('.'), &glyph, letter_spacing)? as u64;
+        let (_, pen2) = step_pen_q2(
+            provider,
+            slot,
+            single,
+            0,
+            Some('.'),
+            '.',
+            &glyph,
+            letter_spacing,
+        )?;
+        let step = pen2.saturating_sub(single);
         for count in [3u8, 2, 1] {
             let total = single.saturating_add(step.saturating_mul(u64::from(count - 1)));
             if total <= max_width_q2 {
@@ -459,22 +469,33 @@ fn measure_segment_capped_q2<P: FontProvider>(
     cap_q2: Option<u64>,
     letter_spacing: i8,
 ) -> Result<(u64, Option<char>), P::Error> {
-    let mut adv_sum_q2 = 0u64;
+    let mut pen_q2 = 0u64;
+    let mut prev_x_q2 = 0u64;
     let mut prev: Option<char> = None;
     let mut idx = start;
     while idx < end {
         let ch = next_char(text, &mut idx);
         let res = provider.resolve_char(slot, ch)?;
-        let adv = adv_q2_provider(provider, slot, ch, prev, &res, letter_spacing)? as u64;
-        adv_sum_q2 = adv_sum_q2.saturating_add(adv);
+        let (gx, next_pen) = step_pen_q2(
+            provider,
+            slot,
+            pen_q2,
+            prev_x_q2,
+            prev,
+            ch,
+            &res,
+            letter_spacing,
+        )?;
+        pen_q2 = next_pen;
+        prev_x_q2 = gx;
         prev = Some(ch);
         if let Some(limit) = cap_q2
-            && adv_sum_q2 > limit
+            && pen_q2 > limit
         {
             break;
         }
     }
-    Ok((adv_sum_q2, prev))
+    Ok((pen_q2, prev))
 }
 
 fn measure_segment_q2<P: FontProvider>(
@@ -483,20 +504,33 @@ fn measure_segment_q2<P: FontProvider>(
     text: &str,
     start: usize,
     end: usize,
+    initial_pen_q2: u64,
+    initial_prev_x_q2: u64,
     prev_initial: Option<char>,
     letter_spacing: i8,
-) -> Result<(u64, Option<char>), P::Error> {
-    let mut adv_sum_q2 = 0u64;
+) -> Result<(u64, u64, Option<char>), P::Error> {
+    let mut pen_q2 = initial_pen_q2;
+    let mut prev_x_q2 = initial_prev_x_q2;
     let mut prev = prev_initial;
     let mut idx = start;
     while idx < end {
         let ch = next_char(text, &mut idx);
         let res = provider.resolve_char(slot, ch)?;
-        let adv = adv_q2_provider(provider, slot, ch, prev, &res, letter_spacing)? as u64;
-        adv_sum_q2 = adv_sum_q2.saturating_add(adv);
+        let (gx, next_pen) = step_pen_q2(
+            provider,
+            slot,
+            pen_q2,
+            prev_x_q2,
+            prev,
+            ch,
+            &res,
+            letter_spacing,
+        )?;
+        pen_q2 = next_pen;
+        prev_x_q2 = gx;
         prev = Some(ch);
     }
-    Ok((adv_sum_q2, prev))
+    Ok((pen_q2, prev_x_q2, prev))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -525,34 +559,58 @@ fn emit_span<P: FontProvider>(
         TextAlign::Center => i64::from(slack_px / 2),
         TextAlign::End => i64::from(slack_px),
     };
-    let mut pen_x_q2 = align_x * 4;
+    let align_x_q2 = align_x * 4;
+    let mut pen_q2 = 0u64;
+    let mut prev_x_q2 = 0u64;
     let mut cur = prefix_start;
     let mut prev_emit: Option<char> = None;
     while cur < prefix_end {
         let ch = next_char(text, &mut cur);
         let res = provider.resolve_char(slot, ch)?;
-        let adv = adv_q2_provider(provider, slot, ch, prev_emit, &res, letter_spacing)?;
-        let g_adv = glyph_raw_adv_q2(&res);
-        pen_x_q2 += adv - g_adv;
-        emit_glyph_provider(&res, pen_x_q2, baseline, line_idx, ink, on_event);
-        pen_x_q2 += g_adv;
+        let (gx, next_pen) = step_pen_q2(
+            provider,
+            slot,
+            pen_q2,
+            prev_x_q2,
+            prev_emit,
+            ch,
+            &res,
+            letter_spacing,
+        )?;
+        emit_glyph_provider(
+            &res,
+            align_x_q2 + gx as i64,
+            baseline,
+            line_idx,
+            ink,
+            on_event,
+        );
+        pen_q2 = next_pen;
+        prev_x_q2 = gx;
         prev_emit = Some(ch);
     }
     if let Some(ell) = ellipsis {
-        let g_adv = glyph_raw_adv_q2(&ell.glyph);
-        for i in 0..ell.count {
-            let prev = if i == 0 { prev_emit } else { Some(ell.char_ch) };
-            let adv = adv_q2_provider(
+        for _ in 0..ell.count {
+            let (gx, next_pen) = step_pen_q2(
                 provider,
                 slot,
+                pen_q2,
+                prev_x_q2,
+                prev_emit,
                 ell.char_ch,
-                prev,
                 &ell.glyph,
                 letter_spacing,
             )?;
-            pen_x_q2 += adv - g_adv;
-            emit_glyph_provider(&ell.glyph, pen_x_q2, baseline, line_idx, ink, on_event);
-            pen_x_q2 += g_adv;
+            emit_glyph_provider(
+                &ell.glyph,
+                align_x_q2 + gx as i64,
+                baseline,
+                line_idx,
+                ink,
+                on_event,
+            );
+            pen_q2 = next_pen;
+            prev_x_q2 = gx;
             prev_emit = Some(ell.char_ch);
         }
     }
@@ -560,11 +618,26 @@ fn emit_span<P: FontProvider>(
     while scur < suffix_end {
         let ch = next_char(text, &mut scur);
         let res = provider.resolve_char(slot, ch)?;
-        let adv = adv_q2_provider(provider, slot, ch, prev_emit, &res, letter_spacing)?;
-        let g_adv = glyph_raw_adv_q2(&res);
-        pen_x_q2 += adv - g_adv;
-        emit_glyph_provider(&res, pen_x_q2, baseline, line_idx, ink, on_event);
-        pen_x_q2 += g_adv;
+        let (gx, next_pen) = step_pen_q2(
+            provider,
+            slot,
+            pen_q2,
+            prev_x_q2,
+            prev_emit,
+            ch,
+            &res,
+            letter_spacing,
+        )?;
+        emit_glyph_provider(
+            &res,
+            align_x_q2 + gx as i64,
+            baseline,
+            line_idx,
+            ink,
+            on_event,
+        );
+        pen_q2 = next_pen;
+        prev_x_q2 = gx;
         prev_emit = Some(ch);
     }
     if line_px > 0 || ellipsis.is_some() {
@@ -585,15 +658,23 @@ fn will_overflow_after_provider<P: FontProvider>(
     rest: &str,
     max_width: u32,
     letter_spacing: i8,
+    trim_trailing_ws: bool,
 ) -> Result<bool, P::Error> {
-    let mut pen_x_q2 = 0u64;
+    let check_str =
+        if trim_trailing_ws && !rest.as_bytes().iter().any(|&b| b == b'\r' || b == b'\n') {
+            rest.trim_end_matches([' ', '\t'])
+        } else {
+            rest
+        };
+    let mut pen_q2 = 0u64;
+    let mut prev_x_q2 = 0u64;
     let max_width_q2 = u64::from(max_width) * 4;
     let mut has_char = false;
     let mut idx = 0usize;
     let mut prev: Option<char> = None;
-    let bytes = rest.as_bytes();
+    let bytes = check_str.as_bytes();
     while idx < bytes.len() {
-        let ch = next_char(rest, &mut idx);
+        let ch = next_char(check_str, &mut idx);
         if ch == '\r' {
             if idx < bytes.len() && bytes[idx] == b'\n' {
                 idx += 1;
@@ -604,14 +685,25 @@ fn will_overflow_after_provider<P: FontProvider>(
             return Ok(true);
         }
         let res = provider.resolve_char(slot, ch)?;
-        let adv = adv_q2_provider(provider, slot, ch, prev, &res, letter_spacing)? as u64;
-        if has_char && pen_x_q2.saturating_add(adv) > max_width_q2 {
+        let (gx, next_pen) = step_pen_q2(
+            provider,
+            slot,
+            pen_q2,
+            prev_x_q2,
+            prev,
+            ch,
+            &res,
+            letter_spacing,
+        )?;
+        let comb = is_combining_mark(ch, glyph_raw_adv_q2(&res));
+        if has_char && !comb && next_pen > max_width_q2 {
             return Ok(true);
         }
         has_char = true;
         prev = Some(ch);
-        pen_x_q2 = pen_x_q2.saturating_add(adv);
-        if pen_x_q2 > max_width_q2 {
+        prev_x_q2 = gx;
+        pen_q2 = next_pen;
+        if !comb && pen_q2 > max_width_q2 {
             return Ok(true);
         }
     }
@@ -684,32 +776,44 @@ fn measure_ellipsis_line_q2<P: FontProvider>(
     ell: &EllipsisSpec,
     letter_spacing: i8,
 ) -> Result<u64, P::Error> {
-    let (mut total, mut prev) = measure_segment_q2(
+    let (mut total, mut prev_x, mut prev) = measure_segment_q2(
         provider,
         slot,
         text,
         prefix_start,
         prefix_end,
+        0,
+        0,
         None,
         letter_spacing,
     )?;
-    for i in 0..ell.count {
-        let p = if i == 0 { prev } else { Some(ell.char_ch) };
-        let adv =
-            adv_q2_provider(provider, slot, ell.char_ch, p, &ell.glyph, letter_spacing)? as u64;
-        total = total.saturating_add(adv);
+    for _ in 0..ell.count {
+        let (gx, next_pen) = step_pen_q2(
+            provider,
+            slot,
+            total,
+            prev_x,
+            prev,
+            ell.char_ch,
+            &ell.glyph,
+            letter_spacing,
+        )?;
+        total = next_pen;
+        prev_x = gx;
         prev = Some(ell.char_ch);
     }
-    let (suf_w, _) = measure_segment_q2(
+    let (final_pen, _, _) = measure_segment_q2(
         provider,
         slot,
         text,
         suffix_start,
         suffix_end,
+        total,
+        prev_x,
         prev,
         letter_spacing,
     )?;
-    Ok(total.saturating_add(suf_w))
+    Ok(final_pen)
 }
 
 impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
@@ -774,8 +878,10 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                             stop_after,
                         });
                     }
-                }
-                if mode == EllipsisMode::Start {
+                    let (pre_rel, _) =
+                        self.fit_prefix_rel(line_slice, budget_q2, self.wrap == WrapMode::Word)?;
+                    (line_start + pre_rel, line_end)
+                } else if mode == EllipsisMode::Start {
                     let suf_rel = self.fit_suffix_rel(line_slice, budget_q2, ell_spec.char_ch)?;
                     (line_start, line_start + suf_rel)
                 } else {
@@ -790,6 +896,8 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                             line_slice,
                             0,
                             trim_rel,
+                            0,
+                            0,
                             None,
                             self.letter_spacing,
                         )?
@@ -850,7 +958,7 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                     }
                     if (c as u32) >= 0x0300 {
                         let res = self.provider.resolve_char(self.slot, c)?;
-                        if is_combining_zero_adv(c, glyph_raw_adv_q2(&res)) {
+                        if is_combining_mark(c, glyph_raw_adv_q2(&res)) {
                             suffix_start += c.len_utf8();
                             continue;
                         }
@@ -902,41 +1010,54 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
         trim_open_punct: bool,
     ) -> Result<(usize, u64), P::Error> {
         let mut span_end = 0usize;
-        let mut adv_sum_q2 = 0u64;
+        let mut pen_q2 = 0u64;
+        let mut prev_x_q2 = 0u64;
         let mut prev: Option<char> = None;
+        let mut has_ch = false;
         while span_end < slice.len() {
             let saved = span_end;
             let ch = next_char(slice, &mut span_end);
             let res = self.provider.resolve_char(self.slot, ch)?;
-            let adv = adv_q2_provider(
+            let comb = is_combining_mark(ch, glyph_raw_adv_q2(&res));
+            let (gx, next_pen) = step_pen_q2(
                 self.provider,
                 self.slot,
-                ch,
+                pen_q2,
+                prev_x_q2,
                 prev,
+                ch,
                 &res,
                 self.letter_spacing,
-            )? as u64;
-            if adv_sum_q2.saturating_add(adv) > budget_q2 {
+            )?;
+            if has_ch && !comb && next_pen > budget_q2 {
                 span_end = saved;
                 break;
             }
-            adv_sum_q2 += adv;
+            if !has_ch && next_pen > budget_q2 {
+                span_end = saved;
+                break;
+            }
+            has_ch = true;
+            prev_x_q2 = gx;
+            pen_q2 = next_pen;
             prev = Some(ch);
         }
         let trimmed = trim_end_for_ellipsis(&slice[..span_end], trim_open_punct);
         if trimmed < span_end {
-            let (t_adv, _) = measure_segment_q2(
+            let (t_adv, _, _) = measure_segment_q2(
                 self.provider,
                 self.slot,
                 slice,
                 0,
                 trimmed,
+                0,
+                0,
                 None,
                 self.letter_spacing,
             )?;
             Ok((trimmed, t_adv))
         } else {
-            Ok((span_end, adv_sum_q2))
+            Ok((span_end, pen_q2))
         }
     }
 
@@ -988,7 +1109,7 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
             }
             if (c as u32) >= 0x0300 {
                 let res = self.provider.resolve_char(self.slot, c)?;
-                if is_combining_zero_adv(c, glyph_raw_adv_q2(&res)) {
+                if is_combining_mark(c, glyph_raw_adv_q2(&res)) {
                     continue;
                 }
             }
@@ -1031,30 +1152,35 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
             let (vis_rel, vis_adv_q2) = if full_w > self.max_width_q2 {
                 // Hard clip on WrapMode::None without ellipsis: fit at least 1 char if any.
                 let mut cur = span_start;
-                let mut adv_q2 = 0u64;
+                let mut pen_q2 = 0u64;
+                let mut prev_x_q2 = 0u64;
                 let mut prev: Option<char> = None;
                 let mut has_ch = false;
                 while cur < line_end {
                     let saved = cur;
                     let ch = next_char(self.text, &mut cur);
                     let res = self.provider.resolve_char(self.slot, ch)?;
-                    let adv = adv_q2_provider(
+                    let comb = is_combining_mark(ch, glyph_raw_adv_q2(&res));
+                    let (gx, next_pen) = step_pen_q2(
                         self.provider,
                         self.slot,
-                        ch,
+                        pen_q2,
+                        prev_x_q2,
                         prev,
+                        ch,
                         &res,
                         self.letter_spacing,
-                    )? as u64;
-                    if has_ch && adv_q2.saturating_add(adv) > self.max_width_q2 {
+                    )?;
+                    if has_ch && !comb && next_pen > self.max_width_q2 {
                         cur = saved;
                         break;
                     }
                     has_ch = true;
-                    adv_q2 = adv_q2.saturating_add(adv);
+                    prev_x_q2 = gx;
+                    pen_q2 = next_pen;
                     prev = Some(ch);
                 }
-                (cur - span_start, adv_q2)
+                (cur - span_start, pen_q2)
             } else {
                 (line_end - span_start, full_w)
             };
@@ -1077,6 +1203,7 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                 &self.text[self.byte_idx..],
                 self.max_width,
                 self.letter_spacing,
+                self.wrap == WrapMode::Word,
             )?
         {
             let span_start = self.byte_idx;
@@ -1096,6 +1223,7 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
         let span_start = self.byte_idx;
         let mut span_end = self.byte_idx;
         let mut line_adv_q2 = 0u64;
+        let mut prev_x_q2 = 0u64;
         let mut line_has_char = false;
         let mut ended_by_newline = false;
         let mut prev: Option<char> = None;
@@ -1118,16 +1246,19 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
             }
 
             let res = self.provider.resolve_char(self.slot, ch)?;
-            let adv = adv_q2_provider(
+            let comb = is_combining_mark(ch, glyph_raw_adv_q2(&res));
+            let (gx, next_pen) = step_pen_q2(
                 self.provider,
                 self.slot,
-                ch,
+                line_adv_q2,
+                prev_x_q2,
                 prev,
+                ch,
                 &res,
                 self.letter_spacing,
-            )? as u64;
+            )?;
 
-            if self.wrap == WrapMode::Word && line_has_char {
+            if self.wrap == WrapMode::Word && line_has_char && !comb {
                 if ch == ' ' || ch == '\t' {
                     if !matches!(prev, Some(' ' | '\t')) {
                         let mut next_after = self.byte_idx;
@@ -1146,7 +1277,7 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                 }
             }
 
-            if line_has_char && line_adv_q2.saturating_add(adv) > self.max_width_q2 {
+            if line_has_char && !comb && next_pen > self.max_width_q2 {
                 if self.wrap == WrapMode::Word
                     && let Some((brk_next, brk_end, brk_adv)) = last_break
                     && brk_end > span_start
@@ -1171,7 +1302,8 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
             }
 
             line_has_char = true;
-            line_adv_q2 = line_adv_q2.saturating_add(adv);
+            prev_x_q2 = gx;
+            line_adv_q2 = next_pen;
             span_end = self.byte_idx;
             prev = Some(ch);
 
@@ -1217,7 +1349,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
     let lh_i64 = i64::from(lh);
     let raw_line_step = lh_i64 + i64::from(style.line_spacing);
     let line_step = raw_line_step.max(1);
-    let overhang_pad = (lh_i64 / 2).max(8);
+    let overhang_pad = i64::from(provider.overhang_pad(slot));
     let line_ink_extent = lh_i64.max(line_step) + overhang_pad;
     let font_ascent = provider.ascent(slot);
     let ascent = if font_ascent > 0 {
@@ -1245,11 +1377,12 @@ pub fn visit_layout_events_provider<P: FontProvider>(
                 size: Size::new(0, line_step as u32),
                 ink: Rect::ZERO,
                 lines: 1,
-                cacheable: true,
+                cacheable: false,
             });
         }
         let baseline = ascent;
-        let mut pen_x_q2 = 0i64;
+        let mut pen_q2 = 0u64;
+        let mut prev_x_q2 = 0u64;
         let mut ink = Rect::ZERO;
         let mut prev: Option<char> = None;
         let mut idx = 0usize;
@@ -1259,19 +1392,26 @@ pub fn visit_layout_events_provider<P: FontProvider>(
                 break;
             }
             let res = provider.resolve_char(slot, ch)?;
-            let adv = adv_q2_provider(provider, slot, ch, prev, &res, style.letter_spacing)? as u64;
-            if prev.is_some() && (pen_x_q2 as u64).saturating_add(adv) > max_width_q2 {
+            let comb = is_combining_mark(ch, glyph_raw_adv_q2(&res));
+            let (gx, next_pen) = step_pen_q2(
+                provider,
+                slot,
+                pen_q2,
+                prev_x_q2,
+                prev,
+                ch,
+                &res,
+                style.letter_spacing,
+            )?;
+            if prev.is_some() && !comb && next_pen > max_width_q2 {
                 break;
             }
-            let g_adv = glyph_raw_adv_q2(&res);
-            if prev.is_some() && (provider.has_kerning(slot) || style.letter_spacing != 0) {
-                pen_x_q2 += adv as i64 - g_adv;
-            }
-            emit_glyph_provider(&res, pen_x_q2, baseline, 0, &mut ink, &mut on_event);
-            pen_x_q2 += g_adv;
+            emit_glyph_provider(&res, gx as i64, baseline, 0, &mut ink, &mut on_event);
+            prev_x_q2 = gx;
+            pen_q2 = next_pen;
             prev = Some(ch);
         }
-        let end_px = ((pen_x_q2 + 2) >> 2).min(i64::from(opts.max_width)) as u32;
+        let end_px = ((pen_q2 as i64 + 2) >> 2).min(i64::from(opts.max_width)) as u32;
         on_event(ProviderLayoutEvent::Line(LineDecor {
             line: 0,
             x_start: 0,
@@ -1283,7 +1423,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
             size: Size::new(end_px, line_step as u32),
             ink,
             lines: 1,
-            cacheable: true,
+            cacheable: style.vis_y.is_none(),
         });
     }
 
@@ -1309,7 +1449,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
             size: Size::new(0, 0),
             ink: Rect::ZERO,
             lines: 0,
-            cacheable: true,
+            cacheable: false,
         });
     }
 
@@ -1425,7 +1565,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
         size: Size::new(max_line_w, total_h),
         ink,
         lines: line_idx,
-        cacheable: true,
+        cacheable: style.vis_y.is_none(),
     })
 }
 

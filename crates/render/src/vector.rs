@@ -601,8 +601,8 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
         .min((rect.w / 2) as i32)
         .min((rect.h / 2) as i32);
     let r_sq = r * r;
-    let dw = (rect.w as i32 - 1).max(1);
-    let dh = (rect.h as i32 - 1).max(1);
+    let dw = (i64::from(rect.w) - 1).max(1);
+    let dh = (i64::from(rect.h) - 1).max(1);
     let stride = buf_rect.w as usize;
 
     let phase = if sink.local_gradient_phase() {
@@ -612,7 +612,7 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
     };
     for py in 0..eff.h {
         let y = eff.y + py as i32;
-        let ly = y - rect.y;
+        let ly = i64::from(y) - i64::from(rect.y);
         let dst_row = (y - buf_rect.y) as usize * stride;
         let ty = if direction == GRADIENT_VERTICAL || direction == GRADIENT_DIAGONAL {
             ((ly * 256) / dh).clamp(0, 256) as u32
@@ -628,11 +628,13 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
             ]
         });
 
-        let dy_corner = if r > 0 {
-            if ly < r {
-                Some(r - ly)
-            } else if ly >= rect.h as i32 - r {
-                Some(ly - (rect.h as i32 - r - 1))
+        let r64 = i64::from(r);
+        let h64 = i64::from(rect.h);
+        let dy_corner = if r64 > 0 {
+            if ly < r64 {
+                Some((r64 - ly) as i32)
+            } else if ly >= h64 - r64 {
+                Some((ly - (h64 - r64 - 1)) as i32)
             } else {
                 None
             }
@@ -640,14 +642,15 @@ pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
             None
         };
 
+        let w64 = i64::from(rect.w);
         for px in 0..eff.w {
             let x = eff.x + px as i32;
-            let lx = x - rect.x;
+            let lx = i64::from(x) - i64::from(rect.x);
             if let Some(dyc) = dy_corner {
-                let dxc = if lx < r {
-                    Some(r - lx)
-                } else if lx >= rect.w as i32 - r {
-                    Some(lx - (rect.w as i32 - r - 1))
+                let dxc = if lx < r64 {
+                    Some((r64 - lx) as i32)
+                } else if lx >= w64 - r64 {
+                    Some((lx - (w64 - r64 - 1)) as i32)
                 } else {
                     None
                 };
@@ -725,10 +728,13 @@ pub fn draw_smooth_rounded_rect<S: PixelSink>(
     let max_r = i32::from(cr.max())
         .min((rect.w / 2) as i32)
         .min((rect.h / 2) as i32);
-    let core_x0 = rect.x + max_r.max(i32::from(bw));
-    let core_x1 = rect.x + rect.w as i32 - max_r.max(i32::from(bw));
-    let core_y0 = rect.y + max_r.max(i32::from(bw));
-    let core_y1 = rect.y + rect.h as i32 - max_r.max(i32::from(bw));
+    let core_pad = i64::from(max_r.max(i32::from(bw)));
+    let core_x0 = (rect.left64() + core_pad).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let core_x1 =
+        (rect.right64() - core_pad).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let core_y0 = (rect.top64() + core_pad).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let core_y1 =
+        (rect.bottom64() - core_pad).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     let stride = buf_rect.w as usize;
 
     for gy in eff.y..eff.y + eff.h as i32 {
@@ -977,16 +983,22 @@ pub fn draw_gradient_border<S: PixelSink + ?Sized>(
     };
     let stride = buf_rect.w as usize;
     let max_r = if wide_capsule {
-        (rect.w.min(rect.h) / 2) as i32
+        (rect.w.min(rect.h) / 2).min(i32::MAX as u32) as i32
     } else {
         i32::from(cr.max())
-            .min((rect.w / 2) as i32)
-            .min((rect.h / 2) as i32)
+            .min((rect.w / 2).min(i32::MAX as u32) as i32)
+            .min((rect.h / 2).min(i32::MAX as u32) as i32)
     };
-    let hole_x0 = rect.x + max_r.max(i32::from(border_width));
-    let hole_x1 = rect.x + rect.w as i32 - max_r.max(i32::from(border_width));
-    let hole_y0 = rect.y + i32::from(border_width);
-    let hole_y1 = rect.y + rect.h as i32 - i32::from(border_width);
+    let hole_x_pad = i64::from(max_r.max(i32::from(border_width)));
+    let hole_y_pad = i64::from(border_width);
+    let hole_x0 =
+        (rect.left64() + hole_x_pad).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let hole_x1 =
+        (rect.right64() - hole_x_pad).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let hole_y0 =
+        (rect.top64() + hole_y_pad).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let hole_y1 =
+        (rect.bottom64() - hole_y_pad).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     for py in 0..eff.h {
         let y = eff.y + py as i32;
         let dst_row = (y - buf_rect.y) as usize * stride;
