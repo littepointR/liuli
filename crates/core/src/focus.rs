@@ -272,6 +272,8 @@ pub struct FocusState {
     panel_history: [(Key, Key); crate::capacity::FOCUS_HISTORY],
     history_len: u8,
     has_focus: bool,
+    // A deferred keyboard activation belongs to this focus, independently of the shared pressed visual.
+    activate_key_down: bool,
     focused_key: Key,
     pub ring_visible: bool,
     pub editing: bool,
@@ -290,6 +292,7 @@ impl FocusState {
         panel_history: [(Key(0), Key(0)); crate::capacity::FOCUS_HISTORY],
         history_len: 0,
         has_focus: false,
+        activate_key_down: false,
         focused_key: Key(0),
         ring_visible: false,
         editing: false,
@@ -329,7 +332,11 @@ impl FocusState {
         screen: Rect,
     ) {
         let node = &tree.nodes[usize::from(slot)];
-        if !node.props.focusable() || self.focused_key() == Some(node.key) {
+        if !node.props.focusable() {
+            return;
+        }
+        self.activate_key_down = false;
+        if self.focused_key() == Some(node.key) {
             return;
         }
         if let Some(old) = self.focused_slot(tree) {
@@ -344,6 +351,7 @@ impl FocusState {
         match key {
             Some(k) => {
                 if !self.has_focus || self.focused_key != k {
+                    self.activate_key_down = false;
                     self.edit_segment = 0;
                 }
                 self.has_focus = true;
@@ -351,6 +359,7 @@ impl FocusState {
             }
             None => {
                 self.has_focus = false;
+                self.activate_key_down = false;
                 self.focused_key = Key(0);
                 self.edit_segment = 0;
             }
@@ -1551,14 +1560,16 @@ fn dispatch_non_pointer_input(
             {
                 match input {
                     RawInput::KeyDown(_) => {
-                        if !node.pressed {
-                            tree.nodes[slot as usize].pressed = true;
-                            damage.add(tree.screen_visible_rect(slot), screen);
+                        if node.pressed {
+                            return (false, None, None);
                         }
+                        focus.activate_key_down = true;
+                        tree.nodes[slot as usize].pressed = true;
+                        damage.add(tree.screen_visible_rect(slot), screen);
                         return (true, None, None);
                     }
                     RawInput::KeyUp(_) => {
-                        if node.pressed {
+                        if core::mem::take(&mut focus.activate_key_down) && node.pressed {
                             tree.nodes[slot as usize].pressed = false;
                             damage.add(tree.screen_visible_rect(slot), screen);
                             input = RawInput::Activate;
@@ -1927,6 +1938,7 @@ pub fn dispatch_input_with_profile(
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
     if let RawInput::KeyCancel(key) = input {
         if key == HoldKey::Activate {
+            focus.activate_key_down = false;
             let pointer_slot = pointer.captured_slot();
             let mut occupied = tree.occupied_mask;
             while let Some(slot) = occupied.pop_first() {
@@ -3091,18 +3103,18 @@ fn adjust_ranged_by_steps(
     let max = i32::from(n.props.max);
     let step = i32::from(n.props.step);
     let clamped = i32::from(n.props.value.clamp(n.props.min, n.props.max));
-    let rel = clamped - min;
     let new_val = if wrap_at_bounds && steps > 0 && clamped >= max {
         min as i16
     } else if wrap_at_bounds && steps < 0 && clamped <= min {
         (min + ((max - min) / step) * step).clamp(min, max) as i16
     } else {
-        let index = if steps > 0 {
-            rel / step
-        } else {
-            (rel + step - 1) / step
-        };
-        (min + (index + i32::from(steps)) * step).clamp(min, max) as i16
+        crate::input::advance_stepped_value(
+            n.props.min,
+            n.props.max,
+            n.props.step,
+            n.props.value,
+            i32::from(steps),
+        )
     };
     if new_val == n.props.value {
         return (true, None);

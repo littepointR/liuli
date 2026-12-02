@@ -399,6 +399,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::Busy(()));
         }
         self.storage.clock.advance_to(now)?;
+        if self.view_pending {
+            self.commit_view_inner(now)?;
+        }
         let detach_pointer = self.input_profile.pointer && !profile.pointer;
         let detach_keys = self.input_profile.focus_nav && !profile.focus_nav;
         let cancel = |this: &mut Self, input| {
@@ -1951,17 +1954,24 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::WentBackwards);
         }
 
-        if (!liuli_core::capacity::POINTER || !self.input_profile.pointer)
-            && matches!(
-                input,
-                RawInput::PointerDown { .. }
-                    | RawInput::PointerMove { .. }
-                    | RawInput::PointerHover { .. }
-                    | RawInput::PointerUp { .. }
-                    | RawInput::PointerCancel { .. }
-                    | RawInput::PointerWheel { .. }
-            )
-        {
+        let enabled = match input {
+            RawInput::PointerDown { .. }
+            | RawInput::PointerMove { .. }
+            | RawInput::PointerHover { .. }
+            | RawInput::PointerUp { .. }
+            | RawInput::PointerCancel { .. }
+            | RawInput::PointerWheel { .. } => {
+                liuli_core::capacity::POINTER && self.input_profile.pointer
+            }
+            RawInput::Nav(_)
+            | RawInput::Activate
+            | RawInput::Adjust(_)
+            | RawInput::KeyDown(_)
+            | RawInput::KeyUp(_)
+            | RawInput::KeyCancel(_) => self.input_profile.focus_nav,
+            RawInput::Back => true,
+        };
+        if !enabled {
             return Ok(false);
         }
         let active_t_idx = self.storage.active_tree_idx as usize;
@@ -2232,11 +2242,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     self.storage.repeat.clear();
                 }
             }
-            RawInput::KeyDown(hold_key) => {
+            RawInput::KeyDown(hold_key) if consumed => {
                 self.storage.repeat.clear();
-                if self.input_profile.focus_nav
-                    && let Some(slot) = self.storage.focus.focused_slot(cur_tree)
-                {
+                if let Some(slot) = self.storage.focus.focused_slot(cur_tree) {
                     let n = &cur_tree.nodes[slot as usize];
                     match hold_key {
                         HoldKey::AdjustPrev | HoldKey::AdjustNext
@@ -2288,7 +2296,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             RawInput::Nav(_) | RawInput::Back => {
                 self.storage.repeat.clear();
             }
-            RawInput::Activate | RawInput::Adjust(_) | RawInput::PointerWheel { .. } => {}
+            RawInput::KeyDown(_)
+            | RawInput::Activate
+            | RawInput::Adjust(_)
+            | RawInput::PointerWheel { .. } => {}
         }
 
         if cur_tree.modal.is_none()
@@ -2461,6 +2472,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             && !matches!(input, RawInput::KeyUp(HoldKey::Activate))
             && (self.storage.repeat.source != RepeatSource::Key
                 || self.storage.repeat.target_id != saved_repeat.target_id)
+            && self.storage.pointer_state().captured_id() != Some(saved_repeat.target_id)
             && self.storage.trees[active_t_idx].is_id_valid(saved_repeat.target_id)
         {
             let slot = saved_repeat.target_id.slot();

@@ -590,14 +590,12 @@ fn reconcile_prepare<M: TextMeasurer>(
                 } else {
                     base_max_lines
                 };
-                let (eff_font, precomputed) = crate::layout::resolve_fitted_font(
+                let eff_font = crate::layout::resolve_fitted_font(
                     font,
                     np.fit_font(),
                     new_text,
                     wrap_w,
                     eff_max_lines,
-                    align,
-                    np.wrap(),
                     np.letter_spacing,
                     np.line_spacing,
                     measurer,
@@ -613,24 +611,18 @@ fn reconcile_prepare<M: TextMeasurer>(
                         np.line_spacing,
                     );
                 }
-                let new_tm = if let Some(tm) = precomputed
-                    && eff_max_lines == 1
-                {
-                    tm
-                } else {
-                    measurer.measure_with_resolved_align(
-                        new_text,
-                        crate::layout::TextMeasureSpec::new(eff_font, wrap_w)
-                            .max_lines(eff_max_lines)
-                            .ellipsis(ellipsis)
-                            .align(align)
-                            .wrap(np.wrap())
-                            .letter_spacing(np.letter_spacing)
-                            .line_spacing(np.line_spacing),
-                        (node.kind == NodeKind::Label && np.is_rtl())
-                            || matches!(node.kind, NodeKind::Button | NodeKind::Tab),
-                    )
-                };
+                let new_tm = measurer.measure_with_resolved_align(
+                    new_text,
+                    crate::layout::TextMeasureSpec::new(eff_font, wrap_w)
+                        .max_lines(eff_max_lines)
+                        .ellipsis(ellipsis)
+                        .align(align)
+                        .wrap(np.wrap())
+                        .letter_spacing(np.letter_spacing)
+                        .line_spacing(np.line_spacing),
+                    (node.kind == NodeKind::Label && np.is_rtl())
+                        || matches!(node.kind, NodeKind::Button | NodeKind::Tab),
+                );
                 let fixed_width_label = node.kind == NodeKind::Label
                     && !matches!(np.width_len(), crate::view::Length::Content);
                 let size_same = if fixed_width_label {

@@ -91,7 +91,7 @@ async function mount(canvas, source, options = {}) {
   const oldTab = canvas.getAttribute("tabindex");
   const oldTouch = canvas.style.touchAction;
   const oldRendering = canvas.style.imageRendering;
-  const heldActivate = new Set();
+  const heldKeys = new Map();
   let wasm, screen, origin, pendingText, message, imeEl = null, composing = false;
   let wheelAccX = 0, wheelAccY = 0;
   let frame = null, timer = null, closed = false;
@@ -191,7 +191,7 @@ async function mount(canvas, source, options = {}) {
     closed = true;
     events.abort();
     unschedule();
-    heldActivate.clear();
+    heldKeys.clear();
     for (const id of contacts.keys()) release(id);
     contacts.clear();
     ids.clear();
@@ -253,14 +253,27 @@ async function mount(canvas, source, options = {}) {
     release(id);
     step(pointer.cancel, slot);
   }
-  function cancelActivate() {
-    if (heldActivate.size > 0) {
-      heldActivate.clear();
-      step(26, 0);
+  function holdKey(down, keyId, source) {
+    if (closed) throw new Error("Canvas host disposed");
+    if (!Number.isInteger(keyId) || keyId < 0 || keyId > 2) throw new RangeError("invalid hold key");
+    let owners = heldKeys.get(keyId);
+    if (down) {
+      if (owners) {
+        owners.add(source);
+      } else {
+        heldKeys.set(keyId, new Set([source]));
+        step(22, keyId);
+      }
+    } else if (owners?.delete(source) && owners.size === 0) {
+      heldKeys.delete(keyId);
+      step(23, keyId);
     }
   }
   function cancelAll() {
-    cancelActivate();
+    for (const keyId of Array.from(heldKeys.keys()).reverse()) {
+      heldKeys.delete(keyId);
+      step(26, keyId);
+    }
     for (const id of contacts.keys()) cancel(id);
   }
   function contact(e) {
@@ -299,11 +312,7 @@ async function mount(canvas, source, options = {}) {
     if (kind === 12) {
       const flags = wasm.liuli_web_ime_state?.(0) ?? 0;
       if ((flags & 2) !== 0) {
-        if (!e.repeat) {
-          const wasEmpty = heldActivate.size === 0;
-          heldActivate.add(e.key);
-          if (wasEmpty) step(22, 0);
-        }
+        if (!e.repeat) holdKey(true, 0, e.key);
         return;
       }
       if (e.repeat) return;
@@ -314,9 +323,7 @@ async function mount(canvas, source, options = {}) {
     step(kind, (e.key === "-" || e.key === "_") ? -1 : 1);
   }
   function keyUp(e) {
-    if ((e.key === "Enter" || e.key === " ") && heldActivate.delete(e.key) && heldActivate.size === 0) {
-      step(23, 0);
-    }
+    if (e.key === "Enter" || e.key === " ") holdKey(false, 0, e.key);
   }
   function listen(target, type, fn, extra = {}) {
     target.addEventListener(type, guarded(fn), { signal: events.signal, ...extra });
@@ -404,7 +411,7 @@ async function mount(canvas, source, options = {}) {
         step(25, 0, newW, newH);
       },
       holdKey(down, keyId = 0) {
-        step(down ? 22 : 23, keyId);
+        holdKey(down, keyId, "api");
       },
       dispose,
     };

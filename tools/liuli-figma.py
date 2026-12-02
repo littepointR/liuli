@@ -132,6 +132,14 @@ def cmd_tokens(args: argparse.Namespace) -> int:
             else:
                 warnings.append(f"{name}: unsupported u16 pixel or number value {val!r}")
 
+    identifiers = {"GENERATED_SCHEME": "the generated color scheme"}
+    for name in [*colors, *(key for key, _ in dims)]:
+        ident = rust_ident(name)
+        if ident in identifiers:
+            print(f"tokens: {name!r} and {identifiers[ident]!r} both map to {ident}", file=sys.stderr)
+            return 1
+        identifiers[ident] = name
+
     def pick(candidates: list[str], fallback: tuple[int, int, int]) -> tuple[int, int, int]:
         for key_sub in candidates:
             for k, v in colors.items():

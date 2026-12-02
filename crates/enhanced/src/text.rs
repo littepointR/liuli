@@ -46,13 +46,11 @@ impl Editor {
         true
     }
     #[cfg(feature = "field")]
-    pub(crate) fn set_visual_cursor(&mut self, pos: usize, rtl: bool) -> bool {
+    pub(crate) fn set_visual_cursor(&mut self, pos: usize, index: usize) -> bool {
         if !self.set_cursor(pos) {
             return false;
         }
-        self.visual_stop = visual_carets_with_dir(&self.text)
-            .iter()
-            .position(|&stop| stop == (pos, rtl));
+        self.visual_stop = Some(index);
         true
     }
     pub fn previous(&mut self) {
@@ -72,11 +70,11 @@ impl Editor {
     }
     /// Move one grapheme boundary in on-screen order, retaining the caret's affinity at run edges.
     pub fn move_visual(&mut self, right: bool) {
-        let stops = visual_carets_with_dir(&self.text);
+        let stops = visual_carets(&self.text);
         let Some(i) = self
             .visual_stop
-            .filter(|&i| stops.get(i).is_some_and(|&(pos, _)| pos == self.cursor))
-            .or_else(|| stops.iter().position(|&(pos, _)| pos == self.cursor))
+            .filter(|&i| stops.get(i).is_some_and(|&pos| pos == self.cursor))
+            .or_else(|| stops.iter().position(|&pos| pos == self.cursor))
         else {
             return;
         };
@@ -86,7 +84,7 @@ impl Editor {
             i.saturating_sub(1)
         };
         self.visual_stop = Some(next);
-        self.cursor = stops[next].0;
+        self.cursor = stops[next];
         self.preedit = None;
     }
     pub fn backspace(&mut self) {
@@ -120,44 +118,54 @@ impl Editor {
             .unwrap_or(self.text.len());
     }
 }
-/// UTF-8 caret offsets and run direction in visual order, with an entry for each edge of a directional run.
-pub(crate) fn visual_carets_with_dir(text: &str) -> Vec<(usize, bool)> {
+/// Visit caret edges in drawing order. A step inside a run crosses a logical grapheme.
+pub(crate) fn visit_visual_carets(text: &str, mut emit: impl FnMut(usize, Option<usize>)) {
     let bidi = BidiInfo::new(text, None);
     let boundaries: Vec<_> = text
         .grapheme_indices(true)
         .map(|(i, _)| i)
         .chain(core::iter::once(text.len()))
         .collect();
-    let mut result = Vec::new();
+    let mut previous = None;
+    let mut edge = |pos, crossed| {
+        if previous != Some(pos) {
+            emit(pos, crossed);
+            previous = Some(pos);
+        }
+    };
     for p in &bidi.paragraphs {
         let (levels, runs) = bidi.visual_runs(p, p.range.clone());
         for run in runs {
             if run.is_empty() {
                 continue;
             }
-            let rtl = levels[run.start].is_rtl();
             let lo = boundaries.partition_point(|&i| i < run.start);
             let hi = boundaries.partition_point(|&i| i <= run.end);
-            let edges = &boundaries[lo..hi];
-            if rtl {
-                result.extend(edges.iter().rev().map(|&pos| (pos, true)));
+            if lo == hi {
+                continue;
+            }
+            if levels[run.start].is_rtl() {
+                edge(boundaries[hi - 1], None);
+                for i in (lo..hi - 1).rev() {
+                    edge(boundaries[i], Some(i));
+                }
             } else {
-                result.extend(edges.iter().map(|&pos| (pos, false)));
+                edge(boundaries[lo], None);
+                for i in lo..hi - 1 {
+                    edge(boundaries[i + 1], Some(i));
+                }
             }
         }
     }
-    if result.is_empty() {
-        result.push((0, false));
+    if previous.is_none() {
+        emit(0, None);
     }
-    result.dedup_by(|a, b| a.0 == b.0);
-    result
 }
 /// UTF-8 caret offsets in visual order, with an entry for each edge of a directional run.
 pub fn visual_carets(text: &str) -> Vec<usize> {
-    visual_carets_with_dir(text)
-        .into_iter()
-        .map(|(pos, _)| pos)
-        .collect()
+    let mut result = Vec::new();
+    visit_visual_carets(text, |offset, _| result.push(offset));
+    result
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Glyph {

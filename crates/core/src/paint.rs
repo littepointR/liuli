@@ -2855,13 +2855,10 @@ impl WidgetCanvas<'_> {
                 self.node_text_str(),
                 g.w,
                 eff_max_lines,
-                align,
-                props.wrap(),
                 props.letter_spacing,
                 props.line_spacing,
                 m,
-            )
-            .0;
+            );
             eff_max_lines = crate::layout::resolve_effective_max_lines(
                 props.max_lines,
                 ellipsis,

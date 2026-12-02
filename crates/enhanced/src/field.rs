@@ -15,7 +15,6 @@ use liuli_core::{
     view::TextGamma,
 };
 use liuli_text::a4_pixel;
-use unicode_bidi::BidiInfo;
 use unicode_segmentation::UnicodeSegmentation;
 
 const BLINK_PERIOD_MS: u64 = 530;
@@ -43,7 +42,7 @@ struct ShapedLine {
     px: u16,
     glyphs: Vec<(usize, Glyph, i32)>,
     clusters: Vec<usize>,
-    bidi_rtl: Vec<bool>,
+    carets: Vec<(usize, i32)>,
 }
 
 pub struct TextField<'a> {
@@ -316,42 +315,15 @@ impl<'a> TextField<'a> {
             return false;
         };
         let target_x = local_x.saturating_add(self.scroll);
-        let mut best_stop = (0, false);
-        let mut best_dist = i64::MAX;
-
-        let mut try_stop = |pos: usize, rtl: bool, stop_x: i32| {
-            let dist = (i64::from(stop_x) - i64::from(target_x)).abs();
-            if dist < best_dist {
-                best_dist = dist;
-                best_stop = (pos, rtl);
-            }
+        let Some((index, &(best_pos, new_caret_x))) = shaped
+            .carets
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (_, x))| i64::from(*x).abs_diff(i64::from(target_x)))
+        else {
+            return false;
         };
-
-        for span in shaped.clusters.windows(2) {
-            let mut run = shaped
-                .glyphs
-                .iter()
-                .filter(|(_, g, _)| g.cluster == span[0]);
-            let Some((_, first, x)) = run.next() else {
-                continue;
-            };
-            let advance = run.fold(first.advance, |a, (_, g, _)| a.saturating_add(g.advance));
-            let slice = &shaped.text[span[0]..span[1]];
-            let rtl = shaped.bidi_rtl.get(span[0]).copied().unwrap_or(false);
-            let stops: Vec<usize> = slice
-                .grapheme_indices(true)
-                .map(|(off, _)| span[0] + off)
-                .chain(core::iter::once(span[1]))
-                .collect();
-            let count = stops.len().saturating_sub(1).max(1);
-            for (idx, &pos) in stops.iter().enumerate() {
-                let n = if rtl { count - idx } else { idx };
-                let sx = x.saturating_add((i64::from(advance) * n as i64 / count as i64) as i32);
-                try_stop(pos, rtl, sx);
-            }
-        }
-        let (best_pos, rtl) = best_stop;
-        if !self.editor.set_visual_cursor(best_pos, rtl) {
+        if !self.editor.set_visual_cursor(best_pos, index) {
             if cancelled_preedit {
                 self.editor = saved_editor;
                 let _ = render_mask_scratch(
@@ -365,7 +337,6 @@ impl<'a> TextField<'a> {
             }
             return false;
         }
-        let new_caret_x = compute_caret_x(shaped, best_pos, self.editor.visual_stop());
         let new_scroll = (new_caret_x - (i32::from(self.style.width) - 2)).max(0);
         let cursor_changed = self.editor.cursor() != old_cursor;
         let caret_changed = new_caret_x != old_caret_x;
@@ -486,43 +457,58 @@ fn set_mask_nibble_max(mask: &mut [u8], idx: usize, a: u8) {
     }
 }
 
-fn compute_caret_x(shaped: &ShapedLine, cursor: usize, visual_stop: Option<usize>) -> i32 {
-    let prefer_rtl = visual_stop.and_then(|vs| {
-        let stops = crate::text::visual_carets_with_dir(&shaped.text);
-        stops
-            .get(vs)
-            .filter(|&&(pos, _)| pos == cursor)
-            .map(|&(_, rtl)| rtl)
-    });
-    let mut fallback = None;
-    for span in shaped.clusters.windows(2) {
-        if cursor < span[0] || cursor > span[1] {
-            continue;
-        }
-        let mut run = shaped
-            .glyphs
+fn shaped_carets(
+    text: &str,
+    glyphs: &[(usize, Glyph, i32)],
+    clusters: &[usize],
+) -> Vec<(usize, i32)> {
+    // Shaping may merge several graphemes into a ligature or omit bidi formatting controls.
+    let mut widths: Vec<_> = text
+        .grapheme_indices(true)
+        .map(|(offset, g)| {
+            let bidi_control = matches!(
+                g.chars().next(),
+                Some(
+                    '\u{061c}'
+                    | '\u{200e}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}',
+                )
+            );
+            (offset, !bidi_control, 0i32)
+        })
+        .collect();
+    for group in glyphs.chunk_by(|a, b| a.1.cluster == b.1.cluster) {
+        let start = group[0].1.cluster;
+        let end = clusters[clusters.partition_point(|&c| c <= start)];
+        let lo = widths.partition_point(|&(offset, _, _)| offset < start);
+        let hi = widths.partition_point(|&(offset, _, _)| offset < end);
+        let slice = &mut widths[lo..hi];
+        let count = slice.iter().filter(|(_, advances, _)| *advances).count() as i64;
+        let advance = group
             .iter()
-            .filter(|(_, g, _)| g.cluster == span[0]);
-        let Some((_, first, x)) = run.next() else {
-            continue;
-        };
-        let advance = run.fold(first.advance, |a, (_, g, _)| a.saturating_add(g.advance));
-        let count = shaped.text[span[0]..span[1]].graphemes(true).count().max(1);
-        let elapsed = shaped.text[span[0]..cursor]
-            .graphemes(true)
-            .count()
-            .min(count);
-        let span_rtl = shaped.bidi_rtl[span[0]];
-        let n = if span_rtl { count - elapsed } else { elapsed };
-        let val = x.saturating_add((i64::from(advance) * n as i64 / count as i64) as i32);
-        if prefer_rtl.is_none_or(|r| r == span_rtl) {
-            return val;
-        }
-        if fallback.is_none() {
-            fallback = Some(val);
+            .fold(0i32, |sum, (_, g, _)| sum.saturating_add(g.advance));
+        if count > 0 {
+            for (i, (_, _, width)) in slice
+                .iter_mut()
+                .filter(|(_, advances, _)| *advances)
+                .enumerate()
+            {
+                let i = i as i64;
+                *width =
+                    ((i + 1) * i64::from(advance) / count - i * i64::from(advance) / count) as i32;
+            }
         }
     }
-    fallback.unwrap_or(0)
+    let mut x = 0i32;
+    let mut stops = Vec::new();
+    crate::text::visit_visual_carets(text, |pos, crossed| {
+        if let Some(i) = crossed {
+            x = x.saturating_add(widths[i].2);
+        }
+        stops.push((pos, x));
+    });
+    stops
 }
 
 fn render_mask_scratch(
@@ -562,25 +548,35 @@ fn render_mask_scratch(
             pen = pen.saturating_add(g.advance);
             glyphs.push((f, g, x));
         });
-        let bidi = BidiInfo::new(&text, None);
-        let bidi_rtl: Vec<bool> = bidi.levels.iter().map(|l| l.is_rtl()).collect();
         let mut clusters: Vec<_> = glyphs.iter().map(|(_, g, _)| g.cluster).collect();
         clusters.push(text.len());
         clusters.sort_unstable();
         clusters.dedup();
+        let carets = shaped_carets(&text, &glyphs, &clusters);
         Some(ShapedLine {
             text,
             px: style.px,
             glyphs,
             clusters,
-            bidi_rtl,
+            carets,
         })
     };
     let shaped = next_shaped
         .as_ref()
         .or(shaped_cache.as_ref())
         .expect("shaped cache initialized");
-    let caret = compute_caret_x(shaped, cursor, editor.visual_stop());
+    let caret = editor
+        .visual_stop()
+        .and_then(|i| shaped.carets.get(i))
+        .filter(|&&(offset, _)| offset == cursor)
+        .or_else(|| {
+            shaped
+                .carets
+                .iter()
+                .filter(|&&(offset, _)| offset >= cursor)
+                .min_by_key(|&&(offset, _)| offset)
+        })
+        .map_or(0, |&(_, x)| x);
     let scroll = (caret - (w as i32 - 2)).max(0);
     let byte_len = (w * h).div_ceil(2);
     let mut next_mask = alloc::vec![0u8; byte_len];

@@ -35,13 +35,9 @@ fn main() {
                 "kind=nav_right" => "Some(RawInput::Nav(NavDir::Right))".into(),
                 "kind=activate" => "Some(RawInput::Activate)".into(),
                 "kind=back" => "Some(RawInput::Back)".into(),
-                s if s.starts_with("text ")
-                    || s.starts_with("shot ")
-                    || s.starts_with("kind=focused_pressed")
-                    || s.starts_with("kind=resize")
-                    || s.starts_with("kind=profile") =>
-                {
-                    "None".into()
+                s if s.starts_with("shot ") => "None".into(),
+                s if s.starts_with("text ") => {
+                    panic!("{ms} ms: panel replay does not support text events")
                 }
                 _ => {
                     let fields: std::collections::BTreeMap<_, _> = event
@@ -81,14 +77,14 @@ fn main() {
                             )
                         }
                         other => {
-                            let id: u8 = fields["v"].parse().expect("touch point ID");
                             let kind = match other {
                                 "down" => "PointerDown",
                                 "up" => "PointerUp",
                                 "move" => "PointerMove",
                                 "hover" => "PointerHover",
-                                kind => panic!("unsupported touch trace event {kind}"),
+                                kind => panic!("{ms} ms: unsupported panel replay event {kind}"),
                             };
+                            let id: u8 = fields["v"].parse().expect("touch point ID");
                             let x: i32 = fields["x"].parse().unwrap();
                             let y: i32 = fields["y"].parse().unwrap();
                             format!(

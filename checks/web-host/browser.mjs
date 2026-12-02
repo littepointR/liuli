@@ -93,6 +93,19 @@ async function test() {
     compare(canvas, ++frame);
   }
   compare(other, 0);
+  // A physical key and a product's own hold button share one logical Activate.
+  other.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+  const otherCtx = other.getContext("2d");
+  const baseline = otherCtx.getImageData(0, 0, w, h).data;
+  second.holdKey(true);
+  other.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+  other.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter" }));
+  other.dispatchEvent(new FocusEvent("blur"));
+  ms += 1500;
+  second.tick();
+  second.holdKey(false);
+  const afterCancel = otherCtx.getImageData(0, 0, w, h).data;
+  assert(afterCancel.every((v, i) => v === baseline[i]), "cancelled API hold activated an alarm");
   assert(writes > 0, "no incremental Canvas draws");
   second.dispose();
   host.dispose();

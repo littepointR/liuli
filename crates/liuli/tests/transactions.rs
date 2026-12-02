@@ -863,6 +863,97 @@ fn profile_switch_publishes_focus_pixels_and_releases_an_attached_pointer() {
 }
 
 #[test]
+fn disabled_key_input_and_stale_keyup_leave_pointer_holds_intact() {
+    struct HoldApp;
+    impl App for HoldApp {
+        type Model = Vec<ActionKind>;
+        type Msg = ActionKind;
+        fn view(_: &Self::Model) -> impl Scene {
+            layout(Key(1), NodeProps::new(), |ui| {
+                ui.button(
+                    Key(2),
+                    NodeProps::new()
+                        .size(Length::Px(70), Length::Px(40))
+                        .input(InputSpec::HOLD_CONFIRM),
+                )
+            })
+        }
+        fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
+            Some(action.kind)
+        }
+        fn update(model: &mut Self::Model, kind: ActionKind, _: InstantMs) -> Change {
+            model.push(kind);
+            Change::Unchanged
+        }
+    }
+
+    let mut storage = Storage::new();
+    let mut engine = Engine::<HoldApp>::new_in_place_with_profile(
+        &mut storage,
+        Vec::new(),
+        FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap()),
+        Rect::new(0, 0, 100, 80),
+        InstantMs(0),
+        InputProfile::TOUCH_ONLY,
+    )
+    .unwrap();
+    let id = PointerId(0);
+    let pos = Point::new(20, 20);
+    let down = RawInput::PointerDown { id, pos };
+    let up = RawInput::PointerUp { id, pos };
+    let key_down = RawInput::KeyDown(HoldKey::Activate);
+    let key_up = RawInput::KeyUp(HoldKey::Activate);
+    engine.handle_input(down, InstantMs(10)).unwrap();
+    for raw in [
+        key_down,
+        RawInput::Nav(NavDir::Next),
+        key_up,
+        RawInput::Adjust(1),
+    ] {
+        assert!(!engine.handle_input(raw, InstantMs(20)).unwrap());
+        assert!(engine.repeat().is_active());
+    }
+    engine.tick(InstantMs(1500)).unwrap();
+    engine.handle_input(up, InstantMs(1501)).unwrap();
+    assert_eq!(engine.model(), &[ActionKind::LongPress]);
+
+    engine
+        .try_set_input_profile(InputProfile::HYBRID, InstantMs(1510))
+        .unwrap();
+    engine.handle_input(key_down, InstantMs(1520)).unwrap();
+    engine
+        .handle_input(RawInput::KeyCancel(HoldKey::Activate), InstantMs(1530))
+        .unwrap();
+    engine.handle_input(down, InstantMs(1540)).unwrap();
+    engine.handle_input(key_up, InstantMs(1545)).unwrap();
+    assert!(!engine.handle_input(key_down, InstantMs(1548)).unwrap());
+    engine.handle_input(key_up, InstantMs(1550)).unwrap();
+    assert_eq!(engine.model(), &[ActionKind::LongPress]);
+    assert!(engine.active_tree().node_by_key(Key(2)).unwrap().pressed);
+    engine.handle_input(up, InstantMs(1560)).unwrap();
+    assert_eq!(
+        engine.model(),
+        &[ActionKind::LongPress, ActionKind::Activate]
+    );
+
+    // A finger taking over an active key press owns both the paint and the release.
+    engine.handle_input(key_down, InstantMs(1600)).unwrap();
+    engine.handle_input(down, InstantMs(1610)).unwrap();
+    assert!(engine.active_tree().node_by_key(Key(2)).unwrap().pressed);
+    engine.handle_input(key_up, InstantMs(1620)).unwrap();
+    engine.tick(InstantMs(3000)).unwrap();
+    engine.handle_input(up, InstantMs(3010)).unwrap();
+    assert_eq!(
+        engine.model(),
+        &[
+            ActionKind::LongPress,
+            ActionKind::Activate,
+            ActionKind::LongPress
+        ]
+    );
+}
+
+#[test]
 fn long_press_repeat_timing_bounding_and_cancellation() {
     let font = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
     let screen = Rect::new(0, 0, 120, 120);

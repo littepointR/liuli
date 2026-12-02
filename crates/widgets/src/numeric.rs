@@ -1622,13 +1622,17 @@ impl RangeSliderState {
     }
 
     pub fn step_active(&mut self, delta: i32) -> bool {
-        let dv = i64::from(self.step.max(1)) * i64::from(delta);
-        if self.active_thumb == 0 {
-            let next = (i64::from(self.low) + dv).clamp(i64::from(self.min), i64::from(self.high));
-            self.set_low(next as i16)
+        let value = if self.active_thumb == 0 {
+            self.low
         } else {
-            let next = (i64::from(self.high) + dv).clamp(i64::from(self.low), i64::from(self.max));
-            self.set_high(next as i16)
+            self.high
+        };
+        let next =
+            liuli::core::input::advance_stepped_value(self.min, self.max, self.step, value, delta);
+        if self.active_thumb == 0 {
+            self.set_low(next)
+        } else {
+            self.set_high(next)
         }
     }
 

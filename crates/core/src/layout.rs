@@ -744,14 +744,12 @@ pub(crate) fn resolve_fitted_font<M: TextMeasurer + ?Sized>(
     text: &str,
     wrap_w: u32,
     eff_max_lines: u8,
-    align: TextAlign,
-    wrap: crate::view::WrapMode,
     letter_spacing: i8,
     line_spacing: i8,
     measurer: &M,
-) -> (FontId, Option<TextMeasureOut>) {
+) -> FontId {
     if !fit_enabled || text.is_empty() || wrap_w == 0 || eff_max_lines > 1 {
-        return (base_font, None);
+        return base_font;
     }
     let single_line = measurer.measure(
         text,
@@ -762,15 +760,12 @@ pub(crate) fn resolve_fitted_font<M: TextMeasurer + ?Sized>(
             .line_spacing(line_spacing),
     );
     if single_line.size.width <= wrap_w && !text.contains(['\r', '\n']) {
-        let reuse = (align == TextAlign::Start && single_line.cacheable).then_some(single_line);
-        return (base_font, reuse);
+        return base_font;
     }
-    let _ = wrap;
     let base_lh = measurer.line_height(base_font);
     let slot_cap = crate::capacity::FONT_SLOTS;
     let mut best = base_font;
     let mut best_lh = 0u32;
-    let mut best_tm = single_line;
     let mut smallest = base_font;
     let mut smallest_lh = base_lh;
 
@@ -798,15 +793,9 @@ pub(crate) fn resolve_fitted_font<M: TextMeasurer + ?Sized>(
         if m.size.width <= wrap_w && lh > best_lh {
             best = cand;
             best_lh = lh;
-            best_tm = m;
         }
     }
-    if best_lh > 0 {
-        let reuse = (align == TextAlign::Start && !text.contains(['\r', '\n'])).then_some(best_tm);
-        (best, reuse)
-    } else {
-        (smallest, None)
-    }
+    if best_lh > 0 { best } else { smallest }
 }
 
 fn measure_leaf<M: TextMeasurer>(
@@ -859,14 +848,12 @@ fn measure_leaf<M: TextMeasurer>(
                 measurer.line_height(font),
                 line_spacing,
             );
-            let (eff_font, precomputed) = resolve_fitted_font(
+            let eff_font = resolve_fitted_font(
                 font,
                 fit_font,
                 text_str,
                 wrap_w,
                 eff_max_lines,
-                measure_align,
-                wrap,
                 letter_spacing,
                 line_spacing,
                 measurer,
@@ -880,23 +867,17 @@ fn measure_leaf<M: TextMeasurer>(
                     line_spacing,
                 );
             }
-            let tm = if let Some(tm) = precomputed
-                && eff_max_lines == 1
-            {
-                tm
-            } else {
-                measurer.measure_with_resolved_align(
-                    text_str,
-                    TextMeasureSpec::new(eff_font, wrap_w)
-                        .max_lines(eff_max_lines)
-                        .ellipsis(ellipsis)
-                        .align(measure_align)
-                        .wrap(wrap)
-                        .letter_spacing(letter_spacing)
-                        .line_spacing(line_spacing),
-                    n.props.is_rtl(),
-                )
-            };
+            let tm = measurer.measure_with_resolved_align(
+                text_str,
+                TextMeasureSpec::new(eff_font, wrap_w)
+                    .max_lines(eff_max_lines)
+                    .ellipsis(ellipsis)
+                    .align(measure_align)
+                    .wrap(wrap)
+                    .letter_spacing(letter_spacing)
+                    .line_spacing(line_spacing),
+                n.props.is_rtl(),
+            );
             tree.text_geometry.set(
                 slot as usize,
                 TextCache::new_with_font(
@@ -941,33 +922,27 @@ fn measure_leaf<M: TextMeasurer>(
             let wrap_w = avail_w.saturating_sub(pad_w + icon_space);
             let eff_max_lines = max_lines.max(1);
             let text_str = tree.text_str(text_ref);
-            let (eff_font, precomputed) = resolve_fitted_font(
+            let eff_font = resolve_fitted_font(
                 font,
                 fit_font,
                 text_str,
                 wrap_w,
                 eff_max_lines,
-                measure_align,
-                wrap,
                 letter_spacing,
                 line_spacing,
                 measurer,
             );
-            let tm = if let Some(tm) = precomputed {
-                tm
-            } else {
-                measurer.measure_with_resolved_align(
-                    text_str,
-                    TextMeasureSpec::new(eff_font, wrap_w)
-                        .max_lines(eff_max_lines)
-                        .ellipsis(ellipsis)
-                        .align(measure_align)
-                        .wrap(wrap)
-                        .letter_spacing(letter_spacing)
-                        .line_spacing(line_spacing),
-                    true,
-                )
-            };
+            let tm = measurer.measure_with_resolved_align(
+                text_str,
+                TextMeasureSpec::new(eff_font, wrap_w)
+                    .max_lines(eff_max_lines)
+                    .ellipsis(ellipsis)
+                    .align(measure_align)
+                    .wrap(wrap)
+                    .letter_spacing(letter_spacing)
+                    .line_spacing(line_spacing),
+                true,
+            );
             tree.text_geometry.set(
                 slot as usize,
                 TextCache::new_with_font(

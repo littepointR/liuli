@@ -105,8 +105,10 @@ def main():
                 parser.error("expected monotonic 32-bit millisecond timestamps")
             last = ms
             ev = "None"
-            if query == "tick" or query.startswith(("text ", "shot ")):
+            if query == "tick" or query.startswith("shot "):
                 pass
+            elif query.startswith("text "):
+                parser.error(f"{ms} ms: panel replay does not support text events")
             else:
                 fields = dict(parse_qsl(query, strict_parsing=True))
                 k = fields.get("kind")
@@ -136,6 +138,8 @@ def main():
                     if not 0 <= ident < 16:
                         parser.error("GT911 supports touch IDs 0..15")
                     ev = f"Some(RawInput::Pointer{ptr_map[k]}{{id:PointerId({ident}),pos:Point::new({int(fields['x'])},{int(fields['y'])})}})"
+                else:
+                    parser.error(f"{ms} ms: unsupported panel replay event {k!r}")
             steps.append(f"({ms},{ev})")
         out.mkdir(parents=True, exist_ok=True)
         fixture = out / "frame_steps.rs"

@@ -318,6 +318,92 @@ fn pointer_detach_cancels_drags_and_transforms_and_ignores_other_contacts() {
 }
 
 #[test]
+fn retrying_device_detach_publishes_failed_gesture_cancel_view_once() {
+    struct PairApp;
+    struct PairModel {
+        cancels: i16,
+        fail_once: core::cell::Cell<bool>,
+    }
+    impl App for PairApp {
+        type Model = PairModel;
+        type Msg = ();
+        fn view(model: &PairModel) -> impl Scene {
+            layout(Key(1), NodeProps::new(), move |ui| {
+                if model.cancels != 0 && model.fail_once.replace(false) {
+                    return Err(BuildError::Commands);
+                }
+                ui.button(
+                    Key(2),
+                    NodeProps::new()
+                        .size(Length::Px(70), Length::Px(40))
+                        .value(model.cancels),
+                )
+            })
+        }
+        fn on_action(_: &PairModel, _: UiAction) -> Option<()> {
+            None
+        }
+        fn accepts_transform(_: &PairModel, key: Key) -> bool {
+            key == Key(2)
+        }
+        fn on_transform(_: &PairModel, _: Key, gesture: TransformGesture) -> Option<()> {
+            (gesture.phase == GesturePhase::Cancel).then_some(())
+        }
+        fn update(model: &mut PairModel, _: (), _: InstantMs) -> Change {
+            model.cancels += 1;
+            Change::View
+        }
+    }
+    let mut storage = Storage::new();
+    let mut engine = Engine::<PairApp>::new_in_place_with_profile(
+        &mut storage,
+        PairModel {
+            cancels: 0,
+            fail_once: true.into(),
+        },
+        FontSet::single(
+            Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
+                .unwrap(),
+        ),
+        Rect::new(0, 0, 100, 80),
+        InstantMs(0),
+        InputProfile::HYBRID,
+    )
+    .unwrap();
+    for id in [1, 2] {
+        engine
+            .handle_input(
+                RawInput::PointerDown {
+                    id: PointerId(id),
+                    pos: Point::new(10 + i32::from(id) * 5, 15),
+                },
+                InstantMs(u64::from(id)),
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        engine.try_set_input_profile(InputProfile::ENCODER, InstantMs(10)),
+        Err(TransactionError::Build(BuildError::Commands))
+    );
+    assert!(engine.view_pending());
+    assert_eq!(engine.input_profile(), InputProfile::HYBRID);
+    engine
+        .try_set_input_profile(InputProfile::ENCODER, InstantMs(11))
+        .unwrap();
+    assert!(!engine.view_pending());
+    assert_eq!(engine.model().cancels, 1);
+    assert_eq!(
+        engine
+            .active_tree()
+            .node_by_key(Key(2))
+            .unwrap()
+            .props
+            .value,
+        1
+    );
+}
+
+#[test]
 fn multitouch_takeover_sends_pointer_cancel_to_active_custom_drag() {
     let mut storage = Storage::new();
     let mut engine = Engine::<DragCancelApp>::new_in_place_with_profile(
@@ -590,5 +676,74 @@ fn rtl_container_aligns_shaped_labels_to_the_same_edge_for_mixed_paragraphs() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn fitted_rtl_label_keeps_the_glyphs_at_their_aligned_positions() {
+    struct Label;
+    impl App for Label {
+        type Model = (bool, FontId);
+        type Msg = ();
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<()> {
+            None
+        }
+        fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn view(&(fit, font): &Self::Model) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new().bg(Rgb565::new(0, 0, 0)),
+                move |root| {
+                    root.label(
+                        Key(2),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Px(50))
+                            .font(font)
+                            .fit_font(fit)
+                            .max_lines(1)
+                            .text_align(TextAlign::Start)
+                            .fg(Rgb565::new(31, 63, 31))
+                            .text(TextRef::Static("مرحبا")),
+                    )
+                },
+            )
+        }
+    }
+    let render = |fit, font, width: usize| {
+        let mut storage = Storage::new();
+        let mut engine = Engine::<Label, ShapedFontSet>::new_in_place_with_profile(
+            &mut storage,
+            (fit, font),
+            make_shaped_fonts(),
+            Rect::new(0, 0, width as u32, 50),
+            InstantMs(0),
+            InputProfile::TOUCH_ONLY,
+        )
+        .unwrap();
+        let selected = engine
+            .active_commands()
+            .as_slice()
+            .iter()
+            .find_map(|cmd| {
+                if let liuli::core::paint::PaintCmd::Text { font, .. } = cmd {
+                    Some(*font)
+                } else {
+                    None
+                }
+            })
+            .expect("label must emit text");
+        let mut sink = FrameSink::new(width, 50);
+        engine.present(&mut sink, &mut vec![0; width]).unwrap();
+        (selected, sink.pixels)
+    };
+    for width in [180, 54] {
+        let (selected, fitted) = render(true, FontId::Display28, width);
+        assert_eq!(selected == FontId::Display28, width == 180);
+        let (_, reference) = render(false, selected, width);
+        assert!(reference.iter().any(|&p| p != 0));
+        assert_eq!(fitted, reference);
     }
 }

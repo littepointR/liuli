@@ -64,6 +64,24 @@ def bundle_probe_wheels(board, fetch):
     subprocess.run([*pip, "--no-index", "--find-links", str(cache), "--dest", str(board / "wheels")], check=True)
 
 
+def check_replay_rejections(s3, h743, scratch):
+    trace = scratch / "unsupported.trace"
+    generator = scratch / ("s3-trace.exe" if os.name == "nt" else "s3-trace")
+    env = dict(os.environ, CARGO_MANIFEST_DIR=str(s3 / "rust"), OUT_DIR=str(scratch),
+               CARGO_FEATURE_MENU_REPLAY="1", LIULI_REPLAY_TRACE=str(trace))
+    subprocess.run(["rustc", "--edition=2024", s3 / "rust/build.rs", "-o", generator],
+                   env=env, check=True)
+    commands = [[str(generator)], [sys.executable, str(h743 / "build.py"), "--offline",
+                                  "--out", str(scratch / "frame-test"), "--replay-trace", str(trace)]]
+    for query in ["kind=focused_pressed&v=1", "kind=profile&v=0", "kind=resize&x=240&y=160",
+                  "text commit 61", "kind=activte"]:
+        trace.write_text(f"liuli-trace 1\n42 {query}\n", encoding="ascii")
+        for cmd in commands:
+            result = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            if result.returncode == 0 or "42 ms" not in result.stderr:
+                raise ValueError(f"{cmd[0]} failed to reject {query}: {result.stderr}")
+
+
 def package(output, fetch=False):
     output.mkdir(exist_ok=True, parents=True)
     cargo("package", "--workspace", "--no-verify", "--allow-dirty", "--locked", "--offline")
@@ -168,6 +186,7 @@ def package(output, fetch=False):
         env = dict(os.environ, CARGO_HOME=str(Path(scratch)/"cargo-home"), CARGO_NET_OFFLINE="true",
                    CARGO_TARGET_DIR=str(Path(scratch)/"build"))
         subprocess.run([sys.executable,str(stage/"tools/build-ui.py"),"--app",str(app/"Cargo.toml"),"--offline","--action","run","--","--example","preview","--","--headless"],cwd=app,env=env,check=True)
+        check_replay_rejections(board, fk743, Path(scratch))
         cargo("generate-lockfile", "--offline", cwd=product, env=env)
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)

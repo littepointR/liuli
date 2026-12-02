@@ -124,6 +124,13 @@ def test_tokens_compile_lint_and_diff() -> None:
         assert invalid.returncode == 1 and "bad_color" in invalid.stderr and "bad_space" in invalid.stderr
         assert tok_out.read_text(encoding="utf-8") == tok_rs
 
+        for names in [("space-2", "space_2"), ("Generated Scheme",)]:
+            tok_in.write_text(json.dumps({n: {"$type": "number", "$value": 2} for n in names}), encoding="utf-8")
+            for mode in [[], ["--strict"]]:
+                collision = run_cli("tokens", *mode, "--input", str(tok_in), "--output", str(tok_out), check=False)
+                assert collision.returncode == 1 and all(n in collision.stderr for n in names), collision
+                assert tok_out.read_text(encoding="utf-8") == tok_rs
+
         # 2. Figma compile
         fig_in = d / "screen.json"
         fig_out = d / "view.rs"

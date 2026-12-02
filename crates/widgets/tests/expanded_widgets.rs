@@ -4111,6 +4111,10 @@ fn numeric_controls_share_range_endpoints_and_editable_places_across_inputs() {
         let down = PointerEvent::new(PointerPhase::Down, Point::new(x, 16), Point::zero(), size);
         range.on_pointer(size, down);
         assert_eq!((range.active_thumb, range.high), (1, 100));
+        for (delta, expected) in [(-1, 90), (-1, 60), (2, 100), (i32::MIN, 0), (i32::MAX, 100)] {
+            range.step_active(delta);
+            assert_eq!(range.high, expected);
+        }
     }
 }
 

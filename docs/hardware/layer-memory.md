@@ -40,7 +40,7 @@ U545 带动效的 OLED 菜单完整固件为 24,348 B Flash、2,204 B 静态 RAM
 
 ## 复测
 
-以下命令从仓库根目录执行。离线 SDK 已在 `tools/bin` 提供桌面程序，其夹具位于 `liuli-widget-demo/tests/fixtures`。先准备 Rust 工具链和各板的 BSP。H743 的探针路径和序列号取当前设备值，S3 的 `board.log` 为板级串口录制文件。
+以下命令从仓库根目录执行。离线 SDK 已在 `tools/bin` 提供桌面程序，其夹具位于 `liuli-widget-demo/tests/fixtures`。先准备 Rust 工具链和各板的 BSP。H743 的探针路径和序列号取当前设备值，S3 的 `board.log` 为板级串口录制文件。两块板的夹具接受原始输入和时钟步进，`shot` 保留检查点时间。若轨迹包含宿主文本编辑、切换输入配置、改变窗口大小或直接设置焦点按压状态，生成器会报告对应时间并退出。
 
 ```powershell
 $cargoDemo = "target/release/liuli-widget-demo.exe"

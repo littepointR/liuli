@@ -819,6 +819,27 @@ pub fn snap_stepped_value(min: i16, max: i16, step: i16, value: i16) -> i16 {
     }
 }
 
+/// Move by selectable stops on the same grid as [`snap_stepped_value`].
+/// Returning from a partial last interval selects the preceding full step.
+pub fn advance_stepped_value(min: i16, max: i16, step: i16, value: i16, steps: i32) -> i16 {
+    if min >= max {
+        return min;
+    }
+    let value = value.clamp(min, max);
+    if steps == 0 {
+        return value;
+    }
+    let step = i32::from(step.max(1));
+    let rel = i32::from(value) - i32::from(min);
+    let index = if steps > 0 {
+        rel / step
+    } else {
+        (rel + step - 1) / step
+    };
+    let dest = i64::from(min) + (i64::from(index) + i64::from(steps)) * i64::from(step);
+    dest.clamp(i64::from(min), i64::from(max)) as i16
+}
+
 /// Timing & mapping configuration for [`SingleButton`] momentary-switch normalization.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct SingleButtonConfig {

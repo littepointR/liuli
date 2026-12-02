@@ -2209,9 +2209,11 @@ fn is_neutral_gray_rgb565(px: u16) -> bool {
 fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
     for size in [Size::new(800, 480), Size::new(240, 536)] {
         let mut storage = Storage::new();
+        let mut model = ShowcaseModel::for_size(size);
+        model.range_slider.step = 7;
         let mut app = AppSession::<ShowcaseApp>::new(
             &mut storage,
-            ShowcaseModel::for_size(size),
+            model,
             showcase_fonts().unwrap(),
             size,
             InstantMs(0),
@@ -2482,6 +2484,15 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
         let range = app.engine().model().range_slider;
         assert_eq!((range.low, range.active_thumb), (range.high, 0));
         assert_eq!(crop_rect(&app, top_edge(high)), focused_edge);
+
+        // Switch thumbs by touch while editing, then step down the same grid with the rotary.
+        tap_pos(&mut app, &mut now, thumb_center(100));
+        assert_eq!(app.engine().model().range_slider.high, 100);
+        assert!(app.engine().focus().editing);
+        now += 16;
+        app.step(InstantMs(now), Some(RawInput::Adjust(-1)), true)
+            .unwrap();
+        assert_eq!(app.engine().model().range_slider.high, 98);
 
         let r780 = ensure_visible(&mut app, &mut now, 770, 780);
         tap_pos(
@@ -3626,4 +3637,87 @@ fn shaped_keyboard_field_paints_the_caret_at_the_tapped_bidi_boundary() {
     tap(&mut app, &mut now, 740);
     assert_ne!(app.engine().focus().focused_key(), Some(Key(745)));
     assert_ne!(app.screen().pixel(caret, sample_y), fg);
+}
+
+#[cfg(feature = "enhanced")]
+#[test]
+fn shaped_field_visual_arrows_move_in_screen_order_across_embedded_numbers() {
+    let size = Size::new(800, 480);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ShowcaseApp>::new(
+        &mut storage,
+        ShowcaseModel::for_size(size),
+        showcase_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0;
+    switch_tab(&mut app, &mut now, 15);
+    let r = rect(&app, 745);
+    let fg = liuli::core::geometry::rgb565_to_u16(app.engine().model().theme().text);
+    tap_pos(
+        &mut app,
+        &mut now,
+        Point::new(r.x + r.w as i32 - 2, r.y + r.h as i32 / 2),
+    );
+    for _ in 0..app
+        .engine()
+        .model()
+        .shaped
+        .as_ref()
+        .unwrap()
+        .editor()
+        .text()
+        .len()
+    {
+        now += 16;
+        app.text(InstantMs(now), TextInput::Backspace, true)
+            .unwrap();
+    }
+    assert_eq!(
+        app.engine()
+            .model()
+            .shaped
+            .as_ref()
+            .unwrap()
+            .editor()
+            .text(),
+        ""
+    );
+    let input = "A سلام 12 B\u{2067}س12\u{2069}C";
+    now += 16;
+    app.text(InstantMs(now), TextInput::Commit(input), true)
+        .unwrap();
+    tap_pos(&mut app, &mut now, Point::new(r.x, r.y + r.h as i32 / 2));
+    let caret = |s: &AppSession<'_, '_, ShowcaseApp>| {
+        (r.x as u32..r.right64() as u32)
+            .find(|&x| s.screen().pixel(x, (r.y + 2) as u32) == fg)
+            .expect("visible caret column")
+    };
+    let left = caret(&app);
+    let mut previous = left;
+    for _ in 0..input.len() {
+        now += 16;
+        app.text(InstantMs(now), TextInput::Right, true).unwrap();
+        let x = caret(&app);
+        assert!(
+            x >= previous,
+            "Right moved the caret backwards from {previous} to {x}"
+        );
+        previous = x;
+    }
+    assert!(previous > left + 20);
+    for _ in 0..input.len() {
+        now += 16;
+        app.text(InstantMs(now), TextInput::Left, true).unwrap();
+        let x = caret(&app);
+        assert!(
+            x <= previous,
+            "Left moved the caret forwards from {previous} to {x}"
+        );
+        previous = x;
+    }
+    assert_eq!(previous, left);
 }

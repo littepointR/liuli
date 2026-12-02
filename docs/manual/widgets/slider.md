@@ -44,9 +44,12 @@ color_temp_slider(ui.raw(), Key(12), model.kelvin, 2700, 6500, theme)?;
 fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
     match (ev.key, ev.kind) {
         (Key(10), ActionKind::SetValue(v)) => Some(Msg::Volume(v)),
-        (Key(10), ActionKind::Adjust(s))   => Some(Msg::Volume(m.volume + s * 5)),
+        (Key(11), _) => {
+            let mut band = m.temp_band;
+            band.on_action(ev).then_some(Msg::TempBand(band))
+        }
         (Key(12), ActionKind::SetValue(k)) => Some(Msg::Kelvin(k)),
-        _ => None, // RangeSlider 可直接转发 ev 至 m.temp_band.on_action(ev)
+        _ => None,
     }
 }
 fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
@@ -60,7 +63,7 @@ fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
 @tab 绘制定制
 ```rust
 fn paint_override(_m: &Model, k: Key, _: NodeKind, p: &StoredProps, s: PaintState, c: &mut WidgetCanvas<'_>) -> Result<PaintOverride, BuildError> {
-    if k == Key(10) { return paint_ticked_slider(p, s, 6, c); }
+    if k == Key(13) { return paint_ticked_slider(p, s, 6, c); }
     Ok(PaintOverride::Default)
 }
 ```
@@ -72,6 +75,6 @@ fn paint_override(_m: &Model, k: Key, _: NodeKind, p: &StoredProps, s: PaintStat
 |---|---|---|
 | `ThemedUi::slider_range` / `slider` | 标准闭区间连续滑块 | 上下限倒置或步长非正时返回 `BuildError::InvalidRange` |
 | `ticked_slider` / `paint_ticked_slider` | 内置等分刻度的滑块 | 自完备行为自动叠画刻度，`paint_ticked_slider` 也可在自定义覆盖中复用 |
-| `RangeSliderState` / `range_slider` | 双游标区间滑块与状态 | `.with_active_thumb` 切换当前编辑端，`paint_range_slider` 绘图 |
+| `RangeSliderState` / `range_slider` | 双游标区间滑块与状态 | `active_thumb` 为 0 时编辑低端，为 1 时编辑高端，`paint_range_slider` 绘图 |
 | `color_temp_slider` / `paint_color_temp_slider` | 开尔文色温调节条 | 例如传入 `2700..=6500` 区间 |
 | `ActionKind::SetValue` / `Adjust` | 滑块绝对赋值与步进动作 | 横向拖拽与编码器增量共用一套协议 |
