@@ -594,12 +594,7 @@ impl TextGeometry {
     }
 }
 
-pub(crate) const OVERLAY_POOL: usize =
-    if cfg!(feature = "overlays") || crate::capacity::MAX_MODALS > 1 {
-        crate::capacity::MAX_MODALS
-    } else {
-        0
-    };
+pub(crate) const OVERLAY_POOL: usize = crate::capacity::MAX_MODALS;
 pub(crate) const HAS_OVERLAY_POOL: bool = OVERLAY_POOL > 0;
 
 /// All auxiliary per-node scene pools decoupled from node slot stability.
@@ -739,20 +734,104 @@ impl RetainedTree {
         self.modal.get().map(|slot| self.nodes[slot].key)
     }
 
+    pub fn is_slot_and_ancestors_visible(&self, slot: usize) -> bool {
+        let mut cur = SlotLink::from_slot(slot);
+        while let Some(link) = cur
+            && let Some(idx) = link.get()
+        {
+            let n = &self.nodes[idx];
+            if !n.occupied || !n.props.visible() {
+                return false;
+            }
+            cur = Some(n.parent);
+        }
+        true
+    }
+
+    #[inline]
+    pub fn overlay_z_index(&self, slot: usize) -> i16 {
+        #[cfg(feature = "overlays")]
+        {
+            i16::from(self.layout_extras.z_index(slot))
+        }
+        #[cfg(not(feature = "overlays"))]
+        {
+            let _ = slot;
+            0i16
+        }
+    }
+
+    #[inline]
+    pub fn overlay_decl_index(&self, target_slot: usize) -> Option<usize> {
+        self.overlay_slots()
+            .iter()
+            .position(|l| l.get() == Some(target_slot))
+    }
+
+    pub(crate) fn resolve_active_modal(&self) -> SlotLink {
+        let mut best: Option<(i16, usize, usize)> = None;
+        for (decl_idx, link) in self.overlay_slots().iter().enumerate() {
+            let Some(slot) = link.get() else {
+                continue;
+            };
+            let n = &self.nodes[slot];
+            if !n.props.overlay_policy().traps_focus() || !self.is_slot_and_ancestors_visible(slot)
+            {
+                continue;
+            }
+            let z = self.overlay_z_index(slot);
+            if best.is_none_or(|(bz, bd, _)| z > bz || (z == bz && decl_idx > bd)) {
+                best = Some((z, decl_idx, slot));
+            }
+        }
+        best.and_then(|(_, _, s)| SlotLink::from_slot(s))
+            .unwrap_or(SlotLink::NONE)
+    }
+
+    pub(crate) fn visible_overlay_set_eq(&self, other: &Self) -> bool {
+        let mut a = [(Key(0), 0u8, 0i16); OVERLAY_POOL];
+        let mut a_len = 0usize;
+        for link in self.overlay_slots() {
+            if let Some(slot) = link.get()
+                && self.is_slot_and_ancestors_visible(slot)
+            {
+                a[a_len] = (
+                    self.nodes[slot].key,
+                    self.nodes[slot].props.overlay_policy() as u8,
+                    self.overlay_z_index(slot),
+                );
+                a_len += 1;
+            }
+        }
+        let mut b = [(Key(0), 0u8, 0i16); OVERLAY_POOL];
+        let mut b_len = 0usize;
+        for link in other.overlay_slots() {
+            if let Some(slot) = link.get()
+                && other.is_slot_and_ancestors_visible(slot)
+            {
+                b[b_len] = (
+                    other.nodes[slot].key,
+                    other.nodes[slot].props.overlay_policy() as u8,
+                    other.overlay_z_index(slot),
+                );
+                b_len += 1;
+            }
+        }
+        a[..a_len] == b[..b_len]
+    }
+
     #[inline]
     pub fn trapping_overlay_count(&self) -> usize {
-        if HAS_OVERLAY_POOL {
-            self.overlay_slots()
-                .iter()
-                .filter_map(|l| l.get())
-                .filter(|&s| {
-                    let n = &self.nodes[s];
-                    n.occupied && n.props.overlay_policy().traps_focus()
-                })
-                .count()
-        } else {
-            usize::from(self.modal.is_some())
-        }
+        self.overlay_slots()
+            .iter()
+            .filter_map(|l| l.get())
+            .filter(|&s| {
+                let n = &self.nodes[s];
+                n.occupied
+                    && self.is_slot_and_ancestors_visible(s)
+                    && n.props.overlay_policy().traps_focus()
+            })
+            .count()
     }
 
     pub fn scroll_slots(&self) -> impl Iterator<Item = (usize, &RetainedNode)> {
@@ -846,15 +925,18 @@ impl RetainedTree {
                 );
             }
         }
-        #[cfg(feature = "interactions")]
+        #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
         {
-            let overflow = self.layout_extras.paint_overflow(i);
-            if overflow > 0 {
-                output = output.union(
-                    n.layout_rect
-                        .expand(u32::from(overflow))
-                        .intersect(n.clip_rect),
-                );
+            #[cfg(feature = "interactions")]
+            {
+                let overflow = self.layout_extras.paint_overflow(i);
+                if overflow > 0 {
+                    output = output.union(
+                        n.layout_rect
+                            .expand(u32::from(overflow))
+                            .intersect(n.clip_rect),
+                    );
+                }
             }
             if n.props.unbounded_clip() {
                 output = output.union(n.clip_rect);
@@ -904,7 +986,7 @@ impl RetainedTree {
             }
             #[cfg(feature = "widget-behaviors")]
             let has_custom_channels = if self.layout_extras.has_custom_targets(i) {
-                let damage = self.style_bounds(i);
+                let damage = self.projected_style_bounds(i);
                 for ch in 0..3u8 {
                     anims.update_rect(n.key, AnimProp::custom(ch), damage);
                 }
@@ -933,7 +1015,7 @@ impl RetainedTree {
                     }
                     _ => false,
                 };
-                let damage = self.style_bounds(i);
+                let damage = self.projected_style_bounds(i);
                 let instant = n.kind == NodeKind::Tab
                     && self.part_styles.get(i).indicator_transition
                         == crate::part_style::IndicatorMotion::Instant;
@@ -960,7 +1042,7 @@ impl RetainedTree {
                 if !mask.is_empty() {
                     use crate::view::StateMotionMask;
                     let focused_i = focused == Some(i as u16);
-                    let damage = self.style_bounds(i);
+                    let damage = self.projected_style_bounds(i);
                     let slider_direct = matches!(capture, CaptureKind::Slider { id } if id == n.id(i as u16))
                         || {
                             #[cfg(feature = "interactions")]

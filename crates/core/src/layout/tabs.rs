@@ -157,6 +157,23 @@ impl BarLayout {
         (low, spare - allocated(low) as u32)
     }
 
+    pub(crate) fn tabs_viewport(&self, content: Rect, rtl: bool) -> Rect {
+        let tools_h = self.tools_rows * (self.tools_height + self.gap);
+        let tabs_y = content.y
+            + tools_h as i32
+            + if self.tools_rows == 0 {
+                (content.h.saturating_sub(self.rows * self.tab_height) / 2) as i32
+            } else {
+                0
+            };
+        let x = if rtl {
+            content.x + (content.w as i32 - self.leading as i32 - self.viewport as i32)
+        } else {
+            content.x + self.leading as i32
+        };
+        Rect::new(x, tabs_y, self.viewport, self.rows * self.tab_height)
+    }
+
     pub fn arrange(
         &self,
         tree: &mut RetainedTree,
@@ -168,20 +185,9 @@ impl BarLayout {
     ) {
         let bar = &tree.nodes[slot as usize];
         let rtl = bar.props.is_rtl();
-        let tools_h = self.tools_rows * (self.tools_height + self.gap);
-        let tabs_y = content.y
-            + tools_h as i32
-            + if self.tools_rows == 0 {
-                (content.h.saturating_sub(self.rows * self.tab_height) / 2) as i32
-            } else {
-                0
-            };
-        let viewport = Rect::new(
-            content.x + self.leading as i32,
-            tabs_y,
-            self.viewport,
-            self.rows * self.tab_height,
-        );
+        let viewport = self.tabs_viewport(content, rtl);
+        let tabs_y = viewport.y;
+        let ltr_viewport_right = content.x + self.leading as i32 + self.viewport as i32;
         let overflow = if self.rows == 1 && self.columns == 0 {
             self.tab_width.saturating_sub(self.viewport)
         } else {
@@ -194,7 +200,7 @@ impl BarLayout {
         let (growth, mut bonus) = self.track_growth(tree, bar.first_child);
         let mut ordinal = 0;
         let mut prev_tab_w = 0u32;
-        let mut trailing_x = viewport.right64() as i32 + self.gap as i32;
+        let mut trailing_x = ltr_viewport_right + self.gap as i32;
         let mut child = first_visible_child(tree, bar.first_child);
         while let Some(i) = child {
             child = next_visible_sibling(tree, i);
@@ -386,17 +392,31 @@ pub(super) fn reveal_offset_with_peek(
     }
 }
 
+pub(crate) fn tab_bar_viewport(tree: &RetainedTree, bar_slot: u16, content: Rect) -> Rect {
+    let layout = BarLayout::measure(tree, bar_slot, content.w);
+    layout.tabs_viewport(content, tree.nodes[bar_slot as usize].props.is_rtl())
+}
+
 pub(super) fn reveal_tab_in_bar(
     tree: &RetainedTree,
     bar_slot: u16,
     tab_slot: u16,
     target: Rect,
 ) -> i32 {
-    let viewport = tree.nodes[tab_slot as usize].clip_rect;
+    let bar = &tree.nodes[bar_slot as usize];
+    let rtl = bar.props.is_rtl();
+    let pad = bar.props.padding;
+    let content = bar.layout_rect.inset(
+        pad.left.into(),
+        pad.top.into(),
+        pad.right.into(),
+        pad.bottom.into(),
+    );
+    let viewport = tab_bar_viewport(tree, bar_slot, content);
     let mut prev_w = 0u32;
     let mut next_w = 0u32;
     let mut seen_target = false;
-    let mut cur = first_visible_child(tree, tree.nodes[bar_slot as usize].first_child);
+    let mut cur = first_visible_child(tree, bar.first_child);
     while let Some(i) = cur {
         if tree.nodes[i as usize].kind == NodeKind::Tab {
             let w = child_outer_size(tree, i).width.min(viewport.w);
@@ -411,10 +431,16 @@ pub(super) fn reveal_tab_in_bar(
         }
         cur = next_visible_sibling(tree, i);
     }
-    reveal_offset_with_peek(
+    let (lp_w, rp_w) = if rtl {
+        (next_w, prev_w)
+    } else {
+        (prev_w, next_w)
+    };
+    let delta = reveal_offset_with_peek(
         viewport,
         target,
-        compute_peek(prev_w, viewport.w),
-        compute_peek(next_w, viewport.w),
-    )
+        compute_peek(lp_w, viewport.w),
+        compute_peek(rp_w, viewport.w),
+    );
+    if rtl { -delta } else { delta }
 }

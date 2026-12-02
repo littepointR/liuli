@@ -223,7 +223,7 @@ const OPT_IN_FEATURE_BUDGET: usize = {
     let layout_extras = liuli_core::part_style::MAX_LAYOUT_EXTRAS
         * 2
         * core::mem::size_of::<liuli_core::part_style::LayoutExtra>().saturating_sub(4);
-    let overlays = if liuli_core::capacity::MAX_MODALS > 1 || cfg!(feature = "overlays") {
+    let overlays = if liuli_core::capacity::MAX_MODALS > 0 {
         64
     } else {
         0

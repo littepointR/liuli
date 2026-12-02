@@ -841,6 +841,50 @@ fn dialog_panel_layout(ui_vw: u16, theme: &Theme) -> (bool, u32, u16) {
     (micro, dialog_w, pad)
 }
 
+#[inline(never)]
+fn emit_dialog_button(
+    container: &mut Children<'_, '_>,
+    key: Key,
+    text: TextRef,
+    variant: ButtonVariant,
+    fill_row: bool,
+    theme: &Theme,
+) -> Result<(), BuildError> {
+    let base = theme.button(variant);
+    let width = if fill_row {
+        Length::Fill(1)
+    } else {
+        base.width
+    };
+    container.button(key, NodeProps { text, width, ..base })
+}
+
+#[inline(never)]
+fn emit_dialog_buttons(
+    container: &mut Children<'_, '_>,
+    keys: DialogKeys,
+    spec: &DialogSpec,
+    fill_row: bool,
+    theme: &Theme,
+) -> Result<(), BuildError> {
+    let confirm_variant = if spec.destructive {
+        ButtonVariant::Danger
+    } else {
+        ButtonVariant::Primary
+    };
+    if let Some(cancel) = spec.cancel {
+        if spec.cancel_first {
+            emit_dialog_button(container, keys.cancel, cancel, ButtonVariant::Secondary, fill_row, theme)?;
+            emit_dialog_button(container, keys.confirm, spec.confirm, confirm_variant, fill_row, theme)
+        } else {
+            emit_dialog_button(container, keys.confirm, spec.confirm, confirm_variant, fill_row, theme)?;
+            emit_dialog_button(container, keys.cancel, cancel, ButtonVariant::Secondary, fill_row, theme)
+        }
+    } else {
+        emit_dialog_button(container, keys.confirm, spec.confirm, confirm_variant, fill_row, theme)
+    }
+}
+
 fn dialog_inner(
     ui: &mut Children<'_, '_>,
     keys: DialogKeys,
@@ -850,17 +894,6 @@ fn dialog_inner(
 ) -> Result<(), BuildError> {
     let vw = ui.viewport_size().width.min(u32::from(u16::MAX)) as u16;
     let (_, dialog_w, pad) = dialog_panel_layout(vw, theme);
-    let panel = theme.resolve_surface(
-        SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
-        NodeProps {
-            width: Length::Px(dialog_w),
-            height: Length::Content,
-            padding: EdgeInsets::all(pad),
-            gap: theme.spacing(),
-            align_cross: Align::Stretch,
-            ..NodeProps::new()
-        },
-    );
     let policy = presence.map_or(OverlayPolicy::Modal, |p| p.policy(OverlayPolicy::Modal));
     let enabled = presence.is_none_or(OverlayPresence::is_open);
     let overlay_alpha = presence.map_or(theme.interaction.modal_scrim_alpha, |p| {
@@ -878,11 +911,18 @@ fn dialog_inner(
             ..NodeProps::new()
         },
         |modal| {
-            let confirm_props = if spec.destructive {
-                theme.button(ButtonVariant::Danger)
-            } else {
-                theme.primary_button()
-            };
+            let panel = theme.resolve_surface(
+                SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
+                NodeProps {
+                    width: Length::Px(dialog_w),
+                    height: Length::Content,
+                    padding: EdgeInsets::all(pad),
+                    gap: theme.spacing(),
+                    align_cross: Align::Stretch,
+                    ..NodeProps::new()
+                },
+            );
+            let panel_effect = panel.effect;
             modal.column(keys.panel, panel.props, |actions| {
                 if let Some(title) = spec.title {
                     actions.label(
@@ -907,39 +947,6 @@ fn dialog_inner(
                         },
                     )?;
                 }
-                let emit_buttons =
-                    |container: &mut Children<'_, '_>, fill_row: bool| -> Result<(), BuildError> {
-                        let confirm_w = NodeProps {
-                            text: spec.confirm,
-                            width: if fill_row {
-                                Length::Fill(1)
-                            } else {
-                                confirm_props.width
-                            },
-                            ..confirm_props
-                        };
-                        if let Some(cancel) = spec.cancel {
-                            let cancel_base = theme.secondary_button();
-                            let cancel_w = NodeProps {
-                                text: cancel,
-                                width: if fill_row {
-                                    Length::Fill(1)
-                                } else {
-                                    cancel_base.width
-                                },
-                                ..cancel_base
-                            };
-                            if spec.cancel_first {
-                                container.button(keys.cancel, cancel_w)?;
-                                container.button(keys.confirm, confirm_w)
-                            } else {
-                                container.button(keys.confirm, confirm_w)?;
-                                container.button(keys.cancel, cancel_w)
-                            }
-                        } else {
-                            container.button(keys.confirm, confirm_w)
-                        }
-                    };
                 if let Some(row_key) = keys.actions_row {
                     actions.row(
                         row_key,
@@ -948,15 +955,15 @@ fn dialog_inner(
                             .height(Length::Content)
                             .gap(theme.spacing())
                             .align_cross(Align::Stretch),
-                        |row| emit_buttons(row, true),
+                        |row| emit_dialog_buttons(row, keys, &spec, true, theme),
                     )?;
                 } else {
-                    emit_buttons(actions, false)?;
+                    emit_dialog_buttons(actions, keys, &spec, false, theme)?;
                 }
                 Ok(())
             })?;
-            if panel.effect.shadow.is_some() || panel.effect.layer().is_some() {
-                modal.decorate(keys.panel, panel.effect)?;
+            if panel_effect.shadow.is_some() || panel_effect.layer().is_some() {
+                modal.decorate(keys.panel, panel_effect)?;
             }
             if let Some(p) = presence {
                 p.apply_dialog(modal, keys.panel)?;

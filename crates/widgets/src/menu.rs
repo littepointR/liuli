@@ -816,8 +816,7 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                                     checked: selected || item.checked,
                                     enabled: item.enabled,
                                     max_lines: 1,
-                                    ellipsis: true,
-                                    ellipsis_mode: if item.value.is_some() {
+                                    ellipsis: if item.value.is_some() {
                                         EllipsisMode::Middle
                                     } else {
                                         EllipsisMode::End

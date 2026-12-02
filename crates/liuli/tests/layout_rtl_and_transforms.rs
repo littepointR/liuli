@@ -850,3 +850,138 @@ fn inherited_rtl_mirrors_containers_controls_insets_and_cldr_plurals() {
     assert_eq!(plural_for_locale("ru_RU", 3), PluralForm::Few);
     assert_eq!(plural_for_locale("ru_RU", 12), PluralForm::Many);
 }
+
+#[test]
+fn rtl_scroll_x_wheel_and_tab_bar_reveal_work_across_clip_and_tools() {
+    use liuli::core::view::TabLayout;
+    struct RtlScrollModel {
+        active_tab: u32,
+    }
+    struct RtlScrollApp;
+    impl App for RtlScrollApp {
+        type Model = RtlScrollModel;
+        type Msg = u32;
+
+        fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
+            match action.kind {
+                ActionKind::Activate if (20..=23).contains(&action.key.0) => Some(action.key.0),
+                _ => None,
+            }
+        }
+
+        fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+            m.active_tab = msg;
+            Change::View
+        }
+
+        fn view(m: &Self::Model) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .dir(LayoutDir::Rtl),
+                |ui| {
+                    ui.scroll_y(
+                        Key(2),
+                        NodeProps::new()
+                            .size(Length::Fill(1), Length::Fill(1))
+                            .gap(6),
+                        |sy| {
+                            sy.tab_bar(
+                                Key(10),
+                                TabLayout::Scroll,
+                                NodeProps::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Content)
+                                    .gap(4),
+                                |bar| {
+                                    for id in 20..=23u32 {
+                                        bar.leaf(
+                                            Key(id),
+                                            NodeKind::Tab,
+                                            NodeProps::new()
+                                                .width(Length::Px(56))
+                                                .height(Length::Px(24))
+                                                .text(TextRef::Static("Tab"))
+                                                .checked(m.active_tab == id)
+                                                .focusable(true)
+                                                .clickable(true),
+                                        )?;
+                                    }
+                                    bar.button(
+                                        Key(29),
+                                        NodeProps::new()
+                                            .size(Length::Px(32), Length::Px(24))
+                                            .focusable(true),
+                                    )
+                                },
+                            )?;
+                            sy.scroll_x(
+                                Key(30),
+                                NodeProps::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(40))
+                                    .gap(4),
+                                |sx| {
+                                    for id in 31..=35u32 {
+                                        sx.button(
+                                            Key(id),
+                                            NodeProps::new()
+                                                .size(Length::Px(50), Length::Px(30))
+                                                .focusable(true)
+                                                .clickable(true),
+                                        )?;
+                                    }
+                                    Ok(())
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    let mut storage = Storage::new();
+    let mut engine = Engine::<RtlScrollApp>::new_in_place_with_profile(
+        &mut storage,
+        RtlScrollModel { active_tab: 20 },
+        fonts(),
+        Rect::new(0, 0, 160, 120),
+        InstantMs(0),
+        InputProfile::DESKTOP,
+    )
+    .unwrap();
+
+    // 1. RTL inline trailing tool Key(29) sits on the left and must not overlap tab viewport.
+    let tool = engine.active_tree().node_by_key(Key(29)).unwrap().layout_rect;
+    let first_tab = engine.active_tree().node_by_key(Key(20)).unwrap().layout_rect;
+    assert!(tool.right64() <= first_tab.x as i64);
+
+    // 2. Navigate through offscreen tabs in RTL TabBar -> reveal increases scroll_y smoothly.
+    assert_eq!(engine.focus().focused_key(), Some(Key(20)));
+    for _ in 0..3 {
+        engine.dispatch(RawInput::Nav(NavDir::Next), InstantMs(10), false).unwrap();
+    }
+    assert!(
+        engine.active_tree().node_by_key(Key(10)).unwrap().scroll_y > 0,
+        "RTL TabBar should scroll positive offset to reveal leftmost tabs"
+    );
+
+    // 3. RTL ScrollX wheel with leftward delta (dx < 0) scrolls positive (moving right to reveal left content).
+    let sx_pt = {
+        let r = engine.active_tree().node_by_key(Key(30)).unwrap().layout_rect;
+        Point::new(r.x + 20, r.y + 10)
+    };
+    engine
+        .dispatch(
+            RawInput::PointerWheel {
+                pos: sx_pt,
+                delta: Point::new(-24, 0),
+            },
+            InstantMs(20),
+            false,
+        )
+        .unwrap();
+    assert!(engine.active_tree().node_by_key(Key(30)).unwrap().scroll_y > 0);
+}

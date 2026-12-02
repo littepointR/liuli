@@ -584,47 +584,7 @@ impl App for TerminalApp {
 
                 ui.column(tk::MAIN_COL, col_p, |ui| {
                     // 1. Tab Bar (34 px)
-                    let mut tab_bar_p = NodeProps::new();
-                    tab_bar_p.width = Length::Fill(1);
-                    tab_bar_p.height = Length::Px(34);
-                    tab_bar_p.padding = EdgeInsets::symmetric(8, 4);
-                    tab_bar_p.gap = 6;
-                    tab_bar_p.bg = Some(t.header_bg);
-                    tab_bar_p.border_color = Some(t.border);
-                    tab_bar_p.border_width = 1;
-                    tab_bar_p.align_cross = Align::Center;
-                    tab_bar_p.focus_scope = FocusScope::GroupDeferredWrap;
-                    ui.tab_bar(
-                        tk::TAB_BAR,
-                        liuli::core::view::TabLayout::Columns(3),
-                        tab_bar_p,
-                        |ui| {
-                            build_tab_btn(
-                                ui,
-                                tk::TAB_DASHBOARD,
-                                "仪表盘",
-                                IconKind::Gauge,
-                                model.active_page == PageId::Dashboard,
-                                t,
-                            )?;
-                            build_tab_btn(
-                                ui,
-                                tk::TAB_SETTINGS,
-                                "设置",
-                                IconKind::Sliders,
-                                model.active_page == PageId::Settings,
-                                t,
-                            )?;
-                            build_tab_btn(
-                                ui,
-                                tk::TAB_DIAGNOSTICS,
-                                "诊断",
-                                IconKind::Diagnostics,
-                                model.active_page == PageId::Diagnostics,
-                                t,
-                            )
-                        },
-                    )?;
+                    build_tab_bar(ui, model.active_page, t)?;
 
                     // 2. Active page content (186 px via Fill(1))
                     match ui.variant(
@@ -637,69 +597,139 @@ impl App for TerminalApp {
                     }
 
                     // 3. Footer (20 px, Small12)
-                    let mut footer_p = NodeProps::new();
-                    footer_p.width = Length::Fill(1);
-                    footer_p.height = Length::Px(20);
-                    footer_p.padding = EdgeInsets::symmetric(8, 2);
-                    footer_p.bg = Some(t.header_bg);
-                    footer_p.border_color = Some(t.border);
-                    footer_p.border_width = 1;
-                    footer_p.align_cross = Align::Center;
-                    ui.row(tk::FOOTER, footer_p, |ui| {
-                        let mut f_lbl = NodeProps::new();
-                        f_lbl.width = Length::Fill(1);
-                        f_lbl.height = Length::Content;
-                        f_lbl.fg = t.text_muted;
-                        f_lbl.font = FontId::Small12;
-                        f_lbl.text = TextRef::Static("页签 · 监测设置诊断 · 状态正常");
-                        f_lbl.max_lines = 1;
-                        ui.label(tk::FOOTER_TEXT, f_lbl)
-                    })
+                    build_footer(ui, t)
                 })?;
 
                 // 4. Optional non-focusable Modeless Toast overlay
                 if ui.optional(model.toast.current().is_some()) {
-                    let text = model.toast.current().unwrap_or("");
-                    let wt = t.widget_theme();
-                    let mut layer_p = NodeProps::new();
-                    layer_p.width = Length::Fill(1);
-                    layer_p.height = Length::Fill(1);
-                    layer_p.padding = EdgeInsets {
-                        top: 0,
-                        right: 0,
-                        bottom: 32,
-                        left: 0,
-                    };
-                    layer_p.stack_align = StackAlign::BottomCenter;
-                    ui.overlay(tk::TOAST_LAYER, OverlayPolicy::Modeless, layer_p, |ui| {
-                        let mut box_p = NodeProps::new();
-                        box_p.width = Length::Px(156);
-                        box_p.height = Length::Content;
-                        box_p.align_cross = Align::Stretch;
-                        ui.column(tk::TOAST_BOX, box_p, |ui| {
-                            liuli_widgets::toast(ui, tk::TOAST_LABEL, TextRef::Static(text), &wt)
-                        })
-                    })?;
+                    build_toast_overlay(ui, model.toast.current().unwrap_or(""), t)?;
                 }
 
                 // 5. Optional Confirm Reset Modal
                 if ui.optional(model.settings.reset_modal_open) {
-                    let wt = t.widget_theme();
-                    liuli_widgets::dialog(
-                        ui,
-                        MODAL_DIALOG_KEYS,
-                        liuli_widgets::DialogSpec::confirm("恢复", "取消")
-                            .with_title("恢复默认设置？")
-                            .with_body("将恢复出厂默认值。")
-                            .destructive(true),
-                        &wt,
-                    )?;
+                    build_reset_modal(ui, t)?;
                 }
 
                 Ok(())
             })
         })
     }
+}
+
+#[inline(never)]
+fn build_tab_bar(
+    ui: &mut Children<'_, '_>,
+    active_page: PageId,
+    t: &Theme,
+) -> Result<(), BuildError> {
+    use terminal_keys as tk;
+    let mut tab_bar_p = NodeProps::new();
+    tab_bar_p.width = Length::Fill(1);
+    tab_bar_p.height = Length::Px(34);
+    tab_bar_p.padding = EdgeInsets::symmetric(8, 4);
+    tab_bar_p.gap = 6;
+    tab_bar_p.bg = Some(t.header_bg);
+    tab_bar_p.border_color = Some(t.border);
+    tab_bar_p.border_width = 1;
+    tab_bar_p.align_cross = Align::Center;
+    tab_bar_p.focus_scope = FocusScope::GroupDeferredWrap;
+    ui.tab_bar(
+        tk::TAB_BAR,
+        liuli::core::view::TabLayout::Columns(3),
+        tab_bar_p,
+        |ui| {
+            build_tab_btn(
+                ui,
+                tk::TAB_DASHBOARD,
+                "仪表盘",
+                IconKind::Gauge,
+                active_page == PageId::Dashboard,
+                t,
+            )?;
+            build_tab_btn(
+                ui,
+                tk::TAB_SETTINGS,
+                "设置",
+                IconKind::Sliders,
+                active_page == PageId::Settings,
+                t,
+            )?;
+            build_tab_btn(
+                ui,
+                tk::TAB_DIAGNOSTICS,
+                "诊断",
+                IconKind::Diagnostics,
+                active_page == PageId::Diagnostics,
+                t,
+            )
+        },
+    )
+}
+
+#[inline(never)]
+fn build_footer(ui: &mut Children<'_, '_>, t: &Theme) -> Result<(), BuildError> {
+    use terminal_keys as tk;
+    let mut footer_p = NodeProps::new();
+    footer_p.width = Length::Fill(1);
+    footer_p.height = Length::Px(20);
+    footer_p.padding = EdgeInsets::symmetric(8, 2);
+    footer_p.bg = Some(t.header_bg);
+    footer_p.border_color = Some(t.border);
+    footer_p.border_width = 1;
+    footer_p.align_cross = Align::Center;
+    ui.row(tk::FOOTER, footer_p, |ui| {
+        let mut f_lbl = NodeProps::new();
+        f_lbl.width = Length::Fill(1);
+        f_lbl.height = Length::Content;
+        f_lbl.fg = t.text_muted;
+        f_lbl.font = FontId::Small12;
+        f_lbl.text = TextRef::Static("页签 · 监测设置诊断 · 状态正常");
+        f_lbl.max_lines = 1;
+        ui.label(tk::FOOTER_TEXT, f_lbl)
+    })
+}
+
+#[inline(never)]
+fn build_toast_overlay(
+    ui: &mut Children<'_, '_>,
+    text: &'static str,
+    t: &Theme,
+) -> Result<(), BuildError> {
+    use terminal_keys as tk;
+    let wt = t.widget_theme();
+    let mut layer_p = NodeProps::new();
+    layer_p.width = Length::Fill(1);
+    layer_p.height = Length::Fill(1);
+    layer_p.padding = EdgeInsets {
+        top: 0,
+        right: 0,
+        bottom: 32,
+        left: 0,
+    };
+    layer_p.stack_align = StackAlign::BottomCenter;
+    ui.overlay(tk::TOAST_LAYER, OverlayPolicy::Modeless, layer_p, |ui| {
+        let mut box_p = NodeProps::new();
+        box_p.width = Length::Px(156);
+        box_p.height = Length::Content;
+        box_p.align_cross = Align::Stretch;
+        ui.column(tk::TOAST_BOX, box_p, |ui| {
+            liuli_widgets::toast(ui, tk::TOAST_LABEL, TextRef::Static(text), &wt)
+        })
+    })
+}
+
+#[inline(never)]
+fn build_reset_modal(ui: &mut Children<'_, '_>, t: &Theme) -> Result<(), BuildError> {
+    let wt = t.widget_theme();
+    liuli_widgets::dialog(
+        ui,
+        MODAL_DIALOG_KEYS,
+        liuli_widgets::DialogSpec::confirm("恢复", "取消")
+            .with_title("恢复默认设置？")
+            .with_body("将恢复出厂默认值。")
+            .destructive(true),
+        &wt,
+    )
 }
 
 fn build_tab_btn(

@@ -25,18 +25,125 @@ pub struct ReconcileOutcome {
 /// were populated by [`crate::view::ViewBuilder::new`].
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub fn reconcile_into(
+pub fn reconcile_into<M: TextMeasurer>(
     draft: &DraftTree,
     active: &RetainedTree,
     candidate: &mut RetainedTree,
     screen: Rect,
-    measurer: &dyn TextMeasurer,
+    measurer: &M,
     anims: &mut AnimPool,
     focused_slot: Option<u16>,
     captured_slot: Option<u16>,
     now: InstantMs,
     damage: &mut DamageSet,
 ) -> Result<ReconcileOutcome, BuildError> {
+    let mut matched_from_old = [NO_MAP; MAX_NODES];
+    let (mut outcome, global_invalidate) = reconcile_prepare(
+        draft,
+        active,
+        candidate,
+        screen,
+        measurer,
+        anims,
+        focused_slot,
+        captured_slot,
+        now,
+        damage,
+        &mut matched_from_old,
+    )?;
+
+    outcome.measured_nodes =
+        layout_tree_with_reveal(candidate, screen, measurer, outcome.revealed_tab_bars)
+            .map_err(BuildError::Layout)?;
+
+    // Update running animation dirty_rect to new visible_rect.
+    let mut anim_mask = candidate.occupied_mask;
+    while let Some(idx) = anim_mask.pop_first() {
+        let vr = candidate.screen_visible_rect(idx as u16);
+        let n = &candidate.nodes[idx];
+        if n.kind == NodeKind::Toggle {
+            anims.update_rect(n.key, AnimProp::ToggleKnob, vr);
+        }
+        if n.kind == NodeKind::Custom || n.props.paint_mode() == crate::view::PaintMode::Override {
+            for ch in 0..4u8 {
+                anims.update_rect(n.key, AnimProp::custom(ch), vr);
+            }
+        }
+    }
+
+    // Add dirty rectangles to DamageSet.
+    if global_invalidate {
+        damage.mark_full_screen(screen);
+    } else {
+        let mut dmg_mask = candidate.occupied_mask;
+        while let Some(c_idx) = dmg_mask.pop_first() {
+            let n = &candidate.nodes[c_idx];
+            let old_slot = matched_from_old[c_idx];
+            let previous = if old_slot != NO_MAP {
+                active
+                    .projected_style_bounds(usize::from(old_slot))
+                    .union(active.screen_visible_rect(u16::from(old_slot)))
+            } else {
+                Rect::ZERO
+            };
+            let next = candidate
+                .projected_style_bounds(c_idx)
+                .union(candidate.screen_visible_rect(c_idx as u16));
+            let moved = old_slot != NO_MAP
+                && (active.nodes[usize::from(old_slot)].layout_rect != n.layout_rect
+                    || active.nodes[usize::from(old_slot)].visible_rect != n.visible_rect);
+            if n.dirty_paint || n.dirty_measure || moved || previous != next {
+                damage.add(previous, screen);
+                damage.add(next, screen);
+            } else if crate::capacity::SCROLL
+                && matches!(n.kind, NodeKind::ScrollY | NodeKind::ScrollX)
+                && old_slot != NO_MAP
+            {
+                let o_idx = usize::from(old_slot);
+                let old_n = &active.nodes[o_idx];
+                if old_n.content_height != n.content_height || old_n.scroll_y != n.scroll_y {
+                    let prev_sb = old_n
+                        .scroll_thumb_rect(active.part_styles.get(o_idx))
+                        .unwrap_or(Rect::ZERO)
+                        .intersect(old_n.clip_rect);
+                    let next_sb = n
+                        .scroll_thumb_rect(candidate.part_styles.get(c_idx))
+                        .unwrap_or(Rect::ZERO)
+                        .intersect(n.clip_rect);
+                    if prev_sb != next_sb {
+                        #[cfg(feature = "interactions")]
+                        let (ps, ns) = (
+                            u32::from(active.layout_extras.hit_slop(o_idx)),
+                            u32::from(candidate.layout_extras.hit_slop(c_idx)),
+                        );
+                        #[cfg(not(feature = "interactions"))]
+                        let (ps, ns) = (0u32, 0u32);
+                        damage.add(prev_sb.expand(ps), screen);
+                        damage.add(next_sb.expand(ns), screen);
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(outcome)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn reconcile_prepare<M: TextMeasurer>(
+    draft: &DraftTree,
+    active: &RetainedTree,
+    candidate: &mut RetainedTree,
+    screen: Rect,
+    measurer: &M,
+    anims: &mut AnimPool,
+    focused_slot: Option<u16>,
+    captured_slot: Option<u16>,
+    now: InstantMs,
+    damage: &mut DamageSet,
+    matched_from_old: &mut [crate::capacity::RawSlot; MAX_NODES],
+) -> Result<(ReconcileOutcome, bool), BuildError> {
     let Some(draft_root) = draft.root.get() else {
         return Err(BuildError::NoRoot);
     };
@@ -47,7 +154,7 @@ pub fn reconcile_into(
 
     let d_count = draft.count as usize;
     let mut draft_to_cand = [NO_MAP; MAX_NODES];
-    let mut matched_from_old = [NO_MAP; MAX_NODES];
+    matched_from_old.fill(NO_MAP);
     let mut matched_old_mask = NodeMask::ZERO;
     let mut cand_occupied_mask = NodeMask::ZERO;
 
@@ -124,7 +231,7 @@ pub fn reconcile_into(
         {
             deleted_parent_dirty.set(old_p);
         }
-        damage.add(active.style_bounds(old_idx), screen);
+        damage.add(active.projected_style_bounds(old_idx), screen);
         anims.cancel_for_key(old.key);
         if focused_slot == Some(old_idx as u16) {
             outcome.focus_target_invalidated = true;
@@ -223,13 +330,6 @@ pub fn reconcile_into(
 
     let root_c = draft_to_cand[draft_root] as usize;
     candidate.root = SlotLink::from_slot(root_c).unwrap_or(SlotLink::NONE);
-    candidate.modal = match draft.modal.get() {
-        Some(m) => {
-            let mc = draft_to_cand[m] as usize;
-            SlotLink::from_slot(mc).unwrap_or(SlotLink::NONE)
-        }
-        None => SlotLink::NONE,
-    };
     if crate::node::HAS_OVERLAY_POOL {
         let slots = draft.overlay_slots();
         for (i, &link) in slots.iter().enumerate() {
@@ -237,6 +337,7 @@ pub fn reconcile_into(
         }
         candidate.overlay_count[0] = slots.len() as u8;
     }
+    candidate.modal = candidate.resolve_active_modal();
     candidate.active_count = draft.count;
 
     // Global theme / modal / initial screen checks.
@@ -250,7 +351,7 @@ pub fn reconcile_into(
         None => Rect::ZERO,
     };
     let modal_changed = active.modal_key() != candidate.modal_key()
-        || active.overlay_len() != candidate.overlay_len();
+        || !active.visible_overlay_set_eq(&candidate);
     let global_invalidate =
         !has_active || active_theme != cand_theme || old_screen != screen || modal_changed;
     outcome.modal_changed = modal_changed;
@@ -338,7 +439,6 @@ pub fn reconcile_into(
             || op.align_cross() != np.align_cross()
             || op.max_lines != np.max_lines
             || op.ellipsis() != np.ellipsis()
-            || op.ellipsis_mode() != np.ellipsis_mode()
             || op.fit_font() != np.fit_font()
             || op.visible() != np.visible()
             || op.icon != np.icon
@@ -411,7 +511,7 @@ pub fn reconcile_into(
         if text_changed {
             if !structural_changed && !order_changed && old_cache.valid() {
                 let wrap_w = old_cache.wrap_width();
-                let ellipsis = np.ellipsis_mode();
+                let ellipsis = np.ellipsis();
                 let base_max_lines = if matches!(node.kind, NodeKind::Button | NodeKind::Tab) {
                     np.max_lines.max(1)
                 } else {
@@ -559,7 +659,8 @@ pub fn reconcile_into(
             || old.motion.state() != node.motion.state()
             || timing_changed
             || op.checked() != np.checked()
-            || (node.kind == NodeKind::Slider && op.series != np.series)
+            || ((node.kind == NodeKind::Slider || node.props.editable())
+                && op.series != np.series)
             || op.enabled() != np.enabled()
             || op.focusable() != np.focusable()
             || op.clickable() != np.clickable()
@@ -839,79 +940,5 @@ pub fn reconcile_into(
     }
 
     outcome.relayout_needed = candidate.nodes[root_c].dirty_measure;
-    outcome.measured_nodes =
-        layout_tree_with_reveal(candidate, screen, measurer, outcome.revealed_tab_bars)
-            .map_err(BuildError::Layout)?;
-
-    // Update running animation dirty_rect to new visible_rect.
-    let mut anim_mask = candidate.occupied_mask;
-    while let Some(idx) = anim_mask.pop_first() {
-        let vr = candidate.screen_visible_rect(idx as u16);
-        let n = &candidate.nodes[idx];
-        if n.kind == NodeKind::Toggle {
-            anims.update_rect(n.key, AnimProp::ToggleKnob, vr);
-        }
-        if n.kind == NodeKind::Custom || n.props.paint_mode() == crate::view::PaintMode::Override {
-            for ch in 0..4u8 {
-                anims.update_rect(n.key, AnimProp::custom(ch), vr);
-            }
-        }
-    }
-
-    // Add dirty rectangles to DamageSet.
-    if global_invalidate {
-        damage.mark_full_screen(screen);
-    } else {
-        let mut dmg_mask = candidate.occupied_mask;
-        while let Some(c_idx) = dmg_mask.pop_first() {
-            let n = &candidate.nodes[c_idx];
-            let old_slot = matched_from_old[c_idx];
-            let previous = if old_slot != NO_MAP {
-                active
-                    .style_bounds(usize::from(old_slot))
-                    .union(active.screen_visible_rect(u16::from(old_slot)))
-            } else {
-                Rect::ZERO
-            };
-            let next = candidate
-                .style_bounds(c_idx)
-                .union(candidate.screen_visible_rect(c_idx as u16));
-            let moved = old_slot != NO_MAP
-                && (active.nodes[usize::from(old_slot)].layout_rect != n.layout_rect
-                    || active.nodes[usize::from(old_slot)].visible_rect != n.visible_rect);
-            if n.dirty_paint || n.dirty_measure || moved || previous != next {
-                damage.add(previous, screen);
-                damage.add(next, screen);
-            } else if crate::capacity::SCROLL
-                && matches!(n.kind, NodeKind::ScrollY | NodeKind::ScrollX)
-                && old_slot != NO_MAP
-            {
-                let o_idx = usize::from(old_slot);
-                let old_n = &active.nodes[o_idx];
-                if old_n.content_height != n.content_height || old_n.scroll_y != n.scroll_y {
-                    let prev_sb = old_n
-                        .scroll_thumb_rect(active.part_styles.get(o_idx))
-                        .unwrap_or(Rect::ZERO)
-                        .intersect(old_n.clip_rect);
-                    let next_sb = n
-                        .scroll_thumb_rect(candidate.part_styles.get(c_idx))
-                        .unwrap_or(Rect::ZERO)
-                        .intersect(n.clip_rect);
-                    if prev_sb != next_sb {
-                        #[cfg(feature = "interactions")]
-                        let (old_ov, new_ov) = (
-                            u32::from(active.layout_extras.paint_overflow(o_idx)),
-                            u32::from(candidate.layout_extras.paint_overflow(c_idx)),
-                        );
-                        #[cfg(not(feature = "interactions"))]
-                        let (old_ov, new_ov) = (0u32, 0u32);
-                        damage.add(prev_sb.expand(old_ov), screen);
-                        damage.add(next_sb.expand(new_ov), screen);
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(outcome)
+    Ok((outcome, global_invalidate))
 }

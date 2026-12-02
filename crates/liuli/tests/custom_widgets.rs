@@ -1315,21 +1315,21 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
     let props = NodeProps {
         press_feedback: PressFeedback::Darken(6),
         ..NodeProps::new()
-            .ellipsis_mode(EllipsisMode::Middle)
+            .ellipsis(EllipsisMode::Middle)
             .wrap(WrapMode::None)
             .fit_font(true)
             .letter_spacing(-1)
             .line_spacing(2)
     };
     let stored = StoredProps::from_props(props);
-    assert!(stored.ellipsis());
-    assert_eq!(stored.ellipsis_mode(), EllipsisMode::Middle);
+    assert!(stored.ellipsis().is_enabled());
+    assert_eq!(stored.ellipsis(), EllipsisMode::Middle);
     assert_eq!(stored.wrap(), WrapMode::None);
     assert!(stored.fit_font());
     assert_eq!(stored.press_feedback(), PressFeedback::Darken(6));
     assert_eq!(stored.letter_spacing(), -1);
     assert_eq!(stored.line_spacing(), 2);
-    assert_eq!(StoredProps::ZERO.ellipsis_mode(), EllipsisMode::None);
+    assert_eq!(StoredProps::ZERO.ellipsis(), EllipsisMode::None);
     assert!(!StoredProps::ZERO.fit_font());
 
     const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");

@@ -84,7 +84,7 @@ impl App for ShapedWidgetApp {
                         .height(Length::Content)
                         .max_lines(2)
                         .wrap(WrapMode::Word)
-                        .ellipsis_mode(EllipsisMode::End)
+                        .ellipsis(EllipsisMode::End)
                         .fg(fg)
                         .text(TextRef::Static(
                             "السلام عليكم ورحمة الله وبركاته هذا نص طويل",

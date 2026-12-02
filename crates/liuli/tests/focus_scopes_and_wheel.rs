@@ -787,3 +787,199 @@ fn ranged_custom_set_value_auto_edit_guard_and_button_behavior_override() {
     engine.present_sync(&mut NullSink, &mut scratch).unwrap();
     assert_eq!(SEEN_EDIT_SEGMENT.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel() {
+    #[derive(Clone, Default)]
+    struct R1Model {
+        nav_count: u8,
+        ranged: i16,
+        modal_open: bool,
+        canceled: bool,
+        modeless_clicked: bool,
+    }
+
+    #[derive(Debug)]
+    enum R1Msg {
+        Nav,
+        SetVal(i16),
+        CancelDrag,
+        ModelessHit,
+        OpenModal,
+    }
+
+    struct R1App;
+    impl App for R1App {
+        type Model = R1Model;
+        type Msg = R1Msg;
+
+        fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
+            match (action.key.0, action.kind) {
+                (10, ActionKind::Nav(_)) => Some(R1Msg::Nav),
+                (11, ActionKind::SetValue(v)) => Some(R1Msg::SetVal(v)),
+                (31, ActionKind::Activate) => Some(R1Msg::ModelessHit),
+                _ => None,
+            }
+        }
+
+        fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
+            (key == Key(12) && ev.phase == PointerPhase::Cancel).then_some(R1Msg::CancelDrag)
+        }
+
+        fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+            match msg {
+                R1Msg::Nav => {
+                    m.nav_count += 1;
+                    Change::Unchanged
+                }
+                R1Msg::SetVal(v) => {
+                    m.ranged = v;
+                    Change::Unchanged
+                }
+                R1Msg::CancelDrag => {
+                    m.canceled = true;
+                    Change::Unchanged
+                }
+                R1Msg::ModelessHit => {
+                    m.modeless_clicked = true;
+                    Change::Unchanged
+                }
+                R1Msg::OpenModal => {
+                    m.modal_open = true;
+                    Change::View
+                }
+            }
+        }
+
+        fn view(m: &Self::Model) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .gap(4),
+                |ui| {
+                    ui.column(
+                        Key(2),
+                        NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
+                        |col| {
+                            col.custom(
+                                Key(10),
+                                NodeProps::new()
+                                    .size(Length::Px(40), Length::Px(24))
+                                    .input(InputSpec::CANVAS_2D.with_nav_2d(true))
+                                    .stay_editing_on_activate(true),
+                            )?;
+                            col.custom(
+                                Key(11),
+                                NodeProps::new()
+                                    .size(Length::Px(40), Length::Px(24))
+                                    .range(0, 10, 5)
+                                    .ranged_value(true)
+                                    .value(m.ranged)
+                                    .input(InputSpec::SCRUB_X),
+                            )?;
+                            col.custom(
+                                Key(12),
+                                NodeProps::new()
+                                    .size(Length::Px(40), Length::Px(24))
+                                    .input(InputSpec::POINTER_FREE),
+                            )?;
+                            col.overlay(
+                                Key(20),
+                                OverlayPolicy::Modal,
+                                NodeProps::new()
+                                    .visible(m.modal_open)
+                                    .size(Length::Px(100), Length::Px(60)),
+                                |ov| {
+                                    ov.button(
+                                        Key(21),
+                                        NodeProps::new().size(Length::Px(40), Length::Px(20)),
+                                    )
+                                },
+                            )?;
+                            col.overlay(
+                                Key(30),
+                                OverlayPolicy::Modeless,
+                                NodeProps::new().size(Length::Px(80), Length::Px(24)),
+                                |ov| {
+                                    ov.button(
+                                        Key(31),
+                                        NodeProps::new()
+                                            .size(Length::Px(60), Length::Px(20))
+                                            .focusable(true)
+                                            .clickable(true),
+                                    )
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    let mut storage = Storage::new();
+    let mut engine = Engine::<R1App>::new_in_place_with_profile(
+        &mut storage,
+        R1Model {
+            ranged: 10,
+            ..Default::default()
+        },
+        fonts(),
+        Rect::new(0, 0, 200, 140),
+        InstantMs(0),
+        InputProfile::SINGLE_BUTTON,
+    )
+    .unwrap();
+
+    // Hidden trapping modal must not block root or modeless overlay focusables.
+    assert!(engine.active_tree().modal_key().is_none());
+    assert_eq!(engine.active_tree().trapping_overlay_count(), 0);
+    assert_eq!(engine.focus().focused_key(), Some(Key(10)));
+
+    // nav_2d while editing routes directional Nav into UiAction::Nav.
+    engine.dispatch(RawInput::Activate, InstantMs(10), false).unwrap();
+    assert!(engine.focus().editing);
+    engine.dispatch(RawInput::Nav(NavDir::Right), InstantMs(20), false).unwrap();
+    assert_eq!(engine.model().nav_count, 1);
+    // stay_editing_on_activate preserves editing = true after Activate, exited by Back.
+    engine.dispatch(RawInput::Activate, InstantMs(25), false).unwrap();
+    assert!(engine.focus().editing);
+    engine.dispatch(RawInput::Back, InstantMs(30), false).unwrap();
+    assert!(!engine.focus().editing);
+
+    // SINGLE_BUTTON wraps ranged max -> min on positive Adjust.
+    engine.dispatch(RawInput::Nav(NavDir::Next), InstantMs(40), false).unwrap();
+    assert_eq!(engine.focus().focused_key(), Some(Key(11)));
+    engine.dispatch(RawInput::Activate, InstantMs(50), false).unwrap();
+    engine.dispatch(RawInput::Adjust(1), InstantMs(60), false).unwrap();
+    assert_eq!(engine.model().ranged, 0);
+    engine.dispatch(RawInput::Back, InstantMs(70), false).unwrap();
+
+    // Modeless overlay button participates in focus ring traversal.
+    engine.dispatch(RawInput::Nav(NavDir::Next), InstantMs(80), false).unwrap();
+    assert_eq!(engine.focus().focused_key(), Some(Key(31)));
+    engine.dispatch(RawInput::Activate, InstantMs(90), false).unwrap();
+    assert!(engine.model().modeless_clicked);
+
+    // CustomPointer drag active behind opening modal must receive PointerPhase::Cancel.
+    engine.set_input_profile(InputProfile::HYBRID);
+    let drag_pt = {
+        let r = engine.active_tree().node_by_key(Key(12)).unwrap().layout_rect;
+        Point::new(r.x + 10, r.y + 10)
+    };
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: drag_pt,
+            },
+            InstantMs(100),
+            false,
+        )
+        .unwrap();
+    engine
+        .try_message(R1Msg::OpenModal, InstantMs(110), false)
+        .unwrap();
+    assert!(engine.model().canceled);
+}

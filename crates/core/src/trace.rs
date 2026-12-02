@@ -31,6 +31,7 @@ const BIT_INITIAL_RING: u8 = 1 << 2;
 const BIT_KEEP_RING_ON_PTR: u8 = 1 << 3;
 const BIT_DIRECT_ADJUST: u8 = 1 << 4;
 const BIT_AUTO_REPEAT: u8 = 1 << 5;
+const BIT_WRAP_RANGED: u8 = 1 << 6;
 
 #[inline]
 pub const fn pack_input_profile(p: InputProfile) -> u8 {
@@ -56,6 +57,11 @@ pub const fn pack_input_profile(p: InputProfile) -> u8 {
         } else {
             0
         })
+        | (if p.wrap_ranged_at_bounds {
+            BIT_WRAP_RANGED
+        } else {
+            0
+        })
 }
 
 #[inline]
@@ -67,6 +73,7 @@ pub const fn unpack_input_profile(bits: u8) -> InputProfile {
         keep_focus_ring_on_pointer: (bits & BIT_KEEP_RING_ON_PTR) != 0,
         direct_adjust_single_editable: (bits & BIT_DIRECT_ADJUST) != 0,
         auto_repeat_editable: (bits & BIT_AUTO_REPEAT) != 0,
+        wrap_ranged_at_bounds: (bits & BIT_WRAP_RANGED) != 0,
         ..InputProfile::HYBRID
     }
 }
@@ -76,6 +83,8 @@ pub fn profile_name(p: InputProfile) -> &'static str {
         "touch"
     } else if p == InputProfile::ENCODER {
         "encoder"
+    } else if p == InputProfile::SINGLE_BUTTON {
+        "single_button"
     } else if p == InputProfile::TOUCH_ENCODER {
         "touch_encoder"
     } else if p == InputProfile::KEYPAD {
@@ -91,7 +100,8 @@ pub fn parse_profile_token(tok: &str) -> Result<InputProfile, &'static str> {
     match tok {
         "hybrid" => Ok(InputProfile::HYBRID),
         "touch" | "touch_only" => Ok(InputProfile::TOUCH_ONLY),
-        "encoder" | "single_button" => Ok(InputProfile::ENCODER),
+        "encoder" => Ok(InputProfile::ENCODER),
+        "single_button" => Ok(InputProfile::SINGLE_BUTTON),
         "touch_encoder" => Ok(InputProfile::TOUCH_ENCODER),
         "keypad" => Ok(InputProfile::KEYPAD),
         "desktop" => Ok(InputProfile::DESKTOP),

@@ -923,7 +923,7 @@ impl Effects {
 #[inline]
 pub(crate) fn effect_ink_bounds(rect: Rect, style: &SurfaceStyle) -> Rect {
     let mut output = if let Some(layer) = style.layer() {
-        rect.union(layer.output_bounds(rect))
+        rect.union(layer.project_subrect(rect, rect))
     } else {
         rect
     };
@@ -946,38 +946,25 @@ pub(crate) fn effect_ink_bounds(rect: Rect, style: &SurfaceStyle) -> Rect {
 }
 
 impl RetainedTree {
-    /// Screen-space damage rectangle for `slot`, mapping through any ancestor scaled/projected layers.
+    /// Screen-space damage rectangle for `slot`, mapping through `slot` and any ancestor `Layer` transforms.
     pub fn screen_visible_rect(&self, slot: u16) -> Rect {
         let idx = usize::from(slot);
         if idx >= MAX_NODES || !self.nodes[idx].occupied {
             return Rect::ZERO;
         }
-        let mut mapped = self.nodes[idx].visible_rect;
-        if self.effects.is_empty() {
-            return mapped;
-        }
-        let self_has_xform = self
-            .effects
-            .get(idx)
-            .layer()
-            .is_some_and(|l| l.scale_permille != 1000 || l.projection.0 != 0);
-        if mapped.is_empty() && !self_has_xform {
+        self.projected_rect(slot, self.nodes[idx].visible_rect)
+    }
+
+    /// Screen-space style bounds for `slot`, mapping its local style bounds through any ancestor `Layer` transforms.
+    pub(crate) fn projected_style_bounds(&self, i: usize) -> Rect {
+        if i >= MAX_NODES || !self.nodes[i].occupied {
             return Rect::ZERO;
         }
-        let mut cur = Some(slot);
-        while let Some(anc) = cur {
-            let anc_idx = usize::from(anc);
-            let anc_eff = self.effects.get(anc_idx);
-            if anc_eff
-                .layer()
-                .is_some_and(|l| l.scale_permille != 1000 || l.projection.0 != 0)
-            {
-                mapped = effect_ink_bounds(self.nodes[anc_idx].layout_rect, &anc_eff)
-                    .intersect(self.nodes[anc_idx].clip_rect);
-            }
-            cur = self.nodes[anc_idx].parent.get_u16();
+        let local = self.style_bounds(i);
+        match self.nodes[i].parent.get_u16() {
+            Some(parent) => self.projected_rect(parent, local),
+            None => local,
         }
-        mapped
     }
 
     /// Propagate local invalidation through effects, including a filter's sampling halo.
@@ -998,7 +985,15 @@ impl RetainedTree {
                 if !node.occupied || !node.props.visible() {
                     continue;
                 }
-                let output = effect_ink_bounds(node.layout_rect, &style).intersect(node.clip_rect);
+                let local_output =
+                    effect_ink_bounds(node.layout_rect, &style).intersect(node.clip_rect);
+                let output = match node.parent.get_u16() {
+                    Some(parent) => self.projected_rect(parent, local_output),
+                    None => local_output,
+                };
+                if output.is_empty() {
+                    continue;
+                }
                 let input =
                     output.expand(style.layer().map_or(0, |s| u32::from(s.backdrop_radius)));
                 if damage.as_slice().iter().any(|r| r.intersects(input)) {
@@ -1047,7 +1042,7 @@ impl RetainedTree {
             } else {
                 0
             };
-            let rect = node.visible_rect;
+            let rect = self.screen_visible_rect(slot);
             if target != anims.target_value(key, PressDepth).unwrap_or(0) {
                 anims.start_with_easing(
                     key,
@@ -1182,10 +1177,6 @@ impl RetainedTree {
         while let Some(index) = node_opt {
             let slot_idx = usize::from(index);
             let n = &self.nodes[slot_idx];
-            cur = cur.intersect(n.clip_rect);
-            if cur.is_empty() {
-                return Rect::ZERO;
-            }
             if !self.effects.is_empty()
                 && let Some(layer) = self.effects.get(slot_idx).layer()
             {
@@ -1193,6 +1184,10 @@ impl RetainedTree {
                     return Rect::ZERO;
                 }
                 cur = layer.project_subrect(n.layout_rect, cur);
+            }
+            cur = cur.intersect(n.clip_rect);
+            if cur.is_empty() {
+                return Rect::ZERO;
             }
             node_opt = n.parent.get_u16();
         }

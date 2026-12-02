@@ -17,7 +17,7 @@ fn main() {
         }
     }
     let overlays_enabled = env::var_os("CARGO_FEATURE_OVERLAYS").is_some();
-    let max_modals_default = if overlays_enabled { 4 } else { 1 };
+    let max_modals_default = if overlays_enabled { 4 } else { 2 };
     let mut output = String::new();
     let mut custom = false;
     for (name, default, min, max) in [

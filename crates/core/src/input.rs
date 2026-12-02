@@ -56,6 +56,8 @@ pub struct InputSpec {
     pub pointer_capture: PointerCaptureMode,
     /// Number of internal editable segments (`1` = scalar value; `2..=16` = multi-segment control).
     pub segments: u8,
+    /// Route directional `Nav(Up/Down/Left/Right)` into `UiAction` as `ActionKind::Nav` while editing.
+    pub nav_2d: bool,
 }
 
 impl Default for InputSpec {
@@ -75,6 +77,7 @@ impl InputSpec {
         swipeable: false,
         pointer_capture: PointerCaptureMode::None,
         segments: 1,
+        nav_2d: false,
     };
 
     /// Standard trigger control (`Button`, `Toggle`, `Tab`, checkbox, radio).
@@ -217,6 +220,12 @@ impl InputSpec {
         self.pointer_capture = mode;
         self
     }
+
+    #[inline]
+    pub const fn with_nav_2d(mut self, enabled: bool) -> Self {
+        self.nav_2d = enabled;
+        self
+    }
 }
 
 /// Open board/host hardware interaction profile configured on `Engine` by the BSP or host application.
@@ -235,6 +244,8 @@ pub struct InputProfile {
     pub direct_adjust_single_editable: bool,
     /// Arm periodic repeat when holding `KeyDown(HoldKey::AdjustPrev | AdjustNext)` or directional step keys while editing.
     pub auto_repeat_editable: bool,
+    /// Wrap ranged controls from `max -> min` (and `min -> max`) when stepping past bounds (for 1-button cyclic adjustment).
+    pub wrap_ranged_at_bounds: bool,
     /// Movement threshold in pixels before a press promotes to scroll, axis-locked drag, or edge-pan.
     pub drag_threshold_px: u16,
     /// Initial hold delay in milliseconds before repeat or `LongPress` fires.
@@ -258,6 +269,7 @@ impl InputProfile {
         keep_focus_ring_on_pointer: false,
         direct_adjust_single_editable: false,
         auto_repeat_editable: true,
+        wrap_ranged_at_bounds: false,
         drag_threshold_px: crate::capacity::DRAG_THRESHOLD_PX as u16,
         repeat_delay_ms: crate::capacity::REPEAT_DELAY_MS as u16,
         repeat_period_ms: crate::capacity::REPEAT_PERIOD_MS as u16,
@@ -276,6 +288,12 @@ impl InputProfile {
         initial_focus_ring: true,
         direct_adjust_single_editable: true,
         ..Self::HYBRID
+    };
+
+    /// Single momentary switch with cyclic wrapping on ranged editables.
+    pub const SINGLE_BUTTON: Self = Self {
+        wrap_ranged_at_bounds: true,
+        ..Self::ENCODER
     };
 
     /// Capacitive touch screen paired with a side rotary crown / encoder.
@@ -333,6 +351,12 @@ impl InputProfile {
     #[inline]
     pub const fn with_auto_repeat_editable(mut self, enabled: bool) -> Self {
         self.auto_repeat_editable = enabled;
+        self
+    }
+
+    #[inline]
+    pub const fn with_wrap_ranged_at_bounds(mut self, enabled: bool) -> Self {
+        self.wrap_ranged_at_bounds = enabled;
         self
     }
 
@@ -518,6 +542,7 @@ pub enum ActionKind {
     SwipeRight,
     LongPress,
     Adjust(i16),
+    Nav(NavDir),
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

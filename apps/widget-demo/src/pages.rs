@@ -246,7 +246,7 @@ fn tape_rows(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, viewport: u16) -> Result<
                         NodeProps {
                             text,
                             fg: if selected { t.accent } else { t.text },
-                            ellipsis: true,
+                            ellipsis: EllipsisMode::End,
                             ..t.caption()
                         },
                     )?;

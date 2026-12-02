@@ -275,7 +275,7 @@ fn tab_item(
         checked,
         min: t.density.control_height as i16,
         max_lines: 1,
-        ellipsis: true,
+        ellipsis: EllipsisMode::End,
         focusable: true,
         clickable: true,
         fg: if checked && !is_invert {

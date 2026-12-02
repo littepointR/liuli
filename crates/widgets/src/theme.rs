@@ -1324,7 +1324,7 @@ impl Theme {
             letter_spacing: self.typography.letter_spacing,
             line_spacing: self.typography.line_spacing,
             max_lines: 0,
-            ellipsis: false,
+            ellipsis: EllipsisMode::None,
             width: Length::Fill(1),
             height: Length::Content,
             monochrome: Some(self.is_monochrome()),

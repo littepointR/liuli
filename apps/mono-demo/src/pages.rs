@@ -76,7 +76,7 @@ fn compact_btn(
             width: Length::Fill(1),
             text: TextRef::Static(label),
             max_lines: 1,
-            ellipsis: true,
+            ellipsis: EllipsisMode::End,
             ..t.button(variant)
         },
     )

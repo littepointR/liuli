@@ -6,7 +6,8 @@ use crate::input::{
     PointerPhase, RawInput, UiAction,
 };
 use crate::layout::{
-    ScrollDeltaLog, ensure_visible, ensure_visible_logged, relayout_scroll_subtree,
+    ScrollDeltaLog, ensure_visible_damaged, ensure_visible_logged_damaged,
+    relayout_scroll_subtree_with_damage,
 };
 use crate::node::{NodeId, RetainedTree};
 use crate::time::{InstantMs, NextWakeup};
@@ -220,14 +221,14 @@ impl PointerState {
             && tree.is_id_valid(id)
             && tree.nodes[id.slot() as usize].pressed
         {
-            let slot = id.slot() as usize;
-            tree.nodes[slot].pressed = false;
-            damage.add(tree.nodes[slot].visible_rect, screen);
+            let slot = id.slot();
+            tree.nodes[slot as usize].pressed = false;
+            damage.add(tree.screen_visible_rect(slot), screen);
         }
         #[cfg(feature = "interactions")]
         {
             if let Some(h) = self.hovered_slot(tree) {
-                damage.add(tree.nodes[h as usize].visible_rect, screen);
+                damage.add(tree.screen_visible_rect(h), screen);
             }
             self.hovered_key = Key(0);
             if let Some(op) = self.hover_pos() {
@@ -554,8 +555,8 @@ impl FocusState {
             && is_focus_eligible_in_scope(tree, slot, scope_root)
         {
             self.set_focused_key(Some(trigger_key));
-            if let Some(scroll_slot) = ensure_visible(tree, slot, screen) {
-                damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
+            if let Some(scroll_slot) = ensure_visible_damaged(tree, slot, screen, damage) {
+                damage.add(tree.screen_visible_rect(scroll_slot), screen);
             }
             return;
         }
@@ -564,15 +565,6 @@ impl FocusState {
     }
 
     pub fn on_modal_closed(
-        &mut self,
-        tree: &mut RetainedTree,
-        damage: &mut DamageSet,
-        screen: Rect,
-    ) {
-        self.on_modal_closed_with_filter(tree, damage, screen, |_| false);
-    }
-
-    pub fn on_modal_closed_with_filter(
         &mut self,
         tree: &mut RetainedTree,
         damage: &mut DamageSet,
@@ -593,8 +585,8 @@ impl FocusState {
             && is_focus_eligible_in_scope(tree, slot, root_slot)
         {
             self.set_focused_key(Some(trigger_key));
-            if let Some(scroll_slot) = ensure_visible(tree, slot, screen) {
-                damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
+            if let Some(scroll_slot) = ensure_visible_damaged(tree, slot, screen, damage) {
+                damage.add(tree.screen_visible_rect(scroll_slot), screen);
             }
             return;
         }
@@ -708,11 +700,25 @@ impl Default for FocusState {
 
 pub fn active_scope_root(tree: &RetainedTree) -> Option<u16> {
     if let Some(m) = tree.modal.get_u16()
-        && tree.nodes[m as usize].occupied
+        && tree.is_slot_and_ancestors_visible(m as usize)
     {
         return Some(m);
     }
     tree.root.get_u16()
+}
+
+fn has_other_modal_ancestor(tree: &RetainedTree, slot: u16, scope_root: u16) -> bool {
+    let mut cur = tree.nodes[slot as usize].parent.get_u16();
+    while let Some(anc) = cur {
+        if anc == scope_root {
+            return false;
+        }
+        if tree.nodes[anc as usize].kind == NodeKind::Modal {
+            return true;
+        }
+        cur = tree.nodes[anc as usize].parent.get_u16();
+    }
+    false
 }
 
 fn is_focus_eligible_in_scope(tree: &RetainedTree, slot: u16, scope_root: u16) -> bool {
@@ -720,7 +726,9 @@ fn is_focus_eligible_in_scope(tree: &RetainedTree, slot: u16, scope_root: u16) -
     n.occupied
         && n.props.focusable()
         && tree.is_effectively_enabled_and_visible(slot)
-        && tree.is_descendant_of(slot, scope_root)
+        && ((tree.is_descendant_of(slot, scope_root)
+            && !has_other_modal_ancestor(tree, slot, scope_root))
+            || is_in_unblocked_modeless_overlay(tree, slot, scope_root))
 }
 
 #[derive(Copy, Clone)]
@@ -759,38 +767,61 @@ impl WalkCursor {
     }
 }
 
-pub fn collect_focusables_in_scope(
+fn is_overlay_unblocked_modeless(
     tree: &RetainedTree,
+    ov: u16,
+    decl_idx: usize,
     scope_root: u16,
-    out: &mut [u16; MAX_NODES],
-) -> usize {
-    if (scope_root as usize) >= MAX_NODES || !tree.nodes[scope_root as usize].occupied {
-        return 0;
+) -> bool {
+    let n = &tree.nodes[ov as usize];
+    if !n.occupied
+        || n.kind != NodeKind::Modal
+        || n.props.overlay_policy().traps_focus()
+        || !n.props.enabled()
+        || !tree.is_slot_and_ancestors_visible(ov as usize)
+    {
+        return false;
     }
-    let modal_skip = tree.root.get_u16() == Some(scope_root);
+    let modal_slot = tree.modal.get_u16();
+    if modal_slot == Some(scope_root) {
+        let ms = scope_root as usize;
+        let mz = tree.overlay_z_index(ms);
+        let md = tree.overlay_decl_index(ms).unwrap_or(0);
+        let oz = tree.overlay_z_index(ov as usize);
+        oz > mz || (oz == mz && decl_idx > md)
+    } else {
+        tree.root.get_u16() == Some(scope_root)
+    }
+}
+
+fn collect_subtree_focusables(
+    tree: &RetainedTree,
+    subtree_root: u16,
+    skip_nested_root_check: bool,
+    out: &mut [u16; MAX_NODES],
+    count: &mut usize,
+) {
     let mut stack = [WalkCursor::EMPTY; MAX_DEPTH + 2];
     let mut sp = 0usize;
-    let mut count = 0usize;
-
-    stack[sp] = WalkCursor::enter(scope_root);
+    stack[sp] = WalkCursor::enter(subtree_root);
     sp += 1;
 
-    while sp > 0 {
+    while sp > 0 && *count < MAX_NODES {
         let top = sp - 1;
         let slot = stack[top].slot as usize;
         let n = &tree.nodes[slot];
 
         if !stack[top].entered {
-            let skip_modal = (modal_skip
-                || (crate::node::HAS_OVERLAY_POOL && slot as u16 != scope_root))
+            let skip_modal = (skip_nested_root_check
+                || (crate::node::HAS_OVERLAY_POOL && slot as u16 != subtree_root))
                 && n.kind == NodeKind::Modal;
             if !n.occupied || !n.props.visible() || !n.props.enabled() || skip_modal {
                 sp -= 1;
                 continue;
             }
             if n.props.focusable() {
-                out[count] = slot as u16;
-                count += 1;
+                out[*count] = slot as u16;
+                *count += 1;
             }
             stack[top].entered = true;
             stack[top].next_child = n.first_child;
@@ -805,6 +836,63 @@ pub fn collect_focusables_in_scope(
                 stack[sp] = WalkCursor::enter(ch as u16);
                 sp += 1;
             }
+        }
+    }
+}
+
+fn next_unblocked_modeless_asc(
+    tree: &RetainedTree,
+    scope_root: u16,
+    done: &mut u16,
+) -> Option<u16> {
+    let mut best: Option<(i16, usize, u16)> = None;
+    for (idx, link) in tree.overlay_slots().iter().enumerate() {
+        let bit = 1u16 << idx;
+        if (*done & bit) != 0 {
+            continue;
+        }
+        let Some(ov) = link.get_u16() else {
+            *done |= bit;
+            continue;
+        };
+        if !is_overlay_unblocked_modeless(tree, ov, idx, scope_root) {
+            *done |= bit;
+            continue;
+        }
+        let z = tree.overlay_z_index(ov as usize);
+        if best.is_none_or(|(bz, _, _)| z < bz) {
+            best = Some((z, idx, ov));
+        }
+    }
+    if let Some((_, idx, ov)) = best {
+        *done |= 1u16 << idx;
+        Some(ov)
+    } else {
+        None
+    }
+}
+
+pub fn collect_focusables_in_scope(
+    tree: &RetainedTree,
+    scope_root: u16,
+    out: &mut [u16; MAX_NODES],
+) -> usize {
+    if (scope_root as usize) >= MAX_NODES || !tree.nodes[scope_root as usize].occupied {
+        return 0;
+    }
+    let modal_skip = tree.root.get_u16() == Some(scope_root);
+    let mut count = 0usize;
+    collect_subtree_focusables(tree, scope_root, modal_skip, out, &mut count);
+    if crate::node::HAS_OVERLAY_POOL
+        && tree.overlay_len() > 0
+        && (tree.root.get_u16() == Some(scope_root) || tree.modal.get_u16() == Some(scope_root))
+    {
+        let mut done: u16 = 0;
+        while let Some(ov) = next_unblocked_modeless_asc(tree, scope_root, &mut done) {
+            if count >= MAX_NODES {
+                break;
+            }
+            collect_subtree_focusables(tree, ov, false, out, &mut count);
         }
     }
     count
@@ -935,7 +1023,7 @@ fn navigate_group(
     damage.add(tree.screen_visible_rect(slot), screen);
     let key = tree.nodes[dest as usize].key;
     focus.set_focused_key(Some(key));
-    if let Some(s) = ensure_visible_logged(tree, dest, screen, scroll_log) {
+    if let Some(s) = ensure_visible_logged_damaged(tree, dest, screen, damage, scroll_log) {
         damage.add(tree.screen_visible_rect(s), screen);
     }
     damage.add(tree.screen_visible_rect(dest), screen);
@@ -969,15 +1057,15 @@ fn is_ranged_value_node(node: &crate::node::RetainedNode) -> bool {
     node.kind == NodeKind::Slider || (node.props.editable() && node.props.ranged_value())
 }
 
-fn first_focusable_in_scope(tree: &RetainedTree, scope_root: u16) -> Option<u16> {
-    if (scope_root as usize) >= MAX_NODES || !tree.nodes[scope_root as usize].occupied {
-        return None;
-    }
-    let modal_skip = tree.root.get_u16() == Some(scope_root);
+fn first_focusable_in_subtree(
+    tree: &RetainedTree,
+    subtree_root: u16,
+    skip_nested_root_check: bool,
+) -> Option<u16> {
     let mut stack = [WalkCursor::EMPTY; MAX_DEPTH + 2];
     let mut sp = 0usize;
 
-    stack[sp] = WalkCursor::enter(scope_root);
+    stack[sp] = WalkCursor::enter(subtree_root);
     sp += 1;
 
     while sp > 0 {
@@ -986,8 +1074,8 @@ fn first_focusable_in_scope(tree: &RetainedTree, scope_root: u16) -> Option<u16>
         let n = &tree.nodes[slot];
 
         if !stack[top].entered {
-            let skip_modal = (modal_skip
-                || (crate::node::HAS_OVERLAY_POOL && slot as u16 != scope_root))
+            let skip_modal = (skip_nested_root_check
+                || (crate::node::HAS_OVERLAY_POOL && slot as u16 != subtree_root))
                 && n.kind == NodeKind::Modal;
             if !n.occupied || !n.props.visible() || !n.props.enabled() || skip_modal {
                 sp -= 1;
@@ -1007,6 +1095,28 @@ fn first_focusable_in_scope(tree: &RetainedTree, scope_root: u16) -> Option<u16>
             if sp < stack.len() {
                 stack[sp] = WalkCursor::enter(ch as u16);
                 sp += 1;
+            }
+        }
+    }
+    None
+}
+
+fn first_focusable_in_scope(tree: &RetainedTree, scope_root: u16) -> Option<u16> {
+    if (scope_root as usize) >= MAX_NODES || !tree.nodes[scope_root as usize].occupied {
+        return None;
+    }
+    let modal_skip = tree.root.get_u16() == Some(scope_root);
+    if let Some(found) = first_focusable_in_subtree(tree, scope_root, modal_skip) {
+        return Some(found);
+    }
+    if crate::node::HAS_OVERLAY_POOL
+        && tree.overlay_len() > 0
+        && (tree.root.get_u16() == Some(scope_root) || tree.modal.get_u16() == Some(scope_root))
+    {
+        let mut done: u16 = 0;
+        while let Some(ov) = next_unblocked_modeless_asc(tree, scope_root, &mut done) {
+            if let Some(found) = first_focusable_in_subtree(tree, ov, false) {
+                return Some(found);
             }
         }
     }
@@ -1094,11 +1204,13 @@ pub struct ScrollGesture {
     pub offset: i32,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch_nav_step(
     tree: &mut RetainedTree,
     focus: &mut FocusState,
     scope_root: u16,
     dir: NavDir,
+    wrap_ranged: bool,
     screen: Rect,
     damage: &mut DamageSet,
     scroll_log: &mut ScrollDeltaLog,
@@ -1149,6 +1261,22 @@ fn dispatch_nav_step(
         && let Some(slot) = focus.focused_slot(tree)
     {
         let node = &tree.nodes[slot as usize];
+        if node.props.nav_2d()
+            && matches!(
+                dir,
+                NavDir::Left | NavDir::Right | NavDir::Up | NavDir::Down
+            )
+        {
+            damage.add(tree.screen_visible_rect(slot), screen);
+            return (
+                true,
+                Some(UiAction {
+                    key: node.key,
+                    kind: ActionKind::Nav(dir),
+                }),
+                None,
+            );
+        }
         let segs = node.props.segments();
         if segs > 1 && node.props.editable() && matches!(dir, NavDir::Left | NavDir::Right) {
             let kind = if dir == NavDir::Left {
@@ -1158,7 +1286,7 @@ fn dispatch_nav_step(
                 focus.edit_segment = (focus.edit_segment + 1).min(segs - 1);
                 ActionKind::SwipeRight
             };
-            damage.add(node.visible_rect, screen);
+            damage.add(tree.screen_visible_rect(slot), screen);
             return (
                 true,
                 Some(UiAction {
@@ -1178,10 +1306,11 @@ fn dispatch_nav_step(
             base_delta
         };
         if is_ranged_value_node(node) {
-            let (c, a) = adjust_ranged_by_steps(tree, focus, slot, delta, damage, screen);
+            let (c, a) =
+                adjust_ranged_by_steps(tree, focus, slot, delta, wrap_ranged, damage, screen);
             return (c, a, None);
         } else if node.props.editable() {
-            damage.add(node.visible_rect, screen);
+            damage.add(tree.screen_visible_rect(slot), screen);
             return (
                 true,
                 Some(UiAction {
@@ -1290,12 +1419,14 @@ fn dispatch_nav_step(
     if let Some(os) = old_slot
         && os != next_slot
     {
-        damage.add(tree.nodes[os as usize].visible_rect, screen);
+        damage.add(tree.screen_visible_rect(os), screen);
     }
-    if let Some(scroll_slot) = ensure_visible_logged(tree, next_slot, screen, scroll_log) {
-        damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
+    if let Some(scroll_slot) =
+        ensure_visible_logged_damaged(tree, next_slot, screen, damage, scroll_log)
+    {
+        damage.add(tree.screen_visible_rect(scroll_slot), screen);
     }
-    damage.add(tree.nodes[next_slot as usize].visible_rect, screen);
+    damage.add(tree.screen_visible_rect(next_slot), screen);
     (true, None, None)
 }
 
@@ -1326,7 +1457,7 @@ fn dispatch_non_pointer_input(
                     focus.editing = false;
                     focus.edit_segment = 0;
                     if let Some(slot) = focus.focused_slot(tree) {
-                        damage.add(tree.nodes[slot as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(slot), screen);
                     }
                     return (true, None, None);
                 }
@@ -1367,14 +1498,21 @@ fn dispatch_non_pointer_input(
     if show_ring != focus.ring_visible {
         focus.ring_visible = show_ring;
         if let Some(slot) = focus.focused_slot(tree) {
-            damage.add(tree.nodes[slot as usize].visible_rect, screen);
+            damage.add(tree.screen_visible_rect(slot), screen);
         }
     }
 
     match input {
-        RawInput::Nav(dir) => {
-            dispatch_nav_step(tree, focus, scope_root, dir, screen, damage, scroll_log)
-        }
+        RawInput::Nav(dir) => dispatch_nav_step(
+            tree,
+            focus,
+            scope_root,
+            dir,
+            profile.wrap_ranged_at_bounds,
+            screen,
+            damage,
+            scroll_log,
+        ),
         RawInput::Adjust(steps) => {
             let Some(slot) = focus.focused_slot(tree) else {
                 return (false, None, None);
@@ -1402,13 +1540,21 @@ fn dispatch_non_pointer_input(
             if focus.editing {
                 let node = &tree.nodes[slot as usize];
                 if is_ranged_value_node(node) {
-                    let (c, a) = adjust_ranged_by_steps(tree, focus, slot, steps, damage, screen);
+                    let (c, a) = adjust_ranged_by_steps(
+                        tree,
+                        focus,
+                        slot,
+                        steps,
+                        profile.wrap_ranged_at_bounds,
+                        damage,
+                        screen,
+                    );
                     return (c, a, None);
                 } else if node.props.editable() {
                     if steps == 0 {
                         return (true, None, None);
                     }
-                    damage.add(node.visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(slot), screen);
                     return (
                         true,
                         Some(UiAction {
@@ -1436,8 +1582,16 @@ fn dispatch_non_pointer_input(
                 {
                     break;
                 }
-                let (c, _, _) =
-                    dispatch_nav_step(tree, focus, scope_root, dir, screen, damage, scroll_log);
+                let (c, _, _) = dispatch_nav_step(
+                    tree,
+                    focus,
+                    scope_root,
+                    dir,
+                    profile.wrap_ranged_at_bounds,
+                    screen,
+                    damage,
+                    scroll_log,
+                );
                 consumed |= c;
             }
             (consumed, None, None)
@@ -1452,7 +1606,7 @@ fn dispatch_non_pointer_input(
                 && is_member_of_group(tree, parent_slot, slot)
             {
                 if !immediate && !focus.editing && !node.props.checked() {
-                    damage.add(node.visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(slot), screen);
                     return (
                         true,
                         Some(UiAction {
@@ -1463,7 +1617,7 @@ fn dispatch_non_pointer_input(
                     );
                 }
                 focus.editing = !focus.editing;
-                damage.add(node.visible_rect, screen);
+                damage.add(tree.screen_visible_rect(slot), screen);
                 return (
                     true,
                     (!focus.editing).then_some(UiAction {
@@ -1475,18 +1629,36 @@ fn dispatch_non_pointer_input(
             }
             if node.kind == NodeKind::Slider || node.props.editable() {
                 let segs = node.props.segments();
+                if node.props.clickable()
+                    && node.props.pointer_capture() == PointerCaptureMode::LockY
+                    && !node.props.long_press()
+                    && !is_ranged_value_node(node)
+                    && segs == 1
+                    && !node.props.nav_2d()
+                    && !node.props.stay_editing_on_activate()
+                {
+                    damage.add(tree.screen_visible_rect(slot), screen);
+                    return (
+                        true,
+                        Some(UiAction {
+                            key: node.key,
+                            kind: ActionKind::Activate,
+                        }),
+                        None,
+                    );
+                }
                 if !focus.editing {
                     focus.editing = true;
-                    focus.edit_segment = 0;
-                    damage.add(node.visible_rect, screen);
+                    focus.edit_segment = node.props.active_segment().unwrap_or(0).min(segs - 1);
+                    damage.add(tree.screen_visible_rect(slot), screen);
                     return (true, None, None);
                 }
                 if segs > 1 && node.props.editable() {
-                    damage.add(node.visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(slot), screen);
                     let key = node.key;
                     if focus.edit_segment + 1 < segs {
                         focus.edit_segment += 1;
-                    } else {
+                    } else if !node.props.stay_editing_on_activate() {
                         focus.editing = false;
                         focus.edit_segment = 0;
                     }
@@ -1499,10 +1671,11 @@ fn dispatch_non_pointer_input(
                         None,
                     );
                 }
-                if node.props.clickable()
-                    && node.props.focus_scope() == crate::view::FocusScope::ScopeCycle
+                if node.props.stay_editing_on_activate()
+                    || (node.props.clickable()
+                        && node.props.focus_scope() == crate::view::FocusScope::ScopeCycle)
                 {
-                    damage.add(node.visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(slot), screen);
                     return (
                         true,
                         Some(UiAction {
@@ -1514,7 +1687,7 @@ fn dispatch_non_pointer_input(
                 }
                 focus.editing = false;
                 focus.edit_segment = 0;
-                damage.add(node.visible_rect, screen);
+                damage.add(tree.screen_visible_rect(slot), screen);
                 return (true, None, None);
             }
             match node.kind {
@@ -1549,13 +1722,15 @@ fn dispatch_non_pointer_input(
                 focus.editing = false;
                 focus.edit_segment = 0;
                 if let Some(slot) = focus.focused_slot(tree) {
-                    damage.add(tree.nodes[slot as usize].visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(slot), screen);
                     if let Some(i) = group_checked_member(tree, slot) {
                         focus.set_focused_key(Some(tree.nodes[i as usize].key));
-                        if let Some(s) = ensure_visible_logged(tree, i, screen, scroll_log) {
-                            damage.add(tree.nodes[s as usize].visible_rect, screen);
+                        if let Some(s) =
+                            ensure_visible_logged_damaged(tree, i, screen, damage, scroll_log)
+                        {
+                            damage.add(tree.screen_visible_rect(s), screen);
                         }
-                        damage.add(tree.nodes[i as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(i), screen);
                     }
                 }
                 return (true, None, None);
@@ -1593,12 +1768,14 @@ fn dispatch_non_pointer_input(
                     });
                     if let Some(ret) = ret_slot {
                         focus.has_scope_return = false;
-                        damage.add(tree.nodes[old_slot as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(old_slot), screen);
                         focus.set_focused_key(Some(tree.nodes[ret as usize].key));
-                        if let Some(s) = ensure_visible_logged(tree, ret, screen, scroll_log) {
-                            damage.add(tree.nodes[s as usize].visible_rect, screen);
+                        if let Some(s) =
+                            ensure_visible_logged_damaged(tree, ret, screen, damage, scroll_log)
+                        {
+                            damage.add(tree.screen_visible_rect(s), screen);
                         }
-                        damage.add(tree.nodes[ret as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(ret), screen);
                         return (true, None, None);
                     }
                 }
@@ -1701,7 +1878,7 @@ pub fn dispatch_input_with_profile(
     {
         focus.ring_visible = false;
         if let Some(slot) = focus.focused_slot(tree) {
-            damage.add(tree.nodes[slot as usize].visible_rect, screen);
+            damage.add(tree.screen_visible_rect(slot), screen);
         }
     }
 
@@ -1758,7 +1935,7 @@ pub fn dispatch_input_with_profile(
 
             if focus.editing && focus.focused_slot(tree) != Some(hit_slot) {
                 if let Some(old_slot) = focus.focused_slot(tree) {
-                    damage.add(tree.nodes[old_slot as usize].visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(old_slot), screen);
                 }
                 focus.editing = false;
                 focus.edit_segment = 0;
@@ -1787,7 +1964,7 @@ pub fn dispatch_input_with_profile(
             #[cfg(feature = "interactions")]
             {
                 if let Some(h) = pointer.hovered_slot(tree) {
-                    damage.add(tree.nodes[h as usize].visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(h), screen);
                     pointer.set_hovered_slot(tree, None);
                 }
                 if let Some(op) = pointer.hover_pos() {
@@ -1810,7 +1987,7 @@ pub fn dispatch_input_with_profile(
                 let is_slider = has_cand && hit_kind == NodeKind::Slider;
                 if has_cand && is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
                     tree.nodes[hit_slot as usize].pressed = true;
-                    damage.add(tree.nodes[hit_slot as usize].visible_rect, screen);
+                    damage.add(tree.screen_visible_rect(hit_slot), screen);
                 }
                 if has_cand && tree.nodes[hit_slot as usize].props.focusable() {
                     focus.set_focused_key(Some(tree.nodes[hit_slot as usize].key));
@@ -1931,7 +2108,7 @@ pub fn dispatch_input_with_profile(
                     let inside = pointer_hits_slot(tree, slot, pos);
                     if tree.nodes[slot as usize].pressed != inside {
                         tree.nodes[slot as usize].pressed = inside;
-                        damage.add(tree.nodes[slot as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(slot), screen);
                     }
                     (true, None, None)
                 }
@@ -1939,9 +2116,10 @@ pub fn dispatch_input_with_profile(
                     id: target_id,
                     start_pos,
                 } => {
-                    let Some(slot) = valid_custom_capture_slot(tree, target_id) else {
+                    let Some(slot) = valid_custom_capture_slot(tree, target_id, scope_root) else {
+                        let cancel_ev = build_pointer_cancel_event(tree, target_id, start_pos);
                         pointer.clear(tree, damage, screen);
-                        return (false, None, None);
+                        return (cancel_ev.is_some(), None, cancel_ev);
                     };
                     let pev = build_pointer_event(tree, slot, PointerPhase::Move, pos, start_pos);
                     (true, None, Some(pev))
@@ -2005,7 +2183,7 @@ pub fn dispatch_input_with_profile(
                     if slider_candidate && adx >= drag_threshold && adx > ady {
                         if tree.nodes[candidate_slot as usize].pressed {
                             tree.nodes[candidate_slot as usize].pressed = false;
-                            damage.add(tree.nodes[candidate_slot as usize].visible_rect, screen);
+                            damage.add(tree.screen_visible_rect(candidate_slot), screen);
                         }
                         pointer.capture = CaptureKind::Slider { id: candidate };
                         let (_, action) =
@@ -2030,13 +2208,10 @@ pub fn dispatch_input_with_profile(
                                     && tree.nodes[candidate_slot as usize].pressed
                                 {
                                     tree.nodes[candidate_slot as usize].pressed = false;
-                                    damage.add(
-                                        tree.nodes[candidate_slot as usize].visible_rect,
-                                        screen,
-                                    );
+                                    damage.add(tree.screen_visible_rect(candidate_slot), screen);
                                 }
                                 tree.nodes[lock_slot as usize].pressed = true;
-                                damage.add(tree.nodes[lock_slot as usize].visible_rect, screen);
+                                damage.add(tree.screen_visible_rect(lock_slot), screen);
                                 let lock_id = tree.nodes[lock_slot as usize].id(lock_slot);
                                 pointer.capture = CaptureKind::CustomPointer {
                                     id: lock_id,
@@ -2054,10 +2229,7 @@ pub fn dispatch_input_with_profile(
                             DragOwner::Scroll(owner_slot) => {
                                 if tree.nodes[candidate_slot as usize].pressed {
                                     tree.nodes[candidate_slot as usize].pressed = false;
-                                    damage.add(
-                                        tree.nodes[candidate_slot as usize].visible_rect,
-                                        screen,
-                                    );
+                                    damage.add(tree.screen_visible_rect(candidate_slot), screen);
                                 }
                                 let node = &tree.nodes[owner_slot as usize];
                                 let s_off = if Some(owner_slot) == scroll_slot {
@@ -2095,7 +2267,7 @@ pub fn dispatch_input_with_profile(
                         let inside = pointer_hits_slot(tree, candidate_slot, pos);
                         if tree.nodes[candidate_slot as usize].pressed != inside {
                             tree.nodes[candidate_slot as usize].pressed = inside;
-                            damage.add(tree.nodes[candidate_slot as usize].visible_rect, screen);
+                            damage.add(tree.screen_visible_rect(candidate_slot), screen);
                         }
                     }
                     (true, None, None)
@@ -2144,7 +2316,7 @@ pub fn dispatch_input_with_profile(
                     slider_candidate,
                 } => {
                     use crate::input::EdgeMask;
-                    let Some(pan_slot) = valid_custom_capture_slot(tree, pan) else {
+                    let Some(pan_slot) = valid_custom_capture_slot(tree, pan, scope_root) else {
                         pointer.clear(tree, damage, screen);
                         return (false, None, None);
                     };
@@ -2163,7 +2335,7 @@ pub fn dispatch_input_with_profile(
                             release_pressed_if_valid(tree, cid, damage, screen);
                         }
                         tree.nodes[pan_slot as usize].pressed = true;
-                        damage.add(tree.nodes[pan_slot as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(pan_slot), screen);
                         pointer.capture = CaptureKind::CustomPointer { id: pan, start_pos };
                         let pev =
                             build_pointer_event(tree, pan_slot, PointerPhase::Down, pos, start_pos);
@@ -2197,7 +2369,7 @@ pub fn dispatch_input_with_profile(
                             if slider_candidate && adx >= drag_threshold && adx > ady {
                                 if tree.nodes[cs as usize].pressed {
                                     tree.nodes[cs as usize].pressed = false;
-                                    damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                                    damage.add(tree.screen_visible_rect(cs), screen);
                                 }
                                 pointer.capture = CaptureKind::Slider { id: cid };
                                 let (_, action) =
@@ -2221,10 +2393,10 @@ pub fn dispatch_input_with_profile(
                                         && tree.nodes[cs as usize].pressed
                                     {
                                         tree.nodes[cs as usize].pressed = false;
-                                        damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                                        damage.add(tree.screen_visible_rect(cs), screen);
                                     }
                                     tree.nodes[lock_slot as usize].pressed = true;
-                                    damage.add(tree.nodes[lock_slot as usize].visible_rect, screen);
+                                    damage.add(tree.screen_visible_rect(lock_slot), screen);
                                     let lock_id = tree.nodes[lock_slot as usize].id(lock_slot);
                                     pointer.capture = CaptureKind::CustomPointer {
                                         id: lock_id,
@@ -2244,7 +2416,7 @@ pub fn dispatch_input_with_profile(
                                         && tree.nodes[cs as usize].pressed
                                     {
                                         tree.nodes[cs as usize].pressed = false;
-                                        damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                                        damage.add(tree.screen_visible_rect(cs), screen);
                                     }
                                     let node = &tree.nodes[owner_slot as usize];
                                     let s_off = if Some(owner_slot) == sslot {
@@ -2285,7 +2457,7 @@ pub fn dispatch_input_with_profile(
                             let inside = pointer_hits_slot(tree, cs, pos);
                             if tree.nodes[cs as usize].pressed != inside {
                                 tree.nodes[cs as usize].pressed = inside;
-                                damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                                damage.add(tree.screen_visible_rect(cs), screen);
                             }
                         }
                         return (true, None, None);
@@ -2296,7 +2468,7 @@ pub fn dispatch_input_with_profile(
                         let inside = pointer_hits_slot(tree, cs, pos);
                         if tree.nodes[cs as usize].pressed != inside {
                             tree.nodes[cs as usize].pressed = inside;
-                            damage.add(tree.nodes[cs as usize].visible_rect, screen);
+                            damage.add(tree.screen_visible_rect(cs), screen);
                         }
                     }
                     (true, None, None)
@@ -2326,14 +2498,15 @@ pub fn dispatch_input_with_profile(
                     id: target_id,
                     start_pos,
                 } => {
-                    if let Some(slot) = valid_custom_capture_slot(tree, target_id) {
+                    if let Some(slot) = valid_custom_capture_slot(tree, target_id, scope_root) {
                         tree.nodes[slot as usize].pressed = false;
-                        damage.add(tree.nodes[slot as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(slot), screen);
                         let pev = build_pointer_event(tree, slot, PointerPhase::Up, pos, start_pos);
                         (true, None, Some(pev))
                     } else {
                         release_pressed_if_valid(tree, target_id, damage, screen);
-                        (false, None, None)
+                        let cancel_ev = build_pointer_cancel_event(tree, target_id, start_pos);
+                        (cancel_ev.is_some(), None, cancel_ev)
                     }
                 }
                 CaptureKind::Slider { id: target_id } => {
@@ -2354,7 +2527,7 @@ pub fn dispatch_input_with_profile(
                                 != PointerCaptureMode::None
                         {
                             tree.nodes[candidate_slot as usize].pressed = false;
-                            damage.add(tree.nodes[candidate_slot as usize].visible_rect, screen);
+                            damage.add(tree.screen_visible_rect(candidate_slot), screen);
                             let pev = build_pointer_event(
                                 tree,
                                 candidate_slot,
@@ -2437,8 +2610,7 @@ pub fn dispatch_input_with_profile(
                                     != PointerCaptureMode::None
                             {
                                 tree.nodes[candidate_slot as usize].pressed = false;
-                                damage
-                                    .add(tree.nodes[candidate_slot as usize].visible_rect, screen);
+                                damage.add(tree.screen_visible_rect(candidate_slot), screen);
                                 let pev = build_pointer_event(
                                     tree,
                                     candidate_slot,
@@ -2487,15 +2659,8 @@ pub fn dispatch_input_with_profile(
                 id: target_id,
                 start_pos,
             } = pointer.capture
-                && let Some(slot) = valid_custom_capture_slot(tree, target_id)
             {
-                Some(build_pointer_event(
-                    tree,
-                    slot,
-                    PointerPhase::Cancel,
-                    start_pos,
-                    start_pos,
-                ))
+                build_pointer_cancel_event(tree, target_id, start_pos)
             } else {
                 None
             };
@@ -2533,10 +2698,10 @@ pub fn dispatch_input_with_profile(
                 let old_hover = pointer.hovered_slot(tree);
                 if new_hover != old_hover {
                     if let Some(old) = old_hover {
-                        damage.add(tree.nodes[old as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(old), screen);
                     }
                     if let Some(new) = new_hover {
-                        damage.add(tree.nodes[new as usize].visible_rect, screen);
+                        damage.add(tree.screen_visible_rect(new), screen);
                     }
                     pointer.set_hovered_slot(tree, new_hover);
                     changed = true;
@@ -2588,7 +2753,7 @@ fn damage_proximity_nodes(
         if let Some(lp) = tree.local_point(s16, pos)
             && n.layout_rect.expand(u32::from(r)).contains_point(lp)
         {
-            damage.add(n.visible_rect, screen);
+            damage.add(tree.screen_visible_rect(s16), screen);
             any = true;
         }
     }
@@ -2681,18 +2846,11 @@ fn is_in_unblocked_modeless_overlay(tree: &RetainedTree, slot: u16, scope_root: 
     if !crate::node::HAS_OVERLAY_POOL || tree.overlay_len() == 0 {
         return false;
     }
-    let modal_slot = tree.modal.get_u16();
-    let mut above_modal = modal_slot != Some(scope_root);
-    for link in tree.overlay_slots() {
+    for (idx, link) in tree.overlay_slots().iter().enumerate() {
         let Some(ov) = link.get_u16() else {
             continue;
         };
-        if Some(ov) == modal_slot {
-            above_modal = true;
-            continue;
-        }
-        if above_modal
-            && !tree.nodes[ov as usize].props.overlay_policy().traps_focus()
+        if is_overlay_unblocked_modeless(tree, ov, idx, scope_root)
             && tree.is_descendant_of(slot, ov)
         {
             return true;
@@ -2702,15 +2860,31 @@ fn is_in_unblocked_modeless_overlay(tree: &RetainedTree, slot: u16, scope_root: 
 }
 
 #[inline]
-fn valid_custom_capture_slot(tree: &RetainedTree, id: NodeId) -> Option<u16> {
-    (tree.is_id_valid(id) && tree.is_effectively_enabled_and_visible(id.slot()))
-        .then_some(id.slot())
+fn valid_custom_capture_slot(tree: &RetainedTree, id: NodeId, scope_root: u16) -> Option<u16> {
+    capture_id_in_scope(tree, id, scope_root)
+        .filter(|&slot| tree.is_effectively_enabled_and_visible(slot))
+}
+
+pub fn build_pointer_cancel_event(
+    tree: &RetainedTree,
+    id: NodeId,
+    start_pos: Point,
+) -> Option<(Key, PointerEvent)> {
+    tree.is_id_valid(id).then(|| {
+        build_pointer_event(tree, id.slot(), PointerPhase::Cancel, start_pos, start_pos)
+    })
+}
+
+pub fn valid_custom_capture_in_scope(tree: &RetainedTree, id: NodeId) -> Option<u16> {
+    let scope_root = active_scope_root(tree)?;
+    valid_custom_capture_slot(tree, id, scope_root)
 }
 
 #[inline]
 fn capture_id_in_scope(tree: &RetainedTree, id: NodeId, scope_root: u16) -> Option<u16> {
     if tree.is_id_valid(id)
-        && (tree.is_descendant_of(id.slot(), scope_root)
+        && ((tree.is_descendant_of(id.slot(), scope_root)
+            && !has_other_modal_ancestor(tree, id.slot(), scope_root))
             || is_in_unblocked_modeless_overlay(tree, id.slot(), scope_root))
     {
         Some(id.slot())
@@ -2730,7 +2904,7 @@ fn release_pressed_if_valid(
         let slot = id.slot() as usize;
         if tree.nodes[slot].pressed {
             tree.nodes[slot].pressed = false;
-            damage.add(tree.nodes[slot].visible_rect, screen);
+            damage.add(tree.screen_visible_rect(id.slot()), screen);
         }
     }
 }
@@ -2743,7 +2917,7 @@ pub fn adjust_slider_by_steps_pub(
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
     let dummy = FocusState::ZERO;
-    adjust_ranged_by_steps(tree, &dummy, slot, steps, damage, screen)
+    adjust_ranged_by_steps(tree, &dummy, slot, steps, false, damage, screen)
 }
 
 pub fn pointer_hits_id_in_scope(tree: &RetainedTree, id: NodeId, pos: Point) -> bool {
@@ -2798,7 +2972,7 @@ pub fn is_valid_repeat_target(
             if repeat.adjust_delta != 0 {
                 focus.editing && (n.kind == NodeKind::Slider || n.props.editable())
             } else {
-                is_interactive_leaf_or_row(n) && n.props.repeatable()
+                is_interactive_leaf_or_row(n) && (n.props.repeatable() || n.props.long_press())
             }
         }
     }
@@ -2809,6 +2983,7 @@ fn adjust_ranged_by_steps(
     _focus: &FocusState,
     slot: u16,
     steps: i16,
+    wrap_at_bounds: bool,
     damage: &mut DamageSet,
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
@@ -2822,13 +2997,20 @@ fn adjust_ranged_by_steps(
     let min = i32::from(n.props.min);
     let max = i32::from(n.props.max);
     let step = i32::from(n.props.step);
-    let rel = i32::from(n.props.value.clamp(n.props.min, n.props.max)) - min;
-    let index = if steps > 0 {
-        rel / step
+    let clamped = i32::from(n.props.value.clamp(n.props.min, n.props.max));
+    let rel = clamped - min;
+    let new_val = if wrap_at_bounds && steps > 0 && clamped >= max {
+        min as i16
+    } else if wrap_at_bounds && steps < 0 && clamped <= min {
+        (min + ((max - min) / step) * step).clamp(min, max) as i16
     } else {
-        (rel + step - 1) / step
+        let index = if steps > 0 {
+            rel / step
+        } else {
+            (rel + step - 1) / step
+        };
+        (min + (index + i32::from(steps)) * step).clamp(min, max) as i16
     };
-    let new_val = (min + (index + i32::from(steps)) * step).clamp(min, max) as i16;
     if new_val == n.props.value {
         return (true, None);
     }
@@ -2940,23 +3122,9 @@ fn apply_scroll_drag(
     );
     if new_offset != sv.scroll_y {
         scroll_log.record(scroll_slot, sv.scroll_y);
-        if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
-            for i in 0..tree.overlay_len() {
-                if let Some(s) = tree.overlay_slots()[i].get() {
-                    damage.add(tree.nodes[s].visible_rect, screen);
-                }
-            }
-        }
         tree.nodes[scroll_slot as usize].scroll_y = new_offset;
-        relayout_scroll_subtree(tree, scroll_slot, screen);
-        damage.add(tree.nodes[scroll_slot as usize].visible_rect, screen);
-        if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
-            for i in 0..tree.overlay_len() {
-                if let Some(s) = tree.overlay_slots()[i].get() {
-                    damage.add(tree.nodes[s].visible_rect, screen);
-                }
-            }
-        }
+        relayout_scroll_subtree_with_damage(tree, scroll_slot, screen, damage);
+        damage.add(tree.screen_visible_rect(scroll_slot), screen);
     }
 }
 
@@ -3054,7 +3222,13 @@ fn find_spatial_pair(
                         }
                     }
                     NodeKind::ScrollX | NodeKind::TabBar => {
-                        if tx <= anc_node.layout_rect.x {
+                        if anc_node.props.is_rtl() {
+                            if tx <= anc_node.layout_rect.x {
+                                tx = tx.saturating_sub(scroll_rem);
+                            } else if i64::from(tx) >= anc_node.layout_rect.right64() {
+                                tx = tx.saturating_add(scroll_pos);
+                            }
+                        } else if tx <= anc_node.layout_rect.x {
                             tx = tx.saturating_sub(scroll_pos);
                         } else if i64::from(tx) >= anc_node.layout_rect.right64() {
                             tx = tx.saturating_add(scroll_rem);
@@ -3148,7 +3322,11 @@ pub fn find_wheel_scroll_target(
                 NodeKind::ScrollY => delta.y,
                 NodeKind::ScrollX | NodeKind::TabBar => {
                     if delta.x != 0 {
-                        delta.x
+                        if node.props.is_rtl() {
+                            -delta.x
+                        } else {
+                            delta.x
+                        }
                     } else {
                         delta.y
                     }
@@ -3348,12 +3526,7 @@ fn hit_unblocked_modeless_overlays(
         if is_modal && Some(ov) == modal_slot {
             break;
         }
-        let n = &tree.nodes[ov as usize];
-        if !n.occupied
-            || !n.props.visible()
-            || !n.props.enabled()
-            || n.props.overlay_policy().traps_focus()
-        {
+        if !is_overlay_unblocked_modeless(tree, ov, idx, scope_root) {
             continue;
         }
         if let Some(hit) = hit_test_in_scope(tree, ov, pos) {

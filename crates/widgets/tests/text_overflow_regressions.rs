@@ -488,5 +488,5 @@ fn mono_menu_preserves_right_value_and_retained_menu_uses_middle_ellipsis() {
         .active_tree()
         .node_by_key(menu.item_key(1))
         .unwrap();
-    assert_eq!(item_node.props.ellipsis_mode(), EllipsisMode::Middle);
+    assert_eq!(item_node.props.ellipsis(), EllipsisMode::Middle);
 }

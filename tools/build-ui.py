@@ -64,7 +64,19 @@ def main():
         host_env.pop(key, None)
     # Scratch space for analysing any supported tree, independent of the target.
     scratch_nodes = os.environ.get("LIULI_PLAN_MAX_NODES", "250")
-    host_env.update(LIULI_PLANNED="1", LIULI_MAX_NODES=scratch_nodes, LIULI_MAX_DEPTH="250", LIULI_TEXT_SLOTS_LIMIT=scratch_nodes)
+    host_env.update(
+        LIULI_PLANNED="1",
+        LIULI_MAX_NODES=scratch_nodes,
+        LIULI_MAX_DEPTH="250",
+        LIULI_TEXT_SLOTS_LIMIT=scratch_nodes,
+        LIULI_MAX_MODALS="16",
+        LIULI_MAX_PART_STYLES="254",
+        LIULI_MAX_LAYOUT_EXTRAS="254",
+        LIULI_MAX_EFFECTS="254",
+        LIULI_MAX_SPARKLINES="254",
+        LIULI_MAX_TEXT_BYTES="65535",
+        LIULI_MAX_COMMANDS="65534",
+    )
     lines = subprocess.check_output(probe, cwd=app.parent, env=host_env, text=True).splitlines()
     output = lines[0].strip().split()
     if len(output) != 4 or output[0] != "liuli-capacity-v1":
@@ -83,8 +95,9 @@ def main():
                 aux_env[f"LIULI_{k.upper()}"] = str(int(v))
     if args.plan_only:
         print(*output)
-        for extra in lines[1:]:
-            print(extra)
+        if args.plan_aux:
+            for extra in lines[1:]:
+                print(extra)
         return
     meta_env = {}
     merged_caps = {**metadata.get("capabilities", {}), **fw_metadata.get("capabilities", {})}

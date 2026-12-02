@@ -63,7 +63,7 @@ impl App for Reader {
         let bounds = Rect::new(0, 0, canvas.size().width, canvas.size().height);
         canvas.selection_indicator(bounds, bounds)
     }
-    fn measure_custom_styled(_: &Model, _: Key, _: FontId, _: Size, metrics: PartMetrics) -> Size {
+    fn measure_custom(_: &Model, _: Key, _: FontId, _: Size, metrics: PartMetrics) -> Size {
         Size::new(u32::from(metrics.icon_size.unwrap_or(80)), 20)
     }
     fn on_action(m: &Model, action: UiAction) -> Option<u8> {

@@ -6,8 +6,8 @@ use liuli_core::capacity::{
 };
 use liuli_core::damage::DamageSet;
 use liuli_core::focus::{
-    CaptureKind, FocusState, PointerState, RepeatSource, RepeatState, dispatch_input_with_profile,
-    is_valid_repeat_target,
+    CaptureKind, FocusState, PointerState, RepeatSource, RepeatState, build_pointer_cancel_event,
+    dispatch_input_with_profile, is_valid_repeat_target, valid_custom_capture_in_scope,
 };
 #[cfg(liuli_repeat)]
 use liuli_core::focus::{
@@ -17,7 +17,9 @@ use liuli_core::geometry::Rect;
 #[cfg(liuli_repeat)]
 use liuli_core::input::{ActionKind, HoldKey};
 use liuli_core::input::{InputProfile, RawInput, UiAction};
-use liuli_core::layout::{ScrollDeltaLog, ensure_visible, relayout_scroll_subtree};
+use liuli_core::layout::{
+    ScrollDeltaLog, ensure_visible_damaged, relayout_scroll_subtree_with_damage,
+};
 use liuli_core::node::{NodeId, RetainedTree};
 #[cfg(feature = "layers")]
 use liuli_core::paint::emit_commands_with_measurer;
@@ -41,17 +43,14 @@ use liuli_core::view::FontId;
 
 struct AppMeasure<'a, A: App, F>(&'a F, &'a A::Model);
 impl<A: App, F: TextMeasurer> TextMeasurer for AppMeasure<'_, A, F> {
-    fn custom_size(&self, key: Key, font: FontId, available: Size) -> Size {
-        A::measure_custom(self.1, key, font, available)
-    }
-    fn custom_size_styled(
+    fn custom_size(
         &self,
         key: Key,
         font: FontId,
         available: Size,
         metrics: liuli_core::part_style::PartMetrics,
     ) -> Size {
-        A::measure_custom_styled(self.1, key, font, available, metrics)
+        A::measure_custom(self.1, key, font, available, metrics)
     }
     fn layout_custom(
         &self,
@@ -378,7 +377,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             {
                 self.storage
                     .damage
-                    .add(tree.nodes[slot as usize].visible_rect, self.screen);
+                    .add(tree.screen_visible_rect(slot), self.screen);
             }
             self.storage.focus.ring_visible = false;
             self.storage.focus.editing = false;
@@ -391,7 +390,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 if let Some(slot) = self.storage.focus.focused_slot(tree) {
                     self.storage
                         .damage
-                        .add(tree.nodes[slot as usize].visible_rect, self.screen);
+                        .add(tree.screen_visible_rect(slot), self.screen);
                 }
             }
         }
@@ -426,7 +425,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let tree = self.storage.active_tree();
         let rect = tree
             .find_slot_by_key(key)
-            .map(|s| tree.nodes[s as usize].visible_rect)
+            .map(|s| tree.screen_visible_rect(s))
             .unwrap_or(self.screen);
         self.storage.cand_anims.copy_from(&self.storage.anims);
         self.storage.cand_anims.start_with_easing(
@@ -721,7 +720,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.storage.focus.ring_visible = visible;
             self.storage.cand_damage.clear();
             if let Some(slot) = self.storage.focus.focused_slot(self.storage.active_tree()) {
-                let r = self.storage.active_tree().nodes[slot as usize].visible_rect;
+                let r = self.storage.active_tree().screen_visible_rect(slot);
                 self.storage.cand_damage.add(r, self.screen);
             }
             if let Err(err) =
@@ -773,15 +772,20 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 {
                     tree.nodes[usize::from(slot)].pressed = true;
                     changed_mask.set(usize::from(slot));
-                    dirty = Some(tree.nodes[usize::from(slot)].visible_rect);
+                    dirty = Some(tree.screen_visible_rect(slot));
                 }
             } else {
                 for idx in 0..MAX_NODES {
-                    let n = &mut tree.nodes[idx];
+                    let n = &tree.nodes[idx];
                     if n.occupied && n.pressed {
-                        n.pressed = false;
+                        let r = tree.screen_visible_rect(idx as u16);
+                        dirty = Some(dirty.map_or(r, |acc| acc.union(r)));
                         changed_mask.set(idx);
-                        dirty = Some(dirty.map_or(n.visible_rect, |r| r.union(n.visible_rect)));
+                    }
+                }
+                for idx in 0..MAX_NODES {
+                    if changed_mask.get(idx) {
+                        tree.nodes[idx].pressed = false;
                     }
                 }
             }
@@ -1058,6 +1062,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             }
             requested_focus = layout.requested_focus;
         }
+        let prev_custom_cancel = match cand_pointer.capture {
+            CaptureKind::CustomPointer { id, start_pos } => {
+                build_pointer_cancel_event(active_tree, id, start_pos)
+            }
+            _ => None,
+        };
         if outcome.capture_target_invalidated {
             cand_pointer.set_active_id(None);
             cand_pointer.capture = CaptureKind::None;
@@ -1082,9 +1092,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     .saturating_add(origin)
                     .clamp(-b, limit.saturating_add(b));
                 if offset != node.scroll_y {
-                    self.storage.cand_damage.add(node.visible_rect, self.screen);
+                    self.storage
+                        .cand_damage
+                        .add(cand_tree.screen_visible_rect(idx as u16), self.screen);
                     cand_tree.nodes[idx].scroll_y = offset;
-                    relayout_scroll_subtree(cand_tree, idx as u16, self.screen);
+                    relayout_scroll_subtree_with_damage(
+                        cand_tree,
+                        idx as u16,
+                        self.screen,
+                        &mut self.storage.cand_damage,
+                    );
                 }
             }
         }
@@ -1096,8 +1113,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let preserve_custom_pointer = matches!(
             cand_pointer.capture,
             CaptureKind::CustomPointer { id, .. }
-                if cand_tree.is_id_valid(id)
-                    && cand_tree.is_effectively_enabled_and_visible(id.slot())
+                if valid_custom_capture_in_scope(cand_tree, id).is_some()
         );
         let mut entered_scope = false;
         if !self.input_profile.focus_nav {
@@ -1118,11 +1134,26 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         NodeKind::ScrollY | NodeKind::ScrollX
                     )
                 {
-                    cand_tree.nodes[scroll_slot as usize].scroll_y = restore.scroll_y;
-                    relayout_scroll_subtree(cand_tree, scroll_slot, self.screen);
+                    let limit = cand_tree.nodes[scroll_slot as usize]
+                        .scroll_limit()
+                        .unwrap_or(0);
+                    cand_tree.nodes[scroll_slot as usize].scroll_y =
+                        restore.scroll_y.clamp(0, limit);
+                    relayout_scroll_subtree_with_damage(
+                        cand_tree,
+                        scroll_slot,
+                        self.screen,
+                        &mut self.storage.cand_damage,
+                    );
                 }
                 self.storage.cand_damage.mark_full_screen(self.screen);
             } else {
+                if matches!(cand_pointer.capture, CaptureKind::CustomPointer { .. })
+                    && !preserve_custom_pointer
+                {
+                    cand_pointer.clear(cand_tree, &mut self.storage.cand_damage, self.screen);
+                    cand_repeat.clear();
+                }
                 if ((!was_modal && is_modal)
                     || (is_modal && active_tree.modal_key() != cand_tree.modal_key()))
                     && !preserve_custom_pointer
@@ -1157,8 +1188,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     NodeKind::ScrollY | NodeKind::ScrollX
                 )
             {
-                cand_tree.nodes[scroll_slot as usize].scroll_y = restore.scroll_y;
-                relayout_scroll_subtree(cand_tree, scroll_slot, self.screen);
+                let limit = cand_tree.nodes[scroll_slot as usize]
+                    .scroll_limit()
+                    .unwrap_or(0);
+                cand_tree.nodes[scroll_slot as usize].scroll_y = restore.scroll_y.clamp(0, limit);
+                relayout_scroll_subtree_with_damage(
+                    cand_tree,
+                    scroll_slot,
+                    self.screen,
+                    &mut self.storage.cand_damage,
+                );
             }
 
             if is_modal {
@@ -1172,12 +1211,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     .or_else(|| cand_focus.first_content_focusable(cand_tree, A::is_tab_key));
                 cand_focus.set_focused_key(target_slot.map(|s| cand_tree.nodes[s as usize].key));
                 if let Some(slot) = target_slot
-                    && let Some(scroll_slot) = ensure_visible(cand_tree, slot, self.screen)
-                {
-                    self.storage.cand_damage.add(
-                        cand_tree.nodes[scroll_slot as usize].visible_rect,
+                    && let Some(scroll_slot) = ensure_visible_damaged(
+                        cand_tree,
+                        slot,
                         self.screen,
-                    );
+                        &mut self.storage.cand_damage,
+                    )
+                {
+                    self.storage
+                        .cand_damage
+                        .add(cand_tree.screen_visible_rect(scroll_slot), self.screen);
                 }
             }
             self.storage.cand_damage.mark_full_screen(self.screen);
@@ -1189,7 +1232,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             cand_repeat.clear();
             cand_focus.on_modal_opened(cand_tree);
         } else if was_modal && !is_modal {
-            cand_focus.on_modal_closed_with_filter(
+            if matches!(cand_pointer.capture, CaptureKind::CustomPointer { .. })
+                && !preserve_custom_pointer
+            {
+                cand_pointer.clear(cand_tree, &mut self.storage.cand_damage, self.screen);
+            }
+            cand_focus.on_modal_closed(
                 cand_tree,
                 &mut self.storage.cand_damage,
                 self.screen,
@@ -1215,6 +1263,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 cand_focus.focus_top_modal(cand_tree);
             }
         } else {
+            if matches!(cand_pointer.capture, CaptureKind::CustomPointer { .. })
+                && !preserve_custom_pointer
+            {
+                cand_pointer.clear(cand_tree, &mut self.storage.cand_damage, self.screen);
+            }
             if !self.has_committed_once && !is_modal && cand_focus.focused_key().is_none() {
                 entered_scope = true;
                 let first = cand_focus
@@ -1240,15 +1293,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             && requested_focus.is_none()
             && let Some(slot) = cand_focus.maybe_auto_edit_single_in_scope(cand_tree)
         {
-            if let Some(scroll_slot) = ensure_visible(cand_tree, slot, self.screen) {
-                self.storage.cand_damage.add(
-                    cand_tree.nodes[scroll_slot as usize].visible_rect,
-                    self.screen,
-                );
+            if let Some(scroll_slot) =
+                ensure_visible_damaged(cand_tree, slot, self.screen, &mut self.storage.cand_damage)
+            {
+                self.storage
+                    .cand_damage
+                    .add(cand_tree.screen_visible_rect(scroll_slot), self.screen);
             }
             self.storage
                 .cand_damage
-                .add(cand_tree.nodes[slot as usize].visible_rect, self.screen);
+                .add(cand_tree.screen_visible_rect(slot), self.screen);
         }
 
         if let Some(key) = requested_focus
@@ -1257,16 +1311,21 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             && cand_focus.is_slot_eligible_in_scope(cand_tree, slot)
         {
             if let Some(old) = self.storage.focus.focused_slot(active_tree) {
-                self.storage.cand_damage.add(
-                    active_tree.nodes[usize::from(old)].visible_rect,
-                    self.screen,
-                );
+                self.storage
+                    .cand_damage
+                    .add(active_tree.screen_visible_rect(old), self.screen);
             }
             self.storage
                 .cand_damage
-                .add(cand_tree.nodes[usize::from(slot)].visible_rect, self.screen);
+                .add(cand_tree.screen_visible_rect(slot), self.screen);
             cand_focus.editing = false;
             cand_focus.set_focused_key(Some(key));
+        }
+        if cand_focus.editing
+            && let Some(slot) = cand_focus.focused_slot(cand_tree)
+            && let Some(seg) = cand_tree.nodes[slot as usize].props.active_segment()
+        {
+            cand_focus.edit_segment = seg.min(cand_tree.nodes[slot as usize].props.segments() - 1);
         }
         let focus_info = Self::paint_focus_info_for(cand_tree, &cand_focus, &cand_pointer);
 
@@ -1374,6 +1433,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.last_content_focus = Some(k);
         }
 
+        if let Some((ck, cev)) = prev_custom_cancel
+            && !matches!(cand_pointer.capture, CaptureKind::CustomPointer { .. })
+            && let Some(msg) = A::on_pointer(&self.model, ck, cev)
+            && A::update(&mut self.model, msg, now) == Change::View
+        {
+            self.view_pending = true;
+        }
         A::layout_committed(&mut self.model);
         Ok(true)
     }
@@ -1579,11 +1645,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     fn sync_toggle_anim_rects(&mut self, active_t_idx: usize) {
-        for n in &self.storage.trees[active_t_idx].nodes {
+        let tree = &self.storage.trees[active_t_idx];
+        for (idx, n) in tree.nodes.iter().enumerate() {
             if n.occupied && n.kind == NodeKind::Toggle {
                 self.storage
                     .anims
-                    .update_rect(n.key, AnimProp::ToggleKnob, n.visible_rect);
+                    .update_rect(n.key, AnimProp::ToggleKnob, tree.screen_visible_rect(idx as u16));
             }
         }
     }
@@ -1637,7 +1704,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 {
                     controller.set_offset(prev_scroll);
                 }
-                relayout_scroll_subtree(tree, u16::from(raw_slot), self.screen);
+                relayout_scroll_subtree_with_damage(
+                    tree,
+                    u16::from(raw_slot),
+                    self.screen,
+                    &mut self.storage.cand_damage,
+                );
             }
         }
         self.storage.cand_damage.clear();
@@ -1718,59 +1790,28 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             let tx = self.capture_fast_path_tx();
             self.storage.cand_damage.clear();
             let _ = self.scroll.take_pending_view();
-            let (scroll_id, prev_off, key, kind, rect, content_height, limit, new_off) = {
+            let (scroll_id, prev_off, key, new_off) = {
                 let snode = &self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)];
                 let sid = snode.id(scroll_slot);
                 let new_off = self
                     .scroll
                     .wheel::<A>(&mut self.model, sid, snode, step_delta, now);
-                (
-                    sid,
-                    snode.scroll_y,
-                    snode.key,
-                    snode.kind,
-                    snode.layout_rect,
-                    snode.content_height,
-                    snode.scroll_limit().unwrap_or(0),
-                    new_off,
-                )
+                (sid, snode.scroll_y, snode.key, new_off)
             };
             let _ = scroll_id;
             let mut rebuild = self.scroll.take_pending_view();
             if new_off != prev_off {
                 self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)].scroll_y = new_off;
-                relayout_scroll_subtree(
+                relayout_scroll_subtree_with_damage(
                     &mut self.storage.trees[active_t_idx],
                     scroll_slot,
                     self.screen,
+                    &mut self.storage.cand_damage,
                 );
-                let vis =
-                    self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)].visible_rect;
+                let vis = self.storage.trees[active_t_idx].screen_visible_rect(scroll_slot);
                 self.storage.cand_damage.add(vis, self.screen);
                 if let Some(msg) = A::on_scroll(&self.model, key, new_off) {
                     rebuild |= A::update(&mut self.model, msg, now) == Change::View;
-                }
-                if A::NESTED_SCROLL {
-                    let (axis, viewport_extent) = match kind {
-                        NodeKind::ScrollX | NodeKind::TabBar => {
-                            (liuli_core::view::ScrollAxis::Horizontal, rect.w)
-                        }
-                        _ => (liuli_core::view::ScrollAxis::Vertical, rect.h),
-                    };
-                    rebuild |= A::on_scroll_update(
-                        &mut self.model,
-                        liuli_core::view::ScrollUpdate {
-                            key,
-                            axis,
-                            offset: new_off,
-                            max_offset: limit,
-                            viewport_extent,
-                            content_extent: content_height,
-                            delta: new_off.saturating_sub(prev_off),
-                            phase: liuli_core::focus::ScrollPhase::Move,
-                        },
-                        now,
-                    ) == Change::View;
                 }
             }
             if rebuild {
@@ -1781,13 +1822,6 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 }
             } else if new_off != prev_off {
                 if let Err(err) = self.commit_commands(true, Some(now)) {
-                    self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)].scroll_y =
-                        prev_off;
-                    relayout_scroll_subtree(
-                        &mut self.storage.trees[active_t_idx],
-                        scroll_slot,
-                        self.screen,
-                    );
                     self.rollback_fast_path(tx);
                     return Err(TransactionError::Build(err));
                 }
@@ -2068,7 +2102,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             };
                         }
                         HoldKey::Activate
-                            if is_interactive_leaf_or_row(n) && n.props.repeatable() =>
+                            if is_interactive_leaf_or_row(n)
+                                && (n.props.repeatable() || n.props.long_press()) =>
                         {
                             self.storage.repeat = RepeatState {
                                 source: RepeatSource::Key,
@@ -2124,7 +2159,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     && animation.grab(now)
                 {
                     if A::animation_paints_only(anim_key) {
-                        cand_damage.add(tree_ref.nodes[anim_s as usize].visible_rect, screen);
+                        cand_damage.add(tree_ref.screen_visible_rect(anim_s), screen);
                     } else {
                         grab_rebuild = true;
                     }
@@ -2236,7 +2271,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         if A::animation_paints_only(anim_key) {
                             if let Some(anim_s) = tree_ref.find_slot_by_key(anim_key) {
                                 cand_damage
-                                    .add(tree_ref.nodes[anim_s as usize].visible_rect, screen);
+                                    .add(tree_ref.screen_visible_rect(anim_s), screen);
                                 had_local_damage = true;
                             }
                         } else {
@@ -2270,7 +2305,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.flush_cand_damage();
             if let Err(err) = self.commit_view_inner(now) {
                 if had_local_damage {
-                    let _ = self.commit_commands(true, Some(now));
+                    if self.commit_commands(true, Some(now)).is_err() {
+                        self.rollback_fast_path(tx);
+                    }
                     self.last_build_error = Some(err);
                 }
                 return Err(TransactionError::Build(err));
@@ -2464,9 +2501,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             act
                         } else {
                             let node = &self.storage.trees[active_t_idx].nodes[slot as usize];
-                            self.storage.cand_damage.add(node.visible_rect, self.screen);
+                            let act_key = node.key;
+                            self.storage.cand_damage.add(
+                                self.storage.trees[active_t_idx].screen_visible_rect(slot),
+                                self.screen,
+                            );
                             Some(UiAction {
-                                key: node.key,
+                                key: act_key,
                                 kind: ActionKind::Adjust(delta),
                             })
                         };
@@ -2498,11 +2539,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         }
                     }
                 } else {
-                    let is_hold = self.storage.repeat.source == RepeatSource::Pointer
-                        && self.storage.trees[active_t_idx].nodes
-                            [self.storage.repeat.target_id.slot() as usize]
-                            .props
-                            .long_press();
+                    let target_slot = self.storage.repeat.target_id.slot() as usize;
+                    let target_props = &self.storage.trees[active_t_idx].nodes[target_slot].props;
+                    let is_hold = target_props.long_press() && !target_props.repeatable();
                     let act = UiAction {
                         key: self.storage.repeat.key,
                         kind: if is_hold {
@@ -2512,25 +2551,46 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         },
                     };
                     let mut view_dirty = false;
+                    let mut hold_cancel: Option<(Key, liuli_core::input::PointerEvent)> = None;
                     if is_hold {
-                        let hold_slot = self.storage.repeat.target_id.slot() as usize;
-                        let prev_pointer = *self.storage.pointer_state();
-                        self.storage.cand_damage.clear();
-                        let vis = self.storage.trees[active_t_idx].nodes[hold_slot].visible_rect;
-                        self.storage.trees[active_t_idx].nodes[hold_slot].pressed = false;
-                        self.storage.cand_damage.add(vis, self.screen);
-                        #[cfg(liuli_pointer)]
-                        {
-                            self.storage.pointer.capture = CaptureKind::None;
+                        if self.storage.repeat.source == RepeatSource::Pointer {
+                            let prev_pointer = *self.storage.pointer_state();
+                            hold_cancel = match prev_pointer.capture {
+                                CaptureKind::CustomPointer { id, start_pos } => {
+                                    build_pointer_cancel_event(
+                                        &self.storage.trees[active_t_idx],
+                                        id,
+                                        start_pos,
+                                    )
+                                }
+                                _ => None,
+                            };
+                            self.storage.cand_damage.clear();
+                            let vis =
+                                self.storage.trees[active_t_idx].screen_visible_rect(target_slot as u16);
+                            self.storage.trees[active_t_idx].nodes[target_slot].pressed = false;
+                            self.storage.cand_damage.add(vis, self.screen);
+                            #[cfg(liuli_pointer)]
+                            {
+                                self.storage.pointer.capture = CaptureKind::None;
+                            }
+                            self.storage.repeat.clear();
+                            if let Err(err) = self.commit_commands(true, Some(now)) {
+                                self.storage.trees[active_t_idx].nodes[target_slot].pressed = true;
+                                self.storage.set_pointer(prev_pointer);
+                                self.storage.set_repeat(prev_repeat);
+                                return Err(TransactionError::Build(err));
+                            }
+                            any_change = true;
+                        } else {
+                            self.storage.repeat.clear();
                         }
-                        self.storage.repeat.clear();
-                        if let Err(err) = self.commit_commands(true, Some(now)) {
-                            self.storage.trees[active_t_idx].nodes[hold_slot].pressed = true;
-                            self.storage.set_pointer(prev_pointer);
-                            self.storage.set_repeat(prev_repeat);
-                            return Err(TransactionError::Build(err));
-                        }
-                        any_change = true;
+                    }
+                    if let Some((ck, cev)) = hold_cancel
+                        && let Some(msg) = A::on_pointer(&self.model, ck, cev)
+                        && A::update(&mut self.model, msg, now) == Change::View
+                    {
+                        view_dirty = true;
                     }
                     for _ in 0..if is_hold { 1 } else { steps } {
                         if let Some(msg) = A::on_action(&self.model, act)
@@ -2794,6 +2854,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if self.is_dma_busy() {
             return Err(PresentError::DmaBusy.into());
         }
+        self.sync_font_layer_cache(true);
         let active_t_idx = self.storage.active_tree_idx as usize;
         let active_c_idx = self.storage.active_cmd_idx as usize;
 
@@ -2898,6 +2959,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 return Err(PresentError::DmaFaulted.into());
             }
             if !self.storage.damage.is_empty() {
+                self.sync_font_layer_cache(false);
                 let token = self.next_dma_session;
                 self.next_dma_session = self.next_dma_session.wrapping_add(1).max(1);
                 dma.begin_frame_draining(

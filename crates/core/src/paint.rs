@@ -1302,16 +1302,41 @@ pub trait SceneResources {
 impl SceneResources for RetainedTree {
     #[cfg(feature = "scroll-copy")]
     fn visit_scrolls(&self, visit: &mut dyn FnMut(Key, Rect, Point)) {
-        for n in &self.nodes {
+        for (slot, n) in self.nodes.iter().enumerate() {
             if !n.occupied || n.visible_rect.is_empty() {
                 continue;
             }
-            let offset = match n.kind {
-                NodeKind::ScrollY => Point::new(0, n.scroll_y),
-                NodeKind::ScrollX | NodeKind::TabBar => Point::new(n.scroll_y, 0),
+            let (vp_rect, offset) = match n.kind {
+                NodeKind::ScrollY => (n.layout_rect.intersect(n.clip_rect), Point::new(0, n.scroll_y)),
+                NodeKind::ScrollX => {
+                    let off = if n.props.is_rtl() {
+                        -n.scroll_y
+                    } else {
+                        n.scroll_y
+                    };
+                    (n.layout_rect.intersect(n.clip_rect), Point::new(off, 0))
+                }
+                NodeKind::TabBar => {
+                    let pad = n.props.padding;
+                    let content = n.layout_rect.inset(
+                        pad.left.into(),
+                        pad.top.into(),
+                        pad.right.into(),
+                        pad.bottom.into(),
+                    );
+                    let vp = crate::layout::tabs::tab_bar_viewport(self, slot as u16, content);
+                    let off = if n.props.is_rtl() {
+                        -n.scroll_y
+                    } else {
+                        n.scroll_y
+                    };
+                    (vp.intersect(n.clip_rect), Point::new(off, 0))
+                }
                 _ => continue,
             };
-            visit(n.key, n.layout_rect.intersect(n.clip_rect), offset);
+            if !vp_rect.is_empty() {
+                visit(n.key, vp_rect, offset);
+            }
         }
     }
     fn geometry(&self, slot: u16) -> Option<&'static crate::composition::WidgetGeometry> {
@@ -2800,7 +2825,7 @@ impl WidgetCanvas<'_> {
         if eff_clip.is_empty() {
             return Ok(());
         }
-        let ellipsis = props.ellipsis_mode();
+        let ellipsis = props.ellipsis();
         let mut font = self.ctx.text.resolved_font(props.fit_font(), props.font());
         let mut eff_max_lines = crate::layout::resolve_effective_max_lines(
             props.max_lines,
@@ -4420,7 +4445,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             let font = ctx
                 .text
                 .resolved_font(node.props.fit_font(), node.props.font());
-            let ellipsis = node.props.ellipsis_mode();
+            let ellipsis = node.props.ellipsis();
             let text_style = node.props.text_style();
             let mut text_clip = clip;
             if ctx.text.valid() {
@@ -4770,7 +4795,7 @@ fn draw_control_content(
             fg_col,
             wrap_w,
             node.props.max_lines.max(1),
-            node.props.ellipsis_mode(),
+            node.props.ellipsis(),
             font,
             cmd_align,
             text_style,

@@ -1,4 +1,4 @@
-mod tabs;
+pub(crate) mod tabs;
 
 use crate::capacity::{MAX_DEPTH, has_kind};
 
@@ -134,18 +134,14 @@ impl TextMeasureSpec {
 }
 
 pub trait TextMeasurer {
-    fn custom_size(&self, _key: crate::view::Key, _font: FontId, _available: Size) -> Size {
-        Size::zero()
-    }
-
-    fn custom_size_styled(
+    fn custom_size(
         &self,
-        key: crate::view::Key,
-        font: FontId,
-        available: Size,
+        _key: crate::view::Key,
+        _font: FontId,
+        _available: Size,
         _metrics: crate::part_style::PartMetrics,
     ) -> Size {
-        self.custom_size(key, font, available)
+        Size::zero()
     }
 
     fn layout_custom(
@@ -184,18 +180,57 @@ pub trait TextMeasurer {
     }
 }
 
-pub fn layout_tree(
+impl<T: TextMeasurer + ?Sized> TextMeasurer for &T {
+    #[inline]
+    fn custom_size(
+        &self,
+        key: crate::view::Key,
+        font: FontId,
+        available: Size,
+        metrics: crate::part_style::PartMetrics,
+    ) -> Size {
+        (**self).custom_size(key, font, available, metrics)
+    }
+
+    #[inline]
+    fn layout_custom(
+        &self,
+        key: crate::view::Key,
+        child_sizes: &[Size],
+        available: Size,
+        out_rects: &mut [Rect],
+    ) -> Size {
+        (**self).layout_custom(key, child_sizes, available, out_rects)
+    }
+
+    #[inline]
+    fn line_height(&self, font: FontId) -> u32 {
+        (**self).line_height(font)
+    }
+
+    #[inline]
+    fn ascent(&self, font: FontId) -> u16 {
+        (**self).ascent(font)
+    }
+
+    #[inline]
+    fn measure(&self, text: &str, spec: TextMeasureSpec) -> TextMeasureOut {
+        (**self).measure(text, spec)
+    }
+}
+
+pub fn layout_tree<M: TextMeasurer>(
     tree: &mut RetainedTree,
     screen: Rect,
-    measurer: &dyn TextMeasurer,
+    measurer: &M,
 ) -> Result<u32, crate::capacity::LayoutError> {
     layout_tree_with_reveal(tree, screen, measurer, crate::capacity::NodeMask::ZERO)
 }
 
-pub(crate) fn layout_tree_with_reveal(
+pub(crate) fn layout_tree_with_reveal<M: TextMeasurer>(
     tree: &mut RetainedTree,
     screen: Rect,
-    measurer: &dyn TextMeasurer,
+    measurer: &M,
     revealed_tab_bars: crate::capacity::NodeMask,
 ) -> Result<u32, crate::capacity::LayoutError> {
     let Some(root) = tree.root.get_u16() else {
@@ -213,16 +248,18 @@ pub(crate) fn layout_tree_with_reveal(
             screen,
             screen,
             screen,
-            Some(measurer),
+            Some(measurer as &dyn TextMeasurer),
             revealed_tab_bars,
         );
         if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
-            measured_nodes = measured_nodes.saturating_add(layout_portal_overlays(
+            measured_nodes =
+                measured_nodes.saturating_add(measure_portal_overlays(tree, screen, measurer));
+            arrange_portal_overlays(
                 tree,
                 screen,
-                Some(measurer),
+                Some(measurer as &dyn TextMeasurer),
                 revealed_tab_bars,
-            ));
+            );
         }
     }
 
@@ -232,6 +269,37 @@ pub(crate) fn layout_tree_with_reveal(
     }
 
     Ok(measured_nodes)
+}
+
+pub fn relayout_scroll_subtree_with_damage(
+    tree: &mut RetainedTree,
+    scroll_slot: u16,
+    screen: Rect,
+    damage: &mut crate::damage::DamageSet,
+) {
+    if !tree.nodes[scroll_slot as usize].occupied {
+        return;
+    }
+    let mut old_rects = [Rect::ZERO; crate::node::OVERLAY_POOL];
+    if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
+        for (i, link) in tree.overlay_slots().iter().enumerate() {
+            if let Some(s) = link.get_u16() {
+                old_rects[i] = tree.screen_visible_rect(s);
+            }
+        }
+    }
+    relayout_scroll_subtree(tree, scroll_slot, screen);
+    if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
+        for (i, link) in tree.overlay_slots().iter().enumerate() {
+            if let Some(s) = link.get_u16() {
+                let new_rect = tree.screen_visible_rect(s);
+                if old_rects[i] != new_rect {
+                    damage.add(old_rects[i], screen);
+                    damage.add(new_rect, screen);
+                }
+            }
+        }
+    }
 }
 
 pub fn relayout_scroll_subtree(tree: &mut RetainedTree, scroll_slot: u16, screen: Rect) {
@@ -250,7 +318,7 @@ pub fn relayout_scroll_subtree(tree: &mut RetainedTree, scroll_slot: u16, screen
         crate::capacity::NodeMask::ZERO,
     );
     if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
-        let _ = layout_portal_overlays(tree, screen, None, crate::capacity::NodeMask::ZERO);
+        arrange_portal_overlays(tree, screen, None, crate::capacity::NodeMask::ZERO);
     }
 }
 
@@ -410,12 +478,10 @@ fn resolve_anchor_rect(
     (x, y)
 }
 
-#[inline(never)]
-fn layout_portal_overlays(
+fn measure_portal_overlays<M: TextMeasurer>(
     tree: &mut RetainedTree,
     screen: Rect,
-    measurer: Option<&dyn TextMeasurer>,
-    revealed_tab_bars: crate::capacity::NodeMask,
+    measurer: &M,
 ) -> u32 {
     let mut measured = 0u32;
     let count = tree.overlay_len().min(crate::node::OVERLAY_POOL);
@@ -430,12 +496,35 @@ fn layout_portal_overlays(
             || !tree.nodes[slot as usize].props.visible()
             || !overlay_ancestors_visible(tree, slot)
         {
-            hide_portal_subtree(tree, slot);
             continue;
         }
-        if let Some(m) = measurer {
-            let ch_c = child_constraints_stack(screen.w, screen.h, &tree.nodes[slot as usize]);
-            measured = measured.saturating_add(measure_iterative(tree, slot, ch_c, m));
+        let ch_c = child_constraints_stack(screen.w, screen.h, &tree.nodes[slot as usize]);
+        measured = measured.saturating_add(measure_iterative(tree, slot, ch_c, measurer));
+    }
+    measured
+}
+
+#[inline(never)]
+fn arrange_portal_overlays(
+    tree: &mut RetainedTree,
+    screen: Rect,
+    measurer: Option<&dyn TextMeasurer>,
+    revealed_tab_bars: crate::capacity::NodeMask,
+) {
+    let count = tree.overlay_len().min(crate::node::OVERLAY_POOL);
+    let mut slots = [SlotLink::NONE; crate::node::OVERLAY_POOL];
+    slots[..count].copy_from_slice(&tree.overlay_slots()[..count]);
+
+    for &link in &slots[..count] {
+        let Some(slot) = link.get_u16() else {
+            continue;
+        };
+        if !tree.nodes[slot as usize].occupied
+            || !tree.nodes[slot as usize].props.visible()
+            || !overlay_ancestors_visible(tree, slot)
+        {
+            hide_portal_subtree(tree, slot);
+            continue;
         }
         let cn = &tree.nodes[slot as usize];
         let extra = tree.layout_extras.get(slot as usize);
@@ -453,21 +542,34 @@ fn layout_portal_overlays(
         let cw = outer_w.saturating_sub(m.horizontal());
         let ch_h = outer_h.saturating_sub(m.vertical());
         #[cfg(feature = "overlays")]
-        let anchored = extra.anchor.and_then(|spec| {
-            let a_slot = tree.find_slot_by_key(spec.target)?;
+        let anchored = if let Some(spec) = extra.anchor {
+            let Some(a_slot) = tree.find_slot_by_key(spec.target) else {
+                hide_portal_subtree(tree, slot);
+                continue;
+            };
             let anchor_node = &tree.nodes[a_slot as usize];
-            if !anchor_node.occupied || !anchor_node.props.visible() {
-                return None;
+            if !tree.is_slot_and_ancestors_visible(a_slot as usize)
+                || !anchor_node.is_effectively_visible()
+            {
+                hide_portal_subtree(tree, slot);
+                continue;
+            }
+            let anchor_rect = tree.projected_screen_rect(a_slot);
+            if anchor_rect.is_empty() {
+                hide_portal_subtree(tree, slot);
+                continue;
             }
             Some(resolve_anchor_rect(
                 screen,
-                anchor_node.layout_rect,
+                anchor_rect,
                 outer_w,
                 outer_h,
                 spec,
                 cn.props.is_rtl(),
             ))
-        });
+        } else {
+            None
+        };
         #[cfg(not(feature = "overlays"))]
         let anchored: Option<(i32, i32)> = None;
         let (bx, by) = anchored.unwrap_or_else(|| {
@@ -508,7 +610,6 @@ fn layout_portal_overlays(
             revealed_tab_bars,
         );
     }
-    measured
 }
 
 #[inline]
@@ -581,7 +682,7 @@ pub(crate) fn resolve_effective_max_lines(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_fitted_font(
+pub(crate) fn resolve_fitted_font<M: TextMeasurer + ?Sized>(
     base_font: FontId,
     fit_enabled: bool,
     text: &str,
@@ -591,7 +692,7 @@ pub(crate) fn resolve_fitted_font(
     wrap: crate::view::WrapMode,
     letter_spacing: i8,
     line_spacing: i8,
-    measurer: &dyn TextMeasurer,
+    measurer: &M,
 ) -> (FontId, Option<TextMeasureOut>) {
     if !fit_enabled || text.is_empty() || wrap_w == 0 || eff_max_lines > 1 {
         return (base_font, None);
@@ -652,11 +753,11 @@ pub(crate) fn resolve_fitted_font(
     }
 }
 
-fn measure_leaf(
+fn measure_leaf<M: TextMeasurer>(
     tree: &mut RetainedTree,
     slot: u16,
     c: Constraints,
-    measurer: &dyn TextMeasurer,
+    measurer: &M,
 ) -> Size {
     let n = &tree.nodes[slot as usize];
     let pad_w = n.props.padding.horizontal();
@@ -677,7 +778,7 @@ fn measure_leaf(
         prop_align
     };
     let max_lines = n.props.max_lines;
-    let ellipsis = n.props.ellipsis_mode();
+    let ellipsis = n.props.ellipsis();
     let wrap = n.props.wrap();
     let fit_font = n.props.fit_font();
     let letter_spacing = n.props.letter_spacing;
@@ -880,7 +981,7 @@ fn measure_leaf(
             {
                 measure_fn(&n.props, part.metrics(), font, avail, measurer)
             } else {
-                measurer.custom_size_styled(n.key, font, avail, part.metrics())
+                measurer.custom_size(n.key, font, avail, part.metrics())
             };
             let w = resolve_axis_size(width_prop, content.width.saturating_add(pad_w), c.max_w);
             let h = resolve_axis_size(height_prop, content.height.saturating_add(pad_h), c.max_h);
@@ -1037,11 +1138,11 @@ impl MeasureFrame {
 }
 
 #[inline(never)]
-fn measure_iterative(
+fn measure_iterative<M: TextMeasurer>(
     tree: &mut RetainedTree,
     root: u16,
     root_constraints: Constraints,
-    measurer: &dyn TextMeasurer,
+    measurer: &M,
 ) -> u32 {
     let mut stack = [MeasureFrame::EMPTY; MAX_DEPTH + 2];
     let mut sp = 0usize;
@@ -1412,7 +1513,11 @@ fn measure_iterative(
             } else {
                 let first_fill = find_next_fill_child(tree, n_kind, first_child);
                 if let Some(ff) = first_fill {
-                    let gap_total = (stack[top].vis_count.saturating_sub(1) as u32) * (gap as u32);
+                    let gap_total = if n_kind == NodeKind::Row {
+                        (stack[top].vis_count.saturating_sub(1) as u32) * (gap as u32)
+                    } else {
+                        vertical_gap_total(tree, first_child, stack[top].vis_count, gap as u32)
+                    };
                     let avail_main = if n_kind == NodeKind::Row {
                         stack[top].inner_max_w
                     } else {
@@ -2097,12 +2202,12 @@ fn finalize_grid_measure(tree: &mut RetainedTree, slot: u16, c: Constraints, inn
 }
 
 #[inline(never)]
-fn finalize_custom_measure(
+fn finalize_custom_measure<M: TextMeasurer>(
     tree: &mut RetainedTree,
     slot: u16,
     c: Constraints,
     avail: Size,
-    measurer: &dyn TextMeasurer,
+    measurer: &M,
 ) {
     let mut child_sizes = [Size::zero(); MAX_CUSTOM_CHILDREN];
     let mut out_rects = [Rect::ZERO; MAX_CUSTOM_CHILDREN];
@@ -3266,13 +3371,43 @@ impl Default for ScrollDeltaLog {
 
 pub fn ensure_visible(tree: &mut RetainedTree, target_slot: u16, screen: Rect) -> Option<u16> {
     let mut log = ScrollDeltaLog::new();
-    ensure_visible_logged(tree, target_slot, screen, &mut log)
+    ensure_visible_logged_inner(tree, target_slot, screen, None, &mut log)
+}
+
+pub fn ensure_visible_damaged(
+    tree: &mut RetainedTree,
+    target_slot: u16,
+    screen: Rect,
+    damage: &mut crate::damage::DamageSet,
+) -> Option<u16> {
+    let mut log = ScrollDeltaLog::new();
+    ensure_visible_logged_inner(tree, target_slot, screen, Some(damage), &mut log)
 }
 
 pub fn ensure_visible_logged(
     tree: &mut RetainedTree,
     target_slot: u16,
     screen: Rect,
+    scroll_log: &mut ScrollDeltaLog,
+) -> Option<u16> {
+    ensure_visible_logged_inner(tree, target_slot, screen, None, scroll_log)
+}
+
+pub fn ensure_visible_logged_damaged(
+    tree: &mut RetainedTree,
+    target_slot: u16,
+    screen: Rect,
+    damage: &mut crate::damage::DamageSet,
+    scroll_log: &mut ScrollDeltaLog,
+) -> Option<u16> {
+    ensure_visible_logged_inner(tree, target_slot, screen, Some(damage), scroll_log)
+}
+
+fn ensure_visible_logged_inner(
+    tree: &mut RetainedTree,
+    target_slot: u16,
+    screen: Rect,
+    mut damage: Option<&mut crate::damage::DamageSet>,
     scroll_log: &mut ScrollDeltaLog,
 ) -> Option<u16> {
     if !crate::capacity::SCROLL || !tree.nodes[target_slot as usize].occupied {
@@ -3304,6 +3439,7 @@ pub fn ensure_visible_logged(
         };
         let viewport = sv.layout_rect;
         let is_x = sv.kind.scrolls_x();
+        let rtl = sv.props.is_rtl();
         let offset = sv.scroll_y;
         let next = offset
             .saturating_add(if sv.kind == NodeKind::TabBar {
@@ -3315,10 +3451,14 @@ pub fn ensure_visible_logged(
         if next != offset {
             scroll_log.record(slot, offset);
             tree.nodes[slot as usize].scroll_y = next;
-            relayout_scroll_subtree(tree, slot, screen);
+            if let Some(dmg) = damage.as_deref_mut() {
+                relayout_scroll_subtree_with_damage(tree, slot, screen, dmg);
+            } else {
+                relayout_scroll_subtree(tree, slot, screen);
+            }
             let movement = offset - next;
             target = if is_x {
-                target.translate(movement, 0)
+                target.translate(if rtl { -movement } else { movement }, 0)
             } else {
                 target.translate(0, movement)
             };
@@ -3334,6 +3474,7 @@ pub fn ensure_visible_logged(
 
 fn reveal_delta(sv: &crate::node::RetainedNode, target_rect: Rect) -> i32 {
     let is_x = sv.kind.scrolls_x();
+    let rtl = sv.props.is_rtl();
     let vp = sv.layout_rect.inset(
         sv.props.padding.left as u32,
         sv.props.padding.top as u32,
@@ -3343,7 +3484,13 @@ fn reveal_delta(sv: &crate::node::RetainedNode, target_rect: Rect) -> i32 {
     let mut delta = 0i32;
 
     if is_x {
-        if target_rect.w >= vp.w || i64::from(target_rect.x) < i64::from(vp.x) {
+        if rtl {
+            if target_rect.w >= vp.w || target_rect.right64() > vp.right64() {
+                delta = (vp.right64() - target_rect.right64()) as i32;
+            } else if i64::from(target_rect.x) < i64::from(vp.x) {
+                delta = vp.x - target_rect.x;
+            }
+        } else if target_rect.w >= vp.w || i64::from(target_rect.x) < i64::from(vp.x) {
             delta = target_rect.x - vp.x;
         } else if target_rect.right64() > vp.right64() {
             delta = (target_rect.right64() - vp.right64()) as i32;
@@ -3410,11 +3557,11 @@ pub(crate) fn refresh_node_ink_rect_with(
     if paint_overflow > 0 {
         ink = ink.expand(u32::from(paint_overflow));
     }
-    #[cfg(feature = "interactions")]
+    #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
     if node.props.unbounded_clip() {
         ink = ink.union(node.clip_rect);
     }
-    #[cfg(not(feature = "interactions"))]
+    #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
     let _ = paint_overflow;
     node.ink_rect = ink;
     node.visible_rect = ink.intersect(node.clip_rect);

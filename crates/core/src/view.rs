@@ -142,19 +142,9 @@ pub trait App {
         _key: Key,
         _font: FontId,
         _available: crate::geometry::Size,
-    ) -> crate::geometry::Size {
-        crate::geometry::Size::zero()
-    }
-
-    /// Style-aware intrinsic measurement. The same resolved dimensions reach the painter.
-    fn measure_custom_styled(
-        model: &Self::Model,
-        key: Key,
-        font: FontId,
-        available: crate::geometry::Size,
         _metrics: crate::part_style::PartMetrics,
     ) -> crate::geometry::Size {
-        Self::measure_custom(model, key, font, available)
+        crate::geometry::Size::zero()
     }
 
     /// Emit bounded paint commands for a custom leaf. All paint dependencies
@@ -1309,8 +1299,7 @@ pub struct NodeProps {
     pub font: FontId,
     pub text_align: TextAlign,
     pub max_lines: u8,
-    pub ellipsis: bool,
-    pub ellipsis_mode: EllipsisMode,
+    pub ellipsis: EllipsisMode,
     pub wrap: WrapMode,
     pub fit_font: bool,
     pub text_gamma: TextGamma,
@@ -1341,6 +1330,9 @@ pub struct NodeProps {
     pub pointer_capture: PointerCaptureMode,
     pub editable: bool,
     pub segments: u8,
+    pub nav_2d: bool,
+    pub stay_editing_on_activate: bool,
+    pub active_segment: Option<u8>,
     pub paint_mode: PaintMode,
     pub stack_align: StackAlign,
     pub justify: Justify,
@@ -1390,8 +1382,7 @@ impl NodeProps {
             font: FontId::Body16,
             text_align: TextAlign::Start,
             max_lines: 0,
-            ellipsis: true,
-            ellipsis_mode: EllipsisMode::End,
+            ellipsis: EllipsisMode::End,
             wrap: WrapMode::Char,
             fit_font: false,
             text_gamma: TextGamma::Linear,
@@ -1422,6 +1413,9 @@ impl NodeProps {
             pointer_capture: PointerCaptureMode::None,
             editable: false,
             segments: 1,
+            nav_2d: false,
+            stay_editing_on_activate: false,
+            active_segment: None,
             paint_mode: PaintMode::Default,
             stack_align: StackAlign::TopStart,
             justify: Justify::Start,
@@ -1591,27 +1585,8 @@ impl NodeProps {
     }
 
     #[inline]
-    pub const fn effective_ellipsis(&self) -> EllipsisMode {
-        if !self.ellipsis {
-            EllipsisMode::None
-        } else {
-            self.ellipsis_mode
-        }
-    }
-
-    #[inline]
-    pub const fn ellipsis(mut self, enabled: bool) -> Self {
-        self.ellipsis = enabled;
-        if enabled && matches!(self.ellipsis_mode, EllipsisMode::None) {
-            self.ellipsis_mode = EllipsisMode::End;
-        }
-        self
-    }
-
-    #[inline]
-    pub const fn ellipsis_mode(mut self, mode: EllipsisMode) -> Self {
-        self.ellipsis_mode = mode;
-        self.ellipsis = mode.is_enabled();
+    pub const fn ellipsis(mut self, mode: EllipsisMode) -> Self {
+        self.ellipsis = mode;
         self
     }
 
@@ -1750,8 +1725,32 @@ impl NodeProps {
         self
     }
 
+    /// Route directional `Nav` events into `UiAction` as `ActionKind::Nav` while editing.
+    #[inline]
+    pub const fn nav_2d(mut self, enabled: bool) -> Self {
+        self.nav_2d = enabled;
+        self
+    }
+
+    /// Keep `editing == true` when `Activate` fires while editing (e.g. keyboard/multiline commit).
+    #[inline]
+    pub const fn stay_editing_on_activate(mut self, enabled: bool) -> Self {
+        self.stay_editing_on_activate = enabled;
+        self
+    }
+
+    /// Synchronize the initial or active multi-segment index (`0..=15`) when editing.
+    #[inline]
+    pub const fn active_segment(mut self, segment: Option<u8>) -> Self {
+        self.active_segment = match segment {
+            Some(s) if s > 15 => Some(15),
+            other => other,
+        };
+        self
+    }
+
     /// Apply an open [`InputSpec`] role preset (`focusable`, `clickable`, `editable`, `repeatable`,
-    /// `long_press`, `swipeable`, `pointer_capture`, and `segments`) in one declaration.
+    /// `long_press`, `swipeable`, `pointer_capture`, `segments`, and `nav_2d`) in one declaration.
     #[inline]
     pub const fn input(mut self, spec: InputSpec) -> Self {
         self.focusable = spec.focusable;
@@ -1762,6 +1761,7 @@ impl NodeProps {
         self.swipeable = spec.swipeable;
         self.pointer_capture = spec.pointer_capture;
         self.segments = spec.normalized_segments();
+        self.nav_2d = spec.nav_2d;
         self
     }
 
@@ -1792,26 +1792,6 @@ impl NodeProps {
     #[inline]
     pub const fn clip_children(mut self, clip: bool) -> Self {
         self.clip_children = clip;
-        self
-    }
-
-    #[inline]
-    pub const fn light_dismiss(mut self, enabled: bool) -> Self {
-        self.overlay_policy = if enabled {
-            OverlayPolicy::LightDismiss
-        } else {
-            OverlayPolicy::Modal
-        };
-        self
-    }
-
-    #[inline]
-    pub const fn modeless(mut self, enabled: bool) -> Self {
-        self.overlay_policy = if enabled {
-            OverlayPolicy::Modeless
-        } else {
-            OverlayPolicy::Modal
-        };
         self
     }
 
@@ -1871,7 +1851,7 @@ const EXT_FIT_FONT: u16 = 1 << 15;
 const FLAG_TEXT_DYN: u16 = 1 << 8;
 const FLAG_HAS_BG: u16 = 1 << 0;
 const FLAG_HAS_BORDER: u16 = 1 << 1;
-const FLAG_ELLIPSIS: u16 = 1 << 2;
+const FLAG_NAV_2D: u16 = 1 << 2;
 const FLAG_CHECKED: u16 = 1 << 3;
 const FLAG_FOCUSABLE: u16 = 1 << 4;
 const FLAG_ENABLED: u16 = 1 << 5;
@@ -2000,9 +1980,9 @@ impl StoredProps {
             }
             None => Rgb565::new(0, 0, 0),
         };
-        let eff_ellipsis = p.effective_ellipsis();
-        if eff_ellipsis.is_enabled() {
-            flags |= FLAG_ELLIPSIS;
+        let eff_ellipsis = p.ellipsis;
+        if p.nav_2d {
+            flags |= FLAG_NAV_2D;
         }
         if p.checked {
             flags |= FLAG_CHECKED;
@@ -2130,8 +2110,12 @@ impl StoredProps {
             icon: p.icon,
             series: if p.grid_cols > 0 {
                 p.grid_cols
-            } else {
+            } else if p.series > 0 {
                 p.series
+            } else {
+                (u8::from(p.stay_editing_on_activate) << 7)
+                    | p.active_segment
+                        .map_or(0, |seg| 0x40 | (seg.min(15) & 0x0F))
             },
             theme_id: p.theme_id,
             flags,
@@ -2155,6 +2139,25 @@ impl StoredProps {
     }
 
     #[inline]
+    pub const fn nav_2d(&self) -> bool {
+        (self.flags & FLAG_NAV_2D) != 0
+    }
+
+    #[inline]
+    pub const fn stay_editing_on_activate(&self) -> bool {
+        self.editable() && (self.series & 0x80) != 0
+    }
+
+    #[inline]
+    pub const fn active_segment(&self) -> Option<u8> {
+        if self.editable() && (self.series & 0x40) != 0 {
+            Some(self.series & 0x0F)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
     pub const fn input_spec(&self) -> InputSpec {
         InputSpec {
             focusable: self.focusable(),
@@ -2165,6 +2168,7 @@ impl StoredProps {
             swipeable: self.swipeable(),
             pointer_capture: self.pointer_capture(),
             segments: self.segments(),
+            nav_2d: self.nav_2d(),
         }
     }
 
@@ -2197,20 +2201,8 @@ impl StoredProps {
     }
 
     #[inline]
-    pub const fn ellipsis(&self) -> bool {
-        (self.flags & FLAG_ELLIPSIS) != 0
-    }
-
-    #[inline]
-    pub const fn ellipsis_mode(&self) -> EllipsisMode {
-        if !self.ellipsis() {
-            return EllipsisMode::None;
-        }
-        match (self.press_feedback_raw >> 6) & 0b11 {
-            2 => EllipsisMode::Start,
-            3 => EllipsisMode::Middle,
-            _ => EllipsisMode::End,
-        }
+    pub const fn ellipsis(&self) -> EllipsisMode {
+        EllipsisMode::from_raw((self.press_feedback_raw >> 6) & 0b11)
     }
 
     #[inline]
@@ -3827,28 +3819,14 @@ impl<'a> ViewBuilder<'a> {
         }
 
         if kind == NodeKind::Modal {
-            if !crate::node::HAS_OVERLAY_POOL && props.overlay_policy == OverlayPolicy::LightDismiss
-            {
+            #[cfg(not(feature = "overlays"))]
+            if props.overlay_policy == OverlayPolicy::LightDismiss {
                 return Err(self.fail(BuildError::UnsupportedEffect));
             }
-            if crate::capacity::MAX_MODALS == 0 {
+            if crate::capacity::MAX_MODALS == 0
+                || self.draft.overlay_count() >= crate::capacity::MAX_MODALS
+            {
                 return Err(self.fail(BuildError::NestedModal));
-            }
-            if crate::node::HAS_OVERLAY_POOL {
-                if self.draft.overlay_count() >= crate::capacity::MAX_MODALS {
-                    return Err(self.fail(BuildError::NestedModal));
-                }
-            } else {
-                if self.draft.modal.is_some() {
-                    return Err(self.fail(BuildError::NestedModal));
-                }
-                for &anc_link in &self.stack[..self.depth] {
-                    if let Some(anc_idx) = anc_link.get()
-                        && self.draft.nodes[anc_idx].kind == NodeKind::Modal
-                    {
-                        return Err(self.fail(BuildError::NestedModal));
-                    }
-                }
             }
         }
 
