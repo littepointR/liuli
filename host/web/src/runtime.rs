@@ -60,7 +60,8 @@ impl DisplaySink for Canvas {
 
 #[derive(Copy, Clone, Default, Eq, PartialEq, Debug)]
 struct ImeSnapshot {
-    accepts_text: bool,
+    owner: Option<TextOwner>,
+    generation: u32,
     needs_hold: bool,
     multiline_edit: bool,
     rect: Rect,
@@ -135,6 +136,11 @@ where
             .map_err(|e| e.to_string())?;
         scratch.resize(words, 0);
         let step: Step = Box::new(move |event, now| {
+            // A timer can replace the editor during this same browser event.
+            let owner = match event {
+                Event::Text(_) | Event::CompositionPress(..) => engine.text_owner(),
+                _ => None,
+            };
             let cancel_first = matches!(event, Event::Input(input) if input.is_cancel());
             if !matches!(event, Event::FirstFrame) && !cancel_first {
                 engine
@@ -152,14 +158,14 @@ where
                     }
                 }
                 Event::CompositionPress(id, pos) => {
-                    let owner = engine.text_target();
+                    let owner = owner.filter(|_| owner == engine.text_owner());
                     let tree = engine.active_tree();
                     let hit = liuli::core::focus::hit_test_interactive(tree, pos)
                         .map(|slot| tree.nodes[usize::from(slot)].key);
                     // The current editor needs its displayed preedit to interpret the press.
                     // When leaving, close the old editor's composition while it still owns text.
-                    let same_editor = owner.is_some() && owner == hit;
-                    if !same_editor {
+                    let same_editor = owner.is_some_and(|editor| Some(editor.key) == hit);
+                    if owner.is_some() && !same_editor {
                         engine
                             .try_text(TextInput::Cancel, now)
                             .map_err(|e| format!("text: {e:?}"))?;
@@ -167,12 +173,13 @@ where
                     engine
                         .handle_input(RawInput::PointerDown { id, pos }, now)
                         .map_err(|e| format!("input: {e:?}, {:?}", engine.build_failure()))?;
-                    if same_editor && engine.text_target() == owner {
+                    if same_editor && engine.text_owner() == owner {
                         engine
                             .try_text(TextInput::Cancel, now)
                             .map_err(|e| format!("text: {e:?}"))?;
                     }
                 }
+                Event::Text(_) if owner.is_none() || owner != engine.text_owner() => {}
                 Event::Text(text) => {
                     engine
                         .try_text(text, now)
@@ -205,7 +212,8 @@ where
                 .map_err(|e| format!("present: {e:?}"))?;
             let tree = engine.active_tree();
             let focused_slot = engine.focus().focused_slot(tree);
-            let accepts_text = engine.text_target().is_some();
+            let current_owner = engine.text_owner();
+            let accepts_text = current_owner.is_some();
             let needs_hold = focused_slot.is_some_and(|s| {
                 let spec = tree.nodes[s as usize].props.input_spec();
                 spec.long_press || spec.repeatable
@@ -221,7 +229,8 @@ where
             Ok((
                 engine.wakeup(now),
                 ImeSnapshot {
-                    accepts_text,
+                    owner: current_owner,
+                    generation: 0,
                     needs_hold,
                     multiline_edit,
                     rect,
@@ -250,7 +259,11 @@ fn run(event: Event<'_>, ms: f64) -> Result<f64, String> {
     }
     SESSION.with_borrow_mut(|slot| {
         let session = slot.as_mut().ok_or("application is not mounted")?;
-        let (wakeup, ime) = (session.step)(event, InstantMs(ms as u64))?;
+        let (wakeup, mut ime) = (session.step)(event, InstantMs(ms as u64))?;
+        let previous = session.ime.get();
+        ime.generation = previous
+            .generation
+            .wrapping_add(u32::from(previous.owner != ime.owner));
         session.ime.set(ime);
         Ok(match wakeup {
             NextWakeup::OnEvent => -1.0,
@@ -348,7 +361,7 @@ pub extern "C" fn liuli_web_ime_state(field: u32) -> i32 {
     let snap = SESSION.with_borrow(|slot| slot.as_ref().map(|s| s.ime.get()).unwrap_or_default());
     match field {
         0 => {
-            i32::from(snap.accepts_text)
+            i32::from(snap.owner.is_some())
                 | (i32::from(snap.needs_hold) << 1)
                 | (i32::from(snap.multiline_edit) << 2)
         }
@@ -356,7 +369,8 @@ pub extern "C" fn liuli_web_ime_state(field: u32) -> i32 {
         2 => snap.rect.y,
         3 => snap.rect.w as i32,
         4 => snap.rect.h as i32,
-        5 => 1, // Ordered composition and pointer press (event 28).
+        5 => 1,                      // Ordered composition and pointer press (event 28).
+        6 => snap.generation as i32, // Changes when the page, scope or editor changes.
         _ => 0,
     }
 }

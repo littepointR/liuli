@@ -28,6 +28,8 @@ The desktop recorder writes `liuli-trace 1` files for `replay_trace`. A pointer 
 
 After the timestamp, `composition` takes the order, pointer ID (0–255), and signed 32-bit logical x and y coordinates. `cancel-first` delivers the preedit cancellation before pointer down. `press-first` delivers pointer down before the cancellation. When only one operation was delivered, the recorder writes the ordinary `text cancel` or `kind=down` record. Separate input records with equal timestamps each retain their own timer sample. The H743 and S3 panel fixture players report an unsupported IME operation for a composition press.
 
+HTTP preview clients can save the `focus` and `text_generation` from `/state` when composition begins. Send them as `owner` and `generation` on each `/text` request and the pointer press that ends composition. A page, active modal root, or focused editor change expires the saved generation. A stale press still reaches its pointer target. Key-only clients bind their first preedit to the current generation until the composition ends.
+
 ## Supported Operations
 
 | Op | Args | Effect |

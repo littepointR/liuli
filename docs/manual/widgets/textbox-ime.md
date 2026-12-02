@@ -28,6 +28,8 @@
 接入宿主字符流通道后可直接使用实体或桌面键盘打字；微屏推荐切换九宫格按键放大指尖热区，配合返回拦截优先删字后退页。
 :::
 
+使用系统输入法组字时，切页、打开模态框或转移焦点都可能更换正在编辑的输入框。切换后，确认上一框的候选词不会写入新框；在新框内可以直接开始下一次输入。
+
 ## 接入示例
 
 :::tabs
@@ -70,6 +72,7 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
+| `Engine::text_owner()` / `TextOwner` | 给异步宿主识别输入框 | 组字开始时保存页面、活动根与控件键。接收者一旦改变，丢弃本次组字后续的更新、确认与取消。 |
 | `FixedTextEditor` / `MultiLineState` | 定长单行与多行栈缓冲编辑器 | `apply_ime` / `apply_nav` / `on_pointer_measured` / `preedit_range` / `with_password` |
 | `ImeController` / `ImeState` / `InputMode` / `ImeEvent` / `SoftKeyLabels` | 输入控制器、软键盘状态与可定制功能键标签 | 模式：`ZhPinyin`/`ZhT9`/`EnLower`/`EnUpper`/`Numeric`/`Symbols`；`ImeController` 同步取消 preedit |
 | `StaticPinyinDict` / `DEFAULT_PINYIN_DICT` / `ImeDict` | 内置静态词典与定制词表特性 | 不引用即零 `.rodata` 占用 |

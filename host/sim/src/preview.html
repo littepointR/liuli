@@ -265,7 +265,7 @@
           }
         }
         const owner = await compositionOwner;
-        const url = owner === null ? '/input' : '/input?owner=' + owner;
+        const url = owner === null ? '/input' : '/input?' + owner;
         const res = await fetch(url, { method: 'POST', body: params.toString() });
         if (res.ok) applyState(await res.json());
         else document.getElementById('input-error').textContent = await res.text();
@@ -401,14 +401,16 @@
     const ime = document.getElementById('ime');
     function textOwner() {
       // Resolve once, after earlier queued focus changes and before this edit is sent.
-      return queue.then(() => lastState?.text_input ? lastState.focus : null, () => null);
+      return queue.then(() => lastState?.text_input
+        ? new URLSearchParams({ owner: lastState.focus, generation: lastState.text_generation })
+        : null, () => null);
     }
     function sendText(op, body = '', owner = textOwner()) {
       if (owner === null) return;
       enqueue(async () => {
-        const key = await owner;
-        if (key === null) return;
-        const res = await fetch('/text?op=' + op + '&owner=' + key, {method: 'POST', body});
+        const query = await owner;
+        if (query === null) return;
+        const res = await fetch('/text?op=' + op + '&' + query, {method: 'POST', body});
         if (res.ok) applyState(await res.json());
         else document.getElementById('input-error').textContent = await res.text();
       });

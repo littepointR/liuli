@@ -18,7 +18,7 @@ use liuli::text::misc_fixed::MEDIUM_6X10;
 use crate::clock::ClockController;
 use crate::image::rgb565_to_rgb8;
 use crate::screen::MemoryScreen;
-use crate::session::AppSession;
+use crate::session::{AppSession, CompositionRoute};
 #[cfg(feature = "demos")]
 use crate::sim::{SimScenario, SimSession};
 use crate::trace::Trace;
@@ -816,9 +816,7 @@ fn scale_panel_rect(layout: &ViewportLayout, r: Rect) -> Rect {
 #[derive(Clone, Eq, PartialEq, Debug)]
 enum WindowAction {
     Input(RawInput),
-    TextCompose(String),
-    TextCommit(String),
-    TextKey(TextKey),
+    Text(NativeText),
     B1Raw(bool),
     CancelB1,
     FocusLostReset,
@@ -834,12 +832,37 @@ enum WindowAction {
     Close,
 }
 
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
-enum TextKey {
+#[derive(Clone, Eq, PartialEq, Debug)]
+enum NativeText {
+    Compose(String),
+    Commit(String),
     Backspace,
     Cancel,
     Left,
     Right,
+}
+
+impl NativeText {
+    fn dispatch<A: App, F: FontProvider + TextMeasurer>(
+        &self,
+        session: &mut AppSession<'_, '_, A, F>,
+        owner: Option<TextOwner>,
+        now: InstantMs,
+        trace: &mut Trace,
+    ) -> Result<(), String> {
+        let Some(owner) = owner else {
+            return Ok(());
+        };
+        let input = match self {
+            Self::Compose(s) => TextInput::Compose(s),
+            Self::Commit(s) => TextInput::Commit(s),
+            Self::Backspace => TextInput::Backspace,
+            Self::Cancel => TextInput::Cancel,
+            Self::Left => TextInput::Left,
+            Self::Right => TextInput::Right,
+        };
+        session.text_for(now, Some(owner), input, false, Some(trace))
+    }
 }
 
 fn inspect_engine_rects<A: App, F: FontProvider + TextMeasurer>(
@@ -886,13 +909,34 @@ impl DesktopWindow {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum NativeIme {
+    #[default]
+    Idle,
+    Composing(TextOwner),
+    // The OS may still emit updates and a terminal event after the editor leaves.
+    Retired,
+}
+
+impl NativeIme {
+    fn start(&mut self, owner: Option<TextOwner>) {
+        *self = owner.map_or(Self::Retired, Self::Composing);
+    }
+
+    fn observe(&mut self, owner: Option<TextOwner>) {
+        if matches!(*self, Self::Composing(original) if Some(original) != owner) {
+            *self = Self::Retired;
+        }
+    }
+}
+
 struct InteractionTracker {
     left_down_panel: bool,
     b1_hud_down: bool,
     f6_down: bool,
     enter_down: bool,
     space_down: bool,
-    ime_composing: bool,
+    ime: NativeIme,
     b1: B1Emulator,
     hover_pos: Option<Point>,
 }
@@ -905,7 +949,7 @@ impl InteractionTracker {
             f6_down: false,
             enter_down: false,
             space_down: false,
-            ime_composing: false,
+            ime: NativeIme::Idle,
             b1: B1Emulator::new(),
             hover_pos: None,
         }
@@ -949,15 +993,14 @@ fn sanitize_ime_text(raw: &str) -> String {
 fn translate_os_events(
     os_events: &[OsEvent],
     layout: &ViewportLayout,
-    accepts_text: bool,
+    owner: Option<TextOwner>,
     tracker: &mut InteractionTracker,
     out: &mut Vec<WindowAction>,
     resized: &mut Option<(u32, u32)>,
     redraw: &mut bool,
 ) {
-    if !accepts_text {
-        tracker.ime_composing = false;
-    }
+    let accepts_text = owner.is_some();
+    tracker.ime.observe(owner);
     for ev in os_events {
         match ev {
             OsEvent::Closed => out.push(WindowAction::Close),
@@ -979,13 +1022,19 @@ fn translate_os_events(
             OsEvent::FocusLost => {
                 tracker.b1_hud_down = false;
                 tracker.f6_down = false;
-                tracker.ime_composing = false;
+                let cancel_ime = matches!(tracker.ime, NativeIme::Composing(_));
+                if cancel_ime {
+                    tracker.ime = NativeIme::Retired;
+                }
                 tracker.enter_down = false;
                 tracker.space_down = false;
                 tracker.left_down_panel = false;
                 tracker.hover_pos = None;
                 out.push(WindowAction::Input(RawInput::CancelAll));
                 out.push(WindowAction::FocusLostReset);
+                if cancel_ime {
+                    out.push(WindowAction::Text(NativeText::Cancel));
+                }
             }
             OsEvent::PointerDown { x, y } => match layout.hit_test(*x, *y) {
                 ClientHit::Panel(pt) => {
@@ -1082,14 +1131,14 @@ fn translate_os_events(
                 OsKey::Down => out.push(WindowAction::Input(RawInput::Nav(NavDir::Down))),
                 OsKey::Left => {
                     if accepts_text {
-                        out.push(WindowAction::TextKey(TextKey::Left));
+                        out.push(WindowAction::Text(NativeText::Left));
                     } else {
                         out.push(WindowAction::Input(RawInput::Nav(NavDir::Left)));
                     }
                 }
                 OsKey::Right => {
                     if accepts_text {
-                        out.push(WindowAction::TextKey(TextKey::Right));
+                        out.push(WindowAction::Text(NativeText::Right));
                     } else {
                         out.push(WindowAction::Input(RawInput::Nav(NavDir::Right)));
                     }
@@ -1116,16 +1165,16 @@ fn translate_os_events(
                     }
                 }
                 OsKey::Escape if !*repeat => {
-                    if accepts_text && tracker.ime_composing {
-                        tracker.ime_composing = false;
-                        out.push(WindowAction::TextKey(TextKey::Cancel));
+                    if matches!(tracker.ime, NativeIme::Composing(_)) {
+                        tracker.ime = NativeIme::Retired;
+                        out.push(WindowAction::Text(NativeText::Cancel));
                     } else {
                         out.push(WindowAction::Input(RawInput::Back));
                     }
                 }
                 OsKey::Backspace => {
                     if accepts_text {
-                        out.push(WindowAction::TextKey(TextKey::Backspace));
+                        out.push(WindowAction::Text(NativeText::Backspace));
                     } else {
                         out.push(WindowAction::Input(RawInput::Back));
                     }
@@ -1170,32 +1219,39 @@ fn translate_os_events(
                 _ => {}
             },
             OsEvent::Char(ch) if accepts_text && is_text_input_char(*ch) => {
-                out.push(WindowAction::TextCommit(ch.to_string()));
+                out.push(WindowAction::Text(NativeText::Commit(ch.to_string())));
             }
-            OsEvent::ImePreedit(s) if accepts_text => {
-                let clean = sanitize_ime_text(s);
-                tracker.ime_composing = !clean.is_empty();
-                out.push(WindowAction::TextCompose(clean));
+            OsEvent::DirectText(s) if accepts_text => {
+                out.push(WindowAction::Text(NativeText::Commit(s.clone())));
+            }
+            OsEvent::ImeStart => tracker.ime.start(owner),
+            OsEvent::ImePreedit(s) => {
+                if tracker.ime == NativeIme::Idle {
+                    tracker.ime.start(owner);
+                }
+                if matches!(tracker.ime, NativeIme::Composing(_)) {
+                    out.push(WindowAction::Text(NativeText::Compose(sanitize_ime_text(
+                        s,
+                    ))));
+                }
             }
             OsEvent::ImeCommit(s) => {
-                tracker.ime_composing = false;
-                if accepts_text {
+                if std::mem::take(&mut tracker.ime) != NativeIme::Retired && accepts_text {
                     let clean = sanitize_ime_text(s);
                     if !clean.is_empty() {
-                        out.push(WindowAction::TextCommit(clean));
+                        out.push(WindowAction::Text(NativeText::Commit(clean)));
                     }
                 }
             }
             OsEvent::ImeCancel => {
-                tracker.ime_composing = false;
-                if accepts_text {
-                    out.push(WindowAction::TextKey(TextKey::Cancel));
+                if matches!(std::mem::take(&mut tracker.ime), NativeIme::Composing(_)) {
+                    out.push(WindowAction::Text(NativeText::Cancel));
                 }
             }
             OsEvent::Paste(s) if accepts_text => {
                 let clean = sanitize_paste_text(s);
                 if !clean.is_empty() {
-                    out.push(WindowAction::TextCommit(clean));
+                    out.push(WindowAction::Text(NativeText::Commit(clean)));
                 }
             }
             _ => {}
@@ -1265,12 +1321,13 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
             return Ok(());
         }
 
-        let accepts_text = session.engine().text_target().is_some();
+        let owner = session.engine().text_owner();
+        tracker.ime.observe(owner);
+        let accepts_text = owner.is_some();
         if accepts_text != last_text_enabled {
             last_text_enabled = accepts_text;
             native.set_text_input_enabled(accepts_text);
             if !accepts_text {
-                tracker.ime_composing = false;
                 last_ime_area = None;
                 native.set_ime_area(None);
             }
@@ -1301,10 +1358,11 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
         for event in &os_events {
             actions.clear();
             let mut resized = None;
+            let owner = session.engine().text_owner();
             translate_os_events(
                 std::slice::from_ref(event),
                 &layout,
-                session.engine().text_target().is_some(),
+                owner,
                 &mut tracker,
                 &mut actions,
                 &mut resized,
@@ -1332,19 +1390,6 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                         session.set_focused_pressed(now, false, false)?;
                         if session.snapshot().frame_id != prev_frame {
                             trace.record_focused_pressed(now, false);
-                            refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
-                            needs_redraw = true;
-                        }
-                        if action == WindowAction::FocusLostReset
-                            && session.engine().text_target().is_some()
-                        {
-                            session.text_for(
-                                now,
-                                None,
-                                TextInput::Cancel,
-                                false,
-                                Some(&mut trace),
-                            )?;
                             refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                             needs_redraw = true;
                         }
@@ -1441,67 +1486,33 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                         }
                     }
                     WindowAction::Input(input) => {
-                        session.step_recorded(now, Some(input), false, Some(&mut trace))?;
+                        if let (RawInput::PointerDown { id, pos }, NativeIme::Composing(editor)) =
+                            (input, tracker.ime)
+                        {
+                            tracker.ime = NativeIme::Retired;
+                            session
+                                .composition_press(
+                                    now,
+                                    id,
+                                    pos,
+                                    CompositionRoute::Owner(Some(editor)),
+                                    false,
+                                    Some(&mut trace),
+                                )
+                                .map_err(|error| error.message)?;
+                        } else {
+                            session.step_recorded(now, Some(input), false, Some(&mut trace))?;
+                        }
                         refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         needs_redraw = true;
                     }
-                    WindowAction::TextCompose(s) => {
-                        if session.engine().text_target().is_some() {
-                            let ti = TextInput::Compose(&s);
-                            match session.text_for(now, None, ti, false, Some(&mut trace)) {
-                                Ok(_) => {
-                                    refresh_overlays(
-                                        session,
-                                        &mut dirty_overlay,
-                                        &mut bands_overlay,
-                                    );
-                                    needs_redraw = true;
-                                }
-                                Err(err) if err.contains("no focused text field") => {}
-                                Err(err) => return Err(err),
-                            }
-                        }
-                    }
-                    WindowAction::TextCommit(s) => {
-                        if session.engine().text_target().is_some() {
-                            let ti = TextInput::Commit(&s);
-                            match session.text_for(now, None, ti, false, Some(&mut trace)) {
-                                Ok(_) => {
-                                    refresh_overlays(
-                                        session,
-                                        &mut dirty_overlay,
-                                        &mut bands_overlay,
-                                    );
-                                    needs_redraw = true;
-                                }
-                                Err(err) if err.contains("no focused text field") => {}
-                                Err(err) => return Err(err),
-                            }
-                        }
-                    }
-                    WindowAction::TextKey(tk) => {
-                        if session.engine().text_target().is_some() {
-                            let ti = match tk {
-                                TextKey::Backspace => TextInput::Backspace,
-                                TextKey::Cancel => TextInput::Cancel,
-                                TextKey::Left => TextInput::Left,
-                                TextKey::Right => TextInput::Right,
-                            };
-                            match session.text_for(now, None, ti, false, Some(&mut trace)) {
-                                Ok(_) => {
-                                    refresh_overlays(
-                                        session,
-                                        &mut dirty_overlay,
-                                        &mut bands_overlay,
-                                    );
-                                    needs_redraw = true;
-                                }
-                                Err(err) if err.contains("no focused text field") => {}
-                                Err(err) => return Err(err),
-                            }
-                        }
+                    WindowAction::Text(text) => {
+                        text.dispatch(session, owner, now, &mut trace)?;
+                        refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
+                        needs_redraw = true;
                     }
                 }
+                tracker.ime.observe(session.engine().text_owner());
             }
         }
 
@@ -1522,6 +1533,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
             needs_redraw = true;
         }
 
+        tracker.ime.observe(session.engine().text_owner());
         let prev_frame = session.snapshot().frame_id;
         session.step_recorded(now, None, false, Some(&mut trace))?;
         if session.snapshot().frame_id != prev_frame {
@@ -1605,13 +1617,157 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
 mod tests {
     use super::*;
 
+    const EDITOR: TextOwner = TextOwner {
+        page: 0,
+        scope: Key(1),
+        key: Key(2),
+    };
+
+    #[test]
+    fn native_ime_keeps_its_editor_across_timer_page_changes_and_replay() {
+        #[derive(Default)]
+        struct Editors {
+            page: u8,
+            edits: Vec<(u8, String)>,
+        }
+        impl App for Editors {
+            type Model = Self;
+            type Msg = ();
+            fn view(m: &Self) -> impl Scene {
+                let color = Rgb565::new(m.page, (m.edits.len() * 4) as u8, 10);
+                layout(Key(1), NodeProps::new().bg(color), |ui| {
+                    ui.custom(
+                        Key(2),
+                        NodeProps::new()
+                            .focusable(true)
+                            .size(Length::Px(8), Length::Px(8)),
+                    )
+                })
+            }
+            fn page_id(m: &Self) -> u8 {
+                m.page
+            }
+            fn on_timer(m: &mut Self, now: InstantMs) -> Change {
+                let page = u8::from((4..8).contains(&now.0));
+                if m.page == page {
+                    return Change::Unchanged;
+                }
+                m.page = page;
+                Change::View
+            }
+            fn accepts_text(_: &Self, key: Key) -> bool {
+                key == Key(2)
+            }
+            fn update_text(
+                m: &mut Self,
+                _: Key,
+                op: TextInput<'_>,
+                _: InstantMs,
+            ) -> Option<Change> {
+                m.edits.push((m.page, format!("{op:?}")));
+                Some(Change::View)
+            }
+            fn update(_: &mut Self, _: (), _: InstantMs) -> Change {
+                Change::Unchanged
+            }
+            fn on_action(_: &Self, _: UiAction) -> Option<()> {
+                None
+            }
+        }
+        fn session(storage: &mut Storage) -> AppSession<'_, 'static, Editors, Lf4Font<'static>> {
+            let font =
+                Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
+                    .unwrap();
+            AppSession::new(
+                storage,
+                Editors::default(),
+                font,
+                Size::new(24, 16),
+                InstantMs(0),
+                true,
+            )
+            .unwrap()
+        }
+        let layout = ViewportLayout::compute(440, 200, 24, 16, false);
+        for terminal in [OsEvent::ImeCommit("é🙂".into()), OsEvent::ImeCancel] {
+            for old_returns in [false, true] {
+                let mut storage = Storage::new();
+                let mut live = session(&mut storage);
+                let mut tracker = InteractionTracker::new();
+                let mut trace =
+                    Trace::with_metadata(Size::new(24, 16), live.engine().input_profile());
+                let mut events = vec![
+                    (1, OsEvent::ImeStart),
+                    (1, OsEvent::ImePreedit("输入".into())),
+                ];
+                if old_returns {
+                    // The preedit update itself runs the timer and replaces A with B.
+                    events.extend([
+                        (4, OsEvent::ImePreedit("旧".into())),
+                        (4, OsEvent::Char('B')),
+                        (5, OsEvent::DirectText("ab".into())),
+                        (8, OsEvent::ImePreedit("late".into())),
+                    ]);
+                }
+                let terminal_time = if old_returns { 9 } else { 4 };
+                events.extend([
+                    (terminal_time, terminal.clone()),
+                    (terminal_time, OsEvent::Paste("Z".into())),
+                    (terminal_time, OsEvent::ImeStart),
+                    (terminal_time, OsEvent::ImePreedit("新".into())),
+                    (terminal_time, OsEvent::ImeCommit("新".into())),
+                ]);
+                for (ms, event) in events {
+                    // The native loop samples the owner separately for each event in its OS queue.
+                    let owner = live.engine().text_owner();
+                    let mut actions = Vec::new();
+                    translate_os_events(
+                        &[event],
+                        &layout,
+                        owner,
+                        &mut tracker,
+                        &mut actions,
+                        &mut None,
+                        &mut false,
+                    );
+                    for action in actions {
+                        if let WindowAction::Text(text) = action {
+                            text.dispatch(&mut live, owner, InstantMs(ms), &mut trace)
+                                .unwrap();
+                        }
+                        tracker.ime.observe(live.engine().text_owner());
+                    }
+                    // The idle window iteration advances even when a stale update was discarded.
+                    live.step_recorded(InstantMs(ms), None, true, Some(&mut trace))
+                        .unwrap();
+                    tracker.ime.observe(live.engine().text_owner());
+                }
+                let page = if old_returns { 0 } else { 1 };
+                let mut expected = vec![(0, "Compose(\"输入\")".to_owned())];
+                if old_returns {
+                    expected.push((1, "Commit(\"B\")".to_owned()));
+                    expected.push((1, "Commit(\"ab\")".to_owned()));
+                }
+                for op in ["Commit(\"Z\")", "Compose(\"新\")", "Commit(\"新\")"] {
+                    expected.push((page, op.to_owned()));
+                }
+                assert_eq!(live.engine().model().edits, expected);
+                let mut replay_storage = Storage::new();
+                let mut replay = session(&mut replay_storage);
+                crate::trace::replay_trace(&mut replay, trace.as_str()).unwrap();
+                assert_eq!(replay.engine().model().edits, expected);
+                assert_eq!(replay.screen().to_png(), live.screen().to_png());
+            }
+        }
+    }
+
     #[test]
     fn capture_loss_cancels_only_an_unreleased_pointer() {
         let layout = ViewportLayout::compute(440, 200, 128, 64, true);
         let (x, y) = (layout.dest.x + 10, layout.dest.y + 10);
         for released in [false, true] {
             let mut tracker = InteractionTracker::new();
-            tracker.ime_composing = true;
+            tracker.ime = NativeIme::Composing(EDITOR);
             tracker.enter_down = true;
             let mut events = vec![OsEvent::PointerDown { x, y }];
             if released {
@@ -1622,7 +1778,7 @@ mod tests {
             translate_os_events(
                 &events,
                 &layout,
-                true,
+                Some(EDITOR),
                 &mut tracker,
                 &mut actions,
                 &mut None,
@@ -1641,7 +1797,7 @@ mod tests {
                     }),
                 ]
             );
-            assert!(tracker.ime_composing && tracker.enter_down);
+            assert!(tracker.ime == NativeIme::Composing(EDITOR) && tracker.enter_down);
         }
     }
 
@@ -1696,7 +1852,7 @@ mod tests {
         translate_os_events(
             &events,
             &layout,
-            false,
+            None,
             &mut tracker,
             &mut actions,
             &mut resized,
@@ -1734,7 +1890,9 @@ mod tests {
                 key: OsKey::Escape,
                 repeat: false,
             },
+            OsEvent::ImeStart,
             OsEvent::ImeCommit("告\u{F701}警".into()),
+            OsEvent::ImeStart,
             OsEvent::ImeCancel,
             OsEvent::Paste("a\r\nb\tc\u{0007}".into()),
             OsEvent::KeyDown {
@@ -1750,7 +1908,7 @@ mod tests {
         translate_os_events(
             &text_events,
             &layout,
-            true,
+            Some(EDITOR),
             &mut tracker,
             &mut actions,
             &mut resized,
@@ -1760,11 +1918,11 @@ mod tests {
             actions,
             vec![
                 WindowAction::Input(RawInput::Back),
-                WindowAction::TextCompose("gao".into()),
-                WindowAction::TextKey(TextKey::Cancel),
-                WindowAction::TextCommit("告警".into()),
-                WindowAction::TextKey(TextKey::Cancel),
-                WindowAction::TextCommit("a b c".into()),
+                WindowAction::Text(NativeText::Compose("gao".into())),
+                WindowAction::Text(NativeText::Cancel),
+                WindowAction::Text(NativeText::Commit("告警".into())),
+                WindowAction::Text(NativeText::Cancel),
+                WindowAction::Text(NativeText::Commit("a b c".into())),
                 WindowAction::Input(RawInput::PointerHover {
                     id: PointerId(1),
                     pos: Point::new(1, 1),
@@ -1782,31 +1940,31 @@ mod tests {
         translate_os_events(
             &[OsEvent::ImePreedit("ni".into())],
             &layout,
-            true,
+            Some(EDITOR),
             &mut tracker,
             &mut actions,
             &mut resized,
             &mut redraw,
         );
-        assert!(tracker.ime_composing);
+        assert_eq!(tracker.ime, NativeIme::Composing(EDITOR));
         actions.clear();
         translate_os_events(
             &[],
             &layout,
-            false,
+            None,
             &mut tracker,
             &mut actions,
             &mut resized,
             &mut redraw,
         );
-        assert!(!tracker.ime_composing);
+        assert_eq!(tracker.ime, NativeIme::Retired);
         translate_os_events(
             &[OsEvent::KeyDown {
                 key: OsKey::Escape,
                 repeat: false,
             }],
             &layout,
-            true,
+            Some(EDITOR),
             &mut tracker,
             &mut actions,
             &mut resized,
@@ -1850,7 +2008,7 @@ mod tests {
         translate_os_events(
             &events,
             &layout,
-            false,
+            None,
             &mut tracker,
             &mut actions,
             &mut resized,

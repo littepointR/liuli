@@ -6,13 +6,13 @@ use liuli::text::FontProvider;
 use std::collections::VecDeque;
 
 pub(crate) enum CompositionRoute {
-    Owner(Key),
+    Owner(Option<TextOwner>),
     Recorded { cancel_first: bool },
 }
 
 pub(crate) struct TextFailure {
     pub message: String,
-    // The operation was not delivered and its original editor is still eligible.
+    // The operation was not delivered; its editor is still eligible or awaits a rebuilt view.
     pub retry_for_owner: bool,
 }
 
@@ -564,7 +564,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
     pub(crate) fn text_for(
         &mut self,
         now: InstantMs,
-        owner: Option<Key>,
+        owner: Option<TextOwner>,
         input: TextInput<'_>,
         verify: bool,
         trace: Option<&mut Trace>,
@@ -573,13 +573,31 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
             .map_err(|error| error.message)
     }
 
+    fn may_still_own_text(&self, editor: TextOwner) -> bool {
+        match self.engine.text_owner() {
+            Some(current) => current == editor,
+            None => self.engine.view_pending(),
+        }
+    }
+
+    // A failed view build can stop before the next focus scope even exists.
+    // Rebuild at the same clock before deciding where an outstanding cancel belongs.
+    fn resolve_pending_cancel(&mut self, now: InstantMs) -> Result<(), String> {
+        if self.engine.view_pending() && self.engine.text_owner().is_none() {
+            self.engine
+                .commit_view(now)
+                .map_err(|e| format!("recover composition: {e:?}"))?;
+        }
+        Ok(())
+    }
+
     fn deliver_text<'i>(
         &mut self,
         now: InstantMs,
-        owner: Option<Key>,
+        owner: Option<TextOwner>,
         input: TextInput<'i>,
     ) -> (Result<bool, TransactionError<TextInput<'i>>>, bool) {
-        let result = if owner.is_none() || self.engine.text_target() == owner {
+        let result = if owner.is_none() || self.engine.text_owner() == owner {
             self.engine.try_text(input, now)
         } else {
             Ok(false)
@@ -592,14 +610,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
     pub(crate) fn text_for_with_receipt(
         &mut self,
         now: InstantMs,
-        owner: Option<Key>,
+        owner: Option<TextOwner>,
         input: TextInput<'_>,
         verify: bool,
         mut trace: Option<&mut Trace>,
     ) -> Result<(), TextFailure> {
         let frame = self.snapshot.frame_id;
-        let target = self.engine.text_target();
-        if owner.is_some() && owner != target {
+        let target = self.engine.text_owner();
+        let guarded_cancel = owner.is_some() && matches!(input, TextInput::Cancel);
+        let unresolved = guarded_cancel && target.is_none() && self.engine.view_pending();
+        if owner.is_some() && owner != target && !unresolved {
             return Ok(());
         }
         self.trigger = format!("text {input:?} focus={target:?}");
@@ -608,10 +628,19 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
             .advance_recorded(now, trace.as_deref_mut())
             .map_err(|message| TextFailure {
                 message,
-                retry_for_owner: owner.is_none() || owner == self.engine.text_target(),
+                retry_for_owner: owner.is_none_or(|editor| self.may_still_own_text(editor)),
             })?;
+        if guarded_cancel && let Err(message) = self.resolve_pending_cancel(now) {
+            if advanced && let Some(log) = trace {
+                log.record_tick(now);
+            }
+            return Err(TextFailure {
+                message,
+                retry_for_owner: true,
+            });
+        }
         // A timer may revoke an editor even if the visible view stayed the same.
-        let current = self.engine.text_target();
+        let current = self.engine.text_owner();
         let timer_changed = advanced || target != current;
         let (result, delivered) = self.deliver_text(now, owner, input);
         if let Some(log) = trace.as_deref_mut() {
@@ -623,7 +652,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         }
         let accepted = result.map_err(|e| TextFailure {
             message: format!("text: {e:?}, view={:?}", self.engine.build_failure()),
-            retry_for_owner: !delivered,
+            retry_for_owner: !delivered
+                && owner.is_none_or(|editor| self.may_still_own_text(editor)),
         })?;
         self.pending_step_us = step_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         self.present_and_record(now, verify)
@@ -655,9 +685,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         verify: bool,
         mut trace: Option<&mut Trace>,
     ) -> Result<&FrameSnapshot, TextFailure> {
-        let original = self.engine.text_target();
+        let original = self.engine.text_owner();
         let owner = match route {
-            CompositionRoute::Owner(key) => original.filter(|&current| current == key),
+            CompositionRoute::Owner(requested) => {
+                requested.filter(|&editor| self.may_still_own_text(editor))
+            }
             CompositionRoute::Recorded { .. } => original,
         };
         self.trigger = format!("composition press {id:?} {pos:?} owner={owner:?}");
@@ -665,7 +697,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         self.advance_recorded(now, trace.as_deref_mut())
             .map_err(|message| TextFailure {
                 message,
-                retry_for_owner: owner.is_some() && owner == self.engine.text_target(),
+                retry_for_owner: owner.is_some_and(|editor| self.may_still_own_text(editor)),
             })?;
         // A fresh pointer down uses the committed view, including a recovered virtual window.
         if self.engine.view_pending()
@@ -676,15 +708,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
             }
             return Err(TextFailure {
                 message: format!("recover view: {error:?}"),
-                retry_for_owner: owner.is_some() && owner == self.engine.text_target(),
+                retry_for_owner: owner.is_some_and(|editor| self.may_still_own_text(editor)),
             });
         }
-        let owner = owner.filter(|&key| self.engine.text_target() == Some(key));
+        let owner = owner.filter(|_| owner == self.engine.text_owner());
         let cancel_first = match route {
-            CompositionRoute::Owner(key) => {
+            CompositionRoute::Owner(_) => {
                 let tree = self.engine.active_tree();
-                !liuli::core::focus::hit_test_interactive(tree, pos)
-                    .is_some_and(|slot| tree.nodes[usize::from(slot)].key == key)
+                let hit = liuli::core::focus::hit_test_interactive(tree, pos)
+                    .map(|slot| tree.nodes[usize::from(slot)].key);
+                owner.is_none_or(|editor| Some(editor.key) != hit)
             }
             CompositionRoute::Recorded { cancel_first } => cancel_first,
         };
@@ -696,6 +729,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         for cancel in [cancel_first, !cancel_first] {
             if cancel {
                 let Some(editor) = owner else { continue };
+                if let Err(message) = self.resolve_pending_cancel(now) {
+                    error.get_or_insert(message);
+                    retry_for_owner = true;
+                    break;
+                }
                 let (result, delivered) = self.deliver_text(now, Some(editor), TextInput::Cancel);
                 cancelled = delivered;
                 if let Err(e) = result {
@@ -703,7 +741,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
                         format!("text: {e:?}, view={:?}", self.engine.build_failure())
                     });
                     retry_for_owner =
-                        !delivered && owner.is_some() && owner == self.engine.text_target();
+                        !delivered && owner.is_some() && owner == self.engine.text_owner();
                     if retry_for_owner {
                         break;
                     }

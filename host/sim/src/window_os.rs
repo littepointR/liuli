@@ -57,6 +57,8 @@ pub(crate) enum OsEvent {
     },
     KeyUp(OsKey),
     Char(char),
+    DirectText(String),
+    ImeStart,
     ImePreedit(String),
     ImeCommit(String),
     ImeCancel,
@@ -802,6 +804,7 @@ mod imp {
                     && let Some(imm) = state.imm.as_ref()
                 {
                     state.ime_composing = true;
+                    state.events.push(OsEvent::ImeStart);
                     apply_imm_area(imm, hwnd, state.ime_area);
                     return 0;
                 }
@@ -835,7 +838,7 @@ mod imp {
                 unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) }
             }
             WM_IME_ENDCOMPOSITION => {
-                if state.ime_composing {
+                if state.text_input_enabled && state.imm.is_some() {
                     state.ime_composing = false;
                     state.events.push(OsEvent::ImeCancel);
                     return 0;
@@ -2430,6 +2433,7 @@ mod imp {
         steps
     }
 
+    #[derive(Default)]
     struct MacState {
         app: Id,
         window: Id,
@@ -2439,8 +2443,9 @@ mod imp {
         backing_scale: f64,
         ime_enabled: bool,
         cursor_in_view: bool,
-        has_marked_text: bool,
+        ime_session_open: bool,
         ime_handled_this_key: bool,
+        unmarked_key_down: bool,
         marked_text: String,
         ime_area: Option<ImeRect>,
         scroll_accum_x: f64,
@@ -2669,7 +2674,7 @@ mod imp {
     unsafe extern "C" fn win_did_resign_key(obj: Id, _cmd: Sel, _notif: Id) {
         let offset = unsafe { classes().win_state_offset };
         if let Some(st) = unsafe { get_state(obj, offset) } {
-            st.has_marked_text = false;
+            st.ime_session_open = false;
             st.marked_text.clear();
             st.events.push(OsEvent::FocusLost);
         }
@@ -2741,7 +2746,8 @@ mod imp {
             }
 
             if st.ime_enabled {
-                let was_marked = st.has_marked_text;
+                let was_marked = st.ime_session_open;
+                st.unmarked_key_down = !was_marked;
                 st.ime_handled_this_key = false;
                 let ic = msg_id(obj, sel(b"inputContext\0"));
                 if !ic.is_null() {
@@ -2753,11 +2759,20 @@ mod imp {
                     let clean: String = raw.chars().filter(|&c| is_text_input_char(c)).collect();
                     if !clean.is_empty() {
                         st.ime_handled_this_key = true;
-                        st.events.push(OsEvent::ImeCommit(clean));
+                        st.events.push(if was_marked {
+                            OsEvent::ImeCommit(clean)
+                        } else {
+                            OsEvent::DirectText(clean)
+                        });
                     }
                 }
+                // handleEvent can call back into the view and mutate its marked text.
+                let Some(st) = get_state(obj, offset) else {
+                    return;
+                };
+                st.unmarked_key_down = false;
                 if !was_marked
-                    && !st.has_marked_text
+                    && !st.ime_session_open
                     && !st.ime_handled_this_key
                     && let Some(key) = map_macos_keycode(code, shift)
                 {
@@ -2777,7 +2792,7 @@ mod imp {
         let Some(st) = (unsafe { get_state(obj, offset) }) else {
             return;
         };
-        if st.has_marked_text {
+        if st.ime_session_open {
             return;
         }
         unsafe {
@@ -2798,12 +2813,17 @@ mod imp {
             return;
         };
         let raw = unsafe { extract_ns_string(string) };
-        st.has_marked_text = false;
+        let direct = st.unmarked_key_down && !st.ime_session_open;
+        st.ime_session_open = false;
         st.marked_text.clear();
         st.ime_handled_this_key = true;
         let clean: String = raw.chars().filter(|&c| is_text_input_char(c)).collect();
         if !clean.is_empty() {
-            st.events.push(OsEvent::ImeCommit(clean));
+            st.events.push(if direct {
+                OsEvent::DirectText(clean)
+            } else {
+                OsEvent::ImeCommit(clean)
+            });
         }
     }
 
@@ -2819,7 +2839,11 @@ mod imp {
             return;
         };
         let s = unsafe { extract_ns_string(string) };
-        st.has_marked_text = !s.is_empty();
+        st.unmarked_key_down = false;
+        if !st.ime_session_open && !s.is_empty() {
+            st.events.push(OsEvent::ImeStart);
+            st.ime_session_open = true;
+        }
         st.marked_text = s.clone();
         st.ime_handled_this_key = true;
         st.events.push(OsEvent::ImePreedit(s));
@@ -2830,8 +2854,8 @@ mod imp {
         let Some(st) = (unsafe { get_state(obj, offset) }) else {
             return;
         };
-        if st.has_marked_text {
-            st.has_marked_text = false;
+        if st.ime_session_open {
+            st.ime_session_open = false;
             st.marked_text.clear();
             st.ime_handled_this_key = true;
             st.events.push(OsEvent::ImeCancel);
@@ -2840,14 +2864,14 @@ mod imp {
 
     unsafe extern "C" fn view_has_marked_text(obj: Id, _cmd: Sel) -> ObjCBool {
         let offset = unsafe { classes().view_state_offset };
-        let has = unsafe { get_state(obj, offset) }.is_some_and(|st| st.has_marked_text);
+        let has = unsafe { get_state(obj, offset) }.is_some_and(|st| !st.marked_text.is_empty());
         to_objc_bool(has)
     }
 
     unsafe extern "C" fn view_marked_range(obj: Id, _cmd: Sel) -> NSRange {
         let offset = unsafe { classes().view_state_offset };
         if let Some(st) = unsafe { get_state(obj, offset) }
-            && st.has_marked_text
+            && !st.marked_text.is_empty()
         {
             return NSRange {
                 location: 0,
@@ -3095,15 +3119,7 @@ mod imp {
                     width: w,
                     height: h,
                     backing_scale: 1.0,
-                    ime_enabled: false,
-                    cursor_in_view: false,
-                    has_marked_text: false,
-                    ime_handled_this_key: false,
-                    marked_text: String::new(),
-                    ime_area: None,
-                    scroll_accum_x: 0.0,
-                    scroll_accum_y: 0.0,
-                    events: Vec::new(),
+                    ..MacState::default()
                 });
                 refresh_backing_metrics(&mut mac_state, false);
                 let state_ptr = Box::into_raw(mac_state);
@@ -3181,8 +3197,8 @@ mod imp {
             let _pool = AutoreleasePool::new();
             let st = unsafe { &mut *self.state };
             st.ime_enabled = enabled;
-            if !enabled && st.has_marked_text {
-                st.has_marked_text = false;
+            if !enabled && st.ime_session_open {
+                st.ime_session_open = false;
                 st.marked_text.clear();
                 unsafe {
                     let ic = msg_id(self.view, sel(b"inputContext\0"));
@@ -3520,6 +3536,59 @@ mod imp {
                 );
                 assert!(!msg_bool_ret(view, sel(b"hasMarkedText\0")));
                 assert!(msg_bool_ret(view, sel(b"acceptsFirstResponder\0")));
+                msg_void(view, sel(b"release\0"));
+            }
+        }
+
+        #[test]
+        fn cocoa_text_callbacks_preserve_a_composition_across_empty_preedit() {
+            let _pool = AutoreleasePool::new();
+            unsafe {
+                let c = classes();
+                let view = msg_id(msg_id(c.sim_view, sel(b"alloc\0")), sel(b"init\0"));
+                let mut state = Box::new(MacState {
+                    view,
+                    ime_enabled: true,
+                    ..MacState::default()
+                });
+                set_ptr_ivar(view, c.view_state_offset, &mut *state);
+                let mark: unsafe extern "C" fn(Id, Sel, Id, NSRange, NSRange) =
+                    core::mem::transmute(objc_msgSend as *const c_void);
+                let insert: unsafe extern "C" fn(Id, Sel, Id, NSRange) =
+                    core::mem::transmute(objc_msgSend as *const c_void);
+                let marked = sel(b"setMarkedText:selectedRange:replacementRange:\0");
+                let inserted = sel(b"insertText:replacementRange:\0");
+                let range = NSRange::default();
+                for part in ["输", "", "输入"] {
+                    mark(view, marked, ns_string(part), range, range);
+                    assert_eq!(
+                        msg_bool_ret(view, sel(b"hasMarkedText\0")),
+                        !part.is_empty()
+                    );
+                }
+                insert(view, inserted, ns_string("é🙂"), range);
+                state.unmarked_key_down = true;
+                insert(view, inserted, ns_string("Z"), range);
+                state.unmarked_key_down = false;
+                mark(view, marked, ns_string("换"), range, range);
+                mark(view, marked, ns_string(""), range, range);
+                msg_void(view, sel(b"unmarkText\0"));
+                assert_eq!(
+                    state.events,
+                    [
+                        OsEvent::ImeStart,
+                        OsEvent::ImePreedit("输".into()),
+                        OsEvent::ImePreedit(String::new()),
+                        OsEvent::ImePreedit("输入".into()),
+                        OsEvent::ImeCommit("é🙂".into()),
+                        OsEvent::DirectText("Z".into()),
+                        OsEvent::ImeStart,
+                        OsEvent::ImePreedit("换".into()),
+                        OsEvent::ImePreedit(String::new()),
+                        OsEvent::ImeCancel,
+                    ]
+                );
+                set_ptr_ivar(view, c.view_state_offset, core::ptr::null_mut());
                 msg_void(view, sel(b"release\0"));
             }
         }

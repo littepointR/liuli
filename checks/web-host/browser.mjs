@@ -106,6 +106,74 @@ async function testCompositionPress() {
   }
 }
 
+async function testReplacedEditor() {
+  const module = await WebAssembly.compileStreaming(fetch("./owner.wasm"));
+  for (const [layout, action, tickFirst] of [
+    ["swap", "confirm", true], ["reuse", "confirm", true], ["remove", "confirm", true],
+    ["swap", "blur", true], ["swap", "press", true], ["swap", "press", false],
+    ["reuse", "confirm", false], ["swap", "new edit", true], ["reuse", "API", true],
+  ]) {
+    const canvas = document.createElement("canvas");
+    const outside = document.createElement("button");
+    canvas.style.cssText = "width:61px;height:29px;padding:0;border:0;transform:none";
+    document.body.append(canvas, outside);
+    let ms = 0;
+    const host = await mount(canvas, module, { width: 61, height: 29, now: () => ms });
+    const pixels = () => canvas.getContext("2d").getImageData(0, 0, 61, 29).data;
+    const press = () => {
+      const rect = canvas.getBoundingClientRect();
+      for (const type of ["pointerdown", "pointerup"]) {
+        canvas.dispatchEvent(new PointerEvent(type, {
+          pointerType: "touch", pointerId: 1, button: 0, clientX: rect.left + 3, clientY: rect.top + 3,
+        }));
+      }
+    };
+    const composition = (el, type, data) => el.dispatchEvent(new CompositionEvent(type, { data }));
+    try {
+      press();
+      const old = document.activeElement;
+      if (action === "API") {
+        host.text("compose", layout);
+      } else {
+        composition(old, "compositionstart", "");
+        composition(old, "compositionupdate", layout);
+      }
+      ms = 150;
+      if (tickFirst) host.tick();
+      if (action === "press" || action === "new edit") press();
+      if (action === "API") host.text("commit", "old");
+      if (action === "blur") outside.focus();
+      if (action === "confirm") composition(old, "compositionend", "old");
+      await Promise.resolve();
+      const suffix = layout + " " + action + " tickFirst=" + tickFirst;
+      assert(pixels().slice(-4).join(",") === "255,255,255,255", "stale editor changed replacement: " + suffix);
+      if (action === "API") {
+        host.text("commit", "new");
+        assert(pixels().slice(-4).join(",") === "0,255,0,255", "fresh public commit did not reach B");
+      }
+      if (action === "new edit") {
+        const fresh = document.activeElement;
+        assert(fresh !== old && fresh.tagName === "TEXTAREA", "new editor needs an independent input");
+        composition(fresh, "compositionstart", "");
+        const before = pixels();
+        composition(old, "compositionupdate", "old");
+        composition(old, "compositionend", "old");
+        old.value = "old";
+        old.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "old" }));
+        await Promise.resolve();
+        assert(pixels().every((b, i) => b === before[i]), "detached IME changed the frame");
+        composition(fresh, "compositionend", "new");
+        await Promise.resolve();
+        assert(pixels().slice(-4).join(",") === "0,255,0,255", "new editor lost its own confirmation");
+      }
+    } finally {
+      host.dispose();
+      canvas.remove();
+      outside.remove();
+    }
+  }
+}
+
 async function test() {
   const canvas = document.querySelector("canvas");
   const w = canvas.width, h = canvas.height;
@@ -146,6 +214,7 @@ async function test() {
   iframe.remove();
 
   await testCompositionPress();
+  await testReplacedEditor();
   // Drive the browser's own scheduled callbacks at trace times. OnEvent must
   // leave neither a frame nor a timeout pending.
   const pending = new Map();

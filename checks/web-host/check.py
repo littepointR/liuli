@@ -38,10 +38,12 @@ def build(sdk, work, site):
     product = sdk / "liuli-alarms"
     shutil.copyfile(HERE / "reference.rs", app / "examples/reference.rs")
     shutil.copyfile(HERE / "editor.rs", app / "examples/editor.rs")
+    shutil.copyfile(HERE / "owner.rs", app / "examples/owner.rs")
     with (app / "Cargo.toml").open("a") as manifest:
         manifest.write('\n[target.\'cfg(not(target_arch = "wasm32"))\'.dev-dependencies]\n'
                        'liuli-sim = {version="=1.0.0", default-features=false}\n'
-                       '[[example]]\nname="editor"\ncrate-type=["cdylib"]\n')
+                       '[[example]]\nname="editor"\ncrate-type=["cdylib"]\n'
+                       '[[example]]\nname="owner"\ncrate-type=["cdylib"]\n')
     config = app / ".cargo"
     config.mkdir()
     vendor = json.dumps((sdk / "vendor").as_posix())
@@ -66,7 +68,7 @@ def build(sdk, work, site):
     subprocess.run(["cargo", "run", "--release", "--offline", "--example", "reference", "--",
                     events, site / "frames.rgba"], cwd=app, env=env, check=True)
     subprocess.run([sys.executable, sdk / "tools/build-ui.py", "--app", app / "Cargo.toml",
-                    "--offline", "--locked", "--", "--lib", "--example", "editor", "--release",
+                    "--offline", "--locked", "--", "--lib", "--example", "editor", "--example", "owner", "--release",
                     "--target", "wasm32-unknown-unknown"], cwd=sdk, env=env, check=True)
     wasm = Path("wasm32-unknown-unknown/release/web_alarms.wasm")
     sample = site / "web-alarms"
@@ -74,6 +76,7 @@ def build(sdk, work, site):
     shutil.copyfile(app / "index.html", sample / "index.html")
     shutil.copyfile(target / wasm, sample / "build" / wasm)
     shutil.copyfile(target / "wasm32-unknown-unknown/release/examples/editor.wasm", site / "editor.wasm")
+    shutil.copyfile(target / "wasm32-unknown-unknown/release/examples/owner.wasm", site / "owner.wasm")
     (site / "tools").mkdir()
     shutil.copyfile(sdk / "tools/liuli-web.mjs", site / "tools/liuli-web.mjs")
     shutil.copyfile(HERE / "browser.mjs", site / "browser.mjs")

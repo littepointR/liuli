@@ -170,6 +170,30 @@ pub enum InitialFocusRing {
     Visible,
 }
 
+/// A focused editor in the committed scene. A new page or modal may reuse an editor key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TextOwner {
+    /// Application page containing the editor.
+    pub page: u8,
+    /// Root of the active modal or the scene.
+    pub scope: Key,
+    /// Key receiving text input.
+    pub key: Key,
+}
+
+// A failed scene build can leave the application model ahead of the visible tree.
+// Once focus is resolved in the candidate, a paint failure still lets the same
+// editor finish an input transaction.
+enum TextFocus {
+    Committed,
+    Unresolved,
+    Candidate(u16),
+}
+
+fn active_scope_key(tree: &RetainedTree) -> Option<Key> {
+    liuli_core::focus::active_scope_root(tree).map(|slot| tree.nodes[usize::from(slot)].key)
+}
+
 /// Transient render-pass context yielded by [`Engine::present_scoped`].
 pub struct PresentContext<'a> {
     screen: Rect,
@@ -216,6 +240,7 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
     #[cfg(feature = "platform-blend")]
     blend: fn(&mut [u16], Rgb565, u8),
     view_pending: bool,
+    text_focus: TextFocus,
     timer_pending_after_dma: bool,
     animation_wake: [NextWakeup;
         (liuli_core::capacity::SCROLL || liuli_core::capacity::MAX_ANIMATIONS > 0) as usize],
@@ -385,6 +410,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             blend: liuli_render::raster::blend_solid,
             band_height: DEFAULT_BAND_HEIGHT as u32,
             view_pending: false,
+            text_focus: TextFocus::Committed,
             pending_unbound_scroll: ScrollDeltaLog::new(),
             #[cfg(feature = "input-trace")]
             input_receipt: InputReceipt::default(),
@@ -1083,6 +1109,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     // Keep the application's view-builder temporaries off the reconciliation stack.
     #[inline(never)]
     fn build_draft(&mut self) -> Result<(), BuildError> {
+        self.text_focus = TextFocus::Unresolved;
         let cand_t_idx = 1 - usize::from(self.storage.active_tree_idx);
         let mut vb = ViewBuilder::new(
             &mut self.storage.draft,
@@ -1504,7 +1531,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         );
         cand_tree.sync_press_depth(&mut self.storage.cand_anims, now);
         #[cfg(feature = "layers")]
-        if let Err(err) = Self::emit_scene_commands(
+        let paint = Self::emit_scene_commands(
             &self.fonts,
             &self.model,
             self.screen,
@@ -1512,14 +1539,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             &self.storage.cand_anims,
             focus_info,
             &mut self.storage.cmds[cand_c_idx],
-        ) {
-            self.build_key = self.storage.cmds[cand_c_idx].effect_error_key;
-            self.view_pending = true;
-            self.last_build_error = Some(err);
-            return Err(err);
-        }
+        )
+        .map_err(|err| (self.storage.cmds[cand_c_idx].effect_error_key, err));
         #[cfg(not(feature = "layers"))]
-        if let Err((err_key, err)) = Self::preflight_and_emit(
+        let paint = Self::preflight_and_emit(
             &self.fonts,
             &self.model,
             self.screen,
@@ -1528,7 +1551,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             focus_info,
             &mut self.storage.cmds[cand_c_idx],
             self.has_committed_once,
-        ) {
+        );
+        if let Err((err_key, err)) = paint {
+            self.text_focus = focus_info
+                .focused_slot
+                .map_or(TextFocus::Unresolved, TextFocus::Candidate);
             self.build_key = err_key;
             self.view_pending = true;
             self.last_build_error = Some(err);
@@ -1571,6 +1598,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.storage.cand_damage.clear();
         self.pending_unbound_scroll = ScrollDeltaLog::new();
         self.view_pending = false;
+        self.text_focus = TextFocus::Committed;
         self.last_build_error = None;
         #[cfg(liuli_metrics)]
         {
@@ -1610,6 +1638,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             && A::update(&mut self.model, msg, now) == Change::View
         {
             self.view_pending = true;
+            self.text_focus = TextFocus::Unresolved;
         }
         A::layout_committed(&mut self.model);
         Ok(true)
@@ -1929,14 +1958,46 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
     }
 
+    /// The focused key that currently accepts text input.
     pub fn text_target(&self) -> Option<Key> {
         let tree = self.active_tree();
         let slot = self.storage.focus.focused_slot(tree)?;
         let key = tree.nodes[slot as usize].key;
-        (self.storage.focus.is_slot_eligible_in_scope(tree, slot)
-            && A::accepts_text(&self.model, key))
-        .then_some(key)
+        if A::page_id(&self.model) != self.active_page
+            || !self.storage.focus.is_slot_eligible_in_scope(tree, slot)
+        {
+            return None;
+        }
+        match self.text_focus {
+            TextFocus::Committed => {}
+            TextFocus::Unresolved => return None,
+            TextFocus::Candidate(candidate_slot) => {
+                let candidate = &self.storage.trees[1 - usize::from(self.storage.active_tree_idx)];
+                if candidate.nodes[usize::from(candidate_slot)].key != key
+                    || !self
+                        .storage
+                        .focus
+                        .is_slot_eligible_in_scope(candidate, candidate_slot)
+                    || active_scope_key(candidate) != active_scope_key(tree)
+                {
+                    return None;
+                }
+            }
+        }
+        A::accepts_text(&self.model, key).then_some(key)
     }
+
+    /// Identifies the editor that owns a host text event across asynchronous callbacks.
+    /// If a page change fails to build, ownership resumes once its scene commits.
+    pub fn text_owner(&self) -> Option<TextOwner> {
+        let key = self.text_target()?;
+        Some(TextOwner {
+            page: self.active_page,
+            scope: active_scope_key(self.active_tree())?,
+            key,
+        })
+    }
+
     pub fn try_text<'i>(
         &mut self,
         input: liuli_core::input::TextInput<'i>,

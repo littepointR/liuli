@@ -72,6 +72,7 @@ function framebuffer(ctx, w, h) {
  * canvas backing dimensions first. now() is a monotonic millisecond clock.
  * Call dispose() when removing the canvas or pass an AbortSignal.
  * text() accepts compose, commit, cancel, backspace, left and right edits.
+ * A compose sequence belongs to the original editor until its commit or cancel.
  */
 export async function mount(canvas, source, options = {}) {
   if (mounted.has(canvas)) throw new Error("Canvas already mounted");
@@ -90,6 +91,7 @@ export async function mount(canvas, source, options = {}) {
   const oldRendering = canvas.style.imageRendering;
   const heldKeys = new Map();
   let wasm, screen, origin, pendingText, message, imeEl = null, composing = false;
+  let imeOwner, imeListeners, apiComposition = null;
   let pendingCommit = null;
   let outsideMouseDown = null;
   let wheelAccX = 0, wheelAccY = 0;
@@ -103,7 +105,18 @@ export async function mount(canvas, source, options = {}) {
   function release(id) {
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   }
-  function emitText(kind, value = "") {
+  function editorOwner() { return wasm?.liuli_web_ime_state?.(6) ?? 0; }
+  function retireIme() {
+    if (!imeEl) return;
+    imeListeners.abort();
+    composing = false;
+    pendingCommit = outsideMouseDown = null;
+    const old = imeEl;
+    imeEl = null;
+    old.remove();
+  }
+  function emitText(kind, value = "", owner = editorOwner()) {
+    if (owner !== editorOwner()) return;
     if (!textEvents.has(kind)) throw new TypeError("unknown text edit");
     pendingText = new TextEncoder().encode(value);
     try { step(textEvents.get(kind), pendingText.length); }
@@ -111,9 +124,9 @@ export async function mount(canvas, source, options = {}) {
   }
   function commitComposition() {
     if (!pendingCommit) return;
-    const { text } = pendingCommit;
+    const { text, owner } = pendingCommit;
     pendingCommit = null;
-    emitText("commit", text);
+    emitText("commit", text, owner);
   }
   function cancelComposition() {
     outsideMouseDown = null;
@@ -121,56 +134,69 @@ export async function mount(canvas, source, options = {}) {
     composing = false;
     pendingCommit = null;
     imeEl.value = "";
-    emitText("cancel");
+    emitText("cancel", "", imeOwner);
   }
   function syncIme() {
     if (!wasm || closed) return;
     const flags = wasm.liuli_web_ime_state?.(0) ?? 0;
     const acceptsText = (flags & 1) !== 0;
     const doc = canvas.ownerDocument;
+    const owner = editorOwner();
+    const hadFocus = imeEl !== null && doc.activeElement === imeEl;
+    if (imeEl && imeOwner !== owner) {
+      // Let the browser finish its active IME transaction on the old element.
+      // The listener's captured owner rejects it. A fresh press retires it immediately.
+      if (acceptsText && composing && hadFocus) return;
+      retireIme();
+    }
     if (!acceptsText) {
-      if (imeEl) {
-        composing = false;
-        pendingCommit = outsideMouseDown = null;
-        imeEl.value = "";
-        if (doc.activeElement === imeEl) canvas.focus({ preventScroll: true });
-      }
+      if (hadFocus) canvas.focus({ preventScroll: true });
       return;
     }
     if (!doc?.body) return;
     if (!imeEl) {
-      imeEl = doc.createElement("textarea");
-      imeEl.setAttribute("aria-hidden", "true");
-      imeEl.tabIndex = -1;
-      Object.assign(imeEl.style, {
+      imeOwner = owner;
+      imeListeners = new AbortController();
+      const onIme = (target, type, fn, extra) =>
+        listen(target, type, fn, { ...extra, signal: imeListeners.signal });
+      const input = doc.createElement("textarea");
+      imeEl = input;
+      input.setAttribute("aria-hidden", "true");
+      input.tabIndex = -1;
+      Object.assign(input.style, {
         position: "fixed", left: "0px", top: "0px", width: "1px", height: "1px",
         opacity: "0", pointerEvents: "none", border: "0", padding: "0",
       });
-      doc.body.append(imeEl);
+      doc.body.append(input);
       // A browser-default mouse focus change can run a microtask between compositionend
       // and blur. An outside press that keeps focus must still allow normal confirmation.
-      listen(doc, "mousedown", e => {
+      onIme(doc, "mousedown", e => {
         if (composing && e.button === 0 && !e.composedPath().includes(canvas)) outsideMouseDown = e;
       }, { capture: true });
-      listen(win, "mouseup", () => {
+      onIme(win, "mouseup", () => {
         if (outsideMouseDown) {
           outsideMouseDown = null;
           commitComposition();
         }
       }, { capture: true });
-      listen(imeEl, "compositionstart", () => {
+      onIme(input, "compositionstart", () => {
         commitComposition();
         outsideMouseDown = null;
         composing = true;
       });
-      listen(imeEl, "compositionupdate", e => {
-        if (composing) emitText("compose", e.data || "");
+      onIme(input, "compositionupdate", e => {
+        if (composing) emitText("compose", e.data || "", owner);
       });
-      listen(imeEl, "compositionend", e => {
-        if (!composing) { imeEl.value = ""; return; }
+      onIme(input, "compositionend", e => {
+        if (!composing) { input.value = ""; return; }
         composing = false;
+        if (owner !== editorOwner()) {
+          input.value = "";
+          win.queueMicrotask(guarded(syncIme));
+          return;
+        }
         if (e.data) {
-          const pending = { text: e.data };
+          const pending = { text: e.data, owner };
           pendingCommit = pending;
           // Synchronous focus() finishes its blur before this checkpoint. An independent
           // confirmation must be delivered before the browser handles the next input.
@@ -180,23 +206,23 @@ export async function mount(canvas, source, options = {}) {
             }
           }));
         } else {
-          emitText("cancel");
+          emitText("cancel", "", owner);
         }
-        imeEl.value = "";
+        input.value = "";
       });
-      listen(imeEl, "input", e => {
+      onIme(input, "input", e => {
         if (composing || e.isComposing || e.inputType === "insertFromComposition") return;
-        if (imeEl.value) {
+        if (input.value) {
           commitComposition();
-          emitText("commit", imeEl.value);
+          emitText("commit", input.value, owner);
         }
-        imeEl.value = "";
+        input.value = "";
       });
-      listen(imeEl, "keydown", e => {
+      onIme(input, "keydown", e => {
         if (composing || e.isComposing) return;
         commitComposition();
         const op = { Backspace: "backspace", ArrowLeft: "left", ArrowRight: "right" }[e.key];
-        if (op) { e.preventDefault(); emitText(op); return; }
+        if (op) { e.preventDefault(); emitText(op, "", owner); return; }
         const flags = wasm?.liuli_web_ime_state?.(0) ?? 0;
         if (
           e.key === "Escape"
@@ -208,8 +234,8 @@ export async function mount(canvas, source, options = {}) {
           key(e);
         }
       });
-      listen(imeEl, "keyup", keyUp);
-      listen(imeEl, "blur", e => {
+      onIme(input, "keyup", keyUp);
+      onIme(input, "blur", e => {
         if (e.relatedTarget !== canvas) cancelAll();
         else cancelComposition();
       });
@@ -227,7 +253,7 @@ export async function mount(canvas, source, options = {}) {
     imeEl.style.top = `${Math.round(top)}px`;
     imeEl.style.width = `${Math.max(1, Math.round(width))}px`;
     imeEl.style.height = `${Math.max(1, Math.round(height))}px`;
-    if (doc.activeElement === canvas || doc.activeElement === imeEl) {
+    if (hadFocus || doc.activeElement === canvas || doc.activeElement === imeEl) {
       imeEl.focus({ preventScroll: true });
     }
   }
@@ -241,10 +267,7 @@ export async function mount(canvas, source, options = {}) {
     for (const id of contacts.keys()) release(id);
     contacts.clear();
     ids.clear();
-    if (imeEl) {
-      imeEl.remove();
-      imeEl = null;
-    }
+    retireIme();
     if (oldTab === null) canvas.removeAttribute("tabindex");
     else canvas.setAttribute("tabindex", oldTab);
     canvas.style.touchAction = oldTouch;
@@ -337,6 +360,7 @@ export async function mount(canvas, source, options = {}) {
       while (ids.has(slot)) slot++;
       contacts.set(id, slot);
       ids.add(slot);
+      if (imeEl && imeOwner !== editorOwner()) retireIme();
       const compositionPress = composing && wasm.liuli_web_ime_state?.(5) === 1;
       if (compositionPress) {
         // The runtime delivers cancellation to the original editor. Ignore any late DOM end.
@@ -457,7 +481,11 @@ export async function mount(canvas, source, options = {}) {
       tick: () => step(),
       text(kind, value) {
         commitComposition();
-        emitText(kind, value);
+        if (kind === "compose") apiComposition ??= editorOwner();
+        const terminal = kind === "cancel" || kind === "commit";
+        const owner = (terminal || kind === "compose") ? apiComposition ?? editorOwner() : editorOwner();
+        if (terminal) apiComposition = null;
+        emitText(kind, value, owner);
       },
       resize(newW, newH) {
         if (closed) throw new Error("Canvas host disposed");

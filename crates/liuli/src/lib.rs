@@ -13,7 +13,7 @@ pub use liuli_core::scene;
 pub use liuli_render as render;
 pub use liuli_text as text;
 
-pub use engine::{Engine, InitialFocusRing};
+pub use engine::{Engine, InitialFocusRing, TextOwner};
 pub use storage::Storage;
 
 pub mod prelude {
@@ -125,5 +125,5 @@ pub mod prelude {
         StreamingFont,
     };
 
-    pub use crate::{Engine, InitialFocusRing, Storage};
+    pub use crate::{Engine, InitialFocusRing, Storage, TextOwner};
 }

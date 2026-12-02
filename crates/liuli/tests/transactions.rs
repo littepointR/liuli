@@ -71,6 +71,136 @@ enum FaultMsg {
 struct FaultApp;
 
 #[test]
+fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
+    const EDITOR: Key = Key(2);
+    const ROOT: Key = Key(1);
+    const DIALOG: Key = Key(3);
+
+    #[derive(Clone, Copy, Debug, Default)]
+    struct Editors {
+        page: u8,
+        dialog: bool,
+        disabled: bool,
+        invalid: bool,
+        paint_fails: bool,
+        edits: u8,
+    }
+
+    impl App for Editors {
+        type Model = Self;
+        type Msg = Self;
+
+        fn view(m: &Self) -> impl Scene {
+            layout(ROOT, NodeProps::new(), move |ui| {
+                if m.invalid {
+                    return Err(BuildError::InvalidRange);
+                }
+                let editor = NodeProps::new()
+                    .size(Length::Px(10), Length::Px(10))
+                    .focusable(true);
+                if m.dialog {
+                    ui.modal(DIALOG, NodeProps::new(), |ui| ui.custom(EDITOR, editor))
+                } else {
+                    ui.custom(EDITOR, editor)
+                }
+            })
+        }
+        fn page_id(m: &Self) -> u8 {
+            m.page
+        }
+        fn accepts_text(m: &Self, key: Key) -> bool {
+            key == EDITOR && !m.disabled
+        }
+        fn update_text(m: &mut Self, _: Key, _: TextInput<'_>, _: InstantMs) -> Option<Change> {
+            m.edits += 1;
+            Some(Change::Unchanged)
+        }
+        fn paint_model(
+            m: &Self,
+            _: Key,
+            _: &StoredProps,
+            _: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if m.paint_fails {
+                Err(BuildError::InvalidRange)
+            } else {
+                Ok(())
+            }
+        }
+        fn on_action(_: &Self, _: UiAction) -> Option<Self> {
+            None
+        }
+        fn update(m: &mut Self, next: Self, _: InstantMs) -> Change {
+            *m = next;
+            Change::View
+        }
+    }
+
+    let mut storage = Storage::new();
+    let mut state = Editors::default();
+    let mut engine = Engine::<Editors>::new_in_place(
+        &mut storage,
+        state,
+        Lf4Font::from_bytes(SETTINGS_LF4).unwrap(),
+        Rect::new(0, 0, 40, 24),
+        InstantMs(0),
+    )
+    .unwrap();
+    let original = TextOwner {
+        page: 0,
+        scope: ROOT,
+        key: EDITOR,
+    };
+    assert_eq!(engine.text_owner(), Some(original));
+    state.page = 1;
+    state.invalid = true;
+    assert!(engine.send(state, InstantMs(1)).is_err());
+    assert_eq!(engine.text_owner(), None);
+    assert_eq!(
+        engine.try_text(TextInput::Commit("old page"), InstantMs(1)),
+        Ok(false)
+    );
+    assert_eq!(engine.model().edits, 0);
+    state.invalid = false;
+    engine.send(state, InstantMs(2)).unwrap();
+    let page = TextOwner {
+        page: 1,
+        ..original
+    };
+    assert_eq!(engine.text_owner(), Some(page));
+    state.dialog = true;
+    state.invalid = true;
+    assert!(engine.send(state, InstantMs(3)).is_err());
+    assert_eq!(engine.text_owner(), None);
+    assert_eq!(engine.try_text(TextInput::Cancel, InstantMs(3)), Ok(false));
+    state.invalid = false;
+    state.paint_fails = true;
+    assert!(engine.send(state, InstantMs(4)).is_err());
+    assert_eq!(engine.text_owner(), None);
+    assert_eq!(engine.try_text(TextInput::Cancel, InstantMs(4)), Ok(false));
+    assert_eq!(engine.model().edits, 0);
+    state.paint_fails = false;
+    engine.send(state, InstantMs(5)).unwrap();
+    let dialog = TextOwner {
+        scope: DIALOG,
+        ..page
+    };
+    assert_eq!(engine.text_owner(), Some(dialog));
+    state.paint_fails = true;
+    assert!(engine.send(state, InstantMs(6)).is_err());
+    assert_eq!(engine.text_owner(), Some(dialog));
+    assert_eq!(
+        engine.try_text(TextInput::Cancel, InstantMs(6)),
+        Err(TransactionError::Build(BuildError::InvalidRange))
+    );
+    assert_eq!(engine.model().edits, 1);
+    state.paint_fails = false;
+    state.disabled = true;
+    engine.send(state, InstantMs(7)).unwrap();
+    assert_eq!(engine.text_owner(), None);
+}
+
+#[test]
 fn paint_only_clock_updates_custom_pixels_without_rebuilding_and_recovers_after_failure() {
     use core::cell::Cell;
     struct Dot;

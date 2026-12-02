@@ -200,11 +200,13 @@ impl PreviewServer {
 }
 
 trait PreviewSession {
+    fn text_owner(&self) -> Option<TextOwner>;
+    fn view_pending(&self) -> bool;
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource>;
     fn text(
         &mut self,
         now: InstantMs,
-        owner: Option<Key>,
+        owner: Option<TextOwner>,
         input: TextInput<'_>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure>;
@@ -213,7 +215,7 @@ trait PreviewSession {
         now: InstantMs,
         id: PointerId,
         pos: Point,
-        key: Key,
+        owner: Option<TextOwner>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure>;
     fn frame_report(&self, id: u64) -> Option<&str>;
@@ -247,10 +249,22 @@ fn format_focus_summary(focus: &liuli::core::focus::FocusState, tree: &RetainedT
 }
 #[cfg(feature = "demos")]
 impl PreviewSession for SimSession<'_> {
+    fn text_owner(&self) -> Option<TextOwner> {
+        match self {
+            SimSession::Settings(s) => s.engine().text_owner(),
+            SimSession::Terminal(s) => s.engine().text_owner(),
+        }
+    }
+    fn view_pending(&self) -> bool {
+        match self {
+            SimSession::Settings(s) => s.engine().view_pending(),
+            SimSession::Terminal(s) => s.engine().view_pending(),
+        }
+    }
     fn text(
         &mut self,
         now: InstantMs,
-        owner: Option<Key>,
+        owner: Option<TextOwner>,
         input: TextInput<'_>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure> {
@@ -268,10 +282,10 @@ impl PreviewSession for SimSession<'_> {
         now: InstantMs,
         id: PointerId,
         pos: Point,
-        key: Key,
+        owner: Option<TextOwner>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure> {
-        let route = CompositionRoute::Owner(key);
+        let route = CompositionRoute::Owner(owner);
         match self {
             SimSession::Settings(s) => s
                 .composition_press(now, id, pos, route, false, Some(trace))
@@ -331,10 +345,16 @@ impl PreviewSession for SimSession<'_> {
     }
 }
 impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '_, A, F> {
+    fn text_owner(&self) -> Option<TextOwner> {
+        self.engine().text_owner()
+    }
+    fn view_pending(&self) -> bool {
+        self.engine().view_pending()
+    }
     fn text(
         &mut self,
         now: InstantMs,
-        owner: Option<Key>,
+        owner: Option<TextOwner>,
         input: TextInput<'_>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure> {
@@ -345,14 +365,14 @@ impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '
         now: InstantMs,
         id: PointerId,
         pos: Point,
-        key: Key,
+        owner: Option<TextOwner>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure> {
         self.composition_press(
             now,
             id,
             pos,
-            CompositionRoute::Owner(key),
+            CompositionRoute::Owner(owner),
             false,
             Some(trace),
         )
@@ -417,7 +437,7 @@ impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '
             rects_to_json(&frame.damage),
             rects_to_json(&frame.band_rects),
             engine.focus().ring_visible,
-            engine.text_target().is_some(),
+            engine.text_owner().is_some(),
             tree.active_count,
             engine.active_commands().count,
             tree.text_len
@@ -654,6 +674,7 @@ fn handle_connection(
         ReadRequestOutcome::Request(r) => r,
     };
 
+    composition.observe(session);
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") => {
             let (w, h) = session.size();
@@ -875,7 +896,7 @@ fn handle_connection(
             }
         }
         ("GET", "/state") => {
-            let json = session.state_json(clock.is_paused(), clock.rate());
+            let json = composition.state_json(session, clock);
             write_http(
                 stream,
                 "200 OK",
@@ -947,7 +968,7 @@ fn handle_connection(
             {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
-            let json = session.state_json(clock.is_paused(), clock.rate());
+            let json = composition.state_json(session, clock);
             write_http(
                 stream,
                 "200 OK",
@@ -985,7 +1006,7 @@ fn handle_connection(
             if let Err(err) = composition.text(session, trace, now, owner, input) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
-            let json = session.state_json(clock.is_paused(), clock.rate());
+            let json = composition.state_json(session, clock);
             write_http(
                 stream,
                 "200 OK",
@@ -1023,7 +1044,7 @@ fn handle_connection(
             if let Err(err) = composition.press_or_input(session, trace, now, input, owner) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
-            let json = session.state_json(clock.is_paused(), clock.rate());
+            let json = composition.state_json(session, clock);
             write_http(
                 stream,
                 "200 OK",
@@ -1038,7 +1059,7 @@ fn handle_connection(
                 .and_then(|()| composition.finish(session, trace, clock.now()))
             {
                 Ok(()) => {
-                    let json = session.state_json(clock.is_paused(), clock.rate());
+                    let json = composition.state_json(session, clock);
                     write_http(
                         stream,
                         "200 OK",
@@ -1056,19 +1077,32 @@ fn handle_connection(
     }
 }
 
-fn ime_query(query: &str) -> Result<(&str, Option<Key>), &'static str> {
+#[derive(Copy, Clone)]
+struct RequestedEditor {
+    key: Key,
+    generation: Option<u64>,
+}
+
+fn ime_query(query: &str) -> Result<(&str, Option<RequestedEditor>), &'static str> {
     let mut op = "";
     let mut owner = None;
+    let mut generation = None;
     for pair in query.split('&').filter(|s| !s.is_empty()) {
         match pair.split_once('=') {
             Some(("op", v)) => op = v,
             Some(("owner", v)) if owner.is_none() => {
                 owner = Some(Key(v.parse().map_err(|_| "invalid text owner")?));
             }
+            Some(("generation", v)) if generation.is_none() => {
+                generation = Some(v.parse().map_err(|_| "invalid text generation")?);
+            }
             _ => return Err("invalid preview input query"),
         }
     }
-    Ok((op, owner))
+    if generation.is_some() && owner.is_none() {
+        return Err("text generation requires an owner");
+    }
+    Ok((op, owner.map(|key| RequestedEditor { key, generation })))
 }
 
 // The browser relinquishes its composition when it sends a press with an owner or a
@@ -1076,10 +1110,65 @@ fn ime_query(query: &str) -> Result<(&str, Option<Key>), &'static str> {
 // never become a new press later, after the finger has already lifted.
 #[derive(Default)]
 struct PreviewComposition {
-    pending_cancel: Option<Key>,
+    owner: Option<TextOwner>,
+    generation: u64,
+    legacy_composition: Option<RequestedEditor>,
+    pending_cancel: Option<TextOwner>,
 }
 
 impl PreviewComposition {
+    fn observe(&mut self, session: &impl PreviewSession) {
+        let owner = session.text_owner();
+        if owner.is_none() && session.view_pending() {
+            return;
+        }
+        if self.owner != owner {
+            self.owner = owner;
+            self.generation = self.generation.wrapping_add(1);
+            self.pending_cancel = None;
+        }
+    }
+
+    fn state_json(&mut self, session: &impl PreviewSession, clock: &ClockController) -> String {
+        self.observe(session);
+        let mut state = session.state_json(clock.is_paused(), clock.rate());
+        state.insert_str(1, &format!("\"text_generation\":{},", self.generation));
+        state
+    }
+
+    fn resolve(&self, request: RequestedEditor) -> Option<TextOwner> {
+        self.owner.filter(|editor| {
+            editor.key == request.key && request.generation.is_none_or(|n| n == self.generation)
+        })
+    }
+
+    // Key-only clients start a transaction with their first preedit. Keep its
+    // original generation through subsequent updates and the terminal event.
+    fn composition_request(
+        &mut self,
+        request: RequestedEditor,
+        continuing: bool,
+    ) -> RequestedEditor {
+        if request.generation.is_some() {
+            return request;
+        }
+        if let Some(stored) = self.legacy_composition.filter(|r| r.key == request.key) {
+            if !continuing {
+                self.legacy_composition = None;
+            }
+            return stored;
+        }
+        if continuing && self.resolve(request).is_some() {
+            let stored = RequestedEditor {
+                generation: Some(self.generation),
+                ..request
+            };
+            self.legacy_composition = Some(stored);
+            return stored;
+        }
+        request
+    }
+
     fn finish(
         &mut self,
         session: &mut impl PreviewSession,
@@ -1102,9 +1191,18 @@ impl PreviewComposition {
         session: &mut impl PreviewSession,
         trace: &mut Trace,
         now: InstantMs,
-        owner: Option<Key>,
+        request: Option<RequestedEditor>,
         input: TextInput<'_>,
     ) -> Result<(), String> {
+        let request = request.map(|r| match input {
+            TextInput::Compose(_) => self.composition_request(r, true),
+            TextInput::Commit(_) | TextInput::Cancel => self.composition_request(r, false),
+            _ => r,
+        });
+        let owner = request.and_then(|r| self.resolve(r));
+        if request.is_some() && owner.is_none() {
+            return self.finish(session, trace, now);
+        }
         let cancel_owner = owner.filter(|_| matches!(input, TextInput::Cancel));
         if self.pending_cancel.is_some() && self.pending_cancel == cancel_owner {
             return self.finish(session, trace, now);
@@ -1130,9 +1228,9 @@ impl PreviewComposition {
         trace: &mut Trace,
         now: InstantMs,
         input: RawInput,
-        owner: Option<Key>,
+        request: Option<RequestedEditor>,
     ) -> Result<(), String> {
-        if owner.is_some() && !matches!(input, RawInput::PointerDown { .. }) {
+        if request.is_some() && !matches!(input, RawInput::PointerDown { .. }) {
             return Err("composition owner requires a pointer down".into());
         }
         let previous = self.finish(session, trace, now);
@@ -1141,15 +1239,17 @@ impl PreviewComposition {
         if self.pending_cancel.is_some() && !release {
             return previous;
         }
-        let (RawInput::PointerDown { id, pos }, Some(owner)) = (input, owner) else {
+        let (RawInput::PointerDown { id, pos }, Some(request)) = (input, request) else {
             let step = session
                 .step(now, Some(input), false, Some(trace))
                 .map(|_| ());
             return previous.and(step);
         };
+        let request = self.composition_request(request, false);
+        let owner = self.resolve(request);
         let result = session.composition_press(now, id, pos, owner, trace);
         if matches!(&result,Err(error) if error.retry_for_owner) {
-            self.pending_cancel = Some(owner);
+            self.pending_cancel = owner;
         }
         previous.and(result.map_err(|error| error.message))
     }

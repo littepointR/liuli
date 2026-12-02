@@ -1361,3 +1361,219 @@ fn composition_press_routes_after_a_single_timer_sample_and_replays_the_pixels()
         }
     }
 }
+
+#[test]
+fn preview_composition_cannot_cross_pages_or_scopes_that_reuse_an_editor_key() {
+    use liuli::prelude::*;
+    use liuli::text::misc_fixed::MEDIUM_6X10;
+    use liuli_sim::{session::AppSession, trace::replay_trace};
+
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    const FIELD: Key = Key(7);
+    struct Model {
+        page: u8,
+        switches: u8,
+        round_trip: bool,
+        modal: bool,
+        fail_build: Arc<AtomicBool>,
+        events: Vec<(u8, String)>,
+    }
+    impl Model {
+        fn new(round_trip: bool, modal: bool) -> Self {
+            Self {
+                page: 0,
+                switches: 0,
+                round_trip,
+                modal,
+                fail_build: Arc::default(),
+                events: Vec::new(),
+            }
+        }
+    }
+    struct ReusedField;
+    impl App for ReusedField {
+        type Model = Model;
+        type Msg = ();
+        fn view(m: &Model) -> impl Scene {
+            let color = Rgb565::new(m.page * 16, m.events.len() as u8 * 9, 0);
+            layout(Key(1), NodeProps::new().bg(color), |root| {
+                let field = |children: &mut Children<'_, '_>| {
+                    children.custom(
+                        FIELD,
+                        NodeProps::new()
+                            .size(Length::Px(10), Length::Px(10))
+                            .clickable(true)
+                            .focusable(true),
+                    )
+                };
+                if m.page == 1 && m.fail_build.load(Ordering::Relaxed) {
+                    field(root)?;
+                    return field(root);
+                }
+                if m.modal && m.page == 1 {
+                    root.modal(Key(8), NodeProps::new(), field)
+                } else {
+                    field(root)
+                }
+            })
+        }
+        fn page_id(m: &Model) -> u8 {
+            if m.modal { 0 } else { m.page }
+        }
+        fn on_timer(m: &mut Model, _: InstantMs) -> Change {
+            if m.switches == 0 {
+                return Change::Unchanged;
+            }
+            m.switches -= 1;
+            m.page ^= 1;
+            Change::View
+        }
+        fn on_action(_: &Model, _: UiAction) -> Option<()> {
+            None
+        }
+        fn update(_: &mut Model, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn accepts_text(_: &Model, key: Key) -> bool {
+            key == FIELD
+        }
+        fn update_text(
+            m: &mut Model,
+            _: Key,
+            input: TextInput<'_>,
+            _: InstantMs,
+        ) -> Option<Change> {
+            if matches!(input, TextInput::Compose(_)) {
+                m.switches = if m.round_trip { 2 } else { 1 };
+            }
+            m.events.push((m.page, format!("{input:?}")));
+            Some(Change::View)
+        }
+    }
+    let size = Size::new(24, 16);
+    for (op, prior_ticks, modal, legacy) in [
+        ("commit", 0, false, false),
+        ("cancel", 1, false, false),
+        ("press", 1, false, false),
+        ("commit", 2, false, false),
+        ("commit", 0, true, false),
+        ("cancel", 1, true, false),
+        ("commit", 2, true, false),
+        ("commit", 0, false, true),
+        ("cancel", 1, true, true),
+        ("press", 1, false, true),
+        ("commit", 2, false, true),
+        ("pending", 0, false, false),
+        ("pending", 0, true, true),
+    ] {
+        let round_trip = prior_ticks == 2;
+        let server = PreviewServer::bind(0).unwrap();
+        let addr = server.addr();
+        let stop = server.stop_handle();
+        let model = Model::new(round_trip, modal);
+        let fail_build = model.fail_build.clone();
+        fail_build.store(op == "pending", Ordering::Relaxed);
+        let worker = thread::spawn(move || {
+            let mut storage = Box::new(Storage::new());
+            let mut peer = AppSession::<ReusedField>::new(
+                &mut storage,
+                model,
+                FontSet::single(MEDIUM_6X10),
+                size,
+                InstantMs(0),
+                true,
+            )
+            .unwrap();
+            server.serve_app(&mut peer).unwrap();
+            (
+                peer.engine().model().events.clone(),
+                peer.screen().words().to_vec(),
+            )
+        });
+        let post = |path: &str, body: &str| {
+            let (h, b) = post_form(addr, path, body);
+            assert!(h.starts_with("HTTP/1.1 200"), "{h} {b}");
+            b
+        };
+        let owner = |state: &str| {
+            assert!(state.contains("\"text_input\":true"), "{state}");
+            // On the old protocol a field was addressed solely by key.
+            if !legacy {
+                format!(
+                    "owner=7&generation={}",
+                    extract_json_u64(state, "\"text_generation\":")
+                )
+            } else {
+                "owner=7".to_owned()
+            }
+        };
+        post("/input", "kind=down&v=1&x=3&y=3");
+        let old = owner(&post("/input", "kind=up&v=1&x=3&y=3"));
+        post(&format!("/text?op=compose&{old}"), "输入");
+        for _ in 0..prior_ticks {
+            post("/tick", "");
+        }
+        let state = match op {
+            "pending" => {
+                let (header, _) = post_form(addr, "/tick", "");
+                assert!(header.starts_with("HTTP/1.1 400"));
+                let (_, state) = http_request(
+                    addr,
+                    &format!("GET /state HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+                );
+                assert!(
+                    std::str::from_utf8(&state)
+                        .unwrap()
+                        .contains("\"text_input\":false")
+                );
+                post(&format!("/text?op=commit&{old}"), "é🙂");
+                fail_build.store(false, Ordering::Relaxed);
+                post("/tick", "")
+            }
+            "press" => {
+                post(&format!("/input?{old}"), "kind=down&v=1&x=3&y=3");
+                post("/input", "kind=up&v=1&x=3&y=3")
+            }
+            _ => post(
+                &format!("/text?op={op}&{old}"),
+                if op == "commit" { "é🙂" } else { "" },
+            ),
+        };
+        let new = owner(&state);
+        post(&format!("/text?op=commit&{new}"), "fresh");
+        let (_, t) = http_request(
+            addr,
+            &format!("GET /trace HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        );
+        stop.store(true, Ordering::Relaxed);
+        let (events, pixels) = worker.join().unwrap();
+        assert_eq!(
+            events,
+            vec![
+                (0, "Compose(\"输入\")".into()),
+                (u8::from(!round_trip), "Commit(\"fresh\")".into())
+            ],
+            "{op} ticks={prior_ticks}"
+        );
+        if !legacy {
+            assert_ne!(
+                old, new,
+                "a previous incarnation must have its own generation"
+            );
+        }
+        let mut storage = Box::new(Storage::new());
+        let mut replay = AppSession::<ReusedField>::new(
+            &mut storage,
+            Model::new(round_trip, modal),
+            FontSet::single(MEDIUM_6X10),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        replay_trace(&mut replay, std::str::from_utf8(&t).unwrap()).unwrap();
+        assert_eq!(replay.engine().model().events, events);
+        assert_eq!(replay.screen().words(), pixels);
+    }
+}
