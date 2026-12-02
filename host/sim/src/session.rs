@@ -5,6 +5,12 @@ use liuli::prelude::*;
 use liuli::text::FontProvider;
 use std::collections::VecDeque;
 
+pub(crate) struct TextFailure {
+    pub message: String,
+    // The operation was not delivered and its original editor is still eligible.
+    pub retry_for_owner: bool,
+}
+
 #[derive(Default, Copy, Clone)]
 struct FontTrafficStats {
     requests: usize,
@@ -556,8 +562,20 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         owner: Option<Key>,
         input: TextInput<'_>,
         verify: bool,
-        mut trace: Option<&mut Trace>,
+        trace: Option<&mut Trace>,
     ) -> Result<(), String> {
+        self.text_for_with_receipt(now, owner, input, verify, trace)
+            .map_err(|error| error.message)
+    }
+
+    pub(crate) fn text_for_with_receipt(
+        &mut self,
+        now: InstantMs,
+        owner: Option<Key>,
+        input: TextInput<'_>,
+        verify: bool,
+        mut trace: Option<&mut Trace>,
+    ) -> Result<(), TextFailure> {
         let frame = self.snapshot.frame_id;
         let target = self.engine.text_target();
         if owner.is_some() && owner != target {
@@ -565,7 +583,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         }
         self.trigger = format!("text {input:?} focus={target:?}");
         let step_t0 = std::time::Instant::now();
-        let advanced = self.advance_recorded(now, trace.as_deref_mut())?;
+        let advanced = self
+            .advance_recorded(now, trace.as_deref_mut())
+            .map_err(|message| TextFailure {
+                message,
+                retry_for_owner: owner.is_none() || owner == self.engine.text_target(),
+            })?;
         // A timer may revoke an editor even if the visible view stayed the same.
         let current = self.engine.text_target();
         let timer_changed = advanced || target != current;
@@ -584,10 +607,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
                 log.record_tick(now);
             }
         }
-        let accepted =
-            result.map_err(|e| format!("text: {e:?}, view={:?}", self.engine.build_failure()))?;
+        let accepted = result.map_err(|e| TextFailure {
+            message: format!("text: {e:?}, view={:?}", self.engine.build_failure()),
+            retry_for_owner: !delivered,
+        })?;
         self.pending_step_us = step_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
-        self.present_and_record(now, verify)?;
+        self.present_and_record(now, verify)
+            .map_err(|message| TextFailure {
+                message,
+                retry_for_owner: false,
+            })?;
         if !accepted
             && !timer_changed
             && self.snapshot.frame_id != frame
@@ -596,7 +625,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
             log.record_tick(now);
         }
         if !accepted && owner.is_none() {
-            return Err("no focused text field".into());
+            return Err(TextFailure {
+                message: "no focused text field".into(),
+                retry_for_owner: true,
+            });
         }
         Ok(())
     }

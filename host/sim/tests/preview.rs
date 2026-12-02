@@ -932,3 +932,211 @@ fn preview_records_delivered_text_through_paint_failure_and_replays_the_frame() 
     assert_eq!(replay.engine().model().activations, activations);
     assert_eq!(replay.screen().words(), pixels);
 }
+
+#[test]
+fn preview_finishes_the_original_composition_across_failed_pointer_transitions() {
+    use liuli::prelude::*;
+    use liuli::text::misc_fixed::MEDIUM_6X10;
+    use liuli_sim::{session::AppSession, trace::replay_trace};
+    use std::sync::{Arc, atomic::AtomicU8};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Event {
+        Press(Key, bool),
+        Compose(Key),
+        Cancel(Key),
+        Commit(Key),
+    }
+    use Event::*;
+    #[derive(Default)]
+    struct Model {
+        events: Vec<Event>,
+        preedit: bool,
+        revoked: bool,
+        fault: Arc<AtomicU8>,
+    }
+    const ONCE: u8 = 1;
+    const PERSISTENT: u8 = 2;
+    const BEFORE_INPUT: u8 = 3;
+    const REVOKE: u8 = 4;
+    const A: Key = Key(2);
+    const B: Key = Key(3);
+    struct Editors;
+    impl App for Editors {
+        type Model = Model;
+        type Msg = Event;
+        fn view(m: &Model) -> impl Scene {
+            let color = match m.events.last() {
+                Some(Press(B, false)) => Rgb565::new(31, 0, 31),
+                Some(Cancel(A)) => Rgb565::new(0, 63, 31),
+                Some(Commit(B)) => Rgb565::new(0, 63, 0),
+                _ if m.preedit => Rgb565::new(31, 0, 0),
+                _ => Rgb565::new(0, 0, 0),
+            };
+            layout(Key(1), NodeProps::new().bg(color), |root| {
+                let fault = m.fault.load(Ordering::Relaxed);
+                if fault == ONCE {
+                    m.fault.store(0, Ordering::Relaxed);
+                }
+                if matches!(fault, ONCE | PERSISTENT | BEFORE_INPUT) {
+                    return Err(BuildError::InvalidRange);
+                }
+                root.row(Key(4), NodeProps::new(), |row| {
+                    for key in [A, B] {
+                        row.custom(
+                            key,
+                            NodeProps::new()
+                                .size(Length::Px(8), Length::Px(8))
+                                .focusable(true)
+                                .clickable(true)
+                                .pointer_capture(PointerCaptureMode::Free),
+                        )?;
+                    }
+                    Ok(())
+                })
+            })
+        }
+        fn accepts_text(m: &Model, key: Key) -> bool {
+            key == B || (key == A && !m.revoked)
+        }
+        fn on_action(_: &Model, _: UiAction) -> Option<Event> {
+            None
+        }
+        fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Event> {
+            (ev.phase == PointerPhase::Down).then_some(Press(key, m.preedit))
+        }
+        fn on_text(_: &Model, key: Key, op: TextInput<'_>) -> Option<Event> {
+            Some(match op {
+                TextInput::Compose("输入") => Compose(key),
+                TextInput::Cancel => Cancel(key),
+                TextInput::Commit("é🙂") => Commit(key),
+                _ => return None,
+            })
+        }
+        fn update(m: &mut Model, event: Event, _: InstantMs) -> Change {
+            match event {
+                Compose(_) => m.preedit = true,
+                Cancel(_) | Commit(_) => m.preedit = false,
+                Press(_, _) => {}
+            }
+            m.events.push(event);
+            Change::View
+        }
+        fn on_timer(m: &mut Model, _: InstantMs) -> Change {
+            match m.fault.load(Ordering::Relaxed) {
+                BEFORE_INPUT => Change::View,
+                REVOKE => {
+                    m.revoked = true;
+                    Change::Unchanged
+                }
+                _ => Change::Unchanged,
+            }
+        }
+    }
+    const DOWN_A: &str = "kind=down&v=1&x=3&y=3";
+    const DOWN_B: &str = "kind=down&v=1&x=11&y=3";
+    const UP_A: &str = "kind=up&v=1&x=3&y=3";
+    const UP_B: &str = "kind=up&v=1&x=11&y=3";
+    let size = Size::new(24, 12);
+    for (target, fault, revoke, expected_suffix) in [
+        (DOWN_A, 0, false, vec![Press(A, true), Cancel(A)]),
+        (DOWN_A, ONCE, false, vec![Press(A, true), Cancel(A)]),
+        (DOWN_A, PERSISTENT, false, vec![Press(A, true), Cancel(A)]),
+        (DOWN_B, 0, false, vec![Cancel(A), Press(B, false)]),
+        (DOWN_B, ONCE, false, vec![Cancel(A), Press(B, false)]),
+        (DOWN_B, PERSISTENT, false, vec![Cancel(A)]),
+        (DOWN_A, BEFORE_INPUT, false, vec![Cancel(A)]),
+        (DOWN_B, BEFORE_INPUT, false, vec![Cancel(A)]),
+        ("blur", BEFORE_INPUT, false, vec![Cancel(A)]),
+        (DOWN_B, BEFORE_INPUT, true, vec![Press(B, true), Commit(B)]),
+    ] {
+        let server = PreviewServer::bind(0).unwrap();
+        let addr = server.addr();
+        let stop = server.stop_handle();
+        let model = Model::default();
+        let control = model.fault.clone();
+        let handle = thread::spawn(move || {
+            let mut storage = Box::new(Storage::new());
+            let mut app = AppSession::<Editors>::new(
+                &mut storage,
+                model,
+                FontSet::single(MEDIUM_6X10),
+                size,
+                InstantMs(0),
+                true,
+            )
+            .unwrap();
+            server.serve_app(&mut app).unwrap();
+            (
+                app.engine().model().events.clone(),
+                app.screen().words().to_vec(),
+            )
+        });
+        let post = |path, body, success| {
+            let (header, message) = post_form(addr, path, body);
+            let status = if success {
+                "HTTP/1.1 200"
+            } else {
+                "HTTP/1.1 400"
+            };
+            assert!(
+                header.starts_with(status),
+                "{target} {fault} {path} {header} {message}"
+            );
+        };
+        let get = |path| {
+            http_request(
+                addr,
+                &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+            )
+            .1
+        };
+        post("/input", DOWN_A, true);
+        post("/input", UP_A, true);
+        post("/text?op=compose&owner=2", "输入", true);
+        let before = get("/frame.png");
+        control.store(fault, Ordering::Relaxed);
+        if target == "blur" {
+            post("/text?op=cancel&owner=2", "", false);
+        } else {
+            post("/input?owner=2", target, fault == 0);
+        }
+        if fault == PERSISTENT || fault == BEFORE_INPUT {
+            post("/tick", "", false);
+            assert_eq!(get("/frame.png"), before);
+        }
+        control.store(if revoke { REVOKE } else { 0 }, Ordering::Relaxed);
+        post("/tick", "", true);
+        post("/tick", "", true);
+        if target != "blur" {
+            post("/input", if target == DOWN_A { UP_A } else { UP_B }, true);
+        }
+        if revoke {
+            post("/input", DOWN_B, true);
+            post("/input", UP_B, true);
+            post("/text?op=commit&owner=3", "é🙂", true);
+        }
+        let trace = String::from_utf8(get("/trace")).unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let (events, pixels) = handle.join().unwrap();
+        let expected = [vec![Press(A, false), Compose(A)], expected_suffix].concat();
+        assert_eq!(events, expected, "{target} {fault}\n{trace}");
+        let mut storage = Box::new(Storage::new());
+        let mut replay = AppSession::<Editors>::new(
+            &mut storage,
+            Model::default(),
+            FontSet::single(MEDIUM_6X10),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        replay_trace(&mut replay, &trace).unwrap();
+        assert_eq!(
+            replay.engine().model().events,
+            expected,
+            "{target} {fault}\n{trace}"
+        );
+        assert_eq!(replay.screen().words(), pixels, "{target} {fault}\n{trace}");
+    }
+}

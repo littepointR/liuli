@@ -10,7 +10,7 @@ use liuli::prelude::*;
 use liuli::text::FontProvider;
 
 use crate::clock::ClockController;
-use crate::session::{AppSession, FrameLookupError, FrameSnapshot, rects_to_json};
+use crate::session::{AppSession, FrameLookupError, FrameSnapshot, TextFailure, rects_to_json};
 #[cfg(feature = "demos")]
 use crate::sim::{SimScenario, SimSession};
 use crate::trace::{Trace, parse_input_strict, parse_text};
@@ -166,6 +166,7 @@ impl PreviewServer {
     fn serve_session(&self, session: &mut impl PreviewSession) -> Result<(), String> {
         let mut clock = ClockController::new(InstantMs(session.snapshot().now_ms), Instant::now());
         let mut trace = Trace::new();
+        let mut composition = PreviewComposition::default();
         let mut watcher = FileWatcher::new(self.watch_paths.clone());
         let mut last_poll = Instant::now();
         while !self.stop.load(Ordering::Relaxed) {
@@ -176,6 +177,7 @@ impl PreviewServer {
                         session,
                         &mut clock,
                         &mut trace,
+                        &mut composition,
                         &mut watcher,
                     );
                 }
@@ -203,7 +205,7 @@ trait PreviewSession {
         owner: Option<Key>,
         input: TextInput<'_>,
         trace: &mut Trace,
-    ) -> Result<(), String>;
+    ) -> Result<(), TextFailure>;
     fn frame_report(&self, id: u64) -> Option<&str>;
     fn step(
         &mut self,
@@ -241,10 +243,14 @@ impl PreviewSession for SimSession<'_> {
         owner: Option<Key>,
         input: TextInput<'_>,
         trace: &mut Trace,
-    ) -> Result<(), String> {
+    ) -> Result<(), TextFailure> {
         match self {
-            SimSession::Settings(s) => s.text_for(now, owner, input, false, Some(trace)),
-            SimSession::Terminal(s) => s.text_for(now, owner, input, false, Some(trace)),
+            SimSession::Settings(s) => {
+                s.text_for_with_receipt(now, owner, input, false, Some(trace))
+            }
+            SimSession::Terminal(s) => {
+                s.text_for_with_receipt(now, owner, input, false, Some(trace))
+            }
         }
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
@@ -303,8 +309,8 @@ impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '
         owner: Option<Key>,
         input: TextInput<'_>,
         trace: &mut Trace,
-    ) -> Result<(), String> {
-        self.text_for(now, owner, input, false, Some(trace))
+    ) -> Result<(), TextFailure> {
+        self.text_for_with_receipt(now, owner, input, false, Some(trace))
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
         self.engine().style_source(key)
@@ -588,6 +594,7 @@ fn handle_connection(
     session: &mut impl PreviewSession,
     clock: &mut ClockController,
     trace: &mut Trace,
+    composition: &mut PreviewComposition,
     watcher: &mut FileWatcher,
 ) -> std::io::Result<()> {
     let _ = stream.set_nonblocking(false);
@@ -888,7 +895,10 @@ fn handle_connection(
         }
         ("POST", "/tick") => {
             let now = clock.sample_wall(Instant::now());
-            if let Err(err) = session.step(now, None, false, Some(trace)) {
+            if let Err(err) = composition
+                .finish(session, trace, now)
+                .and_then(|()| session.step(now, None, false, Some(trace)).map(|_| ()))
+            {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
             let json = session.state_json(clock.is_paused(), clock.rate());
@@ -926,7 +936,7 @@ fn handle_connection(
                     );
                 }
             };
-            if let Err(err) = session.text(now, owner, input, trace) {
+            if let Err(err) = composition.text(session, trace, now, owner, input) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
             let json = session.state_json(clock.is_paused(), clock.rate());
@@ -964,7 +974,7 @@ fn handle_connection(
                     );
                 }
             };
-            if let Err(err) = preview_input(session, trace, now, input, owner) {
+            if let Err(err) = composition.press_or_input(session, trace, now, input, owner) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
             let json = session.state_json(clock.is_paused(), clock.rate());
@@ -978,7 +988,9 @@ fn handle_connection(
         }
         ("POST", "/clock") => {
             let wall = Instant::now();
-            match handle_clock_op(&req.body, wall, clock, session, trace) {
+            match handle_clock_op(&req.body, wall, clock, session, trace)
+                .and_then(|()| composition.finish(session, trace, clock.now()))
+            {
                 Ok(()) => {
                     let json = session.state_json(clock.is_paused(), clock.rate());
                     write_http(
@@ -1013,30 +1025,104 @@ fn ime_query(query: &str) -> Result<(&str, Option<Key>), &'static str> {
     Ok((op, owner))
 }
 
-fn preview_input(
-    session: &mut impl PreviewSession,
-    trace: &mut Trace,
-    now: InstantMs,
-    input: RawInput,
-    owner: Option<Key>,
-) -> Result<(), String> {
-    let same_editor = match (input, owner) {
-        (RawInput::PointerDown { pos, .. }, Some(key)) => {
-            let tree = session.tree();
-            liuli::core::focus::hit_test_interactive(tree, pos)
-                .is_some_and(|slot| tree.nodes[usize::from(slot)].key == key)
+// The browser relinquishes its composition when it sends a press with an owner or a
+// blur cancellation. Keep only an undelivered cancellation. A rejected press must
+// never become a new press later, after the finger has already lifted.
+#[derive(Default)]
+struct PreviewComposition {
+    pending_cancel: Option<Key>,
+}
+
+impl PreviewComposition {
+    fn finish(
+        &mut self,
+        session: &mut impl PreviewSession,
+        trace: &mut Trace,
+        now: InstantMs,
+    ) -> Result<(), String> {
+        let Some(owner) = self.pending_cancel else {
+            return Ok(());
+        };
+        let result = session.text(now, Some(owner), TextInput::Cancel, trace);
+        if !matches!(&result, Err(error) if error.retry_for_owner) {
+            // An editor that lost focus also resolves the owner-guarded request.
+            self.pending_cancel = None;
         }
-        (_, Some(_)) => return Err("composition owner requires a pointer down".into()),
-        (_, None) => false,
-    };
-    if owner.is_some() && !same_editor {
-        session.text(now, owner, TextInput::Cancel, trace)?;
+        result.map_err(|error| error.message)
     }
-    session.step(now, Some(input), false, Some(trace))?;
-    if same_editor {
-        session.text(now, owner, TextInput::Cancel, trace)?;
+
+    fn text(
+        &mut self,
+        session: &mut impl PreviewSession,
+        trace: &mut Trace,
+        now: InstantMs,
+        owner: Option<Key>,
+        input: TextInput<'_>,
+    ) -> Result<(), String> {
+        let cancel_owner = owner.filter(|_| matches!(input, TextInput::Cancel));
+        if self.pending_cancel.is_some() && self.pending_cancel == cancel_owner {
+            return self.finish(session, trace, now);
+        }
+        let previous = self.finish(session, trace, now);
+        if self.pending_cancel.is_some() {
+            return previous;
+        }
+        let next = if cancel_owner.is_some() {
+            self.pending_cancel = cancel_owner;
+            self.finish(session, trace, now)
+        } else {
+            session
+                .text(now, owner, input, trace)
+                .map_err(|error| error.message)
+        };
+        previous.and(next)
     }
-    Ok(())
+
+    fn press_or_input(
+        &mut self,
+        session: &mut impl PreviewSession,
+        trace: &mut Trace,
+        now: InstantMs,
+        input: RawInput,
+        owner: Option<Key>,
+    ) -> Result<(), String> {
+        if owner.is_some() && !matches!(input, RawInput::PointerDown { .. }) {
+            return Err("composition owner requires a pointer down".into());
+        }
+        let previous = self.finish(session, trace, now);
+        let release =
+            input.is_cancel() || matches!(input, RawInput::PointerUp { .. } | RawInput::KeyUp(_));
+        if self.pending_cancel.is_some() && !release {
+            return previous;
+        }
+        let (RawInput::PointerDown { pos, .. }, Some(owner)) = (input, owner) else {
+            let step = session
+                .step(now, Some(input), false, Some(trace))
+                .map(|_| ());
+            return previous.and(step);
+        };
+        let tree = session.tree();
+        let same_editor = liuli::core::focus::hit_test_interactive(tree, pos)
+            .is_some_and(|slot| tree.nodes[usize::from(slot)].key == owner);
+        self.pending_cancel = Some(owner);
+        if same_editor {
+            // Native composition ends even if this physical press was rejected.
+            let press = session
+                .step(now, Some(input), false, Some(trace))
+                .map(|_| ());
+            let cancel = self.finish(session, trace, now);
+            previous.and(press).and(cancel)
+        } else {
+            let cancel = self.finish(session, trace, now);
+            if self.pending_cancel.is_some() {
+                return cancel;
+            }
+            let press = session
+                .step(now, Some(input), false, Some(trace))
+                .map(|_| ());
+            previous.and(cancel).and(press)
+        }
+    }
 }
 
 fn parse_frame_query(query: &str) -> Result<Option<u64>, String> {
