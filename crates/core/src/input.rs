@@ -16,9 +16,30 @@ pub enum PointerPhase {
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct PointerEvent {
     pub phase: PointerPhase,
+    /// Effective resolved `LayoutDir::Rtl` for the target node (`false` in LTR).
+    pub rtl: bool,
     pub local: Point,
     pub delta: Point,
     pub size: Size,
+}
+
+impl PointerEvent {
+    #[inline]
+    pub const fn new(phase: PointerPhase, local: Point, delta: Point, size: Size) -> Self {
+        Self {
+            phase,
+            rtl: false,
+            local,
+            delta,
+            size,
+        }
+    }
+
+    #[inline]
+    pub const fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
 }
 
 /// How single-pointer drags are arbitrated inside scroll containers.

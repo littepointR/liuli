@@ -80,14 +80,16 @@ pub fn reconcile_into<M: TextMeasurer>(
             let n = &candidate.nodes[c_idx];
             let old_slot = matched_from_old[c_idx];
             if crate::capacity::MAX_MODALS > 0 && n.kind == NodeKind::Modal {
+                let new_scrim = n.has_active_scrim();
                 let scrim_changed = if old_slot != NO_MAP {
                     let old_n = &active.nodes[usize::from(old_slot)];
-                    (old_n.props.overlay_alpha != n.props.overlay_alpha
-                        || old_n.props.overlay_color != n.props.overlay_color
-                        || old_n.visible_rect.is_empty() != n.visible_rect.is_empty())
-                        && (old_n.props.overlay_alpha > 0 || n.props.overlay_alpha > 0)
+                    let old_scrim = old_n.has_active_scrim();
+                    old_scrim != new_scrim
+                        || (new_scrim
+                            && (old_n.props.overlay_alpha != n.props.overlay_alpha
+                                || old_n.props.overlay_color != n.props.overlay_color))
                 } else {
-                    n.props.overlay_alpha > 0 && !n.visible_rect.is_empty()
+                    new_scrim
                 };
                 if scrim_changed {
                     damage.mark_full_screen(screen);
@@ -116,14 +118,19 @@ pub fn reconcile_into<M: TextMeasurer>(
                 let o_idx = usize::from(old_slot);
                 let old_n = &active.nodes[o_idx];
                 if old_n.content_height != n.content_height || old_n.scroll_y != n.scroll_y {
-                    let prev_sb = old_n
-                        .scroll_thumb_rect(active.part_styles.get(o_idx))
-                        .unwrap_or(Rect::ZERO)
-                        .intersect(old_n.clip_rect);
-                    let next_sb = n
-                        .scroll_thumb_rect(candidate.part_styles.get(c_idx))
-                        .unwrap_or(Rect::ZERO)
-                        .intersect(n.clip_rect);
+                    let prev_sb = active.projected_rect(
+                        u16::from(old_slot),
+                        old_n
+                            .scroll_thumb_rect(active.part_styles.get(o_idx))
+                            .unwrap_or(Rect::ZERO)
+                            .intersect(old_n.clip_rect),
+                    );
+                    let next_sb = candidate.projected_rect(
+                        c_idx as u16,
+                        n.scroll_thumb_rect(candidate.part_styles.get(c_idx))
+                            .unwrap_or(Rect::ZERO)
+                            .intersect(n.clip_rect),
+                    );
                     if prev_sb != next_sb {
                         #[cfg(feature = "interactions")]
                         let (ps, ns) = (
@@ -246,11 +253,7 @@ fn reconcile_prepare<M: TextMeasurer>(
             deleted_parent_dirty.set(old_p);
         }
         damage.add(active.projected_style_bounds(old_idx), screen);
-        if crate::capacity::MAX_MODALS > 0
-            && old.kind == NodeKind::Modal
-            && old.props.overlay_alpha > 0
-            && !old.visible_rect.is_empty()
-        {
+        if old.has_active_scrim() {
             damage.mark_full_screen(screen);
         }
         anims.cancel_for_key(old.key);
@@ -517,6 +520,28 @@ fn reconcile_prepare<M: TextMeasurer>(
                     || (node.kind == NodeKind::Custom
                         && part_changed
                         && old_part.metrics() != new_part.metrics())))
+            || {
+                #[cfg(feature = "layers")]
+                let layer_diff = old_effect
+                    .layer
+                    .map_or((1000, crate::effects::Projection(0)), |l| {
+                        (l.scale_permille, l.projection)
+                    })
+                    != new_effect
+                        .layer
+                        .map_or((1000, crate::effects::Projection(0)), |l| {
+                            (l.scale_permille, l.projection)
+                        });
+                #[cfg(not(feature = "layers"))]
+                let layer_diff = false;
+                #[cfg(feature = "surfaces")]
+                let reveal_diff = old_effect.reveal.is_some() != new_effect.reveal.is_some();
+                #[cfg(not(feature = "surfaces"))]
+                let reveal_diff = false;
+                let comp_diff = (crate::capacity::MASKS || cfg!(feature = "surfaces"))
+                    && old_effect.composition != new_effect.composition;
+                layer_diff || comp_diff || reveal_diff
+            }
             || (matches!(
                 node.kind,
                 NodeKind::Toggle | NodeKind::Slider | NodeKind::ProgressBar
@@ -725,7 +750,7 @@ fn reconcile_prepare<M: TextMeasurer>(
         let cap_lost = captured_slot == Some(old_slot as u16)
             && !candidate.is_effectively_enabled_and_visible(c_idx as u16);
 
-        let focus_ink_changed = op.focus_ring_raw != np.focus_ring_raw
+        let focus_ink_changed = (op.focus_ring_raw & 0x7F) != (np.focus_ring_raw & 0x7F)
             || op.focusable() != np.focusable()
             || op.geometry != np.geometry
             || op.radius != np.radius

@@ -2468,6 +2468,7 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
     let _ = sd.handle_pointer(
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(10, 10),
             delta: Point::new(8, 0),
             size: Size::new(160, 32),
@@ -2477,6 +2478,7 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
     let _ = sd.handle_pointer(
         PointerEvent {
             phase: PointerPhase::Move,
+            rtl: false,
             local: Point::new(34, 10),
             delta: Point::new(32, 0),
             size: Size::new(160, 32),
@@ -2487,6 +2489,7 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
     let (dismissed, _) = sd.handle_pointer(
         PointerEvent {
             phase: PointerPhase::Up,
+            rtl: false,
             local: Point::new(34, 10),
             delta: Point::new(32, 0),
             size: Size::new(160, 32),
@@ -3184,6 +3187,7 @@ fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
         Size::new(160, 64),
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(x_7, 48),
             delta: Point::zero(),
             size: Size::new(160, 64),
@@ -3195,6 +3199,7 @@ fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
         Size::new(160, 64),
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(x_back, 48),
             delta: Point::zero(),
             size: Size::new(160, 64),

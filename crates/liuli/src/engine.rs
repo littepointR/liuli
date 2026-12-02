@@ -1046,8 +1046,20 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             }
         };
 
+        let screen = self.screen;
+        let same_modal = !page_switched && active_tree.modal_key() == cand_tree.modal_key();
+
         let mut requested_focus = None;
         if A::ADAPTIVE_LAYOUT {
+            sync_cand_scroll_offsets::<A>(
+                &mut self.model,
+                &mut self.scroll,
+                cand_tree,
+                same_modal,
+                outcome.revealed_tab_bars,
+                screen,
+                &mut self.storage.cand_damage,
+            );
             let measurer = FontsOnlyMeasure(&self.fonts);
             let mut layout = liuli_core::view::LayoutContext {
                 now,
@@ -1075,36 +1087,15 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
 
         // Apply animated offsets to the candidate viewport so paint, hit testing and the
         // next drag all see the same origin. Publish its bounds only after a successful commit.
-        let mut occ_mask = cand_tree.occupied_mask;
-        while let Some(idx) = occ_mask.pop_first() {
-            let node = &cand_tree.nodes[idx];
-            if let Some(limit) = node.scroll_limit()
-                && !page_switched
-                && active_tree.modal_key() == cand_tree.modal_key()
-                && !outcome.revealed_tab_bars.get(idx)
-                && let Some((controller, origin)) =
-                    self.scroll
-                        .controller::<A>(&mut self.model, node.id(idx as u16), node.key)
-            {
-                let b = i32::from(controller.bounce_px);
-                let offset = controller
-                    .offset()
-                    .saturating_add(origin)
-                    .clamp(-b, limit.saturating_add(b));
-                if offset != node.scroll_y {
-                    self.storage
-                        .cand_damage
-                        .add(cand_tree.screen_visible_rect(idx as u16), self.screen);
-                    cand_tree.nodes[idx].scroll_y = offset;
-                    relayout_scroll_subtree_with_damage(
-                        cand_tree,
-                        idx as u16,
-                        self.screen,
-                        &mut self.storage.cand_damage,
-                    );
-                }
-            }
-        }
+        sync_cand_scroll_offsets::<A>(
+            &mut self.model,
+            &mut self.scroll,
+            cand_tree,
+            same_modal,
+            outcome.revealed_tab_bars,
+            screen,
+            &mut self.storage.cand_damage,
+        );
 
         let was_modal = active_tree.modal.is_some();
         let is_modal = cand_tree.modal.is_some();
@@ -1746,6 +1737,89 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         Ok(true)
     }
+    fn commit_view_preserving_cand_damage(&mut self, now: InstantMs) -> Result<(), BuildError> {
+        let prev = self.storage.cand_damage.clone();
+        match self.commit_view_inner(now) {
+            Ok(()) => {
+                for &r in prev.as_slice() {
+                    self.storage.damage.add(r, self.screen);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                self.storage.cand_damage = prev;
+                Err(err)
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn dispatch_wheel(
+        &mut self,
+        pos: liuli_core::geometry::Point,
+        delta: liuli_core::geometry::Point,
+        now: InstantMs,
+    ) -> Result<bool, TransactionError<RawInput>> {
+        if !self.input_profile.pointer {
+            return Ok(false);
+        }
+        let active_t_idx = self.storage.active_tree_idx as usize;
+        if !self.input_profile.focus_nav {
+            self.storage
+                .focus
+                .prune_invalid_without_alloc(&self.storage.trees[active_t_idx]);
+        }
+        let Some((scroll_slot, step_delta)) = liuli_core::focus::find_wheel_scroll_target(
+            &self.storage.trees[active_t_idx],
+            pos,
+            delta,
+        ) else {
+            return Ok(false);
+        };
+        let mut tx = self.capture_fast_path_tx();
+        self.storage.cand_damage.clear();
+        let _ = self.scroll.take_pending_view();
+        let (prev_off, key, new_off) = {
+            let snode = &self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)];
+            let sid = snode.id(scroll_slot);
+            let new_off = self
+                .scroll
+                .wheel::<A>(&mut self.model, sid, snode, step_delta, now);
+            (snode.scroll_y, snode.key, new_off)
+        };
+        let mut rebuild = self.scroll.take_pending_view();
+        if new_off != prev_off {
+            tx.scroll_log.record(scroll_slot, prev_off);
+            self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)].scroll_y = new_off;
+            relayout_scroll_subtree_with_damage(
+                &mut self.storage.trees[active_t_idx],
+                scroll_slot,
+                self.screen,
+                &mut self.storage.cand_damage,
+            );
+            let vis = self.storage.trees[active_t_idx].screen_visible_rect(scroll_slot);
+            self.storage.cand_damage.add(vis, self.screen);
+            if let Some(msg) = A::on_scroll(&self.model, key, new_off) {
+                rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+            }
+        }
+        if rebuild {
+            if let Err(err) = self.commit_view_preserving_cand_damage(now) {
+                if new_off != prev_off && self.commit_commands(true, Some(now)).is_err() {
+                    self.rollback_fast_path(tx);
+                }
+                return Err(TransactionError::Build(err));
+            }
+        } else if new_off != prev_off {
+            if let Err(err) = self.commit_commands(true, Some(now)) {
+                self.rollback_fast_path(tx);
+                return Err(TransactionError::Build(err));
+            }
+        }
+        Ok(true)
+    }
+
+    #[inline]
     pub fn try_dispatch(
         &mut self,
         input: RawInput,
@@ -1774,71 +1848,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         let active_t_idx = self.storage.active_tree_idx as usize;
         if let RawInput::PointerWheel { pos, delta } = input {
-            if !self.input_profile.pointer {
-                return Ok(false);
-            }
-            if !self.input_profile.focus_nav {
-                self.storage
-                    .focus
-                    .prune_invalid_without_alloc(&self.storage.trees[active_t_idx]);
-            }
-            let Some((scroll_slot, step_delta)) = liuli_core::focus::find_wheel_scroll_target(
-                &self.storage.trees[active_t_idx],
-                pos,
-                delta,
-            ) else {
-                return Ok(false);
-            };
-            let tx = self.capture_fast_path_tx();
-            self.storage.cand_damage.clear();
-            let _ = self.scroll.take_pending_view();
-            let (scroll_id, prev_off, key, new_off) = {
-                let snode = &self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)];
-                let sid = snode.id(scroll_slot);
-                let new_off = self
-                    .scroll
-                    .wheel::<A>(&mut self.model, sid, snode, step_delta, now);
-                (sid, snode.scroll_y, snode.key, new_off)
-            };
-            let _ = scroll_id;
-            let mut rebuild = self.scroll.take_pending_view();
-            if new_off != prev_off {
-                self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)].scroll_y = new_off;
-                relayout_scroll_subtree_with_damage(
-                    &mut self.storage.trees[active_t_idx],
-                    scroll_slot,
-                    self.screen,
-                    &mut self.storage.cand_damage,
-                );
-                let vis = self.storage.trees[active_t_idx].screen_visible_rect(scroll_slot);
-                self.storage.cand_damage.add(vis, self.screen);
-                if let Some(msg) = A::on_scroll(&self.model, key, new_off) {
-                    rebuild |= A::update(&mut self.model, msg, now) == Change::View;
-                }
-            }
-            if rebuild {
-                self.flush_cand_damage();
-                if let Err(err) = self.commit_view_inner(now) {
-                    self.rollback_fast_path(tx);
-                    return Err(TransactionError::Build(err));
-                }
-            } else if new_off != prev_off {
-                if let Err(err) = self.commit_commands(true, Some(now)) {
-                    self.rollback_fast_path(tx);
-                    return Err(TransactionError::Build(err));
-                }
-            }
-            return Ok(true);
+            return self.dispatch_wheel(pos, delta, now);
         }
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         {
             use liuli_enhanced::gestures::Delivery;
             let tree = self.storage.active_tree();
             let owner = match input {
-                RawInput::PointerDown { pos, .. } => liuli_core::focus::active_scope_root(tree)
-                    .and_then(|scope| {
-                        let mut slot = liuli_core::focus::hit_test_in_scope(tree, scope, pos)?;
-                        loop {
+                RawInput::PointerDown { pos, .. } => {
+                    liuli_core::focus::hit_test_pointer_with_scope(tree, pos).and_then(
+                        |(scope, mut slot)| loop {
                             let n = &tree.nodes[slot as usize];
                             if A::accepts_transform(&self.model, n.key) {
                                 return Some(n.id(slot));
@@ -1846,9 +1865,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             if slot == scope {
                                 return None;
                             }
-                            slot = n.parent.get_u16()?;
-                        }
-                    }),
+                            slot = tree.visual_parent_slot(slot)?;
+                        },
+                    )
+                }
                 _ => None,
             };
             let cancel_active_for_pair = |this: &mut Self,
@@ -1860,6 +1880,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         return Ok(());
                     }
                     let mut tx = this.capture_fast_path_tx();
+                    this.storage.cand_damage.clear();
                     let mut cancel_ev = None;
                     if let Some(active_id) = this.storage.pointer.active_id() {
                         let (_, _, ev) = dispatch_input_with_profile(
@@ -1876,7 +1897,6 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         cancel_ev = ev;
                     }
                     this.scroll.stop::<A>(&mut this.model);
-                    this.storage.cand_damage.clear();
                     this.storage.pointer.clear(
                         &mut this.storage.trees[active_t_idx],
                         &mut this.storage.cand_damage,
@@ -2008,8 +2028,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 if !node.occupied {
                     continue;
                 }
-                let interrupt =
-                    interrupt_at.is_some_and(|slot| cur_tree.is_descendant_of(slot, idx as u16));
+                let interrupt = interrupt_at
+                    .is_some_and(|slot| cur_tree.is_visual_descendant_of(slot, idx as u16));
                 if (tx
                     .scroll_log
                     .prev_of(idx)
@@ -2159,7 +2179,6 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         {
             self.last_content_focus = Some(k);
         }
-
         let mut grab_rebuild = false;
         if liuli_core::capacity::MAX_ANIMATIONS != 0
             && let RawInput::PointerDown { id, .. } = input
@@ -2175,7 +2194,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             let screen = self.screen;
             A::animations(&mut self.model, &mut |anim_key, animation| {
                 if let Some(anim_s) = tree_ref.find_slot_by_key(anim_key)
-                    && tree_ref.is_descendant_of(hit_s, anim_s)
+                    && tree_ref.is_visual_descendant_of(hit_s, anim_s)
                     && animation.grab(now)
                 {
                     if A::animation_paints_only(anim_key) {
@@ -2192,8 +2211,6 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         } else {
             action
         };
-        let mut had_local_damage = !self.storage.cand_damage.is_empty();
-
         let local_back = effective_action
             .filter(|act| {
                 input == RawInput::Back
@@ -2212,6 +2229,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 }
                 A::local_back(&self.model, None)
             });
+        let mut had_local_damage = !self.storage.cand_damage.is_empty();
         let consumed = consumed || local_back.is_some();
         let message = local_back
             .or_else(|| effective_action.and_then(|act| A::on_action(&self.model, act)))
@@ -2319,10 +2337,27 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 }
             }
         }
+        #[cfg(liuli_repeat)]
+        if saved_repeat.source == RepeatSource::Key
+            && saved_repeat.hold_key == HoldKey::Activate
+            && !matches!(input, RawInput::KeyUp(HoldKey::Activate))
+            && (self.storage.repeat.source != RepeatSource::Key
+                || self.storage.repeat.target_id != saved_repeat.target_id)
+            && self.storage.trees[active_t_idx].is_id_valid(saved_repeat.target_id)
+        {
+            let slot = saved_repeat.target_id.slot();
+            if self.storage.trees[active_t_idx].nodes[slot as usize].pressed {
+                self.storage.trees[active_t_idx].nodes[slot as usize].pressed = false;
+                self.storage.cand_damage.add(
+                    self.storage.trees[active_t_idx].screen_visible_rect(slot),
+                    self.screen,
+                );
+                had_local_damage = true;
+            }
+        }
         if rebuild {
             self.sync_toggle_anim_rects(active_t_idx);
-            self.flush_cand_damage();
-            if let Err(err) = self.commit_view_inner(now) {
+            if let Err(err) = self.commit_view_preserving_cand_damage(now) {
                 if had_local_damage {
                     if self.commit_commands(true, Some(now)).is_err() {
                         self.rollback_fast_path(tx);
@@ -2371,6 +2406,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         Ok(consumed)
     }
 
+    #[inline]
     pub fn dispatch(
         &mut self,
         input: RawInput,
@@ -2514,6 +2550,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                                 &mut self.storage.trees[active_t_idx],
                                 slot,
                                 delta,
+                                self.input_profile.wrap_ranged_at_bounds,
                                 &mut self.storage.cand_damage,
                                 self.screen,
                             );
@@ -2534,10 +2571,17 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             && let Some(msg) = A::on_action(&self.model, act)
                             && A::update(&mut self.model, msg, now) == Change::View
                         {
-                            self.flush_cand_damage();
-                            match self.commit_view_inner(now) {
+                            let was_empty = self.storage.cand_damage.is_empty();
+                            match self.commit_view_preserving_cand_damage(now) {
                                 Ok(()) => any_change = true,
                                 Err(err) => {
+                                    if !was_empty && self.commit_commands(true, Some(now)).is_err()
+                                    {
+                                        self.storage.trees[active_t_idx].nodes[slot as usize]
+                                            .props
+                                            .value = prev_val;
+                                        self.storage.repeat = prev_repeat;
+                                    }
                                     if build_err.is_none() {
                                         build_err = Some(err);
                                     }
@@ -2572,8 +2616,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     let mut view_dirty = false;
                     let mut hold_cancel: Option<(Key, liuli_core::input::PointerEvent)> = None;
                     if is_hold {
-                        if self.storage.repeat.source == RepeatSource::Pointer {
-                            let prev_pointer = *self.storage.pointer_state();
+                        let is_ptr = self.storage.repeat.source == RepeatSource::Pointer;
+                        let prev_pointer = *self.storage.pointer_state();
+                        if is_ptr {
                             hold_cancel = match prev_pointer.capture {
                                 CaptureKind::CustomPointer { id, start_pos } => {
                                     build_pointer_cancel_event(
@@ -2584,25 +2629,32 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                                 }
                                 _ => None,
                             };
-                            self.storage.cand_damage.clear();
-                            let vis = self.storage.trees[active_t_idx]
-                                .screen_visible_rect(target_slot as u16);
-                            self.storage.trees[active_t_idx].nodes[target_slot].pressed = false;
+                        }
+                        self.storage.cand_damage.clear();
+                        let vis = self.storage.trees[active_t_idx]
+                            .screen_visible_rect(target_slot as u16);
+                        let was_pressed =
+                            self.storage.trees[active_t_idx].nodes[target_slot].pressed;
+                        self.storage.trees[active_t_idx].nodes[target_slot].pressed = false;
+                        if is_ptr || was_pressed {
                             self.storage.cand_damage.add(vis, self.screen);
-                            #[cfg(liuli_pointer)]
-                            {
-                                self.storage.pointer.capture = CaptureKind::None;
-                            }
-                            self.storage.repeat.clear();
+                        }
+                        #[cfg(liuli_pointer)]
+                        if is_ptr {
+                            self.storage.pointer.capture = CaptureKind::None;
+                        }
+                        self.storage.repeat.clear();
+                        if is_ptr || was_pressed {
                             if let Err(err) = self.commit_commands(true, Some(now)) {
-                                self.storage.trees[active_t_idx].nodes[target_slot].pressed = true;
-                                self.storage.set_pointer(prev_pointer);
+                                self.storage.trees[active_t_idx].nodes[target_slot].pressed =
+                                    was_pressed;
+                                if is_ptr {
+                                    self.storage.set_pointer(prev_pointer);
+                                }
                                 self.storage.set_repeat(prev_repeat);
                                 return Err(TransactionError::Build(err));
                             }
                             any_change = true;
-                        } else {
-                            self.storage.repeat.clear();
                         }
                     }
                     if let Some((ck, cev)) = hold_cancel
@@ -3013,6 +3065,40 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let (status, mut m) = step_res?;
         self.record_present_metrics(status, &mut m);
         Ok(status)
+    }
+}
+
+fn sync_cand_scroll_offsets<A: App>(
+    model: &mut A::Model,
+    scroll: &mut crate::scroll::TouchScroll,
+    cand_tree: &mut RetainedTree,
+    same_modal: bool,
+    revealed_tab_bars: liuli_core::capacity::NodeMask,
+    screen: Rect,
+    cand_dmg: &mut DamageSet,
+) {
+    if !same_modal {
+        return;
+    }
+    let mut occ_mask = cand_tree.occupied_mask;
+    while let Some(idx) = occ_mask.pop_first() {
+        let node = &cand_tree.nodes[idx];
+        if let Some(limit) = node.scroll_limit()
+            && !revealed_tab_bars.get(idx)
+            && let Some((controller, origin)) =
+                scroll.controller::<A>(model, node.id(idx as u16), node.key)
+        {
+            let b = i32::from(controller.bounce_px);
+            let offset = controller
+                .offset()
+                .saturating_add(origin)
+                .clamp(-b, limit.saturating_add(b));
+            if offset != node.scroll_y {
+                cand_dmg.add(cand_tree.screen_visible_rect(idx as u16), screen);
+                cand_tree.nodes[idx].scroll_y = offset;
+                relayout_scroll_subtree_with_damage(cand_tree, idx as u16, screen, cand_dmg);
+            }
+        }
     }
 }
 

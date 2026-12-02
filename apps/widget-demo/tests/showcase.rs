@@ -2360,6 +2360,7 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
                     app.engine().model(),
                     PointerEvent {
                         phase: PointerPhase::Down,
+                        rtl: false,
                         local: pt,
                         delta: Point::zero(),
                         size: r103.size(),

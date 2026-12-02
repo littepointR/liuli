@@ -699,8 +699,12 @@ impl Mask {
                 center_y_permille,
                 radius_px,
             } => {
-                let cx = rect.x + (i64::from(rect.w) * i64::from(center_x_permille) / 1000) as i32;
-                let cy = rect.y + (i64::from(rect.h) * i64::from(center_y_permille) / 1000) as i32;
+                let cx =
+                    (i64::from(rect.x) + i64::from(rect.w) * i64::from(center_x_permille) / 1000)
+                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                let cy =
+                    (i64::from(rect.y) + i64::from(rect.h) * i64::from(center_y_permille) / 1000)
+                        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
                 circular_reveal_coverage(Point::new(cx, cy), radius_px, p)
             }
             #[cfg(not(feature = "surfaces"))]
@@ -964,10 +968,10 @@ pub fn eval_gradient_border_silhouette(
     if eff_a == 0 {
         return None;
     }
-    let dw = (rect.w as i32 - 1).max(1);
-    let dh = (rect.h as i32 - 1).max(1);
-    let lx = p.x - rect.x;
-    let ly = p.y - rect.y;
+    let dw = (i64::from(rect.w) - 1).max(1);
+    let dh = (i64::from(rect.h) - 1).max(1);
+    let lx = i64::from(p.x) - i64::from(rect.x);
+    let ly = i64::from(p.y) - i64::from(rect.y);
     let t = match direction {
         crate::paint::GRADIENT_VERTICAL => ((ly * 256) / dh).clamp(0, 256) as u32,
         crate::paint::GRADIENT_DIAGONAL => {

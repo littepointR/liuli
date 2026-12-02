@@ -411,7 +411,11 @@ impl TouchScroll {
             self.stop::<A>(model);
         }
         if !A::NESTED_SCROLL {
-            return prev_off.saturating_add(step_delta).clamp(0, limit);
+            let next = prev_off.saturating_add(step_delta).clamp(0, limit);
+            if let Some(controller) = A::scroll_controller(model, node.key) {
+                controller.set_offset(next);
+            }
+            return next;
         }
         let (axis, viewport_extent, content_extent) = Self::scroll_metrics(node);
         let (raw_consumed, pre_chg) =

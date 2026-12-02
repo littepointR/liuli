@@ -957,7 +957,7 @@ impl RetainedTree {
 
     /// Parent slot for spatial projection, clipping, and scroll transforms (`None` at portaled `Modal` boundaries).
     #[inline]
-    pub(crate) fn visual_parent_slot(&self, slot: u16) -> Option<u16> {
+    pub fn visual_parent_slot(&self, slot: u16) -> Option<u16> {
         let n = &self.nodes[usize::from(slot)];
         if crate::node::HAS_OVERLAY_POOL && n.kind == crate::view::NodeKind::Modal {
             None
@@ -1072,12 +1072,8 @@ impl RetainedTree {
     }
     fn subtree_pressed(&self, ancestor: u16, mut mask: crate::capacity::NodeMask) -> bool {
         while let Some(idx) = mask.pop_first() {
-            let mut cur = Some(idx as u16);
-            while let Some(s) = cur {
-                if s == ancestor {
-                    return true;
-                }
-                cur = self.nodes[usize::from(s)].parent.get_u16();
+            if self.is_visual_descendant_of(idx as u16, ancestor) {
+                return true;
             }
         }
         false

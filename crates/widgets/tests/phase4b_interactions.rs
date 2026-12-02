@@ -176,6 +176,7 @@ fn swipe_dismiss_direction_rtl_and_reveal_actions() {
     let _ = s.handle_pointer(
         PointerEvent {
             phase: PointerPhase::Move,
+            rtl: false,
             local: Point::new(20, 20),
             delta: Point::new(-80, 0),
             size: Size::new(200, 48),
@@ -190,6 +191,7 @@ fn swipe_dismiss_direction_rtl_and_reveal_actions() {
     let (ltr_dismissed, _) = s.handle_pointer(
         PointerEvent {
             phase: PointerPhase::Up,
+            rtl: false,
             local: Point::new(20, 20),
             delta: Point::new(-80, 0),
             size: Size::new(200, 48),
@@ -207,6 +209,7 @@ fn swipe_dismiss_direction_rtl_and_reveal_actions() {
     let _ = s_rtl.handle_pointer(
         PointerEvent {
             phase: PointerPhase::Move,
+            rtl: false,
             local: Point::new(20, 20),
             delta: Point::new(-80, 0),
             size: Size::new(200, 48),
@@ -221,6 +224,7 @@ fn swipe_dismiss_direction_rtl_and_reveal_actions() {
     let (rtl_dismissed, _) = s_rtl.handle_pointer(
         PointerEvent {
             phase: PointerPhase::Up,
+            rtl: false,
             local: Point::new(20, 20),
             delta: Point::new(-80, 0),
             size: Size::new(200, 48),
@@ -689,6 +693,7 @@ fn ime_controller_nav_rotary_labels_and_measured_textbox() {
         &DEFAULT_PINYIN_DICT,
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: q_mid,
             delta: Point::zero(),
             size: Size::new(240, 136),
@@ -698,6 +703,7 @@ fn ime_controller_nav_rotary_labels_and_measured_textbox() {
         &DEFAULT_PINYIN_DICT,
         PointerEvent {
             phase: PointerPhase::Up,
+            rtl: false,
             local: q_mid,
             delta: Point::zero(),
             size: Size::new(240, 136),
@@ -708,6 +714,7 @@ fn ime_controller_nav_rotary_labels_and_measured_textbox() {
     assert!(ctl.on_textbox_pointer(
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(4, 10),
             delta: Point::zero(),
             size: Size::new(200, 24),
@@ -763,6 +770,7 @@ fn ime_controller_nav_rotary_labels_and_measured_textbox() {
         &mut ed,
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(8 + full_w, 12),
             delta: Point::zero(),
             size: Size::new(240, 28),
@@ -861,6 +869,7 @@ fn roller_multiline_and_exact_cell_hit_testing() {
         Size::new(180, 60),
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(6 + w_a, 10),
             delta: Point::zero(),
             size: Size::new(180, 60),
@@ -877,6 +886,7 @@ fn roller_multiline_and_exact_cell_hit_testing() {
             Size::new(120, 28),
             PointerEvent {
                 phase: PointerPhase::Down,
+                rtl: false,
                 local: Point::new(27, 14),
                 delta: Point::zero(),
                 size: Size::new(120, 28),
@@ -888,6 +898,7 @@ fn roller_multiline_and_exact_cell_hit_testing() {
         Size::new(120, 28),
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(10, 14),
             delta: Point::zero(),
             size: Size::new(120, 28),
@@ -901,6 +912,7 @@ fn roller_multiline_and_exact_cell_hit_testing() {
             Size::new(120, 28),
             PointerEvent {
                 phase: PointerPhase::Down,
+                rtl: false,
                 local: Point::new(8, 14),
                 delta: Point::zero(),
                 size: Size::new(120, 28),
@@ -913,6 +925,7 @@ fn roller_multiline_and_exact_cell_hit_testing() {
         Size::new(120, 28),
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(65, 14),
             delta: Point::zero(),
             size: Size::new(120, 28),
@@ -927,6 +940,7 @@ fn roller_multiline_and_exact_cell_hit_testing() {
             Size::new(140, 24),
             PointerEvent {
                 phase: PointerPhase::Down,
+                rtl: false,
                 local: Point::new(18, 12),
                 delta: Point::zero(),
                 size: Size::new(140, 24),
@@ -938,6 +952,7 @@ fn roller_multiline_and_exact_cell_hit_testing() {
         Size::new(140, 24),
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(25, 12),
             delta: Point::zero(),
             size: Size::new(140, 24),

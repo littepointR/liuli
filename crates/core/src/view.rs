@@ -1126,9 +1126,6 @@ impl FocusRingStyle {
         self
     }
     pub const fn to_raw(self) -> u8 {
-        if self.enabled && self.width == 2 && self.offset == 2 && self.rounded {
-            return 0;
-        }
         let w = if self.width < 1 {
             1
         } else if self.width > 3 {
@@ -1137,23 +1134,19 @@ impl FocusRingStyle {
             self.width
         };
         let o = if self.offset > 7 { 7 } else { self.offset };
-        0x80 | (self.enabled as u8)
-            | (w << 1)
-            | ((o & 3) << 3)
-            | ((o & 4) << 4)
-            | ((self.rounded as u8) << 5)
+        let packed = (self.enabled as u8) | (w << 1) | (o << 3) | ((self.rounded as u8) << 6);
+        packed ^ 0x55
     }
 
     #[inline]
     pub const fn from_raw(raw: u8) -> Self {
-        if raw == 0 {
-            return Self::DEFAULT;
-        }
+        let r = (raw & 0x7F) ^ 0x55;
+        let w = (r >> 1) & 0x03;
         Self {
-            enabled: (raw & 0x01) != 0,
-            width: (raw >> 1) & 0x03,
-            offset: ((raw >> 3) & 3) | ((raw >> 4) & 4),
-            rounded: (raw & 0x20) != 0,
+            enabled: (r & 0x01) != 0,
+            width: if w == 0 { 1 } else { w },
+            offset: (r >> 3) & 0x07,
+            rounded: (r & 0x40) != 0,
         }
     }
 
@@ -1334,6 +1327,7 @@ pub struct NodeProps {
     pub stay_editing_on_activate: bool,
     pub active_segment: Option<u8>,
     pub reduced_motion: bool,
+    pub mirror_rtl_actions: bool,
     pub paint_mode: PaintMode,
     pub stack_align: StackAlign,
     pub justify: Justify,
@@ -1418,6 +1412,7 @@ impl NodeProps {
             stay_editing_on_activate: false,
             active_segment: None,
             reduced_motion: false,
+            mirror_rtl_actions: false,
             paint_mode: PaintMode::Default,
             stack_align: StackAlign::TopStart,
             justify: Justify::Start,
@@ -1758,6 +1753,13 @@ impl NodeProps {
         self
     }
 
+    /// Mirror directional `Left`/`Right` and multi-segment step actions in `focus` when inherited RTL is active.
+    #[inline]
+    pub const fn mirror_rtl_actions(mut self, enabled: bool) -> Self {
+        self.mirror_rtl_actions = enabled;
+        self
+    }
+
     /// Apply an open [`InputSpec`] role preset (`focusable`, `clickable`, `editable`, `repeatable`,
     /// `long_press`, `swipeable`, `pointer_capture`, `segments`, and `nav_2d`) in one declaration.
     #[inline]
@@ -1967,9 +1969,17 @@ impl StoredProps {
     };
 
     pub fn from_props(p: NodeProps) -> Self {
-        Self::pack(&p, false, false, false)
+        let kind = if p.grid_cols > 0 {
+            NodeKind::Grid
+        } else if p.series > 0 && !p.editable {
+            NodeKind::Sparkline
+        } else {
+            NodeKind::Custom
+        };
+        Self::pack(&p, kind, false, false)
     }
-    fn pack(p: &NodeProps, scroll_view: bool, inherited_mono: bool, inherited_rtl: bool) -> Self {
+    fn pack(p: &NodeProps, kind: NodeKind, inherited_mono: bool, inherited_rtl: bool) -> Self {
+        let scroll_view = kind.is_scroll_view();
         let mut flags = if p.motion_state == MotionState::None {
             0
         } else {
@@ -2077,7 +2087,7 @@ impl StoredProps {
             align_raw,
             border_width: p.border_width,
             radius: p.radius,
-            focus_ring_raw: p.focus_ring.to_raw(),
+            focus_ring_raw: (p.focus_ring.to_raw() & 0x7F) | (u8::from(p.reduced_motion) << 7),
             press_feedback_raw,
             #[cfg(any(feature = "overlays", feature = "surfaces", feature = "interactions"))]
             mode_flags,
@@ -2117,15 +2127,19 @@ impl StoredProps {
             max: p.max,
             step: p.step,
             icon: p.icon,
-            series: if p.grid_cols > 0 {
-                p.grid_cols
-            } else if p.series > 0 {
-                p.series
-            } else {
-                (u8::from(p.stay_editing_on_activate) << 7)
-                    | (u8::from(p.reduced_motion) << 5)
-                    | p.active_segment
-                        .map_or(0, |seg| 0x40 | (seg.min(15) & 0x0F))
+            series: match kind {
+                NodeKind::Sparkline => p.series,
+                NodeKind::Grid | NodeKind::TabBar => p.grid_cols,
+                _ if p.stay_editing_on_activate
+                    || p.active_segment.is_some()
+                    || p.mirror_rtl_actions =>
+                {
+                    0x20 | (u8::from(p.stay_editing_on_activate) << 7)
+                        | (u8::from(p.mirror_rtl_actions) << 4)
+                        | p.active_segment
+                            .map_or(0, |seg| 0x40 | (seg.min(15) & 0x0F))
+                }
+                _ => p.series,
             },
             theme_id: p.theme_id,
             flags,
@@ -2155,12 +2169,12 @@ impl StoredProps {
 
     #[inline]
     pub const fn stay_editing_on_activate(&self) -> bool {
-        self.editable() && (self.series & 0x80) != 0
+        self.editable() && (self.series & 0x20) != 0 && (self.series & 0x80) != 0
     }
 
     #[inline]
     pub const fn active_segment(&self) -> Option<u8> {
-        if self.editable() && (self.series & 0x40) != 0 {
+        if self.editable() && (self.series & 0x60) == 0x60 {
             Some(self.series & 0x0F)
         } else {
             None
@@ -2168,8 +2182,13 @@ impl StoredProps {
     }
 
     #[inline]
+    pub const fn mirror_rtl_actions(&self) -> bool {
+        self.editable() && (self.series & 0x30) == 0x30
+    }
+
+    #[inline]
     pub const fn reduced_motion(&self) -> bool {
-        (self.series & 0x20) != 0
+        (self.focus_ring_raw & 0x80) != 0
     }
 
     #[inline]
@@ -2341,7 +2360,8 @@ impl StoredProps {
     #[inline]
     pub const fn anim_easing(&self) -> Easing {
         Easing::from_id(
-            ((self.ext_flags >> 12) as u8) << 1 | ((self.flags & FLAG_EASE_OUT_CUBIC) != 0) as u8,
+            (((self.ext_flags >> 12) & 0x07) as u8) << 1
+                | ((self.flags & FLAG_EASE_OUT_CUBIC) != 0) as u8,
         )
     }
 
@@ -3864,19 +3884,24 @@ impl<'a> ViewBuilder<'a> {
             let p_link = self.stack[self.depth - 1];
             if let Some(p_idx) = p_link.get() {
                 let pk = self.draft.nodes[p_idx].kind;
-                if pk == NodeKind::CustomContainer {
+                let is_portal = crate::node::HAS_OVERLAY_POOL && kind == NodeKind::Modal;
+                if pk == NodeKind::CustomContainer && !is_portal {
                     let mut child = self.draft.nodes[p_idx].first_child;
                     let mut count = 0;
                     while let Some(i) = child.get() {
-                        count += usize::from(self.draft.nodes[i].props.visible());
-                        child = self.draft.nodes[i].next_sibling;
+                        let cn = &self.draft.nodes[i];
+                        let child_portal =
+                            crate::node::HAS_OVERLAY_POOL && cn.kind == NodeKind::Modal;
+                        count += usize::from(!child_portal && cn.props.visible());
+                        child = cn.next_sibling;
                     }
                     if props.visible && count >= crate::capacity::MAX_CUSTOM_CHILDREN {
                         return Err(self.fail(BuildError::CustomChildren));
                     }
                 }
-                if (pk == NodeKind::ScrollY && matches!(props.height, Length::Fill(_)))
-                    || (pk == NodeKind::ScrollX && matches!(props.width, Length::Fill(_)))
+                if !is_portal
+                    && ((pk == NodeKind::ScrollY && matches!(props.height, Length::Fill(_)))
+                        || (pk == NodeKind::ScrollX && matches!(props.width, Length::Fill(_))))
                 {
                     return Err(self.fail(BuildError::InvalidScrollFill));
                 }
@@ -3919,7 +3944,7 @@ impl<'a> ViewBuilder<'a> {
             .get()
             .is_some_and(|p| self.draft.nodes[p].props.is_rtl());
         let node = &mut self.draft.nodes[count];
-        node.props = StoredProps::pack(props, kind.is_scroll_view(), inherited_mono, inherited_rtl);
+        node.props = StoredProps::pack(props, kind, inherited_mono, inherited_rtl);
         node.motion = MotionBinding::new(props.motion_state, curve_slot);
         node.motion_ms = props.motion_ms;
         node.key = key;

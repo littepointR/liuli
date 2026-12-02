@@ -907,8 +907,8 @@ pub fn collect_focusables_in_scope(
 }
 
 fn remembered_scope_for(tree: &RetainedTree, slot: u16) -> Option<(u16, Key)> {
-    let mut parent = tree.nodes[slot as usize].parent;
-    while let Some(i) = parent.get_u16() {
+    let mut parent = tree.visual_parent_slot(slot);
+    while let Some(i) = parent {
         let n = &tree.nodes[i as usize];
         if let Some(tab) = n.active_tab() {
             return Some((i, tab));
@@ -916,7 +916,7 @@ fn remembered_scope_for(tree: &RetainedTree, slot: u16) -> Option<(u16, Key)> {
         if n.props.focus_scope().remembers_entry() {
             return Some((i, n.key));
         }
-        parent = n.parent;
+        parent = tree.visual_parent_slot(i);
     }
     None
 }
@@ -1050,12 +1050,12 @@ fn enclosing_boundary_slot(tree: &RetainedTree, slot: u16, top_scope: u16) -> u1
     if slot == top_scope {
         return top_scope;
     }
-    let mut cur = tree.nodes[slot as usize].parent.get_u16();
+    let mut cur = tree.visual_parent_slot(slot);
     while let Some(anc) = cur {
         if anc == top_scope || tree.nodes[anc as usize].props.focus_scope().is_boundary() {
             return anc;
         }
-        cur = tree.nodes[anc as usize].parent.get_u16();
+        cur = tree.visual_parent_slot(anc);
     }
     top_scope
 }
@@ -1151,6 +1151,7 @@ fn build_pointer_event(
         n.key,
         PointerEvent {
             phase,
+            rtl: n.props.is_rtl(),
             local,
             delta,
             size: n.layout_rect.size(),
@@ -1275,19 +1276,30 @@ fn dispatch_nav_step(
                 NavDir::Left | NavDir::Right | NavDir::Up | NavDir::Down
             )
         {
+            let eff_dir = if node.props.is_rtl() && node.props.mirror_rtl_actions() {
+                match dir {
+                    NavDir::Left => NavDir::Right,
+                    NavDir::Right => NavDir::Left,
+                    other => other,
+                }
+            } else {
+                dir
+            };
             damage.add(tree.screen_visible_rect(slot), screen);
             return (
                 true,
                 Some(UiAction {
                     key: node.key,
-                    kind: ActionKind::Nav(dir),
+                    kind: ActionKind::Nav(eff_dir),
                 }),
                 None,
             );
         }
         let segs = node.props.segments();
         if segs > 1 && node.props.editable() && matches!(dir, NavDir::Left | NavDir::Right) {
-            let kind = if dir == NavDir::Left {
+            let mirror = node.props.is_rtl() && node.props.mirror_rtl_actions();
+            let forward = (dir == NavDir::Right) ^ mirror;
+            let kind = if !forward {
                 focus.edit_segment = focus.edit_segment.saturating_sub(1);
                 ActionKind::SwipeLeft
             } else {
@@ -1450,7 +1462,6 @@ fn dispatch_non_pointer_input(
     input = match input {
         RawInput::KeyDown(HoldKey::AdjustPrev) => RawInput::Adjust(-1),
         RawInput::KeyDown(HoldKey::AdjustNext) => RawInput::Adjust(1),
-        RawInput::KeyDown(HoldKey::Activate) => RawInput::Activate,
         other => other,
     };
     let Some(scope_root) = active_scope_root(tree) else {
@@ -1499,7 +1510,7 @@ fn dispatch_non_pointer_input(
     focus.remember_panel_focus(tree);
 
     let show_ring = match input {
-        RawInput::Nav(_) | RawInput::Activate => true,
+        RawInput::Nav(_) | RawInput::Activate | RawInput::KeyDown(HoldKey::Activate) => true,
         RawInput::Adjust(steps) if steps != 0 => true,
         _ => focus.ring_visible,
     };
@@ -1507,6 +1518,43 @@ fn dispatch_non_pointer_input(
         focus.ring_visible = show_ring;
         if let Some(slot) = focus.focused_slot(tree) {
             damage.add(tree.screen_visible_rect(slot), screen);
+        }
+    }
+
+    if matches!(
+        input,
+        RawInput::KeyDown(HoldKey::Activate) | RawInput::KeyUp(HoldKey::Activate)
+    ) {
+        if let Some(slot) = focus.focused_slot(tree) {
+            let node = &tree.nodes[slot as usize];
+            if node.props.long_press()
+                && !node.props.repeatable()
+                && is_interactive_leaf_or_row(node)
+            {
+                match input {
+                    RawInput::KeyDown(_) => {
+                        if !node.pressed {
+                            tree.nodes[slot as usize].pressed = true;
+                            damage.add(tree.screen_visible_rect(slot), screen);
+                        }
+                        return (true, None, None);
+                    }
+                    RawInput::KeyUp(_) => {
+                        if node.pressed {
+                            tree.nodes[slot as usize].pressed = false;
+                            damage.add(tree.screen_visible_rect(slot), screen);
+                            input = RawInput::Activate;
+                        } else {
+                            return (true, None, None);
+                        }
+                    }
+                    _ => {}
+                }
+            } else if matches!(input, RawInput::KeyDown(_)) {
+                input = RawInput::Activate;
+            }
+        } else if matches!(input, RawInput::KeyDown(_)) {
+            input = RawInput::Activate;
         }
     }
 
@@ -2938,11 +2986,12 @@ pub fn adjust_slider_by_steps_pub(
     tree: &mut RetainedTree,
     slot: u16,
     steps: i16,
+    wrap_at_bounds: bool,
     damage: &mut DamageSet,
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
     let dummy = FocusState::ZERO;
-    adjust_ranged_by_steps(tree, &dummy, slot, steps, false, damage, screen)
+    adjust_ranged_by_steps(tree, &dummy, slot, steps, wrap_at_bounds, damage, screen)
 }
 
 pub fn pointer_hits_id_in_scope(tree: &RetainedTree, id: NodeId, pos: Point) -> bool {
@@ -3234,7 +3283,7 @@ fn find_spatial_pair(
         let mut anc_opt = tree.visual_parent_slot(cur);
         while let Some(anc) = anc_opt {
             let anc_node = &tree.nodes[anc as usize];
-            if anc_node.kind.is_scroll_view() && !tree.is_descendant_of(cand, anc) {
+            if anc_node.kind.is_scroll_view() && !tree.is_visual_descendant_of(cand, anc) {
                 let limit = anc_node.scroll_limit().unwrap_or(0);
                 let scroll_pos = anc_node.scroll_y.clamp(0, limit);
                 let scroll_rem = limit.saturating_sub(scroll_pos);
@@ -3300,15 +3349,20 @@ fn find_spatial_pair(
     )
 }
 
-/// Interactive hit-test matching pointer dispatch priority (including unblocked modeless overlays & z-order).
-pub fn hit_test_interactive(tree: &RetainedTree, pos: Point) -> Option<u16> {
+/// Interactive hit-test matching pointer dispatch priority, returning `(effective_scope_root, hit_slot)`.
+pub fn hit_test_pointer_with_scope(tree: &RetainedTree, pos: Point) -> Option<(u16, u16)> {
     let scope_root = active_scope_root(tree)?;
     if crate::node::HAS_OVERLAY_POOL
-        && let Some((_, hit_slot)) = hit_unblocked_modeless_overlays(tree, scope_root, pos)
+        && let Some((ov_scope, hit_slot)) = hit_unblocked_modeless_overlays(tree, scope_root, pos)
     {
-        return Some(hit_slot);
+        return Some((ov_scope, hit_slot));
     }
-    hit_test_in_scope(tree, scope_root, pos)
+    hit_test_in_scope(tree, scope_root, pos).map(|hit| (scope_root, hit))
+}
+
+/// Interactive hit-test matching pointer dispatch priority (including unblocked modeless overlays & z-order).
+pub fn hit_test_interactive(tree: &RetainedTree, pos: Point) -> Option<u16> {
+    hit_test_pointer_with_scope(tree, pos).map(|(_, hit)| hit)
 }
 
 /// Resolve the nearest scrollable viewport (`ScrollY`, `ScrollX`, or `TabBar`) under `pos` that

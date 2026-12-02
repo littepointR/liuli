@@ -635,6 +635,7 @@ fn micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test(
         Size::new(240, 80),
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(46, 12),
             delta: Point::zero(),
             size: Size::new(240, 80),
@@ -650,6 +651,7 @@ fn micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test(
         Size::new(240, 80),
         PointerEvent {
             phase: PointerPhase::Down,
+            rtl: false,
             local: Point::new(36, 34),
             delta: Point::zero(),
             size: Size::new(240, 80),

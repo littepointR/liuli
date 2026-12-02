@@ -352,6 +352,15 @@ impl RetainedNode {
         self.style_target = 0;
     }
 
+    #[inline]
+    pub fn has_active_scrim(&self) -> bool {
+        crate::capacity::MAX_MODALS > 0
+            && self.kind == NodeKind::Modal
+            && self.props.visible()
+            && self.props.overlay_alpha > 0
+            && !self.layout_rect.is_empty()
+    }
+
     pub fn motion_target(&self, focused: bool) -> i32 {
         self.state_channel_target(focused, self.motion.state())
     }
@@ -914,7 +923,7 @@ impl RetainedTree {
             {
                 continue;
             }
-            if !self.is_descendant_of(i as u16, u16::from(slot)) {
+            if !self.is_visual_descendant_of(i as u16, u16::from(slot)) {
                 continue;
             }
             let caster = &self.nodes[caster_idx];
@@ -1007,11 +1016,11 @@ impl RetainedTree {
                         id == n.id(i as u16)
                     }
                     (CaptureKind::Scrolling { scroll, .. }, MotionState::Pressed) => {
-                        self.is_descendant_of(i as u16, scroll.slot())
+                        self.is_visual_descendant_of(i as u16, scroll.slot())
                     }
                     #[cfg(feature = "interactions")]
                     (CaptureKind::CustomPointer { id, .. }, MotionState::Pressed) => {
-                        i as u16 != id.slot() && self.is_descendant_of(i as u16, id.slot())
+                        i as u16 != id.slot() && self.is_visual_descendant_of(i as u16, id.slot())
                     }
                     _ => false,
                 };
@@ -1054,11 +1063,11 @@ impl RetainedTree {
                                 false
                             }
                         };
-                    let scroll_direct = matches!(capture, CaptureKind::Scrolling { scroll, .. } if self.is_descendant_of(i as u16, scroll.slot()))
+                    let scroll_direct = matches!(capture, CaptureKind::Scrolling { scroll, .. } if self.is_visual_descendant_of(i as u16, scroll.slot()))
                         || {
                             #[cfg(feature = "interactions")]
                             {
-                                matches!(capture, CaptureKind::CustomPointer { id, .. } if i as u16 != id.slot() && self.is_descendant_of(i as u16, id.slot()))
+                                matches!(capture, CaptureKind::CustomPointer { id, .. } if i as u16 != id.slot() && self.is_visual_descendant_of(i as u16, id.slot()))
                             }
                             #[cfg(not(feature = "interactions"))]
                             {
@@ -1285,6 +1294,18 @@ impl RetainedTree {
                 return true;
             }
             cur = Some(self.nodes[idx as usize].parent);
+        }
+        false
+    }
+
+    /// Return `true` when `slot` is in the visual subtree of `ancestor` (stopping across portaled overlays).
+    pub fn is_visual_descendant_of(&self, slot: u16, ancestor: u16) -> bool {
+        let mut cur = Some(slot);
+        while let Some(idx) = cur {
+            if idx == ancestor {
+                return true;
+            }
+            cur = self.visual_parent_slot(idx);
         }
         false
     }

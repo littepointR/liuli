@@ -3886,7 +3886,7 @@ fn emit_commands_inner(
                 })?;
             }
             let _ = composite_shadow;
-            if visible || node.kind == NodeKind::Modal {
+            if visible || node.has_active_scrim() {
                 let anim_progress = if node.motion.state() != crate::view::MotionState::None {
                     anims
                         .cached_value(node.key, AnimProp::Style)
@@ -4212,7 +4212,7 @@ fn emit_commands_inner(
                 // Paint above adjacent controls and scrollbars in this flow, but below
                 // the next overlay sibling (for example a toast or a modal).
                 let mut layer = frame.slot;
-                while let Some(parent) = tree.nodes[usize::from(layer)].parent.get_u16() {
+                while let Some(parent) = tree.visual_parent_slot(layer) {
                     let boundary = tree.effects.get(usize::from(layer));
                     if boundary.layer().is_some()
                         || boundary.composition.is_some_and(|c| c.masks_content())
@@ -4423,7 +4423,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
         | NodeKind::Wrap
         | NodeKind::CustomContainer => emit_box_bg_and_border(ctx, out),
         NodeKind::Modal if crate::capacity::MAX_MODALS > 0 => {
-            if node.props.overlay_alpha > 0 {
+            if node.has_active_scrim() {
                 out.push(PaintCmd::Overlay {
                     rect: ctx.screen,
                     clip: ctx.screen,

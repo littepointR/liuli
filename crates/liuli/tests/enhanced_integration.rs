@@ -372,3 +372,96 @@ fn multitouch_takeover_sends_pointer_cancel_to_active_custom_drag() {
         .unwrap();
     assert!(engine.model().drag_active);
 }
+
+#[test]
+fn multitouch_second_finger_cancel_emits_unpress_damage() {
+    #[derive(Default)]
+    struct M;
+    enum Msg {}
+    struct PairBtnApp;
+    impl App for PairBtnApp {
+        type Model = M;
+        type Msg = Msg;
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+            None
+        }
+        fn accepts_transform(_: &Self::Model, key: Key) -> bool {
+            key == Key(10)
+        }
+        fn update(_: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+            match msg {}
+        }
+        fn view(_: &Self::Model) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1)),
+                |root| {
+                    root.column(
+                        Key(10),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Fill(1)),
+                        |c| {
+                            c.button(
+                                Key(11),
+                                NodeProps::new()
+                                    .width(Length::Px(80))
+                                    .height(Length::Px(32))
+                                    .input(InputSpec::TRIGGER)
+                                    .bg(Rgb565::new(6, 12, 20))
+                                    .fg(Rgb565::new(31, 63, 31))
+                                    .text(TextRef::Static("Tap")),
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    let mut storage = Storage::new();
+    let mut eng = Engine::<PairBtnApp, ShapedFontSet<'static>>::new_in_place_with_profile(
+        &mut storage,
+        M,
+        make_shaped_fonts(),
+        Rect::new(0, 0, 120, 80),
+        InstantMs(0),
+        InputProfile::HYBRID,
+    )
+    .unwrap();
+    let mut sink = FrameSink::new(120, 80);
+    let mut scratch = vec![0u16; 120 * 80];
+    eng.present(&mut sink, &mut scratch).unwrap();
+
+    let r = eng.active_tree().node_by_key(Key(11)).unwrap().layout_rect;
+    let pt = Point::new(r.x + 10, r.y + 10);
+    eng.try_dispatch(
+        RawInput::PointerDown {
+            id: PointerId(1),
+            pos: pt,
+        },
+        InstantMs(10),
+        false,
+    )
+    .unwrap();
+    assert!(eng.active_tree().node_by_key(Key(11)).unwrap().pressed);
+    eng.present(&mut sink, &mut scratch).unwrap();
+
+    // Second finger cancels active pointer press: damage MUST NOT be wiped!
+    eng.try_dispatch(
+        RawInput::PointerDown {
+            id: PointerId(2),
+            pos: Point::new(pt.x + 20, pt.y),
+        },
+        InstantMs(20),
+        false,
+    )
+    .unwrap();
+    assert!(!eng.active_tree().node_by_key(Key(11)).unwrap().pressed);
+    assert!(
+        !eng.damage().is_empty(),
+        "cancel_active_for_pair must preserve unpress damage"
+    );
+}

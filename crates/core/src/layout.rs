@@ -281,10 +281,14 @@ pub fn relayout_scroll_subtree_with_damage(
         return;
     }
     let mut old_rects = [Rect::ZERO; crate::node::OVERLAY_POOL];
+    let mut old_scrims = [false; crate::node::OVERLAY_POOL];
     if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
         for (i, link) in tree.overlay_slots().iter().enumerate() {
             if let Some(s) = link.get_u16() {
-                old_rects[i] = tree.screen_visible_rect(s);
+                old_rects[i] = tree
+                    .projected_style_bounds(s as usize)
+                    .union(tree.screen_visible_rect(s));
+                old_scrims[i] = tree.nodes[s as usize].has_active_scrim();
             }
         }
     }
@@ -292,7 +296,12 @@ pub fn relayout_scroll_subtree_with_damage(
     if crate::node::HAS_OVERLAY_POOL && tree.overlay_len() > 0 {
         for (i, link) in tree.overlay_slots().iter().enumerate() {
             if let Some(s) = link.get_u16() {
-                let new_rect = tree.screen_visible_rect(s);
+                if old_scrims[i] != tree.nodes[s as usize].has_active_scrim() {
+                    damage.mark_full_screen(screen);
+                }
+                let new_rect = tree
+                    .projected_style_bounds(s as usize)
+                    .union(tree.screen_visible_rect(s));
                 if old_rects[i] != new_rect {
                     damage.add(old_rects[i], screen);
                     damage.add(new_rect, screen);
@@ -515,100 +524,137 @@ fn arrange_portal_overlays(
     let mut slots = [SlotLink::NONE; crate::node::OVERLAY_POOL];
     slots[..count].copy_from_slice(&tree.overlay_slots()[..count]);
 
-    for &link in &slots[..count] {
-        let Some(slot) = link.get_u16() else {
-            continue;
-        };
-        if !tree.nodes[slot as usize].occupied
-            || !tree.nodes[slot as usize].props.visible()
-            || !overlay_ancestors_visible(tree, slot)
-        {
-            hide_portal_subtree(tree, slot);
-            continue;
-        }
-        let cn = &tree.nodes[slot as usize];
-        let extra = tree.layout_extras.get(slot as usize);
-        let m = extra.margin;
-        let outer_w = if matches!(cn.props.width_len(), Length::Fill(_)) {
-            screen.w
-        } else {
-            cn.measured_size.width.saturating_add(m.horizontal())
-        };
-        let outer_h = if matches!(cn.props.height_len(), Length::Fill(_)) {
-            screen.h
-        } else {
-            cn.measured_size.height.saturating_add(m.vertical())
-        };
-        let cw = outer_w.saturating_sub(m.horizontal());
-        let ch_h = outer_h.saturating_sub(m.vertical());
+    // Order overlays so targets inside another portal overlay arrange after that parent overlay.
+    let mut done: u16 = 0;
+    for _pass in 0..count {
+        let mut arranged_any = false;
         #[cfg(feature = "overlays")]
-        let anchored = if let Some(spec) = extra.anchor {
-            let Some(a_slot) = tree.find_slot_by_key(spec.target) else {
-                hide_portal_subtree(tree, slot);
+        let force = _pass + 1 == count;
+        for (idx, &link) in slots[..count].iter().enumerate() {
+            let bit = 1u16 << idx;
+            if (done & bit) != 0 {
+                continue;
+            }
+            let Some(slot) = link.get_u16() else {
+                done |= bit;
                 continue;
             };
-            let anchor_node = &tree.nodes[a_slot as usize];
-            if !tree.is_slot_and_ancestors_visible(a_slot as usize)
-                || !anchor_node.is_effectively_visible()
+            #[cfg(feature = "overlays")]
+            if !force
+                && let Some(spec) = tree.layout_extras.get(slot as usize).anchor
+                && let Some(a_slot) = tree.find_slot_by_key(spec.target)
+            {
+                let mut root = a_slot;
+                while let Some(p) = tree.visual_parent_slot(root) {
+                    root = p;
+                }
+                if root != slot
+                    && tree.nodes[root as usize].kind == NodeKind::Modal
+                    && let Some(dep_idx) = slots[..count]
+                        .iter()
+                        .position(|l| l.get_u16() == Some(root))
+                    && (done & (1u16 << dep_idx)) == 0
+                {
+                    continue;
+                }
+            }
+            done |= bit;
+            arranged_any = true;
+            if !tree.nodes[slot as usize].occupied
+                || !tree.nodes[slot as usize].props.visible()
+                || !overlay_ancestors_visible(tree, slot)
             {
                 hide_portal_subtree(tree, slot);
                 continue;
             }
-            let anchor_rect = tree.projected_screen_rect(a_slot);
-            if anchor_rect.is_empty() {
-                hide_portal_subtree(tree, slot);
-                continue;
-            }
-            Some(resolve_anchor_rect(
+            let cn = &tree.nodes[slot as usize];
+            let extra = tree.layout_extras.get(slot as usize);
+            let m = extra.margin;
+            let outer_w = if matches!(cn.props.width_len(), Length::Fill(_)) {
+                screen.w
+            } else {
+                cn.measured_size.width.saturating_add(m.horizontal())
+            };
+            let outer_h = if matches!(cn.props.height_len(), Length::Fill(_)) {
+                screen.h
+            } else {
+                cn.measured_size.height.saturating_add(m.vertical())
+            };
+            let cw = outer_w.saturating_sub(m.horizontal());
+            let ch_h = outer_h.saturating_sub(m.vertical());
+            #[cfg(feature = "overlays")]
+            let anchored = if let Some(spec) = extra.anchor {
+                let Some(a_slot) = tree.find_slot_by_key(spec.target) else {
+                    hide_portal_subtree(tree, slot);
+                    continue;
+                };
+                let anchor_node = &tree.nodes[a_slot as usize];
+                if !tree.is_slot_and_ancestors_visible(a_slot as usize)
+                    || !anchor_node.is_effectively_visible()
+                {
+                    hide_portal_subtree(tree, slot);
+                    continue;
+                }
+                let anchor_rect = tree.projected_screen_rect(a_slot);
+                if anchor_rect.is_empty() {
+                    hide_portal_subtree(tree, slot);
+                    continue;
+                }
+                Some(resolve_anchor_rect(
+                    screen,
+                    anchor_rect,
+                    outer_w,
+                    outer_h,
+                    spec,
+                    cn.props.is_rtl(),
+                ))
+            } else {
+                None
+            };
+            #[cfg(not(feature = "overlays"))]
+            let anchored: Option<(i32, i32)> = None;
+            let (bx, by) = anchored.unwrap_or_else(|| {
+                let parent_align = cn
+                    .parent
+                    .get()
+                    .filter(|&p| tree.nodes[p].kind == NodeKind::Root)
+                    .map_or(Align::Start, |p| tree.nodes[p].props.align_cross());
+                stack_child_origin(
+                    screen,
+                    outer_w,
+                    outer_h,
+                    false,
+                    parent_align,
+                    cn.props.stack_align(),
+                    cn.props.is_rtl(),
+                )
+            });
+            let base = Rect::new(
+                bx.saturating_add(i32::from(m.left)),
+                by.saturating_add(i32::from(m.top)),
+                cw,
+                ch_h,
+            );
+            let arranged = extra.motion.arrange(extra.fit_slot(base), screen);
+            let final_rect = if !arranged.is_empty() && (extra.offset_x != 0 || extra.offset_y != 0)
+            {
+                arranged.translate(i32::from(extra.offset_x), i32::from(extra.offset_y))
+            } else {
+                arranged
+            };
+            arrange_iterative(
+                tree,
+                slot,
+                final_rect,
                 screen,
-                anchor_rect,
-                outer_w,
-                outer_h,
-                spec,
-                cn.props.is_rtl(),
-            ))
-        } else {
-            None
-        };
-        #[cfg(not(feature = "overlays"))]
-        let anchored: Option<(i32, i32)> = None;
-        let (bx, by) = anchored.unwrap_or_else(|| {
-            let parent_align = cn
-                .parent
-                .get()
-                .filter(|&p| tree.nodes[p].kind == NodeKind::Root)
-                .map_or(Align::Start, |p| tree.nodes[p].props.align_cross());
-            stack_child_origin(
                 screen,
-                outer_w,
-                outer_h,
-                false,
-                parent_align,
-                cn.props.stack_align(),
-                cn.props.is_rtl(),
-            )
-        });
-        let base = Rect::new(
-            bx.saturating_add(i32::from(m.left)),
-            by.saturating_add(i32::from(m.top)),
-            cw,
-            ch_h,
-        );
-        let arranged = extra.motion.arrange(extra.fit_slot(base), screen);
-        let final_rect = if !arranged.is_empty() && (extra.offset_x != 0 || extra.offset_y != 0) {
-            arranged.translate(i32::from(extra.offset_x), i32::from(extra.offset_y))
-        } else {
-            arranged
-        };
-        arrange_iterative(
-            tree,
-            slot,
-            final_rect,
-            screen,
-            screen,
-            measurer,
-            revealed_tab_bars,
-        );
+                measurer,
+                revealed_tab_bars,
+            );
+        }
+        if !arranged_any {
+            break;
+        }
     }
 }
 
@@ -3414,7 +3460,7 @@ fn ensure_visible_logged_inner(
         return None;
     }
 
-    let mut ancestor = tree.nodes[target_slot as usize].parent;
+    let mut ancestor = tree.visual_parent_slot(target_slot);
     let n = &tree.nodes[usize::from(target_slot)];
     let mut target = n.ink_rect;
     if n.props.focusable() && n.props.focus_ring().enabled {
@@ -3431,9 +3477,9 @@ fn ensure_visible_logged_inner(
         );
     }
     let mut outermost_changed = None;
-    while let Some(slot) = ancestor.get_u16() {
+    while let Some(slot) = ancestor {
         let sv = &tree.nodes[slot as usize];
-        ancestor = sv.parent;
+        ancestor = tree.visual_parent_slot(slot);
         let Some(limit) = sv.scroll_limit() else {
             continue;
         };

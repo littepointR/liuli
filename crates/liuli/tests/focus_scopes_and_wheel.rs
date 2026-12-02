@@ -1009,3 +1009,296 @@ fn nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel() {
         .unwrap();
     assert!(engine.model().canceled);
 }
+
+#[test]
+fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
+    use embedded_graphics_core::pixelcolor::RgbColor;
+    use liuli::core::view::{LayoutDir, SampleRing, TabLayout};
+
+    #[derive(Default)]
+    struct PackModel {
+        ctrl: ScrollPhysics,
+        trigger: bool,
+        scaled: bool,
+        anchor_hidden: bool,
+        wheel_calls: u32,
+        activates: u32,
+        long_presses: u32,
+        ranged: i16,
+    }
+    #[derive(Clone, Copy)]
+    enum PackMsg {
+        Act,
+        Long,
+        WheelScroll,
+        Ranged(i16),
+    }
+    struct PackApp;
+    impl App for PackApp {
+        type Model = PackModel;
+        type Msg = PackMsg;
+        const ADAPTIVE_LAYOUT: bool = true;
+
+        fn resolve_layout(model: &mut Self::Model, layout: &mut LayoutContext<'_>) -> bool {
+            let sy = layout.tree.node_by_key(Key(40)).map_or(0, |n| n.scroll_y);
+            assert_eq!(sy, model.ctrl.offset());
+            false
+        }
+
+        fn scroll_controller(model: &mut Self::Model, key: Key) -> Option<&mut ScrollPhysics> {
+            (key == Key(40)).then_some(&mut model.ctrl)
+        }
+
+        fn on_scroll(_model: &Self::Model, key: Key, _val: i32) -> Option<Self::Msg> {
+            (key == Key(40)).then_some(PackMsg::WheelScroll)
+        }
+
+        fn on_action(_model: &Self::Model, act: UiAction) -> Option<Self::Msg> {
+            match (act.key, act.kind) {
+                (Key(60), ActionKind::Activate) => Some(PackMsg::Act),
+                (Key(60), ActionKind::LongPress) => Some(PackMsg::Long),
+                (Key(61), ActionKind::SetValue(v)) => Some(PackMsg::Ranged(v)),
+                _ => None,
+            }
+        }
+
+        fn update(m: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
+            match msg {
+                PackMsg::Act => m.activates += 1,
+                PackMsg::Long => m.long_presses += 1,
+                PackMsg::WheelScroll => m.wheel_calls += 1,
+                PackMsg::Ranged(v) => m.ranged = v,
+            }
+            Change::View
+        }
+
+        fn view(m: &Self::Model) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1)),
+                |root| {
+                    root.column(
+                        Key(2),
+                        NodeProps::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Fill(1))
+                            .gap(2),
+                        |col| {
+                            let ring = {
+                                let mut r = SampleRing::<4>::new();
+                                for v in [10, 40, 20, 80] {
+                                    r.push(v);
+                                }
+                                r
+                            };
+                            col.sparkline_ring(
+                                Key(10),
+                                &ring,
+                                NodeProps {
+                                    anim_easing: Easing::EaseInOutCubic,
+                                    ..NodeProps::new()
+                                        .width(Length::Px(60))
+                                        .height(Length::Px(20))
+                                        .reduced_motion(true)
+                                        .fit_font(true)
+                                        .fg(Rgb565::WHITE)
+                                },
+                            )?;
+                            col.tab_bar(
+                                Key(20),
+                                TabLayout::Scroll,
+                                NodeProps::new()
+                                    .width(Length::Px(120))
+                                    .height(Length::Px(24))
+                                    .reduced_motion(true),
+                                |bar| {
+                                    bar.leaf(
+                                        Key(21),
+                                        NodeKind::Tab,
+                                        NodeProps::new().text(TextRef::Static("A")),
+                                    )?;
+                                    bar.leaf(
+                                        Key(22),
+                                        NodeKind::Tab,
+                                        NodeProps::new().text(TextRef::Static("B")),
+                                    )
+                                },
+                            )?;
+                            col.scroll_y(
+                                Key(40),
+                                NodeProps::new()
+                                    .width(Length::Px(160))
+                                    .height(Length::Px(80)),
+                                |sv| {
+                                    if sv.optional(!m.anchor_hidden) {
+                                        sv.button(
+                                            Key(41),
+                                            NodeProps::new()
+                                                .width(Length::Px(80))
+                                                .height(Length::Px(30))
+                                                .text(TextRef::Static("Anc")),
+                                        )?;
+                                    }
+                                    sv.label(
+                                        Key(42),
+                                        NodeProps::new()
+                                            .width(Length::Px(80))
+                                            .height(Length::Px(140))
+                                            .text(TextRef::Static("Tall")),
+                                    )?;
+                                    // Portaled Fill Modal inside ScrollY must not trigger InvalidScrollFill!
+                                    if sv.optional(m.trigger) {
+                                        sv.modal(
+                                            Key(50),
+                                            NodeProps {
+                                                overlay_alpha: 8,
+                                                ..NodeProps::new()
+                                                    .width(Length::Px(80))
+                                                    .height(Length::Px(40))
+                                                    .stack_align(StackAlign::BottomEnd)
+                                                    .overlay_policy(OverlayPolicy::Modeless)
+                                            },
+                                            |m_ui| {
+                                                m_ui.button(
+                                                    Key(51),
+                                                    NodeProps::new()
+                                                        .width(Length::Px(60))
+                                                        .height(Length::Px(24))
+                                                        .focusable(true)
+                                                        .clickable(true)
+                                                        .text(TextRef::Static("M")),
+                                                )
+                                            },
+                                        )?;
+                                        sv.modal(
+                                            Key(52),
+                                            NodeProps::new()
+                                                .width(Length::Fill(1))
+                                                .height(Length::Fill(1))
+                                                .visible(false)
+                                                .overlay_policy(OverlayPolicy::Modeless),
+                                            |_| Ok(()),
+                                        )?;
+                                    }
+                                    Ok(())
+                                },
+                            )?;
+                            // HOLD_CONFIRM button + SINGLE_BUTTON ranged slider
+                            col.button(
+                                Key(60),
+                                NodeProps::new()
+                                    .width(Length::Px(60))
+                                    .height(Length::Px(24))
+                                    .input(InputSpec::HOLD_CONFIRM)
+                                    .text(TextRef::Static("Hold")),
+                            )?;
+                            col.slider(
+                                Key(61),
+                                NodeProps {
+                                    min: 0,
+                                    max: 10,
+                                    step: 5,
+                                    ..NodeProps::new()
+                                        .width(Length::Px(60))
+                                        .height(Length::Px(24))
+                                        .focusable(true)
+                                        .value(m.ranged)
+                                },
+                            )?;
+                            let _ = (m.scaled, LayoutDir::Rtl);
+                            Ok(())
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    let mut storage = Storage::new();
+    let mut eng = Engine::<PackApp, FontSet<'static>>::new_in_place_with_profile(
+        &mut storage,
+        PackModel {
+            trigger: true,
+            ranged: 10,
+            ..Default::default()
+        },
+        fonts(),
+        Rect::new(0, 0, 240, 240),
+        InstantMs(0),
+        InputProfile::SINGLE_BUTTON.with_repeat_timing(200, 50),
+    )
+    .unwrap();
+
+    let spk = eng.active_tree().node_by_key(Key(10)).unwrap();
+    assert!(spk.props.reduced_motion());
+    assert_eq!(spk.props.series, 0);
+    assert_eq!(spk.props.anim_easing(), Easing::EaseInOutCubic);
+
+    let tb = eng.active_tree().node_by_key(Key(20)).unwrap();
+    assert!(tb.props.reduced_motion());
+    assert_eq!(tb.props.tab_layout(), TabLayout::Scroll);
+
+    // 1. Focus starts on Key(60); HOLD_CONFIRM short tap fires Activate ONCE on KeyUp, hold fires LongPress ONCE
+    assert_eq!(eng.focus().focused_key(), Some(Key(60)));
+    eng.try_dispatch(RawInput::KeyDown(HoldKey::Activate), InstantMs(10), false)
+        .unwrap();
+    assert_eq!(eng.model().activates, 0);
+    assert!(eng.active_tree().node_by_key(Key(60)).unwrap().pressed);
+    eng.try_dispatch(RawInput::KeyUp(HoldKey::Activate), InstantMs(40), false)
+        .unwrap();
+    assert_eq!(eng.model().activates, 1);
+    assert_eq!(eng.model().long_presses, 0);
+    assert!(!eng.active_tree().node_by_key(Key(60)).unwrap().pressed);
+
+    eng.try_dispatch(RawInput::KeyDown(HoldKey::Activate), InstantMs(50), false)
+        .unwrap();
+    assert!(eng.try_advance(InstantMs(300), false).unwrap());
+    assert_eq!(eng.model().activates, 1);
+    assert_eq!(eng.model().long_presses, 1);
+    assert!(!eng.active_tree().node_by_key(Key(60)).unwrap().pressed);
+    eng.try_dispatch(RawInput::KeyUp(HoldKey::Activate), InstantMs(320), false)
+        .unwrap();
+    assert_eq!(eng.model().activates, 1);
+
+    // 2. TouchScroll::wheel updates controller even when !NESTED_SCROLL, and ADAPTIVE_LAYOUT sees controller offset
+    eng.set_input_profile(InputProfile::HYBRID);
+    let sv_rect = eng.active_tree().node_by_key(Key(40)).unwrap().layout_rect;
+    eng.try_dispatch(
+        RawInput::PointerWheel {
+            pos: Point::new(sv_rect.x + 10, sv_rect.y + 10),
+            delta: Point::new(0, 24),
+        },
+        InstantMs(330),
+        false,
+    )
+    .unwrap();
+    assert_eq!(eng.active_tree().node_by_key(Key(40)).unwrap().scroll_y, 24);
+    assert_eq!(eng.model().ctrl.offset(), 24);
+
+    // 3. Key-repeat on SINGLE_BUTTON slider wraps max -> min
+    eng.set_input_profile(InputProfile::SINGLE_BUTTON.with_repeat_timing(200, 50));
+    eng.try_dispatch(RawInput::Nav(NavDir::Next), InstantMs(340), false)
+        .unwrap();
+    assert_eq!(eng.focus().focused_key(), Some(Key(61)));
+    eng.try_dispatch(RawInput::Activate, InstantMs(350), false)
+        .unwrap();
+    eng.try_dispatch(
+        RawInput::KeyDown(HoldKey::AdjustNext),
+        InstantMs(360),
+        false,
+    )
+    .unwrap();
+    assert_eq!(eng.model().ranged, 0);
+    eng.try_dispatch(RawInput::KeyUp(HoldKey::AdjustNext), InstantMs(370), false)
+        .unwrap();
+    eng.try_dispatch(RawInput::Back, InstantMs(380), false)
+        .unwrap();
+
+    // 4. Focusing button Key(51) inside portaled Fill modal must NOT scroll ScrollY(40)
+    eng.try_dispatch(RawInput::Nav(NavDir::Next), InstantMs(390), false)
+        .unwrap();
+    assert_eq!(eng.focus().focused_key(), Some(Key(51)));
+    assert_eq!(eng.active_tree().node_by_key(Key(40)).unwrap().scroll_y, 24);
+}

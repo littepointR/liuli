@@ -220,7 +220,8 @@ impl Path<'_> {
 }
 #[inline(never)]
 fn sample_far(pixel: i32, origin: i32, ext: u32, quarter: u8) -> i32 {
-    (((i64::from(pixel) - i64::from(origin)) * 4 + i64::from(quarter)) * 1024 / i64::from(ext))
+    (((i64::from(pixel) - i64::from(origin)) * 4 + i64::from(quarter)) * 1024)
+        .div_euclid(i64::from(ext))
         .clamp(-65536, 65536) as i32
 }
 
@@ -229,13 +230,10 @@ pub fn sample(pixel: i32, origin: i32, extent: u32, quarter: u8) -> i32 {
     let ext = extent.max(1);
     if let Some(d) = pixel.checked_sub(origin)
         && d.unsigned_abs() < (1 << 17)
+        && ext <= i32::MAX as u32
     {
         let num = (d * 4 + i32::from(quarter)) * 1024;
-        return if num >= 0 {
-            ((num as u32) / ext).min(65536) as i32
-        } else {
-            -((num.unsigned_abs() / ext).min(65536) as i32)
-        };
+        return num.div_euclid(ext as i32).clamp(-65536, 65536);
     }
     sample_far(pixel, origin, ext, quarter)
 }
@@ -392,6 +390,10 @@ pub fn coverage_span<'a, I: Iterator<Item = &'a PathEdge> + Clone>(
         }
         return;
     };
+    if origin.y < rect.y || i64::from(origin.y) >= rect.bottom64() {
+        out.fill(0);
+        return;
+    }
     for (tile, bytes) in out.chunks_mut(32).enumerate() {
         let x0 = origin.x.saturating_add_unsigned((tile * 32) as u32);
         let len = bytes.len() * 2;
@@ -438,8 +440,13 @@ pub fn coverage_span<'a, I: Iterator<Item = &'a PathEdge> + Clone>(
                 }
             }
         }
-        for a in bytes {
-            *a = (*a * 15 + 2) / 4
+        for (i, a) in bytes.iter_mut().enumerate() {
+            let px = x0.saturating_add_unsigned(i as u32);
+            *a = if px >= rect.x && i64::from(px) < rect.right64() {
+                (*a * 15 + 2) / 4
+            } else {
+                0
+            };
         }
     }
 }
@@ -522,9 +529,9 @@ mod tests {
     use super::*;
 
     fn sample_ref(pixel: i32, origin: i32, extent: u32, quarter: u8) -> i32 {
-        (((i64::from(pixel) - i64::from(origin)) * 4 + i64::from(quarter)) * 1024
-            / i64::from(extent.max(1)))
-        .clamp(-65536, 65536) as i32
+        (((i64::from(pixel) - i64::from(origin)) * 4 + i64::from(quarter)) * 1024)
+            .div_euclid(i64::from(extent.max(1)))
+            .clamp(-65536, 65536) as i32
     }
 
     #[test]
@@ -645,5 +652,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sample_floors_negatives_and_fill_clips_outside_wide_rect() {
+        assert!(sample(9, 10, 1200, 3) < 0);
+        let full: PreparedPath<4> = PreparedPath::prepare(
+            &[
+                PathVerb::Move(0, 0),
+                PathVerb::Line(1024, 0),
+                PathVerb::Line(1024, 1024),
+                PathVerb::Line(0, 1024),
+                PathVerb::Close,
+            ],
+            1,
+        )
+        .unwrap();
+        let rect = Rect::new(10, 10, 1200, 80);
+        let mut out = [99u8; 4];
+        coverage_span(
+            full.edges.iter(),
+            rect,
+            Point::new(9, 20),
+            PathPaint::Fill(FillRule::EvenOdd),
+            &mut out,
+        );
+        assert_eq!(out[0], 0);
+        assert_eq!(out[1], 15);
     }
 }

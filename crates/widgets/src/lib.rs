@@ -1209,6 +1209,7 @@ mod tests {
             // Tap the middle of the visible composition, then immediately after the first suffix glyph.
             let down = |x| PointerEvent {
                 phase: PointerPhase::Down,
+                rtl: false,
                 local: Point::new(x, 14),
                 delta: Point::zero(),
                 size: Size::new(40, 28),
@@ -1233,6 +1234,7 @@ mod tests {
         let sz = Size::new(100, 100);
         let ev = |x, y| PointerEvent {
             phase: PointerPhase::Move,
+            rtl: false,
             local: Point::new(x, y),
             delta: Point::zero(),
             size: sz,
@@ -1869,6 +1871,7 @@ mod tests {
                     &AsciiImeDict,
                     PointerEvent {
                         phase,
+                        rtl: false,
                         local: pt,
                         delta: Point::new(0, 0),
                         size: kb_size,
