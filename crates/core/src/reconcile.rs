@@ -79,6 +79,20 @@ pub fn reconcile_into<M: TextMeasurer>(
         while let Some(c_idx) = dmg_mask.pop_first() {
             let n = &candidate.nodes[c_idx];
             let old_slot = matched_from_old[c_idx];
+            if crate::capacity::MAX_MODALS > 0 && n.kind == NodeKind::Modal {
+                let scrim_changed = if old_slot != NO_MAP {
+                    let old_n = &active.nodes[usize::from(old_slot)];
+                    (old_n.props.overlay_alpha != n.props.overlay_alpha
+                        || old_n.props.overlay_color != n.props.overlay_color
+                        || old_n.visible_rect.is_empty() != n.visible_rect.is_empty())
+                        && (old_n.props.overlay_alpha > 0 || n.props.overlay_alpha > 0)
+                } else {
+                    n.props.overlay_alpha > 0 && !n.visible_rect.is_empty()
+                };
+                if scrim_changed {
+                    damage.mark_full_screen(screen);
+                }
+            }
             let previous = if old_slot != NO_MAP {
                 active
                     .projected_style_bounds(usize::from(old_slot))
@@ -232,6 +246,13 @@ fn reconcile_prepare<M: TextMeasurer>(
             deleted_parent_dirty.set(old_p);
         }
         damage.add(active.projected_style_bounds(old_idx), screen);
+        if crate::capacity::MAX_MODALS > 0
+            && old.kind == NodeKind::Modal
+            && old.props.overlay_alpha > 0
+            && !old.visible_rect.is_empty()
+        {
+            damage.mark_full_screen(screen);
+        }
         anims.cancel_for_key(old.key);
         if focused_slot == Some(old_idx as u16) {
             outcome.focus_target_invalidated = true;

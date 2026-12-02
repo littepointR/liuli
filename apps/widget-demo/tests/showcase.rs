@@ -1345,6 +1345,7 @@ fn inputs_ime_pinyin_complex_scripts_dropdown_roller_and_multiline() {
         let r = app
             .engine()
             .model()
+            .ime_ctrl
             .ime
             .key_rect(&i18n::DICT, kb.size(), lbl)
             .unwrap_or_else(|| panic!("missing soft key {lbl:?}"));
@@ -1352,16 +1353,41 @@ fn inputs_ime_pinyin_complex_scripts_dropdown_roller_and_multiline() {
         tap_pos(&mut app, &mut now, pos);
     }
     assert_eq!(
-        app.engine().model().text_editor.text(),
+        app.engine().model().ime_ctrl.editor.text(),
         "中",
         "Pinyin key + space should commit Chinese text from DICT"
     );
 
-    // Toggle EN mode, type 'a', verify text ends with 'a', then clear.
+    // Toggle EN mode, type via encoder/button UiAction on Key(741), then clear.
     tap(&mut app, &mut now, 742);
+    app.message(
+        InstantMs(now + 16),
+        ShowcaseMsg::Action(UiAction {
+            key: Key(741),
+            kind: ActionKind::Adjust(1),
+        }),
+        true,
+    )
+    .unwrap();
+    now += 16;
+    app.message(
+        InstantMs(now + 16),
+        ShowcaseMsg::Action(UiAction {
+            key: Key(741),
+            kind: ActionKind::Activate,
+        }),
+        true,
+    )
+    .unwrap();
+    now += 16;
+    assert!(
+        !app.engine().model().ime_ctrl.editor.text().is_empty(),
+        "SoftKeyboard UiAction must commit text"
+    );
     let a = app
         .engine()
         .model()
+        .ime_ctrl
         .ime
         .key_rect(&i18n::DICT, kb.size(), "a")
         .unwrap();
@@ -1370,9 +1396,9 @@ fn inputs_ime_pinyin_complex_scripts_dropdown_roller_and_multiline() {
         &mut now,
         Point::new(kb.x + a.x + a.w as i32 / 2, kb.y + a.y + a.h as i32 / 2),
     );
-    assert!(app.engine().model().text_editor.text().ends_with('a'));
+    assert!(app.engine().model().ime_ctrl.editor.text().ends_with('a'));
     tap(&mut app, &mut now, 743);
-    assert!(app.engine().model().text_editor.text().is_empty());
+    assert!(app.engine().model().ime_ctrl.editor.text().is_empty());
 
     // Complex script switcher (enhanced profile).
     #[cfg(feature = "enhanced")]
@@ -1845,7 +1871,11 @@ fn all_floating_overlays_animate_on_both_open_and_close() {
     app.step(InstantMs(now), None, true).unwrap();
     assert!(app.engine().active_tree().node_by_key(Key(930)).is_none());
     let toast_full = rect(&app, 51);
-    assert!(toast_mid_w < toast_full.w);
+    let top_bar = rect(&app, 10);
+    assert!(
+        toast_mid_w < toast_full.w && toast_full.y > top_bar.y + top_bar.h as i32,
+        "Modeless toast must anchor near bottom rather than occluding top TabBar: toast={toast_full:?}, bar={top_bar:?}"
+    );
 
     // Advance just past TOAST_DURATION_MS (1400ms from Confirm Yes; 232ms already elapsed -> +1200ms)
     now += 1200;

@@ -8,12 +8,11 @@ use liuli::text::misc_fixed::{BOLD_8X13, MEDIUM_6X10};
 use liuli_themes::ThemeVariant;
 use liuli_widgets::{
     BottomSheet, CalendarDate, CalendarState, CollapsingHeader, DatePickerState, DropdownState,
-    DurationPickerState, FixedTextEditor, HexInputState, ImeState, InputMode, Ipv4InputState, Menu,
-    MenuController, MenuItem, MenuOutcome, Motion, MultiLineState, NavigationDrawer,
+    DurationPickerState, FixedTextEditor, HexInputState, ImeController, InputMode, Ipv4InputState,
+    Menu, MenuController, MenuItem, MenuOutcome, Motion, MultiLineState, NavigationDrawer,
     OverlayPresence, OverscrollGlow, PinInputState, PullToRefresh, QrCode, QrEcc, RangeSliderState,
     RollerState, SpinBoxState, SpringCursor, SwipeDismiss, Theme, TimeOfDay, TimePickerState,
-    U545_BOUNCY_CURVE, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, soft_keyboard_on_pointer,
-    text_box_on_pointer,
+    U545_BOUNCY_CURVE, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState,
 };
 
 pub const KEY_ROOT: Key = Key(1);
@@ -375,7 +374,6 @@ pub struct MonoDemoModel {
     pub dropdown: DropdownState,
     pub roller: RollerState<'static>,
     pub swipe: SwipeDismiss,
-    pub swipe_resets: u16,
     pub header: CollapsingHeader,
     pub pull: PullToRefresh,
     pub glow: OverscrollGlow,
@@ -400,11 +398,9 @@ pub struct MonoDemoModel {
     pub cal: CalendarState,
 
     // TXT state
-    pub editor: FixedTextEditor<32>,
-    pub ime: ImeState,
+    pub ime_ctrl: ImeController<32>,
     pub kbd_open: bool,
     pub multi: MultiLineState<64>,
-    pub rich_links: u16,
 
     // VIS state (`0..=5`)
     pub vis_mode: u8,
@@ -423,7 +419,6 @@ pub struct MonoDemoModel {
     pub tree_expanded: bool,
     pub wizard_step: u8,
     pub softkey_sel: usize,
-    pub nav_resets: u16,
 }
 
 impl MonoDemoModel {
@@ -464,7 +459,6 @@ impl MonoDemoModel {
             dropdown: DropdownState::new(0),
             roller: RollerState::new(pages::ROLLER_MODES, 1, true),
             swipe: SwipeDismiss::new(28, 120),
-            swipe_resets: 0,
             header: if is_micro {
                 CollapsingHeader::new(14, 22).with_immediate_expand(true)
             } else {
@@ -498,11 +492,12 @@ impl MonoDemoModel {
             cal: CalendarState::new(CalendarDate::new(2026, 11, 30))
                 .with_today(Some(CalendarDate::new(2026, 11, 30))),
 
-            editor: FixedTextEditor::from_text("U545"),
-            ime: ImeState::new(InputMode::EnLower),
+            ime_ctrl: ImeController::with_editor(
+                InputMode::EnLower,
+                FixedTextEditor::from_text("U545"),
+            ),
             kbd_open: false,
             multi,
-            rich_links: 0,
 
             vis_mode: 0,
             wave,
@@ -519,7 +514,6 @@ impl MonoDemoModel {
             tree_expanded: true,
             wizard_step: 1,
             softkey_sel: 1,
-            nav_resets: 0,
         };
         let motion = Motion::MONO;
         model.sync_viewport(viewport);
@@ -679,7 +673,6 @@ impl MonoDemoApp {
             MenuOutcome::Action(NavAction::Reset) => {
                 m.progress_val = 35;
                 m.variant = ThemeVariant::Dark;
-                m.nav_resets = m.nav_resets.saturating_add(1);
                 Change::View
             }
             MenuOutcome::Navigated => Change::View,
@@ -703,11 +696,17 @@ impl MonoDemoApp {
             KEY_CLK_REPEAT => changed = m.repeat.on_pointer(ev.size, ev),
             KEY_CLK_CAL => changed = m.cal.on_pointer(ev.size, ev),
             KEY_TXT_BOX => {
-                changed = text_box_on_pointer(&mut m.editor, ev, Some(MONO_FONTS.body16()));
+                changed = m.ime_ctrl.on_textbox_pointer(ev, Some(MONO_FONTS.body16()));
             }
             KEY_TXT_KBD => {
-                let evt = soft_keyboard_on_pointer(&mut m.ime, &ACTIVE_IME_DICT, ev);
-                changed = m.editor.apply_ime(evt)
+                let rev = m.ime_ctrl.ime.revision();
+                let (ch, done) = m.ime_ctrl.on_keyboard_pointer(&ACTIVE_IME_DICT, ev);
+                if done {
+                    m.kbd_open = false;
+                }
+                changed = ch
+                    || done
+                    || m.ime_ctrl.ime.revision() != rev
                     || matches!(
                         ev.phase,
                         PointerPhase::Down | PointerPhase::Up | PointerPhase::Cancel
@@ -834,7 +833,6 @@ impl MonoDemoApp {
             (KEY_SEL_SWIPE, _) => m.swipe.handle_action(KEY_SEL_SWIPE, act, now).1,
             (KEY_SEL_SWIPE_RESET, ActionKind::Activate) => {
                 m.swipe.reset(now);
-                m.swipe_resets = m.swipe_resets.saturating_add(1);
                 Change::View
             }
             (k, _)
@@ -924,9 +922,24 @@ impl MonoDemoApp {
                 m.kbd_open = true;
                 Change::View
             }
-            (KEY_TXT_RICH, ActionKind::Activate) => {
-                m.rich_links = m.rich_links.saturating_add(1);
-                Change::View
+            (KEY_TXT_KBD, ActionKind::Nav(dir)) => {
+                if m.ime_ctrl.on_keyboard_nav(&ACTIVE_IME_DICT, dir) {
+                    Change::View
+                } else {
+                    Change::Unchanged
+                }
+            }
+            (KEY_TXT_KBD, kind) => {
+                let rev = m.ime_ctrl.ime.revision();
+                let (ch, done) = m.ime_ctrl.on_keyboard_action(&ACTIVE_IME_DICT, kind);
+                if done {
+                    m.kbd_open = false;
+                }
+                if ch || done || m.ime_ctrl.ime.revision() != rev {
+                    Change::View
+                } else {
+                    Change::Unchanged
+                }
             }
             (KEY_TXT_MULTI, ActionKind::Activate) => {
                 let _ = m.multi.insert_str("!");
@@ -981,6 +994,10 @@ impl MonoDemoApp {
             }
             (KEY_NAV_TREE, ActionKind::Activate) => {
                 m.tree_expanded = !m.tree_expanded;
+                Change::View
+            }
+            (KEY_NAV_WIZARD, ActionKind::SetValue(v)) => {
+                m.wizard_step = v.clamp(0, 2) as u8;
                 Change::View
             }
             (KEY_NAV_WIZARD, ActionKind::Activate) => {
@@ -1140,7 +1157,8 @@ impl App for MonoDemoApp {
         _: InstantMs,
     ) -> Option<Change> {
         if key == KEY_TXT_BOX {
-            if m.editor.apply(input) {
+            if m.ime_ctrl.editor.apply(input) {
+                let _ = m.ime_ctrl.ime.clear_composing();
                 return Some(Change::View);
             }
         } else if key == KEY_TXT_MULTI {

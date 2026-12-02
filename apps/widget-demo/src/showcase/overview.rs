@@ -143,6 +143,8 @@ pub fn build(
                 .sample_rev
                 .wrapping_mul(31)
                 .wrapping_add(u32::from(model.overview_chart_mode) + 1)
+                .wrapping_mul(31)
+                .wrapping_add(u32::from(model.locale.0) + 1)
                 .max(1);
             top.set_custom_rev(Key(103), rev103)?;
             if inline_spark {

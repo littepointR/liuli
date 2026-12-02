@@ -93,8 +93,19 @@ def main():
     plan = subprocess.check_output([sys.executable, str(PLANNER), "--app", str(app),
                                     "--plan-only", *planner_args,
                                     *(["--offline"] if args.offline else [])], text=True)
-    _, nodes, depth, slots = plan.split()
+    plan_lines = plan.splitlines()
+    _, nodes, depth, slots = plan_lines[0].split()
     env.update(LIULI_PLANNED="1", LIULI_MAX_NODES=nodes, LIULI_MAX_DEPTH=depth, LIULI_TEXT_SLOTS_LIMIT=slots)
+    for extra in plan_lines[1:]:
+        if extra.startswith("liuli-aux-v1 "):
+            for tok in extra.split()[1:]:
+                if "=" in tok:
+                    k, v = tok.split("=", 1)
+                    env.setdefault("LIULI_" + k, v)
+    if args.profile == "widget-demo":
+        for name, budget in [("MAX_COMMANDS", 512), ("MAX_DAMAGE", 16), ("MAX_TEXT_BYTES", 2048),
+                             ("MAX_ANIMATIONS", 12), ("MAX_SPARKLINES", 4)]:
+            env.setdefault("LIULI_" + name, str(budget))
     print(f"UI storage: {nodes} nodes, {depth} levels, {slots} text slots", flush=True)
     subprocess.run(command, cwd=BOARD/"rust", env=env, check=True)
     if args.rust_only:

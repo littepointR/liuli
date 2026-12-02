@@ -1444,12 +1444,16 @@ impl NavigationDrawer {
     ) -> Result<(), BuildError> {
         drawer.scroll_y(
             scroll_key,
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1))
-                .gap(theme.spacing())
-                .align_cross(Align::Stretch)
-                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
+            NodeProps {
+                parts: theme.parts.resolve(crate::WidgetClass::SCROLLBAR),
+                ..NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1))
+                    .gap(theme.spacing())
+                    .align_cross(Align::Stretch)
+                    .accent(theme.accent)
+                    .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE))
+            },
             |list| self.build_items(list, items, theme),
         )
     }

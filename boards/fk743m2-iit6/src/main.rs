@@ -209,9 +209,11 @@ async fn event_loop(
     sampling::install(touch);
     let mut contacts = sampling::Contacts::default();
     let mut retry_at = 1000;
+    let mut min_now = InstantMs(0);
     loop {
         let cutoff = sampling::millis();
-        let now = clock.sample(cutoff);
+        let now = InstantMs(clock.sample(cutoff).0.max(min_now.0));
+        min_now = now;
         contacts.drain(&mut ui, cutoff, now)?;
         if ui.wakeup(now) == NextWakeup::Now {
             ui.tick(now).map_err(|_| 18u32)?;
@@ -233,7 +235,10 @@ async fn event_loop(
                 record!(14, screen.snapshot());
             } else if seq != ack {
                 let packed = read_report(12);
-                let point = Point::new((packed & 0xffff) as i32, (packed >> 16) as i32);
+                let point = Point::new(
+                    (packed as u16 as i16) as i32,
+                    ((packed >> 16) as u16 as i16) as i32,
+                );
                 let id = PointerId(15);
                 let mut event_time = now;
                 let ev = match read_report(11) {
@@ -244,8 +249,10 @@ async fn event_loop(
                             .map_err(|_| 19u32)?;
                         present(&mut ui, &mut screen, band, &mut frames)?;
                         hw::delay(16_000);
-                        event_time = InstantMs(now.0 + 16);
-                        contacts.drain(&mut ui, cutoff.wrapping_add(16), event_time)?;
+                        let sampled = clock.sample(sampling::millis());
+                        event_time = InstantMs(sampled.0.max(now.0.saturating_add(16)));
+                        min_now = event_time;
+                        contacts.drain(&mut ui, sampling::millis(), event_time)?;
                         ui.tick(event_time).map_err(|_| 18u32)?;
                         RawInput::PointerUp { id, pos: point }
                     }

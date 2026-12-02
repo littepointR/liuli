@@ -595,7 +595,7 @@ impl TextGeometry {
 }
 
 pub(crate) const OVERLAY_POOL: usize = crate::capacity::MAX_MODALS;
-pub(crate) const HAS_OVERLAY_POOL: bool = OVERLAY_POOL > 0;
+pub const HAS_OVERLAY_POOL: bool = OVERLAY_POOL > 0;
 
 /// All auxiliary per-node scene pools decoupled from node slot stability.
 pub struct ScenePools {

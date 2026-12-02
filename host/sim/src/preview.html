@@ -373,12 +373,18 @@
         sendInput('hover', 0, -1, -1);
       }
     });
+    let wheelAccX = 0;
+    let wheelAccY = 0;
     img.addEventListener('wheel', (ev) => {
       ev.preventDefault();
       const [x, y] = mapCoords(ev);
-      const quant = (d) => d === 0 ? 0 : (Math.abs(d) >= 16 ? Math.trunc(d / 16) : Math.sign(d));
-      const dx = quant(ev.deltaX);
-      const dy = quant(ev.deltaY);
+      const scale = ev.deltaMode === 1 ? 16 : (ev.deltaMode === 2 ? 160 : 1);
+      wheelAccX += ev.deltaX * scale;
+      wheelAccY += ev.deltaY * scale;
+      const dx = Math.trunc(wheelAccX / 16);
+      const dy = Math.trunc(wheelAccY / 16);
+      wheelAccX -= dx * 16;
+      wheelAccY -= dy * 16;
       if (dx !== 0 || dy !== 0) {
         sendInput('wheel', null, x, y, { dx, dy });
       }

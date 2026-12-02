@@ -153,8 +153,15 @@ def main():
         planner.extend(["--app-features", "enhanced"])
     if args.offline:
         planner.append("--offline")
-    _, nodes, depth, slots = subprocess.check_output(planner, text=True).split()
+    plan_lines = subprocess.check_output(planner, text=True).splitlines()
+    _, nodes, depth, slots = plan_lines[0].split()
     env.update(LIULI_PLANNED="1", LIULI_MAX_NODES=nodes, LIULI_MAX_DEPTH=depth, LIULI_TEXT_SLOTS_LIMIT=slots)
+    for extra in plan_lines[1:]:
+        if extra.startswith("liuli-aux-v1 "):
+            for tok in extra.split()[1:]:
+                if "=" in tok:
+                    k, v = tok.split("=", 1)
+                    env.setdefault("LIULI_" + k, v)
     if args.showcase:
         # Paint/formatting budgets are independent of the retained tree.
         for name, budget in [("MAX_COMMANDS",512),("MAX_DAMAGE",16),("MAX_TEXT_BYTES",2048),

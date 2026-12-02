@@ -64,7 +64,14 @@ pub fn errors() -> u32 {
 pub fn kick() {
     EDGE.store(true, Ordering::Release);
     if online() {
+        POLL_DUE.store(true, Ordering::Release);
         unsafe { fk_sample_timer_enable(1) };
+        #[cfg(feature = "embassy")]
+        interrupt::free(|cs| {
+            if let Some(w) = WAITER.borrow(cs).take() {
+                w.wake();
+            }
+        });
     }
 }
 pub(super) fn push(ms: u32, event: Event) {

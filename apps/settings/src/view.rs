@@ -132,7 +132,13 @@ impl App for SettingsApp {
         }
     }
 
-    fn on_action(_model: &Self::Model, event: UiAction) -> Option<Self::Msg> {
+    fn on_action(model: &Self::Model, event: UiAction) -> Option<Self::Msg> {
+        if model.reset_modal_open {
+            return MODAL_DIALOG_KEYS.resolve(event).map(|out| match out {
+                liuli_widgets::DialogOutcome::Confirm => SettingsMsg::ConfirmReset,
+                liuli_widgets::DialogOutcome::Cancel => SettingsMsg::CancelReset,
+            });
+        }
         match (event.key, event.kind) {
             (keys::SLIDER_BRIGHTNESS, ActionKind::SetValue(v)) => {
                 Some(SettingsMsg::SetBrightness(v))

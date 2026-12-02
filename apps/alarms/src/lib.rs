@@ -170,8 +170,8 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
             Msg::Back => {
                 if m.confirm {
                     m.confirm = false
-                } else {
-                    m.routes.pop();
+                } else if m.routes.pop().is_none() {
+                    return Change::Unchanged;
                 }
             }
             Msg::Scroll(y) => m.offset = y,

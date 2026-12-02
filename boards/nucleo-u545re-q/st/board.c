@@ -179,11 +179,13 @@ void oled_submit(uint8_t addr, uint8_t page, uint8_t column, const uint8_t *src,
     tx_ptr = src;
     data_len = len;
     result = 0;
+    LL_I2C_ClearFlag_STOP(I2C1); LL_I2C_ClearFlag_NACK(I2C1);
+    LL_I2C_ClearFlag_ARLO(I2C1); LL_I2C_ClearFlag_BERR(I2C1);
+    transmit(1);
     LL_I2C_EnableIT_ERR(I2C1);
     LL_I2C_EnableIT_STOP(I2C1);
     LL_I2C_EnableIT_NACK(I2C1);
     LL_I2C_EnableIT_TX(I2C1);
-    transmit(1);
 }
 
 int oled_poll(void) { return result; }
@@ -196,7 +198,13 @@ void oled_abort(void) {
 
 static void i2c_irq(void)
 {
-    if (!phase) return;
+    if (!phase) {
+        LL_I2C_DisableIT_TX(I2C1); LL_I2C_DisableIT_TC(I2C1);
+        LL_I2C_DisableIT_STOP(I2C1); LL_I2C_DisableIT_NACK(I2C1); LL_I2C_DisableIT_ERR(I2C1);
+        LL_I2C_ClearFlag_STOP(I2C1); LL_I2C_ClearFlag_NACK(I2C1);
+        LL_I2C_ClearFlag_ARLO(I2C1); LL_I2C_ClearFlag_BERR(I2C1);
+        return;
+    }
     if (LL_I2C_IsActiveFlag_STOP(I2C1) || LL_I2C_IsActiveFlag_NACK(I2C1)
         || LL_I2C_IsActiveFlag_ARLO(I2C1) || LL_I2C_IsActiveFlag_BERR(I2C1)) {
         unsigned expected = phase == 1 ? sizeof command : (phase == 3 ? data_len : 0U);

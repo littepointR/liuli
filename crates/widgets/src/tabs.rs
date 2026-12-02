@@ -256,6 +256,10 @@ fn bar_props(t: &Theme) -> NodeProps {
         height: Length::Content,
         gap: if is_fill { 2 } else { t.spacing() },
         bg,
+        fg: t.text,
+        accent: t.accent,
+        focus_color: t.focus,
+        overlay_color: t.border,
         radius: t.radius(),
         style_source: t.source.declared().with_variant("tab-bar"),
         ..NodeProps::new()

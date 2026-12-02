@@ -507,7 +507,7 @@ fn pick_visible_subtree(tree: &RetainedTree, slot: u16, point: Point) -> Option<
     let mut child = node.first_child.get_u16();
     while let Some(c) = child {
         let cn = &tree.nodes[usize::from(c)];
-        if cn.kind != liuli::prelude::NodeKind::Modal {
+        if !(liuli::core::node::HAS_OVERLAY_POOL && cn.kind == liuli::prelude::NodeKind::Modal) {
             children.push((c, tree.child_effective_z(node.kind, usize::from(c))));
         }
         child = cn.next_sibling.get_u16();

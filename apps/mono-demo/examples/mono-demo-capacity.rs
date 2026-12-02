@@ -47,7 +47,12 @@ fn visit_models(mut visit: impl FnMut(MonoDemoModel, Size)) {
     for size in [Size::new(128, 64), Size::new(240, 160)] {
         for &page in &MonoPage::ALL {
             let mut m = MonoDemoModel::for_size(size);
-            m.page = page;
+            m.page = if page == MonoPage::Ctl {
+                MonoPage::Sel
+            } else {
+                MonoPage::Ctl
+            };
+            m.switch_page(page, InstantMs(10));
             visit(m, size);
             match page {
                 MonoPage::Sel => {

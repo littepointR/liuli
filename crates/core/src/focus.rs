@@ -2823,7 +2823,7 @@ fn find_edge_pan_ancestor(
         if cur == scope_root {
             break;
         }
-        cur_opt = node.parent.get_u16();
+        cur_opt = tree.visual_parent_slot(cur);
     }
     best
 }
@@ -3231,7 +3231,7 @@ fn find_spatial_pair(
         let (mut tx, mut ty) = center_of(rect_of(cand));
         // Express targets outside a scrollable ancestor of `cur` in `cur`'s unscrolled content
         // space so scrolled-off siblings remain closer than external chrome (e.g. a top TabBar).
-        let mut anc_opt = tree.nodes[cur as usize].parent.get_u16();
+        let mut anc_opt = tree.visual_parent_slot(cur);
         while let Some(anc) = anc_opt {
             let anc_node = &tree.nodes[anc as usize];
             if anc_node.kind.is_scroll_view() && !tree.is_descendant_of(cand, anc) {
@@ -3265,7 +3265,7 @@ fn find_spatial_pair(
             if anc == search_root {
                 break;
             }
-            anc_opt = anc_node.parent.get_u16();
+            anc_opt = tree.visual_parent_slot(anc);
         }
         let (primary, cross) = match dir {
             NavDir::Right => (tx.saturating_sub(cx), ty.saturating_sub(cy).unsigned_abs()),
@@ -3378,7 +3378,7 @@ pub fn find_wheel_scroll_target(
             break;
         }
         prev_child = idx;
-        cur_opt = node.parent.get_u16();
+        cur_opt = tree.visual_parent_slot(idx);
     }
     fallback
 }
@@ -3421,8 +3421,8 @@ fn pointer_hits_slot(tree: &RetainedTree, slot: u16, pos: Point) -> bool {
 
 fn find_scroll_ancestor(tree: &RetainedTree, slot: u16, scope_root: u16) -> Option<u16> {
     let mut child = slot;
-    let mut cur = tree.nodes[slot as usize].parent;
-    while let Some(idx) = cur.get_u16() {
+    let mut cur_opt = tree.visual_parent_slot(slot);
+    while let Some(idx) = cur_opt {
         let kind = tree.nodes[idx as usize].kind;
         if kind.is_scroll_view()
             && (kind != NodeKind::TabBar || tree.nodes[child as usize].kind == NodeKind::Tab)
@@ -3433,7 +3433,7 @@ fn find_scroll_ancestor(tree: &RetainedTree, slot: u16, scope_root: u16) -> Opti
             break;
         }
         child = idx;
-        cur = tree.nodes[idx as usize].parent;
+        cur_opt = tree.visual_parent_slot(idx);
     }
     None
 }
@@ -3451,7 +3451,7 @@ fn find_lock_ancestor(tree: &RetainedTree, slot: u16, scope_root: u16) -> Option
         if idx == scope_root {
             break;
         }
-        cur_opt = node.parent.get_u16();
+        cur_opt = tree.visual_parent_slot(idx);
     }
     None
 }
@@ -3511,7 +3511,7 @@ fn resolve_drag_owner(
             break;
         }
         prev_child = idx;
-        cur_opt = node.parent.get_u16();
+        cur_opt = tree.visual_parent_slot(idx);
     }
     nearest_scroll.map(DragOwner::Scroll)
 }

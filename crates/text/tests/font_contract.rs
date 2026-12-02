@@ -673,6 +673,7 @@ fn ellipsis_modes_wrap_none_trimming_and_ascii_dot_fallback() {
         ('r', 4, 0, 10, 1, 1, raw1),
         ('d', 6, 0, 10, 1, 1, raw1),
         ('…', 14, 0, 10, 1, 1, raw1),
+        ('□', 12, 0, 10, 1, 1, raw1),
         ('中', 12, 0, 10, 1, 1, raw1),
     ];
     g_cjk.sort_by_key(|g| g.0 as u32);

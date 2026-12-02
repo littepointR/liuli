@@ -225,6 +225,36 @@ pub struct Catalog;
 impl App for Catalog {
     type Model = Model;
     type Msg = Message;
+    const ADAPTIVE_LAYOUT: bool = true;
+    fn resolve_layout(m: &mut Model, layout: &mut LayoutContext<'_>) -> bool {
+        let Some(r) = layout.current_rect(Key(1)) else {
+            return false;
+        };
+        if r.is_empty() {
+            return false;
+        }
+        let next_h = r.h.min(u16::MAX.into()) as u16;
+        let next_landscape = r.w >= 540;
+        let mut changed = false;
+        if next_h != m.height || next_landscape != m.landscape {
+            m.height = next_h;
+            m.landscape = next_landscape;
+            changed = true;
+        }
+        #[cfg(feature = "enhanced")]
+        {
+            let fw = if next_landscape {
+                (r.w / 2).saturating_sub(28)
+            } else {
+                r.w.saturating_sub(24)
+            }
+            .clamp(120, 1600) as u16;
+            if m.field.style().width != fw && m.field.set_size(fw, 44) == Ok(true) {
+                changed = true;
+            }
+        }
+        changed
+    }
     fn view(m: &Model) -> impl Scene {
         pages::view(m)
     }
@@ -346,8 +376,12 @@ impl App for Catalog {
                     m.confirm = Some(now);
                     return Change::View;
                 }
-                m.page = m.page.parent();
-                m.toast_until = None;
+                let next_page = m.page.parent();
+                let had_toast = m.toast_until.take().is_some();
+                if next_page == m.page && !had_toast {
+                    return Change::Unchanged;
+                }
+                m.page = next_page;
             }
             (5, ActionKind::Activate) => {
                 m.dark = !m.dark;

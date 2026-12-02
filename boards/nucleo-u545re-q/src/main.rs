@@ -48,7 +48,7 @@ fn SysTick() {
 #[entry]
 fn main() -> ! {
     unsafe { board_init() };
-    // Only foreground code holds these framebuffers. The LL driver copies a submitted span.
+    // SAFETY: `oled_submit` reads `NEXT` zero-copy from `I2C1` ISR; foreground code calls `oled_wait()` before mutating `NEXT` again.
     let front = unsafe { &mut *(&raw mut OLED_PAGES) };
     let next = unsafe { &mut *(&raw mut NEXT) };
     let mut app = AnimatedDemo::default();

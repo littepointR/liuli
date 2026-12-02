@@ -431,12 +431,42 @@ fn mono_demo_all_pages_widgets_b1_press_and_ssd1306_verify() {
     tap_key(&mut app, &mut t, KEY_TXT_KBD);
     tap_key(&mut app, &mut t, KEY_TXT_KBD_BTN);
     assert!(!app.engine().model().kbd_open);
-    let len_before = app.engine().model().editor.text().len();
+    let len_before = app.engine().model().ime_ctrl.editor.text().len();
+    tap_key(&mut app, &mut t, KEY_TXT_KBD_BTN);
+    assert!(app.engine().model().kbd_open);
+    app.step(InstantMs(t + 16), Some(RawInput::Nav(NavDir::Right)), true)
+        .unwrap();
+    t += 16;
+    app.message(
+        InstantMs(t + 16),
+        liuli_mono_demo::MonoMsg::Action(UiAction {
+            key: KEY_TXT_KBD,
+            kind: ActionKind::Adjust(1),
+        }),
+        true,
+    )
+    .unwrap();
+    t += 16;
+    app.message(
+        InstantMs(t + 16),
+        liuli_mono_demo::MonoMsg::Action(UiAction {
+            key: KEY_TXT_KBD,
+            kind: ActionKind::Activate,
+        }),
+        true,
+    )
+    .unwrap();
+    t += 16;
+    assert!(
+        app.engine().model().ime_ctrl.editor.text().len() > len_before,
+        "encoder/button action on SoftKeyboard must append a character"
+    );
+    tap_key(&mut app, &mut t, KEY_TXT_KBD_BTN);
+    assert!(!app.engine().model().kbd_open);
     tap_key(&mut app, &mut t, KEY_TXT_BOX);
     step_raw(&mut app, &mut t, Some(RawInput::Nav(NavDir::Next)));
     tap_key(&mut app, &mut t, KEY_TXT_MULTI);
     tap_key(&mut app, &mut t, KEY_TXT_RICH);
-    let _ = len_before;
     settle_all(&mut app, &mut t);
 
     // 7. VIS page: cycle all 6 chart/table/QR modes

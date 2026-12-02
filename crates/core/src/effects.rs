@@ -955,13 +955,24 @@ impl RetainedTree {
         self.projected_rect(slot, self.nodes[idx].visible_rect)
     }
 
+    /// Parent slot for spatial projection, clipping, and scroll transforms (`None` at portaled `Modal` boundaries).
+    #[inline]
+    pub(crate) fn visual_parent_slot(&self, slot: u16) -> Option<u16> {
+        let n = &self.nodes[usize::from(slot)];
+        if crate::node::HAS_OVERLAY_POOL && n.kind == crate::view::NodeKind::Modal {
+            None
+        } else {
+            n.parent.get_u16()
+        }
+    }
+
     /// Screen-space style bounds for `slot`, mapping its local style bounds through any ancestor `Layer` transforms.
     pub(crate) fn projected_style_bounds(&self, i: usize) -> Rect {
         if i >= MAX_NODES || !self.nodes[i].occupied {
             return Rect::ZERO;
         }
         let local = self.style_bounds(i);
-        match self.nodes[i].parent.get_u16() {
+        match self.visual_parent_slot(i as u16) {
             Some(parent) => self.projected_rect(parent, local),
             None => local,
         }
@@ -987,7 +998,7 @@ impl RetainedTree {
                 }
                 let local_output =
                     effect_ink_bounds(node.layout_rect, &style).intersect(node.clip_rect);
-                let output = match node.parent.get_u16() {
+                let output = match self.visual_parent_slot(u16::from(slot)) {
                     Some(parent) => self.projected_rect(parent, local_output),
                     None => local_output,
                 };
@@ -1103,7 +1114,7 @@ impl RetainedTree {
                             return None;
                         }
                     }
-                    current = n.parent.get_u16();
+                    current = self.visual_parent_slot(index);
                 }
             }
             return Some(point);
@@ -1114,7 +1125,7 @@ impl RetainedTree {
         while let Some(index) = current {
             *chain.get_mut(count)? = index;
             count += 1;
-            current = self.nodes[usize::from(index)].parent.get_u16();
+            current = self.visual_parent_slot(index);
         }
         let mut p = point;
         for &index in chain[..count].iter().rev() {
@@ -1189,7 +1200,7 @@ impl RetainedTree {
             if cur.is_empty() {
                 return Rect::ZERO;
             }
-            node_opt = n.parent.get_u16();
+            node_opt = self.visual_parent_slot(index);
         }
         cur
     }

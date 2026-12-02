@@ -116,7 +116,9 @@ pub fn build_view(m: &MonoDemoModel) -> impl Scene + '_ {
                             .width(Length::Fill(1))
                             .height(Length::Fill(1))
                             .align_cross(Align::Stretch),
-                        |body| match m.page {
+                        |body| match body
+                            .variant_with(m.page, MonoPage::ALL.len(), |i| MonoPage::ALL[i])
+                        {
                             MonoPage::Ctl => build_ctl(body, m, t),
                             MonoPage::Sel => build_sel(body, m, t),
                             MonoPage::Num => build_num(body, m, t),
@@ -218,11 +220,10 @@ fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                     Length::Fill(1),
                     Length::Px(u32::from(t.density.control_height.max(15))),
                 )
-                .bg(t.surface)
-                .border(t.border, 1)
+                .fg(t.text)
+                .accent(t.accent)
                 .clickable(true)
-                .focusable(true)
-                .paint_mode(PaintMode::Override),
+                .focusable(true),
         )?;
         col.set_custom_rev(KEY_CTL_CURSOR, m.cursor_idx as u32 + 1)?;
         badge_button(
@@ -437,7 +438,7 @@ fn build_num(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 )
             },
         )?;
-        if m.num_sub == 0 {
+        if col.variant(m.num_sub == 0, &[true, false]) {
             spin_box(col, KEY_NUM_SPIN, m.spin, Length::Fill(1), t)?;
             range_slider(col, KEY_NUM_RANGE, m.range, Length::Fill(1), t)?;
             color_temp_slider(col, KEY_NUM_KELVIN, m.kelvin, 2700, 6500, t)
@@ -477,7 +478,7 @@ fn build_clk(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 )
             },
         )?;
-        if m.clk_sub == 0 {
+        if col.variant(m.clk_sub == 0, &[true, false]) {
             date_picker(col, KEY_CLK_DATE, m.date, Length::Fill(1), picker_h, t)?;
             time_picker(col, KEY_CLK_TIME, m.time, Length::Fill(1), picker_h, t)?;
             duration_picker(col, KEY_CLK_DUR, m.dur, Length::Fill(1), t)?;
@@ -504,7 +505,14 @@ fn build_txt(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         .width(Length::Fill(1))
                         .height(Length::Content),
                     |c| {
-                        text_box_with_focus(c, KEY_TXT_BOX, &m.editor, "Type...", m.kbd_open, t)?;
+                        text_box_with_focus(
+                            c,
+                            KEY_TXT_BOX,
+                            &m.ime_ctrl.editor,
+                            "Type...",
+                            m.kbd_open,
+                            t,
+                        )?;
                         c.style_parts(KEY_TXT_BOX, mono::input_parts())
                     },
                 )?;
@@ -525,7 +533,7 @@ fn build_txt(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             } else {
                 (m.viewport.height * 55 / 100).clamp(80, 140) as u16
             };
-            soft_keyboard(col, KEY_TXT_KBD, &m.ime, kbd_h, t)?;
+            soft_keyboard(col, KEY_TXT_KBD, &m.ime_ctrl.ime, kbd_h, t)?;
         }
         multi_line_editor(col, KEY_TXT_MULTI, Length::Fill(1), 28, &m.multi, t)?;
         rich_text(col, KEY_TXT_RICH, Length::Fill(1), 16, t)
@@ -566,7 +574,7 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 )
             },
         )?;
-        match m.vis_mode {
+        match col.variant_with(usize::from(m.vis_mode), 6, |i| i) {
             0 => {
                 let mut spark_samples = [0i16; 16];
                 let spark_len = m.wave.len().min(spark_samples.len());
@@ -809,7 +817,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                     )
                 },
             )?;
-            if m.nav_sub == 0 {
+            if content.variant(m.nav_sub == 0, &[true, false]) {
                 crate::with_nav_menu(m.progress_val, m.variant, |menu| {
                     content.show(m.menu.view(menu, t))
                 })?;
@@ -960,14 +968,14 @@ pub fn paint_model(
         KEY_CLK_DUR => paint_duration_picker(m.dur, props, canvas.state, canvas),
         KEY_CLK_REPEAT => paint_weekday_repeat(m.repeat, None, props, canvas.state, canvas),
         KEY_CLK_CAL => paint_calendar(m.cal, props, canvas.state, canvas),
-        KEY_TXT_BOX => paint_text_box(&m.editor, props, canvas.state, canvas),
-        KEY_TXT_KBD => paint_soft_keyboard(&m.ime, &crate::ACTIVE_IME_DICT, props, canvas),
+        KEY_TXT_BOX => paint_text_box(&m.ime_ctrl.editor, props, canvas.state, canvas),
+        KEY_TXT_KBD => paint_soft_keyboard(&m.ime_ctrl.ime, &crate::ACTIVE_IME_DICT, props, canvas),
         KEY_TXT_MULTI => paint_multi_line_editor(&m.multi, props, canvas.state, canvas),
         KEY_TXT_RICH => {
             let spans = [
                 TextSpan::badge("OK", t.on_accent, props.accent),
                 TextSpan::new(" Node ").with_bold(true),
-                TextSpan::new("v1").with_underline(true).with_link(1),
+                TextSpan::new("v1").with_underline(true),
             ];
             paint_rich_text_with(&spans, RichTextOptions::DEFAULT, props, canvas)
         }

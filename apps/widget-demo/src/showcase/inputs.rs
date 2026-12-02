@@ -96,7 +96,7 @@ fn build_keyboard_inner(
     text_box_with_focus(
         ui,
         Key(740),
-        &model.text_editor,
+        &model.ime_ctrl.editor,
         c.ime_placeholder,
         true,
         theme,
@@ -109,7 +109,7 @@ fn build_keyboard_inner(
             .height(Length::Content)
             .gap(6),
         |r| {
-            let mode_str = match model.ime.mode() {
+            let mode_str = match model.ime_ctrl.ime.mode() {
                 InputMode::ZhPinyin | InputMode::ZhT9 => "拼音 / EN",
                 _ => "EN / 拼音",
             };
@@ -172,7 +172,7 @@ fn build_keyboard_inner(
 
     let kb_pct = if cfg!(feature = "enhanced") { 35 } else { 44 };
     let kb_h = (model.viewport.height * kb_pct / 100).clamp(124, 240) as u16;
-    soft_keyboard(ui, Key(741), &model.ime, kb_h, theme)
+    soft_keyboard(ui, Key(741), &model.ime_ctrl.ime, kb_h, theme)
 }
 
 fn build_pickers(
@@ -411,8 +411,8 @@ pub fn paint(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     match key.0 {
-        740 => paint_text_box(&model.text_editor, props, canvas.state, canvas),
-        741 => paint_soft_keyboard(&model.ime, &i18n::DICT, props, canvas),
+        740 => paint_text_box(&model.ime_ctrl.editor, props, canvas.state, canvas),
+        741 => paint_soft_keyboard(&model.ime_ctrl.ime, &i18n::DICT, props, canvas),
         760 => paint_roller(model.roller, props, canvas.state, canvas),
         240 => paint_multi_line_editor(&model.editor, props, canvas.state, canvas),
         772 => paint_spin_box(model.spin_box, props, canvas.state, canvas),

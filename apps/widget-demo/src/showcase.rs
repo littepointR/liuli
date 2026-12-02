@@ -16,13 +16,12 @@ use liuli::prelude::*;
 use liuli_widgets::{
     AnimatedSeries, BottomSheet, ButtonVariant, CalendarDate, ChartAxisSpec, CollapsingHeader,
     ColorMode, DatePickerState, DialogKeys, DialogSpec, DropdownState, EffectsConfig,
-    FixedTextEditor, ImeEvent, ImeState, InputMode, Ipv4InputState, MenuController, MenuOutcome,
-    MultiLineState, NavigationDrawer, OverlayPresence, OverscrollGlow, PageTransition,
-    PullToRefresh, QrCode, QrEcc, RangeSliderState, RollerState, SpinBoxState, SwipeDismiss,
-    TabLayout, TabPage, Tabs, Theme, TimeOfDay, TimePickerState, TransitionFrame, TransitionKind,
-    WaveformBuffer, WeekdayRepeat, WeekdayRepeatState, banner_action_triggered, chart_index_from_x,
-    data_table_row_action, soft_keyboard_on_pointer, softkey_bar_action, telemetry_plot_rect,
-    text_box_on_pointer,
+    ImeController, InputMode, Ipv4InputState, MenuController, MenuOutcome, MultiLineState,
+    NavigationDrawer, OverlayPresence, OverscrollGlow, PageTransition, PullToRefresh, QrCode,
+    QrEcc, RangeSliderState, RollerState, SpinBoxState, SwipeDismiss, TabLayout, TabPage, Tabs,
+    Theme, TimeOfDay, TimePickerState, TransitionFrame, TransitionKind, WaveformBuffer,
+    WeekdayRepeat, WeekdayRepeatState, banner_action_triggered, chart_index_from_x,
+    data_table_row_action, softkey_bar_action, telemetry_plot_rect,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
@@ -536,8 +535,7 @@ pub struct ShowcaseModel {
     pub qr: QrCode,
 
     // Inputs (IME + Complex scripts + Pickers + MultiLine + Structured)
-    pub text_editor: FixedTextEditor<128>,
-    pub ime: ImeState,
+    pub ime_ctrl: ImeController<128>,
     pub body_font: Lf4Font<'static>,
     #[cfg(feature = "enhanced")]
     pub script: usize,
@@ -650,8 +648,7 @@ impl ShowcaseModel {
             tree_expanded: true,
             qr: QrCode::encode_bytes(b"LIULI:S2", QrEcc::Low).expect("qr"),
 
-            text_editor: FixedTextEditor::new(),
-            ime: ImeState::new(InputMode::ZhPinyin),
+            ime_ctrl: ImeController::new(InputMode::ZhPinyin),
             body_font: Lf4Font::from_bytes(SHOWCASE_BODY_LF4).expect("showcase body font"),
             #[cfg(feature = "enhanced")]
             script: 0,
@@ -800,25 +797,6 @@ impl ShowcaseModel {
     #[inline]
     pub const fn content_width(&self) -> u32 {
         self.viewport.width.saturating_sub(self.pad() as u32 * 2)
-    }
-
-    #[inline]
-    pub const fn content_height(&self) -> u32 {
-        let topbar_h = if self.viewport.width < 440 {
-            if self.viewport.height < 360 {
-                self.tab_height() + self.util_height() + 4
-            } else {
-                self.tab_height() * 2 + self.util_height() + 8
-            }
-        } else if self.viewport.height < 400 {
-            30
-        } else {
-            36
-        };
-        let status_h = if self.show_status_bar() { 32 } else { 0 };
-        self.viewport
-            .height
-            .saturating_sub(topbar_h + status_h + self.pad() as u32 * 2 + 12)
     }
 
     pub const fn page_index(&self) -> u8 {
@@ -1282,7 +1260,7 @@ impl ShowcaseModel {
         if self.toast_until.take().is_some() {
             self.toast_presence.set_open(false, now);
         }
-        self.text_editor.apply_ime(self.ime.clear_composing());
+        self.ime_ctrl.cancel_preedit();
         if self.bottom_sheet.open {
             self.close_bottom_sheet(now);
         }
@@ -2086,7 +2064,7 @@ impl App for ShowcaseApp {
         }
         if model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::Menu {
             let val = model.level.clamp(0, 100) as u8;
-            return liuli_menu_demo::with_menu(false, val, model.menu_inverse, |m| {
+            return liuli_menu_demo::with_menu(model.is_zh(), val, model.menu_inverse, |m| {
                 model.menu.local_back(&m, focus).map(ShowcaseMsg::Action)
             });
         }
@@ -2243,7 +2221,10 @@ impl App for ShowcaseApp {
             return None;
         }
         if model.input_sub == InputSub::Keyboard && key == Key(740) {
-            let changed = model.text_editor.apply(input);
+            let changed = model.ime_ctrl.editor.apply(input);
+            if changed {
+                let _ = model.ime_ctrl.ime.clear_composing();
+            }
             return Some(Self::update(model, ShowcaseMsg::ImeText(changed), now));
         }
         #[cfg(feature = "enhanced")]
@@ -2442,23 +2423,16 @@ impl App for ShowcaseApp {
                             Change::Unchanged
                         }
                     }
-                    740 if text_box_on_pointer(
-                        &mut model.text_editor,
-                        ev,
-                        Some(&model.body_font),
-                    ) =>
+                    740 if model
+                        .ime_ctrl
+                        .on_textbox_pointer(ev, Some(&model.body_font)) =>
                     {
                         Change::View
                     }
                     741 => {
-                        let rev = model.ime.revision();
-                        let e = soft_keyboard_on_pointer(&mut model.ime, &i18n::DICT, ev);
-                        let done = matches!(e, ImeEvent::Done);
-                        let ch = model.text_editor.apply_ime(e);
-                        if done {
-                            model.text_editor.apply_ime(model.ime.clear_composing());
-                        }
-                        if ch || done || rev != model.ime.revision() {
+                        let rev = model.ime_ctrl.ime.revision();
+                        let (ch, done) = model.ime_ctrl.on_keyboard_pointer(&i18n::DICT, ev);
+                        if ch || done || rev != model.ime_ctrl.ime.revision() {
                             Change::View
                         } else {
                             Change::Unchanged
@@ -2945,16 +2919,18 @@ impl App for ShowcaseApp {
                                             }
                                             Change::View
                                         }
-                                        590 | 599 => {
+                                        590 => {
                                             model.hmi_stage = !model.hmi_stage;
                                             Change::View
                                         }
-                                        591 | 595 | 598 => {
-                                            model.set_wizard_step(model.wizard_step + 1);
+                                        591 if matches!(ev.kind, ActionKind::SetValue(_)) => {
+                                            if let ActionKind::SetValue(v) = ev.kind {
+                                                model.set_wizard_step(v.clamp(0, 2) as u8);
+                                            }
                                             Change::View
                                         }
-                                        597 => {
-                                            model.set_wizard_step(model.wizard_step + 2);
+                                        591 => {
+                                            model.set_wizard_step(model.wizard_step + 1);
                                             Change::View
                                         }
                                         578 => {
@@ -2984,16 +2960,31 @@ impl App for ShowcaseApp {
                             }
                             match model.input_sub {
                                 InputSub::Keyboard => match ev.key.0 {
+                                    741 => {
+                                        let rev = model.ime_ctrl.ime.revision();
+                                        let (ch, done) = match ev.kind {
+                                            ActionKind::Nav(dir) => (
+                                                model.ime_ctrl.on_keyboard_nav(&i18n::DICT, dir),
+                                                false,
+                                            ),
+                                            other => model
+                                                .ime_ctrl
+                                                .on_keyboard_action(&i18n::DICT, other),
+                                        };
+                                        if ch || done || rev != model.ime_ctrl.ime.revision() {
+                                            Change::View
+                                        } else {
+                                            Change::Unchanged
+                                        }
+                                    }
                                     742 => {
-                                        let e = model.ime.toggle_zh_en();
-                                        let _ = model.text_editor.apply_ime(e);
+                                        let e = model.ime_ctrl.ime.toggle_zh_en();
+                                        let _ = model.ime_ctrl.editor.apply_ime(e);
                                         Change::View
                                     }
                                     743 => {
-                                        model.text_editor.clear();
-                                        let _ = model
-                                            .text_editor
-                                            .apply_ime(model.ime.clear_composing());
+                                        model.ime_ctrl.editor.clear();
+                                        let _ = model.ime_ctrl.cancel_preedit();
                                         Change::View
                                     }
                                     #[cfg(feature = "enhanced")]
@@ -3117,11 +3108,6 @@ impl App for ShowcaseApp {
                                 model.apply_motion_settings(now);
                                 Change::View
                             }
-                            607 => {
-                                model.motion_preset = MotionPreset::Slow;
-                                model.apply_motion_settings(now);
-                                Change::View
-                            }
                             603 => {
                                 model.motion_preset = MotionPreset::Reduced;
                                 model.apply_motion_settings(now);
@@ -3129,11 +3115,6 @@ impl App for ShowcaseApp {
                             }
                             611 => {
                                 model.curve_preset = model.curve_preset.next();
-                                model.apply_motion_settings(now);
-                                Change::View
-                            }
-                            612..=614 => {
-                                model.curve_preset = CurvePreset::ALL[(ev.key.0 - 611) as usize];
                                 model.apply_motion_settings(now);
                                 Change::View
                             }
@@ -3267,13 +3248,25 @@ impl App for ShowcaseApp {
             )?;
 
             if ui.optional(model.toast_until.is_some() || model.toast_presence.is_mounted()) {
-                liuli_widgets::toast(
-                    ui,
-                    Key(51),
-                    TextRef::Static(i18n::copy(model.locale).toast_reset),
-                    theme,
+                ui.overlay(
+                    Key(52),
+                    OverlayPolicy::Modeless,
+                    NodeProps {
+                        justify: Justify::End,
+                        align_cross: Align::Center,
+                        padding: EdgeInsets::all(10),
+                        ..NodeProps::new()
+                    },
+                    |ov| {
+                        liuli_widgets::toast(
+                            ov,
+                            Key(51),
+                            TextRef::Static(i18n::copy(model.locale).toast_reset),
+                            theme,
+                        )?;
+                        model.toast_presence.apply_toast(ov, Key(51))
+                    },
                 )?;
-                model.toast_presence.apply_toast(ui, Key(51))?;
             }
 
             let c = i18n::copy(model.locale);

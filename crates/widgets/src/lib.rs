@@ -842,18 +842,22 @@ impl DialogSpec {
 
 fn dialog_panel_layout(ui_vw: u16, theme: &Theme) -> (bool, u32, u16) {
     let micro = theme.density.control_height <= 18 || (ui_vw > 0 && ui_vw <= 156);
+    let large_font = font_min_line_height(theme.typography.body) >= 22
+        || theme.typography.title == FontId::Display28;
     let max_dialog_w = if ui_vw > 0 {
         ui_vw
             .saturating_sub(if micro { 12 } else { 24 })
             .max(56.min(ui_vw))
     } else if micro {
         112
+    } else if large_font {
+        296
     } else {
         204
     };
     let cap = if micro {
         112u16
-    } else if ui_vw >= 260 {
+    } else if large_font && ui_vw >= 260 {
         320u16
     } else {
         204u16
@@ -2660,8 +2664,8 @@ mod tests {
             .layout_rect
             .w;
         assert!(
-            mid_open_w < 296,
-            "expected mid-enter width < 296, got {mid_open_w}"
+            mid_open_w < 204,
+            "expected mid-enter width < 204, got {mid_open_w}"
         );
 
         engine.try_advance(InstantMs(220), false).unwrap();
@@ -2677,7 +2681,18 @@ mod tests {
             .unwrap()
             .props
             .overlay_alpha;
-        assert_eq!(full_w, 296);
+        assert_eq!(full_w, 204);
+        assert_eq!(
+            dialog_panel_layout(
+                320,
+                &Theme::DARK.with_typography(crate::tokens::Typography {
+                    body: FontId::Display28,
+                    ..crate::tokens::Typography::STANDARD
+                })
+            )
+            .1,
+            296
+        );
         assert!(full_alpha > 0);
 
         let no_pt = click_rect(
