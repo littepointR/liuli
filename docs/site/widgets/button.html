@@ -61,14 +61,14 @@ badge_button(
 }</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> parts = <span class="tok-ty">ComponentParts</span>::DEFAULT.with_button(
     <span class="tok-ty">WidgetPartStyle</span>::new().with_pressed_bg(rgb8(<span class="tok-num">210</span>, <span class="tok-num">120</span>, <span class="tok-num">40</span>)),
 );
-<span class="tok-kw">let</span> props = with_ink_ripple(
-    u.theme().button(<span class="tok-ty">ButtonVariant</span>::<span class="tok-ty">Danger</span>)
-        .text(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;急停&quot;</span>))
-        .icon(<span class="tok-ty">IconKind</span>::<span class="tok-ty">Warning</span>),
-    theme.accent,
-    <span class="tok-num">220</span>,
-);
 ui.with_parts(parts, |u| {
+    <span class="tok-kw">let</span> props = with_ink_ripple(
+        u.theme().button(<span class="tok-ty">ButtonVariant</span>::<span class="tok-ty">Danger</span>)
+            .text(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;急停&quot;</span>))
+            .icon(<span class="tok-ty">IconKind</span>::<span class="tok-ty">Warning</span>),
+        u.theme().colors.accent,
+        <span class="tok-num">220</span>,
+    );
     u.raw().button(<span class="tok-ty">Key</span>(<span class="tok-num">13</span>), props)
 })?;</code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>

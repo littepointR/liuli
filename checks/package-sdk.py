@@ -151,6 +151,11 @@ def package(output, fetch=False):
         shutil.copytree(vendor / f"liuli-alarms-{VERSION}", product)
         widgets = stage / "liuli-widgets"
         shutil.copytree(vendor / f"liuli-widgets-{VERSION}", widgets)
+        widgets_manifest = widgets / "Cargo.toml"
+        widgets_manifest.write_text(
+            widgets_manifest.read_text()
+            + f'\n[dev-dependencies.liuli-sim]\nversion = "={VERSION}"\ndefault-features = false\n'
+        )
         catalog = stage / "liuli-widget-demo"
         shutil.copytree(vendor / f"liuli-widget-demo-{VERSION}", catalog)
         settings = stage/"liuli-settings"
@@ -266,6 +271,7 @@ def package(output, fetch=False):
         subprocess.run([str(Path(env["CARGO_TARGET_DIR"])/"release"/("planned-product"+exe_suffix)),
                         str(app/"assets/body.lf4")], cwd=consumer, env=env, check=True)
         cargo("test", "--offline", "--features", "menu", cwd=widgets, env=env)
+        cargo("test", "--offline", "--features", "design-system", cwd=widgets, env=env)
         cargo("test", "--offline", "--release", "--features", "desktop,enhanced,part-painters,layer-pool",
               "--test", "showcase", "--test", "composition", "--test", "effects",
               "--test", "frame_profile", "--test", "layer_allocations", cwd=catalog, env=env)

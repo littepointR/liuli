@@ -35,9 +35,12 @@
 :::tabs
 @tab 页面转场动画播放
 ```rust
-let style = theme.motion
-    .transition(TransitionRole::Page)
-    .unwrap_or(TransitionStyle::new(TransitionKind::SlideLeft, 240, Easing::EaseOutCubic));
+model.page_transition.play_styled(
+    theme.motion,
+    TransitionRole::Page,
+    Some(TransitionStyle::new(TransitionKind::SlideLeft, 240, Easing::EaseOutCubic)),
+    now,
+);
 
 let frame: TransitionFrame = model.page_transition.frame();
 frame.apply(ui, K_PAGE_BODY)?;

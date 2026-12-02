@@ -11,7 +11,7 @@ capacity-example = "widget-demo-capacity"
 
 [package.metadata.liuli.limits]
 max_commands = 512
-max_layout_extras = 16
+max_layout_extras = 24
 max_text_bytes = 2048
 
 [dependencies]

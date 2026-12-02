@@ -1,14 +1,17 @@
 use liuli::{
     Engine, Storage,
     component::{AuxDemand, Demand},
-    prelude::{Animation, InstantMs, Rect, Size},
+    core::i18n::LocaleId,
+    prelude::{Animation, InstantMs, Lf4Font, Rect, Size},
     scene::capacity_full,
 };
 use liuli_widget_demo::{
-    Catalog, Model, Page,
+    Catalog, FONT, Model, PAGES, Page,
     showcase::{
-        DemoTheme, InputSub, ModalKind, ShowcaseApp, ShowcaseModel, ShowcaseTab, showcase_fonts,
+        DemoTheme, InputSub, ModalKind, ShowcaseApp, ShowcaseModel, ShowcaseTab, ViewSub,
+        showcase_fonts,
     },
+    studio_fonts,
 };
 
 fn plan_showcase(
@@ -38,16 +41,108 @@ fn plan_showcase(
 }
 
 fn plan_studio(
-    m: &Model,
+    m: Model,
     size: Size,
     tree: &mut Demand,
     aux: &mut AuxDemand,
-    _storage: Option<&mut Storage>,
+    storage: Option<&mut Storage>,
+    peak_cmds: &mut usize,
 ) {
-    let full = capacity_full::<Catalog>(m).expect("studio layout must build");
+    let full = capacity_full::<Catalog>(&m).expect("studio layout must build");
     *tree = tree.alternative(full.tree);
     *aux = aux.alternative(full.aux);
-    let _ = size;
+    if let Some(s) = storage {
+        let body = Lf4Font::from_bytes(FONT).expect("studio body font");
+        let fonts = studio_fonts(body).expect("studio fonts");
+        let engine = Engine::<Catalog, _>::new_in_place_with_fonts(
+            s,
+            m,
+            fonts,
+            Rect::new(0, 0, size.width, size.height),
+            InstantMs(0),
+        )
+        .expect("studio engine must build in capacity planner");
+        *peak_cmds = (*peak_cmds).max(engine.active_commands().count);
+    }
+}
+
+fn plan_all_showcase(
+    size: Size,
+    tree: &mut Demand,
+    aux: &mut AuxDemand,
+    mut storage: Option<&mut Storage>,
+    peak_cmds: &mut usize,
+) {
+    for &tab in &ShowcaseTab::ALL {
+        let mut m = ShowcaseModel::for_size(size);
+        m.tab = tab;
+        match tab {
+            ShowcaseTab::Overview => {
+                m.overview_chart_mode = 2;
+                plan_showcase(&m, tree, aux, storage.as_deref_mut(), peak_cmds);
+            }
+            ShowcaseTab::Themes => {
+                m.theme_style = DemoTheme::Fluent;
+                m.toast_until = Some(InstantMs(1000));
+                m.transition
+                    .start(liuli_widgets::TransitionKind::SlideLeft, InstantMs(0), 200);
+                m.transition.advance(InstantMs(50));
+                plan_showcase(&m, tree, aux, storage.as_deref_mut(), peak_cmds);
+            }
+            ShowcaseTab::Views => {
+                for &sub in &ViewSub::ALL {
+                    let mut mv = ShowcaseModel::for_size(size);
+                    mv.tab = tab;
+                    mv.view_sub = sub;
+                    plan_showcase(&mv, tree, aux, storage.as_deref_mut(), peak_cmds);
+                }
+            }
+            ShowcaseTab::Inputs => {
+                for &sub in &InputSub::ALL {
+                    let mut mi = ShowcaseModel::for_size(size);
+                    mi.tab = tab;
+                    mi.input_sub = sub;
+                    if sub == InputSub::Pickers {
+                        mi.dropdown.open = true;
+                    }
+                    plan_showcase(&mi, tree, aux, storage.as_deref_mut(), peak_cmds);
+                }
+            }
+            ShowcaseTab::Controls | ShowcaseTab::Graphics => {
+                plan_showcase(&m, tree, aux, storage.as_deref_mut(), peak_cmds);
+            }
+        }
+    }
+    for modal in [
+        ModalKind::ThemePicker,
+        ModalKind::Confirm,
+        ModalKind::BottomSheet,
+        ModalKind::NavDrawer,
+    ] {
+        let mut mm = ShowcaseModel::for_size(size);
+        mm.modal = modal;
+        plan_showcase(&mm, tree, aux, storage.as_deref_mut(), peak_cmds);
+    }
+    let mut loc0 = ShowcaseModel::for_size(size);
+    loc0.locale = LocaleId(0);
+    plan_showcase(&loc0, tree, aux, storage.as_deref_mut(), peak_cmds);
+}
+
+fn plan_all_studio(
+    size: Size,
+    tree: &mut Demand,
+    aux: &mut AuxDemand,
+    mut storage: Option<&mut Storage>,
+    peak_cmds: &mut usize,
+) {
+    let mut m = Model::for_size(size);
+    m.page = Page::Home;
+    plan_studio(m, size, tree, aux, storage.as_deref_mut(), peak_cmds);
+    for &(page, _, _) in PAGES {
+        let mut mp = Model::for_size(size);
+        mp.page = page;
+        plan_studio(mp, size, tree, aux, storage.as_deref_mut(), peak_cmds);
+    }
 }
 
 fn main() {
@@ -65,39 +160,20 @@ fn main() {
                 height.parse().expect("height"),
             );
             match app.as_str() {
-                "showcase" => {
-                    let mut base = ShowcaseModel::for_size(size);
-                    base.overview_chart_mode = 2;
-                    plan_showcase(
-                        &base,
-                        &mut tree,
-                        &mut aux,
-                        storage.as_deref_mut(),
-                        &mut peak_cmds,
-                    );
-                    let mut themed = ShowcaseModel::for_size(size);
-                    themed.tab = ShowcaseTab::Themes;
-                    themed.theme_style = DemoTheme::Fluent;
-                    themed.toast_until = Some(InstantMs(1000));
-                    themed.transition.start(
-                        liuli_widgets::TransitionKind::SlideLeft,
-                        InstantMs(0),
-                        200,
-                    );
-                    themed.transition.advance(InstantMs(50));
-                    plan_showcase(&themed, &mut tree, &mut aux, None, &mut peak_cmds);
-                    let mut pickers = ShowcaseModel::for_size(size);
-                    pickers.tab = ShowcaseTab::Inputs;
-                    pickers.input_sub = InputSub::Pickers;
-                    pickers.dropdown.open = true;
-                    plan_showcase(&pickers, &mut tree, &mut aux, None, &mut peak_cmds);
-                }
-                "studio" => {
-                    let mut m = Model::for_size(size);
-                    plan_studio(&m, size, &mut tree, &mut aux, storage.as_deref_mut());
-                    m.page = Page::List;
-                    plan_studio(&m, size, &mut tree, &mut aux, None);
-                }
+                "showcase" => plan_all_showcase(
+                    size,
+                    &mut tree,
+                    &mut aux,
+                    storage.as_deref_mut(),
+                    &mut peak_cmds,
+                ),
+                "studio" => plan_all_studio(
+                    size,
+                    &mut tree,
+                    &mut aux,
+                    storage.as_deref_mut(),
+                    &mut peak_cmds,
+                ),
                 _ => panic!("unknown view {app}"),
             }
         }
@@ -109,42 +185,20 @@ fn main() {
                 Size::new(800, 900),
             ];
             for size in sizes {
-                let mut m = Model::for_size(size);
-                plan_studio(&m, size, &mut tree, &mut aux, None);
-                m.page = Page::List;
-                plan_studio(&m, size, &mut tree, &mut aux, None);
-
-                let mut s_over = ShowcaseModel::for_size(size);
-                s_over.overview_chart_mode = 2;
-                plan_showcase(
-                    &s_over,
+                plan_all_studio(
+                    size,
                     &mut tree,
                     &mut aux,
                     storage.as_deref_mut(),
                     &mut peak_cmds,
                 );
-
-                let mut s_themes = ShowcaseModel::for_size(size);
-                s_themes.tab = ShowcaseTab::Themes;
-                s_themes.theme_style = DemoTheme::Fluent;
-                s_themes.toast_until = Some(InstantMs(1000));
-                s_themes.transition.start(
-                    liuli_widgets::TransitionKind::SlideLeft,
-                    InstantMs(0),
-                    200,
+                plan_all_showcase(
+                    size,
+                    &mut tree,
+                    &mut aux,
+                    storage.as_deref_mut(),
+                    &mut peak_cmds,
                 );
-                s_themes.transition.advance(InstantMs(50));
-                plan_showcase(&s_themes, &mut tree, &mut aux, None, &mut peak_cmds);
-
-                let mut s_pick = ShowcaseModel::for_size(size);
-                s_pick.tab = ShowcaseTab::Inputs;
-                s_pick.input_sub = InputSub::Pickers;
-                s_pick.dropdown.open = true;
-                plan_showcase(&s_pick, &mut tree, &mut aux, None, &mut peak_cmds);
-
-                let mut s_modal = ShowcaseModel::for_size(size);
-                s_modal.modal = ModalKind::ThemePicker;
-                plan_showcase(&s_modal, &mut tree, &mut aux, None, &mut peak_cmds);
             }
         }
         _ => panic!("supply the view name, width and height together"),

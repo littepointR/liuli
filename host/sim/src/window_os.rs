@@ -2429,6 +2429,7 @@ mod imp {
         height: u32,
         backing_scale: f64,
         ime_enabled: bool,
+        cursor_in_view: bool,
         has_marked_text: bool,
         ime_handled_this_key: bool,
         marked_text: String,
@@ -3086,6 +3087,7 @@ mod imp {
                     height: h,
                     backing_scale: 1.0,
                     ime_enabled: false,
+                    cursor_in_view: false,
                     has_marked_text: false,
                     ime_handled_this_key: false,
                     marked_text: String::new(),
@@ -3324,9 +3326,8 @@ mod imp {
                             5 => {
                                 let (x, y, inside) =
                                     pt_to_client(loc_fn(ev, sel(b"locationInWindow\0")));
-                                if inside {
-                                    st.events.push(OsEvent::PointerMove { x, y });
-                                }
+                                st.cursor_in_view = inside;
+                                st.events.push(OsEvent::PointerMove { x, y });
                             }
                             6 => {
                                 let (x, y, _) =
@@ -3375,6 +3376,27 @@ mod imp {
                         }
                     }
                     msg_set_id(self.app, sel(b"sendEvent:\0"), ev);
+                }
+                if st.cursor_in_view && !self.window.is_null() && !self.view.is_null() {
+                    let bounds = msg_rect(self.view, sel(b"bounds\0"));
+                    let scale = st.backing_scale.max(1.0);
+                    let win_pt = loc_fn(self.window, sel(b"mouseLocationOutsideOfEventStream\0"));
+                    let local = convert_pt_fn(
+                        self.view,
+                        sel(b"convertPoint:fromView:\0"),
+                        win_pt,
+                        core::ptr::null_mut(),
+                    );
+                    let inside = local.x >= 0.0
+                        && local.y >= 0.0
+                        && local.x <= bounds.size.width
+                        && local.y <= bounds.size.height;
+                    if !inside {
+                        st.cursor_in_view = false;
+                        let px = (local.x * scale).round() as i32;
+                        let py = ((bounds.size.height - local.y) * scale).round() as i32;
+                        st.events.push(OsEvent::PointerMove { x: px, y: py });
+                    }
                 }
             }
             if APP_TERMINATE_REQUESTED.swap(false, Ordering::SeqCst) {

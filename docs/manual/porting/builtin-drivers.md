@@ -38,9 +38,10 @@ epd.flush_bw_rect(dirty_rect, bw_bytes, EpdRefreshMode::Partial)?;
 ```
 @tab 触控芯片解码器
 ```rust
+use liuli::prelude::{Point, TouchId, TouchPoint};
 use liuli_render::drivers::{Cst816Decoder, Ft3168Decoder, Gt911Decoder, Xpt2046Calibrator};
 
-let mut pts = [TouchPoint::default(); 5];
+let mut pts = [TouchPoint::new(TouchId(0), Point::ZERO); 5];
 let count = Ft3168Decoder::decode(&raw_i2c_buf, &mut pts);
 let gt_cnt = Gt911Decoder::decode(status_byte, &gt_regs, &mut pts).unwrap_or(0);
 let cst = Cst816Decoder::decode(&buf6);

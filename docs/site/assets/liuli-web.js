@@ -393,9 +393,11 @@ async function mount(canvas, source, options = {}) {
       tick: () => step(),
       text: emitText,
       resize(newW, newH) {
+        if (closed) throw new Error("Canvas host disposed");
         for (const n of [newW, newH]) {
           if (!Number.isSafeInteger(n) || n <= 0 || n > 0x7fffffff) throw new RangeError("invalid viewport");
         }
+        if (newW === canvas.width && newH === canvas.height) return;
         canvas.width = newW;
         canvas.height = newH;
         screen = framebuffer(ctx, newW, newH);

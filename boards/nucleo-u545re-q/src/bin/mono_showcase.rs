@@ -189,6 +189,10 @@ fn main() -> ! {
             }
             retry = wall.saturating_add(if wall.0 < 400 { 50 } else { 500 });
         }
+        #[cfg(feature = "diagnostics")]
+        if virtual_step != 0 && !bus_probed {
+            bus_probed = true;
+        }
 
         #[cfg(feature = "diagnostics")]
         let step_trigger = virtual_step != 0 && step_due;

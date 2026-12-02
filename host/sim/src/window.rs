@@ -955,6 +955,9 @@ fn translate_os_events(
     resized: &mut Option<(u32, u32)>,
     redraw: &mut bool,
 ) {
+    if !accepts_text {
+        tracker.ime_composing = false;
+    }
     for ev in os_events {
         match ev {
             OsEvent::Closed => out.push(WindowAction::Close),
@@ -1176,16 +1179,20 @@ fn translate_os_events(
                 tracker.ime_composing = !clean.is_empty();
                 out.push(WindowAction::TextCompose(clean));
             }
-            OsEvent::ImeCommit(s) if accepts_text => {
+            OsEvent::ImeCommit(s) => {
                 tracker.ime_composing = false;
-                let clean = sanitize_ime_text(s);
-                if !clean.is_empty() {
-                    out.push(WindowAction::TextCommit(clean));
+                if accepts_text {
+                    let clean = sanitize_ime_text(s);
+                    if !clean.is_empty() {
+                        out.push(WindowAction::TextCommit(clean));
+                    }
                 }
             }
-            OsEvent::ImeCancel if accepts_text => {
+            OsEvent::ImeCancel => {
                 tracker.ime_composing = false;
-                out.push(WindowAction::TextKey(TextKey::Cancel));
+                if accepts_text {
+                    out.push(WindowAction::TextKey(TextKey::Cancel));
+                }
             }
             OsEvent::Paste(s) if accepts_text => {
                 let clean = sanitize_paste_text(s);
@@ -1265,6 +1272,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
             last_text_enabled = accepts_text;
             native.set_text_input_enabled(accepts_text);
             if !accepts_text {
+                tracker.ime_composing = false;
                 last_ime_area = None;
                 native.set_ime_area(None);
             }
@@ -1730,6 +1738,44 @@ mod tests {
                 }),
             ]
         );
+
+        // Stale ime_composing must reset when accepts_text turns false so returning to a text field
+        // routes Escape as RawInput::Back rather than swallowing it as TextKey::Cancel.
+        actions.clear();
+        translate_os_events(
+            &[OsEvent::ImePreedit("ni".into())],
+            &layout,
+            true,
+            &mut tracker,
+            &mut actions,
+            &mut resized,
+            &mut redraw,
+        );
+        assert!(tracker.ime_composing);
+        actions.clear();
+        translate_os_events(
+            &[],
+            &layout,
+            false,
+            &mut tracker,
+            &mut actions,
+            &mut resized,
+            &mut redraw,
+        );
+        assert!(!tracker.ime_composing);
+        translate_os_events(
+            &[OsEvent::KeyDown {
+                key: OsKey::Escape,
+                repeat: false,
+            }],
+            &layout,
+            true,
+            &mut tracker,
+            &mut actions,
+            &mut resized,
+            &mut redraw,
+        );
+        assert_eq!(actions, vec![WindowAction::Input(RawInput::Back)]);
     }
 
     #[test]
