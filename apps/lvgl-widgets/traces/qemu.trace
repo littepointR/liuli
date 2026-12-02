@@ -20,3 +20,18 @@ liuli-trace 1
 632 kind=down&v=1&x=211&y=16
 664 kind=up&v=1&x=211&y=16
 720 shot shop
+752 kind=down&v=1&x=42&y=16
+784 kind=up&v=1&x=42&y=16
+816 kind=next
+848 kind=next
+880 kind=down&v=1&x=290&y=222
+912 kind=up&v=1&x=290&y=222
+944 shot keyboard
+976 kind=down&v=1&x=155&y=228
+1008 kind=up&v=1&x=155&y=228
+1040 text compose 6e69
+1072 shot preedit
+1104 text commit e4bda0
+1136 kind=down&v=1&x=291&y=228
+1168 kind=up&v=1&x=291&y=228
+1200 shot name-committed

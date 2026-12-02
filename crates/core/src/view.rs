@@ -129,6 +129,13 @@ pub trait App {
         None
     }
 
+    /// Bind host text input to a mounted editor while an auxiliary control such
+    /// as its soft keyboard has navigation focus. The engine validates both
+    /// controls in the active scope and retains the editor's lifetime identity.
+    fn text_target_for_focus(_model: &Self::Model, focused: Key) -> Key {
+        focused
+    }
+
     fn accepts_text(_model: &Self::Model, _key: Key) -> bool {
         false
     }

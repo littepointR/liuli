@@ -13,6 +13,12 @@ import webbrowser
 
 from run import BOARD, png
 
+PROFILE_NAME_CHECKPOINTS = {
+    "keyboard": "Elena Smith",
+    "preedit": "Elena Smith ni",
+    "name-committed": "Elena Smith 你",
+}
+
 
 def encode_event(event):
     if not isinstance(event, dict):
@@ -147,7 +153,18 @@ class LiveBoard:
         self.process.stdout.close()
 
 
-def verify(qemu, firmware, demo, trace, out_dir):
+def verify_editor(board, key, expected):
+    encoded = expected.encode("utf-8")
+    digest = 2166136261
+    for byte in encoded:
+        digest = (digest ^ byte) * 16777619 & 0xffffffff
+    editor = board.editor or {}
+    observed = (editor.get("key"), editor.get("display_bytes"), editor.get("display_hash"))
+    if observed != (key, len(encoded), digest):
+        raise RuntimeError(f"expected editor {key} displaying {expected!r}, got {editor}")
+
+
+def verify(qemu, firmware, demo, trace, out_dir, bundled):
     """Exercise the live console with the same clock and input as the batch framebuffer check."""
     with tempfile.TemporaryDirectory() as scratch:
         board = LiveBoard(qemu, firmware, demo, scratch, open_menu=False)
@@ -161,6 +178,8 @@ def verify(qemu, firmware, demo, trace, out_dir):
                     name = command[5:]
                     if board.image != (out_dir / (name + ".png")).read_bytes():
                         raise RuntimeError(f"{demo}/{name}: live board and batch board differ")
+                    if bundled and demo == "lvgl" and name in PROFILE_NAME_CHECKPOINTS:
+                        verify_editor(board, 50, PROFILE_NAME_CHECKPOINTS[name])
                 else:
                     board.step(command, int(ms))
             print(f"{demo}: all live console captures match the batch board", flush=True)

@@ -41,6 +41,7 @@ pub struct Model {
     pub name: ImeController<48>,
     password: ImeController<48>,
     editing: Option<Key>,
+    return_to_editor: Option<Key>,
     pub experience: i16,
     skills: [bool; 2],
     gender: DropdownState,
@@ -76,6 +77,7 @@ impl Model {
             revenue: ChartNavigation::default(),
             visitors: ChartNavigation::default(),
             editing: None,
+            return_to_editor: None,
             experience: 42,
             skills: [true, false],
             gender: DropdownState::new(2),
@@ -115,12 +117,17 @@ impl Model {
             false
         }
     }
+    fn finish_keyboard(&mut self) -> bool {
+        self.return_to_editor = self.editing;
+        self.close_keyboard()
+    }
     fn open_keyboard(&mut self, key: Key) -> bool {
         if self.editing == Some(key) {
             return false;
         }
         self.close_keyboard();
         self.editing = Some(key);
+        self.return_to_editor = None;
         true
     }
     fn chart_input(&mut self, key: Key, event: Message) -> bool {
@@ -186,6 +193,13 @@ impl App for WidgetsApp {
             .and_then(|n| n.scroll_limit())
             .unwrap_or(0);
         m.caption_height = ctx.fonts.line_height(FontId::Small12);
+        if m.page == Page::Profile
+            && ctx.focus == Some(pages::KEYBOARD)
+            && ctx.previous_rect(pages::KEYBOARD).is_some()
+            && ctx.current_rect(pages::KEYBOARD).is_none()
+        {
+            ctx.requested_focus = m.return_to_editor;
+        }
         changed
     }
     const NESTED_SCROLL: bool = true;
@@ -228,6 +242,13 @@ impl App for WidgetsApp {
         next: Option<Key>,
         _: InstantMs,
     ) -> Option<Change> {
+        if page == Page::Profile as u8
+            && key == pages::KEYBOARD
+            && let Some(editor) = m.editing
+            && next != Some(editor)
+        {
+            return m.close_keyboard().then_some(Change::View);
+        }
         if page != Page::Profile as u8
             || !matches!(key, PROFILE_NAME | PROFILE_PASSWORD)
             || next == Some(pages::KEYBOARD)
@@ -244,6 +265,13 @@ impl App for WidgetsApp {
         } else {
             Change::Unchanged
         })
+    }
+    fn text_target_for_focus(m: &Model, focused: Key) -> Key {
+        if focused == pages::KEYBOARD {
+            m.editing.unwrap_or(focused)
+        } else {
+            focused
+        }
     }
     fn accepts_text(m: &Model, k: Key) -> bool {
         m.page == Page::Profile && matches!(k, PROFILE_NAME | PROFILE_PASSWORD)
@@ -281,7 +309,7 @@ impl App for WidgetsApp {
                 let (changed, done) = m
                     .editor(m.editing.unwrap())
                     .on_keyboard_pointer(&AsciiImeDict, ev);
-                (done && m.close_keyboard()) || changed
+                (done && m.finish_keyboard()) || changed
             }
             Message::Pointer(k, _) if matches!(k, REVENUE | VISITORS) => m.chart_input(k, message),
             Message::Pointer(_, _) => false,
@@ -314,14 +342,14 @@ impl App for WidgetsApp {
                     (k @ (PROFILE_NAME | PROFILE_PASSWORD), ActionKind::Activate) => {
                         m.open_keyboard(k)
                     }
-                    (pages::KEYBOARD, ActionKind::Dismiss) => m.close_keyboard(),
+                    (pages::KEYBOARD, ActionKind::Dismiss) => m.finish_keyboard(),
                     (pages::KEYBOARD, kind) if m.editing.is_some() => {
                         let ctrl = m.editor(m.editing.unwrap());
                         if let ActionKind::Nav(dir) = kind {
                             ctrl.on_keyboard_nav(&AsciiImeDict, dir)
                         } else {
                             let (changed, done) = ctrl.on_keyboard_action(&AsciiImeDict, kind);
-                            (done && m.close_keyboard()) || changed
+                            (done && m.finish_keyboard()) || changed
                         }
                     }
                     (Key(67), ActionKind::SetValue(v)) => {

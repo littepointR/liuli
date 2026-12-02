@@ -3630,6 +3630,7 @@ fn ensure_visible_logged_inner(
 
     let mut ancestor = tree.visual_parent_slot(target_slot);
     let n = &tree.nodes[usize::from(target_slot)];
+    let mut body = n.layout_rect;
     let mut target = n.ink_rect;
     if n.props.focusable() && n.props.focus_ring().enabled {
         // Reveal the space the ring will occupy after scrolling. Its current clipped
@@ -3659,7 +3660,7 @@ fn ensure_visible_logged_inner(
             .saturating_add(if sv.kind == NodeKind::TabBar {
                 tabs::reveal_tab_in_bar(tree, slot, target_slot, target)
             } else {
-                reveal_delta(sv, target)
+                reveal_delta(sv, target, body)
             })
             .clamp(0, limit);
         if next != offset {
@@ -3671,14 +3672,17 @@ fn ensure_visible_logged_inner(
                 relayout_scroll_subtree(tree, slot, screen);
             }
             let movement = offset - next;
-            target = if is_x {
-                target.translate(if rtl { -movement } else { movement }, 0)
+            let (dx, dy) = if is_x {
+                (if rtl { -movement } else { movement }, 0)
             } else {
-                target.translate(0, movement)
+                (0, movement)
             };
+            target = target.translate(dx, dy);
+            body = body.translate(dx, dy);
             outermost_changed = Some(slot);
         }
         target = target.intersect(viewport);
+        body = body.intersect(viewport);
         if target.is_empty() {
             break;
         }
@@ -3686,7 +3690,7 @@ fn ensure_visible_logged_inner(
     outermost_changed
 }
 
-fn reveal_delta(sv: &crate::node::RetainedNode, target_rect: Rect) -> i32 {
+fn reveal_delta(sv: &crate::node::RetainedNode, ink: Rect, body: Rect) -> i32 {
     let is_x = sv.kind.scrolls_x();
     let rtl = sv.props.is_rtl();
     let vp = sv.layout_rect.inset(
@@ -3695,6 +3699,15 @@ fn reveal_delta(sv: &crate::node::RetainedNode, target_rect: Rect) -> i32 {
         sv.props.padding.right as u32,
         sv.props.padding.bottom as u32,
     );
+    // When an outline or shadow cannot fit, prioritize a fully visible control.
+    // The complete ink bounds still drive scrolling whenever space allows.
+    let extent = |r: Rect| if is_x { r.w } else { r.h };
+    let target_rect = if !body.is_empty() && extent(ink) > extent(vp) && extent(body) <= extent(vp)
+    {
+        body
+    } else {
+        ink
+    };
     let mut delta = 0i32;
 
     if is_x {

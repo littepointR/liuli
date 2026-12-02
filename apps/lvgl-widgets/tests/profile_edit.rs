@@ -43,17 +43,143 @@ fn check_editor_above_keyboard(s: &Session<'_>, key: Key) {
     assert!(field.layout_rect.bottom64() <= i64::from(keyboard.y));
 }
 
-#[test]
-fn composition_switches_fields_and_back_releases_keyboard_on_a_short_screen() {
+fn keycap(s: &Session<'_>, label: &str) -> Rect {
+    let node = s.engine().active_tree().node_by_key(KEYBOARD).unwrap();
+    let rect = node.layout_rect;
+    let local = s
+        .engine()
+        .model()
+        .name
+        .ime
+        .key_rect(&liuli_widgets::AsciiImeDict, rect.size(), label)
+        .unwrap_or_else(|| panic!("missing keycap {label}"));
+    let cap = local.translate(rect.x, rect.y);
+    assert_eq!(cap.intersect(node.clip_rect), cap, "keycap {label} clipped");
+    cap
+}
+
+fn check_keycap_ink(s: &Session<'_>, label: &str) {
+    use liuli::core::paint::{CommandList, PaintCmd, SliceSceneResources};
+    use liuli_sim::screen::render_reference_fullscreen;
+
+    let cap = keycap(s, label);
+    let cmds = s.engine().active_commands().as_slice();
+    let bg = cmds
+        .iter()
+        .find_map(|cmd| match *cmd {
+            PaintCmd::FillRoundedRect { rect, color, .. }
+            | PaintCmd::FillRect { rect, color, .. }
+                if rect == cap =>
+            {
+                Some(color)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing {label} background"));
+    let mut text = cmds
+        .iter()
+        .copied()
+        .find(|cmd| {
+            matches!(cmd, PaintCmd::InlineText { bytes, len, clip, .. }
+            if cap.intersects(*clip) && &bytes[..usize::from(*len)] == label.as_bytes())
+        })
+        .unwrap_or_else(|| panic!("missing {label} caption"));
+
+    // Repaint the same caption at a padded origin with no keycap or viewport
+    // clipping. The reference therefore includes descenders below a short row.
+    let mut reference = CommandList::new();
+    reference.screen = Rect::new(0, 0, cap.w + 32, 64);
+    reference.root_bg = bg;
+    let PaintCmd::InlineText { pos, clip, .. } = &mut text else {
+        unreachable!()
+    };
+    let origin = *pos;
+    let original_clip = *clip;
+    *pos = Point::new(16, 16);
+    *clip = reference.screen;
+    reference.push(text).unwrap();
+    let mask = render_reference_fullscreen(&reference, &SliceSceneResources::EMPTY, &fonts());
+    let background = liuli::core::geometry::rgb565_to_u16(bg);
+    let mut ink = 0;
+    for y in 0..mask.height() {
+        for x in 0..mask.width() {
+            let expected = mask.pixel(x, y);
+            if expected != background {
+                let p = Point::new(origin.x + x as i32 - 16, origin.y + y as i32 - 16);
+                assert!(
+                    cap.contains_point(p),
+                    "{label} glyph outside keycap at {p:?}"
+                );
+                assert_eq!(
+                    s.screen().pixel(p.x as u32, p.y as u32),
+                    expected,
+                    "{label} glyph at {p:?}, cap {cap:?}, clip {original_clip:?}, bg {background:#06x}"
+                );
+                ink += 1;
+            }
+        }
+    }
+    assert!(ink > 0, "empty {label} reference");
+}
+
+fn tap_keycap(s: &mut Session<'_>, t: &mut InstantMs, label: &str) {
+    let cap = keycap(s, label);
+    let pos = Point::new(cap.x + cap.w as i32 / 2, cap.y + cap.h as i32 / 2);
+    let id = PointerId(1);
+    input(s, t, RawInput::PointerDown { id, pos });
+    input(s, t, RawInput::PointerUp { id, pos });
+}
+
+fn open_short_name_editor(storage: &mut Storage) -> (Session<'_>, InstantMs) {
     let size = Size::new(320, 240);
-    let mut storage = Box::new(Storage::new());
     let mut t = InstantMs(0);
     let mut s =
-        AppSession::<WidgetsApp>::new(&mut storage, Model::new(size), fonts(), size, t, true)
-            .unwrap();
+        AppSession::<WidgetsApp>::new(storage, Model::new(size), fonts(), size, t, true).unwrap();
     reveal(&mut s, &mut t, PROFILE_NAME);
     s.tap_key(&mut t, PROFILE_NAME, true).unwrap();
     check_editor_above_keyboard(&s, PROFILE_NAME);
+    (s, t)
+}
+
+#[test]
+fn short_profile_renders_all_five_key_rows_without_clipping_glyphs() {
+    let mut storage = Box::new(Storage::new());
+    let (s, _) = open_short_name_editor(&mut storage);
+    for label in ["123", "q", "g", "z", "Space"] {
+        check_keycap_ink(&s, label);
+    }
+}
+
+#[test]
+fn touch_keyboard_preserves_the_platform_editor_until_done() {
+    let mut storage = Box::new(Storage::new());
+    let (mut s, mut t) = open_short_name_editor(&mut storage);
+    let owner = s.engine().text_owner().unwrap();
+    assert_eq!(owner.key, PROFILE_NAME);
+    let spaces = s.engine().model().name.editor.text().matches(' ').count();
+    tap_keycap(&mut s, &mut t, "Space");
+    assert_eq!(s.engine().focus().focused_key(), Some(KEYBOARD));
+    assert_eq!(s.engine().text_owner(), Some(owner));
+    assert_eq!(
+        s.engine().model().name.editor.text().matches(' ').count(),
+        spaces + 1
+    );
+    for event in [TextInput::Compose("ni"), TextInput::Commit("你")] {
+        t.0 += 16;
+        s.text(t, event, true).unwrap();
+        assert_eq!(s.engine().text_owner(), Some(owner));
+    }
+    assert!(s.engine().model().name.editor.text().contains('你'));
+    tap_keycap(&mut s, &mut t, "OK");
+    assert!(s.engine().active_tree().node_by_key(KEYBOARD).is_none());
+    assert_eq!(s.engine().focus().focused_key(), Some(PROFILE_NAME));
+    assert_eq!(s.engine().text_owner(), Some(owner));
+}
+
+#[test]
+fn composition_switches_fields_and_back_releases_keyboard_on_a_short_screen() {
+    let mut storage = Box::new(Storage::new());
+    let (mut s, mut t) = open_short_name_editor(&mut storage);
     assert_eq!(s.engine().text_target(), Some(PROFILE_NAME));
     let region = s
         .engine()
@@ -241,5 +367,68 @@ fn chinese_name_pixels_match_the_licensed_face_for_each_known_character() {
             actual != missing,
             "{ch} must be distinct from the missing glyph"
         );
+    }
+}
+
+#[test]
+fn micro_profile_exposes_letter_keys_and_the_field_at_the_same_time() {
+    let size = Size::new(128, 64);
+    let mut storage = Box::new(Storage::new());
+    let mut t = InstantMs(0);
+    let mut s =
+        AppSession::<WidgetsApp>::new(&mut storage, Model::new(size), fonts(), size, t, true)
+            .unwrap();
+    for _ in 0..24 {
+        if s.engine().focus().focused_key() == Some(PROFILE_NAME) {
+            break;
+        }
+        input(&mut s, &mut t, RawInput::Nav(NavDir::Next));
+    }
+    assert_eq!(s.engine().focus().focused_key(), Some(PROFILE_NAME));
+    input(&mut s, &mut t, RawInput::Activate);
+    check_editor_above_keyboard(&s, PROFILE_NAME);
+    let mut entered = false;
+    for _ in 0..48 {
+        let keyboard = s
+            .engine()
+            .active_tree()
+            .node_by_key(KEYBOARD)
+            .unwrap()
+            .layout_rect;
+        let ime = &s.engine().model().name.ime;
+        let r = ime.key_rect(&liuli_widgets::AsciiImeDict, keyboard.size(), "q");
+        let rect = r.unwrap_or_else(|| {
+            ime.key_rect(&liuli_widgets::AsciiImeDict, keyboard.size(), ">")
+                .unwrap()
+        });
+        let pos = Point::new(
+            keyboard.x + rect.x + (rect.w / 2) as i32,
+            keyboard.y + rect.y + (rect.h / 2) as i32,
+        );
+        for event in [
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos,
+            },
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos,
+            },
+        ] {
+            input(&mut s, &mut t, event);
+        }
+        if r.is_some() {
+            entered = true;
+            break;
+        }
+    }
+    assert!(entered);
+    assert!(s.engine().model().name.editor.text().contains('q'));
+    assert_eq!(s.engine().text_target(), Some(PROFILE_NAME));
+    check_editor_above_keyboard(&s, PROFILE_NAME);
+    if let Some(dir) = std::env::var_os("LIULI_WIDGET_FRAMES") {
+        let dir = std::path::PathBuf::from(dir).join("128x64");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("profile-keyboard.png"), s.screen().to_png()).unwrap();
     }
 }

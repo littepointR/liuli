@@ -3089,6 +3089,41 @@ impl WidgetCanvas<'_> {
         s.len() - trimmed.len()
     }
 
+    /// Center a single line vertically, allowing its actual ink (including
+    /// descenders and fallback glyphs) to occupy the full content rectangle.
+    pub fn centered_text(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        color: Rgb565,
+        font: FontId,
+    ) -> Result<(), BuildError> {
+        let ink = self
+            .measure_spec(
+                text,
+                crate::layout::TextMeasureSpec::new(font, rect.w)
+                    .max_lines(1)
+                    .wrap(WrapMode::None),
+            )
+            .ink;
+        let nominal =
+            i64::from(rect.y) + (i64::from(rect.h) - i64::from(self.line_height(font))) / 2;
+        let top = i64::from(rect.y) - i64::from(ink.y);
+        let bottom = rect.bottom64() - ink.bottom64();
+        let origin_y = nominal
+            .clamp(top, bottom.max(top))
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        self.text_in_clip(
+            rect,
+            origin_y,
+            text,
+            color,
+            font,
+            TextAlign::Center,
+            EllipsisMode::None,
+        )
+    }
+
     /// Draw single-line UTF-8 text (arbitrary length) inside widget-local `rect` without ellipsis.
     pub fn text(
         &mut self,
@@ -3111,9 +3146,23 @@ impl WidgetCanvas<'_> {
         align: TextAlign,
         ellipsis: EllipsisMode,
     ) -> Result<(), BuildError> {
-        let clip = self.current_clip();
-        let g = self.to_global(rect);
-        let eff_clip = g.intersect(clip);
+        self.text_in_clip(rect, rect.y, text, color, font, align, ellipsis)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text_in_clip(
+        &mut self,
+        rect: Rect,
+        origin_y: i32,
+        text: &str,
+        color: Rgb565,
+        font: FontId,
+        align: TextAlign,
+        ellipsis: EllipsisMode,
+    ) -> Result<(), BuildError> {
+        let mut g = self.to_global(rect);
+        let eff_clip = g.intersect(self.current_clip());
+        g.y = self.bounds.y.saturating_add(origin_y);
         let line = text.split(['\r', '\n']).next().unwrap_or("");
         if eff_clip.is_empty() || g.w == 0 || line.is_empty() {
             return Ok(());

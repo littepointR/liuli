@@ -260,8 +260,10 @@ def package(output, fetch=False):
         if any(Path(installed).glob("libcore-*.rlib")):
             cargo("check", "--release", "--locked", "--offline", "--no-default-features",
                   "--target", "thumbv7em-none-eabihf", cwd=comparison, env=env)
-            cargo("build", "--release", "--locked", "--offline", "--features", "lvgl",
-                  "--target", "thumbv7em-none-eabihf", cwd=qemu, env=env)
+            subprocess.run([sys.executable, str(stage / "tools/build-ui.py"), "--offline", "--locked",
+                            "--app", str(comparison / "Cargo.toml"), "--firmware", str(qemu / "Cargo.toml"),
+                            "--", "--release", "--features", "lvgl", "--target", "thumbv7em-none-eabihf"],
+                           cwd=stage, env=env, check=True)
             # MSVC needs short paths for the Embassy host proc-macro import libraries.
             with tempfile.TemporaryDirectory(prefix="fk-", dir=ROOT / "target") as cross:
                 firmware = fk743 / "firmware"

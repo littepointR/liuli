@@ -1231,6 +1231,7 @@ enum HitAction {
     Candidate(u8),
     PrevPage,
     NextPage,
+    KeyboardPage(u8),
     Char(&'static str),
     Shift,
     Backspace,
@@ -1303,6 +1304,8 @@ pub struct ImeState {
     shift_once: bool,
     pressed_action: Option<HitAction>,
     cursor_idx: u16,
+    keyboard_page: u8,
+    key_line_height: core::cell::Cell<u16>,
     pointer_activated: bool,
     layout_size: core::cell::Cell<Size>,
     size_measured: core::cell::Cell<bool>,
@@ -1320,6 +1323,8 @@ impl ImeState {
             shift_once: false,
             pressed_action: None,
             cursor_idx: 0,
+            keyboard_page: 0,
+            key_line_height: core::cell::Cell::new(0),
             pointer_activated: false,
             layout_size: core::cell::Cell::new(Size::new(320, 160)),
             size_measured: core::cell::Cell::new(false),
@@ -1400,6 +1405,7 @@ impl ImeState {
         self.code_len = 0;
         self.page = 0;
         self.mode = mode;
+        self.keyboard_page = 0;
         self.shift_once = false;
         self.cursor_idx = 0;
         self.bump();
@@ -1594,6 +1600,11 @@ impl ImeState {
                 m
             }),
             HitAction::Candidate(idx) => self.select_candidate(usize::from(idx), dict),
+            HitAction::KeyboardPage(page) => {
+                self.keyboard_page = page;
+                self.bump();
+                ImeEvent::None
+            }
             HitAction::PrevPage => {
                 self.prev_page();
                 ImeEvent::None
@@ -1640,7 +1651,7 @@ impl ImeState {
     /// Lookup the widget-local rectangle of the keycap or candidate chip matching `label`.
     pub fn key_rect(&self, dict: &impl ImeDict, size: Size, label: &str) -> Option<Rect> {
         let mut found = None;
-        let _ = emit_keyboard_layout(self, dict, size, None, |btn| {
+        let _ = emit_keyboard_layout(self, dict, size, |btn| {
             if found.is_none() && btn.label == label {
                 found = Some(btn.rect);
             }
@@ -1982,11 +1993,13 @@ impl<const CAP: usize> ImeController<CAP> {
 
     /// Route a pointer event on [`soft_keyboard`] into both [`ImeState`] and [`FixedTextEditor`].
     pub fn on_keyboard_pointer<D: ImeDict>(&mut self, dict: &D, ev: PointerEvent) -> (bool, bool) {
-        match soft_keyboard_on_pointer(&mut self.ime, dict, ev) {
+        let before = self.ime.revision();
+        let (edited, done) = match soft_keyboard_on_pointer(&mut self.ime, dict, ev) {
             ImeEvent::None => (false, false),
             ImeEvent::Done => (self.cancel_preedit(), true),
             other => (self.editor.apply_ime(other), false),
-        }
+        };
+        (edited || before != self.ime.revision(), done)
     }
 
     /// Route 2D D-pad / tab navigation onto [`soft_keyboard`].
@@ -1996,11 +2009,13 @@ impl<const CAP: usize> ImeController<CAP> {
 
     /// Route rotary/button [`ActionKind`] onto [`soft_keyboard`], returning `(changed, done)`.
     pub fn on_keyboard_action<D: ImeDict>(&mut self, dict: &D, action: ActionKind) -> (bool, bool) {
-        match soft_keyboard_on_action(&mut self.ime, dict, action) {
+        let before = self.ime.revision();
+        let (edited, done) = match soft_keyboard_on_action(&mut self.ime, dict, action) {
             ImeEvent::None => (false, false),
             ImeEvent::Done => (self.cancel_preedit(), true),
             other => (self.editor.apply_ime(other), false),
-        }
+        };
+        (edited || before != self.ime.revision(), done)
     }
 }
 
@@ -2015,6 +2030,46 @@ fn blend_muted(fg: Rgb565, bg: Rgb565) -> Rgb565 {
     Rgb565::from(RawU16::new((r << 11) | (g << 5) | bl))
 }
 
+/// Height for the candidate bar and four key rows using the actual Small12 face.
+pub fn soft_keyboard_min_height(fonts: &impl FontProvider) -> u16 {
+    keyboard_full_height(fonts.line_height(FontId::Small12).max(1))
+}
+
+fn keyboard_full_height(line: u32) -> u16 {
+    // One pixel of breathing room on each side of each label, two-pixel outer
+    // padding and four two-pixel gaps between the five rows.
+    line.saturating_add(2)
+        .saturating_mul(5)
+        .saturating_add(12)
+        .min(u32::from(u16::MAX)) as u16
+}
+
+/// Fit the keyboard into the height remaining alongside the active field.
+/// At less than the full measured height the same keys are paged, with touchable
+/// previous/next controls that can also be selected by keypad or encoder.
+/// Reserve at least one Small12 line plus four pixels for a readable compact row.
+#[track_caller]
+pub fn soft_keyboard_measured(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: &ImeState,
+    max_height: u16,
+    fonts: &impl FontProvider,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let line = fonts
+        .line_height(FontId::Small12)
+        .clamp(1, u32::from(u16::MAX)) as u16;
+    state.key_line_height.set(line);
+    declare_soft_keyboard(
+        ui,
+        key,
+        state,
+        max_height.min(keyboard_full_height(u32::from(line))),
+        theme.borrow(),
+    )
+}
+
 /// Declare the single-node `SoftKeyboard` widget (candidate bar + multi-mode keycap grid).
 #[track_caller]
 pub fn soft_keyboard(
@@ -2024,7 +2079,17 @@ pub fn soft_keyboard(
     height: u16,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    let theme = theme.borrow();
+    state.key_line_height.set(0);
+    declare_soft_keyboard(ui, key, state, height, theme.borrow())
+}
+
+fn declare_soft_keyboard(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: &ImeState,
+    height: u16,
+    theme: &Theme,
+) -> Result<(), BuildError> {
     if !state.size_measured.get() {
         let vp_w = ui.viewport_size().width;
         if vp_w > 0 && height > 0 {
@@ -2094,7 +2159,75 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     state: &'a ImeState,
     dict: &'a D,
     size: Size,
-    hit_y: Option<i32>,
+    mut emit: impl FnMut(HitButton<'a>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let line = u32::from(state.key_line_height.get());
+    if line == 0 || size.height >= u32::from(keyboard_full_height(line)) {
+        return emit_full_keyboard(state, dict, size, emit);
+    }
+    if size.width < 24 || size.height < line + 4 {
+        return Ok(());
+    }
+
+    // Reuse the ordered keys (including candidates) from the full keyboard.
+    // Generate them on demand rather than storing another key map in MCU RAM.
+    let virtual_size = Size::new(
+        size.width.max(320),
+        u32::from(keyboard_full_height(line)).max(160),
+    );
+    let mut count = 0usize;
+    emit_full_keyboard(state, dict, virtual_size, |_| {
+        count += 1;
+        Ok(())
+    })?;
+    let arrow_w = (line + 2).min(size.width / 4);
+    let available = size.width - (arrow_w + 2) * 2;
+    let columns = (available / (line * 3 + 4)).max(1);
+    let rows = ((size.height - 2) / (line + 2)).max(1);
+    let per_page = (rows * columns) as usize;
+    let pages = count.div_ceil(per_page).max(1);
+    let page = usize::from(state.keyboard_page).min(pages - 1);
+    let page_first = page * per_page;
+    let row_h = (size.height - 2) / rows;
+    let x_start = arrow_w + 2;
+    let mut index = 0;
+    emit_full_keyboard(state, dict, virtual_size, |mut button| {
+        let k = index;
+        index += 1;
+        if k >= page_first && k - page_first < per_page {
+            let local = (k - page_first) as u32;
+            let column = local % columns;
+            let x = x_start + column * available / columns;
+            let right = x_start + (column + 1) * available / columns;
+            button.rect = Rect::new(
+                x as i32,
+                (1 + (local / columns) * row_h) as i32,
+                right - x - 1,
+                row_h - 1,
+            );
+            emit(button)?;
+        }
+        Ok(())
+    })?;
+    for (x, label, target) in [
+        (1, "<", (page + pages - 1) % pages),
+        (size.width - 1 - arrow_w, ">", (page + 1) % pages),
+    ] {
+        emit(HitButton {
+            rect: Rect::new(x as i32, 1, arrow_w, size.height - 2),
+            action: HitAction::KeyboardPage(target as u8),
+            label,
+            accent: false,
+            secondary: true,
+        })?;
+    }
+    Ok(())
+}
+
+fn emit_full_keyboard<'a, D: ImeDict>(
+    state: &'a ImeState,
+    dict: &'a D,
+    size: Size,
     mut emit: impl FnMut(HitButton<'a>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let w = size.width as i32;
@@ -2110,8 +2243,14 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     } else {
         ((h / 5).clamp(22, 30)) - 2
     };
+    let measured = state.key_line_height.get() != 0;
+    let (pad, gap, bar_h) = if measured {
+        (2, 2, (h - 12) / 5)
+    } else {
+        (pad, gap, bar_h)
+    };
     let bar_y = pad;
-    let grid_y = bar_y + bar_h + gap + i32::from(!compact);
+    let grid_y = bar_y + bar_h + gap + i32::from(!compact && !measured);
     let grid_h = (h - grid_y - pad).max(16);
     let row_h = ((grid_h - gap * 3) / 4).max(4);
 
@@ -2121,14 +2260,9 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     } else {
         state.mode
     };
-    let include_top = hit_y.is_none_or(|y| y <= bar_y + bar_h);
     let mut cands = [""; MAX_CANDS_SHOWN];
     let query = state.code();
-    let has_cands = if include_top
-        && D::SUPPORTS_CJK
-        && !query.is_empty()
-        && effective_mode.is_chinese()
-    {
+    let has_cands = if D::SUPPORTS_CJK && !query.is_empty() && effective_mode.is_chinese() {
         let offset = usize::from(state.page) * MAX_CANDS_SHOWN;
         let (cnt, has_more, _) =
             dict.query_with_prefix(query, effective_mode == InputMode::ZhT9, offset, &mut cands);
@@ -2179,7 +2313,7 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
         false
     };
 
-    if include_top && !has_cands {
+    if !has_cands {
         let lbls = state.labels;
         let cjk_tabs: [(InputMode, &str); 5] = [
             (InputMode::ZhPinyin, lbls.pinyin),
@@ -2669,7 +2803,7 @@ pub fn paint_soft_keyboard<D: ImeDict>(
     };
     let key_focused = canvas.state.focused || canvas.state.editing || canvas.is_focused();
     let mut btn_idx = 0usize;
-    emit_keyboard_layout(state, dict, sz, None, |btn| {
+    emit_keyboard_layout(state, dict, sz, |btn| {
         let is_pressed = state.pressed_action == Some(btn.action);
         let is_cursor =
             key_focused && !state.pointer_activated && btn_idx == usize::from(state.cursor_idx);
@@ -2695,19 +2829,8 @@ pub fn paint_soft_keyboard<D: ImeDict>(
             (normal_bg, props.fg, Some(border_col), 1u8)
         };
         canvas.rounded_rect(btn.rect, bg, key_r, border, bw)?;
-        let th = 15i32.min(btn.rect.h as i32);
-        let ty = btn.rect.y + ((btn.rect.h as i32 - th).max(0) / 2);
-        let tx = btn.rect.x + 1;
-        let tw = btn.rect.w.saturating_sub(2);
-        if tw > 0 && th > 0 {
-            canvas.text(
-                Rect::new(tx, ty, tw, th as u32),
-                btn.label,
-                fg,
-                FontId::Small12,
-                TextAlign::Center,
-            )?;
-        }
+        let content = btn.rect.inset(1, 1, 1, 1);
+        canvas.centered_text(content, btn.label, fg, props.font())?;
         Ok(())
     })
 }
@@ -2718,7 +2841,7 @@ fn collect_keyboard_buttons<D: ImeDict>(
 ) -> ([(HitAction, Rect); 64], usize) {
     let mut out = [(HitAction::Done, Rect::new(0, 0, 0, 0)); 64];
     let mut n = 0usize;
-    let _ = emit_keyboard_layout(state, dict, state.layout_size(), None, |btn| {
+    let _ = emit_keyboard_layout(state, dict, state.layout_size(), |btn| {
         if n < out.len() {
             out[n] = (btn.action, btn.rect);
             n += 1;
@@ -2881,7 +3004,7 @@ pub fn soft_keyboard_on_pointer<'a, D: ImeDict>(
     state.set_layout_size(ev.size);
     let mut hit: Option<(HitAction, usize)> = None;
     let mut idx = 0usize;
-    let _ = emit_keyboard_layout(state, dict, ev.size, None, |btn| {
+    let _ = emit_keyboard_layout(state, dict, ev.size, |btn| {
         if hit.is_none() && btn.rect.contains_point(ev.local) {
             hit = Some((btn.action, idx));
         }

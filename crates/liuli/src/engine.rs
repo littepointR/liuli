@@ -2023,6 +2023,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         {
             return None;
         }
+        let editor_key = A::text_target_for_focus(&self.model, node.key);
+        let editor_slot = if editor_key == node.key {
+            slot
+        } else {
+            let editor = tree.find_slot_by_key(editor_key)?;
+            self.storage
+                .focus
+                .is_slot_eligible_in_scope(tree, editor)
+                .then_some(editor)?
+        };
         match self.text_focus {
             TextFocus::Committed => {}
             TextFocus::Unresolved => return None,
@@ -2037,12 +2047,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 {
                     return None;
                 }
+                if editor_slot != slot
+                    && !(candidate
+                        .is_id_valid(tree.nodes[usize::from(editor_slot)].id(editor_slot))
+                        && self
+                            .storage
+                            .focus
+                            .is_slot_eligible_in_scope(candidate, editor_slot))
+                {
+                    return None;
+                }
             }
         }
-        A::accepts_text(&self.model, node.key).then_some(slot)
+        A::accepts_text(&self.model, editor_key).then_some(editor_slot)
     }
 
-    /// The focused key that currently accepts text input.
+    /// The mounted editor receiving text from the current focus context.
     pub fn text_target(&self) -> Option<Key> {
         self.text_slot()
             .map(|slot| self.active_tree().nodes[usize::from(slot)].key)

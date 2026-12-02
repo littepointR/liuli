@@ -79,9 +79,9 @@ pub use hmi::{
 pub use ime::{
     AsciiImeDict, DEFAULT_PINYIN_DICT, FixedTextEditor, ImeController, ImeDict, ImeEvent, ImeState,
     InputMode, PasswordPreedit, SoftKeyLabels, StaticPinyinDict, paint_soft_keyboard,
-    paint_text_box, soft_keyboard, soft_keyboard_on_action, soft_keyboard_on_nav,
-    soft_keyboard_on_pointer, text_box, text_box_on_pointer, text_box_on_pointer_measured,
-    text_box_with_focus,
+    paint_text_box, soft_keyboard, soft_keyboard_measured, soft_keyboard_min_height,
+    soft_keyboard_on_action, soft_keyboard_on_nav, soft_keyboard_on_pointer, text_box,
+    text_box_on_pointer, text_box_on_pointer_measured, text_box_with_focus,
 };
 #[cfg(feature = "interactive-overlays")]
 pub use ink::{RIPPLE_PAINTER, ink_part_style, with_ink_ripple};

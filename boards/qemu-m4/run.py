@@ -46,6 +46,9 @@ LANDMARKS = {
     ("lvgl", "revenue"): 220,
     ("lvgl", "speed"): 232,
     ("lvgl", "shop"): 281,
+    ("lvgl", "keyboard"): 70,
+    ("lvgl", "preedit"): 70,
+    ("lvgl", "name-committed"): 50,
 }
 
 
@@ -184,6 +187,8 @@ def run_demo(qemu, demo, trace, binaries, out_dir, expected_changes):
         key = LANDMARKS.get((demo, name)) if expected_changes else None
         if key is not None and key not in keys:
             raise RuntimeError(f"{demo}/{name}: expected visible key {key}, saw {keys}")
+        if expected_changes and (demo, name) == ("lvgl", "name-committed") and 70 in keys:
+            raise RuntimeError("lvgl/name-committed: Done left the soft keyboard open")
         if (mono and pixels.count(pixels[:1]) == len(pixels) and pixels[0] in (0, 255)
                 or not mono and pixels == pixels[:2] * (w*h)):
             raise RuntimeError(f"{demo}/{name}: blank framebuffer")
@@ -238,7 +243,7 @@ def main():
         result = run_demo(qemu, demo, trace, binaries, args.out / demo, not args.trace)
         if args.check_live:
             from live import verify
-            verify(qemu, binaries[1], demo, trace, args.out / demo)
+            verify(qemu, binaries[1], demo, trace, args.out / demo, not args.trace)
         report.append(result)
         (args.out / demo / "result.json").write_text(json.dumps(
             {"machine": "mps2-an386", "qemu": version, **result}, indent=2) + "\n")

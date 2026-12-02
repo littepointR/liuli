@@ -18,7 +18,7 @@ python3 boards/qemu-m4/run.py
 | `settings` | 320×240, RGB565 | Chinese settings before and after editing brightness, sound and theme |
 | `terminal` | 320×240, RGB565 | Dashboard and settings tab |
 | `alarms` | 240×536, RGB565 | Alarm list and a selected record |
-| `lvgl` | 320×240, RGB565 | Native Profile, Analytics and Shop app using its own raw input trace |
+| `lvgl` | 320×240, RGB565 | Profile and birthday picker, Analytics charts, Shop, and Profile name editing with touch keycaps, IME preedit and submission |
 
 Select demos or replay a custom trace with
 
@@ -48,6 +48,8 @@ Focus a text field to type, paste or use the system input method. The browser fo
 The browser forwards raw input and displays the guest framebuffer. A single guest owns its engine, focus and app model across requests. Timing follows the guest's next requested wakeup. The guest blocks in the semihosting console when waiting for input. `/state` returns the current guest page ID, focus key, dimensions, frame number and next wakeup. `/frame.png` returns the most recent displayed frame.
 
 For an automated test of the live console, run the command below. It boots a second persistent guest, sends the bundled trace at its recorded times and checks its captures against the batch run and host full redraw.
+
+The native Profile replay opens the name field with a touch and captures the keyboard, including the `123`, `ABC`, `Space`, `Sym` and `OK` bottom row. It taps Space, sends the platform preedit `ni`, commits `你` and taps OK. The live check verifies the field owner and displayed text at all three checkpoints. The final frame must contain the name field with the keyboard dismissed.
 
 ```sh
 python3 boards/qemu-m4/run.py --demo lvgl --check-live

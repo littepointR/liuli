@@ -5,16 +5,29 @@ const CLOSE: Key = Key(7);
 struct Note {
     keyboard: bool,
     blurs: u8,
+    accepts_edits: bool,
+    commits: u8,
 }
 struct Notes;
 #[derive(Clone, Copy, Debug)]
 enum Event {
     Open,
+    Lock,
     Reset,
 }
 impl App for Notes {
     type Model = Note;
     type Msg = Event;
+    fn text_target_for_focus(_: &Note, focused: Key) -> Key {
+        if focused == CLOSE { EDITOR } else { focused }
+    }
+    fn update_text(m: &mut Note, key: Key, event: TextInput<'_>, _: InstantMs) -> Option<Change> {
+        assert_eq!(key, EDITOR);
+        if matches!(event, TextInput::Commit(_)) {
+            m.commits += 1;
+        }
+        Some(Change::Unchanged)
+    }
     fn accepts_text(_: &Note, key: Key) -> bool {
         key == EDITOR
     }
@@ -22,7 +35,14 @@ impl App for Notes {
         (a.key == EDITOR && a.kind == ActionKind::Activate).then_some(Event::Open)
     }
     fn update(m: &mut Note, event: Event, _: InstantMs) -> Change {
-        m.keyboard = matches!(event, Event::Open);
+        match event {
+            Event::Open => m.keyboard = true,
+            Event::Lock => m.accepts_edits = false,
+            Event::Reset => {
+                m.keyboard = false;
+                m.accepts_edits = true;
+            }
+        }
         Change::View
     }
     fn on_focus_lost(
@@ -52,6 +72,7 @@ impl App for Notes {
                             NodeProps::new()
                                 .width(Length::Fill(1))
                                 .height(Length::Px(20))
+                                .enabled(m.accepts_edits)
                                 .focusable(true)
                                 .clickable(true),
                         )?;
@@ -83,6 +104,8 @@ fn viewport_shrink_reveals_editor_once_and_focus_exit_is_delivered_once() {
         Note {
             keyboard: false,
             blurs: 0,
+            accepts_edits: true,
+            commits: 0,
         },
         f,
         Rect::new(0, 0, 120, 80),
@@ -91,6 +114,7 @@ fn viewport_shrink_reveals_editor_once_and_focus_exit_is_delivered_once() {
     )
     .unwrap();
     assert_eq!(e.focus().focused_key(), Some(EDITOR));
+    let owner = e.text_owner().unwrap();
     assert_eq!(
         e.active_tree().node_by_key(EDITOR).unwrap().layout_rect.y,
         45
@@ -126,6 +150,18 @@ fn viewport_shrink_reveals_editor_once_and_focus_exit_is_delivered_once() {
         .unwrap();
     assert_eq!(e.focus().focused_key(), Some(CLOSE));
     assert_eq!(e.model().blurs, 1);
+    assert_eq!(e.text_owner(), Some(owner));
+    assert!(e.try_text(TextInput::Commit("你"), InstantMs(32)).unwrap());
+    assert_eq!(e.model().commits, 1);
+    e.send(Event::Lock, InstantMs(35)).unwrap();
+    assert_eq!(e.focus().focused_key(), Some(CLOSE));
+    assert_eq!(
+        e.text_target(),
+        None,
+        "a proxy cannot address a disabled field"
+    );
+    assert!(!e.try_text(TextInput::Commit("x"), InstantMs(37)).unwrap());
+    assert_eq!(e.model().commits, 1);
     e.send(Event::Reset, InstantMs(40)).unwrap();
     assert_eq!(e.focus().focused_key(), Some(EDITOR));
     assert_eq!(e.model().blurs, 1);

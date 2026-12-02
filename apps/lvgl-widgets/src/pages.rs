@@ -82,31 +82,40 @@ pub(super) fn view(m: &Model) -> impl Scene {
             let page = root.variant(m.page, &[Page::Profile, Page::Analytics, Page::Shop]);
             let mut ui = ThemedUi::new(root, theme);
             ui.column(Key(2), full(Length::Fill(1)), |ui| {
-                ui.row(Key(3), full(Length::Content), |ui| {
-                    ui.column(Key(4), full(Length::Content), |ui| {
-                        ui.tab_strip(Key(5), &TABS, TABS[page as usize].0, TabLayout::Columns(3))
+                let control = u32::from(theme.control_height());
+                let keyboard_header = m.size.height >= 3 * control;
+                if ui.raw().optional(m.editing.is_none() || keyboard_header) {
+                    ui.row(Key(3), full(Length::Content), |ui| {
+                        ui.column(Key(4), full(Length::Content), |ui| {
+                            ui.tab_strip(
+                                Key(5),
+                                &TABS,
+                                TABS[page as usize].0,
+                                TabLayout::Columns(3),
+                            )
+                        })?;
+                        ui.raw().button(
+                            Key(13),
+                            NodeProps {
+                                width: Length::Content,
+                                text: "Color".into(),
+                                ..theme.button(ButtonVariant::Outline)
+                            },
+                        )
                     })?;
-                    ui.raw().button(
-                        Key(13),
-                        NodeProps {
-                            width: Length::Content,
-                            text: "Color".into(),
-                            ..theme.button(ButtonVariant::Outline)
-                        },
-                    )
-                })?;
-                if ui.raw().optional(m.palette_open) {
-                    ui.row(Key(80), full(Length::Content), |ui| {
-                        for (i, text) in ["Ocean", "Leaf", "Plum"].into_iter().enumerate() {
-                            ui.button(
-                                Key(81 + i as u32),
-                                text,
-                                IconKind::None,
-                                ButtonVariant::Secondary,
-                            )?;
-                        }
-                        Ok(())
-                    })?;
+                    if ui.raw().optional(m.palette_open) {
+                        ui.row(Key(80), full(Length::Content), |ui| {
+                            for (i, text) in ["Ocean", "Leaf", "Plum"].into_iter().enumerate() {
+                                ui.button(
+                                    Key(81 + i as u32),
+                                    text,
+                                    IconKind::None,
+                                    ButtonVariant::Secondary,
+                                )?;
+                            }
+                            Ok(())
+                        })?;
+                    }
                 }
                 let viewport = full(Length::Fill(1));
                 let viewport = m
@@ -137,11 +146,18 @@ pub(super) fn view(m: &Model) -> impl Scene {
                     } else {
                         &m.name
                     };
-                    liuli_widgets::soft_keyboard(
+                    let header_rows = if keyboard_header {
+                        1 + u32::from(m.palette_open)
+                    } else {
+                        0
+                    };
+                    let available = m.size.height.saturating_sub(control * (1 + header_rows));
+                    liuli_widgets::soft_keyboard_measured(
                         ui.raw(),
                         KEYBOARD,
                         &editor.ime,
-                        (m.size.height / 3).clamp(64, 160) as u16,
+                        available.min(u32::from(u16::MAX)) as u16,
+                        &fonts(),
                         theme,
                     )?;
                 }

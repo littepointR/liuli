@@ -12,7 +12,7 @@ cargo run --release -p liuli-lvgl-widgets --features desktop
 
 这个只读 LF4 子集占 204,108 字节。其他应用可单独启用 `liuli-widgets/ime-zh-font`，并调用 `FontSet::with_fallback(liuli_widgets::ime::ZH_BODY16)`。小容量配置可关闭演示应用的默认特性，例如桌面验证使用 `cargo run --release -p liuli-lvgl-widgets --no-default-features --features desktop`。对应的 SIL OFL 1.1 许可证和完整字符清单位于 `liuli-widgets` 发布包的 `examples/assets/FONT-LICENSE.txt` 和 `examples/assets/ime_charset.txt`。
 
-在仓库或解压后的 SDK 根目录运行 Cortex-M4 版，打开浏览器即可操作 320×240 的来宾画面。回放模式会保存 Profile、生日弹层、Analytics、营收组选中、仪表和 Shop 六个画面。
+在仓库或解压后的 SDK 根目录运行 Cortex-M4 版，打开浏览器即可操作 320×240 的来宾画面。回放模式保存九个检查点，覆盖三页、生日弹层、营收组选中、仪表，以及姓名软键盘打开、预编辑和提交后的画面。
 
 ```sh
 python3 boards/qemu-m4/run.py --demo lvgl --live --open
