@@ -3,21 +3,34 @@ use core::convert::Infallible;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use embedded_graphics_core::pixelcolor::RgbColor;
+#[cfg(feature = "surfaces")]
 use liuli::core::composition::get_a4;
 use liuli::core::damage::DamageSet;
 use liuli::core::dither::DitherMode;
+#[cfg(all(feature = "layers", feature = "surfaces"))]
 use liuli::core::effects::{Layer, SurfaceStyle};
-use liuli::core::geometry::{Point, Rect, Rgb565, Rotation, Size, rgb565_to_u16, u16_to_rgb565};
+#[cfg(feature = "scroll-copy")]
+use liuli::core::geometry::Point;
+#[cfg(all(feature = "layers", feature = "surfaces"))]
+use liuli::core::geometry::u16_to_rgb565;
+use liuli::core::geometry::{Rect, Rgb565, Rotation, Size, rgb565_to_u16};
 use liuli::core::layout::TextMeasurer;
-use liuli::core::paint::{
-    CommandList, GRADIENT_VERTICAL, INVERT_ALPHA, PaintCmd, SceneResources, TextId,
-};
+#[cfg(feature = "scroll-copy")]
+use liuli::core::paint::GRADIENT_VERTICAL;
+#[cfg(feature = "surfaces")]
+use liuli::core::paint::INVERT_ALPHA;
+use liuli::core::paint::{CommandList, PaintCmd, SceneResources, TextId};
 use liuli::prelude::*;
+#[cfg(any(feature = "scroll-copy", feature = "drivers"))]
+use liuli::render::present_sink;
 use liuli::render::{
-    BandSlot, BandTarget, ByteWindowBus, ByteWindowSink, DisplayCmdBus, DisplaySink,
-    DmaCoordinator, DrawAccel, PollOutcome, ReadyBand, SoftAccel, Ssd1306, StartOutcome,
-    present_sink, render_band,
+    BandSlot, ByteWindowBus, ByteWindowSink, DisplaySink, DmaCoordinator, DrawAccel, PollOutcome,
+    ReadyBand, SoftAccel, StartOutcome,
 };
+#[cfg(feature = "surfaces")]
+use liuli::render::{BandTarget, render_band};
+#[cfg(feature = "drivers")]
+use liuli::render::{DisplayCmdBus, Ssd1306};
 use liuli::text::{
     BlockCache, GlyphEncoding, GlyphFormat, ProviderLayoutStyle, ReadAt, StoredFont, StreamingFont,
     TextLayoutOptions, coverage::rgb565_luma, visit_layout_glyphs_provider,
@@ -36,10 +49,12 @@ impl SceneResources for EmptyRes {
     }
 }
 
+#[cfg(any(feature = "layers", feature = "scroll-copy"))]
 struct FrameSink {
     w: usize,
     pixels: Vec<u16>,
 }
+#[cfg(any(feature = "layers", feature = "scroll-copy"))]
 impl FrameSink {
     fn new(w: usize, h: usize) -> Self {
         Self {
@@ -48,6 +63,7 @@ impl FrameSink {
         }
     }
 }
+#[cfg(any(feature = "layers", feature = "scroll-copy"))]
 impl DisplaySink for FrameSink {
     type Error = Infallible;
     fn flush_rect(&mut self, rect: Rect, src: &[u16]) -> Result<(), Self::Error> {

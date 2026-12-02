@@ -391,13 +391,16 @@ pub struct PackedLength(u32);
 
 impl PackedLength {
     pub const ZERO: Self = Self(0);
+    const PX_MAX: u32 = 0x03FF_FFFF;
+    const AUX4_SHIFT: u32 = 26;
+    const AUX4_MASK: u32 = 0x0F << Self::AUX4_SHIFT;
 
     #[inline]
     pub const fn pack(len: Length) -> Self {
         match len {
             Length::Content => Self(0),
             Length::Px(px) => {
-                let clamped = if px > 0x3FFF_FFFF { 0x3FFF_FFFF } else { px };
+                let clamped = if px > Self::PX_MAX { Self::PX_MAX } else { px };
                 Self(0x4000_0000 | clamped)
             }
             Length::Fill(w) => Self(0x8000_0000 | (w as u32)),
@@ -407,10 +410,20 @@ impl PackedLength {
     #[inline]
     pub const fn unpack(self) -> Length {
         match self.0 >> 30 {
-            1 => Length::Px(self.0 & 0x3FFF_FFFF),
+            1 => Length::Px(self.0 & Self::PX_MAX),
             2 => Length::Fill((self.0 & 0xFFFF) as u16),
             _ => Length::Content,
         }
+    }
+
+    #[inline]
+    pub(crate) const fn with_aux4(self, aux: u8) -> Self {
+        Self((self.0 & !Self::AUX4_MASK) | (((aux as u32) & 0x0F) << Self::AUX4_SHIFT))
+    }
+
+    #[inline]
+    pub(crate) const fn aux4(self) -> u8 {
+        ((self.0 & Self::AUX4_MASK) >> Self::AUX4_SHIFT) as u8
     }
 
     #[inline]
@@ -1908,7 +1921,6 @@ pub struct StoredProps {
     pub geometry: Option<&'static crate::composition::WidgetGeometry>,
     text: TextRef,
     pub max_lines: u8,
-    scope_policy_raw: u8,
     pub value: i16,
     pub min: i16,
     pub max: i16,
@@ -1956,7 +1968,6 @@ impl StoredProps {
         geometry: None,
         text: TextRef::Dynamic(TextRange { start: 0, len: 0 }),
         max_lines: 0,
-        scope_policy_raw: 0,
         value: 0,
         min: 0,
         max: 0,
@@ -2080,8 +2091,8 @@ impl StoredProps {
             | if mono { ALIGN_MONOCHROME_BIT } else { 0 }
             | (seg_minus_one << ALIGN_SEGMENTS_SHIFT);
         Self {
-            width: PackedLength::pack(p.width),
-            height: PackedLength::pack(p.height),
+            width: PackedLength::pack(p.width).with_aux4(scope_policy_raw & 0x0F),
+            height: PackedLength::pack(p.height).with_aux4(scope_policy_raw >> 4),
             padding: p.padding,
             gap: p.gap,
             align_raw,
@@ -2117,7 +2128,6 @@ impl StoredProps {
             } else {
                 p.max_lines
             },
-            scope_policy_raw,
             value: if scroll_view {
                 p.scroll.map_or(0, |s| s.snap_step as i16)
             } else {
@@ -2426,23 +2436,28 @@ impl StoredProps {
     }
 
     #[inline]
+    const fn scope_policy_raw(&self) -> u8 {
+        self.width.aux4() | (self.height.aux4() << 4)
+    }
+
+    #[inline]
     pub const fn overlay_policy(&self) -> OverlayPolicy {
-        OverlayPolicy::from_raw((self.scope_policy_raw & POLICY_MASK) >> POLICY_SHIFT)
+        OverlayPolicy::from_raw((self.scope_policy_raw() & POLICY_MASK) >> POLICY_SHIFT)
     }
 
     #[inline]
     pub const fn focus_scope(&self) -> FocusScope {
-        FocusScope::from_raw(self.scope_policy_raw & SCOPE_MASK)
+        FocusScope::from_raw(self.scope_policy_raw() & SCOPE_MASK)
     }
 
     #[inline]
     pub const fn ranged_value(&self) -> bool {
-        (self.scope_policy_raw & FLAG_RANGED_VALUE) != 0
+        (self.scope_policy_raw() & FLAG_RANGED_VALUE) != 0
     }
 
     #[inline]
     pub const fn is_rtl(&self) -> bool {
-        (self.scope_policy_raw & SCOPE_FLAG_RTL) != 0
+        (self.scope_policy_raw() & SCOPE_FLAG_RTL) != 0
     }
 
     #[inline]
@@ -2456,7 +2471,7 @@ impl StoredProps {
 
     #[inline]
     pub const fn clip_children(&self) -> bool {
-        (self.scope_policy_raw & SCOPE_FLAG_CLIP_CHILDREN) != 0
+        (self.scope_policy_raw() & SCOPE_FLAG_CLIP_CHILDREN) != 0
     }
 
     #[inline]

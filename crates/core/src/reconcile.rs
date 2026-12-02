@@ -455,9 +455,9 @@ fn reconcile_prepare<M: TextMeasurer>(
         let old_cache = active.text_cache(usize::from(old_slot));
         let op = &old.props;
         let np = &node.props;
-        let structural_changed = op.width != np.width
+        let structural_changed = op.width_len() != np.width_len()
             || (cfg!(feature = "controlled-scroll") && old.scroll_y != node.scroll_y)
-            || op.height != np.height
+            || op.height_len() != np.height_len()
             || op.padding != np.padding
             || op.gap != np.gap
             || op.align_cross() != np.align_cross()
