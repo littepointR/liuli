@@ -1060,3 +1060,65 @@ fn alpha_mask_and_indexed_bitmaps_match_reference_across_band_heights() {
         assert_eq!(got, ref_full, "mask/indexed mismatch at band_h={bh}");
     }
 }
+
+#[cfg(feature = "surfaces")]
+#[test]
+fn gradient_area_matches_clipped_columns_for_both_slopes_and_partial_bands() {
+    let fonts = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
+    let basis = Rect::new(1, 2, 57, 35);
+    let screen = Rect::new(0, 0, 59, 39);
+    let clip = Rect::new(5, 3, 43, 31);
+    let start = Rgb565::new(13, 59, 23);
+    let end = Rgb565::new(27, 7, 5);
+    let mut reference = CommandList::new();
+    let mut actual = CommandList::new();
+    reference.screen = screen;
+    actual.screen = screen;
+    for (x, width, left_y, right_y) in [
+        (-7, 15, 44, 8),
+        (8, 3, 8, 29),
+        (11, 25, 29, -9),
+        (36, 21, 12, 12),
+    ] {
+        let rect = Rect::new(x, basis.y, width, basis.h);
+        actual
+            .push(PaintCmd::GradientArea {
+                rect,
+                clip: clip.intersect(basis),
+                left_y,
+                right_y,
+                phase_x: ((x - basis.x) & 3) as u8,
+                start,
+                end,
+            })
+            .unwrap();
+        for dx in 0..width {
+            let y = left_y + (right_y - left_y) * dx as i32 / width as i32;
+            let strip = Rect::new(
+                x + dx as i32,
+                y,
+                1,
+                (i64::from(screen.h) - i64::from(y)).max(0) as u32,
+            );
+            reference
+                .push(PaintCmd::GradientRect {
+                    rect: basis,
+                    clip: strip.intersect(clip),
+                    start,
+                    end,
+                    direction: GRADIENT_VERTICAL,
+                    radius: 0,
+                })
+                .unwrap();
+        }
+    }
+    let resources = SliceSceneResources::EMPTY;
+    let oracle = render_with_band_height(&reference, &resources, &fonts, screen.h);
+    for height in [1, 2, 5, 17, 39] {
+        assert_eq!(
+            render_with_band_height(&actual, &resources, &fonts, height),
+            oracle,
+            "band height {height}"
+        );
+    }
+}

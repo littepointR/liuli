@@ -14,6 +14,15 @@ const MAX_CANDS_SHOWN: usize = liuli::core::capacity::IME_CANDIDATES;
 // 1. FixedTextEditor<CAP> — Zero-heap UTF-8 text + preedit + cursor state
 // ---------------------------------------------------------------------------
 
+/// Presentation of the uncommitted IME text in a password field. Committed text is
+/// always masked. Visible preedit preserves the original behavior for existing callers.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub enum PasswordPreedit {
+    #[default]
+    Visible,
+    Masked,
+}
+
 /// Fixed-capacity UTF-8 text buffer with independent IME preedit composition and caret tracking.
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub struct FixedTextEditor<const CAP: usize> {
@@ -23,6 +32,7 @@ pub struct FixedTextEditor<const CAP: usize> {
     preedit: [u8; MAX_PREEDIT_BYTES],
     preedit_len: usize,
     password: bool,
+    password_preedit: PasswordPreedit,
     rev: u32,
 }
 
@@ -35,6 +45,7 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
             preedit: [0; MAX_PREEDIT_BYTES],
             preedit_len: 0,
             password: false,
+            password_preedit: PasswordPreedit::Visible,
             rev: 1,
         }
     }
@@ -49,6 +60,15 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
     pub const fn with_password(mut self, password: bool) -> Self {
         self.password = password;
         self
+    }
+
+    /// Set how composition appears when this editor is configured as a password field.
+    pub const fn with_password_preedit(mut self, policy: PasswordPreedit) -> Self {
+        self.password_preedit = policy;
+        self
+    }
+    fn masks_preedit(&self) -> bool {
+        self.password && self.password_preedit == PasswordPreedit::Masked
     }
 
     #[inline]
@@ -259,9 +279,7 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
 
         push_masked_or_raw(&text[..cur], out, &mut n, self.password);
         let pre_start = n;
-        let pre_take = utf8_prefix_len(pre, out.len().saturating_sub(n));
-        out[n..n + pre_take].copy_from_slice(&pre.as_bytes()[..pre_take]);
-        n += pre_take;
+        push_masked_or_raw(pre, out, &mut n, self.masks_preedit());
         let pre_end = n;
         let caret_byte = pre_end;
         push_masked_or_raw(&text[cur..], out, &mut n, self.password);
@@ -323,7 +341,7 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
             }
         };
         step_slice(&text[..cur], true, masked);
-        step_slice(pre, false, false);
+        step_slice(pre, false, self.masks_preedit());
         step_slice(&text[cur..], true, masked);
 
         let changed = self.cursor != best_pos || self.preedit_len > 0;
@@ -425,7 +443,7 @@ fn measure_editor_spans<const CAP: usize>(
         (pen_q2 + 2) >> 2
     };
     let pre_start_x = advance_slice(&text[..cur], masked);
-    let pre_end_x = advance_slice(pre, false);
+    let pre_end_x = advance_slice(pre, editor.masks_preedit());
     let caret_x = pre_end_x;
     let total_w = advance_slice(&text[cur..], masked);
     (total_w, pre_start_x, pre_end_x, caret_x)
@@ -1882,7 +1900,7 @@ pub fn text_box_on_pointer_measured<const CAP: usize>(
         }
     };
     step_slice(&text[..cur], true, masked);
-    step_slice(pre, false, false);
+    step_slice(pre, false, editor.masks_preedit());
     step_slice(&text[cur..], true, masked);
 
     editor.set_cursor_at_committed(best_pos)

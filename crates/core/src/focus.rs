@@ -271,7 +271,10 @@ impl PointerState {
             _ => return None,
         };
         let node = tree.node_by_id(id)?;
-        (node.props.pointer_capture() == PointerCaptureMode::Tap).then_some((id, start))
+        node.props
+            .pointer_capture()
+            .observes_tap()
+            .then_some((id, start))
     }
 
     /// Target that has received a pointer down and may require cancellation on a rebuild or transfer.
@@ -2099,7 +2102,11 @@ fn route_tap(
     if crossed_threshold || (phase == PointerPhase::Up && !pointer_hits_slot(tree, id.slot(), pos))
     {
         phase = PointerPhase::Cancel;
-        if pointer.captured_id() == Some(id) {
+        // A previewing axis lock may have just won the drag on this same
+        // node. Preserve its new capture while releasing losing tap candidates.
+        if pointer.captured_id() == Some(id)
+            && !matches!(pointer.capture, CaptureKind::CustomPointer { .. })
+        {
             release_pressed_if_valid(tree, id, damage, screen);
             pointer.capture = CaptureKind::None;
         }
@@ -2297,7 +2304,7 @@ fn route_pointer_input(
                 pointer.capture = CaptureKind::Slider { id: hit_id };
                 let (_, action) = update_slider_from_pos(tree, hit_slot, pos, damage, screen);
                 (true, action, None)
-            } else if hit_cap == PointerCaptureMode::Tap
+            } else if hit_cap.observes_tap()
                 || hit_cap != PointerCaptureMode::Free
                     && ((matches!(
                         hit_cap,
@@ -2755,7 +2762,11 @@ fn route_pointer_input(
                     let (_, action) = update_slider_from_pos(tree, slot, pos, damage, screen);
                     (true, action, None)
                 }
-                CaptureKind::ScrollCandidate { candidate, .. } => {
+                CaptureKind::ScrollCandidate {
+                    candidate,
+                    start_pos,
+                    ..
+                } => {
                     if let Some(candidate_slot) = capture_id_in_scope(tree, candidate, scope_root) {
                         if tree.nodes[candidate_slot as usize].kind == NodeKind::Slider {
                             let (_, action) =
@@ -2772,7 +2783,7 @@ fn route_pointer_input(
                                 candidate_slot,
                                 PointerPhase::Up,
                                 pos,
-                                pos,
+                                start_pos,
                             );
                             (true, None, Some(pev))
                         } else {
@@ -2829,7 +2840,11 @@ fn route_pointer_input(
                     }
                 }
                 #[cfg(feature = "interactions")]
-                CaptureKind::EdgePanCandidate { candidate, .. } => {
+                CaptureKind::EdgePanCandidate {
+                    candidate,
+                    start_pos,
+                    ..
+                } => {
                     if let Some(cand_id) = candidate {
                         if let Some(candidate_slot) = capture_id_in_scope(tree, cand_id, scope_root)
                         {
@@ -2853,7 +2868,7 @@ fn route_pointer_input(
                                     candidate_slot,
                                     PointerPhase::Up,
                                     pos,
-                                    pos,
+                                    start_pos,
                                 );
                                 (true, None, Some(pev))
                             } else {
@@ -3691,7 +3706,7 @@ fn find_lock_ancestor(tree: &RetainedTree, slot: u16, scope_root: u16) -> Option
     while let Some(idx) = cur_opt {
         let node = &tree.nodes[idx as usize];
         if matches!(
-            node.props.pointer_capture(),
+            node.props.pointer_capture().drag_mode(),
             PointerCaptureMode::LockX | PointerCaptureMode::LockY
         ) {
             return Some(idx);
@@ -3734,7 +3749,7 @@ fn resolve_drag_owner(
     let mut nearest_scroll = None;
     while let Some(idx) = cur_opt {
         let node = &tree.nodes[idx as usize];
-        if node.props.pointer_capture() == want_lock {
+        if node.props.pointer_capture().drag_mode() == want_lock {
             return Some(DragOwner::CustomLock(idx));
         }
         let is_matching_scroll = (node.kind == want_scroll)

@@ -551,6 +551,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::Build(err));
         }
         self.input_profile = profile;
+        if self.notify_focus_loss(self.active_page, previous_focus.focused_key(), now)
+            == Some(Change::View)
+        {
+            self.commit_view_inner(now)?;
+        }
         #[cfg(liuli_repeat)]
         if self.storage.repeat.source == RepeatSource::Key
             && self.storage.repeat.hold_key != HoldKey::Activate
@@ -995,6 +1000,20 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     #[inline]
+    fn notify_focus_loss(
+        &mut self,
+        old_page: u8,
+        old: Option<Key>,
+        now: InstantMs,
+    ) -> Option<Change> {
+        let previous = old?;
+        let next = self.storage.focus.focused_key();
+        if old_page == self.active_page && next == Some(previous) {
+            return None;
+        }
+        A::on_focus_lost(&mut self.model, old_page, previous, next, now)
+    }
+
     fn commit_view_inner(&mut self, now: InstantMs) -> Result<(), BuildError> {
         // A jump or a kinetic step may change the materialized rows. Build the
         // candidate with the new window, just as for a direct drag.
@@ -1011,9 +1030,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             tree.is_id_valid(id)
                 .then(|| (id, tree.nodes[id.slot() as usize].key, self.active_page))
         });
+        let old_focus = self.storage.focus.focused_key();
+        let old_focus_page = self.active_page;
         let recovering = self.view_pending;
         let font_invalidated = self.invalidate_fonts_pending;
         self.commit_view_once(now)?;
+        if self.notify_focus_loss(old_focus_page, old_focus, now) == Some(Change::View) {
+            self.commit_view_once(now)?;
+        }
         if recovering {
             // A failed model-driven paint may have left unchanged retained props.
             self.storage.damage.add(self.screen, self.screen);
@@ -1517,6 +1541,35 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 .add(cand_tree.screen_visible_rect(slot), self.screen);
             cand_focus.editing = false;
             cand_focus.set_focused_key(Some(key));
+        }
+        // A keyboard or another panel can reduce the viewport while the editor retains
+        // focus. Reveal it once on that transition, so subsequent manual scrolling is free.
+        if outcome.relayout_needed
+            && let Some(old) = focused_slot
+            && let Some(slot) = cand_focus.focused_slot(cand_tree)
+        {
+            let previous = &active_tree.nodes[usize::from(old)];
+            let editor = &cand_tree.nodes[usize::from(slot)];
+            if previous.key == editor.key
+                && A::accepts_text(&self.model, editor.key)
+                && (editor.clip_rect.w < previous.clip_rect.w
+                    || editor.clip_rect.h < previous.clip_rect.h)
+                && !previous
+                    .layout_rect
+                    .intersect(previous.clip_rect)
+                    .is_empty()
+                && editor.layout_rect.intersect(editor.clip_rect) != editor.layout_rect
+                && let Some(viewport) = ensure_visible_damaged(
+                    cand_tree,
+                    slot,
+                    self.screen,
+                    &mut self.storage.cand_damage,
+                )
+            {
+                self.storage
+                    .cand_damage
+                    .add(cand_tree.screen_visible_rect(viewport), self.screen);
+            }
         }
         if cand_focus.editing
             && let Some(slot) = cand_focus.focused_slot(cand_tree)
@@ -2705,6 +2758,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     ) == Change::View;
                 }
             }
+        }
+        if let Some(change) = self.notify_focus_loss(self.active_page, tx.focus.focused_key(), now)
+        {
+            tx.notified = true;
+            rebuild |= change == Change::View;
         }
         if let Some(msg) = message {
             rebuild |= A::update(&mut self.model, msg, now) == Change::View;

@@ -13,9 +13,11 @@ liuli-render.workspace = true
 liuli-enhanced = { version = "=1.0.0", path = "../enhanced", optional = true, default-features = false }
 
 [dev-dependencies]
+liuli-text = { workspace = true, features = ["misc-fixed"] }
 liuli-core = { workspace = true, features = ["host-testing"] }
 
 [features]
+bitmap-pivot = ["liuli-core/bitmap-pivot"]
 layer-pool = ["layers", "liuli-render/layer-pool"]
 sparse-repair = ["liuli-core/sparse-repair"]
 raster-profile = ["liuli-render/raster-profile"]
@@ -30,6 +32,7 @@ widget-behaviors=["liuli-core/widget-behaviors"]
 overlays=["liuli-core/overlays"]
 surfaces=["liuli-core/surfaces", "liuli-render/surfaces"]
 interactions=["liuli-core/interactions"]
+grid-tracks=["liuli-core/grid-tracks"]
 layout-plus=["liuli-core/layout-plus"]
 scroll-coord=["liuli-core/scroll-coord", "controlled-scroll"]
 mono-design-system=["overlays", "part-painters", "interactions", "layout-plus", "scroll-coord"]

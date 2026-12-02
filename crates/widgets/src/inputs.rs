@@ -136,6 +136,19 @@ pub fn checkbox(
     checked: bool,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
+    checkbox_enabled(ui, key, label, checked, true, theme)
+}
+
+/// A disabled option remains visible with its checked state and is skipped during input routing.
+#[track_caller]
+pub fn checkbox_enabled(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    label: TextRef,
+    checked: bool,
+    enabled: bool,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
     let theme = theme.borrow();
     let h = theme
         .control_height()
@@ -168,6 +181,7 @@ pub fn checkbox(
                 .state_motion(theme.motion.state(MotionState::Checked, None))
                 .checked(checked)
                 .input(InputSpec::TRIGGER)
+                .enabled(enabled)
         },
     )
 }

@@ -29,6 +29,12 @@ fn read_palette_rgb565(palette: &[u8], index: u8) -> Option<u16> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pixels<'a> {
     Native(&'a [u16]),
+    #[cfg(feature = "bitmap-pivot")]
+    Pivoted {
+        image: &'a BitmapView<'a>,
+        left: u16,
+        top: u16,
+    },
     LittleEndian(&'a [u8]),
     AlphaPlanar {
         pixels: &'a [u8],
@@ -304,6 +310,43 @@ impl<'a> BitmapView<'a> {
         })
     }
 
+    /// Place a source texel at the centre of a transparent, square rotation surface.
+    /// The view borrows the original pixels. The furthest source corner fits at every angle.
+    #[cfg(feature = "bitmap-pivot")]
+    pub const fn around_pivot(&'a self, x: u16, y: u16) -> Option<Self> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let dx = self.width - 1 - x;
+        let dy = self.height - 1 - y;
+        let dx = if dx > x { dx } else { x } as u64;
+        let dy = if dy > y { dy } else { y } as u64;
+        // Include the outer half-texel on both axes when rotating the corners.
+        let diameter_sq = (dx * 2 + 1).pow(2) + (dy * 2 + 1).pow(2);
+        let root = diameter_sq.isqrt();
+        let radius = (root + (root * root < diameter_sq) as u64) / 2;
+        let side = radius * 2 + 1;
+        if side > u16::MAX as u64 {
+            return None;
+        }
+        Some(Self {
+            width: side as u16,
+            height: side as u16,
+            #[cfg(feature = "surfaces")]
+            stride: side as u16,
+            #[cfg(feature = "surfaces")]
+            crop_x: 0,
+            #[cfg(feature = "surfaces")]
+            crop_y: 0,
+            chroma_key: None,
+            pixels: Pixels::Pivoted {
+                image: self,
+                left: radius as u16 - x,
+                top: radius as u16 - y,
+            },
+        })
+    }
+
     /// Return a zero-copy cropped view of this bitmap covering `crop` in source pixels.
     pub const fn cropped(self, crop: ImageCrop) -> Option<Self> {
         let end_x = match crop.x.checked_add(crop.w) {
@@ -351,6 +394,10 @@ impl<'a> BitmapView<'a> {
 
     #[inline]
     pub const fn has_alpha(&self) -> bool {
+        #[cfg(feature = "bitmap-pivot")]
+        if matches!(self.pixels, Pixels::Pivoted { .. }) {
+            return true;
+        }
         self.chroma_key.is_some()
             || self.is_alpha_mask()
             || matches!(
@@ -378,6 +425,10 @@ impl<'a> BitmapView<'a> {
 
     #[inline]
     pub const fn is_alpha_mask(&self) -> bool {
+        #[cfg(feature = "bitmap-pivot")]
+        if let Pixels::Pivoted { image, .. } = self.pixels {
+            return image.is_alpha_mask();
+        }
         #[cfg(feature = "owned-images")]
         {
             matches!(self.pixels, Pixels::MaskA4(_) | Pixels::TintedMaskA4 { .. })
@@ -390,6 +441,10 @@ impl<'a> BitmapView<'a> {
 
     #[inline]
     pub const fn is_perceptual_mask(&self) -> bool {
+        #[cfg(feature = "bitmap-pivot")]
+        if let Pixels::Pivoted { image, .. } = self.pixels {
+            return image.is_perceptual_mask();
+        }
         #[cfg(feature = "owned-images")]
         {
             matches!(
@@ -639,6 +694,16 @@ impl<'a> BitmapView<'a> {
         let idx = ry * stride + rx;
         let (raw, mut alpha) = match self.pixels {
             Pixels::Native(words) => (*words.get(idx)?, 15),
+            #[cfg(feature = "bitmap-pivot")]
+            Pixels::Pivoted { image, left, top } => {
+                match (
+                    rx.checked_sub(usize::from(left)),
+                    ry.checked_sub(usize::from(top)),
+                ) {
+                    (Some(x), Some(y)) => image.pixel_rgba(x, y).unwrap_or((0, 0)),
+                    _ => (0, 0),
+                }
+            }
             Pixels::LittleEndian(bytes) => {
                 let p = idx * 2;
                 (u16::from_le_bytes([*bytes.get(p)?, *bytes.get(p + 1)?]), 15)

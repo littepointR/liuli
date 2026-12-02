@@ -2297,6 +2297,22 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     clip, color, alpha,
                 );
             }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::GradientArea {
+                rect,
+                clip,
+                left_y,
+                right_y,
+                phase_x,
+                start,
+                end,
+            } => {
+                if liuli_core::capacity::VECTORS {
+                    crate::vector::draw_gradient_area(
+                        target, band_rect, rect, clip, left_y, right_y, phase_x, start, end,
+                    );
+                }
+            }
             PaintCmd::GradientRect {
                 rect,
                 clip,

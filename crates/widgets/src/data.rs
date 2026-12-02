@@ -380,21 +380,29 @@ pub fn paint_bar_chart(
     let mono_series = series.len() > 1
         && (canvas.is_monochrome() || series.windows(2).all(|w| w[0].color == w[1].color));
     let span = (i32::from(max) - i32::from(min)) as u32;
-    let group_w = (cw as i32 / groups as i32).max(2);
-    let s_count = series.len() as i32;
-    let bar_w = ((group_w - 2) / s_count).max(1) as u32;
+    let count = groups.min(u32::MAX as usize) as u32;
     let base_y = pad + ch as i32;
     let ch_clamped = ch.min(u16::MAX as u32);
 
-    for g in 0..groups {
-        let gx = pad + (g as i32) * group_w;
+    for g in 0..count as usize {
+        let x = crate::charts::category_boundary(g as u32, cw, count);
+        let slot_w = crate::charts::category_boundary(g as u32 + 1, cw, count) - x;
+        let inner_w = slot_w.saturating_sub(2).max(slot_w.min(1));
+        let gx = pad + x as i32;
         for (si, s) in series.iter().enumerate() {
             let Some(&val) = s.values.get(g) else {
                 continue;
             };
             let norm = (i32::from(val.clamp(min, max)) - i32::from(min)) as u32;
             let bh = ((norm * ch_clamped) / span).clamp(1, ch_clamped);
-            let bx = gx + (si as i32) * (bar_w as i32);
+            let left = crate::charts::category_boundary(si as u32, inner_w, series.len() as u32);
+            let right =
+                crate::charts::category_boundary(si as u32 + 1, inner_w, series.len() as u32);
+            let bar_w = right - left;
+            if bar_w == 0 {
+                continue;
+            }
+            let bx = gx + left as i32;
             let r = Rect::new(bx, base_y - bh as i32, bar_w, bh);
             if mono_series && si > 0 {
                 crate::canvas_ext::fill_pattern_rect(

@@ -210,6 +210,9 @@ pub struct RetainedNode {
     pub last_child: SlotLink,
     pub next_sibling: SlotLink,
     pub measured_size: Size,
+    /// Intrinsic outer dimensions before track allocation, retained for scroll-only arrangement.
+    #[cfg(feature = "grid-tracks")]
+    pub(crate) grid_intrinsic: [u32; crate::grid::INTRINSIC_AXES],
     pub(crate) last_measure: CachedConstraints,
     pub layout_rect: Rect,
     pub ink_rect: Rect,
@@ -313,6 +316,8 @@ impl RetainedNode {
         last_child: SlotLink::NONE,
         next_sibling: SlotLink::NONE,
         measured_size: Size::new(0, 0),
+        #[cfg(feature = "grid-tracks")]
+        grid_intrinsic: [0; crate::grid::INTRINSIC_AXES],
         last_measure: CachedConstraints::NONE,
         layout_rect: Rect::ZERO,
         ink_rect: Rect::ZERO,
@@ -339,6 +344,10 @@ impl RetainedNode {
         self.last_child = SlotLink::NONE;
         self.next_sibling = SlotLink::NONE;
         self.measured_size = Size::new(0, 0);
+        #[cfg(feature = "grid-tracks")]
+        {
+            self.grid_intrinsic = [0; crate::grid::INTRINSIC_AXES];
+        }
         self.last_measure = CachedConstraints::NONE;
         self.layout_rect = Rect::ZERO;
         self.ink_rect = Rect::ZERO;

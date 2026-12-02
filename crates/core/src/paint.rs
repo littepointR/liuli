@@ -166,6 +166,17 @@ pub enum PaintCmd {
         direction: u8,
         radius: u8,
     } = 17,
+    /// Vertical gradient below a linear upper edge, with the rightmost X excluded.
+    #[cfg(feature = "surfaces")]
+    GradientArea {
+        phase_x: u8,
+        start: Rgb565,
+        end: Rgb565,
+        left_y: i32,
+        right_y: i32,
+        rect: Rect,
+        clip: Rect,
+    } = 35,
     StaticPath {
         alpha: u8,
         color: Rgb565,
@@ -593,6 +604,19 @@ impl PaintCmd {
                 *rect = rect.translate(dx, dy);
                 clip
             }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::GradientArea {
+                rect,
+                clip,
+                left_y,
+                right_y,
+                ..
+            } => {
+                *rect = rect.translate(dx, dy);
+                *left_y = left_y.saturating_add(dy);
+                *right_y = right_y.saturating_add(dy);
+                clip
+            }
             PaintCmd::Bitmap { rect, clip, .. }
             | PaintCmd::Surface { rect, clip, .. }
             | PaintCmd::Group { rect, clip, .. }
@@ -642,6 +666,18 @@ impl PaintCmd {
     }
     pub fn bounds(&self) -> Rect {
         match *self {
+            #[cfg(feature = "surfaces")]
+            Self::GradientArea {
+                rect,
+                clip,
+                left_y,
+                right_y,
+                ..
+            } => {
+                let y = rect.y.max(left_y.min(right_y));
+                let h = (rect.bottom64() - i64::from(y)).max(0) as u32;
+                Rect::new(rect.x, y, rect.w, h).intersect(clip)
+            }
             Self::Empty | Self::PathEdges { .. } => Rect::ZERO,
             Self::WideRoundShadow {
                 rect, clip, shadow, ..
@@ -1055,6 +1091,8 @@ impl CommandList {
             {
                 return Err(BuildError::UnsupportedEffect);
             }
+            #[cfg(feature = "surfaces")]
+            PaintCmd::GradientArea { .. } if !VECTORS => return Err(BuildError::UnsupportedEffect),
             PaintCmd::StaticPath { .. }
             | PaintCmd::PathRing { .. }
             | PaintCmd::PathRun { .. }
@@ -2089,6 +2127,43 @@ impl WidgetCanvas<'_> {
                 direction,
                 radius,
             })?;
+        }
+        Ok(())
+    }
+
+    /// Fill beneath the segment from `left` to `right`, clipped to `basis`.
+    /// Each segment consumes a single command. Neighbouring segments sharing
+    /// the same basis also share the gradient endpoints and dithering phase.
+    #[cfg(feature = "surfaces")]
+    pub fn gradient_under_line(
+        &mut self,
+        basis: Rect,
+        left: Point,
+        right: Point,
+        start: Rgb565,
+        end: Rgb565,
+    ) -> Result<(), BuildError> {
+        if right.x <= left.x || basis.is_empty() {
+            return Ok(());
+        }
+        let rect = self.to_global(Rect::new(
+            left.x,
+            basis.y,
+            right.x.abs_diff(left.x),
+            basis.h,
+        ));
+        let clip = self.to_global(basis).intersect(self.current_clip());
+        let cmd = PaintCmd::GradientArea {
+            phase_x: (left.x.wrapping_sub(basis.x) & 3) as u8,
+            rect,
+            clip,
+            start,
+            end,
+            left_y: self.bounds.y.saturating_add(left.y),
+            right_y: self.bounds.y.saturating_add(right.y),
+        };
+        if !cmd.bounds().is_empty() {
+            self.commands.push(cmd)?;
         }
         Ok(())
     }

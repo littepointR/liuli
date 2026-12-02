@@ -1852,6 +1852,49 @@ fn reference_range_with_source<S: SimTextSource>(
                     alpha,
                 );
             }
+            PaintCmd::GradientArea {
+                rect,
+                clip,
+                left_y,
+                right_y,
+                phase_x,
+                start,
+                end,
+            } => {
+                // Independent reference evaluates the line at each x; the band rasterizer
+                // solves the inverse inequality per y.
+                let visible = rect.intersect(clip).intersect(full);
+                let phase = u32::from(phase_x & 3);
+                let basis = Rect::new(
+                    rect.x.saturating_sub(phase as i32),
+                    rect.y,
+                    rect.w.saturating_add(phase),
+                    rect.h,
+                );
+                for x in visible.left64()..visible.right64() {
+                    let progress = (x - rect.left64()) as u64;
+                    let rise = progress * u64::from(right_y.abs_diff(left_y)) / u64::from(rect.w);
+                    let top = i64::from(left_y)
+                        + if right_y >= left_y {
+                            rise as i64
+                        } else {
+                            -(rise as i64)
+                        };
+                    let y = visible.top64().max(top);
+                    if y < visible.bottom64() {
+                        liuli::render::vector::draw_gradient_rect(
+                            &mut screen,
+                            full,
+                            basis,
+                            Rect::new(x as i32, y as i32, 1, (visible.bottom64() - y) as u32),
+                            start,
+                            end,
+                            liuli::core::paint::GRADIENT_VERTICAL,
+                            0,
+                        );
+                    }
+                }
+            }
             PaintCmd::GradientRect {
                 rect,
                 clip,

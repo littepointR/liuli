@@ -196,6 +196,25 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         })
     }
 
+    /// Build a themed track grid. Cell order follows direct child declaration order.
+    #[cfg(feature = "grid-tracks")]
+    pub fn grid_tracks<F>(
+        &mut self,
+        key: Key,
+        template: &'static GridTemplate,
+        props: NodeProps,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
+    {
+        let t = self.theme;
+        self.ui
+            .grid_tracks(key, template, apply_mono(props, &t), |c| {
+                f(&mut ThemedUi::new(c, t))
+            })
+    }
+
     #[inline]
     pub fn wrap<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
     where

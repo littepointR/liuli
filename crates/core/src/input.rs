@@ -53,12 +53,26 @@ pub enum PointerCaptureMode {
     LockY = 3,
     /// Observe a tap from contact down until release or drag arbitration.
     Tap = 4,
+    /// Preview a press while its horizontal drag competes with surrounding scroll views.
+    TapLockX = 5,
 }
 
 impl PointerCaptureMode {
+    pub(crate) const fn observes_tap(self) -> bool {
+        matches!(self, Self::Tap | Self::TapLockX)
+    }
+
+    pub(crate) const fn drag_mode(self) -> Self {
+        match self {
+            Self::TapLockX => Self::LockX,
+            other => other,
+        }
+    }
+
     #[inline]
     pub const fn from_raw(raw: u8) -> Self {
         match raw {
+            5 => Self::TapLockX,
             4 => Self::Tap,
             1 => Self::Free,
             2 => Self::LockX,

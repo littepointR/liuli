@@ -1,3 +1,6 @@
+mod cartesian;
+pub use cartesian::{CartesianChart, ChartGeometry, ChartKind, ChartNavigation, ChartReading};
+
 use liuli::prelude::*;
 use liuli::render::vector::sin_cos_q12;
 
@@ -136,35 +139,41 @@ pub fn chart_index_from_x(plot: Rect, count: usize, local_x: i32) -> Option<usiz
     if count == 1 {
         return Some(0);
     }
-    let rel = (local_x - plot.x).clamp(0, plot.w as i32) as u32;
-    let max_idx = (count - 1).min(u16::MAX as usize) as u32;
-    let pw = plot.w.min(u16::MAX as u32).max(1);
-    let idx = (rel.min(pw) * max_idx + pw / 2) / pw;
-    Some((idx as usize).min(count - 1))
+    let width = plot.w.saturating_sub(1);
+    if width == 0 {
+        return Some(0);
+    }
+    let rel = (i64::from(local_x) - i64::from(plot.x)).clamp(0, i64::from(width)) as u64;
+    let max_idx = (count - 1).min(u32::MAX as usize) as u64;
+    Some(((rel * max_idx + u64::from(width / 2)) / u64::from(width)) as usize)
+}
+
+/// Start of a half-open category slot. Shared by standalone and scrolling charts.
+pub(crate) fn category_boundary(index: u32, width: u32, count: u32) -> u32 {
+    (u64::from(index) * u64::from(width) / u64::from(count.max(1))) as u32
 }
 
 fn value_to_y(plot: Rect, val: i16, min: i16, max: i16) -> i32 {
-    let span = (i32::from(max) - i32::from(min)).max(1) as u32;
-    let norm = (i32::from(val.clamp(min, max)) - i32::from(min)) as u32;
-    let h_span = plot.h.saturating_sub(1).min(u16::MAX as u32);
-    let off = (norm * h_span) / span;
-    plot.y + plot.h as i32 - 1 - off as i32
+    let span = u32::from(max.abs_diff(min)).max(1);
+    let norm = u32::from(val.clamp(min, max).abs_diff(min));
+    let height = plot.h.saturating_sub(1);
+    let offset = u64::from(norm) * u64::from(height) / u64::from(span);
+    (i64::from(plot.y) + i64::from(height) - offset as i64).clamp(i32::MIN as i64, i32::MAX as i64)
+        as i32
 }
 
 fn sample_x(plot: Rect, idx: usize, total: usize) -> i32 {
-    if total <= 1 {
-        plot.x + (plot.w as i32) / 2
+    let span = plot.w.saturating_sub(1);
+    let dx = if total <= 1 {
+        plot.w / 2
     } else {
-        let mut i = idx.min(total - 1) as u32;
-        let mut denom = (total - 1) as u32;
-        let mut w = plot.w.saturating_sub(1).min(u16::MAX as u32);
-        while i > u16::MAX as u32 || denom > u16::MAX as u32 {
-            i >>= 1;
-            denom >>= 1;
-            w = (w + 1).max(1);
-        }
-        plot.x + ((i * w) / denom.max(1)) as i32
-    }
+        category_boundary(
+            idx.min(total - 1).min(u32::MAX as usize) as u32,
+            span,
+            (total - 1).min(u32::MAX as usize) as u32,
+        )
+    };
+    (i64::from(plot.x) + i64::from(dx)).min(i64::from(i32::MAX)) as i32
 }
 
 /// Inner plot rectangle for the standard 16-pixel caption line used by the desktop showcase.
@@ -579,6 +588,26 @@ pub fn paint_telemetry_chart(
     Ok(())
 }
 
+// Every strip samples the same full-height gradient rectangle. Both the RGB565
+// interpolation and its dither phase therefore agree across clips and display bands.
+fn paint_area_strip(
+    canvas: &mut WidgetCanvas<'_>,
+    plot: Rect,
+    strip: Rect,
+    top: Rgb565,
+    bottom: Rgb565,
+) -> Result<(), BuildError> {
+    if strip.is_empty() {
+        return Ok(());
+    }
+    if !canvas.push_clip(strip) {
+        return Err(BuildError::Depth);
+    }
+    let result = canvas.gradient_rect(plot, top, bottom, GRADIENT_VERTICAL, 0);
+    canvas.pop_clip();
+    result
+}
+
 /// Paint filled area chart (tonal gradient columns on color, clipped hatch pattern on `Monochrome1Bit`).
 pub fn paint_area_chart(
     series: ChartSeries<'_>,
@@ -626,17 +655,11 @@ pub fn paint_area_chart(
     let mut x = plot.x;
     while x < plot.x + plot.w as i32 {
         let sw = (strip_step as u32).min((plot.x + plot.w as i32 - x) as u32);
-        let pos_q8 = if n <= 1 {
-            0
-        } else {
-            let pw = plot.w.saturating_sub(1).max(1);
-            let rel = (x - plot.x).max(0) as u32;
-            let num = (rel.min(u16::MAX as u32) * (n.min(4096) - 1) as u32) << 8;
-            (num / pw) as i32
-        };
-        let i0 = ((pos_q8 >> 8) as usize).min(n - 1);
-        let i1 = (i0 + 1).min(n - 1);
-        let frac = pos_q8 & 255;
+        let pw = u64::from(plot.w.saturating_sub(1).max(1));
+        let scaled = (x - plot.x) as u64 * (n - 1).min(u32::MAX as usize) as u64;
+        let i0 = (scaled / pw) as usize;
+        let i1 = i0.saturating_add(1).min(n - 1);
+        let frac = ((scaled % pw) * 256 / pw) as i32;
         let v = (i32::from(series.values[i0]) * (256 - frac) + i32::from(series.values[i1]) * frac)
             >> 8;
         let y_top = value_to_y(plot, v as i16, y_min, y_max);
@@ -647,7 +670,7 @@ pub fn paint_area_chart(
                 canvas.fill(Rect::new(x, y_top, 1, h), fill_col)?;
             }
         } else {
-            canvas.fill(Rect::new(x, y_top, sw, h), fill_col)?;
+            paint_area_strip(canvas, plot, Rect::new(x, y_top, sw, h), fill_col, bg)?;
         }
         x += strip_step;
     }
@@ -692,13 +715,19 @@ pub fn paint_stacked_bar_chart(
         return Ok(());
     }
     let is_mono = canvas.is_monochrome();
-    let slot_w = (cw as i32 / groups as i32).max(4);
-    let bar_w = (slot_w - 4).max(2) as u32;
+    let count = groups.min(u32::MAX as usize) as u32;
     let base_y = pad + ch as i32;
     let span = i32::from(max_total);
 
-    for g in 0..groups {
-        let bx = pad + (g as i32) * slot_w + 2;
+    for g in 0..count as usize {
+        let x = category_boundary(g as u32, cw, count);
+        let slot_w = category_boundary(g as u32 + 1, cw, count) - x;
+        if slot_w == 0 {
+            continue;
+        }
+        let inset = (slot_w.saturating_sub(1) / 2).min(2);
+        let bar_w = slot_w - inset * 2;
+        let bx = pad + (x + inset) as i32;
         let mut cur_y = base_y;
         for (si, s) in series.iter().enumerate() {
             let v = i32::from(s.values.get(g).copied().unwrap_or(0).max(0));

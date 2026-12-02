@@ -1125,8 +1125,17 @@ fn child_baseline_in_outer(
     u32::from(m.top).saturating_add(base_in_box)
 }
 
+#[cfg(feature = "grid-tracks")]
+const TRACK_INTRINSIC_WIDTH: u8 = 3;
+#[cfg(feature = "grid-tracks")]
+const TRACK_WRAPPED_HEIGHT: u8 = 4;
+#[cfg(feature = "grid-tracks")]
+const TRACK_FINAL: u8 = 5;
+
 #[derive(Copy, Clone)]
 struct MeasureFrame {
+    #[cfg(feature = "grid-tracks")]
+    track_fill: Option<u16>,
     slot: u16,
     constraints: Constraints,
     phase: u8,
@@ -1148,7 +1157,89 @@ struct MeasureFrame {
 }
 
 impl MeasureFrame {
+    #[cfg(feature = "grid-tracks")]
+    fn enter_track_pass(
+        &mut self,
+        tree: &mut RetainedTree,
+        template: &crate::grid::GridTemplate,
+        phase: u8,
+    ) {
+        self.phase = phase;
+        if phase == TRACK_INTRINSIC_WIDTH
+            && crate::grid::GridTemplate::needs_intrinsic(template.columns, self.inner_max_w)
+        {
+            return;
+        }
+        if phase <= TRACK_WRAPPED_HEIGHT {
+            self.non_fill_used = crate::grid::assign_axis(
+                tree,
+                usize::from(self.slot),
+                template,
+                0,
+                self.inner_max_w,
+            );
+            self.phase = TRACK_WRAPPED_HEIGHT;
+            if crate::grid::GridTemplate::needs_intrinsic(template.rows, self.inner_max_h) {
+                return;
+            }
+        }
+        self.cross_max =
+            crate::grid::assign_axis(tree, usize::from(self.slot), template, 1, self.inner_max_h);
+        self.phase = TRACK_FINAL;
+    }
+
+    #[cfg(feature = "grid-tracks")]
+    fn track_child(&mut self, tree: &mut RetainedTree, slot: u16) -> Self {
+        self.active_child = SlotLink::from_slot_u16(slot).unwrap_or(SlotLink::NONE);
+        self.track_fill = if self.phase == TRACK_FINAL {
+            None
+        } else {
+            let child = &mut tree.nodes[usize::from(slot)];
+            let length = if self.phase == TRACK_INTRINSIC_WIDTH {
+                &mut child.props.width
+            } else {
+                &mut child.props.height
+            };
+            if let Length::Fill(weight) = length.unpack() {
+                // Measure its intrinsic content before assigning the requested fill space.
+                *length = crate::view::PackedLength::pack(Length::Content).with_aux4(length.aux4());
+                child.last_measure = crate::node::CachedConstraints::NONE;
+                Some(weight)
+            } else {
+                None
+            }
+        };
+        let child = &tree.nodes[usize::from(slot)];
+        let w = if self.phase == TRACK_INTRINSIC_WIDTH {
+            self.inner_max_w
+        } else {
+            child.ink_rect.w
+        };
+        let h = if self.phase == TRACK_FINAL {
+            child.ink_rect.h
+        } else {
+            self.inner_max_h
+        };
+        let mut constraints = Constraints::loose(w, h);
+        if self.phase != TRACK_INTRINSIC_WIDTH
+            && (tree.nodes[usize::from(self.slot)].props.align_cross() == Align::Stretch
+                || matches!(child.props.width_len(), Length::Fill(_)))
+        {
+            constraints.min_w = w;
+        }
+        if self.phase == TRACK_FINAL && matches!(child.props.height_len(), Length::Fill(_)) {
+            constraints.min_h = h;
+        }
+        Self {
+            slot,
+            constraints,
+            ..Self::EMPTY
+        }
+    }
+
     const EMPTY: Self = Self {
+        #[cfg(feature = "grid-tracks")]
+        track_fill: None,
         slot: 0,
         constraints: Constraints::ZERO,
         phase: 0,
@@ -1269,6 +1360,30 @@ fn measure_iterative<M: TextMeasurer>(
             }
 
             if vis_count == 0 {
+                #[cfg(feature = "grid-tracks")]
+                let (pad_w, pad_h) = if HAS_GRID
+                    && n_kind == NodeKind::Grid
+                    && let Some(t) = tree.layout_extras.grid(slot as usize)
+                {
+                    (
+                        pad_w.saturating_add(crate::grid::assign_axis(
+                            tree,
+                            slot as usize,
+                            t,
+                            0,
+                            inner_max_w,
+                        )),
+                        pad_h.saturating_add(crate::grid::assign_axis(
+                            tree,
+                            slot as usize,
+                            t,
+                            1,
+                            inner_max_h,
+                        )),
+                    )
+                } else {
+                    (pad_w, pad_h)
+                };
                 let w = resolve_axis_size(width_prop, pad_w, c.max_w);
                 let h = resolve_axis_size(height_prop, pad_h, c.max_h);
                 if n_kind == NodeKind::ScrollY {
@@ -1409,6 +1524,18 @@ fn measure_iterative<M: TextMeasurer>(
                         };
                         sp += 1;
                     }
+                }
+                #[cfg(feature = "grid-tracks")]
+                NodeKind::Grid if HAS_GRID && tree.layout_extras.grid(slot as usize).is_some() => {
+                    let first =
+                        first_non_fill.expect("a grid with visible children has a first child");
+                    let template = tree
+                        .layout_extras
+                        .grid(slot as usize)
+                        .expect("track grid template");
+                    stack[top].enter_track_pass(tree, template, TRACK_INTRINSIC_WIDTH);
+                    stack[sp] = stack[top].track_child(tree, first);
+                    sp += 1;
                 }
                 NodeKind::Grid if HAS_GRID => {
                     if let Some(first) = first_visible_child(tree, first_child) {
@@ -1738,6 +1865,53 @@ fn measure_iterative<M: TextMeasurer>(
                         apply_node_aspect(tree, slot, c);
                         // Arrangement clamps against the final allocated viewport.
                         tree.nodes[slot as usize].set_last_measure(c);
+                        sp -= 1;
+                    }
+                }
+                #[cfg(feature = "grid-tracks")]
+                NodeKind::Grid if HAS_GRID && stack[top].phase >= TRACK_INTRINSIC_WIDTH => {
+                    let phase = stack[top].phase;
+                    if phase != TRACK_FINAL {
+                        crate::grid::save_intrinsic(
+                            tree,
+                            prev,
+                            usize::from(phase == TRACK_WRAPPED_HEIGHT),
+                            stack[top].track_fill,
+                        );
+                    }
+                    let mut next = next_visible_sibling(tree, prev);
+                    if next.is_none() && phase != TRACK_FINAL {
+                        let grid = slot as usize;
+                        let template = tree
+                            .layout_extras
+                            .grid(grid)
+                            .expect("template in track measurement");
+                        stack[top].enter_track_pass(tree, template, phase + 1);
+                        next = first_visible_child(tree, tree.nodes[grid].first_child);
+                    }
+                    if let Some(child) = next {
+                        stack[sp] = stack[top].track_child(tree, child);
+                        sp += 1;
+                    } else {
+                        let n = &mut tree.nodes[slot as usize];
+                        let w = resolve_axis_size(
+                            n.props.width_len(),
+                            stack[top]
+                                .non_fill_used
+                                .saturating_add(n.props.padding.horizontal()),
+                            c.max_w,
+                        );
+                        let h = resolve_axis_size(
+                            n.props.height_len(),
+                            stack[top]
+                                .cross_max
+                                .saturating_add(n.props.padding.vertical()),
+                            c.max_h,
+                        );
+                        n.measured_size = c.clamp_size(Size::new(w, h));
+                        n.set_last_measure(c);
+                        #[cfg(feature = "layout-plus")]
+                        apply_node_aspect(tree, slot, c);
                         sp -= 1;
                     }
                 }
@@ -2839,6 +3013,10 @@ fn arrange_iterative(
                     stack[top].clip = child_clip;
                     stack[top].hard_clip = child_hard_clip;
                     stack[top].cursor = 0;
+                    #[cfg(feature = "grid-tracks")]
+                    if let Some(template) = tree.layout_extras.grid(slot as usize) {
+                        crate::grid::arrange(tree, slot as usize, template, content);
+                    }
                     stack[top].grid_cols = tree.nodes[slot as usize].props.grid_cols().max(1);
                     stack[top].grid_col = 0;
                     stack[top].grid_row_h = 0;
@@ -3142,6 +3320,10 @@ fn arrange_iterative(
                         stack[top].cursor += step;
                     }
                     rect
+                }
+                #[cfg(feature = "grid-tracks")]
+                NodeKind::Grid if HAS_GRID && tree.layout_extras.grid(slot as usize).is_some() => {
+                    tree.nodes[ch as usize].ink_rect
                 }
                 NodeKind::Grid if HAS_GRID => {
                     let cn = &tree.nodes[ch as usize];

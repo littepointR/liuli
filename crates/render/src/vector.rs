@@ -579,6 +579,54 @@ pub fn draw_arc_alpha<S: PixelSink>(
     }
 }
 
+/// Rasterize a linear upper boundary a row at a time. The visible interval of
+/// each scan line uses integer inequalities equivalent to truncating the edge
+/// interpolation toward its left endpoint.
+#[cfg(feature = "surfaces")]
+#[allow(clippy::too_many_arguments)]
+pub fn draw_gradient_area<S: PixelSink + ?Sized>(
+    sink: &mut S,
+    buf_rect: Rect,
+    rect: Rect,
+    clip: Rect,
+    left_y: i32,
+    right_y: i32,
+    phase_x: u8,
+    start: Rgb565,
+    end: Rgb565,
+) {
+    let eff = rect.intersect(clip).intersect(buf_rect);
+    if eff.is_empty() {
+        return;
+    }
+    let phase = u32::from(phase_x & 3);
+    let basis = Rect::new(
+        rect.x.saturating_sub(phase as i32),
+        rect.y,
+        rect.w.saturating_add(phase),
+        rect.h,
+    );
+    let dy = i64::from(right_y) - i64::from(left_y);
+    let w = u64::from(rect.w);
+    let mut y = eff.top64().max(i64::from(left_y.min(right_y)));
+    while y < eff.bottom64() {
+        let mut left = eff.left64();
+        let mut right = eff.right64();
+        if dy > 0 && y < i64::from(right_y) {
+            let rise = (y - i64::from(left_y) + 1) as u64;
+            right = right.min(rect.left64() + (rise * w).div_ceil(dy as u64) as i64);
+        } else if dy < 0 && y < i64::from(left_y) {
+            let rise = (i64::from(left_y) - y) as u64;
+            left = left.max(rect.left64() + (rise * w).div_ceil(dy.unsigned_abs()) as i64);
+        }
+        if right > left {
+            let row = Rect::new(left as i32, y as i32, (right - left) as u32, 1);
+            draw_gradient_rect(sink, buf_rect, basis, row, start, end, GRADIENT_VERTICAL, 0);
+        }
+        y += 1;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_gradient_rect<S: PixelSink + ?Sized>(
     sink: &mut S,

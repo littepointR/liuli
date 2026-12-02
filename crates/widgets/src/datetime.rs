@@ -131,7 +131,14 @@ impl CalendarDate {
     }
 
     pub const fn add_months(self, delta: i32) -> Self {
-        let total = (self.year as i32) * 12 + (self.month as i32 - 1) + delta;
+        let index = (self.year as i32 * 12 + self.month as i32 - 1).saturating_add(delta);
+        let total = if index < 1900 * 12 {
+            1900 * 12
+        } else if index > 2199 * 12 + 11 {
+            2199 * 12 + 11
+        } else {
+            index
+        };
         let y = total.div_euclid(12);
         let m = (total.rem_euclid(12) + 1) as u8;
         Self::new(y as u16, m, self.day)
@@ -992,8 +999,9 @@ impl CalendarState {
             }
             _ => return false,
         };
-        let next = self.selected.add_days(delta);
-        self.select_date(next)
+        // After browsing by month or year, a keyboard/rotary step acts on the visible month.
+        let anchor = CalendarDate::new(self.view_year, self.view_month, self.selected.day);
+        self.select_date(anchor.add_days(delta))
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {

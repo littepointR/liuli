@@ -7,6 +7,7 @@ pub mod components;
 pub mod control;
 pub mod controls;
 pub mod data;
+pub mod date_field;
 pub mod datetime;
 #[cfg(feature = "menu")]
 pub mod flow;
@@ -27,6 +28,7 @@ pub mod overlays;
 pub mod physics;
 mod pinyin_dict;
 pub mod qrcode;
+pub mod radial;
 pub mod rich_text;
 #[cfg(feature = "interactive-overlays")]
 pub mod scroll_ext;
@@ -45,10 +47,11 @@ pub use canvas_ext::{
     fill_pattern_rect, is_high_contrast_mono,
 };
 pub use charts::{
-    ChartAxisSpec, ChartCursor, DonutSlice, HBarItem, ThresholdBand, WaveformBuffer,
-    chart_index_from_x, paint_area_chart, paint_donut_chart, paint_horizontal_bar_chart,
-    paint_segmented_arc_gauge, paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart,
-    paint_vu_meter, paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
+    CartesianChart, ChartAxisSpec, ChartCursor, ChartGeometry, ChartKind, ChartNavigation,
+    ChartReading, DonutSlice, HBarItem, ThresholdBand, WaveformBuffer, chart_index_from_x,
+    paint_area_chart, paint_donut_chart, paint_horizontal_bar_chart, paint_segmented_arc_gauge,
+    paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart, paint_vu_meter,
+    paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
 };
 pub use control::{Control, InputDispatch, PaintDispatch, WidgetControl};
 pub use controls::{
@@ -75,9 +78,10 @@ pub use hmi::{
 };
 pub use ime::{
     AsciiImeDict, DEFAULT_PINYIN_DICT, FixedTextEditor, ImeController, ImeDict, ImeEvent, ImeState,
-    InputMode, SoftKeyLabels, StaticPinyinDict, paint_soft_keyboard, paint_text_box, soft_keyboard,
-    soft_keyboard_on_action, soft_keyboard_on_nav, soft_keyboard_on_pointer, text_box,
-    text_box_on_pointer, text_box_on_pointer_measured, text_box_with_focus,
+    InputMode, PasswordPreedit, SoftKeyLabels, StaticPinyinDict, paint_soft_keyboard,
+    paint_text_box, soft_keyboard, soft_keyboard_on_action, soft_keyboard_on_nav,
+    soft_keyboard_on_pointer, text_box, text_box_on_pointer, text_box_on_pointer_measured,
+    text_box_with_focus,
 };
 #[cfg(feature = "interactive-overlays")]
 pub use ink::{RIPPLE_PAINTER, ink_part_style, with_ink_ripple};

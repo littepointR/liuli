@@ -495,6 +495,16 @@ fn reconcile_prepare<M: TextMeasurer>(
             || old_extra.max_w != new_extra.max_w
             || old_extra.min_h != new_extra.min_h
             || old_extra.max_h != new_extra.max_h
+            || {
+                #[cfg(feature = "grid-tracks")]
+                {
+                    old_extra.grid != new_extra.grid
+                }
+                #[cfg(not(feature = "grid-tracks"))]
+                {
+                    false
+                }
+            }
             || old_extra.margin != new_extra.margin
             || {
                 #[cfg(feature = "overlays")]

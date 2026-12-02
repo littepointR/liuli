@@ -1503,6 +1503,8 @@ impl LayoutMotion {
 }
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct LayoutExtra {
+    #[cfg(feature = "grid-tracks")]
+    pub grid: Option<&'static crate::grid::GridTemplate>,
     pub offset_x: i16,
     pub offset_y: i16,
     pub motion: LayoutMotion,
@@ -1568,6 +1570,8 @@ impl LayoutExtra {
     }
 
     pub const ZERO: Self = Self {
+        #[cfg(feature = "grid-tracks")]
+        grid: None,
         offset_x: 0,
         offset_y: 0,
         motion: LayoutMotion::IDENTITY,
@@ -1612,6 +1616,10 @@ impl LayoutExtra {
 
     #[inline]
     pub const fn is_zero(&self) -> bool {
+        #[cfg(feature = "grid-tracks")]
+        if self.grid.is_some() {
+            return false;
+        }
         #[cfg(feature = "overlays")]
         if self.anchor.is_some() || self.z_index != 0 {
             return false;
@@ -1651,10 +1659,19 @@ impl LayoutExtra {
     }
 }
 
+// Give even an empty grid-reference array the same alignment as the 16-bit pool.
+// A capacity plan that excludes Grid can then erase it without padding every item.
+#[cfg(feature = "grid-tracks")]
+#[repr(C, packed(2))]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+struct PackedGridRef(Option<&'static crate::grid::GridTemplate>);
+
 // Keep the 16-bit geometry records contiguous. Only the revision needs 32 bits;
 // callers work on an aligned copy, including on targets that forbid unaligned loads.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 struct PackedLayoutExtra {
+    #[cfg(feature = "grid-tracks")]
+    grid: [PackedGridRef; crate::grid::ENABLED],
     offset: (i16, i16),
     motion_base: [i16; 3],
     #[cfg(feature = "layout-plus")]
@@ -1712,6 +1729,8 @@ impl PackedLayoutExtra {
             [x as u16, (x as u32 >> 16) as u16]
         }
         Self {
+            #[cfg(feature = "grid-tracks")]
+            grid: [PackedGridRef(v.grid); crate::grid::ENABLED],
             offset: (v.offset_x, v.offset_y),
             motion_base: [v.motion.x, v.motion.y, v.motion.grow],
             #[cfg(feature = "layout-plus")]
@@ -1790,6 +1809,8 @@ impl PackedLayoutExtra {
         #[cfg(feature = "widget-behaviors")]
         let unpack_i32 = |pair: [u16; 2]| (u32::from(pair[0]) | (u32::from(pair[1]) << 16)) as i32;
         LayoutExtra {
+            #[cfg(feature = "grid-tracks")]
+            grid: self.grid.first().and_then(|r| r.0),
             offset_x: self.offset.0,
             offset_y: self.offset.1,
             motion: LayoutMotion {
@@ -1939,6 +1960,21 @@ impl LayoutExtras {
             *n += 1;
         }
         Ok(())
+    }
+
+    #[cfg(feature = "grid-tracks")]
+    pub(crate) fn set_grid(
+        &mut self,
+        node: usize,
+        template: &'static crate::grid::GridTemplate,
+    ) -> Result<(), BuildError> {
+        self.upsert(node, |e| e.grid = Some(template))
+    }
+
+    #[cfg(feature = "grid-tracks")]
+    pub(crate) fn grid(&self, node: usize) -> Option<&'static crate::grid::GridTemplate> {
+        let i = self.id(node).checked_sub(1)?;
+        self.items[usize::from(i)].grid.first().and_then(|r| r.0)
     }
 
     pub fn set_offset(&mut self, node: usize, dx: i16, dy: i16) -> Result<(), BuildError> {

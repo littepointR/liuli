@@ -116,6 +116,19 @@ pub trait App {
         false
     }
 
+    /// End a control's edit session when its logical focus leaves. Called before an input
+    /// action on the next control, or after a model-driven change of page or focus. A
+    /// composite editor may keep its draft while focus moves to its own soft keyboard.
+    fn on_focus_lost(
+        _model: &mut Self::Model,
+        _page: u8,
+        _key: Key,
+        _next: Option<Key>,
+        _now: InstantMs,
+    ) -> Option<Change> {
+        None
+    }
+
     fn accepts_text(_model: &Self::Model, _key: Key) -> bool {
         false
     }
@@ -3530,6 +3543,43 @@ impl<'a, 'b> Children<'a, 'b> {
     {
         props.grid_cols = cols.max(1);
         self.builder.scoped_container(key, NodeKind::Grid, props, f)
+    }
+
+    /// Place direct children in declaration order using fixed, content and weighted tracks.
+    /// Hidden children retain their template cell. Portal overlays do not consume a cell.
+    #[cfg(feature = "grid-tracks")]
+    pub fn grid_tracks<F>(
+        &mut self,
+        key: Key,
+        template: &'static crate::grid::GridTemplate,
+        props: NodeProps,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
+    {
+        self.builder.operation_key = Some(key);
+        template.validate().map_err(|err| self.builder.fail(err))?;
+        let slot = usize::from(self.builder.draft.count);
+        self.grid(key, template.columns.len() as u8, props, f)?;
+        let mut count = 0;
+        let mut child = self.builder.draft.nodes[slot].first_child;
+        while let Some(i) = child.get() {
+            let node = &self.builder.draft.nodes[i];
+            if !crate::node::HAS_OVERLAY_POOL || node.kind != NodeKind::Modal {
+                count += 1;
+            }
+            child = node.next_sibling;
+        }
+        self.builder.operation_key = Some(key);
+        if count > template.cells.len() {
+            return Err(self.builder.fail(BuildError::ItemLimit));
+        }
+        self.builder
+            .pools
+            .layout_extras
+            .set_grid(slot, template)
+            .map_err(|err| self.builder.fail(err))
     }
 
     #[inline]

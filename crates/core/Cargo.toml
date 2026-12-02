@@ -10,6 +10,7 @@ license.workspace = true
 embedded-graphics-core.workspace = true
 
 [features]
+bitmap-pivot = []
 layer-pool = ["layers"]
 sparse-repair = []
 raster-profile = []
@@ -25,6 +26,7 @@ inspector=[]
 overlays=[]
 surfaces=[]
 interactions=[]
+grid-tracks=[]
 layout-plus=[]
 scroll-coord=["controlled-scroll"]
 mono-design-system=["overlays", "part-painters", "interactions", "layout-plus", "scroll-coord"]

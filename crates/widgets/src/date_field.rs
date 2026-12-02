@@ -1,0 +1,188 @@
+//! A calendar editor with separate draft and committed dates.
+use crate::{
+    ButtonVariant, CalendarDate, CalendarState, Theme, ThemedUi, calendar, paint_calendar,
+};
+use liuli::prelude::*;
+
+/// Reserve nine consecutive keys starting at the field key.
+pub struct DateField {
+    pub key: Key,
+    committed: CalendarDate,
+    calendar: CalendarState,
+    open: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DateFieldEvent {
+    Unhandled,
+    Updated,
+    Committed(CalendarDate),
+    Cancelled,
+}
+
+pub struct DateFieldLabels<'a> {
+    pub previous_year: &'a str,
+    pub next_year: &'a str,
+    pub cancel: &'a str,
+    pub confirm: &'a str,
+}
+
+impl DateField {
+    pub const fn new(key: Key, calendar: CalendarState) -> Self {
+        Self {
+            key,
+            committed: calendar.selected,
+            calendar,
+            open: false,
+        }
+    }
+
+    pub const fn value(&self) -> CalendarDate {
+        self.committed
+    }
+    pub const fn is_open(&self) -> bool {
+        self.open
+    }
+    pub fn calendar_key(&self) -> Key {
+        self.key.sub(3)
+    }
+    pub fn draft(&self) -> Option<CalendarDate> {
+        self.open.then_some(self.calendar.selected)
+    }
+
+    pub fn on_action(&mut self, action: UiAction) -> DateFieldEvent {
+        let id = action.key.0.wrapping_sub(self.key.0);
+        if !self.open {
+            if id != 0 || action.kind != ActionKind::Activate {
+                return DateFieldEvent::Unhandled;
+            }
+            self.calendar.select_date(self.committed);
+            self.open = true;
+            return DateFieldEvent::Updated;
+        }
+        match (id, action.kind) {
+            (1..=8, ActionKind::Dismiss) | (7, ActionKind::Activate) => {
+                self.open = false;
+                DateFieldEvent::Cancelled
+            }
+            (8, ActionKind::Activate) => {
+                self.open = false;
+                self.committed = self.calendar.selected;
+                DateFieldEvent::Committed(self.committed)
+            }
+            (3, _) if self.calendar.on_action(action) => DateFieldEvent::Updated,
+            (5 | 6, ActionKind::Activate) => {
+                self.calendar.shift_month(if id == 5 { -12 } else { 12 });
+                DateFieldEvent::Updated
+            }
+            _ => DateFieldEvent::Unhandled,
+        }
+    }
+
+    pub fn on_pointer(&mut self, key: Key, ev: PointerEvent) -> bool {
+        self.open && key == self.calendar_key() && self.calendar.on_pointer(ev.size, ev)
+    }
+
+    pub fn field(&self, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
+        let date = self.value();
+        let label = ui.raw().text_fmt(format_args!(
+            "{:04}-{:02}-{:02}",
+            date.year, date.month, date.day
+        ))?;
+        ui.button(self.key, label, IconKind::None, ButtonVariant::Secondary)
+    }
+
+    /// Mount at the scene root so the overlay remains independent of a scrolling field.
+    pub fn overlay(
+        &self,
+        root: &mut Children<'_, '_>,
+        theme: Theme,
+        labels: &DateFieldLabels<'_>,
+    ) -> Result<(), BuildError> {
+        if !root.optional(self.open) {
+            return Ok(());
+        }
+        let screen = root.viewport_size();
+        let padding = u32::from(theme.spacing()).min(screen.height / 16);
+        let button_height = u32::from(theme.control_height());
+        let calendar_height = screen
+            .height
+            .saturating_sub(button_height + padding * 2)
+            .clamp(52, 220);
+        root.overlay(
+            self.key.sub(1),
+            OverlayPolicy::Modal,
+            NodeProps {
+                width: Length::Fill(1),
+                height: Length::Fill(1),
+                overlay_color: theme.overlay,
+                overlay_alpha: theme.interaction.modal_scrim_alpha,
+                ..NodeProps::new()
+            },
+            |root| {
+                let mut ui = ThemedUi::new(root, theme);
+                ui.scroll_y(
+                    self.key.sub(2),
+                    NodeProps {
+                        width: Length::Px(screen.width.min(380)),
+                        height: Length::Content,
+                        padding: EdgeInsets::all(padding as u16),
+                        align_cross: Align::Stretch,
+                        bg: Some(theme.surface),
+                        ..NodeProps::new()
+                    },
+                    |ui| {
+                        calendar(
+                            ui.raw(),
+                            self.calendar_key(),
+                            self.calendar,
+                            Length::Fill(1),
+                            calendar_height as u16,
+                            theme,
+                        )?;
+                        ui.wrap(
+                            self.key.sub(4),
+                            NodeProps::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Content),
+                            |ui| {
+                                for (idx, text) in [
+                                    labels.previous_year,
+                                    labels.next_year,
+                                    labels.cancel,
+                                    labels.confirm,
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let label = ui.raw().text_dyn(text)?;
+                                    ui.raw().button(
+                                        self.key.sub(5 + idx as u32),
+                                        NodeProps {
+                                            text: label,
+                                            width: Length::Content,
+                                            ..theme.button(if idx == 3 {
+                                                ButtonVariant::Primary
+                                            } else {
+                                                ButtonVariant::Secondary
+                                            })
+                                        },
+                                    )?;
+                                }
+                                Ok(())
+                            },
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    pub fn paint(
+        &self,
+        props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        paint_calendar(self.calendar, props, canvas.state, canvas)
+    }
+}
