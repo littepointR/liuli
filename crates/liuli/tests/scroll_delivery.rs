@@ -12,6 +12,7 @@ enum Event {
     Offset(i32),
     Transform(GesturePhase),
     ChildHeld(bool),
+    Activate(Key),
     ParentBegin { child_held: bool },
 }
 
@@ -20,6 +21,7 @@ enum Child {
     Button,
     Tap,
     Behavior,
+    Rows,
 }
 
 static PRESS: WidgetBehavior = WidgetBehavior {
@@ -64,6 +66,16 @@ impl<const NESTED: bool> App for ScrollApp<NESTED> {
                             Child::Behavior => {
                                 body.custom(Key(3), row.input(InputSpec::TAP).geometry(&GEOMETRY))?
                             }
+                            Child::Rows => {
+                                for i in 0..6 {
+                                    body.custom(
+                                        Key(100 + i),
+                                        NodeProps::new()
+                                            .size(Length::Px(95), Length::Px(20))
+                                            .input(InputSpec::HOLD_CONFIRM),
+                                    )?;
+                                }
+                            }
                         }
                         body.custom(
                             Key(5),
@@ -81,6 +93,7 @@ impl<const NESTED: bool> App for ScrollApp<NESTED> {
 
     fn on_action(_: &Model, action: UiAction) -> Option<Event> {
         match (action.key, action.kind) {
+            (key @ Key(100..=105), ActionKind::Activate) => Some(Event::Activate(key)),
             (Key(3), ActionKind::SetValue(value)) => Some(Event::ChildHeld(value != 0)),
             _ => None,
         }
@@ -142,6 +155,12 @@ impl<const NESTED: bool> App for ScrollApp<NESTED> {
         _: &StoredProps,
         canvas: &mut WidgetCanvas<'_>,
     ) -> Result<(), BuildError> {
+        if (100..=105).contains(&key.0) {
+            return canvas.fill(
+                Rect::new(0, 0, 95, 20),
+                Rgb565::new((key.0 - 99) as u8, 20, 3),
+            );
+        }
         if key == FOOTER && model.fail_paint.get() {
             return Err(BuildError::InvalidRange);
         }
@@ -440,7 +459,17 @@ fn persistent_frame_failure_still_allows_an_active_scroll_to_end() {
                 e.try_with_model(|m| m.controller.set_offset(66)).unwrap();
                 assert!(e.commit_view(InstantMs(3)).is_err());
             }
+            let retained = e.active_tree().node_by_key(VIEWPORT).unwrap().scroll_y;
             assert!(e.handle_input(terminal, InstantMs(4)).is_err());
+            let after_end = e.model().events.clone();
+            for event in [terminal, RawInput::CancelAll, DOWN, BEGIN, RELEASE] {
+                assert!(e.handle_input(event, InstantMs(4)).is_err());
+            }
+            assert_eq!(e.model().events, after_end);
+            assert_eq!(
+                e.active_tree().node_by_key(VIEWPORT).unwrap().scroll_y,
+                retained
+            );
             e.model().fail_paint.set(false);
             e.commit_view(InstantMs(5)).unwrap();
             let updates: Vec<_> = e
@@ -468,5 +497,159 @@ fn persistent_frame_failure_still_allows_an_active_scroll_to_end() {
                 offset
             );
         }
+    }
+}
+
+#[test]
+fn pending_scroll_frame_releases_only_existing_contacts_before_the_new_rows_are_interactive() {
+    struct Screen(Vec<u16>);
+    impl DisplaySink for Screen {
+        type Error = core::convert::Infallible;
+        fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), Self::Error> {
+            for (y, row) in pixels.chunks_exact(rect.w as usize).enumerate() {
+                let i = (rect.y as usize + y) * 100 + rect.x as usize;
+                self.0[i..i + row.len()].copy_from_slice(row);
+            }
+            Ok(())
+        }
+    }
+
+    let pos = Point::new(10, 7);
+    let down = RawInput::PointerDown { id: ID, pos };
+    let up = RawInput::PointerUp { id: ID, pos };
+    let key_down = RawInput::KeyDown(HoldKey::Activate);
+    let key_up = RawInput::KeyUp(HoldKey::Activate);
+    let key_cancel = RawInput::KeyCancel(HoldKey::Activate);
+    for (start, terminal, expected) in [
+        (None, RawInput::CancelAll, None),
+        (Some(down), up, Some(Key(100))),
+        (Some(down), RawInput::CancelAll, None),
+        (Some(key_down), key_up, Some(Key(100))),
+        (Some(key_down), key_cancel, None),
+    ] {
+        let mut storage = Storage::new();
+        let mut e = engine::<true>(&mut storage, Change::View, true);
+        e.try_with_model(|m| m.child = Child::Rows).unwrap();
+        e.commit_view(InstantMs(1)).unwrap();
+        if e.focus().focused_key() != Some(Key(100)) {
+            e.handle_input(RawInput::Nav(NavDir::Next), InstantMs(2))
+                .unwrap();
+        }
+        assert_eq!(e.focus().focused_key(), Some(Key(100)));
+        if let Some(input) = start {
+            e.handle_input(input, InstantMs(3)).unwrap();
+        }
+        let mut screen = Screen(vec![0; 100 * 80]);
+        let mut scratch = [0; 1600];
+        e.present(&mut screen, &mut scratch).unwrap();
+        let first = screen.0.clone();
+        let version = e.scene_version();
+        e.try_with_model(|m| {
+            m.controller.set_offset(40);
+            m.fail_paint.set(true);
+        })
+        .unwrap();
+        assert!(e.commit_view(InstantMs(4)).is_err());
+        let reported = e.model().events.clone();
+        let wrong_id = PointerId(9);
+        for input in [
+            RawInput::PointerCancel { id: wrong_id },
+            RawInput::PointerUp { id: wrong_id, pos },
+            RawInput::KeyCancel(HoldKey::AdjustPrev),
+            RawInput::KeyUp(HoldKey::AdjustNext),
+            RawInput::Activate,
+            RawInput::Adjust(1),
+            key_down,
+        ] {
+            assert!(e.handle_input(input, InstantMs(5)).is_err());
+            assert_eq!(e.model().events, reported);
+        }
+        assert_eq!(
+            e.try_dispatch(terminal, InstantMs(6), true),
+            Err(TransactionError::Busy(terminal))
+        );
+        assert!(e.handle_input(terminal, InstantMs(7)).is_err());
+        for input in [
+            terminal,
+            RawInput::CancelAll,
+            RawInput::CancelAll,
+            down,
+            up,
+            key_down,
+            key_up,
+        ] {
+            assert!(e.handle_input(input, InstantMs(8)).is_err());
+        }
+        let activations = |model: &Model| {
+            model
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::Activate(key) => Some(*key),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            activations(e.model()),
+            expected.into_iter().collect::<Vec<_>>()
+        );
+        assert_eq!(e.active_tree().node_by_key(VIEWPORT).unwrap().scroll_y, 0);
+        assert_eq!(e.scene_version(), version);
+        e.present(&mut screen, &mut scratch).unwrap();
+        assert_eq!(screen.0, first);
+
+        e.model().fail_paint.set(false);
+        e.commit_view(InstantMs(9)).unwrap();
+        assert_eq!(e.active_tree().node_by_key(VIEWPORT).unwrap().scroll_y, 40);
+        e.present(&mut screen, &mut scratch).unwrap();
+        assert_ne!(screen.0[710], first[710]);
+        assert_eq!(
+            screen.0[710],
+            liuli::core::geometry::rgb565_to_u16(Rgb565::new(3, 20, 3))
+        );
+        e.handle_input(down, InstantMs(10)).unwrap();
+        e.handle_input(up, InstantMs(11)).unwrap();
+        let mut observed: Vec<_> = expected.into_iter().collect();
+        observed.push(Key(102));
+        assert_eq!(activations(e.model()), observed);
+        assert_eq!(
+            e.model()
+                .events
+                .iter()
+                .filter(|event| matches!(event, Event::Scroll(_)))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn ordinary_scroll_finishes_at_its_observed_offset_while_the_frame_is_pending() {
+    for (terminal, final_offset) in [(RELEASE, 75), (CANCEL, 66), (RawInput::CancelAll, 66)] {
+        let mut storage = Storage::new();
+        let mut e = engine::<false>(&mut storage, Change::View, true);
+        e.handle_input(DOWN, InstantMs(1)).unwrap();
+        e.handle_input(BEGIN, InstantMs(2)).unwrap();
+        e.try_with_model(|m| {
+            m.controller.set_offset(66);
+            m.fail_paint.set(true);
+        })
+        .unwrap();
+        assert!(e.commit_view(InstantMs(3)).is_err());
+        assert!(e.handle_input(terminal, InstantMs(4)).is_err());
+        assert_eq!(e.active_tree().node_by_key(VIEWPORT).unwrap().scroll_y, 27);
+        assert!(e.commit_view(InstantMs(5)).is_err());
+        e.model().fail_paint.set(false);
+        e.commit_view(InstantMs(6)).unwrap();
+        assert_eq!(
+            e.active_tree().node_by_key(VIEWPORT).unwrap().scroll_y,
+            final_offset
+        );
+        let mut expected = vec![Event::Offset(27), Event::Offset(66)];
+        if terminal == RELEASE {
+            expected.push(Event::Offset(75));
+        }
+        assert_eq!(e.model().events, expected);
     }
 }

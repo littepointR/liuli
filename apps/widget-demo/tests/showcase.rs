@@ -1081,7 +1081,20 @@ fn views_virtual_list_coord_scroll_and_table_interact_cleanly() {
         after
     );
     let visible_row = Key(2000 + (after as u32).div_ceil(28));
-    assert!(app.visible_center(visible_row).is_some());
+    let row_center = app.visible_center(visible_row).unwrap();
+    for input in [
+        RawInput::CancelAll,
+        RawInput::PointerUp {
+            id,
+            pos: row_center,
+        },
+        RawInput::CancelAll,
+    ] {
+        now += 16;
+        app.step(InstantMs(now), Some(input), true).unwrap();
+    }
+    tap_pos(&mut app, &mut now, row_center);
+    assert_eq!(app.engine().model().vlist_selected, visible_row.0 - 2000);
 
     tap(&mut app, &mut now, 411);
     assert_eq!(app.engine().model().vlist_selected, 499);

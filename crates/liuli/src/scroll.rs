@@ -242,11 +242,12 @@ impl TouchScroll {
             }
             let b = i32::from(motion.bounce_px);
             let cur_pos = motion.offset().saturating_add(origin);
-            let delta = if b > 0
-                && (cur_pos < 0
-                    || cur_pos > limit
-                    || (cur_pos == 0 && step_delta < 0)
-                    || (cur_pos == limit && step_delta > 0))
+            let delta = if motion.observed_view_offset().is_some()
+                || (b > 0
+                    && (cur_pos < 0
+                        || cur_pos > limit
+                        || (cur_pos == 0 && step_delta < 0)
+                        || (cur_pos == limit && step_delta > 0)))
             {
                 step_delta
             } else {
@@ -254,7 +255,7 @@ impl TouchScroll {
                 desired.saturating_sub(motion.offset())
             };
             if gesture.phase == ScrollPhase::Cancel {
-                motion.set_offset(node.scroll_y - origin);
+                motion.set_offset(motion.observed_view_offset().unwrap_or(node.scroll_y) - origin);
             } else {
                 if delta != 0 {
                     motion.drag_by(delta, now);
@@ -294,8 +295,10 @@ impl TouchScroll {
         *notified = true;
         let (axis, viewport_extent, content_extent) = Self::scroll_metrics(node);
         if gesture.phase == ScrollPhase::Cancel {
+            let mut offset = node.scroll_y;
             if let Some((motion, origin)) = self.controller::<A>(model, id, node.key) {
-                motion.set_offset(node.scroll_y - origin);
+                offset = motion.observed_view_offset().unwrap_or(offset);
+                motion.set_offset(offset - origin);
             }
             if A::on_overscroll(model, node.key, 0, false, ScrollPhase::Cancel, now) == Change::View
             {
@@ -306,7 +309,7 @@ impl TouchScroll {
                 ScrollUpdate {
                     key: node.key,
                     axis,
-                    offset: node.scroll_y,
+                    offset,
                     max_offset: limit,
                     viewport_extent,
                     content_extent,
@@ -318,7 +321,7 @@ impl TouchScroll {
             {
                 self.pending_view = true;
             }
-            return node.scroll_y;
+            return offset;
         }
 
         let (raw_consumed, pre_chg) =

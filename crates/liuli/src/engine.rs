@@ -1867,44 +1867,17 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let Err(error) = self.commit_view_inner(now) else {
             return Ok(());
         };
-        // The last usable tree can still handle input unless a published scroll offset
-        // moved its hit targets. Terminals belong to the existing owner at that offset.
-        let terminal = matches!(
-            input,
+        // The routed releases belong to their existing owners. Back may dismiss a
+        // failed page. Fresh input must wait until the hit geometry can be committed.
+        match input {
             RawInput::PointerUp { .. }
-                | RawInput::PointerCancel { .. }
-                | RawInput::KeyUp(_)
-                | RawInput::KeyCancel(_)
-                | RawInput::CancelAll
-                | RawInput::Back
-        );
-        let tree = &mut self.storage.trees[self.storage.active_tree_idx as usize];
-        if let Some(mut slots) = tree.scroll_views.first().copied() {
-            while let Some(idx) = slots.pop_first() {
-                let node = &tree.nodes[idx];
-                if let Some((motion, _)) =
-                    self.scroll
-                        .controller::<A>(&mut self.model, node.id(idx as u16), node.key)
-                    && let Some(offset) = motion.observed_view_offset()
-                {
-                    if !terminal && node.scroll_y != offset {
-                        return Err(error);
-                    }
-                    motion.view_offset_committed();
-                    if node.scroll_y == offset {
-                        continue;
-                    }
-                    tree.nodes[idx].scroll_y = offset;
-                    relayout_scroll_subtree_with_damage(
-                        tree,
-                        idx as u16,
-                        self.screen,
-                        &mut self.storage.cand_damage,
-                    );
-                }
-            }
+            | RawInput::PointerCancel { .. }
+            | RawInput::KeyUp(_)
+            | RawInput::KeyCancel(_)
+            | RawInput::CancelAll
+            | RawInput::Back => Ok(()),
+            _ => Err(error),
         }
-        Ok(())
     }
 
     pub fn text_target(&self) -> Option<Key> {
@@ -2235,6 +2208,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let cancel_rebuild = interrupted_tap
             .and_then(|event| pointer_message::<A>(&self.model, tree, event))
             .is_some_and(|msg| A::update(&mut self.model, msg, now) == Change::View);
+        let pending_frame = self.view_pending;
         deliver_scroll_gesture(
             scroll_gesture,
             &mut self.storage.trees[active_t_idx],
@@ -2242,8 +2216,28 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             &mut self.storage.cand_damage,
             &mut tx.scroll_log,
             |id, node, gesture| {
-                self.scroll
-                    .input::<A>(&mut self.model, id, node, gesture, now, &mut tx.notified)
+                let offset = self.scroll.input::<A>(
+                    &mut self.model,
+                    id,
+                    node,
+                    gesture,
+                    now,
+                    &mut tx.notified,
+                );
+                if !pending_frame {
+                    return offset;
+                }
+                // End the existing drag at the logical offset. Only a successful
+                // view commit can install that offset as hit-test geometry.
+                if let Some((motion, _)) =
+                    self.scroll.controller::<A>(&mut self.model, id, node.key)
+                    && motion.observe_view_offset(node.scroll_y, offset).is_some()
+                    && let Some(msg) = A::on_scroll(&self.model, node.key, offset)
+                {
+                    tx.notified = true;
+                    A::update(&mut self.model, msg, now);
+                }
+                node.scroll_y
             },
         );
         let interrupt_at = match input {
@@ -2535,10 +2529,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if let Some(msg) = message {
             rebuild |= A::update(&mut self.model, msg, now) == Change::View;
         }
-        if matches!(
-            input,
-            RawInput::PointerUp { .. } | RawInput::PointerCancel { .. } | RawInput::CancelAll
-        ) {
+        if saved_pointer.active_id().is_some() && self.storage.pointer_state().active_id().is_none()
+        {
             if liuli_core::capacity::MAX_ANIMATIONS != 0 {
                 let tree_ref = &self.storage.trees[active_t_idx];
                 let cand_damage = &mut self.storage.cand_damage;
@@ -2599,7 +2591,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if rebuild || self.view_pending {
             self.sync_toggle_anim_rects(active_t_idx);
             if let Err(err) = self.commit_view_preserving_cand_damage(now) {
-                if had_local_damage {
+                if had_local_damage && !pending_frame {
                     if self.commit_commands(true, Some(now)).is_err() {
                         self.recover_input_frame(tx);
                     }
