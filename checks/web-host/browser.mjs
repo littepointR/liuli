@@ -63,12 +63,33 @@ async function testCompositionPress() {
         assert(sample() === "0,0,255,255", "focus transfer committed the original preedit");
         assert(sample(second) === "0,0,0,255", "the second mount received the first mount's text");
       }
+      const mouse = type => outside.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      const clickOutside = () => { mouse("mousedown"); outside.focus(); mouse("mouseup"); };
+      for (const leave of [clickOutside, () => outside.focus(), () => press(3, second)]) {
+        press(3);
+        compose().dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
+        // A confirmed edit precedes the next browser input even when no timer ran between them.
+        await Promise.resolve();
+        leave();
+        assert(sample() === "0,255,0,255", "immediate focus change lost the confirmed text");
+        assert(sample(second) === "0,0,0,255", "another mount received the confirmed text");
+      }
       press(3);
-      compose().dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
-      await new Promise(resolve => setTimeout(resolve, 0));
-      assert(sample() === "0,255,0,255", "explicit composition confirmation lost its text");
+      const active = compose();
+      mouse("mousedown");
+      active.dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
+      await Promise.resolve();
       outside.focus();
-      assert(sample() === "0,255,0,255", "later blur cancelled an already confirmed edit");
+      mouse("mouseup");
+      assert(sample() === "0,0,255,255", "outside mouse focus committed an active preedit");
+      press(3);
+      const retained = compose();
+      outside.addEventListener("mousedown", e => e.preventDefault(), { once: true });
+      mouse("mousedown");
+      retained.dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
+      await Promise.resolve();
+      assert(sample() === "0,255,0,255", "a prevented focus change blocked confirmation");
+      mouse("mouseup");
       press(3);
       compose().dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
       host.text("cancel");

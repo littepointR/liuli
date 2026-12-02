@@ -91,6 +91,7 @@ export async function mount(canvas, source, options = {}) {
   const heldKeys = new Map();
   let wasm, screen, origin, pendingText, message, imeEl = null, composing = false;
   let pendingCommit = null;
+  let outsideMouseDown = null;
   let wheelAccX = 0, wheelAccY = 0;
   let frame = null, timer = null, closed = false;
 
@@ -108,20 +109,17 @@ export async function mount(canvas, source, options = {}) {
     try { step(textEvents.get(kind), pendingText.length); }
     finally { pendingText = null; }
   }
-  function takePendingCommit() {
-    const pending = pendingCommit;
-    if (pending) win.clearTimeout(pending.timer);
-    pendingCommit = null;
-    return pending;
-  }
   function commitComposition() {
-    const pending = takePendingCommit();
-    if (pending) emitText("commit", pending.text);
+    if (!pendingCommit) return;
+    const { text } = pendingCommit;
+    pendingCommit = null;
+    emitText("commit", text);
   }
   function cancelComposition() {
+    outsideMouseDown = null;
     if (!composing && !pendingCommit) return;
     composing = false;
-    takePendingCommit();
+    pendingCommit = null;
     imeEl.value = "";
     emitText("cancel");
   }
@@ -133,7 +131,7 @@ export async function mount(canvas, source, options = {}) {
     if (!acceptsText) {
       if (imeEl) {
         composing = false;
-        takePendingCommit();
+        pendingCommit = outsideMouseDown = null;
         imeEl.value = "";
         if (doc.activeElement === imeEl) canvas.focus({ preventScroll: true });
       }
@@ -149,17 +147,38 @@ export async function mount(canvas, source, options = {}) {
         opacity: "0", pointerEvents: "none", border: "0", padding: "0",
       });
       doc.body.append(imeEl);
-      listen(imeEl, "compositionstart", () => { commitComposition(); composing = true; });
+      // A browser-default mouse focus change can run a microtask between compositionend
+      // and blur. An outside press that keeps focus must still allow normal confirmation.
+      listen(doc, "mousedown", e => {
+        if (composing && e.button === 0 && !e.composedPath().includes(canvas)) outsideMouseDown = e;
+      }, { capture: true });
+      listen(win, "mouseup", () => {
+        if (outsideMouseDown) {
+          outsideMouseDown = null;
+          commitComposition();
+        }
+      }, { capture: true });
+      listen(imeEl, "compositionstart", () => {
+        commitComposition();
+        outsideMouseDown = null;
+        composing = true;
+      });
       listen(imeEl, "compositionupdate", e => {
         if (composing) emitText("compose", e.data || "");
       });
       listen(imeEl, "compositionend", e => {
         if (!composing) { imeEl.value = ""; return; }
         composing = false;
-        // Chromium can end the composition with text before it dispatches blur,
-        // even checking microtasks between the two events. Let focus loss cancel it.
         if (e.data) {
-          pendingCommit = { text: e.data, timer: win.setTimeout(guarded(commitComposition), 0) };
+          const pending = { text: e.data };
+          pendingCommit = pending;
+          // Synchronous focus() finishes its blur before this checkpoint. An independent
+          // confirmation must be delivered before the browser handles the next input.
+          win.queueMicrotask(guarded(() => {
+            if (pending === pendingCommit && (!outsideMouseDown || outsideMouseDown.defaultPrevented)) {
+              commitComposition();
+            }
+          }));
         } else {
           emitText("cancel");
         }
@@ -215,7 +234,7 @@ export async function mount(canvas, source, options = {}) {
   function stop(dropInstance) {
     if (closed) return;
     closed = true;
-    takePendingCommit();
+    pendingCommit = outsideMouseDown = null;
     events.abort();
     unschedule();
     heldKeys.clear();
