@@ -11,11 +11,11 @@ async function testCompositionPress() {
   document.body.append(canvas, outside);
   let ms = 0;
   const host = await mount(canvas, "./editor.wasm", { width: 61, height: 29, now: () => ++ms });
-  const sample = () => canvas.getContext("2d").getImageData(60, 28, 1, 1).data.join(",");
-  function press(x) {
-    const box = canvas.getBoundingClientRect();
+  const sample = (target = canvas) => target.getContext("2d").getImageData(60, 28, 1, 1).data.join(",");
+  function press(x, target = canvas) {
+    const box = target.getBoundingClientRect();
     for (const type of ["pointerdown", "pointerup"]) {
-      canvas.dispatchEvent(new PointerEvent(type, {
+      target.dispatchEvent(new PointerEvent(type, {
         pointerType: "touch", pointerId: 1, button: 0, clientX: box.left + x, clientY: box.top + 3,
       }));
     }
@@ -49,6 +49,35 @@ async function testCompositionPress() {
     assert(sample() === "0,0,255,255", "external blur left the original preedit active");
     input.dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
     assert(sample() === "0,0,255,255", "external blur accepted a stale composition end");
+
+    const second = canvas.cloneNode();
+    document.body.append(second);
+    const secondHost = await mount(second, "./editor.wasm", { width: 61, height: 29, now: () => ++ms });
+    try {
+      // Chromium ends its native preedit with text during a focus transfer, before blur.
+      for (const leave of [() => outside.focus(), () => press(3, second)]) {
+        press(3);
+        compose().dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
+        leave();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        assert(sample() === "0,0,255,255", "focus transfer committed the original preedit");
+        assert(sample(second) === "0,0,0,255", "the second mount received the first mount's text");
+      }
+      press(3);
+      compose().dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert(sample() === "0,255,0,255", "explicit composition confirmation lost its text");
+      outside.focus();
+      assert(sample() === "0,255,0,255", "later blur cancelled an already confirmed edit");
+      press(3);
+      compose().dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
+      host.text("cancel");
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert(sample() === "0,0,255,255", "a pending confirmation overtook the next text edit");
+    } finally {
+      secondHost.dispose();
+      second.remove();
+    }
   } finally {
     host.dispose();
     canvas.remove();
@@ -95,6 +124,7 @@ async function test() {
   compare(published, 0);
   iframe.remove();
 
+  await testCompositionPress();
   // Drive the browser's own scheduled callbacks at trace times. OnEvent must
   // leave neither a frame nor a timeout pending.
   const pending = new Map();
@@ -216,7 +246,6 @@ async function test() {
   await mount(canvas, module, { width: w, height: h, signal: signal.signal });
   signal.abort();
   assert(!canvas.hasAttribute("tabindex") && pending.size === 0, "aborted mount still active");
-  await testCompositionPress();
   return `${frame+1} complete Canvas frames matched the desktop engine; independent mounts, UTF-8 edits, IME focus and pointer ordering, fault handling and disposal passed`;
 }
 

@@ -93,6 +93,7 @@ async function mount(canvas, source, options = {}) {
   const oldRendering = canvas.style.imageRendering;
   const heldKeys = new Map();
   let wasm, screen, origin, pendingText, message, imeEl = null, composing = false;
+  let pendingCommit = null;
   let wheelAccX = 0, wheelAccY = 0;
   let frame = null, timer = null, closed = false;
 
@@ -110,9 +111,20 @@ async function mount(canvas, source, options = {}) {
     try { step(textEvents.get(kind), pendingText.length); }
     finally { pendingText = null; }
   }
+  function takePendingCommit() {
+    const pending = pendingCommit;
+    if (pending) win.clearTimeout(pending.timer);
+    pendingCommit = null;
+    return pending;
+  }
+  function commitComposition() {
+    const pending = takePendingCommit();
+    if (pending) emitText("commit", pending.text);
+  }
   function cancelComposition() {
-    if (!composing) return;
+    if (!composing && !pendingCommit) return;
     composing = false;
+    takePendingCommit();
     imeEl.value = "";
     emitText("cancel");
   }
@@ -124,6 +136,7 @@ async function mount(canvas, source, options = {}) {
     if (!acceptsText) {
       if (imeEl) {
         composing = false;
+        takePendingCommit();
         imeEl.value = "";
         if (doc.activeElement === imeEl) canvas.focus({ preventScroll: true });
       }
@@ -139,23 +152,33 @@ async function mount(canvas, source, options = {}) {
         opacity: "0", pointerEvents: "none", border: "0", padding: "0",
       });
       doc.body.append(imeEl);
-      listen(imeEl, "compositionstart", () => { composing = true; });
+      listen(imeEl, "compositionstart", () => { commitComposition(); composing = true; });
       listen(imeEl, "compositionupdate", e => {
         if (composing) emitText("compose", e.data || "");
       });
       listen(imeEl, "compositionend", e => {
         if (!composing) { imeEl.value = ""; return; }
         composing = false;
-        emitText(e.data ? "commit" : "cancel", e.data || "");
+        // Chromium can end the composition with text before it dispatches blur,
+        // even checking microtasks between the two events. Let focus loss cancel it.
+        if (e.data) {
+          pendingCommit = { text: e.data, timer: win.setTimeout(guarded(commitComposition), 0) };
+        } else {
+          emitText("cancel");
+        }
         imeEl.value = "";
       });
       listen(imeEl, "input", e => {
         if (composing || e.isComposing || e.inputType === "insertFromComposition") return;
-        if (imeEl.value) emitText("commit", imeEl.value);
+        if (imeEl.value) {
+          commitComposition();
+          emitText("commit", imeEl.value);
+        }
         imeEl.value = "";
       });
       listen(imeEl, "keydown", e => {
         if (composing || e.isComposing) return;
+        commitComposition();
         const op = { Backspace: "backspace", ArrowLeft: "left", ArrowRight: "right" }[e.key];
         if (op) { e.preventDefault(); emitText(op); return; }
         const flags = wasm?.liuli_web_ime_state?.(0) ?? 0;
@@ -195,6 +218,7 @@ async function mount(canvas, source, options = {}) {
   function stop(dropInstance) {
     if (closed) return;
     closed = true;
+    takePendingCommit();
     events.abort();
     unschedule();
     heldKeys.clear();
@@ -292,6 +316,7 @@ async function mount(canvas, source, options = {}) {
     let slot = contacts.get(id);
     if (e.type === "pointerdown") {
       if (e.button !== 0 || slot !== undefined || contacts.size === 256) return;
+      commitComposition();
       slot = Number.isInteger(id) && id >= 0 && id < 256 && !ids.has(id) ? id : 0;
       while (ids.has(slot)) slot++;
       contacts.set(id, slot);
@@ -414,7 +439,10 @@ async function mount(canvas, source, options = {}) {
     });
     return {
       tick: () => step(),
-      text: emitText,
+      text(kind, value) {
+        commitComposition();
+        emitText(kind, value);
+      },
       resize(newW, newH) {
         if (closed) throw new Error("Canvas host disposed");
         for (const n of [newW, newH]) {
