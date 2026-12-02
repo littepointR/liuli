@@ -521,10 +521,18 @@ fn pick_visible_subtree(tree: &RetainedTree, slot: u16, point: Point) -> Option<
 
 fn pick_visible_topmost(tree: &RetainedTree, scope_root: u16, point: Point) -> Option<u16> {
     let modal_slot = tree.modal.get_u16();
-    for link in tree.overlay_slots().iter().rev() {
-        let Some(ov) = link.get_u16() else {
-            continue;
-        };
+    let mut overlays: Vec<(i16, usize, u16)> = tree
+        .overlay_slots()
+        .iter()
+        .enumerate()
+        .filter_map(|(decl_idx, link)| {
+            link.get_u16()
+                .map(|ov| (tree.overlay_z_index(usize::from(ov)), decl_idx, ov))
+        })
+        .collect();
+    overlays.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+    for (_, _, ov) in overlays {
         if Some(ov) == modal_slot && modal_slot == Some(scope_root) {
             break;
         }

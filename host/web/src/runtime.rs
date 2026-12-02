@@ -62,6 +62,7 @@ impl DisplaySink for Canvas {
 struct ImeSnapshot {
     accepts_text: bool,
     needs_hold: bool,
+    multiline_edit: bool,
     rect: Rect,
 }
 
@@ -182,6 +183,9 @@ where
                 let spec = tree.nodes[s as usize].props.input_spec();
                 spec.long_press || spec.repeatable
             });
+            let multiline_edit = accepts_text
+                && engine.focus().editing
+                && focused_slot.is_some_and(|s| tree.nodes[s as usize].props.nav_2d());
             let rect = if accepts_text {
                 focused_slot.map_or(Rect::ZERO, |s| tree.projected_screen_rect(s))
             } else {
@@ -192,6 +196,7 @@ where
                 ImeSnapshot {
                     accepts_text,
                     needs_hold,
+                    multiline_edit,
                     rect,
                 },
             ))
@@ -306,18 +311,20 @@ pub extern "C" fn liuli_web_event(kind: u32, value: i32, x: i32, y: i32, ms: f64
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn liuli_web_ime_state(out_rect: *mut i32) -> u32 {
+pub extern "C" fn liuli_web_ime_state(field: u32) -> i32 {
     let snap = SESSION.with_borrow(|slot| slot.as_ref().map(|s| s.ime.get()).unwrap_or_default());
-    if !out_rect.is_null() {
-        let rect = snap.rect;
-        unsafe {
-            out_rect.add(0).write(rect.x);
-            out_rect.add(1).write(rect.y);
-            out_rect.add(2).write(rect.w as i32);
-            out_rect.add(3).write(rect.h as i32);
+    match field {
+        0 => {
+            i32::from(snap.accepts_text)
+                | (i32::from(snap.needs_hold) << 1)
+                | (i32::from(snap.multiline_edit) << 2)
         }
+        1 => snap.rect.x,
+        2 => snap.rect.y,
+        3 => snap.rect.w as i32,
+        4 => snap.rect.h as i32,
+        _ => 0,
     }
-    u32::from(snap.accepts_text) | (u32::from(snap.needs_hold) << 1)
 }
 
 #[unsafe(no_mangle)]
@@ -474,9 +481,7 @@ mod tests {
 
         // FirstFrame -> focus lands on Key(2) (HOLD_CONFIRM): accepts_text=false, needs_hold=true.
         assert!(liuli_web_event(21, 0, 0, 0, 0.0) != -2.0);
-        let mut rect = [0i32; 4];
-        let flags0 = liuli_web_ime_state(rect.as_mut_ptr());
-        assert_eq!(flags0, 0b10);
+        assert_eq!(liuli_web_ime_state(0), 0b10);
 
         // Opcode 22 KeyDown(Activate) & 23 KeyUp(Activate).
         assert!(liuli_web_event(22, 0, 0, 0, 10.0) != -2.0);
@@ -484,8 +489,13 @@ mod tests {
 
         // Nav Next moves focus to Key(3) (accepts_text=true, needs_hold=false) with valid rect.
         assert!(liuli_web_event(7, 0, 0, 0, 30.0) != -2.0);
-        let flags1 = liuli_web_ime_state(rect.as_mut_ptr());
-        assert_eq!(flags1, 0b01);
+        assert_eq!(liuli_web_ime_state(0), 0b01);
+        let rect = [
+            liuli_web_ime_state(1),
+            liuli_web_ime_state(2),
+            liuli_web_ime_state(3),
+            liuli_web_ime_state(4),
+        ];
         assert!(
             rect[2] > 0 && rect[3] > 0,
             "expected IME rect, got {rect:?}"
@@ -503,10 +513,10 @@ mod tests {
         assert!(liuli_web_event(25, 0, 128, 64, 60.0) != -2.0);
         let band_info = host_stub::LAST_BAND.with(|c| c.borrow().clone()).unwrap();
         assert_eq!(band_info.2, 128);
-        assert_eq!(liuli_web_ime_state(core::ptr::null_mut()), 0b01);
+        assert_eq!(liuli_web_ime_state(0), 0b01);
 
         liuli_web_drop();
-        assert_eq!(liuli_web_ime_state(core::ptr::null_mut()), 0);
+        assert_eq!(liuli_web_ime_state(0), 0);
         STARTED.set(false);
     }
 }

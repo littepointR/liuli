@@ -892,6 +892,7 @@ struct InteractionTracker {
     f6_down: bool,
     enter_down: bool,
     space_down: bool,
+    ime_composing: bool,
     b1: B1Emulator,
     hover_pos: Option<Point>,
 }
@@ -904,6 +905,7 @@ impl InteractionTracker {
             f6_down: false,
             enter_down: false,
             space_down: false,
+            ime_composing: false,
             b1: B1Emulator::new(),
             hover_pos: None,
         }
@@ -962,10 +964,17 @@ fn translate_os_events(
             }
             OsEvent::RedrawRequested => *redraw = true,
             OsEvent::FocusLost => {
+                tracker.ime_composing = false;
                 if tracker.left_down_panel {
                     tracker.left_down_panel = false;
                     out.push(WindowAction::Input(RawInput::PointerCancel {
                         id: PointerId(1),
+                    }));
+                }
+                if tracker.hover_pos.take().is_some() {
+                    out.push(WindowAction::Input(RawInput::PointerHover {
+                        id: PointerId(1),
+                        pos: Point::new(-1, -1),
                     }));
                 }
                 if tracker.enter_down || tracker.space_down {
@@ -1013,6 +1022,12 @@ fn translate_os_events(
                         id: PointerId(1),
                         pos: pt,
                     }));
+                } else if tracker.hover_pos.take().is_some() {
+                    out.push(WindowAction::Input(RawInput::PointerHover {
+                        id: PointerId(1),
+                        pos: Point::new(-1, -1),
+                    }));
+                    *redraw = true;
                 }
             }
             OsEvent::PointerUp { x, y } => {
@@ -1100,7 +1115,8 @@ fn translate_os_events(
                     }
                 }
                 OsKey::Escape if !*repeat => {
-                    if accepts_text {
+                    if accepts_text && tracker.ime_composing {
+                        tracker.ime_composing = false;
                         out.push(WindowAction::TextKey(TextKey::Cancel));
                     } else {
                         out.push(WindowAction::Input(RawInput::Back));
@@ -1156,15 +1172,19 @@ fn translate_os_events(
                 out.push(WindowAction::TextCommit(ch.to_string()));
             }
             OsEvent::ImePreedit(s) if accepts_text => {
-                out.push(WindowAction::TextCompose(sanitize_ime_text(s)));
+                let clean = sanitize_ime_text(s);
+                tracker.ime_composing = !clean.is_empty();
+                out.push(WindowAction::TextCompose(clean));
             }
             OsEvent::ImeCommit(s) if accepts_text => {
+                tracker.ime_composing = false;
                 let clean = sanitize_ime_text(s);
                 if !clean.is_empty() {
                     out.push(WindowAction::TextCommit(clean));
                 }
             }
             OsEvent::ImeCancel if accepts_text => {
+                tracker.ime_composing = false;
                 out.push(WindowAction::TextKey(TextKey::Cancel));
             }
             OsEvent::Paste(s) if accepts_text => {
@@ -1293,6 +1313,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
         }
 
         let wall_now = Instant::now();
+        let b1_now = InstantMs(wall_now.saturating_duration_since(wall_start).as_millis() as u64);
         let mut now = clock.sample_wall(wall_now);
 
         for action in actions.drain(..) {
@@ -1400,7 +1421,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                     native.set_title(&format!("{} [Saved {}]", config.title, path.display()));
                 }
                 WindowAction::B1Raw(raw) => {
-                    let (changed, ev) = tracker.b1.sample(raw, now);
+                    let (changed, ev) = tracker.b1.sample(raw, b1_now);
                     if let Some(p) = changed {
                         session.set_focused_pressed(now, p, false)?;
                         trace.record_focused_pressed(now, p);
@@ -1470,7 +1491,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
             }
         }
 
-        let (b1_changed, b1_ev) = tracker.b1.sample(tracker.b1_raw_down(), now);
+        let (b1_changed, b1_ev) = tracker.b1.sample(tracker.b1_raw_down(), b1_now);
         if let Some(p) = b1_changed {
             session.set_focused_pressed(now, p, false)?;
             trace.record_focused_pressed(now, p);
@@ -1508,7 +1529,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                 now_ms: now.0,
                 paused: clock.is_paused(),
                 rate: clock.rate(),
-                b1_hold_ms: tracker.b1.hold_duration_ms(now),
+                b1_hold_ms: tracker.b1.hold_duration_ms(b1_now),
                 b1_down: tracker.b1.is_pressed() || tracker.b1.is_debouncing(),
                 focus_rect,
                 hover_rect,
@@ -1531,25 +1552,29 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
 
         let wake = session.engine().wakeup(now);
         let b1_wake = tracker.b1.next_deadline();
-        let next_ms = match (wake, b1_wake) {
-            (NextWakeup::Now, _) | (_, NextWakeup::Now) => Some(now.0),
-            (NextWakeup::At(a), NextWakeup::At(b)) => Some(a.0.min(b.0)),
-            (NextWakeup::At(a), NextWakeup::OnEvent) => Some(a.0),
-            (NextWakeup::OnEvent, NextWakeup::At(b)) => Some(b.0),
-            (NextWakeup::OnEvent, NextWakeup::OnEvent) => None,
+        let b1_wait = match b1_wake {
+            NextWakeup::Now => Some(Duration::ZERO),
+            NextWakeup::At(t) => Some(Duration::from_millis(t.0.saturating_sub(b1_now.0).max(1))),
+            NextWakeup::OnEvent => None,
         };
         let mut wait = if clock.is_paused() {
-            match b1_wake {
-                NextWakeup::Now => Some(Duration::ZERO),
-                NextWakeup::At(t) => Some(Duration::from_millis(t.0.saturating_sub(now.0).max(1))),
-                NextWakeup::OnEvent => None,
-            }
+            b1_wait
         } else {
-            next_ms.map(|target_ms| {
-                let virt_delta = target_ms.saturating_sub(now.0);
-                let rate = u64::from(clock.rate().max(1));
-                Duration::from_millis(virt_delta.div_ceil(rate).max(1))
-            })
+            let eng_wait = match wake {
+                NextWakeup::Now => Some(Duration::ZERO),
+                NextWakeup::At(t) => {
+                    let virt_delta = t.0.saturating_sub(now.0);
+                    let rate = u64::from(clock.rate().max(1));
+                    Some(Duration::from_millis(virt_delta.div_ceil(rate).max(1)))
+                }
+                NextWakeup::OnEvent => None,
+            };
+            match (eng_wait, b1_wait) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            }
         };
         if tracker.b1.is_pressed() {
             wait = Some(wait.map_or(Duration::from_millis(40), |d| {
@@ -1637,6 +1662,10 @@ mod tests {
                     pos: Point::new(5, 5),
                 }),
                 WindowAction::Input(RawInput::PointerCancel { id: PointerId(1) }),
+                WindowAction::Input(RawInput::PointerHover {
+                    id: PointerId(1),
+                    pos: Point::new(-1, -1),
+                }),
                 WindowAction::Input(RawInput::KeyUp(HoldKey::Activate)),
                 WindowAction::FocusLostReset,
             ]
@@ -1645,12 +1674,20 @@ mod tests {
         assert!(!tracker.enter_down);
         assert!(!tracker.space_down);
 
-        // 2. Text mode: IME compose/commit/cancel, paste normalization, PUA rejection.
+        // 2. Text mode: IME compose/commit/cancel, Escape non-composing Back vs composing Cancel, hover leave clear.
         actions.clear();
         let text_events = vec![
             OsEvent::Char('\u{F700}'),
             OsEvent::Char('\u{007F}'),
+            OsEvent::KeyDown {
+                key: OsKey::Escape,
+                repeat: false,
+            },
             OsEvent::ImePreedit("gao\u{0001}".into()),
+            OsEvent::KeyDown {
+                key: OsKey::Escape,
+                repeat: false,
+            },
             OsEvent::ImeCommit("告\u{F701}警".into()),
             OsEvent::ImeCancel,
             OsEvent::Paste("a\r\nb\tc\u{0007}".into()),
@@ -1658,6 +1695,11 @@ mod tests {
                 key: OsKey::Space,
                 repeat: false,
             },
+            OsEvent::PointerMove {
+                x: layout.dest.x + 2,
+                y: layout.dest.y + 2,
+            },
+            OsEvent::PointerMove { x: 0, y: 0 },
         ];
         translate_os_events(
             &text_events,
@@ -1671,10 +1713,21 @@ mod tests {
         assert_eq!(
             actions,
             vec![
+                WindowAction::Input(RawInput::Back),
                 WindowAction::TextCompose("gao".into()),
+                WindowAction::TextKey(TextKey::Cancel),
                 WindowAction::TextCommit("告警".into()),
                 WindowAction::TextKey(TextKey::Cancel),
                 WindowAction::TextCommit("a b c".into()),
+                WindowAction::Hover(Point::new(1, 1)),
+                WindowAction::Input(RawInput::PointerHover {
+                    id: PointerId(1),
+                    pos: Point::new(1, 1),
+                }),
+                WindowAction::Input(RawInput::PointerHover {
+                    id: PointerId(1),
+                    pos: Point::new(-1, -1),
+                }),
             ]
         );
     }

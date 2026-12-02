@@ -95,11 +95,13 @@ def depth_scroll(commander, uid, trace, demo):
     from urllib.parse import parse_qsl
     from jlink import FRONTS, compare_pixels, expand_snapshot, frame_runs
 
-    lines = trace.read_text().splitlines()
-    if lines[:1] != ["liuli-trace 1"]:
-        raise ValueError("expected the h743-depth-scroll.trace fixture")
+    lines = [
+        line.strip()
+        for line in trace.read_text().splitlines()[1:]
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
     events, references = [], {}
-    for i, line in enumerate(lines[1:], 1):
+    for i, line in enumerate(lines, 1):
         _, query = line.split(" ", 1)
         fields = dict(parse_qsl(query, strict_parsing=True))
         kind, x, y = fields["kind"], int(fields["x"]), int(fields["y"])
@@ -107,7 +109,7 @@ def depth_scroll(commander, uid, trace, demo):
         if kind == "move" and y in (72, 360, 432):
             prefix = commander.temp / "scroll.trace"
             frame = commander.temp / "scroll.rgb565"
-            prefix.write_text("\n".join(lines[:i+1]) + "\n", encoding="ascii")
+            prefix.write_text("liuli-trace 1\n" + "\n".join(lines[:i]) + "\n", encoding="ascii")
             subprocess.run([str(demo.resolve()), "--studio", "--size", "800x480", "--replay", str(prefix),
                             "--scanout", str(frame)], check=True)
             references[i] = frame.read_bytes()
@@ -160,6 +162,11 @@ def showcase_trace(commander, uid, trace, reference, page, label, observe=None, 
     rows = trace.read_text(encoding="ascii").splitlines()
     if rows[:1] != ["liuli-trace 1"]:
         raise ValueError("expected a liuli-trace 1 input")
+    steps = [
+        line.strip()
+        for line in rows[1:]
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
     expected = reference.read_bytes()
     if len(expected) != 800*480*2:
         raise ValueError("expected an 800x480 RGB565 frame")
@@ -171,7 +178,7 @@ def showcase_trace(commander, uid, trace, reference, page, label, observe=None, 
         link.restart()
         wait_for_ack(link, 0)
         started = time.monotonic()
-        for seq, line in enumerate(rows[1:], 1):
+        for seq, line in enumerate(steps, 1):
             millis, query = line.split(" ", 1)
             time.sleep(max(0, started + int(millis)/1000 - time.monotonic()))
             kind = "tick"
@@ -186,7 +193,7 @@ def showcase_trace(commander, uid, trace, reference, page, label, observe=None, 
                     issue(link, seq, action, int(event["x"]) | int(event["y"]) << 16)
             if observe is not None:
                 observe(link, kind)
-        snap = issue(link, len(rows)+1, 6)
+        snap = issue(link, len(steps)+1, 6)
         if snap[8] != page or snap[9] & 6 or not 0 < snap[14] <= 512*1024:
             raise RuntimeError(f"invalid {label} page or scanout: {snap}")
         frame = expand_snapshot(read_snapshot(link, snap[14]))

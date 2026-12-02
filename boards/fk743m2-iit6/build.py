@@ -145,7 +145,7 @@ def main():
     env.setdefault("LIULI_METRICS", "1" if args.diagnostics or args.replay_trace else "0")
     env.setdefault("LIULI_DMA", "0")
     root = BOARD.parents[1]
-    planner = [sys.executable, str(root / "tools/build-ui.py"), "--plan-only",
+    planner = [sys.executable, str(root / "tools/build-ui.py"), "--plan-only", "--plan-aux",
                "--app", str(root / "apps/widget-demo/Cargo.toml"),
                "--plan-arg", "showcase" if args.showcase else "studio",
                "--plan-arg", "800", "--plan-arg", "480"]
@@ -165,7 +165,7 @@ def main():
     if args.showcase:
         # Paint/formatting budgets are independent of the retained tree.
         for name, budget in [("MAX_COMMANDS",512),("MAX_DAMAGE",16),("MAX_TEXT_BYTES",2048),
-                             ("MAX_ANIMATIONS",12),("MAX_SPARKLINES",4)]:
+                             ("MAX_ANIMATIONS",12),("MAX_SPARKLINES",4),("MAX_LAYOUT_EXTRAS",16)]:
             env.setdefault("LIULI_" + name, str(budget))
     print(f"UI storage: {nodes} nodes, {depth} levels, {slots} text slots", flush=True)
     subprocess.run(cmd, cwd=BOARD, env=env, check=True)

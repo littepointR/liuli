@@ -9,6 +9,11 @@ description = "Interactive UI feature gallery and Spool recorder example for des
 [package.metadata.liuli]
 capacity-example = "widget-demo-capacity"
 
+[package.metadata.liuli.limits]
+max_commands = 512
+max_layout_extras = 16
+max_text_bytes = 2048
+
 [dependencies]
 liuli-menu-demo = { path = "../menu-demo", version = "=1.0.0" }
 liuli = { workspace = true, features = ["design-system"] }

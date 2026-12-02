@@ -32,7 +32,11 @@ def main():
         if budget is not None and (budget < 0 or not args.batch):
             parser.error("timing budgets require --batch and a nonnegative value")
     move_latencies = []
-    lines = args.trace.read_text(encoding="ascii").splitlines()[1:]
+    lines = [
+        line.strip()
+        for line in args.trace.read_text(encoding="ascii").splitlines()[1:]
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
     count = args.count if args.count is not None else len(lines)
     if not 1 <= count <= len(lines) or args.runs < 1:
         parser.error("invalid prefix length or run count")

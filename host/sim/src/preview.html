@@ -415,8 +415,9 @@
     });
     ime.addEventListener('keydown', ev => {
       if (composing || ev.isComposing) return;
-      const op = {Backspace:'backspace', ArrowLeft:'left', ArrowRight:'right', Escape:'cancel'}[ev.key];
-      if (op) { ev.preventDefault(); sendText(op); }
+      const op = {Backspace:'backspace', ArrowLeft:'left', ArrowRight:'right'}[ev.key];
+      if (op) { ev.preventDefault(); sendText(op); return; }
+      if (ev.key === 'Escape') { ev.preventDefault(); sendInput('back'); }
     });
     window.addEventListener('keydown', (ev) => {
       if (ev.target === ime) return;

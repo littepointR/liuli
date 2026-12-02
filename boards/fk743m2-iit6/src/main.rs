@@ -216,6 +216,7 @@ async fn event_loop(
         min_now = now;
         contacts.drain(&mut ui, cutoff, now)?;
         if ui.wakeup(now) == NextWakeup::Now {
+            contacts.sync_floor(now);
             ui.tick(now).map_err(|_| 18u32)?;
         }
         if !sampling::online() && now.0 >= retry_at {
@@ -245,6 +246,7 @@ async fn event_loop(
                     // A complete short tap is timed on the board. USB round trips must
                     // never turn a regression tap into a long press.
                     5 => {
+                        contacts.sync_floor(now);
                         ui.handle_input(RawInput::PointerDown { id, pos: point }, now)
                             .map_err(|_| 19u32)?;
                         present(&mut ui, &mut screen, band, &mut frames)?;
@@ -253,6 +255,7 @@ async fn event_loop(
                         event_time = InstantMs(sampled.0.max(now.0.saturating_add(16)));
                         min_now = event_time;
                         contacts.drain(&mut ui, sampling::millis(), event_time)?;
+                        contacts.sync_floor(event_time);
                         ui.tick(event_time).map_err(|_| 18u32)?;
                         RawInput::PointerUp { id, pos: point }
                     }
@@ -265,6 +268,7 @@ async fn event_loop(
                     9 => RawInput::Back,
                     _ => return Err(21),
                 };
+                contacts.sync_floor(event_time);
                 ui.handle_input(ev, event_time).map_err(|_| 19u32)?;
             }
             (seq, ack)

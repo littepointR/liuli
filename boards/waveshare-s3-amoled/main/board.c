@@ -15,6 +15,9 @@
 
 static spi_device_handle_t panel;
 static i2c_master_dev_handle_t touch;
+#if LIULI_TOUCH_IRQ >= 0
+static int touch_irq_ready = 0;
+#endif
 static int64_t transfer_us;
 #ifdef LIULI_DIAGNOSTICS
 static int64_t dma_wait_us;
@@ -173,10 +176,14 @@ static void setup(void) {
   gpio_config_t irq = {.pin_bit_mask = 1ULL << LIULI_TOUCH_IRQ,
                        .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE,
                        .intr_type = GPIO_INTR_NEGEDGE};
-  ESP_ERROR_CHECK(gpio_config(&irq));
-  esp_err_t installed = gpio_install_isr_service(0);
-  if (installed != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(installed);
-  ESP_ERROR_CHECK(gpio_isr_handler_add(LIULI_TOUCH_IRQ, touch_edge, NULL));
+  if (gpio_config(&irq) == ESP_OK) {
+    esp_err_t installed = gpio_install_isr_service(0);
+    if (installed == ESP_OK || installed == ESP_ERR_INVALID_STATE) {
+      if (gpio_isr_handler_add(LIULI_TOUCH_IRQ, touch_edge, NULL) == ESP_OK) {
+        touch_irq_ready = 1;
+      }
+    }
+  }
 #endif
 }
 int board_pixels(int x, int y, unsigned w, unsigned h, const uint16_t *pixels) {
@@ -267,7 +274,7 @@ void board_wait(void) { vTaskDelay(pdMS_TO_TICKS(10)); }
 int board_wait_input(uint32_t deadline_ms, uint32_t since_read_ms, int active) {
   uint32_t interval = LIULI_TOUCH_POLL_MS;
 #if LIULI_TOUCH_IRQ >= 0
-  if (!active) interval = UINT32_MAX;
+  if (touch_irq_ready && !active) interval = UINT32_MAX;
 #endif
   uint32_t until_poll = interval == UINT32_MAX ? UINT32_MAX :
       (since_read_ms >= interval ? 0 : interval - since_read_ms);
@@ -275,7 +282,11 @@ int board_wait_input(uint32_t deadline_ms, uint32_t since_read_ms, int active) {
   TickType_t ticks = ms == UINT32_MAX ? portMAX_DELAY :
       (TickType_t)(((uint64_t)ms * configTICK_RATE_HZ + 999) / 1000);
 #if LIULI_TOUCH_IRQ >= 0
-  if (ulTaskNotifyTake(pdTRUE, ticks)) return 1;
+  if (touch_irq_ready) {
+    if (ulTaskNotifyTake(pdTRUE, ticks)) return 1;
+  } else if (ticks) {
+    vTaskDelay(ticks);
+  }
 #else
   if (ticks) vTaskDelay(ticks);
 #endif

@@ -44,7 +44,7 @@ fn measure_cmds(storage: &mut Storage, model: MonoDemoModel, size: Size) -> usiz
 }
 
 fn visit_models(mut visit: impl FnMut(MonoDemoModel, Size)) {
-    for size in [Size::new(128, 64), Size::new(240, 160)] {
+    for size in [Size::new(128, 64), Size::new(240, 160), Size::new(320, 240)] {
         for &page in &MonoPage::ALL {
             let mut m = MonoDemoModel::for_size(size);
             m.page = if page == MonoPage::Ctl {
@@ -130,7 +130,7 @@ fn main() {
         tree.nodes, tree.depth, tree.text_slots
     );
     if print_aux {
-        let max_commands = (peak_cmds + 16).max(64);
+        let max_commands = (peak_cmds + 48).max(64);
         let max_text_bytes = (aux.text_bytes + 96).max(192).div_ceil(32) * 32;
         let max_part_styles = (aux.part_styles + 4).max(8);
         let max_layout_extras = (aux.layout_extras + 2).max(2);

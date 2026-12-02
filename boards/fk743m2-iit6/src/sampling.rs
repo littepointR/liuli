@@ -167,10 +167,18 @@ pub fn replay_timer(run: bool) {
 
 /// Cancel only contacts whose down was actually delivered to this engine.
 #[derive(Default)]
-pub struct Contacts(u16);
+pub struct Contacts {
+    active: u16,
+    last_time: InstantMs,
+}
 impl Contacts {
     pub fn active(&self) -> bool {
-        self.0 != 0
+        self.active != 0
+    }
+    pub fn sync_floor(&mut self, floor: InstantMs) {
+        if floor.0 > self.last_time.0 {
+            self.last_time = floor;
+        }
     }
     #[cfg(not(feature = "frame-replay"))]
     pub fn drain(
@@ -180,8 +188,10 @@ impl Contacts {
         now: InstantMs,
     ) -> Result<(), u32> {
         poll_if_due();
+        self.sync_floor(now);
         while let Some((ms, event)) = pop_due(cutoff) {
-            let time = InstantMs(now.0.saturating_sub(u64::from(cutoff.wrapping_sub(ms))));
+            let raw_time = now.0.saturating_sub(u64::from(cutoff.wrapping_sub(ms)));
+            let time = InstantMs(raw_time.max(self.last_time.0));
             self.dispatch(ui, event, time)?;
         }
         Ok(())
@@ -193,15 +203,17 @@ impl Contacts {
         event: Event,
         now: InstantMs,
     ) -> Result<(), u32> {
+        let now = InstantMs(now.0.max(self.last_time.0));
+        self.last_time = now;
         if !matches!(event, Event::CancelContacts) {
             ui.tick(now).map_err(|_| 18u32)?;
         }
         match event {
             Event::Input(input) => {
                 match input {
-                    RawInput::PointerDown { id, .. } => self.0 |= 1 << id.0,
+                    RawInput::PointerDown { id, .. } => self.active |= 1 << id.0,
                     RawInput::PointerUp { id, .. } | RawInput::PointerCancel { id } => {
-                        self.0 &= !(1 << id.0)
+                        self.active &= !(1 << id.0)
                     }
                     _ => {}
                 }
@@ -209,12 +221,12 @@ impl Contacts {
             }
             Event::CancelContacts => {
                 for id in 0..16 {
-                    if self.0 & (1 << id) != 0 {
+                    if self.active & (1 << id) != 0 {
                         ui.handle_input(RawInput::PointerCancel { id: PointerId(id) }, now)
                             .map_err(|_| 19u32)?;
                     }
                 }
-                self.0 = 0;
+                self.active = 0;
             }
             Event::Tick => {}
         }

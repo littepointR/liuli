@@ -37,7 +37,9 @@ fn main() {
                 "kind=back" => "Some(RawInput::Back)".into(),
                 s if s.starts_with("text ")
                     || s.starts_with("shot ")
-                    || s.starts_with("kind=focused_pressed") =>
+                    || s.starts_with("kind=focused_pressed")
+                    || s.starts_with("kind=resize")
+                    || s.starts_with("kind=profile") =>
                 {
                     "None".into()
                 }

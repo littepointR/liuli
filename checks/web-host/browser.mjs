@@ -66,6 +66,9 @@ async function test() {
       const key = { next: "Tab", activate: "Enter", back: "Escape" }[kind];
       if (key) {
         canvas.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true }));
+        if (key === "Enter") {
+          canvas.dispatchEvent(new KeyboardEvent("keyup", { key, cancelable: true }));
+        }
       } else if (ms === 860) {
         canvas.dispatchEvent(new FocusEvent("blur"));
       } else {

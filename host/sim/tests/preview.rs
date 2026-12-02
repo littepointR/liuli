@@ -438,6 +438,21 @@ fn preview_inspect_respects_modeless_overlay_z_order_projection_and_idle_tick_tr
                         SurfaceStyle::FLAT.with_layer(Layer::OPAQUE.with_scale_permille(500)),
                     )?;
                     root.overlay(
+                        Key(30),
+                        OverlayPolicy::Modeless,
+                        NodeProps::new().size(Length::Px(10), Length::Px(10)),
+                        |ov| {
+                            ov.button(
+                                Key(32),
+                                NodeProps::new()
+                                    .size(Length::Px(10), Length::Px(10))
+                                    .input(liuli::core::input::InputSpec::TRIGGER),
+                            )
+                        },
+                    )?;
+                    root.set_offset(Key(30), 80, 0)?;
+                    root.set_z_index(Key(30), 20)?;
+                    root.overlay(
                         Key(20),
                         OverlayPolicy::Modeless,
                         NodeProps::new().size(Length::Px(40), Length::Px(40)),
@@ -504,6 +519,17 @@ fn preview_inspect_respects_modeless_overlay_z_order_projection_and_idle_tick_tr
     assert!(
         s2.contains("key=22 Button"),
         "expected modeless overlay visual Key(22), got:\n{s2}"
+    );
+    // Earlier-declared higher-z modeless overlay Key(30)/Key(32) wins over later Key(20)/Key(22) at (85, 5).
+    let (hz, bz) = http_request(
+        addr,
+        &format!("GET /inspect?x=85&y=5 HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(hz.starts_with("HTTP/1.1 200 OK"), "{hz}");
+    let sz_str = String::from_utf8(bz).unwrap();
+    assert!(
+        sz_str.contains("key=32 Button") && sz_str.contains("input_target=Some(Key(32))"),
+        "expected higher-z earlier overlay Key(32), got:\n{sz_str}"
     );
 
     // 3. Scaled 2D layer at (60, 20) reports projected bounds (50% of 40x40 centered at (60, 20) -> 20x20).

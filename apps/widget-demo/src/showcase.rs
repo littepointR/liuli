@@ -537,6 +537,7 @@ pub struct ShowcaseModel {
     // Inputs (IME + Complex scripts + Pickers + MultiLine + Structured)
     pub ime_ctrl: ImeController<128>,
     pub body_font: Lf4Font<'static>,
+    pub bidi_focused: bool,
     #[cfg(feature = "enhanced")]
     pub script: usize,
     #[cfg(feature = "enhanced")]
@@ -650,6 +651,7 @@ impl ShowcaseModel {
 
             ime_ctrl: ImeController::new(InputMode::ZhPinyin),
             body_font: Lf4Font::from_bytes(SHOWCASE_BODY_LF4).expect("showcase body font"),
+            bidi_focused: false,
             #[cfg(feature = "enhanced")]
             script: 0,
             #[cfg(feature = "enhanced")]
@@ -2222,6 +2224,7 @@ impl App for ShowcaseApp {
             return None;
         }
         if model.input_sub == InputSub::Keyboard && key == Key(740) {
+            model.bidi_focused = false;
             let changed = model.ime_ctrl.editor.apply(input);
             if changed {
                 let _ = model.ime_ctrl.ime.clear_composing();
@@ -2230,10 +2233,12 @@ impl App for ShowcaseApp {
         }
         #[cfg(feature = "enhanced")]
         if model.input_sub == InputSub::Keyboard && key == Key(745) {
+            model.bidi_focused = true;
             let t = model.theme();
             if let Some(ref mut arc_field) = model.shaped {
                 if alloc::sync::Arc::get_mut(arc_field).is_none() {
-                    model.refresh_script(t);
+                    let cur = alloc::string::String::from(arc_field.editor().text());
+                    model.shaped = Some(alloc::sync::Arc::new(crate::pages::shaped_field(t, &cur)));
                 }
                 if let Some(ref mut fresh) = model.shaped
                     && let Some(field) = alloc::sync::Arc::get_mut(fresh)
@@ -2424,14 +2429,54 @@ impl App for ShowcaseApp {
                             Change::Unchanged
                         }
                     }
-                    740 if model
-                        .ime_ctrl
-                        .on_textbox_pointer(ev, Some(&model.body_font)) =>
-                    {
-                        Change::View
+                    740 => {
+                        model.bidi_focused = false;
+                        if model
+                            .ime_ctrl
+                            .on_textbox_pointer(ev, Some(&model.body_font))
+                        {
+                            Change::View
+                        } else {
+                            Change::Unchanged
+                        }
                     }
                     741 => {
                         let rev = model.ime_ctrl.ime.revision();
+                        #[cfg(feature = "enhanced")]
+                        if model.bidi_focused && model.shaped.is_some() {
+                            let t = model.theme();
+                            let evt = liuli_widgets::soft_keyboard_on_pointer(
+                                &mut model.ime_ctrl.ime,
+                                &i18n::DICT,
+                                ev,
+                            );
+                            let mut changed = false;
+                            if let liuli_widgets::ImeEvent::Text(ti) = evt {
+                                if let Some(ref mut arc_field) = model.shaped {
+                                    if alloc::sync::Arc::get_mut(arc_field).is_none() {
+                                        let cur =
+                                            alloc::string::String::from(arc_field.editor().text());
+                                        model.shaped = Some(alloc::sync::Arc::new(
+                                            crate::pages::shaped_field(t, &cur),
+                                        ));
+                                    }
+                                    if let Some(ref mut fresh) = model.shaped
+                                        && let Some(field) = alloc::sync::Arc::get_mut(fresh)
+                                        && field.apply(ti).is_ok()
+                                    {
+                                        changed = true;
+                                    }
+                                }
+                            } else {
+                                changed = !matches!(evt, liuli_widgets::ImeEvent::None);
+                            }
+                            changed |= rev != model.ime_ctrl.ime.revision();
+                            return if changed {
+                                Change::View
+                            } else {
+                                Change::Unchanged
+                            };
+                        }
                         let (ch, done) = model.ime_ctrl.on_keyboard_pointer(&i18n::DICT, ev);
                         if ch || done || rev != model.ime_ctrl.ime.revision() {
                             Change::View
@@ -2441,15 +2486,19 @@ impl App for ShowcaseApp {
                     }
                     #[cfg(feature = "enhanced")]
                     745 if ev.phase == PointerPhase::Down => {
+                        model.bidi_focused = true;
                         let t = model.theme();
                         if let Some(ref mut arc_field) = model.shaped {
                             if alloc::sync::Arc::get_mut(arc_field).is_none() {
-                                model.refresh_script(t);
+                                let cur = alloc::string::String::from(arc_field.editor().text());
+                                model.shaped = Some(alloc::sync::Arc::new(
+                                    crate::pages::shaped_field(t, &cur),
+                                ));
                             }
                             if let Some(ref mut fresh) = model.shaped
                                 && let Some(field) = alloc::sync::Arc::get_mut(fresh)
-                                && field.place_caret_at_x(ev.local.x)
                             {
+                                let _ = field.place_caret_at_x(ev.local.x);
                                 return Change::View;
                             }
                         }
@@ -2963,6 +3012,67 @@ impl App for ShowcaseApp {
                                 InputSub::Keyboard => match ev.key.0 {
                                     741 => {
                                         let rev = model.ime_ctrl.ime.revision();
+                                        #[cfg(feature = "enhanced")]
+                                        if model.bidi_focused && model.shaped.is_some() {
+                                            let t = model.theme();
+                                            let mut changed = false;
+                                            match ev.kind {
+                                                ActionKind::Nav(dir) => {
+                                                    changed = liuli_widgets::soft_keyboard_on_nav(
+                                                        &mut model.ime_ctrl.ime,
+                                                        &i18n::DICT,
+                                                        dir,
+                                                    );
+                                                }
+                                                other => {
+                                                    let evt =
+                                                        liuli_widgets::soft_keyboard_on_action(
+                                                            &mut model.ime_ctrl.ime,
+                                                            &i18n::DICT,
+                                                            other,
+                                                        );
+                                                    if let liuli_widgets::ImeEvent::Text(ti) = evt {
+                                                        if let Some(ref mut arc_field) =
+                                                            model.shaped
+                                                        {
+                                                            if alloc::sync::Arc::get_mut(arc_field)
+                                                                .is_none()
+                                                            {
+                                                                let cur =
+                                                                    alloc::string::String::from(
+                                                                        arc_field.editor().text(),
+                                                                    );
+                                                                model.shaped =
+                                                                    Some(alloc::sync::Arc::new(
+                                                                        crate::pages::shaped_field(
+                                                                            t, &cur,
+                                                                        ),
+                                                                    ));
+                                                            }
+                                                            if let Some(ref mut fresh) =
+                                                                model.shaped
+                                                                && let Some(field) =
+                                                                    alloc::sync::Arc::get_mut(fresh)
+                                                                && field.apply(ti).is_ok()
+                                                            {
+                                                                changed = true;
+                                                            }
+                                                        }
+                                                    } else {
+                                                        changed |= !matches!(
+                                                            evt,
+                                                            liuli_widgets::ImeEvent::None
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            changed |= rev != model.ime_ctrl.ime.revision();
+                                            return if changed {
+                                                Change::View
+                                            } else {
+                                                Change::Unchanged
+                                            };
+                                        }
                                         let (ch, done) = match ev.kind {
                                             ActionKind::Nav(dir) => (
                                                 model.ime_ctrl.on_keyboard_nav(&i18n::DICT, dir),
@@ -2984,6 +3094,15 @@ impl App for ShowcaseApp {
                                         Change::View
                                     }
                                     743 => {
+                                        #[cfg(feature = "enhanced")]
+                                        if model.bidi_focused && model.shaped.is_some() {
+                                            let t = model.theme();
+                                            model.shaped = Some(alloc::sync::Arc::new(
+                                                crate::pages::shaped_field(t, ""),
+                                            ));
+                                            let _ = model.ime_ctrl.ime.clear_composing();
+                                            return Change::View;
+                                        }
                                         model.ime_ctrl.editor.clear();
                                         let _ = model.ime_ctrl.cancel_preedit();
                                         Change::View
@@ -2991,6 +3110,7 @@ impl App for ShowcaseApp {
                                     #[cfg(feature = "enhanced")]
                                     744 => {
                                         model.script = (model.script + 1) % 3;
+                                        model.bidi_focused = true;
                                         let t = model.theme();
                                         model.refresh_script(t);
                                         Change::View

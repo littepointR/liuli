@@ -81,13 +81,17 @@ fn quantize_rgb565_words(
                     if chroma_key == Some(round) || rgba[i + 3] == 0 {
                         words.push(round);
                     } else {
-                        words.push(rgb888_to_rgb565_dithered(
+                        let mut word = rgb888_to_rgb565_dithered(
                             rgba[i],
                             rgba[i + 1],
                             rgba[i + 2],
                             x as i32,
                             y as i32,
-                        ));
+                        );
+                        if chroma_key == Some(word) {
+                            word ^= 1;
+                        }
+                        words.push(word);
                     }
                 }
             }
@@ -116,7 +120,10 @@ fn quantize_rgb565_words(
                         words.push(orig_round);
                         continue;
                     }
-                    let qword = rgb565_to_u16(rgb888_to_rgb565_round(raw[0], raw[1], raw[2]));
+                    let mut qword = rgb565_to_u16(rgb888_to_rgb565_round(raw[0], raw[1], raw[2]));
+                    if chroma_key == Some(qword) {
+                        qword ^= 1;
+                    }
                     words.push(qword);
                     let qrgb = rgb565_u16_to_rgb888(qword);
                     let err = [
@@ -727,5 +734,20 @@ mod tests {
         .unwrap();
         let b_fs = BitmapView::from_asset(&fs_v2).unwrap();
         assert!(b_fs.is_rle());
+    }
+
+    #[test]
+    fn dithered_opaque_pixels_never_collide_with_chroma_key() {
+        let mut rgba = Vec::with_capacity(4 * 4 * 4);
+        for _ in 0..16 {
+            rgba.extend_from_slice(&[250, 0, 250, 255]);
+        }
+        for dither in [DitherAlg::Bayer4x4, DitherAlg::FloydSteinberg] {
+            let words = quantize_rgb565_words(4, 4, &rgba, dither, Some(0xF81F));
+            assert!(
+                words.iter().all(|&w| w != 0xF81F),
+                "opaque pixels quantized with {dither:?} collided with chroma_key 0xF81F"
+            );
+        }
     }
 }

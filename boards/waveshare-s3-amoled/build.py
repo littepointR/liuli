@@ -91,7 +91,7 @@ def main():
         planner_args = ["--app-features", "enhanced", "--plan-arg", view,
                         "--plan-arg", "240", "--plan-arg", "536"]
     plan = subprocess.check_output([sys.executable, str(PLANNER), "--app", str(app),
-                                    "--plan-only", *planner_args,
+                                    "--plan-only", "--plan-aux", *planner_args,
                                     *(["--offline"] if args.offline else [])], text=True)
     plan_lines = plan.splitlines()
     _, nodes, depth, slots = plan_lines[0].split()
@@ -104,7 +104,7 @@ def main():
                     env.setdefault("LIULI_" + k, v)
     if args.profile == "widget-demo":
         for name, budget in [("MAX_COMMANDS", 512), ("MAX_DAMAGE", 16), ("MAX_TEXT_BYTES", 2048),
-                             ("MAX_ANIMATIONS", 12), ("MAX_SPARKLINES", 4)]:
+                             ("MAX_ANIMATIONS", 12), ("MAX_SPARKLINES", 4), ("MAX_LAYOUT_EXTRAS", 16)]:
             env.setdefault("LIULI_" + name, str(budget))
     print(f"UI storage: {nodes} nodes, {depth} levels, {slots} text slots", flush=True)
     subprocess.run(command, cwd=BOARD/"rust", env=env, check=True)

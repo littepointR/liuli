@@ -3406,7 +3406,8 @@ fn demo_swipe_left_delete_exits_full_viewport_and_collapses_smoothly_across_reso
             .unwrap();
         }
 
-        // 3. On 800x480 landscape, verify shaped HarfBuzz TextField (`Key(745)`) resizes to full container width.
+        // 3. On 800x480 landscape, verify shaped HarfBuzz TextField (`Key(745)`) resizes to full container width,
+        //    receives tap caret placement via Free pointer_capture, and receives soft_keyboard / Clear input.
         #[cfg(feature = "enhanced")]
         if size.width == 800 {
             switch_tab(&mut app, &mut now, 15);
@@ -3423,6 +3424,68 @@ fn demo_swipe_left_delete_exits_full_viewport_and_collapses_smoothly_across_reso
                 u32::from(shaped_style.width),
                 field_r.w,
                 "800x480 shaped TextField bitmap width must match laid-out Key(745) width"
+            );
+            assert!(
+                app.engine()
+                    .active_tree()
+                    .node_by_key(Key(745))
+                    .unwrap()
+                    .props
+                    .pointer_capture()
+                    == PointerCaptureMode::Free
+            );
+            // Tap left edge of Key(745) -> focuses BiDi field and moves caret toward start.
+            tap_pos(
+                &mut app,
+                &mut now,
+                Point::new(field_r.x + 2, field_r.y + (field_r.h as i32) / 2),
+            );
+            assert!(app.engine().model().bidi_focused);
+            let rev_before = app.engine().model().shaped.as_ref().unwrap().revision();
+            // Switch keyboard to EnLower if Chinese and tap key "a" on Key(741).
+            tap(&mut app, &mut now, 742);
+            let kb_r = rect(&app, 741);
+            let a_kr = app
+                .engine()
+                .model()
+                .ime_ctrl
+                .ime
+                .key_rect(&liuli_widgets::DEFAULT_PINYIN_DICT, kb_r.size(), "a")
+                .expect("En key 'a'");
+            tap_pos(
+                &mut app,
+                &mut now,
+                Point::new(
+                    kb_r.x + a_kr.x + (a_kr.w as i32) / 2,
+                    kb_r.y + a_kr.y + (a_kr.h as i32) / 2,
+                ),
+            );
+            assert_ne!(
+                app.engine().model().shaped.as_ref().unwrap().revision(),
+                rev_before,
+                "soft_keyboard tap after focusing Key(745) must edit shaped BiDi TextField"
+            );
+            assert!(
+                app.engine()
+                    .model()
+                    .shaped
+                    .as_ref()
+                    .unwrap()
+                    .editor()
+                    .text()
+                    .contains('a')
+            );
+            // Tapping Clear (Key(743)) clears the focused Key(745) field.
+            tap(&mut app, &mut now, 743);
+            assert!(
+                app.engine()
+                    .model()
+                    .shaped
+                    .as_ref()
+                    .unwrap()
+                    .editor()
+                    .text()
+                    .is_empty()
             );
         }
     }

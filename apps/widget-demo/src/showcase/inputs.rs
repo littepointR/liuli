@@ -161,7 +161,8 @@ fn build_keyboard_inner(
                 .radius(theme.shape.radius_sm)
                 .border(theme.border, 1)
                 .focusable(true)
-                .clickable(true),
+                .clickable(true)
+                .pointer_capture(PointerCaptureMode::Free),
         )?;
         let field_rev = model
             .shaped
