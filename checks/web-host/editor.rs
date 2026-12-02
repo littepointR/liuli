@@ -1,6 +1,11 @@
 use liuli::prelude::*;
 
 struct Editor;
+const PREEDIT: Rgb565 = Rgb565::new(31, 0, 0);
+const CANCELLED: Rgb565 = Rgb565::new(0, 0, 31);
+const PRESS_SAW_PREEDIT: Rgb565 = Rgb565::new(31, 63, 0);
+const SAME_EDITOR: Rgb565 = Rgb565::new(0, 63, 31);
+const SECOND_EDITOR: Rgb565 = Rgb565::new(31, 0, 31);
 impl App for Editor {
     type Model = Rgb565;
     type Msg = Rgb565;
@@ -11,12 +16,19 @@ impl App for Editor {
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(*model),
             |root| {
-                root.button(
-                    Key(2),
-                    NodeProps::new()
-                        .size(Length::Px(8), Length::Px(8))
-                        .focusable(true),
-                )
+                root.row(Key(4), NodeProps::new(), |row| {
+                    for key in [Key(2), Key(3)] {
+                        row.custom(
+                            key,
+                            NodeProps::new()
+                                .size(Length::Px(8), Length::Px(8))
+                                .focusable(true)
+                                .clickable(true)
+                                .pointer_capture(PointerCaptureMode::Free),
+                        )?;
+                    }
+                    Ok(())
+                })
             },
         )
     }
@@ -28,13 +40,24 @@ impl App for Editor {
         Change::View
     }
     fn accepts_text(_: &Rgb565, key: Key) -> bool {
-        key == Key(2)
+        matches!(key, Key(2) | Key(3))
     }
-    fn on_text(_: &Rgb565, _: Key, text: TextInput<'_>) -> Option<Rgb565> {
+    fn on_pointer(color: &Rgb565, key: Key, event: PointerEvent) -> Option<Rgb565> {
+        if event.phase != PointerPhase::Down {
+            return None;
+        }
+        match key {
+            Key(2) if *color == PREEDIT => Some(PRESS_SAW_PREEDIT),
+            Key(3) if *color == CANCELLED => Some(SECOND_EDITOR),
+            _ => None,
+        }
+    }
+    fn on_text(color: &Rgb565, key: Key, text: TextInput<'_>) -> Option<Rgb565> {
         Some(match text {
-            TextInput::Compose("输入") => Rgb565::new(31, 0, 0),
+            TextInput::Compose("输入") => PREEDIT,
             TextInput::Commit("é🙂") => Rgb565::new(0, 63, 0),
-            TextInput::Cancel => Rgb565::new(0, 0, 31),
+            TextInput::Cancel if key == Key(2) && *color == PRESS_SAW_PREEDIT => SAME_EDITOR,
+            TextInput::Cancel => CANCELLED,
             _ => return None,
         })
     }

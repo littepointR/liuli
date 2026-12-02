@@ -70,6 +70,7 @@ enum Event<'a> {
     FirstFrame,
     Tick,
     Input(RawInput),
+    CompositionPress(PointerId, Point),
     Text(TextInput<'a>),
     Resize(Size),
 }
@@ -148,6 +149,28 @@ where
                         .map_err(|e| format!("input: {e:?}, {:?}", engine.build_failure()))?;
                     if cancel_first {
                         engine.tick(now).map_err(|e| format!("advance: {e:?}"))?;
+                    }
+                }
+                Event::CompositionPress(id, pos) => {
+                    let owner = engine.text_target();
+                    let tree = engine.active_tree();
+                    let hit = liuli::core::focus::hit_test_interactive(tree, pos)
+                        .map(|slot| tree.nodes[usize::from(slot)].key);
+                    // The current editor needs its displayed preedit to interpret the press.
+                    // When leaving, close the old editor's composition while it still owns text.
+                    let same_editor = owner.is_some() && owner == hit;
+                    if !same_editor {
+                        engine
+                            .try_text(TextInput::Cancel, now)
+                            .map_err(|e| format!("text: {e:?}"))?;
+                    }
+                    engine
+                        .handle_input(RawInput::PointerDown { id, pos }, now)
+                        .map_err(|e| format!("input: {e:?}, {:?}", engine.build_failure()))?;
+                    if same_editor && engine.text_target() == owner {
+                        engine
+                            .try_text(TextInput::Cancel, now)
+                            .map_err(|e| format!("text: {e:?}"))?;
                     }
                 }
                 Event::Text(text) => {
@@ -294,6 +317,10 @@ fn event(kind: u32, value: i32, x: i32, y: i32, ms: f64) -> Result<f64, String> 
         23 => RawInput::KeyUp(decode_hold_key(value)?),
         26 => RawInput::KeyCancel(decode_hold_key(value)?),
         27 => RawInput::CancelAll,
+        28 => {
+            let id = PointerId(u8::try_from(value).map_err(|_| "invalid pointer id")?);
+            return run(Event::CompositionPress(id, Point::new(x, y)), ms);
+        }
         24 => RawInput::PointerWheel {
             pos: Point::new(x, y),
             delta: Point::new(value >> 16, i32::from(value as i16)),
@@ -329,6 +356,7 @@ pub extern "C" fn liuli_web_ime_state(field: u32) -> i32 {
         2 => snap.rect.y,
         3 => snap.rect.w as i32,
         4 => snap.rect.h as i32,
+        5 => 1, // Ordered composition and pointer press (event 28).
         _ => 0,
     }
 }

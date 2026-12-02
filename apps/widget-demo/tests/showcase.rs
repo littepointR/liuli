@@ -1039,6 +1039,50 @@ fn views_virtual_list_coord_scroll_and_table_interact_cleanly() {
         assert_eq!(app.engine().model().vlist_selected, 5);
     }
 
+    // Cancel a second drag, then scroll by wheel. The visible rows must follow the reported offset.
+    let list = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(720))
+        .unwrap()
+        .visible_rect;
+    let pos = Point::new(list.x + list.w as i32 / 2, list.y + list.h as i32 / 2);
+    let id = PointerId(2);
+    for event in [
+        RawInput::PointerDown { id, pos },
+        RawInput::PointerMove {
+            id,
+            pos: Point::new(pos.x, pos.y - 25),
+        },
+        RawInput::PointerCancel { id },
+    ] {
+        now += 16;
+        app.step(InstantMs(now), Some(event), true).unwrap();
+    }
+    let offset = app.engine().model().vlist_offset;
+    now += 16;
+    app.step(
+        InstantMs(now),
+        Some(RawInput::PointerWheel {
+            pos,
+            delta: Point::new(0, 84),
+        }),
+        true,
+    )
+    .unwrap();
+    let after = app.engine().model().vlist_offset;
+    assert_eq!(after, offset + 84);
+    assert_eq!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(720))
+            .unwrap()
+            .scroll_y,
+        after
+    );
+    let visible_row = Key(2000 + (after as u32).div_ceil(28));
+    assert!(app.visible_center(visible_row).is_some());
+
     tap(&mut app, &mut now, 411);
     assert_eq!(app.engine().model().vlist_selected, 499);
     let saved_offset = app.engine().model().vlist_offset;

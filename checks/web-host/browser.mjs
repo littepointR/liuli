@@ -4,6 +4,53 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function testCompositionPress() {
+  const canvas = document.createElement("canvas");
+  canvas.style.cssText = "width:61px;height:29px;padding:0;border:0;transform:none";
+  const outside = document.createElement("button");
+  document.body.append(canvas, outside);
+  let ms = 0;
+  const host = await mount(canvas, "./editor.wasm", { width: 61, height: 29, now: () => ++ms });
+  const sample = () => canvas.getContext("2d").getImageData(60, 28, 1, 1).data.join(",");
+  function press(x) {
+    const box = canvas.getBoundingClientRect();
+    for (const type of ["pointerdown", "pointerup"]) {
+      canvas.dispatchEvent(new PointerEvent(type, {
+        pointerType: "touch", pointerId: 1, button: 0, clientX: box.left + x, clientY: box.top + 3,
+      }));
+    }
+  }
+  function compose() {
+    const input = document.activeElement;
+    assert(input?.tagName === "TEXTAREA", "missing IME focus");
+    input.dispatchEvent(new CompositionEvent("compositionstart"));
+    input.dispatchEvent(new CompositionEvent("compositionupdate", { data: "输入" }));
+    assert(sample() === "255,0,0,255", "composition did not reach the focused editor");
+    return input;
+  }
+  try {
+    press(3);
+    const input = compose();
+    press(3);
+    assert(sample() === "0,255,255,255", "same editor lost preedit before its pointer down");
+    input.dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
+    assert(sample() === "0,255,255,255", "late composition end inserted text after a press");
+    compose();
+    press(11);
+    assert(sample() === "255,0,255,255", "second editor saw the first editor's composition");
+    press(3);
+    compose();
+    outside.focus();
+    assert(sample() === "0,0,255,255", "external blur left the original preedit active");
+    input.dispatchEvent(new CompositionEvent("compositionend", { data: "é🙂" }));
+    assert(sample() === "0,0,255,255", "external blur accepted a stale composition end");
+  } finally {
+    host.dispose();
+    canvas.remove();
+    outside.remove();
+  }
+}
+
 async function test() {
   const canvas = document.querySelector("canvas");
   const w = canvas.width, h = canvas.height;
@@ -164,7 +211,8 @@ async function test() {
   await mount(canvas, module, { width: w, height: h, signal: signal.signal });
   signal.abort();
   assert(!canvas.hasAttribute("tabindex") && pending.size === 0, "aborted mount still active");
-  return `${frame+1} complete Canvas frames matched the desktop engine; independent mounts, UTF-8 edits, fault handling and disposal passed`;
+  await testCompositionPress();
+  return `${frame+1} complete Canvas frames matched the desktop engine; independent mounts, UTF-8 edits, IME focus and pointer ordering, fault handling and disposal passed`;
 }
 
 let result;

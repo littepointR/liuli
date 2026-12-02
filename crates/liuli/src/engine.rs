@@ -132,6 +132,7 @@ fn pointer_message<A: App>(
 }
 
 struct FastPathTx {
+    notified: bool,
     focus: FocusState,
     pointer: PointerState,
     repeat: RepeatState,
@@ -1807,6 +1808,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             }
         }
         FastPathTx {
+            notified: false,
             focus: self.storage.focus,
             pointer: *self.storage.pointer_state(),
             repeat: *self.storage.repeat_state(),
@@ -1849,8 +1851,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.storage.cand_damage.clear();
     }
 
-    fn recover_input_frame(&mut self, tx: FastPathTx, notified: bool) {
-        if notified {
+    fn recover_input_frame(&mut self, tx: FastPathTx) {
+        if tx.notified {
             // The application has observed this input. Retry the frame with its current owner.
             self.view_pending = true;
         } else {
@@ -1932,9 +1934,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let (prev_off, key, new_off) = {
             let snode = &self.storage.trees[active_t_idx].nodes[usize::from(scroll_slot)];
             let sid = snode.id(scroll_slot);
-            let new_off = self
-                .scroll
-                .wheel::<A>(&mut self.model, sid, snode, step_delta, now);
+            let new_off = self.scroll.wheel::<A>(
+                &mut self.model,
+                sid,
+                snode,
+                step_delta,
+                now,
+                &mut tx.notified,
+            );
             (snode.scroll_y, snode.key, new_off)
         };
         let mut rebuild = self.scroll.take_pending_view();
@@ -1950,22 +1957,85 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             let vis = self.storage.trees[active_t_idx].screen_visible_rect(scroll_slot);
             self.storage.cand_damage.add(vis, self.screen);
             if let Some(msg) = A::on_scroll(&self.model, key, new_off) {
+                tx.notified = true;
                 rebuild |= A::update(&mut self.model, msg, now) == Change::View;
             }
         }
-        if rebuild {
+        if rebuild || self.view_pending {
             if let Err(err) = self.commit_view_preserving_cand_damage(now) {
                 if new_off != prev_off && self.commit_commands(true, Some(now)).is_err() {
-                    self.rollback_fast_path(tx);
+                    self.recover_input_frame(tx);
                 }
                 return Err(TransactionError::Build(err));
             }
         } else if new_off != prev_off {
             if let Err(err) = self.commit_commands(true, Some(now)) {
-                self.rollback_fast_path(tx);
+                self.recover_input_frame(tx);
                 return Err(TransactionError::Build(err));
             }
         }
+        Ok(true)
+    }
+
+    #[cfg(all(feature = "multitouch", liuli_pointer))]
+    fn take_over_for_pair(
+        &mut self,
+        now: InstantMs,
+        gesture: Option<(Key, liuli_core::input::TransformGesture)>,
+    ) -> Result<bool, TransactionError<RawInput>> {
+        let mut scroll_log = ScrollDeltaLog::new();
+        let mut notified = true;
+        let active = self.storage.active_tree_idx as usize;
+        self.storage.cand_damage.clear();
+        let mut cancel_event = None;
+        if let Some(id) = self.storage.pointer.active_id() {
+            let (_, _, event) = dispatch_input_with_profile(
+                &mut self.storage.trees[active],
+                &mut self.storage.focus,
+                &mut self.storage.pointer,
+                &self.input_profile,
+                RawInput::PointerCancel { id },
+                self.screen,
+                &mut self.storage.cand_damage,
+                &mut scroll_log,
+                |id, node, g| {
+                    self.scroll
+                        .input::<A>(&mut self.model, id, node, g, now, &mut notified)
+                },
+            );
+            cancel_event = event;
+        }
+        self.scroll.stop::<A>(&mut self.model);
+        self.storage.pointer.clear(
+            &mut self.storage.trees[active],
+            &mut self.storage.cand_damage,
+            self.screen,
+        );
+        self.storage.set_repeat(RepeatState::ZERO);
+
+        // Both sides of a transfer see their phase before a fallible paint can interrupt it.
+        let mut rebuild = self.scroll.take_pending_view();
+        if let Some(msg) = cancel_event
+            .and_then(|ev| pointer_message::<A>(&self.model, &self.storage.trees[active], ev))
+        {
+            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+        }
+        if let Some((key, event)) = gesture
+            && let Some(msg) = A::on_transform(&self.model, key, event)
+        {
+            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+        }
+        // The recognizer has consumed the contact even when neither handler requests a rebuild.
+        let result = if rebuild || self.view_pending {
+            self.commit_view_preserving_cand_damage(now)
+        } else {
+            self.commit_commands(true, Some(now))
+        };
+        if let Err(err) = result {
+            self.view_pending = true;
+            return Err(TransactionError::Build(err));
+        }
+        self.sync_animations(now, false);
         Ok(true)
     }
 
@@ -2038,72 +2108,19 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 }
                 _ => None,
             };
-            let cancel_active_for_pair = |this: &mut Self,
-                                          only_if_active: bool|
-             -> Result<(), TransactionError<RawInput>> {
-                #[cfg(liuli_pointer)]
-                {
-                    if only_if_active && this.storage.pointer.active_id().is_none() {
-                        return Ok(());
-                    }
-                    let mut tx = this.capture_fast_path_tx();
-                    this.storage.cand_damage.clear();
-                    let mut cancel_ev = None;
-                    if let Some(active_id) = this.storage.pointer.active_id() {
-                        let (_, _, ev) = dispatch_input_with_profile(
-                            &mut this.storage.trees[active_t_idx],
-                            &mut this.storage.focus,
-                            &mut this.storage.pointer,
-                            &this.input_profile,
-                            RawInput::PointerCancel { id: active_id },
-                            this.screen,
-                            &mut this.storage.cand_damage,
-                            &mut tx.scroll_log,
-                            |id, node, g| this.scroll.input::<A>(&mut this.model, id, node, g, now),
-                        );
-                        cancel_ev = ev;
-                    }
-                    this.scroll.stop::<A>(&mut this.model);
-                    this.storage.pointer.clear(
-                        &mut this.storage.trees[active_t_idx],
-                        &mut this.storage.cand_damage,
-                        this.screen,
-                    );
-                    this.storage.set_repeat(RepeatState::ZERO);
-                    if let Err(err) = this.commit_commands(true, Some(now)) {
-                        this.rollback_fast_path(tx);
-                        return Err(TransactionError::Build(err));
-                    }
-                    if let Some(msg) = cancel_ev.and_then(|event| {
-                        pointer_message::<A>(&this.model, &this.storage.trees[active_t_idx], event)
-                    }) {
-                        if A::update(&mut this.model, msg, now) == Change::View {
-                            this.commit_view_inner(now).map_err(|err| {
-                                this.view_pending = true;
-                                this.last_build_error = Some(err);
-                                TransactionError::Build(err)
-                            })?;
-                        } else {
-                            this.sync_animations(now, false);
-                        }
-                    }
-                }
-                #[cfg(not(liuli_pointer))]
-                let _ = (this, only_if_active);
-                Ok(())
-            };
             match self.pair.feed(input, owner) {
                 Delivery::Pass => {}
                 Delivery::Consume => {
-                    if self.pair.has_second_contact() {
-                        cancel_active_for_pair(self, true)?;
+                    if self.pair.has_second_contact() && self.storage.pointer.active_id().is_some()
+                    {
+                        self.take_over_for_pair(now, None)?;
                     }
                     return Ok(true);
                 }
                 Delivery::Gesture(id, gesture) => {
                     let key = self.storage.trees[active_t_idx].nodes[id.slot() as usize].key;
                     if gesture.phase == liuli_core::input::GesturePhase::Begin {
-                        cancel_active_for_pair(self, false)?;
+                        return self.take_over_for_pair(now, Some((key, gesture)));
                     }
                     if let Some(msg) = A::on_transform(&self.model, key, gesture) {
                         if A::update(&mut self.model, msg, now) == Change::View {
@@ -2148,7 +2165,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             &mut tx.scroll_log,
             |id, node, gesture| {
                 self.scroll
-                    .input::<A>(&mut self.model, id, node, gesture, now)
+                    .input::<A>(&mut self.model, id, node, gesture, now, &mut tx.notified)
             },
         );
 
@@ -2343,6 +2360,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     && tree_ref.is_visual_descendant_of(hit_s, anim_s)
                     && animation.grab(now)
                 {
+                    tx.notified = true;
                     if A::animation_paints_only(anim_key) {
                         cand_damage.add(tree_ref.screen_visible_rect(anim_s), screen);
                     } else {
@@ -2403,16 +2421,17 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     .filter(|_| !cancel_with_action)
                     .and_then(|event| pointer_message::<A>(&self.model, cur_tree, event))
             });
-        let mut notified = pointer_ev.is_some() || message.is_some();
+        tx.notified |= pointer_ev.is_some() || effective_action.is_some() || message.is_some();
         // Focus may reveal more than one nested viewport in a single input transaction.
         let mut rebuild = self.scroll.take_pending_view() || grab_rebuild || cancel_rebuild;
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         if let Some(liuli_enhanced::gestures::Delivery::Gesture(id, event)) = cancelled_gesture
             && let Some(node) = cur_tree.node_by_id(id)
-            && let Some(msg) = A::on_transform(&self.model, node.key, event)
         {
-            notified = true;
-            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+            tx.notified = true;
+            if let Some(msg) = A::on_transform(&self.model, node.key, event) {
+                rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+            }
         }
         let (scroll_slots, scroll_prevs) = tx.scroll_log.entries();
         for (&raw_slot, &prev_y) in scroll_slots.iter().zip(scroll_prevs) {
@@ -2429,10 +2448,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     node.content_height,
                 );
                 if let Some(msg) = A::on_scroll(&self.model, key, scroll_y) {
-                    notified = true;
+                    tx.notified = true;
                     rebuild |= A::update(&mut self.model, msg, now) == Change::View;
                 }
                 if A::NESTED_SCROLL && self.scroll.active_key() != Some(key) {
+                    tx.notified = true;
                     let (axis, viewport_extent) = match kind {
                         NodeKind::ScrollX | NodeKind::TabBar => {
                             (liuli_core::view::ScrollAxis::Horizontal, rect.w)
@@ -2469,6 +2489,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 let screen = self.screen;
                 A::animations(&mut self.model, &mut |anim_key, animation| {
                     if animation.release_grab(now) {
+                        tx.notified = true;
                         if A::animation_paints_only(anim_key) {
                             if let Some(anim_s) = tree_ref.find_slot_by_key(anim_key) {
                                 cand_damage.add(tree_ref.screen_visible_rect(anim_s), screen);
@@ -2524,7 +2545,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             if let Err(err) = self.commit_view_preserving_cand_damage(now) {
                 if had_local_damage {
                     if self.commit_commands(true, Some(now)).is_err() {
-                        self.recover_input_frame(tx, notified);
+                        self.recover_input_frame(tx);
                     }
                     self.last_build_error = Some(err);
                 }
@@ -2536,7 +2557,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if had_local_damage {
             self.sync_toggle_anim_rects(active_t_idx);
             if let Err(err) = self.commit_commands(true, Some(now)) {
-                self.recover_input_frame(tx, notified);
+                self.recover_input_frame(tx);
                 return Err(TransactionError::Build(err));
             }
         }
@@ -2544,7 +2565,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let (_anim_changed, anim_repaint) = self.sync_animations(now, false);
         if let Some(dirty) = anim_repaint {
             self.storage.cand_damage.add(dirty, self.screen);
-            let _ = self.commit_commands(true, Some(now));
+            if let Err(err) = self.commit_commands(true, Some(now)) {
+                self.view_pending = true;
+                return Err(TransactionError::Build(err));
+            }
         }
         Ok(consumed)
     }

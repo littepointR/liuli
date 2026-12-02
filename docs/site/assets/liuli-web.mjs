@@ -107,6 +107,12 @@ export async function mount(canvas, source, options = {}) {
     try { step(textEvents.get(kind), pendingText.length); }
     finally { pendingText = null; }
   }
+  function cancelComposition() {
+    if (!composing) return;
+    composing = false;
+    imeEl.value = "";
+    emitText("cancel");
+  }
   function syncIme() {
     if (!wasm || closed) return;
     const flags = wasm.liuli_web_ime_state?.(0) ?? 0;
@@ -131,8 +137,11 @@ export async function mount(canvas, source, options = {}) {
       });
       doc.body.append(imeEl);
       listen(imeEl, "compositionstart", () => { composing = true; });
-      listen(imeEl, "compositionupdate", e => emitText("compose", e.data || ""));
+      listen(imeEl, "compositionupdate", e => {
+        if (composing) emitText("compose", e.data || "");
+      });
       listen(imeEl, "compositionend", e => {
+        if (!composing) { imeEl.value = ""; return; }
         composing = false;
         emitText(e.data ? "commit" : "cancel", e.data || "");
         imeEl.value = "";
@@ -160,10 +169,7 @@ export async function mount(canvas, source, options = {}) {
       listen(imeEl, "keyup", keyUp);
       listen(imeEl, "blur", e => {
         if (e.relatedTarget !== canvas) cancelAll();
-        if (composing) {
-          composing = false;
-          emitText("cancel");
-        }
+        else cancelComposition();
       });
     }
     const r = canvas.getBoundingClientRect();
@@ -273,6 +279,7 @@ export async function mount(canvas, source, options = {}) {
       release(id);
     }
     step(27);
+    cancelComposition();
   }
   function contact(e) {
     const id = e.pointerId;
@@ -286,10 +293,18 @@ export async function mount(canvas, source, options = {}) {
       while (ids.has(slot)) slot++;
       contacts.set(id, slot);
       ids.add(slot);
-      canvas.focus({ preventScroll: true });
+      const compositionPress = composing && wasm.liuli_web_ime_state?.(5) === 1;
+      if (compositionPress) {
+        // End the native session after the runtime has hit-tested the visible composition.
+        composing = false;
+        imeEl.value = "";
+      } else {
+        canvas.focus({ preventScroll: true });
+      }
       // Synthetic replays have no browser capture target.
       try { canvas.setPointerCapture(id); } catch (e) { if (e.name !== "NotFoundError") throw e; }
-      step(pointer.down, slot, ...xy);
+      step(compositionPress ? 28 : pointer.down, slot, ...xy);
+      if (compositionPress) canvas.focus({ preventScroll: true });
     } else if (slot !== undefined) {
       if (e.type === "pointerup") {
         forget(id);

@@ -888,6 +888,7 @@ pub struct ScrollPhysics {
     pub bounce_px: u16,
     last_step_ms: Option<InstantMs>,
     sample_offset_q8: i32,
+    reported_offset: Option<i32>,
     snap_target_q8: Option<i32>,
     dragging: bool,
 }
@@ -911,6 +912,7 @@ impl ScrollPhysics {
         bounce_px: 0,
         last_step_ms: None,
         sample_offset_q8: 0,
+        reported_offset: None,
         snap_target_q8: None,
         dragging: false,
     };
@@ -947,6 +949,22 @@ impl ScrollPhysics {
     #[inline]
     pub fn offset(&self) -> i32 {
         ((i64::from(self.offset_q8) + i64::from(Self::Q_ONE / 2)) >> Self::Q_SHIFT) as i32
+    }
+
+    /// Track offsets already delivered while a viewport's next frame is being built.
+    #[doc(hidden)]
+    pub fn observe_view_offset(&mut self, committed: i32, offset: i32) -> Option<i32> {
+        let previous = self.reported_offset.unwrap_or(committed);
+        if previous == offset {
+            return None;
+        }
+        self.reported_offset = Some(offset);
+        Some(offset.saturating_sub(previous))
+    }
+
+    #[doc(hidden)]
+    pub fn view_offset_committed(&mut self) {
+        self.reported_offset = None;
     }
 
     #[inline]

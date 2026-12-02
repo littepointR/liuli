@@ -73,7 +73,7 @@ impl TouchScroll {
                     .offset()
                     .saturating_add(origin)
                     .clamp(-b, limit.saturating_add(b));
-                if offset != node.scroll_y {
+                if let Some(delta) = motion.observe_view_offset(node.scroll_y, offset) {
                     if let Some(msg) = A::on_scroll(model, node.key, offset) {
                         A::update(model, msg, now);
                     }
@@ -88,7 +88,7 @@ impl TouchScroll {
                                 max_offset: limit,
                                 viewport_extent,
                                 content_extent,
-                                delta: offset.saturating_sub(node.scroll_y),
+                                delta,
                                 phase: ScrollPhase::Move,
                             },
                             now,
@@ -154,6 +154,7 @@ impl TouchScroll {
             if (page_switched || !cand_tree.is_id_valid(node.id(idx as u16)))
                 && let Some(controller) = A::scroll_controller(model, node.key)
             {
+                controller.view_offset_committed();
                 controller.set_offset(controller.offset());
             }
         }
@@ -162,6 +163,7 @@ impl TouchScroll {
                 && let Some((controller, origin)) =
                     self.controller::<A>(model, node.id(idx as u16), node.key)
             {
+                controller.view_offset_committed();
                 controller.set_bounds(-origin, limit.saturating_sub(origin));
                 let policy = node.props.scroll_policy();
                 if let Some(policy) = policy {
@@ -201,6 +203,7 @@ impl TouchScroll {
         node: &RetainedNode,
         gesture: ScrollGesture,
         now: InstantMs,
+        notified: &mut bool,
     ) -> i32 {
         let limit = node.scroll_limit().unwrap_or(0);
         let policy = node.props.scroll_policy().unwrap_or(ScrollPolicy::FREE);
@@ -288,6 +291,7 @@ impl TouchScroll {
                 .saturating_add(origin)
                 .clamp(-b, limit.saturating_add(b))
         };
+        *notified = true;
         let (axis, viewport_extent, content_extent) = Self::scroll_metrics(node);
         if gesture.phase == ScrollPhase::Cancel {
             if let Some((motion, origin)) = self.controller::<A>(model, id, node.key) {
@@ -396,6 +400,7 @@ impl TouchScroll {
         node: &RetainedNode,
         step_delta: i32,
         now: InstantMs,
+        notified: &mut bool,
     ) -> i32 {
         let Some(limit) = node.scroll_limit() else {
             return node.scroll_y;
@@ -417,6 +422,7 @@ impl TouchScroll {
             }
             return next;
         }
+        *notified = true;
         let (axis, viewport_extent, content_extent) = Self::scroll_metrics(node);
         let (raw_consumed, pre_chg) =
             A::on_pre_scroll(model, node.key, step_delta, ScrollPhase::Move, now);
@@ -529,6 +535,7 @@ impl TouchScroll {
         node: &RetainedNode,
         gesture: ScrollGesture,
         now: InstantMs,
+        notified: &mut bool,
     ) -> i32 {
         node.scroll_y
     }
@@ -539,6 +546,7 @@ impl TouchScroll {
         node: &RetainedNode,
         step_delta: i32,
         now: InstantMs,
+        notified: &mut bool,
     ) -> i32 {
         node.scroll_y
     }
