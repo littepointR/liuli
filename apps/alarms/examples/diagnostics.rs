@@ -80,6 +80,11 @@ fn main() -> Result<(), String> {
         println!("liuli-capacity-v1 {} {} {}", d.nodes, d.depth, d.text_slots);
         return Ok(());
     }
+    run_diagnostics()
+}
+
+#[inline(never)]
+fn run_diagnostics() -> Result<(), String> {
     let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4"))
         .map_err(|err| format!("{err:?}"))?;
     let mut storage = Storage::new();

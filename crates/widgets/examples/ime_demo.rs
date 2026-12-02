@@ -377,18 +377,24 @@ fn main() -> Result<(), String> {
         println!("liuli-capacity-v1 {} {} {}", d.nodes, d.depth, d.text_slots);
         return Ok(());
     }
+    run_demo(model, size, port, headless, shots.as_deref())
+}
+
+#[inline(never)]
+fn run_demo(
+    model: DemoModel,
+    size: Size,
+    port: u16,
+    headless: bool,
+    shots: Option<&Path>,
+) -> Result<(), String> {
+    let fonts = FontSet::new(model.font, model.small);
     let mut storage = Storage::new();
-    let mut session = AppSession::<ImeDemoApp>::new(
-        &mut storage,
-        model,
-        FontSet::new(body, small),
-        size,
-        InstantMs(0),
-        true,
-    )?;
+    let mut session =
+        AppSession::<ImeDemoApp>::new(&mut storage, model, fonts, size, InstantMs(0), true)?;
 
     if headless || shots.is_some() {
-        return run_headless(&mut session, shots.as_deref());
+        return run_headless(&mut session, shots);
     }
 
     let server = PreviewServer::bind(port)?;

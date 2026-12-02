@@ -141,6 +141,12 @@ fn main() -> Result<(), String> {
         println!("liuli-capacity-v1 {} {} {}", d.nodes, d.depth, d.text_slots);
         return Ok(());
     }
+    run_catalog(model)
+}
+
+// The capacity probe uses maximum build limits and never needs runtime storage.
+#[inline(never)]
+fn run_catalog(model: State) -> Result<(), String> {
     let path = std::env::args_os()
         .nth(1)
         .ok_or("usage: catalog font.lf4 [--headless]")?;

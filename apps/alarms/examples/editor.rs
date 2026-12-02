@@ -114,6 +114,11 @@ fn main() -> Result<(), String> {
         println!("liuli-capacity-v1 {} {} {}", d.nodes, d.depth, d.text_slots);
         return Ok(());
     }
+    run_editor(field, replay, headless)
+}
+
+#[inline(never)]
+fn run_editor(field: TextField<'_>, replay: Option<String>, headless: bool) -> Result<(), String> {
     let font =
         Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).map_err(|e| format!("{e:?}"))?;
     let mut storage = Storage::new();
