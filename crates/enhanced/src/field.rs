@@ -290,7 +290,8 @@ impl<'a> TextField<'a> {
         let Some(shaped) = &self.shaped else {
             return false;
         };
-        let cancelled_preedit = !self.editor.preedit().is_none() || self.editor.text() != shaped.text;
+        let cancelled_preedit =
+            !self.editor.preedit().is_none() || self.editor.text() != shaped.text;
         let old_scroll = self.scroll;
         if cancelled_preedit {
             self.editor.cancel();

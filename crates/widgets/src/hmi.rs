@@ -115,6 +115,8 @@ pub fn form_row(
                             .height(Length::Content)
                             .fg(theme.text)
                             .font(theme.font())
+                            .max_lines(1)
+                            .ellipsis(EllipsisMode::End)
                             .text(spec.title),
                     )?;
                     if let Some(val) = spec.value_text {
@@ -126,6 +128,8 @@ pub fn form_row(
                                 .height(Length::Content)
                                 .fg(theme.text_muted)
                                 .font(theme.typography.caption)
+                                .max_lines(1)
+                                .ellipsis(EllipsisMode::End)
                                 .text(val_ref),
                         )?;
                     }
@@ -173,6 +177,8 @@ pub fn form_row(
                                     .height(Length::Content)
                                     .fg(theme.text)
                                     .font(theme.font())
+                                    .max_lines(1)
+                                    .ellipsis(EllipsisMode::End)
                                     .text(spec.title),
                             )?;
                             if let Some(sub) = spec.subtitle {
@@ -183,6 +189,8 @@ pub fn form_row(
                                         .height(Length::Content)
                                         .fg(theme.text_muted)
                                         .font(theme.typography.caption)
+                                        .max_lines(1)
+                                        .ellipsis(EllipsisMode::End)
                                         .text(sub),
                                 )?;
                             }
@@ -198,6 +206,8 @@ pub fn form_row(
                                 .height(Length::Content)
                                 .fg(theme.text_muted)
                                 .font(theme.typography.caption)
+                                .max_lines(1)
+                                .ellipsis(EllipsisMode::End)
                                 .text(val_ref),
                         )?;
                     }
@@ -214,6 +224,8 @@ pub fn form_row(
                     .height(Length::Content)
                     .fg(theme.danger)
                     .font(theme.typography.caption)
+                    .max_lines(1)
+                    .ellipsis(EllipsisMode::End)
                     .text(err),
             )?;
         }
@@ -237,7 +249,14 @@ pub fn accordion_header(
     } else {
         IconKind::ChevronRight
     };
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(16)
+        .max(if theme.font() == FontId::Display28 {
+            crate::font_min_line_height(FontId::Display28).saturating_add(4)
+        } else {
+            0
+        });
     ui.row(
         key,
         NodeProps {
@@ -278,23 +297,25 @@ pub fn accordion_header(
             r.label(
                 title_key,
                 NodeProps::new()
-                    .width(Length::Fill(1))
+                    .width(Length::Fill(if summary.is_some() { 3 } else { 1 }))
                     .height(Length::Content)
                     .fg(theme.text)
                     .font(theme.font())
                     .max_lines(1)
+                    .ellipsis(EllipsisMode::End)
                     .text(title),
             )?;
-            let _ = r.set_layout_constraints(title_key, Some(40), None, None, None);
             if let Some(sum) = summary {
                 r.label(
                     Key(key.0.wrapping_add(3)),
                     NodeProps::new()
-                        .width(Length::Content)
+                        .width(Length::Fill(2))
                         .height(Length::Content)
                         .fg(theme.text_muted)
                         .font(theme.typography.caption)
+                        .text_align(TextAlign::End)
                         .max_lines(1)
+                        .ellipsis(EllipsisMode::End)
                         .text(sum),
                 )?;
             }
@@ -349,6 +370,7 @@ impl TreeNodeSpec {
     }
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_tree_row_behavior(
     props: &StoredProps,
     paint_state: PaintState,
@@ -368,6 +390,7 @@ fn paint_tree_row_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
 static TREE_ROW_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -375,6 +398,7 @@ static TREE_ROW_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
+#[cfg(feature = "widget-behaviors")]
 static TREE_ROW_GEOMETRY: WidgetGeometry =
     WidgetGeometry::SURFACE.with_behavior(&TREE_ROW_BEHAVIOR);
 
@@ -387,7 +411,14 @@ pub fn tree_row(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().clamp(18, 34);
+    let h = theme.control_height().clamp(
+        18,
+        if theme.font() == FontId::Display28 {
+            36
+        } else {
+            34
+        },
+    );
     let packed = (spec.depth & 0x0F)
         | (u8::from(spec.has_children) << 4)
         | (u8::from(spec.expanded) << 5)
@@ -398,7 +429,10 @@ pub fn tree_row(
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            #[cfg(feature = "widget-behaviors")]
             geometry: Some(&TREE_ROW_GEOMETRY),
+            #[cfg(not(feature = "widget-behaviors"))]
+            geometry: None,
             monochrome: Some(theme.is_monochrome()),
             icon: spec.icon,
             series: packed,
@@ -450,9 +484,10 @@ pub fn paint_tree_row(
     canvas.body_surface(Some(bg), border_col, bw)?;
 
     let ink = contrast_text_on(bg, props.fg, liuli::core::color::invert_rgb565(bg));
+    let rtl = props.is_rtl();
     let indent_step = 14i32;
     let cy = (sz.height / 2) as i32;
-    let base_x = 6 + i32::from(spec.depth.min(6)) * indent_step;
+    let depth = i32::from(spec.depth.min(6));
     let guide_col = if canvas.is_monochrome() {
         ink
     } else {
@@ -461,8 +496,12 @@ pub fn paint_tree_row(
     let guide_top = i32::from(bw);
     let guide_bot_full = (sz.height as i32 - i32::from(bw)).max(guide_top);
 
-    for d in 0..i32::from(spec.depth.min(6)) {
-        let gx = 6 + d * indent_step + 5;
+    for d in 0..depth {
+        let gx = if rtl {
+            sz.width as i32 - (6 + d * indent_step + 5)
+        } else {
+            6 + d * indent_step + 5
+        };
         if d + 1 == i32::from(spec.depth) {
             let bot = if spec.is_last_sibling {
                 cy
@@ -478,7 +517,7 @@ pub fn paint_tree_row(
             )?;
             canvas.line(
                 Point::new(gx, cy),
-                Point::new(gx + 7, cy),
+                Point::new(if rtl { gx - 7 } else { gx + 7 }, cy),
                 guide_col,
                 1,
                 false,
@@ -494,30 +533,53 @@ pub fn paint_tree_row(
         }
     }
 
-    let mut cur_x = base_x;
-    if spec.has_children {
-        let caret = if spec.expanded {
-            IconKind::ChevronDown
-        } else {
-            IconKind::ChevronRight
-        };
-        canvas.icon(Rect::new(cur_x, cy - 6, 12, 12), caret, ink)?;
-    }
-    cur_x += 14;
-    if spec.icon != IconKind::None {
-        canvas.icon(Rect::new(cur_x, cy - 6, 12, 12), spec.icon, ink)?;
-        cur_x += 16;
-    }
-
-    let tw = sz.width.saturating_sub(cur_x as u32 + 4);
-    if tw > 0 {
-        let lh = canvas.line_height(props.font()).min(sz.height);
-        let ty = sz.height.saturating_sub(lh).div_ceil(2) as i32;
-        canvas.node_text(Rect::new(cur_x, ty, tw, lh), props, ink, TextAlign::Start)?;
+    if rtl {
+        let mut cur_right = sz.width as i32 - (6 + depth * indent_step);
+        if spec.has_children {
+            let caret = if spec.expanded {
+                IconKind::ChevronDown
+            } else {
+                IconKind::ChevronLeft
+            };
+            canvas.icon(Rect::new(cur_right - 12, cy - 6, 12, 12), caret, ink)?;
+        }
+        cur_right -= 14;
+        if spec.icon != IconKind::None {
+            canvas.icon(Rect::new(cur_right - 12, cy - 6, 12, 12), spec.icon, ink)?;
+            cur_right -= 16;
+        }
+        let tw = (cur_right - 4).max(0) as u32;
+        if tw > 0 {
+            let lh = canvas.line_height(props.font()).min(sz.height);
+            let ty = sz.height.saturating_sub(lh).div_ceil(2) as i32;
+            canvas.node_text(Rect::new(4, ty, tw, lh), props, ink, TextAlign::Start)?;
+        }
+    } else {
+        let mut cur_x = 6 + depth * indent_step;
+        if spec.has_children {
+            let caret = if spec.expanded {
+                IconKind::ChevronDown
+            } else {
+                IconKind::ChevronRight
+            };
+            canvas.icon(Rect::new(cur_x, cy - 6, 12, 12), caret, ink)?;
+        }
+        cur_x += 14;
+        if spec.icon != IconKind::None {
+            canvas.icon(Rect::new(cur_x, cy - 6, 12, 12), spec.icon, ink)?;
+            cur_x += 16;
+        }
+        let tw = sz.width.saturating_sub(cur_x as u32 + 4);
+        if tw > 0 {
+            let lh = canvas.line_height(props.font()).min(sz.height);
+            let ty = sz.height.saturating_sub(lh).div_ceil(2) as i32;
+            canvas.node_text(Rect::new(cur_x, ty, tw, lh), props, ink, TextAlign::Start)?;
+        }
     }
     Ok(())
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_wizard_steps_behavior(
     props: &StoredProps,
     _state: PaintState,
@@ -558,13 +620,35 @@ fn paint_wizard_steps_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
+fn wizard_steps_on_pointer_behavior(props: &StoredProps, ev: PointerEvent) -> Option<ActionKind> {
+    if !matches!(
+        ev.phase,
+        PointerPhase::Down | PointerPhase::Move | PointerPhase::Up
+    ) || ev.size.width == 0
+    {
+        return None;
+    }
+    let count = i32::from(props.series.clamp(1, 6));
+    let slot_w = (ev.size.width as i32 / count).max(1);
+    let raw_idx = (ev.local.x / slot_w).clamp(0, count - 1);
+    let idx = if props.is_rtl() {
+        count - 1 - raw_idx
+    } else {
+        raw_idx
+    };
+    Some(ActionKind::SetValue(idx as i16))
+}
+
+#[cfg(feature = "widget-behaviors")]
 static WIZARD_STEPS_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
     paint: Some(paint_wizard_steps_behavior),
-    on_pointer: None,
+    on_pointer: Some(wizard_steps_on_pointer_behavior),
 };
 
+#[cfg(feature = "widget-behaviors")]
 static WIZARD_STEPS_GEOMETRY: WidgetGeometry =
     WidgetGeometry::SURFACE.with_behavior(&WIZARD_STEPS_BEHAVIOR);
 
@@ -603,13 +687,17 @@ pub fn wizard_steps(
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            #[cfg(feature = "widget-behaviors")]
             geometry: Some(&WIZARD_STEPS_GEOMETRY),
+            #[cfg(not(feature = "widget-behaviors"))]
+            geometry: None,
             monochrome: Some(theme.is_monochrome()),
             value: i16::from(current),
             min: 0,
             max: (count as i16).saturating_sub(1),
             step: 1,
             series: count as u8,
+            ranged_value: true,
             ..NodeProps::new()
                 .width(Length::Fill(1))
                 .height(Length::Px(u32::from(height.max(18))))
@@ -663,7 +751,21 @@ pub fn paint_wizard_steps(
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
-    canvas.body_surface(props.bg(), props.border_color(), props.border_width)?;
+    let focus_active =
+        canvas.state.editing || (canvas.state.focused && !props.focus_ring().enabled);
+    let surface_border = if focus_active {
+        Some(props.focus_color)
+    } else {
+        props.border_color()
+    };
+    let surface_bw = if canvas.state.editing {
+        props.border_width.max(2)
+    } else if focus_active {
+        props.border_width.max(1)
+    } else {
+        props.border_width
+    };
+    canvas.body_surface(props.bg(), surface_border, surface_bw)?;
     let mono = canvas.is_monochrome();
     let compact = sz.width < 160 || sz.height < 32;
     let node_r = if compact { 5u16 } else { 9u16 };
@@ -672,12 +774,15 @@ pub fn paint_wizard_steps(
     } else {
         i32::from(node_r) + 4
     };
-    let slot_w = (sz.width / count as u32).max(16) as i32;
+    let slot_w = (sz.width / count as u32).max(1) as i32;
+    let rtl = props.is_rtl();
+    let slot_of = |i: usize| if rtl { count - 1 - i } else { i };
 
     for i in 0..count {
-        let cx = i as i32 * slot_w + slot_w / 2;
+        let sx = slot_of(i) as i32;
+        let cx = sx * slot_w + slot_w / 2;
         if i + 1 < count {
-            let next_cx = (i as i32 + 1) * slot_w + slot_w / 2;
+            let next_cx = slot_of(i + 1) as i32 * slot_w + slot_w / 2;
             let done = (i as u8) < current;
             let line_col = if done {
                 props.accent
@@ -686,20 +791,27 @@ pub fn paint_wizard_steps(
             } else {
                 props.border_color().unwrap_or(mix_rgb565(bg, props.fg, 96))
             };
-            canvas.line(
-                Point::new(cx + i32::from(node_r) + 2, cy),
-                Point::new(next_cx - i32::from(node_r) - 2, cy),
-                line_col,
-                if done { 2 } else { 1 },
-                false,
-            )?;
+            let (p0, p1) = if cx <= next_cx {
+                (cx + i32::from(node_r) + 2, next_cx - i32::from(node_r) - 2)
+            } else {
+                (next_cx + i32::from(node_r) + 2, cx - i32::from(node_r) - 2)
+            };
+            if p1 > p0 {
+                canvas.line(
+                    Point::new(p0, cy),
+                    Point::new(p1, cy),
+                    line_col,
+                    if done { 2 } else { 1 },
+                    false,
+                )?;
+            }
         }
 
         let is_done = (i as u8) < current;
         let is_cur = (i as u8) == current;
         let is_err = (error_mask & (1 << i)) != 0;
         let fill = if is_done || is_cur { props.accent } else { bg };
-        let border = if is_err {
+        let border = if is_err || (is_cur && canvas.state.focused) {
             props.focus_color
         } else if is_cur || is_done {
             props.accent
@@ -736,12 +848,7 @@ pub fn paint_wizard_steps(
 
         if !compact && sz.height >= 34 {
             canvas.text(
-                Rect::new(
-                    i as i32 * slot_w,
-                    cy + i32::from(node_r) + 2,
-                    slot_w as u32,
-                    14,
-                ),
+                Rect::new(sx * slot_w, cy + i32::from(node_r) + 2, slot_w as u32, 14),
                 steps[i],
                 if is_cur || mono {
                     props.fg
@@ -846,24 +953,34 @@ pub fn banner(
                         .fg(theme.text)
                         .font(theme.font())
                         .max_lines(2)
+                        .ellipsis(EllipsisMode::End)
                         .text(message)
                 },
             )?;
             if let Some(act) = action_label {
-                let _ = r.set_layout_constraints(Key(base_key + 2), Some(48), None, None, None);
+                let act_key = Key(base_key + 3);
+                let act_h = theme.density.control_height.clamp(
+                    18,
+                    if theme.typography.caption == FontId::Display28 {
+                        36
+                    } else {
+                        28
+                    },
+                );
                 r.button(
-                    Key(base_key + 3),
+                    act_key,
                     theme
                         .outline_button()
                         .width(Length::Content)
-                        .height(Length::Px(u32::from(
-                            theme.density.control_height.clamp(18, 28),
-                        )))
+                        .height(Length::Px(u32::from(act_h)))
                         .padding(EdgeInsets::symmetric(6, 0))
                         .font(theme.typography.caption)
                         .max_lines(1)
+                        .ellipsis(EllipsisMode::End)
                         .text(act),
                 )?;
+                let max_act_w = (r.viewport_size().width * 3 / 8).clamp(16, 140) as u16;
+                let _ = r.set_layout_constraints(act_key, None, Some(max_act_w), None, None);
             }
             Ok(())
         },
@@ -976,7 +1093,14 @@ pub fn softkey_bar<L: Copy + Into<TextRef>>(
     if labels.is_empty() {
         return Ok(());
     }
-    let h = theme.density.caption_height.clamp(14, 24);
+    let h = theme.density.caption_height.clamp(
+        14,
+        if theme.typography.caption == FontId::Display28 {
+            34
+        } else {
+            24
+        },
+    );
     ui.row(
         Key(base_key),
         NodeProps::new()

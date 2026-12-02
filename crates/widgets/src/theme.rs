@@ -142,6 +142,18 @@ const TOGGLE_GEOMETRY: WidgetGeometry = WidgetGeometry {
     ..WidgetGeometry::SURFACE
 };
 
+/// Minimum single-line vertical box height (px) guaranteed not to clip glyphs for `font`.
+#[inline]
+pub const fn font_min_line_height(font: FontId) -> u16 {
+    match font {
+        FontId::Small12 => 12,
+        FontId::Body16 => 16,
+        FontId::Title20 => 22,
+        FontId::Display28 => 30,
+        _ => 30,
+    }
+}
+
 impl Theme {
     /// Resolve local scroll behavior against the theme's reduced-motion preference.
     pub const fn scroll_policy(&self, mut local: ScrollPolicy) -> ScrollPolicy {
@@ -1010,6 +1022,11 @@ impl Theme {
 
     #[track_caller]
     pub fn control(&self) -> NodeProps {
+        let min_h = if self.typography.body == FontId::Display28 {
+            font_min_line_height(FontId::Display28).saturating_add(6)
+        } else {
+            0
+        };
         NodeProps {
             style_source: self.source.declared().with_variant("control"),
             bg: Some(self.surface),
@@ -1031,7 +1048,7 @@ impl Theme {
             letter_spacing: self.typography.letter_spacing,
             line_spacing: self.typography.line_spacing,
             width: Length::Fill(1),
-            height: Length::Px(self.density.control_height.into()),
+            height: Length::Px(u32::from(self.density.control_height.max(min_h))),
             monochrome: Some(self.is_monochrome()),
             ..NodeProps::new().input(InputSpec::TRIGGER)
         }
@@ -1039,12 +1056,7 @@ impl Theme {
 
     #[track_caller]
     pub fn button(&self, variant: ButtonVariant) -> NodeProps {
-        let neutral_ink =
-            if self.overlay != crate::rgb8(0, 0, 0) && self.overlay != crate::rgb8(255, 255, 255) {
-                self.overlay
-            } else {
-                self.accent
-            };
+        let neutral_ink = self.interaction.ink_color.unwrap_or(self.accent);
         let base = NodeProps {
             parts: self.parts.resolve(crate::WidgetClass::BUTTON),
             style_source: self.source.declared().with_variant(variant.name()),
@@ -1074,7 +1086,7 @@ impl Theme {
                 bg: None,
                 fg: self.accent,
                 border_color: Some(self.accent),
-                border_width: self.shape.border_width,
+                border_width: self.shape.border_width.max(1),
                 overlay_color: self.accent,
                 press_feedback: if self.is_monochrome() {
                     self.interaction.press_surface
@@ -1276,6 +1288,11 @@ impl Theme {
 
     #[track_caller]
     pub fn title(&self) -> NodeProps {
+        let min_h = if self.typography.title == FontId::Display28 {
+            font_min_line_height(FontId::Display28)
+        } else {
+            0
+        };
         NodeProps {
             style_source: self.source.declared(),
             fg: self.text,
@@ -1285,9 +1302,11 @@ impl Theme {
             subpixel: self.typography.subpixel,
             letter_spacing: self.typography.letter_spacing,
             line_spacing: self.typography.line_spacing,
+            max_lines: 1,
+            ellipsis: EllipsisMode::End,
             align_cross: Align::Center,
             width: Length::Fill(1),
-            height: Length::Px(self.density.title_height.into()),
+            height: Length::Px(u32::from(self.density.title_height.max(min_h))),
             monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }
@@ -1334,6 +1353,11 @@ impl Theme {
 
     #[track_caller]
     pub fn caption(&self) -> NodeProps {
+        let min_h = if self.typography.caption == FontId::Display28 {
+            font_min_line_height(FontId::Display28)
+        } else {
+            0
+        };
         NodeProps {
             style_source: self.source.declared(),
             fg: self.text_muted,
@@ -1345,7 +1369,7 @@ impl Theme {
             line_spacing: self.typography.line_spacing,
             align_cross: Align::Center,
             width: Length::Fill(1),
-            height: Length::Px(self.density.caption_height.into()),
+            height: Length::Px(u32::from(self.density.caption_height.max(min_h))),
             monochrome: Some(self.is_monochrome()),
             ..NodeProps::new()
         }

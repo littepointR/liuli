@@ -530,6 +530,30 @@ impl SwipeDismiss {
             }
         };
         match action.kind {
+            ActionKind::Activate => {
+                if matches!(self.mode, SwipeMode::RevealActions { .. }) {
+                    if self.revealed_dir != 0 {
+                        self.revealed_dir = 0;
+                        self.dragging = false;
+                        self.grabbed = false;
+                        self.settle_detent_with_vel(1, 0, now);
+                        return (false, Change::View);
+                    }
+                    if self.direction.allows_right(self.is_rtl) {
+                        trigger_side(self, 2)
+                    } else if self.direction.allows_left(self.is_rtl) {
+                        trigger_side(self, 0)
+                    } else {
+                        (false, Change::Unchanged)
+                    }
+                } else if self.direction.allows_right(self.is_rtl) {
+                    trigger_side(self, 2)
+                } else if self.direction.allows_left(self.is_rtl) {
+                    trigger_side(self, 0)
+                } else {
+                    (false, Change::Unchanged)
+                }
+            }
             ActionKind::Dismiss => {
                 if matches!(self.mode, SwipeMode::RevealActions { .. }) && self.revealed_dir != 0 {
                     self.revealed_dir = 0;

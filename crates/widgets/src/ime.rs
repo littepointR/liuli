@@ -218,7 +218,18 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
             ImeEvent::CommitCompose { commit, compose } => {
                 self.apply(TextInput::Commit(commit)) | self.apply(TextInput::Compose(compose))
             }
-            ImeEvent::None | ImeEvent::Done => false,
+            ImeEvent::Done => {
+                if self.preedit_len == 0 {
+                    false
+                } else {
+                    let n = self.preedit_len.min(MAX_PREEDIT_BYTES);
+                    let mut tmp = [0u8; MAX_PREEDIT_BYTES];
+                    tmp[..n].copy_from_slice(&self.preedit[..n]);
+                    let s = core::str::from_utf8(&tmp[..n]).unwrap_or("");
+                    self.apply(TextInput::Commit(s))
+                }
+            }
+            ImeEvent::None => false,
         }
     }
 
@@ -1259,6 +1270,7 @@ pub struct ImeState {
     pressed_action: Option<HitAction>,
     cursor_idx: u16,
     pointer_activated: bool,
+    layout_size: Size,
     labels: SoftKeyLabels<'static>,
     rev: u32,
 }
@@ -1274,8 +1286,27 @@ impl ImeState {
             pressed_action: None,
             cursor_idx: 0,
             pointer_activated: false,
+            layout_size: Size::new(320, 160),
             labels: SoftKeyLabels::DEFAULT,
             rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn layout_size(&self) -> Size {
+        self.layout_size
+    }
+
+    #[inline]
+    pub const fn with_layout_size(mut self, size: Size) -> Self {
+        self.layout_size = size;
+        self
+    }
+
+    #[inline]
+    pub fn set_layout_size(&mut self, size: Size) {
+        if size.width > 0 && size.height > 0 && self.layout_size != size {
+            self.layout_size = size;
         }
     }
 
@@ -1591,7 +1622,7 @@ impl Default for ImeState {
 // 4. Single-Node TextBox & SoftKeyboard Widgets
 // ---------------------------------------------------------------------------
 
-/// Declare a single-node focusable, scrollable, touch-editable UTF-8 `TextBox` (caret active).
+/// Declare a single-node focusable, scrollable, touch-editable UTF-8 `TextBox` (caret tracks focus/editing).
 #[track_caller]
 pub fn text_box<const CAP: usize>(
     ui: &mut Children<'_, '_>,
@@ -1600,7 +1631,7 @@ pub fn text_box<const CAP: usize>(
     placeholder: &str,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    text_box_with_focus(ui, key, editor, placeholder, true, theme)
+    text_box_with_focus(ui, key, editor, placeholder, false, theme)
 }
 
 /// Declare a single-node UTF-8 `TextBox` with explicit active/caret visibility for multi-field forms.
@@ -1621,7 +1652,13 @@ pub fn text_box_with_focus<const CAP: usize>(
         let (disp, _, _, _) = editor.format_display(&mut tmp);
         ui.text_dyn(disp)?
     };
-    let h = u32::from(theme.density.control_height).max(16);
+    let h = u32::from(theme.density.control_height.max(16).max(
+        if theme.font() == FontId::Display28 {
+            crate::font_min_line_height(FontId::Display28).saturating_add(4)
+        } else {
+            0
+        },
+    ));
     let props = NodeProps {
         text: text_ref,
         bg: Some(theme.surface),
@@ -1658,8 +1695,10 @@ pub fn paint_text_box<const CAP: usize>(
     if sz.width < 8 || sz.height < 10 {
         return Ok(());
     }
-    let active = (state.focused && !props.focus_ring().enabled) || state.checked || state.editing;
-    let border_col = if active {
+    let show_caret = state.focused || state.checked || state.editing;
+    let active_border =
+        (state.focused && !props.focus_ring().enabled) || state.checked || state.editing;
+    let border_col = if active_border {
         props.focus_color
     } else {
         props.border_color().unwrap_or(props.accent)
@@ -1699,7 +1738,7 @@ pub fn paint_text_box<const CAP: usize>(
             placeholder_col,
             TextAlign::Start,
         )?;
-        if active {
+        if show_caret {
             canvas.fill(Rect::new(inner.x, text_y, 2, line_h), props.accent)?;
         }
     } else {
@@ -1749,7 +1788,7 @@ pub fn paint_text_box<const CAP: usize>(
                 )?;
             }
         }
-        if active {
+        if show_caret {
             let w = inner.w.min(2);
             let cx = (inner.x + caret_x - scroll_x).clamp(inner.x, inner.x + (inner.w - w) as i32);
             canvas.fill(Rect::new(cx, text_y, w, line_h), props.accent)?;
@@ -1968,7 +2007,8 @@ pub fn soft_keyboard(
             ..NodeProps::new().input(
                 InputSpec::TRIGGER
                     .with_pointer_capture(PointerCaptureMode::Free)
-                    .with_editable(true),
+                    .with_editable(true)
+                    .with_nav_2d(true),
             )
         },
     )?;
@@ -2048,9 +2088,10 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
         let offset = usize::from(state.page) * MAX_CANDS_SHOWN;
         let (cnt, has_more, _) =
             dict.query_with_prefix(query, effective_mode == InputMode::ZhT9, offset, &mut cands);
-        let inner_w = w - pad * 2;
-        let pager_w = 20i32;
-        let code_w = ((query.len() as i32) * 8 + 12).clamp(32, inner_w / 3);
+        let inner_w = (w - pad * 2).max(16);
+        let pager_w = 20.min((inner_w / 5).max(8));
+        let max_code_w = (inner_w / 3).max(12);
+        let code_w = ((query.len() as i32) * 8 + 12).clamp(12, max_code_w);
         emit(HitButton {
             rect: Rect::new(pad, bar_y, code_w as u32, bar_h as u32),
             action: HitAction::ClearCode,
@@ -2631,7 +2672,7 @@ fn collect_keyboard_buttons<D: ImeDict>(
 ) -> ([(HitAction, Rect); 64], usize) {
     let mut out = [(HitAction::Done, Rect::new(0, 0, 0, 0)); 64];
     let mut n = 0usize;
-    let _ = emit_keyboard_layout(state, dict, Size::new(320, 160), None, |btn| {
+    let _ = emit_keyboard_layout(state, dict, state.layout_size(), None, |btn| {
         if n < out.len() {
             out[n] = (btn.action, btn.rect);
             n += 1;
@@ -2767,6 +2808,20 @@ pub fn soft_keyboard_on_action<'a, D: ImeDict>(
             state.apply_action(act, dict)
         }
         ActionKind::Dismiss => state.clear_composing(),
+        ActionKind::Nav(dir) => {
+            if matches!(
+                dir,
+                NavDir::Up
+                    | NavDir::Down
+                    | NavDir::Left
+                    | NavDir::Right
+                    | NavDir::Prev
+                    | NavDir::Next
+            ) {
+                let _ = soft_keyboard_on_nav(state, dict, dir);
+            }
+            ImeEvent::None
+        }
         _ => ImeEvent::None,
     }
 }
@@ -2777,6 +2832,7 @@ pub fn soft_keyboard_on_pointer<'a, D: ImeDict>(
     dict: &'a D,
     ev: PointerEvent,
 ) -> ImeEvent<'a> {
+    state.set_layout_size(ev.size);
     let mut hit: Option<(HitAction, usize)> = None;
     let mut idx = 0usize;
     let _ = emit_keyboard_layout(state, dict, ev.size, None, |btn| {

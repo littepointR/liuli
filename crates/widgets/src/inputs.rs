@@ -23,7 +23,12 @@ pub fn paint_checkbox(
         .min(sz.height.saturating_sub(4))
         .max(8);
     let by = ((sz.height.saturating_sub(box_sz)) / 2) as i32;
-    let bx = i32::from(parts.indicator_inset().unwrap_or(2));
+    let rtl = props.is_rtl();
+    let bx = if rtl {
+        sz.width as i32 - i32::from(parts.indicator_inset().unwrap_or(2)) - box_sz as i32
+    } else {
+        i32::from(parts.indicator_inset().unwrap_or(2))
+    };
     let progress = checked_progress(props, state);
     let track_bg = parts
         .track_color()
@@ -77,8 +82,12 @@ pub fn paint_checkbox(
     let gap = parts
         .icon_gap()
         .unwrap_or(if sz.height < 20 { 4 } else { 8 });
-    let tx = bx + box_sz as i32 + i32::from(gap);
-    let tw = sz.width.saturating_sub(tx as u32);
+    let (tx, tw) = if rtl {
+        (0i32, (bx - i32::from(gap)).max(0) as u32)
+    } else {
+        let tx = bx + box_sz as i32 + i32::from(gap);
+        (tx, sz.width.saturating_sub(tx as u32))
+    };
     if tw > 0 {
         let lh = canvas.line_height(props.font()).min(sz.height);
         let ty = sz.height.saturating_sub(lh).div_ceil(2) as i32;
@@ -96,6 +105,7 @@ pub fn paint_checkbox(
     Ok(())
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_checkbox_behavior(
     props: &StoredProps,
     state: PaintState,
@@ -105,6 +115,7 @@ fn paint_checkbox_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
 static CHECKBOX_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -112,6 +123,7 @@ static CHECKBOX_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
+#[cfg(feature = "widget-behaviors")]
 static CHECKBOX_GEOMETRY: WidgetGeometry =
     WidgetGeometry::SURFACE.with_behavior(&CHECKBOX_BEHAVIOR);
 
@@ -125,14 +137,24 @@ pub fn checkbox(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(16)
+        .max(if theme.font() == FontId::Display28 {
+            crate::font_min_line_height(FontId::Display28).saturating_add(4)
+        } else {
+            0
+        });
     ui.custom(
         key,
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
             radius: theme.shape.radius_sm.min(4),
+            #[cfg(feature = "widget-behaviors")]
             geometry: Some(&CHECKBOX_GEOMETRY),
+            #[cfg(not(feature = "widget-behaviors"))]
+            geometry: None,
             monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .with_parts(theme.parts.resolve(crate::WidgetClass::CHECKBOX))
@@ -150,6 +172,7 @@ pub fn checkbox(
     )
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_radio_behavior(
     props: &StoredProps,
     state: PaintState,
@@ -159,6 +182,7 @@ fn paint_radio_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
 static RADIO_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -166,6 +190,7 @@ static RADIO_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
+#[cfg(feature = "widget-behaviors")]
 static RADIO_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&RADIO_BEHAVIOR);
 
 /// Paint a circular radio selector indicator and label onto a `WidgetCanvas`.
@@ -179,9 +204,14 @@ pub fn paint_radio(
     let accent = parts.indicator_color().unwrap_or(props.accent);
     let track_bg = parts.track_color().or(canvas.background());
     let is_mono = canvas.is_monochrome();
+    let rtl = props.is_rtl();
     let rad = (sz.height.saturating_sub(4) / 2).clamp(4, 10) as u16;
     let cy = (sz.height / 2) as i32;
-    let cx = i32::from(rad) + 3;
+    let cx = if rtl {
+        sz.width as i32 - i32::from(rad) - 3
+    } else {
+        i32::from(rad) + 3
+    };
     let border = if state.focused {
         parts.focused_border().unwrap_or(props.focus_color)
     } else if state.checked {
@@ -202,8 +232,13 @@ pub fn paint_radio(
     if dot_r > 0 {
         canvas.circle(Point::new(cx, cy), dot_r, Some(accent), None, 0)?;
     }
-    let tx = cx + i32::from(rad) + if sz.height < 20 { 5 } else { 8 };
-    let tw = sz.width.saturating_sub(tx as u32);
+    let gap = if sz.height < 20 { 5 } else { 8 };
+    let (tx, tw) = if rtl {
+        (0i32, (cx - i32::from(rad) - gap).max(0) as u32)
+    } else {
+        let tx = cx + i32::from(rad) + gap;
+        (tx, sz.width.saturating_sub(tx as u32))
+    };
     if tw > 0 {
         let lh = canvas.line_height(props.font()).min(sz.height);
         let ty = sz.height.saturating_sub(lh).div_ceil(2) as i32;
@@ -227,13 +262,23 @@ pub fn radio(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(16)
+        .max(if theme.font() == FontId::Display28 {
+            crate::font_min_line_height(FontId::Display28).saturating_add(4)
+        } else {
+            0
+        });
     ui.custom(
         key,
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            #[cfg(feature = "widget-behaviors")]
             geometry: Some(&RADIO_GEOMETRY),
+            #[cfg(not(feature = "widget-behaviors"))]
+            geometry: None,
             monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .with_parts(theme.parts.resolve(crate::WidgetClass::RADIO))
@@ -485,7 +530,13 @@ pub fn dropdown<O: Copy + Into<TextRef>>(
     state: DropdownState,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    #[cfg(feature = "mono-design-system")]
+    let selected = if options.is_empty() {
+        0
+    } else {
+        state.selected.min(options.len() - 1)
+    };
+    let state = DropdownState { selected, ..state };
+    #[cfg(feature = "interactive-overlays")]
     {
         crate::overlays::dropdown_inner(
             ui,
@@ -497,12 +548,13 @@ pub fn dropdown<O: Copy + Into<TextRef>>(
             theme.borrow(),
         )
     }
-    #[cfg(not(feature = "mono-design-system"))]
+    #[cfg(not(feature = "interactive-overlays"))]
     {
         let theme = theme.borrow();
         let vp = ui.viewport_size();
         let eff_vw = vp.width.min(u32::from(u16::MAX)) as u16;
         let eff_vh = vp.height.min(u32::from(u16::MAX)) as u16;
+        let rtl = ui.is_rtl();
         let current = options
             .get(state.selected)
             .copied()
@@ -521,6 +573,8 @@ pub fn dropdown<O: Copy + Into<TextRef>>(
                         text: current,
                         icon: if eff_vw > 0 && eff_vw < 136 {
                             IconKind::None
+                        } else if rtl {
+                            IconKind::ChevronLeft
                         } else {
                             IconKind::ChevronRight
                         },
@@ -1069,7 +1123,9 @@ pub struct MultiLineState<const CAP: usize> {
     preedit_start: usize,
     preedit_len: usize,
     scroll_line: usize,
+    last_drag_y: i32,
     font: FontId,
+    rtl: bool,
     rev: u32,
 }
 
@@ -1082,7 +1138,9 @@ impl<const CAP: usize> MultiLineState<CAP> {
             preedit_start: 0,
             preedit_len: 0,
             scroll_line: 0,
+            last_drag_y: 0,
             font: FontId::Body16,
+            rtl: false,
             rev: 1,
         }
     }
@@ -1096,6 +1154,17 @@ impl<const CAP: usize> MultiLineState<CAP> {
     #[inline]
     pub fn set_font(&mut self, font: FontId) {
         self.font = font;
+    }
+
+    #[inline]
+    pub const fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
+    #[inline]
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
     }
 
     pub fn from_text(initial: &str) -> Self {
@@ -1316,6 +1385,9 @@ impl<const CAP: usize> MultiLineState<CAP> {
                         next -= 1;
                     }
                     self.cursor = next;
+                    if !down {
+                        self.scroll_line = self.scroll_line.min(target_line);
+                    }
                     self.rev = self.rev.wrapping_add(1).max(1);
                     return true;
                 }
@@ -1330,6 +1402,9 @@ impl<const CAP: usize> MultiLineState<CAP> {
                 next -= 1;
             }
             self.cursor = next;
+            if !down {
+                self.scroll_line = self.scroll_line.min(target_line);
+            }
             self.rev = self.rev.wrapping_add(1).max(1);
             return true;
         }
@@ -1349,14 +1424,16 @@ impl<const CAP: usize> MultiLineState<CAP> {
 
     pub fn apply_nav(&mut self, dir: NavDir) -> bool {
         match dir {
-            NavDir::Left | NavDir::Prev => self.move_horizontal(false),
-            NavDir::Right | NavDir::Next => self.move_horizontal(true),
+            NavDir::Left => self.move_horizontal(self.rtl),
+            NavDir::Right => self.move_horizontal(!self.rtl),
+            NavDir::Prev => self.move_horizontal(false),
+            NavDir::Next => self.move_horizontal(true),
             NavDir::Up => self.move_vertical(false),
             NavDir::Down => self.move_vertical(true),
         }
     }
 
-    /// Handle rotary/keypad `Adjust` (line scroll/caret step) and `Dismiss` (`Backspace`).
+    /// Handle rotary/keypad `Adjust` or 2D `Nav` cursor movement.
     pub fn on_action(&mut self, action: UiAction) -> bool {
         match action.kind {
             ActionKind::Adjust(steps) if steps > 0 => {
@@ -1373,6 +1450,7 @@ impl<const CAP: usize> MultiLineState<CAP> {
                 }
                 changed
             }
+            ActionKind::Nav(dir) => self.apply_nav(dir),
             _ => false,
         }
     }
@@ -1400,13 +1478,19 @@ impl<const CAP: usize> MultiLineState<CAP> {
         let (cur_line, cur_col) = self.cursor_line_col();
         let first_line = self
             .scroll_line
+            .min(cur_line)
             .max(cur_line.saturating_add(1).saturating_sub(max_rows));
         match event.phase {
-            PointerPhase::Move if total_lines > max_rows && event.delta.y.abs() >= line_h => {
-                let delta_lines = (-event.delta.y / line_h) as isize;
+            PointerPhase::Move if total_lines > max_rows => {
+                let dy = event.delta.y - self.last_drag_y;
+                if dy.abs() < line_h {
+                    return false;
+                }
+                let delta_lines = (-dy / line_h) as isize;
                 let max_scroll = total_lines.saturating_sub(max_rows);
-                let next_scroll = (self.scroll_line as isize + delta_lines.signum())
+                let next_scroll = (self.scroll_line as isize + delta_lines)
                     .clamp(0, max_scroll as isize) as usize;
+                self.last_drag_y += (dy / line_h) * line_h;
                 if next_scroll != self.scroll_line {
                     self.scroll_line = next_scroll;
                     self.rev = self.rev.wrapping_add(1).max(1);
@@ -1416,6 +1500,9 @@ impl<const CAP: usize> MultiLineState<CAP> {
                 }
             }
             PointerPhase::Down | PointerPhase::Up if event.delta.y.abs() < 6 => {
+                if event.phase == PointerPhase::Down {
+                    self.last_drag_y = 0;
+                }
                 let rel_y = (event.local.y - pad).max(0);
                 let vis_row = (rel_y / line_h) as usize;
                 let target_line = (first_line + vis_row).min(total_lines.saturating_sub(1));
@@ -1462,7 +1549,10 @@ impl<const CAP: usize> MultiLineState<CAP> {
                     false
                 }
             }
-            _ => cleared,
+            _ => {
+                self.last_drag_y = 0;
+                cleared
+            }
         }
     }
 
@@ -1479,11 +1569,7 @@ impl<const CAP: usize> MultiLineState<CAP> {
             FontId::Body16 => (18i32, 8i32),
             _ => (14i32, 6i32),
         };
-        let line_h = if size.height <= 36 {
-            base_lh.min(12).max(10)
-        } else {
-            base_lh.max(10)
-        };
+        let line_h = base_lh.max(10);
         self.on_pointer_inner(size, event, line_h, |s| {
             s.chars()
                 .map(|ch| {
@@ -1553,8 +1639,13 @@ pub fn multi_line_editor<const CAP: usize>(
             .accent(theme.accent)
             .border(theme.border, theme.shape.border_width)
             .radius(theme.shape.radius_md)
-            .font(theme.font())
-            .input(InputSpec::WHEEL_Y.with_pointer_capture(cap))
+            .font(state.font)
+            .input(
+                InputSpec::WHEEL_Y
+                    .with_pointer_capture(cap)
+                    .with_editable(true)
+                    .with_nav_2d(true),
+            )
     };
     if !state.text().is_empty()
         && let Some(txt) = ui.try_text_dyn(state.text())
@@ -1594,6 +1685,7 @@ pub fn paint_multi_line_editor<const CAP: usize>(
     let max_rows = ((sz.height as i32 - pad * 2) / line_h).max(1) as usize;
     let first_line = state
         .scroll_line
+        .min(cur_line)
         .max(cur_line.saturating_add(1).saturating_sub(max_rows));
     let inner_w = sz.width.saturating_sub((pad * 2) as u32) as u16;
     let font = props.font();

@@ -119,6 +119,7 @@ pub(crate) fn dropdown_inner<O: Copy + Into<TextRef>>(
     let vp = ui.viewport_size();
     let eff_vw = vp.width.min(u32::from(u16::MAX)) as u16;
     let eff_vh = vp.height.min(u32::from(u16::MAX)) as u16;
+    let rtl = ui.is_rtl();
     let current = options
         .get(state.selected)
         .copied()
@@ -130,6 +131,8 @@ pub(crate) fn dropdown_inner<O: Copy + Into<TextRef>>(
             text: current,
             icon: if eff_vw < 136 {
                 IconKind::None
+            } else if rtl {
+                IconKind::ChevronLeft
             } else {
                 IconKind::ChevronRight
             },
@@ -603,6 +606,31 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                     0
                 };
                 let next = if cur + 1 < DETENTS { cur + 1 } else { 1 };
+                self.open_detent(next, now);
+                Change::View
+            }
+            ActionKind::Nav(dir) if action.key == handle_key && self.is_visible() => {
+                let cur = if self.open {
+                    self.spring.active_detent().max(1)
+                } else {
+                    0
+                };
+                let next = match dir {
+                    NavDir::Next | NavDir::Up | NavDir::Right => {
+                        if cur + 1 < DETENTS {
+                            cur + 1
+                        } else {
+                            1
+                        }
+                    }
+                    NavDir::Prev | NavDir::Down | NavDir::Left => {
+                        if cur > 1 {
+                            cur - 1
+                        } else {
+                            DETENTS - 1
+                        }
+                    }
+                };
                 self.open_detent(next, now);
                 Change::View
             }
@@ -1273,7 +1301,7 @@ impl NavigationDrawer {
                     ..NodeProps::new().input(InputSpec::TRIGGER)
                 },
             )?;
-            #[cfg(feature = "mono-design-system")]
+            #[cfg(feature = "interactive-overlays")]
             if theme.interaction.proximity_radius > 0 {
                 let _ = list.try_set_proximity_hover(key, theme.interaction.proximity_radius);
             }
@@ -1407,6 +1435,25 @@ impl NavigationDrawer {
         )
     }
 
+    fn build_scrollable_items(
+        &self,
+        drawer: &mut Children<'_, '_>,
+        scroll_key: Key,
+        items: &[(Key, TextRef, IconKind)],
+        theme: &Theme,
+    ) -> Result<(), BuildError> {
+        drawer.scroll_y(
+            scroll_key,
+            NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Fill(1))
+                .gap(theme.spacing())
+                .align_cross(Align::Stretch)
+                .scroll_policy(theme.scroll_policy(ScrollPolicy::FREE)),
+            |list| self.build_items(list, items, theme),
+        )
+    }
+
     /// Render a responsive layout: side-by-side persistent drawer on wide viewports, or
     /// sliding `LightDismiss` modal drawer over full-width content on narrow viewports.
     #[allow(clippy::too_many_arguments)]
@@ -1423,6 +1470,7 @@ impl NavigationDrawer {
         F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
     {
         let theme = theme.borrow();
+        let scroll_key = Key(keys[2].0 ^ 0x5343_524C);
         let eff_vw = if viewport_width > 0 {
             viewport_width
         } else {
@@ -1460,11 +1508,11 @@ impl NavigationDrawer {
                     if is_right {
                         row.column(keys[3], body_props, content)?;
                         row.column(keys[2], rail_props, |drawer| {
-                            self.build_items(drawer, items, theme)
+                            self.build_scrollable_items(drawer, scroll_key, items, theme)
                         })
                     } else {
                         row.column(keys[2], rail_props, |drawer| {
-                            self.build_items(drawer, items, theme)
+                            self.build_scrollable_items(drawer, scroll_key, items, theme)
                         })?;
                         row.column(keys[3], body_props, content)
                     }
@@ -1490,7 +1538,7 @@ impl NavigationDrawer {
                         content,
                     )?;
                     self.modal_view(stack, [keys[1], keys[2]], panel_w, theme, |drawer| {
-                        self.build_items(drawer, items, theme)
+                        self.build_scrollable_items(drawer, scroll_key, items, theme)
                     })
                 },
             )?;

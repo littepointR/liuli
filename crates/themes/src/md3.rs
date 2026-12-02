@@ -2,8 +2,12 @@
 //! zero-shadow tonal surface hierarchy, pill corner morphing, and soft radial ripple.
 
 use crate::{ThemeVariant, mix_rgb565, rgb565_to_rgb8, with_font_id};
+use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
-use liuli_widgets::{ColorScheme, ComponentParts, Motion, Shape, Theme, rgb8};
+use liuli_widgets::{
+    ColorScheme, ComponentParts, InteractionStyle, Motion, PartRule, Shape, Theme, WidgetClass,
+    rgb8,
+};
 
 /// Preset Material You seeds showcase users can cycle at runtime.
 pub const SEED_PRESETS: [(&str, Rgb565); 4] = [
@@ -162,7 +166,7 @@ impl Md3Scheme {
             success: rgb8(46, 125, 50),
             warning: rgb8(230, 126, 34),
             focus: self.primary,
-            overlay: self.on_primary_container,
+            overlay: rgb8(8, 8, 12),
             knob: self.on_primary,
             is_dark: variant.is_dark(),
             color_mode: liuli_widgets::ColorMode::FullColor,
@@ -225,7 +229,7 @@ fn paint_md3_filled_input(
     let color = if active {
         props.accent
     } else {
-        props.border_color().unwrap_or(props.overlay_color)
+        props.border_color().unwrap_or(props.fg)
     };
     let (in_l, in_r) = sil.bottom_chord_insets(bar_h);
     let w = sil.bounds.w.saturating_sub(in_l.saturating_add(in_r));
@@ -270,6 +274,59 @@ pub const fn filled_input_parts() -> WidgetPartStyle {
     WidgetPartStyle::new().with_painter(Some(&MD3_INPUT_PAINTER))
 }
 
+/// High-contrast MD3 toggle part style across Light & Dark tonal themes.
+#[inline]
+pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+    if variant.is_dark() {
+        WidgetPartStyle::new()
+            .with_track_color(rgb8(136, 134, 144))
+            .with_track_border(rgb8(168, 166, 176), 1)
+            .with_knob_color(rgb8(24, 20, 32))
+            .with_knob_border(rgb8(80, 76, 92), 1)
+    } else {
+        WidgetPartStyle::new()
+            .with_track_color(rgb8(128, 128, 136))
+            .with_track_border(rgb8(102, 102, 110), 1)
+            .with_knob_color(rgb8(255, 255, 255))
+            .with_knob_border(rgb8(116, 116, 124), 1)
+    }
+}
+
+#[inline]
+pub const fn nav_item_parts() -> WidgetPartStyle {
+    WidgetPartStyle::new().with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
+}
+
+const MD3_LIGHT_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::TOGGLE,
+        parts: toggle_parts(ThemeVariant::Light),
+    },
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: nav_item_parts(),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: nav_item_parts(),
+    },
+];
+
+const MD3_DARK_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::TOGGLE,
+        parts: toggle_parts(ThemeVariant::Dark),
+    },
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: nav_item_parts(),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: nav_item_parts(),
+    },
+];
+
 /// MD3 3px content-width pill tab indicator with soft radial ripple.
 #[inline]
 pub const fn tab_parts(scheme: Md3Scheme) -> WidgetPartStyle {
@@ -304,19 +361,37 @@ pub fn theme(seed_rgb: Rgb565, variant: ThemeVariant, font: FontId) -> Theme {
         Theme::LIGHT.with_colors(scheme.to_color_scheme(variant))
     };
     let parts = ComponentParts {
+        rules: if variant.is_dark() {
+            MD3_DARK_RULES
+        } else {
+            MD3_LIGHT_RULES
+        },
         button: pill_button_parts(),
         tab: tab_parts(scheme),
         text_input: filled_input_parts(),
         ..ComponentParts::DEFAULT
     };
-    let t = base
+    let mut t = base
         .with_shape(MD3_SHAPE)
         .with_shadows(false)
         .with_press_depth(false)
+        .with_glass_blur(false)
+        .with_interaction(
+            if variant.is_dark() {
+                InteractionStyle::DARK
+            } else {
+                InteractionStyle::LIGHT
+            }
+            .with_press_surface(PressFeedback::None)
+            .with_press_accent(PressFeedback::None)
+            .with_ink_color(Some(scheme.on_primary_container)),
+        )
         .with_motion(Motion {
             state_ms: 180,
             ..Motion::STANDARD
         })
         .with_parts(parts);
-    with_font_id(t, font)
+    t = with_font_id(t, font);
+    t.source = StyleSource::with_schema("md3::theme", &Theme::TOKENS);
+    t
 }

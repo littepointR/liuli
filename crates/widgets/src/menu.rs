@@ -7,7 +7,7 @@ pub(crate) mod direct;
 use crate::{PageTransition, TransitionRole, TransitionStyle};
 use core::borrow::Borrow;
 use core::num::NonZeroU16;
-use liuli::component::{Component, Demand};
+use liuli::component::{AuxDemand, Component, Demand};
 use liuli::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -406,13 +406,17 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         Change::Unchanged
     }
     pub fn can_back<const D: usize, T>(&self, state: &MenuState<D, T>, focus: Option<Key>) -> bool {
-        let Some(key) = focus else { return false };
-        state.depth > 0
-            && (key == self.back_key()
-                || self.displayed(state).any(|d| {
-                    self.level(state, d)
-                        .is_some_and(|items| items.iter().any(|i| self.item_key(i.id) == key))
-                }))
+        if state.depth == 0 {
+            return false;
+        }
+        let Some(key) = focus else {
+            return true;
+        };
+        key == self.back_key()
+            || self.displayed(state).any(|d| {
+                self.level(state, d)
+                    .is_some_and(|items| items.iter().any(|i| self.item_key(i.id) == key))
+            })
     }
 
     pub fn handle<const D: usize>(
@@ -722,6 +726,11 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
         let list = Demand::LEAF.repeated(rows + 2).enclosed();
         let pane = list.siblings(Demand::LEAF).enclosed();
         pane.repeated(if D > 1 { 2 } else { 1 }).enclosed()
+    };
+    const AUX_DEMAND: AuxDemand = if cfg!(feature = "menu-motion") {
+        AuxDemand::EMPTY.with_layout_extras(1)
+    } else {
+        AuxDemand::EMPTY
     };
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         let Self { menu, state, theme } = self;

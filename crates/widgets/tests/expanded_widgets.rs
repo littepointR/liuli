@@ -2904,3 +2904,316 @@ fn same_composite_controls_operate_across_touch_encoder_keypad_and_single_button
         assert_eq!(app.engine().model().saved, 2);
     }
 }
+
+#[test]
+fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
+    use liuli::component::Component;
+    use liuli_sim::session::AppSession;
+
+    fn demand_of<C: Component>(_: &C) -> liuli::component::AuxDemand {
+        C::AUX_DEMAND
+    }
+
+    // 1. SoftKeyboard narrow (<96px) clamp never panics and layout_size parity matches 2D nav & pointer.
+    let mut ime = ImeState::new(InputMode::ZhPinyin);
+    let mut editor = FixedTextEditor::<64>::new();
+    let f = fonts();
+    let theme = Theme::DARK;
+    assert_eq!(ime.layout_size(), Size::new(320, 160));
+
+    struct NarrowImeModel {
+        ime: ImeState,
+        ed: FixedTextEditor<64>,
+        wiz: u8,
+        cal: CalendarState,
+        spin: SpinBoxState,
+        pin: PinInputState<4>,
+        dur: DurationPickerState,
+        range: RangeSliderState,
+        repeat: WeekdayRepeatState,
+        ipv4: Ipv4InputState,
+        kelvin: i16,
+        dd: DropdownState,
+        menu: MenuState<4>,
+        wiz_actions: u16,
+    }
+    struct NarrowImeApp;
+    impl App for NarrowImeApp {
+        type Model = NarrowImeModel;
+        type Msg = (Key, Option<UiAction>, Option<PointerEvent>);
+        fn on_action(_: &Self::Model, a: UiAction) -> Option<Self::Msg> {
+            Some((a.key, Some(a), None))
+        }
+        fn on_pointer(_: &Self::Model, k: Key, p: PointerEvent) -> Option<Self::Msg> {
+            Some((k, None, Some(p)))
+        }
+        fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+            match msg {
+                (Key(10), Some(act), None) => {
+                    let ev = soft_keyboard_on_action(&mut m.ime, &DEFAULT_PINYIN_DICT, act.kind);
+                    let _ = m.ed.apply_ime(ev);
+                    Change::View
+                }
+                (Key(10), None, Some(_)) => Change::View,
+                (Key(20), Some(act), None) => {
+                    if wizard_steps_on_action(act, 4, &mut m.wiz) {
+                        m.wiz_actions += 1;
+                    }
+                    Change::View
+                }
+                (Key(30), Some(act), None) => {
+                    if m.cal.on_action(act) {
+                        Change::View
+                    } else {
+                        Change::Unchanged
+                    }
+                }
+                (Key(40), Some(act), None) => {
+                    if m.spin.on_action(act) {
+                        Change::View
+                    } else {
+                        Change::Unchanged
+                    }
+                }
+                (Key(50), None, Some(ev)) => {
+                    if m.pin.on_pointer(ev.size, ev) {
+                        Change::View
+                    } else {
+                        Change::Unchanged
+                    }
+                }
+                _ => Change::Unchanged,
+            }
+        }
+        fn view(m: &Self::Model) -> impl Scene {
+            let t = Theme::DARK.with_font(FontId::Display28);
+            layout(
+                Key(1),
+                NodeProps {
+                    layout_dir: Some(LayoutDir::Rtl),
+                    ..NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .bg(t.background)
+                },
+                move |ui| {
+                    ui.column(
+                        Key(2),
+                        NodeProps::new()
+                            .size(Length::Fill(1), Length::Fill(1))
+                            .gap(2),
+                        |col| {
+                            soft_keyboard(col, Key(10), &m.ime, 96, t)?;
+                            wizard_steps(col, Key(20), &["A", "B", "C", "D"], m.wiz, 28, t)?;
+                            calendar(col, Key(30), m.cal, Length::Fill(1), 64, t)?;
+                            spin_box(col, Key(40), m.spin, Length::Fill(1), t)?;
+                            pin_input_sized(col, Key(50), &m.pin, Length::Fill(1), 64, t)?;
+                            date_picker(
+                                col,
+                                Key(60),
+                                DatePickerState::default(),
+                                Length::Px(40),
+                                20,
+                                t,
+                            )?;
+                            time_picker(
+                                col,
+                                Key(61),
+                                TimePickerState::default(),
+                                Length::Px(40),
+                                20,
+                                t,
+                            )?;
+                            duration_picker_sized(col, Key(62), m.dur, Length::Px(40), 20, t)?;
+                            weekday_repeat(col, Key(63), m.repeat, Length::Px(40), t)?;
+                            ipv4_input(col, Key(64), m.ipv4, Length::Px(40), t)?;
+                            color_temp_slider(col, Key(65), m.kelvin, 2700, 6500, t)?;
+                            col.custom(
+                                Key(66),
+                                NodeProps::new().size(Length::Px(40), Length::Px(20)),
+                            )?;
+                            col.custom(
+                                Key(67),
+                                NodeProps::new().size(Length::Px(40), Length::Px(20)),
+                            )?;
+                            range_slider(col, Key(68), m.range, Length::Px(40), t)?;
+                            ticked_slider(col, Key(69), 0..=100, 50, 5, 5, t)
+                        },
+                    )
+                },
+            )
+        }
+        fn paint_model(
+            m: &Self::Model,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            let st = canvas.state;
+            match key.0 {
+                10 => paint_soft_keyboard(&m.ime, &DEFAULT_PINYIN_DICT, props, canvas),
+                30 => paint_calendar(m.cal, props, st, canvas),
+                40 => paint_spin_box(m.spin, props, st, canvas),
+                50 => paint_pin_input(&m.pin, props, st, canvas),
+                60 => paint_date_picker(DatePickerState::default(), props, st, canvas),
+                61 => paint_time_picker(TimePickerState::default(), props, st, canvas),
+                62 => paint_duration_picker(m.dur, props, st, canvas),
+                63 => paint_weekday_repeat(m.repeat, None, props, st, canvas),
+                64 => paint_ipv4_input(m.ipv4, props, st, canvas),
+                66 => paint_horizontal_bar_chart(
+                    &[HBarItem {
+                        label: "X",
+                        value: 50,
+                        color: props.accent,
+                    }],
+                    100,
+                    "%",
+                    props,
+                    canvas,
+                ),
+                67 => paint_vu_meter(70, 100, 85, 8, false, props, canvas),
+                68 => paint_range_slider(m.range, props, st, canvas),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    assert_eq!(DurationPickerState::new(900, 36_000).active_field, 0);
+    assert_eq!(font_min_line_height(FontId::Display28), 30);
+
+    // AUX_DEMAND checks via public component builders & Menu::can_back without focus
+    let spin_c = components::spin_box(Key(2), SpinBoxState::default(), Length::Px(80), Theme::DARK);
+    let _ = demand_of(&spin_c);
+    let dd_d = demand_of(&components::dropdown::<2, &str>(
+        [Key(3), Key(4), Key(5)],
+        10,
+        &["a", "b"],
+        DropdownState::new(0),
+        Theme::DARK,
+    ));
+    assert!(dd_d.overlays >= 1);
+    let mut mc = MenuController::<4>::new();
+    let sub: [MenuItem<'_, u8>; 1] = [MenuItem::action(2, "Leaf", 1u8)];
+    let items: [MenuItem<'_, u8>; 1] = [MenuItem::branch(1, "Sub", &sub)];
+    let menu = Menu::<u8, 1, 160, 24>::new(Key(90), &items, "Back");
+    let _ = demand_of(&menu.component(&mc.state, Theme::DARK));
+    let _ = menu.handle(
+        &mut mc.state,
+        UiAction {
+            key: menu.item_key(1),
+            kind: ActionKind::Activate,
+        },
+        Theme::DARK,
+        InstantMs(0),
+    );
+    assert!(mc.depth() > 0 && menu.can_back(&mc.state, None));
+    assert!(mc.local_back(&menu, None).is_some());
+
+    // Mount NarrowImeApp on narrow 48x360 and ensure SoftKeyboard + Display28 + 40x20 never panic!
+    let mut storage = Storage::new();
+    let app = AppSession::<NarrowImeApp>::with_profile(
+        &mut storage,
+        NarrowImeModel {
+            ime: ImeState::new(InputMode::ZhPinyin),
+            ed: FixedTextEditor::new(),
+            wiz: 0,
+            cal: CalendarState::new(CalendarDate::new(2026, 11, 1)).with_bounds(
+                Some(CalendarDate::new(2026, 11, 10)),
+                Some(CalendarDate::new(2026, 11, 20)),
+            ),
+            spin: SpinBoxState::new(100_000, 0, 200_000, 1).with_digit_cursor(5),
+            pin: PinInputState::new(false),
+            dur: DurationPickerState::default(),
+            range: RangeSliderState::default(),
+            repeat: WeekdayRepeatState::default(),
+            ipv4: Ipv4InputState::default(),
+            kelvin: 4000,
+            dd: DropdownState::new(99),
+            menu: MenuState::default(),
+            wiz_actions: 0,
+        },
+        fonts(),
+        Size::new(48, 360),
+        InstantMs(0),
+        InputProfile::KEYPAD,
+        true,
+    )
+    .unwrap();
+    let _ = (
+        app.engine().model().dd,
+        &app.engine().model().menu,
+        theme,
+        f,
+    );
+    assert!(app.engine().model().ime.layout_size().width > 0);
+    // Calendar with_bounds clamped selected to 2026-11-10
+    assert_eq!(
+        app.engine().model().cal.selected,
+        CalendarDate::new(2026, 11, 10)
+    );
+    // SpinBox 0..=200_000 has max_power_10() == 5 and steps by 100_000
+    assert_eq!(app.engine().model().spin.max_power_10(), 5);
+    assert!(
+        app.engine()
+            .active_tree()
+            .node_by_key(Key(40))
+            .unwrap()
+            .props
+            .segments()
+            >= 6
+    );
+
+    // Calendar 2D nav & swipe month switch
+    let mut cal = app.engine().model().cal;
+    cal.set_rtl(true);
+    assert!(cal.on_action(UiAction {
+        key: Key(30),
+        kind: ActionKind::Nav(NavDir::Down),
+    }));
+    assert_eq!(cal.selected, CalendarDate::new(2026, 11, 17));
+    assert!(cal.on_action(UiAction {
+        key: Key(30),
+        kind: ActionKind::SwipeLeft,
+    }));
+    assert_eq!(cal.view_month, 10);
+
+    // PinInput touch strip at height=64
+    let mut pin = PinInputState::<4>::new(false);
+    let key_w = (160u32 - 2 * 10) / 11;
+    let x_7 = (7 * (key_w + 2) + 4) as i32;
+    assert!(pin.on_pointer(
+        Size::new(160, 64),
+        PointerEvent {
+            phase: PointerPhase::Down,
+            local: Point::new(x_7, 48),
+            delta: Point::zero(),
+            size: Size::new(160, 64),
+        }
+    ));
+    assert_eq!(pin.digits(), &[7]);
+    let x_back = (10 * (key_w + 2) + 4) as i32;
+    assert!(pin.on_pointer(
+        Size::new(160, 64),
+        PointerEvent {
+            phase: PointerPhase::Down,
+            local: Point::new(x_back, 48),
+            delta: Point::zero(),
+            size: Size::new(160, 64),
+        }
+    ));
+    assert!(pin.is_empty());
+
+    // MultiLineState nav_2d (cursor starts at end on line 4)
+    let mut mle = MultiLineState::<64>::from_text("l1\nl2\nl3\nl4\nl5");
+    assert!(mle.apply_nav(NavDir::Up));
+    assert_eq!(mle.cursor_line_col().0, 3);
+    assert!(mle.apply_nav(NavDir::Down));
+    assert_eq!(mle.cursor_line_col().0, 4);
+
+    // FixedTextEditor apply_ime(Done) commits active preedit
+    editor.apply_ime(ImeEvent::Text(TextInput::Compose("ni")));
+    assert!(editor.apply_ime(ImeEvent::Done));
+    assert_eq!(editor.text(), "ni");
+
+    ime.set_layout_size(Size::new(320, 96));
+    assert_eq!(ime.layout_size(), Size::new(320, 96));
+}

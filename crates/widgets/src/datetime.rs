@@ -569,7 +569,11 @@ pub fn date_picker(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = height.max(theme.control_height().min(20));
+    let h = height.max(
+        theme
+            .control_height()
+            .min(crate::font_min_line_height(theme.font()).saturating_add(4)),
+    );
     let cap = if h >= 54 {
         PointerCaptureMode::LockY
     } else {
@@ -595,6 +599,7 @@ pub fn date_picker(
                         .with_pointer_capture(cap)
                         .with_segments(3),
                 )
+                .active_segment(Some(state.active_field.min(2)))
                 .state_motion(theme.motion.state(MotionState::Value, None))
         },
     )?;
@@ -622,9 +627,6 @@ pub fn paint_date_picker(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    if sz.width < 60 || sz.height < 14 {
-        return Ok(());
-    }
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
@@ -633,6 +635,26 @@ pub fn paint_date_picker(
     } else {
         props.border_color().unwrap_or(props.fg)
     };
+    if sz.width < 60 || sz.height < 14 {
+        if sz.width >= 8 && sz.height >= 8 {
+            canvas.body_surface(Some(bg), Some(border), 1)?;
+            if sz.width >= 20 && sz.height >= 12 {
+                let mut iso = [0u8; 10];
+                let s = state.date.format_iso(&mut iso);
+                let lh = canvas.line_height(props.font()).min(sz.height);
+                let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+                canvas.text_ellipsis(
+                    Rect::new(2, ty, sz.width.saturating_sub(4), lh),
+                    s,
+                    props.fg,
+                    props.font(),
+                    TextAlign::Center,
+                    EllipsisMode::End,
+                )?;
+            }
+        }
+        return Ok(());
+    }
     canvas.body_surface(
         Some(bg),
         Some(border),
@@ -829,6 +851,7 @@ pub struct CalendarState {
     pub max: Option<CalendarDate>,
     pub monday_first: bool,
     pub weekday_labels: Option<[&'static str; 7]>,
+    rtl: bool,
     pointer_active: bool,
     rev: u32,
 }
@@ -851,9 +874,21 @@ impl CalendarState {
             max: None,
             monday_first: true,
             weekday_labels: None,
+            rtl: false,
             pointer_active: false,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
+    #[inline]
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
     }
 
     #[inline]
@@ -876,6 +911,17 @@ impl CalendarState {
     ) -> Self {
         self.min = min;
         self.max = max;
+        let sel = match min {
+            Some(lo) if self.selected.to_days() < lo.to_days() => lo,
+            _ => self.selected,
+        };
+        let sel = match max {
+            Some(hi) if sel.to_days() > hi.to_days() => hi,
+            _ => sel,
+        };
+        self.selected = sel;
+        self.view_year = sel.year;
+        self.view_month = sel.month;
         self
     }
 
@@ -920,8 +966,30 @@ impl CalendarState {
     pub fn on_action(&mut self, action: UiAction) -> bool {
         let delta = match action.kind {
             ActionKind::Adjust(d) => i32::from(d),
-            ActionKind::SwipeLeft => -1,
-            ActionKind::SwipeRight => 1,
+            ActionKind::Nav(NavDir::Up) => -7,
+            ActionKind::Nav(NavDir::Down) => 7,
+            ActionKind::Nav(NavDir::Left) => {
+                if self.rtl {
+                    1
+                } else {
+                    -1
+                }
+            }
+            ActionKind::Nav(NavDir::Right) => {
+                if self.rtl {
+                    -1
+                } else {
+                    1
+                }
+            }
+            ActionKind::SwipeLeft => {
+                self.shift_month(if self.rtl { -1 } else { 1 });
+                return true;
+            }
+            ActionKind::SwipeRight => {
+                self.shift_month(if self.rtl { 1 } else { -1 });
+                return true;
+            }
             _ => return false,
         };
         let next = self.selected.add_days(delta);
@@ -939,7 +1007,8 @@ impl CalendarState {
                 let was_down = self.pointer_active;
                 self.pointer_active = false;
                 if event.delta.x.abs() >= 18 && event.delta.x.abs() > event.delta.y.abs() {
-                    self.shift_month(if event.delta.x < 0 { 1 } else { -1 });
+                    let forward = (event.delta.x < 0) ^ self.rtl;
+                    self.shift_month(if forward { 1 } else { -1 });
                     return true;
                 }
                 if was_down {
@@ -964,11 +1033,11 @@ impl CalendarState {
         };
         if event.local.y < header_h {
             if event.local.x < header_h + 8 {
-                self.shift_month(-1);
+                self.shift_month(if self.rtl { 1 } else { -1 });
                 return true;
             }
             if event.local.x >= (size.width as i32) - (header_h + 8) {
-                self.shift_month(1);
+                self.shift_month(if self.rtl { -1 } else { 1 });
                 return true;
             }
             return false;
@@ -985,7 +1054,8 @@ impl CalendarState {
         let cell_w = (size.width / 7).max(6) as i32;
         let left_pad = ((size.width.saturating_sub((cell_w as u32) * 7)) / 2) as i32;
         let cell_h = ((size.height as i32 - grid_y0) / 6).max(6);
-        let col = ((event.local.x - left_pad).max(0) / cell_w).clamp(0, 6);
+        let vis_col = ((event.local.x - left_pad).max(0) / cell_w).clamp(0, 6);
+        let col = if self.rtl { 6 - vis_col } else { vis_col };
         let row = ((event.local.y - grid_y0) / cell_h).clamp(0, 5);
         let slot = row * 7 + col;
 
@@ -1030,7 +1100,7 @@ pub fn calendar(
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
                 .font(theme.typography.caption)
-                .input(InputSpec::SCRUB_X)
+                .input(InputSpec::SCRUB_X.with_editable(true).with_nav_2d(true))
         },
     )?;
     ui.set_custom_rev(key, state.revision())
@@ -1043,9 +1113,6 @@ pub fn paint_calendar(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    if sz.width < 56 || sz.height < 50 {
-        return Ok(());
-    }
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
@@ -1054,6 +1121,37 @@ pub fn paint_calendar(
     } else {
         props.border_color().unwrap_or(props.fg)
     };
+    if sz.width < 56 || sz.height < 50 {
+        if sz.width >= 8 && sz.height >= 8 {
+            canvas.rounded_rect(
+                Rect::new(0, 0, sz.width, sz.height),
+                bg,
+                props.radius,
+                Some(border),
+                1,
+            )?;
+            if sz.width >= 20 && sz.height >= 12 {
+                let mut ym_buf = [0u8; 8];
+                let mut pos = 0usize;
+                push_u32_dec(&mut ym_buf, &mut pos, u32::from(state.view_year), 4);
+                push_bytes(&mut ym_buf, &mut pos, b"-");
+                push_u32_dec(&mut ym_buf, &mut pos, u32::from(state.view_month), 2);
+                let ym_str = core::str::from_utf8(&ym_buf[..pos]).unwrap_or("2026-01");
+                let lh = canvas.line_height(props.font()).min(sz.height);
+                let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+                canvas.text_ellipsis(
+                    Rect::new(2, ty, sz.width.saturating_sub(4), lh),
+                    ym_str,
+                    props.fg,
+                    props.font(),
+                    TextAlign::Center,
+                    EllipsisMode::End,
+                )?;
+            }
+        }
+        return Ok(());
+    }
+    let rtl = props.is_rtl();
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
         bg,
@@ -1130,9 +1228,10 @@ pub fn paint_calendar(
     if weekday_h > 0 {
         let wty = header_h as i32 + ((weekday_h.saturating_sub(small_lh)) / 2) as i32;
         for (c, &lbl) in hdrs.iter().enumerate() {
+            let vis_c = if rtl { 6 - c } else { c };
             canvas.text(
                 Rect::new(
-                    left_pad + (c as i32) * (cell_w as i32),
+                    left_pad + (vis_c as i32) * (cell_w as i32),
                     wty,
                     cell_w,
                     small_lh.min(weekday_h),
@@ -1164,7 +1263,8 @@ pub fn paint_calendar(
     for d in 1..=dim {
         let slot = lead + d - 1;
         let r = slot / 7;
-        let c = slot % 7;
+        let raw_c = slot % 7;
+        let c = if rtl { 6 - raw_c } else { raw_c };
         if r >= 6 {
             break;
         }
@@ -1519,12 +1619,17 @@ pub fn time_picker(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = height.max(theme.control_height().min(20));
+    let h = height.max(
+        theme
+            .control_height()
+            .min(crate::font_min_line_height(theme.font()).saturating_add(4)),
+    );
     let cap = if h >= 54 {
         PointerCaptureMode::LockY
     } else {
         PointerCaptureMode::LockX
     };
+    let fc = state.field_count();
     ui.custom(
         key,
         NodeProps {
@@ -1543,14 +1648,15 @@ pub fn time_picker(
                 .input(
                     InputSpec::WHEEL_Y
                         .with_pointer_capture(cap)
-                        .with_segments(state.field_count()),
+                        .with_segments(fc),
                 )
+                .active_segment(Some(state.active_field.min(fc.saturating_sub(1))))
                 .state_motion(theme.motion.state(MotionState::Value, None))
         },
     )?;
     ui.set_custom_rev(key, state.revision())?;
     #[cfg(feature = "widget-behaviors")]
-    for ch in 0..state.field_count() {
+    for ch in 0..fc {
         let (target, ring, imm) = state.col_target_and_ring(usize::from(ch));
         ui.set_custom_target(key, ch, target, ring, imm)?;
     }
@@ -1564,9 +1670,6 @@ pub fn paint_time_picker(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    if sz.width < 48 || sz.height < 14 {
-        return Ok(());
-    }
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
@@ -1575,6 +1678,30 @@ pub fn paint_time_picker(
     } else {
         props.border_color().unwrap_or(props.fg)
     };
+    if sz.width < 48 || sz.height < 14 {
+        if sz.width >= 8 && sz.height >= 8 {
+            canvas.body_surface(Some(bg), Some(border), 1)?;
+            if sz.width >= 20 && sz.height >= 12 {
+                let mut hm_buf = [0u8; 6];
+                let mut pos = 0usize;
+                push_u32_dec(&mut hm_buf, &mut pos, u32::from(state.time.hour), 2);
+                push_bytes(&mut hm_buf, &mut pos, b":");
+                push_u32_dec(&mut hm_buf, &mut pos, u32::from(state.time.minute), 2);
+                let s = core::str::from_utf8(&hm_buf[..pos]).unwrap_or("00:00");
+                let lh = canvas.line_height(props.font()).min(sz.height);
+                let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+                canvas.text_ellipsis(
+                    Rect::new(2, ty, sz.width.saturating_sub(4), lh),
+                    s,
+                    props.fg,
+                    props.font(),
+                    TextAlign::Center,
+                    EllipsisMode::End,
+                )?;
+            }
+        }
+        return Ok(());
+    }
     canvas.body_surface(
         Some(bg),
         Some(border),
@@ -1808,7 +1935,7 @@ impl DurationPickerState {
         Self {
             total_seconds: clamped,
             max_seconds,
-            active_field: 1,
+            active_field: 0,
             pointer_active: false,
             wheels: [ColWheel::ZERO; 3],
             rev: 1,
@@ -2041,7 +2168,11 @@ pub fn duration_picker_sized(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = height.max(theme.control_height().min(20));
+    let h = height.max(
+        theme
+            .control_height()
+            .min(crate::font_min_line_height(theme.font()).saturating_add(4)),
+    );
     let cap = if h >= 54 {
         PointerCaptureMode::LockY
     } else {
@@ -2067,6 +2198,7 @@ pub fn duration_picker_sized(
                         .with_pointer_capture(cap)
                         .with_segments(3),
                 )
+                .active_segment(Some(state.active_field.min(2)))
                 .state_motion(theme.motion.state(MotionState::Value, None))
         },
     )?;
@@ -2086,9 +2218,6 @@ pub fn paint_duration_picker(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    if sz.width < 48 || sz.height < 14 {
-        return Ok(());
-    }
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
@@ -2097,6 +2226,32 @@ pub fn paint_duration_picker(
     } else {
         props.border_color().unwrap_or(props.fg)
     };
+    if sz.width < 48 || sz.height < 14 {
+        if sz.width >= 8 && sz.height >= 8 {
+            canvas.body_surface(Some(bg), Some(border), 1)?;
+            if sz.width >= 20 && sz.height >= 12 {
+                let hours = (state.total_seconds / 3600).min(99);
+                let mins = (state.total_seconds % 3600) / 60;
+                let mut hm_buf = [0u8; 6];
+                let mut pos = 0usize;
+                push_u32_dec(&mut hm_buf, &mut pos, hours, 2);
+                push_bytes(&mut hm_buf, &mut pos, b":");
+                push_u32_dec(&mut hm_buf, &mut pos, mins, 2);
+                let s = core::str::from_utf8(&hm_buf[..pos]).unwrap_or("00:00");
+                let lh = canvas.line_height(props.font()).min(sz.height);
+                let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+                canvas.text_ellipsis(
+                    Rect::new(2, ty, sz.width.saturating_sub(4), lh),
+                    s,
+                    props.fg,
+                    props.font(),
+                    TextAlign::Center,
+                    EllipsisMode::End,
+                )?;
+            }
+        }
+        return Ok(());
+    }
     canvas.body_surface(
         Some(bg),
         Some(border),
@@ -2318,6 +2473,7 @@ pub struct WeekdayRepeatState {
     pub mask: WeekdayRepeat,
     pub cursor: u8,
     pub labels: Option<[&'static str; 7]>,
+    rtl: bool,
     pointer_active: bool,
     drag_paint: Option<bool>,
     last_drag_day: u8,
@@ -2344,11 +2500,23 @@ impl WeekdayRepeatState {
             mask,
             cursor: 0,
             labels: None,
+            rtl: false,
             pointer_active: false,
             drag_paint: None,
             last_drag_day: u8::MAX,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
+    #[inline]
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
     }
 
     #[inline]
@@ -2385,12 +2553,14 @@ impl WeekdayRepeatState {
                 true
             }
             ActionKind::SwipeLeft => {
-                self.cursor = (i32::from(self.cursor) - 1).rem_euclid(7) as u8;
+                let d = if self.rtl { 1 } else { -1 };
+                self.cursor = (i32::from(self.cursor) + d).rem_euclid(7) as u8;
                 self.rev = self.rev.wrapping_add(1).max(1);
                 true
             }
             ActionKind::SwipeRight => {
-                self.cursor = (self.cursor + 1) % 7;
+                let d = if self.rtl { -1 } else { 1 };
+                self.cursor = (i32::from(self.cursor) + d).rem_euclid(7) as u8;
                 self.rev = self.rev.wrapping_add(1).max(1);
                 true
             }
@@ -2406,6 +2576,7 @@ impl WeekdayRepeatState {
         let (cell_w, gap) = weekday_cell_layout(size.width);
         let stride = cell_w + gap;
         let total_w = cell_w * 7 + gap * 6;
+        let rtl = self.rtl;
         let day_strict = |x: i32| -> Option<u8> {
             if x < 0 || (x as u32) >= total_w {
                 return None;
@@ -2414,14 +2585,15 @@ impl WeekdayRepeatState {
             let idx = lx / stride;
             let off = lx % stride;
             if idx < 7 && off < cell_w {
-                Some(idx as u8)
+                Some(if rtl { 6 - idx as u8 } else { idx as u8 })
             } else {
                 None
             }
         };
         let day_drag = |x: i32| -> u8 {
             let clamped = x.clamp(0, total_w.saturating_sub(1) as i32) as u32;
-            (clamped / stride).min(6) as u8
+            let raw = (clamped / stride).min(6) as u8;
+            if rtl { 6 - raw } else { raw }
         };
         match event.phase {
             PointerPhase::Cancel => {
@@ -2503,7 +2675,8 @@ pub fn weekday_repeat(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().clamp(16, 32);
+    let min_h = crate::font_min_line_height(theme.typography.caption).saturating_add(4);
+    let h = theme.control_height().clamp(min_h, 38);
     ui.custom(
         key,
         NodeProps {
@@ -2520,6 +2693,8 @@ pub fn weekday_repeat(
                 .radius(theme.shape.radius_md)
                 .font(theme.typography.caption)
                 .input(InputSpec::SCRUB_X.with_segments(7))
+                .active_segment(Some(state.cursor.min(6)))
+                .stay_editing_on_activate(true)
         },
     )?;
     ui.set_custom_rev(key, state.revision())
@@ -2534,19 +2709,30 @@ pub fn paint_weekday_repeat(
 ) -> Result<(), BuildError> {
     const EN_DAYS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
     let sz = canvas.size();
-    if sz.width < 42 || sz.height < 12 {
-        return Ok(());
-    }
-    let (cell_w, gap) = weekday_cell_layout(sz.width);
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
+    if sz.width < 42 || sz.height < 12 {
+        if sz.width >= 8 && sz.height >= 8 {
+            canvas.rounded_rect(
+                Rect::new(0, 0, sz.width, sz.height),
+                bg,
+                props.radius.min(6),
+                Some(props.border_color().unwrap_or(props.fg)),
+                1,
+            )?;
+        }
+        return Ok(());
+    }
+    let rtl = props.is_rtl();
+    let (cell_w, gap) = weekday_cell_layout(sz.width);
     let days = labels.or(state.labels).unwrap_or(EN_DAYS);
     let lh = canvas.line_height(props.font()).min(sz.height);
     let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
 
     for (i, lbl) in days.iter().enumerate() {
-        let x = (i as i32) * ((cell_w + gap) as i32);
+        let vis_idx = if rtl { 6 - i } else { i };
+        let x = (vis_idx as i32) * ((cell_w + gap) as i32);
         let active = state.mask.has(i as u8);
         let focused =
             (paint_state.focused || paint_state.editing) && usize::from(state.cursor) == i;

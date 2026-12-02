@@ -660,7 +660,9 @@ fn flush_rgb565_band_paged<B: DisplayCmdBus>(
             for yy in row_lo..row_hi {
                 let gy = py0 + yy;
                 let ry = gy - (vis.y as usize) + skip_y;
-                let row_base = ry.saturating_mul(src_stride).saturating_add(skip_x + col_off);
+                let row_base = ry
+                    .saturating_mul(src_stride)
+                    .saturating_add(skip_x + col_off);
                 let bit = 1u8 << yy;
                 for (dx, dst) in slice.iter_mut().enumerate() {
                     if let Some(&word) = pixels.get(row_base + dx)
@@ -1293,8 +1295,7 @@ impl<B: DisplayCmdBus> Ssd1680<B> {
             return Ok(());
         }
         let x_start_byte = (rect.x.max(0) as u16) / 8;
-        let x_end_byte =
-            (((rect.x.max(0) as u32 + rect.w).saturating_sub(1)) / 8) as u16;
+        let x_end_byte = (((rect.x.max(0) as u32 + rect.w).saturating_sub(1)) / 8) as u16;
         let x_end_byte = x_end_byte.max(x_start_byte);
         let y0 = rect.y.max(0) as u16;
         let y1 = y0.saturating_add(rect.h.saturating_sub(1).min(u32::from(u16::MAX)) as u16);

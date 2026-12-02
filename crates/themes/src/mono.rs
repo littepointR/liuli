@@ -3,6 +3,7 @@
 //! highlight bars, dual-edge asymmetric spring cursors, and inward press squeeze.
 
 use crate::{ThemeVariant, with_font_id};
+use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
 use liuli_widgets::{
     ColorScheme, ComponentParts, Density, EffectsConfig, ElevationLevel, ElevationScale,
@@ -18,40 +19,7 @@ pub const MONO_DENSITY: Density = Density::MONO_COMPACT;
 pub const MONO_ELEVATIONS_DARK: ElevationScale = ElevationScale::MONO_DARK;
 pub const MONO_ELEVATIONS_LIGHT: ElevationScale = ElevationScale::MONO_LIGHT;
 
-fn paint_mono_reticle_input(
-    part: PaintPart,
-    props: &StoredProps,
-    canvas: &mut WidgetCanvas<'_>,
-) -> Result<PaintOverride, BuildError> {
-    if part.role != WidgetPart::Foreground {
-        return Ok(PaintOverride::Default);
-    }
-    let sil = canvas.body_silhouette();
-    if sil.bounds.w < 10 || sil.bounds.h < 10 {
-        return Ok(PaintOverride::Default);
-    }
-    let fg = props.accent;
-    let active = canvas.state.focused || canvas.state.editing || canvas.state.checked;
-    let bw = if canvas.state.editing { 2 } else { 1 };
-    canvas.stroke_rounded_rect(sil.bounds, fg, bw, (sil.radius.min(255) as u8).min(2))?;
-    if active {
-        // Sharp corner reticle ticks inside the focused field.
-        let tick = sil.bounds.w.min(sil.bounds.h).min(12) / 3;
-        if tick >= 2 {
-            let x0 = sil.bounds.x + 2;
-            let y0 = sil.bounds.y + 2;
-            let x1 = sil.bounds.right64() as i32 - 3;
-            let y1 = sil.bounds.bottom64() as i32 - 3;
-            canvas.fill(Rect::new(x0, y0, tick, 1), fg)?;
-            canvas.fill(Rect::new(x0, y0, 1, tick), fg)?;
-            canvas.fill(Rect::new(x1 - tick as i32 + 1, y1, tick, 1), fg)?;
-            canvas.fill(Rect::new(x1, y1 - tick as i32 + 1, 1, tick), fg)?;
-        }
-    }
-    Ok(PaintOverride::Default)
-}
-
-pub static MONO_INPUT_PAINTER: PartPainter = PartPainter(paint_mono_reticle_input);
+pub use liuli_widgets::tokens::MONO_INPUT_PAINTER;
 
 /// Technical reticle frame part style for 1-bit monochrome text/numeric inputs.
 #[inline]
@@ -107,7 +75,7 @@ const fn build_compact_mono_theme(dark: bool) -> Theme {
         MONO_ELEVATIONS_LIGHT
     };
     Theme::from_parts_and_components(
-        base.source,
+        StyleSource::with_schema("mono::theme", &Theme::TOKENS),
         ThemePreset::Industrial,
         base.colors,
         MONO_DENSITY,
@@ -151,7 +119,7 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     } else {
         Theme::MONO_COMPACT_LIGHT
     };
-    let t = base
+    let mut t = base
         .with_density(MONO_DENSITY)
         .with_shape(MONO_SHAPE)
         .with_elevations(if dark {
@@ -163,7 +131,9 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         .with_effects(EffectsConfig::MONO)
         .with_motion(Motion::MONO)
         .with_parts(ComponentParts::mono_const(dark));
-    with_font_id(t, font)
+    t = with_font_id(t, font);
+    t.source = StyleSource::with_schema("mono::theme", &Theme::TOKENS);
+    t
 }
 
 /// Helper constructor exposing `ElevationLevel` table reference for monochrome panels.

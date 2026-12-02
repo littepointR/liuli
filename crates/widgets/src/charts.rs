@@ -690,7 +690,7 @@ pub fn paint_horizontal_bar_chart(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    if items.is_empty() || max_val <= 0 || sz.width < 48 || sz.height < 20 {
+    if items.is_empty() || max_val <= 0 || sz.width < 24 || sz.height < 12 {
         return Ok(());
     }
     let bg = props
@@ -699,27 +699,35 @@ pub fn paint_horizontal_bar_chart(
     canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
 
     let is_mono = canvas.is_monochrome();
-    let pad = 6i32;
+    let narrow = sz.width < 96;
+    let pad = if narrow { 2i32 } else { 6i32 };
     let inner_h = sz.height.saturating_sub((pad * 2) as u32);
     let row_h = (inner_h / (items.len() as u32)).max(10);
-    let label_w = (sz.width / 4).clamp(32, 72);
-    let val_w = 38u32;
-    let bar_x = pad + label_w as i32 + 4;
-    let max_bar_w = sz
-        .width
-        .saturating_sub((pad * 2) as u32 + label_w + val_w + 8)
-        .max(8);
+    let show_val = sz.width >= 72;
+    let val_w = if show_val { 38u32 } else { 0u32 };
+    let gap = if narrow { 2u32 } else { 4u32 };
+    let label_w = if narrow {
+        (sz.width / 3).clamp(10, 72)
+    } else {
+        (sz.width / 4).clamp(32, 72)
+    };
+    let bar_x = pad + label_w as i32 + gap as i32;
+    let overhead = (pad as u32) * 2 + label_w + val_w + gap * (1 + u32::from(show_val));
+    let max_bar_w = sz.width.saturating_sub(overhead).max(6);
 
     for (i, item) in items.iter().enumerate() {
         let ry = pad + (i as i32) * (row_h as i32);
-        let bh = row_h.saturating_sub(4).clamp(5, 14);
+        let bh = row_h
+            .saturating_sub(if row_h <= 12 { 2 } else { 4 })
+            .clamp(4, 14);
         let by = ry + ((row_h.saturating_sub(bh)) / 2) as i32;
-        canvas.text(
+        canvas.text_ellipsis(
             Rect::new(pad, ry, label_w, row_h),
             item.label,
             props.fg,
             FontId::Small12,
             TextAlign::Start,
+            EllipsisMode::End,
         )?;
         let bw = (((item.value.clamp(0, max_val) as u32) * max_bar_w.min(u16::MAX as u32))
             / (max_val as u32))
@@ -743,15 +751,18 @@ pub fn paint_horizontal_bar_chart(
         } else {
             canvas.rounded_rect(fill_r, col, 2, None, 0)?;
         }
-        let mut vb = [0u8; 10];
-        let vs = format_fixed_decimal(&mut vb, i32::from(item.value), 0, "", unit);
-        canvas.text(
-            Rect::new((sz.width as i32) - pad - (val_w as i32), ry, val_w, row_h),
-            vs,
-            props.fg,
-            FontId::Small12,
-            TextAlign::End,
-        )?;
+        if show_val {
+            let mut vb = [0u8; 10];
+            let vs = format_fixed_decimal(&mut vb, i32::from(item.value), 0, "", unit);
+            canvas.text_ellipsis(
+                Rect::new((sz.width as i32) - pad - (val_w as i32), ry, val_w, row_h),
+                vs,
+                props.fg,
+                FontId::Small12,
+                TextAlign::End,
+                EllipsisMode::End,
+            )?;
+        }
     }
     Ok(())
 }
@@ -1020,12 +1031,15 @@ pub fn paint_segmented_arc_gauge(
     }
 
     if !label.is_empty() {
-        canvas.text(
-            Rect::new(cx - i32::from(rad), cy - 8, u32::from(rad) * 2, 16),
+        let lh = canvas.line_height(props.font()).min(sz.height).max(8);
+        let ly = cy - (lh as i32) / 2;
+        canvas.text_ellipsis(
+            Rect::new(cx - i32::from(rad), ly, u32::from(rad) * 2, lh),
             label,
             props.fg,
             props.font(),
             TextAlign::Center,
+            EllipsisMode::End,
         )?;
     }
     Ok(())
@@ -1204,13 +1218,23 @@ pub fn paint_vu_meter(
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     let is_mono = canvas.is_monochrome();
     let pad = 2i32;
-    let gap = 2i32;
-    let lit_count = ((u32::from(level.min(max_level)) * u32::from(count)
+    let avail = if vertical {
+        sz.height.saturating_sub((pad * 2) as u32)
+    } else {
+        sz.width.saturating_sub((pad * 2) as u32)
+    };
+    let eff_count = ((avail + 1) / 3).clamp(1, u32::from(count)) as u8;
+    let gap = if avail < u32::from(eff_count) * 4 {
+        1i32
+    } else {
+        2i32
+    };
+    let lit_count = ((u32::from(level.min(max_level)) * u32::from(eff_count)
         + u32::from(max_level) / 2)
         / u32::from(max_level)) as u8;
     let peak_idx = if peak > 0 {
         Some(
-            (((u32::from(peak.min(max_level)) * u32::from(count)) / u32::from(max_level))
+            (((u32::from(peak.min(max_level)) * u32::from(eff_count)) / u32::from(max_level))
                 .saturating_sub(1)) as u8,
         )
     } else {
@@ -1218,17 +1242,18 @@ pub fn paint_vu_meter(
     };
 
     if vertical {
-        let seg_h = ((sz.height as i32 - pad * 2 - gap * (i32::from(count) - 1)) / i32::from(count))
-            .max(2) as u32;
+        let seg_h = ((sz.height as i32 - pad * 2 - gap * (i32::from(eff_count) - 1))
+            / i32::from(eff_count))
+        .max(2) as u32;
         let seg_w = sz.width.saturating_sub((pad * 2) as u32);
-        for i in 0..count {
+        for i in 0..eff_count {
             let y = sz.height as i32 - pad - (i32::from(i) + 1) * (seg_h as i32 + gap) + gap;
             let lit = i < lit_count || peak_idx == Some(i);
             paint_vu_cell(
                 canvas,
                 Rect::new(pad, y, seg_w, seg_h),
                 i,
-                count,
+                eff_count,
                 lit,
                 is_mono,
                 bg,
@@ -1236,17 +1261,18 @@ pub fn paint_vu_meter(
             )?;
         }
     } else {
-        let seg_w = ((sz.width as i32 - pad * 2 - gap * (i32::from(count) - 1)) / i32::from(count))
-            .max(2) as u32;
+        let seg_w = ((sz.width as i32 - pad * 2 - gap * (i32::from(eff_count) - 1))
+            / i32::from(eff_count))
+        .max(2) as u32;
         let seg_h = sz.height.saturating_sub((pad * 2) as u32);
-        for i in 0..count {
+        for i in 0..eff_count {
             let x = pad + i32::from(i) * (seg_w as i32 + gap);
             let lit = i < lit_count || peak_idx == Some(i);
             paint_vu_cell(
                 canvas,
                 Rect::new(x, pad, seg_w, seg_h),
                 i,
-                count,
+                eff_count,
                 lit,
                 is_mono,
                 bg,

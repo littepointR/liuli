@@ -340,6 +340,7 @@ impl Animation for Marquee {
     }
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn measure_marquee_label(
     props: &StoredProps,
     _metrics: PartMetrics,
@@ -364,6 +365,7 @@ fn measure_marquee_label(
     Size::new(content_w, lh.saturating_add(pad_v).min(available.height))
 }
 
+#[cfg(feature = "widget-behaviors")]
 static MARQUEE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: Some(measure_marquee_label),
     layout: None,
@@ -371,6 +373,7 @@ static MARQUEE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
+#[cfg(feature = "widget-behaviors")]
 static MARQUEE_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&MARQUEE_BEHAVIOR);
 
 /// Declare a single-line custom marquee label backed by `NodeKind::Custom`.
@@ -382,6 +385,10 @@ pub fn marquee_label(
     marquee: &Marquee,
 ) -> Result<(), BuildError> {
     props.max_lines = 1;
+    if marquee.is_reduced_motion() {
+        props = props.reduced_motion(true);
+    }
+    #[cfg(feature = "widget-behaviors")]
     if props.geometry.is_none() {
         props.geometry = Some(&MARQUEE_GEOMETRY);
     }
@@ -436,7 +443,7 @@ pub fn paint_marquee_label(
         .size
         .width;
     let overflow = full_w.saturating_sub(inner_w);
-    let reduced = marquee.is_reduced_motion() || props.min != 0;
+    let reduced = marquee.is_reduced_motion() || props.reduced_motion();
     let active = !reduced
         && (marquee.is_active()
             || (matches!(marquee.mode, MarqueeMode::OnFocus)
@@ -448,6 +455,17 @@ pub fn paint_marquee_label(
 
     let off = marquee.sample_offset(overflow);
     let len_u16 = txt.len().min(u16::MAX as usize) as u16;
+    let rtl = props.is_rtl();
+    let draw_x = if rtl {
+        i32::from(pad.left) - (overflow as i32) + off
+    } else {
+        i32::from(pad.left) - off
+    };
+    let draw_align = if rtl {
+        TextAlign::End
+    } else {
+        TextAlign::Start
+    };
     canvas.push_clip(Rect::new(
         i32::from(pad.left),
         i32::from(pad.top),
@@ -455,13 +473,13 @@ pub fn paint_marquee_label(
         inner_h,
     ));
     let res = canvas.line_text_styled(
-        Point::new(i32::from(pad.left) - off, ty),
+        Point::new(draw_x, ty),
         0,
         len_u16,
         font,
         props.fg,
         full_w.max(inner_w),
-        TextAlign::Start,
+        draw_align,
         EllipsisMode::None,
         props.text_style().with_wrap(WrapMode::None),
         props.letter_spacing,

@@ -243,16 +243,28 @@ impl<'a, Id: Copy + Eq, M> Tabs<'a, Id, M> {
 }
 
 fn bar_props(t: &Theme) -> NodeProps {
-    NodeProps {
+    let tab_parts = t.parts.resolve(crate::WidgetClass::TAB);
+    let is_fill = tab_parts.indicator_layout().shape == IndicatorShape::Fill;
+    let bg = if is_fill {
+        tab_parts.track_color().or(Some(t.surface_alt))
+    } else {
+        Some(t.surface)
+    };
+    let mut props = NodeProps {
         scroll: Some(t.scroll_policy(ScrollPolicy::FREE)),
         width: Length::Fill(1),
         height: Length::Content,
-        gap: t.spacing(),
-        bg: Some(t.surface),
+        gap: if is_fill { 2 } else { t.spacing() },
+        bg,
         radius: t.radius(),
         style_source: t.source.declared().with_variant("tab-bar"),
         ..NodeProps::new()
+    };
+    if is_fill {
+        let inset = tab_parts.indicator_inset().unwrap_or(2);
+        props.padding = EdgeInsets::all(u16::from(inset));
     }
+    props
 }
 fn tab_item(
     ui: &mut Children<'_, '_>,
@@ -264,8 +276,37 @@ fn tab_item(
 ) -> Result<(), BuildError> {
     let checked = key == selected;
     let tab_parts = t.parts.resolve(crate::WidgetClass::TAB);
-    let is_invert = tab_parts.indicator_layout().shape == IndicatorShape::Invert;
+    let ind_shape = tab_parts.indicator_layout().shape;
+    let is_invert = ind_shape == IndicatorShape::Invert;
+    let is_fill = ind_shape == IndicatorShape::Fill;
     let checked_motion = t.motion.state(MotionState::Checked, None);
+    let fg = if is_fill {
+        if checked {
+            let ind_bg = tab_parts.indicator_color().unwrap_or(t.accent);
+            crate::canvas_ext::contrast_text_on(ind_bg, t.text, t.on_accent)
+        } else {
+            let track_bg = tab_parts.track_color().unwrap_or(t.surface_alt);
+            let preferred = crate::canvas_ext::contrast_text_on(track_bg, t.text_muted, t.text);
+            if crate::tokens::contrast_ratio_x10(track_bg, preferred) >= 45 {
+                preferred
+            } else {
+                crate::canvas_ext::contrast_text_on(
+                    track_bg,
+                    crate::rgb8(0, 0, 0),
+                    crate::rgb8(255, 255, 255),
+                )
+            }
+        }
+    } else if checked && !is_invert {
+        let surface_bg = t.surface;
+        if crate::tokens::contrast_ratio_x10(surface_bg, t.accent) >= 45 {
+            t.accent
+        } else {
+            crate::canvas_ext::contrast_text_on(surface_bg, t.text, t.accent)
+        }
+    } else {
+        t.text
+    };
     let mut props = NodeProps {
         parts: tab_parts,
         width: Length::Content,
@@ -278,11 +319,7 @@ fn tab_item(
         ellipsis: EllipsisMode::End,
         focusable: true,
         clickable: true,
-        fg: if checked && !is_invert {
-            t.accent
-        } else {
-            t.text
-        },
+        fg,
         accent: t.accent,
         overlay_color: t.border,
         align_cross: Align::Center,
@@ -321,7 +358,8 @@ pub fn tab_strip(
     t: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let t = t.borrow();
-    ui.tab_bar(key, layout, bar_props(t), |bar| {
+    let props = bar_props(t).focus_scope(TabsPolicy::DEFAULT.bar_focus_scope());
+    ui.tab_bar(key, layout, props, |bar| {
         for &(id, title) in items {
             tab_item(bar, id, title, IconKind::None, selected, t)?;
         }

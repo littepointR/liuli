@@ -6,7 +6,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
-liuli = { workspace = true }
+liuli = { workspace = true, default-features = false }
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing", "misc-fixed"] }
@@ -22,6 +22,7 @@ mono = ["menu", "liuli/mono"]
 flow-motion = ["mono"]
 flow-elevation = ["menu"]
 scene-planner = ["liuli/scene-planner"]
-surfaces = ["liuli/surfaces"]
-mono-design-system = ["widget-behaviors", "liuli/mono-design-system", "menu-motion", "mono"]
+interactive-overlays = ["widget-behaviors", "liuli/overlays", "liuli/part-painters", "liuli/interactions", "liuli/layout-plus", "liuli/scroll-coord"]
+surfaces = ["interactive-overlays", "liuli/surfaces"]
+mono-design-system = ["interactive-overlays", "menu-motion", "mono"]
 design-system = ["mono-design-system", "surfaces"]

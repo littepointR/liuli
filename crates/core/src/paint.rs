@@ -1307,7 +1307,10 @@ impl SceneResources for RetainedTree {
                 continue;
             }
             let (vp_rect, offset) = match n.kind {
-                NodeKind::ScrollY => (n.layout_rect.intersect(n.clip_rect), Point::new(0, n.scroll_y)),
+                NodeKind::ScrollY => (
+                    n.layout_rect.intersect(n.clip_rect),
+                    Point::new(0, n.scroll_y),
+                ),
                 NodeKind::ScrollX => {
                     let off = if n.props.is_rtl() {
                         -n.scroll_y

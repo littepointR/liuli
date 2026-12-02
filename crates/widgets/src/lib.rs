@@ -17,18 +17,18 @@ pub mod inputs;
 pub mod menu;
 #[cfg(feature = "menu")]
 pub use menu::{Menu, MenuController, MenuItem, MenuOutcome, MenuPresentation, MenuState};
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 pub mod ink;
 pub mod marquee;
 pub mod numeric;
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 pub mod overlays;
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 pub mod physics;
 mod pinyin_dict;
 pub mod qrcode;
 pub mod rich_text;
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 pub mod scroll_ext;
 pub mod style;
 pub mod tabs;
@@ -79,7 +79,7 @@ pub use ime::{
     soft_keyboard_on_action, soft_keyboard_on_nav, soft_keyboard_on_pointer, text_box,
     text_box_on_pointer, text_box_on_pointer_measured, text_box_with_focus,
 };
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 pub use ink::{RIPPLE_PAINTER, ink_part_style, with_ink_ripple};
 pub use inputs::{
     DropdownState, MultiLineState, RollerState, checkbox, dropdown, multi_line_editor,
@@ -90,25 +90,25 @@ pub use numeric::{
     HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxState,
     color_temp_slider, format_fixed_decimal, hex_input, ipv4_input, paint_color_temp_slider,
     paint_hex_input, paint_ipv4_input, paint_pin_input, paint_range_slider, paint_spin_box,
-    pin_input, range_slider, spin_box,
+    pin_input, pin_input_sized, range_slider, spin_box,
 };
-#[cfg(all(feature = "mono-design-system", feature = "surfaces"))]
+#[cfg(all(feature = "interactive-overlays", feature = "surfaces"))]
 pub use overlays::apply_modal_backdrop_scale;
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 pub use overlays::{
     BottomSheet, DrawerSide, NavigationDrawer, anchored_popover, anchored_popover_with_policy,
     dropdown_with_presence,
 };
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 pub use physics::{SpringCursor, SwipeBack, SwipeDirection, SwipeDismiss, SwipeMode};
 pub use qrcode::{QrCode, QrEcc, paint_qr_code, qr_code};
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 pub use scroll_ext::{
     CollapsingHeader, HeightCache, OverscrollGlow, PullToRefresh, paint_overscroll_glow,
     variable_virtual_list,
 };
 pub use style::{ButtonVariant, Compositor, Elevation, Material, ResolvedSurface, SurfaceSpec};
-pub use theme::{Style, Theme, ThemePreset};
+pub use theme::{Style, Theme, ThemePreset, font_min_line_height};
 pub use tokens::{
     ColorMode, ColorScheme, ComponentParts, Density, EffectTier, EffectsConfig, ElevationLevel,
     ElevationScale, GlassStyle, InteractionStyle, MONO_SPRING_CURVE, Motion, PartRule, Shape,
@@ -473,6 +473,16 @@ where
             .siblings(C::DEMAND.repeated(rows))
             .enclosed()
     };
+    const AUX_DEMAND: liuli::component::AuxDemand = {
+        assert!(HEIGHT > 0);
+        let visible = (VIEWPORT as usize + HEIGHT as usize - 1).div_ceil(HEIGHT as usize) + 2;
+        let rows = if visible < RECORDS as usize {
+            visible
+        } else {
+            RECORDS as usize
+        };
+        C::AUX_DEMAND.repeated(rows)
+    };
     fn render(mut self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         if self.count > RECORDS || self.viewport > VIEWPORT {
             return Err(ui.business_limit(self.keys[0]));
@@ -491,6 +501,7 @@ where
     }
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_meter_behavior(
     props: &StoredProps,
     _state: PaintState,
@@ -500,6 +511,7 @@ fn paint_meter_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
 static METER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -507,6 +519,7 @@ static METER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
+#[cfg(feature = "widget-behaviors")]
 static METER_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&METER_BEHAVIOR);
 
 /// Declare a self-contained threshold meter (`NodeKind::Custom`) without `App::paint_model`.
@@ -523,19 +536,18 @@ pub fn meter(
     if min > max {
         return Err(BuildError::InvalidRange);
     }
-    ui.custom(
-        key,
-        NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Px(u32::from(theme.density.progress_height.max(6))))
-            .bg(theme.surface_alt)
-            .accent(theme.accent)
-            .radius(theme.shape.radius_sm)
-            .geometry(&METER_GEOMETRY)
-            .monochrome(theme.is_monochrome())
-            .range(min, max, 1)
-            .value(value.clamp(min, max)),
-    )
+    let props = NodeProps::new()
+        .width(Length::Fill(1))
+        .height(Length::Px(u32::from(theme.density.progress_height.max(6))))
+        .bg(theme.surface_alt)
+        .accent(theme.accent)
+        .radius(theme.shape.radius_sm)
+        .monochrome(theme.is_monochrome())
+        .range(min, max, 1)
+        .value(value.clamp(min, max));
+    #[cfg(feature = "widget-behaviors")]
+    let props = props.geometry(&METER_GEOMETRY);
+    ui.custom(key, props)
 }
 
 /// Declarative [`liuli::component::Component`] counterpart of [`meter`].
@@ -552,16 +564,18 @@ pub fn meter_component(
         if min > max {
             return Err(BuildError::InvalidRange);
         }
-        Ok(NodeProps::new()
+        let props = NodeProps::new()
             .width(Length::Fill(1))
             .height(Length::Px(u32::from(theme.density.progress_height.max(6))))
             .bg(theme.surface_alt)
             .accent(theme.accent)
             .radius(theme.shape.radius_sm)
-            .geometry(&METER_GEOMETRY)
             .monochrome(theme.is_monochrome())
             .range(min, max, 1)
-            .value(value.clamp(min, max)))
+            .value(value.clamp(min, max));
+        #[cfg(feature = "widget-behaviors")]
+        let props = props.geometry(&METER_GEOMETRY);
+        Ok(props)
     })
 }
 
@@ -585,8 +599,13 @@ pub fn paint_meter(props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result
         if filled > 0 {
             let color = canvas.parts().indicator_color().unwrap_or(props.accent);
             let r = (sil.radius.min(255) as u8).min((filled.min(sil.bounds.h) / 2) as u8);
+            let x = if props.is_rtl() {
+                (sil.bounds.right64() - i64::from(filled)) as i32
+            } else {
+                sil.bounds.x
+            };
             canvas.rounded_rect(
-                Rect::new(sil.bounds.x, sil.bounds.y, filled, sil.bounds.h),
+                Rect::new(x, sil.bounds.y, filled, sil.bounds.h),
                 color,
                 r,
                 None,
@@ -832,7 +851,14 @@ fn dialog_panel_layout(ui_vw: u16, theme: &Theme) -> (bool, u32, u16) {
     } else {
         204
     };
-    let dialog_w = u32::from((if micro { 112u16 } else { 204u16 }).min(max_dialog_w));
+    let cap = if micro {
+        112u16
+    } else if ui_vw >= 260 {
+        320u16
+    } else {
+        204u16
+    };
+    let dialog_w = u32::from(cap.min(max_dialog_w));
     let pad = if micro {
         4
     } else {
@@ -856,7 +882,14 @@ fn emit_dialog_button(
     } else {
         base.width
     };
-    container.button(key, NodeProps { text, width, ..base })
+    container.button(
+        key,
+        NodeProps {
+            text,
+            width,
+            ..base
+        },
+    )
 }
 
 #[inline(never)]
@@ -874,15 +907,116 @@ fn emit_dialog_buttons(
     };
     if let Some(cancel) = spec.cancel {
         if spec.cancel_first {
-            emit_dialog_button(container, keys.cancel, cancel, ButtonVariant::Secondary, fill_row, theme)?;
-            emit_dialog_button(container, keys.confirm, spec.confirm, confirm_variant, fill_row, theme)
+            emit_dialog_button(
+                container,
+                keys.cancel,
+                cancel,
+                ButtonVariant::Secondary,
+                fill_row,
+                theme,
+            )?;
+            emit_dialog_button(
+                container,
+                keys.confirm,
+                spec.confirm,
+                confirm_variant,
+                fill_row,
+                theme,
+            )
         } else {
-            emit_dialog_button(container, keys.confirm, spec.confirm, confirm_variant, fill_row, theme)?;
-            emit_dialog_button(container, keys.cancel, cancel, ButtonVariant::Secondary, fill_row, theme)
+            emit_dialog_button(
+                container,
+                keys.confirm,
+                spec.confirm,
+                confirm_variant,
+                fill_row,
+                theme,
+            )?;
+            emit_dialog_button(
+                container,
+                keys.cancel,
+                cancel,
+                ButtonVariant::Secondary,
+                fill_row,
+                theme,
+            )
         }
     } else {
-        emit_dialog_button(container, keys.confirm, spec.confirm, confirm_variant, fill_row, theme)
+        emit_dialog_button(
+            container,
+            keys.confirm,
+            spec.confirm,
+            confirm_variant,
+            fill_row,
+            theme,
+        )
     }
+}
+
+#[inline(never)]
+fn emit_dialog_panel_content(
+    modal: &mut Children<'_, '_>,
+    keys: DialogKeys,
+    spec: &DialogSpec,
+    theme: &Theme,
+) -> Result<(), BuildError> {
+    let vw = modal.viewport_size().width.min(u32::from(u16::MAX)) as u16;
+    let (_, dialog_w, pad) = dialog_panel_layout(vw, theme);
+    let panel = theme.resolve_surface(
+        SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
+        NodeProps {
+            width: Length::Px(dialog_w),
+            height: Length::Content,
+            padding: EdgeInsets::all(pad),
+            gap: theme.spacing(),
+            align_cross: Align::Stretch,
+            ..NodeProps::new()
+        },
+    );
+    let panel_effect = panel.effect;
+    modal.column(keys.panel, panel.props, |actions| {
+        if let Some(title) = spec.title {
+            actions.label(
+                keys.title,
+                NodeProps {
+                    text: title,
+                    width: Length::Fill(1),
+                    text_align: TextAlign::Center,
+                    ..theme.title()
+                },
+            )?;
+        }
+        if let Some(body) = spec.body {
+            actions.label(
+                keys.body,
+                NodeProps {
+                    text: body,
+                    width: Length::Fill(1),
+                    wrap: WrapMode::Word,
+                    text_align: TextAlign::Center,
+                    ..theme.paragraph()
+                },
+            )?;
+        }
+        if let Some(row_key) = keys.actions_row {
+            actions.row(
+                row_key,
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Content)
+                    .gap(theme.spacing())
+                    .align_cross(Align::Stretch),
+                |row| emit_dialog_buttons(row, keys, spec, true, theme),
+            )?;
+        } else {
+            emit_dialog_buttons(actions, keys, spec, false, theme)?;
+        }
+        Ok(())
+    })?;
+    if panel_effect.shadow.is_some() || panel_effect.layer().is_some() {
+        modal.decorate(keys.panel, panel_effect)?;
+    }
+    Ok(())
 }
 
 fn dialog_inner(
@@ -892,8 +1026,6 @@ fn dialog_inner(
     presence: Option<&OverlayPresence>,
     theme: &Theme,
 ) -> Result<(), BuildError> {
-    let vw = ui.viewport_size().width.min(u32::from(u16::MAX)) as u16;
-    let (_, dialog_w, pad) = dialog_panel_layout(vw, theme);
     let policy = presence.map_or(OverlayPolicy::Modal, |p| p.policy(OverlayPolicy::Modal));
     let enabled = presence.is_none_or(OverlayPresence::is_open);
     let overlay_alpha = presence.map_or(theme.interaction.modal_scrim_alpha, |p| {
@@ -911,60 +1043,7 @@ fn dialog_inner(
             ..NodeProps::new()
         },
         |modal| {
-            let panel = theme.resolve_surface(
-                SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
-                NodeProps {
-                    width: Length::Px(dialog_w),
-                    height: Length::Content,
-                    padding: EdgeInsets::all(pad),
-                    gap: theme.spacing(),
-                    align_cross: Align::Stretch,
-                    ..NodeProps::new()
-                },
-            );
-            let panel_effect = panel.effect;
-            modal.column(keys.panel, panel.props, |actions| {
-                if let Some(title) = spec.title {
-                    actions.label(
-                        keys.title,
-                        NodeProps {
-                            text: title,
-                            width: Length::Fill(1),
-                            text_align: TextAlign::Center,
-                            ..theme.title()
-                        },
-                    )?;
-                }
-                if let Some(body) = spec.body {
-                    actions.label(
-                        keys.body,
-                        NodeProps {
-                            text: body,
-                            width: Length::Fill(1),
-                            wrap: WrapMode::Word,
-                            text_align: TextAlign::Center,
-                            ..theme.paragraph()
-                        },
-                    )?;
-                }
-                if let Some(row_key) = keys.actions_row {
-                    actions.row(
-                        row_key,
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Content)
-                            .gap(theme.spacing())
-                            .align_cross(Align::Stretch),
-                        |row| emit_dialog_buttons(row, keys, &spec, true, theme),
-                    )?;
-                } else {
-                    emit_dialog_buttons(actions, keys, &spec, false, theme)?;
-                }
-                Ok(())
-            })?;
-            if panel_effect.shadow.is_some() || panel_effect.layer().is_some() {
-                modal.decorate(keys.panel, panel_effect)?;
-            }
+            emit_dialog_panel_content(modal, keys, &spec, theme)?;
             if let Some(p) = presence {
                 p.apply_dialog(modal, keys.panel)?;
             }
@@ -994,81 +1073,37 @@ pub fn dialog_with_presence(
     dialog_inner(ui, keys, spec, Some(presence), theme.borrow())
 }
 
+struct DialogPanelBody {
+    keys: DialogKeys,
+    spec: DialogSpec,
+    theme: Theme,
+}
+
+impl liuli::component::Component for DialogPanelBody {
+    const DEMAND: liuli::component::Demand = liuli::component::Demand::LEAF
+        .siblings(liuli::component::Demand::LEAF)
+        .siblings(liuli::component::Demand::LEAF.repeated(2).enclosed())
+        .enclosed();
+    const AUX_DEMAND: liuli::component::AuxDemand = if cfg!(feature = "surfaces") {
+        liuli::component::AuxDemand::EMPTY.with_effects(1)
+    } else {
+        liuli::component::AuxDemand::EMPTY
+    };
+    fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
+        emit_dialog_panel_content(ui, self.keys, &self.spec, &self.theme)
+    }
+}
+
 /// Declarative [`liuli::component::Component`] counterpart of [`dialog`].
 pub fn dialog_component(
     keys: DialogKeys,
     spec: DialogSpec,
     theme: &Theme,
 ) -> impl liuli::component::Component {
-    use liuli::component::{container, leaf};
     let theme = *theme;
-    let panel = theme.resolve_surface(
-        SurfaceSpec::FLOATING.with_radius(theme.shape.radius_lg),
-        NodeProps {
-            width: Length::Px(180),
-            height: Length::Content,
-            padding: EdgeInsets::all(theme.density.card_pad.saturating_add(2)),
-            gap: theme.spacing(),
-            align_cross: Align::Stretch,
-            ..NodeProps::new()
-        },
-    );
-    let confirm_props = if spec.destructive {
-        theme.button(ButtonVariant::Danger)
-    } else {
-        theme.primary_button()
-    };
-    let action_leaf = |key: Key, props: NodeProps| leaf(key, NodeKind::Button, move || props);
-    let action_leaves = move |fill_row: bool| {
-        let confirm_w = NodeProps {
-            text: spec.confirm,
-            width: if fill_row {
-                Length::Fill(1)
-            } else {
-                confirm_props.width
-            },
-            ..confirm_props
-        };
-        let cancel_base = theme.secondary_button();
-        if let Some(cancel) = spec.cancel {
-            let cancel_w = NodeProps {
-                text: cancel,
-                width: if fill_row {
-                    Length::Fill(1)
-                } else {
-                    cancel_base.width
-                },
-                ..cancel_base
-            };
-            let (k1, p1, k2, p2) = if spec.cancel_first {
-                (keys.cancel, cancel_w, keys.confirm, confirm_w)
-            } else {
-                (keys.confirm, confirm_w, keys.cancel, cancel_w)
-            };
-            liuli::component::Either::First((action_leaf(k1, p1), action_leaf(k2, p2)))
-        } else {
-            liuli::component::Either::Second(action_leaf(keys.confirm, confirm_w))
-        }
-    };
-    let actions_area = if let Some(row_key) = keys.actions_row {
-        liuli::component::Either::First(container(
-            row_key,
-            NodeKind::Row,
-            move || {
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Content)
-                    .gap(theme.spacing())
-                    .align_cross(Align::Stretch)
-            },
-            action_leaves(true),
-        ))
-    } else {
-        liuli::component::Either::Second(action_leaves(false))
-    };
-    container(
+    liuli::component::overlay(
         keys.modal,
-        NodeKind::Modal,
+        OverlayPolicy::Modal,
         move || NodeProps {
             width: Length::Fill(1),
             height: Length::Fill(1),
@@ -1076,31 +1111,7 @@ pub fn dialog_component(
             overlay_alpha: theme.interaction.modal_scrim_alpha,
             ..NodeProps::new()
         },
-        container(
-            keys.panel,
-            NodeKind::Column,
-            move || panel.props,
-            (
-                spec.title.map(|title| {
-                    leaf(keys.title, NodeKind::Label, move || NodeProps {
-                        text: title,
-                        width: Length::Fill(1),
-                        text_align: TextAlign::Center,
-                        ..theme.title()
-                    })
-                }),
-                spec.body.map(|body| {
-                    leaf(keys.body, NodeKind::Label, move || NodeProps {
-                        text: body,
-                        width: Length::Fill(1),
-                        wrap: WrapMode::Word,
-                        text_align: TextAlign::Center,
-                        ..theme.paragraph()
-                    })
-                }),
-                actions_area,
-            ),
-        ),
+        DialogPanelBody { keys, spec, theme },
     )
 }
 /// Insert last in an overlay stack. The application owns the dismissal deadline.
@@ -1127,6 +1138,8 @@ pub fn toast(
             radius: theme.radius(),
             fg: theme.text,
             font: theme.font(),
+            max_lines: 2,
+            ellipsis: EllipsisMode::End,
             align_cross: Align::Center,
             text_align: TextAlign::Center,
             ..NodeProps::new()
@@ -2647,8 +2660,8 @@ mod tests {
             .layout_rect
             .w;
         assert!(
-            mid_open_w < 204,
-            "expected mid-enter width < 204, got {mid_open_w}"
+            mid_open_w < 296,
+            "expected mid-enter width < 296, got {mid_open_w}"
         );
 
         engine.try_advance(InstantMs(220), false).unwrap();
@@ -2664,7 +2677,7 @@ mod tests {
             .unwrap()
             .props
             .overlay_alpha;
-        assert_eq!(full_w, 204);
+        assert_eq!(full_w, 296);
         assert!(full_alpha > 0);
 
         let no_pt = click_rect(

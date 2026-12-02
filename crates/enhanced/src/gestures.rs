@@ -140,7 +140,10 @@ impl TouchPair {
                         if let (Some(a), Some(b)) = (self.first.as_mut(), self.second.as_mut()) {
                             let slop = u32::from(self.slop_px);
                             let moved = |p: &Contact| {
-                                p.pos.x.abs_diff(p.origin.x).max(p.pos.y.abs_diff(p.origin.y))
+                                p.pos
+                                    .x
+                                    .abs_diff(p.origin.x)
+                                    .max(p.pos.y.abs_diff(p.origin.y))
                                     >= slop
                             };
                             if moved(a) || moved(b) {

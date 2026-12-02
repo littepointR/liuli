@@ -1055,6 +1055,7 @@ pub struct InteractionStyle {
     pub press_accent: PressFeedback,
     pub modal_scrim_alpha: u8,
     pub proximity_radius: u8,
+    pub ink_color: Option<Rgb565>,
 }
 
 impl InteractionStyle {
@@ -1064,6 +1065,7 @@ impl InteractionStyle {
         press_accent: PressFeedback::Darken(3),
         modal_scrim_alpha: 10,
         proximity_radius: 0,
+        ink_color: None,
     };
 
     pub const LIGHT: Self = Self {
@@ -1072,6 +1074,7 @@ impl InteractionStyle {
         press_accent: PressFeedback::Darken(3),
         modal_scrim_alpha: 10,
         proximity_radius: 0,
+        ink_color: None,
     };
 
     pub const MONO: Self = Self {
@@ -1081,16 +1084,17 @@ impl InteractionStyle {
             offset: 1,
             rounded: false,
         },
-        #[cfg(feature = "mono-design-system")]
+        #[cfg(feature = "interactive-overlays")]
         press_surface: PressFeedback::None,
-        #[cfg(feature = "mono-design-system")]
+        #[cfg(feature = "interactive-overlays")]
         press_accent: PressFeedback::None,
-        #[cfg(not(feature = "mono-design-system"))]
+        #[cfg(not(feature = "interactive-overlays"))]
         press_surface: PressFeedback::AccentTint(15),
-        #[cfg(not(feature = "mono-design-system"))]
+        #[cfg(not(feature = "interactive-overlays"))]
         press_accent: PressFeedback::Darken(15),
         modal_scrim_alpha: 0,
         proximity_radius: 0,
+        ink_color: None,
     };
 
     #[inline]
@@ -1131,6 +1135,11 @@ impl InteractionStyle {
     #[inline]
     pub const fn with_proximity_radius(mut self, radius: u8) -> Self {
         self.proximity_radius = radius;
+        self
+    }
+    #[inline]
+    pub const fn with_ink_color(mut self, color: Option<Rgb565>) -> Self {
+        self.ink_color = color;
         self
     }
 }
@@ -1618,7 +1627,7 @@ pub struct ComponentParts {
     pub text_input: WidgetPartStyle,
 }
 
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 #[inline]
 fn mono_fg_bg(accent: Rgb565) -> (Rgb565, Rgb565) {
     if relative_luminance_scaled(accent) >= 500 {
@@ -1628,7 +1637,7 @@ fn mono_fg_bg(accent: Rgb565) -> (Rgb565, Rgb565) {
     }
 }
 
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 fn paint_mono_button(
     part: PaintPart,
     props: &StoredProps,
@@ -1657,7 +1666,7 @@ fn paint_mono_button(
     Ok(PaintOverride::Handled)
 }
 
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 fn paint_mono_toggle(
     part: PaintPart,
     props: &StoredProps,
@@ -1671,6 +1680,7 @@ fn paint_mono_toggle(
         return Ok(PaintOverride::Default);
     }
     let (fg, bg) = mono_fg_bg(props.accent);
+    let rtl = props.is_rtl();
     let r = canvas.parts().track_radius().unwrap_or_else(|| {
         (sil.radius.min(255) as u8)
             .min((sil.bounds.h / 2) as u8)
@@ -1679,10 +1689,15 @@ fn paint_mono_toggle(
     canvas.rounded_rect(sil.bounds, bg, r, Some(fg), 1)?;
     let moat = sil.bounds.inset(2, 2, 2, 2);
     let thumb_w = (moat.w / 2).clamp(4, moat.w) as i32;
-    let off_l = moat.x;
-    let off_r = off_l + thumb_w;
-    let on_r = moat.x.saturating_add_unsigned(moat.w);
-    let on_l = on_r - thumb_w;
+    let left_l = moat.x;
+    let left_r = left_l + thumb_w;
+    let right_r = moat.x.saturating_add_unsigned(moat.w);
+    let right_l = right_r - thumb_w;
+    let (off_l, off_r, on_l, on_r) = if rtl {
+        (right_l, right_r, left_l, left_r)
+    } else {
+        (left_l, left_r, right_l, right_r)
+    };
     let raw_p = if props.has_state_motion() {
         canvas.state_progress_unclamped(MotionState::Checked)
     } else if canvas.state.checked {
@@ -1701,8 +1716,8 @@ fn paint_mono_toggle(
         a + ((b - a).clamp(-32767, 32767) * u.clamp(-2000, 2000) + 500) / 1000
     };
     let max_x = (sil.bounds.right64() as i32 - 1).max(sil.bounds.x + 2);
-    let x0 = lerp(off_l, on_l, u_l).clamp(sil.bounds.x + 1, max_x - 3);
-    let x1 = lerp(off_r, on_r, u_r).clamp(x0 + 3, max_x);
+    let x0 = lerp(off_l, on_l, if rtl { u_r } else { u_l }).clamp(sil.bounds.x + 1, max_x - 3);
+    let x1 = lerp(off_r, on_r, if rtl { u_l } else { u_r }).clamp(x0 + 3, max_x);
     let press_y = u32::from(canvas.state.pressed && moat.h > 6);
     let thumb = Rect::new(
         x0,
@@ -1723,7 +1738,7 @@ fn paint_mono_toggle(
     Ok(PaintOverride::Handled)
 }
 
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 fn paint_mono_slider(
     part: PaintPart,
     props: &StoredProps,
@@ -1737,6 +1752,7 @@ fn paint_mono_slider(
         return Ok(PaintOverride::Default);
     }
     let (fg, bg) = mono_fg_bg(props.accent);
+    let rtl = props.is_rtl();
     let kw = (sz.width / 3).min(7).max(4);
     let kh = sz.height.saturating_sub(4).clamp(8, 16);
     let track_h = sz.height.saturating_sub(2).min(7).max(5);
@@ -1761,13 +1777,23 @@ fn paint_mono_slider(
             let iw = inner.w.min(u16::MAX as u32) as i32;
             let fill_w = ((iw * raw_p.clamp(0, 1000) + 500) / 1000).clamp(0, iw) as u32;
             if fill_w > 0 {
-                canvas.fill(Rect::new(inner.x, inner.y, fill_w, inner.h), fg)?;
+                let fill_x = if rtl {
+                    inner.x + (iw - fill_w as i32)
+                } else {
+                    inner.x
+                };
+                canvas.fill(Rect::new(fill_x, inner.y, fill_w, inner.h), fg)?;
             }
         }
     }
     let uw = usable_w.min(u16::MAX as u32) as i32;
-    let cx = (pad_x + ((uw * raw_p.clamp(-1000, 2000) + 500) / 1000))
-        .clamp((kw / 2) as i32, sz.width as i32 - ((kw + 1) / 2) as i32);
+    let travel = (uw * raw_p.clamp(-1000, 2000) + 500) / 1000;
+    let raw_cx = if rtl {
+        pad_x + uw - travel
+    } else {
+        pad_x + travel
+    };
+    let cx = raw_cx.clamp((kw / 2) as i32, sz.width as i32 - ((kw + 1) / 2) as i32);
     let knob = Rect::new(cx - (kw / 2) as i32, ((sz.height - kh) / 2) as i32, kw, kh);
     let bw = if canvas.state.editing { 2 } else { 1 };
     canvas.rounded_rect(knob, bg, 1, Some(fg), bw)?;
@@ -1777,7 +1803,7 @@ fn paint_mono_slider(
     Ok(PaintOverride::Handled)
 }
 
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 fn paint_mono_progress(
     part: PaintPart,
     props: &StoredProps,
@@ -1815,13 +1841,18 @@ fn paint_mono_progress(
         let iw = inner.w.min(u16::MAX as u32) as i32;
         let fill_w = ((iw * raw_p.clamp(0, 1000) + 500) / 1000).clamp(0, iw) as u32;
         if fill_w > 0 {
-            canvas.fill(Rect::new(inner.x, inner.y, fill_w, inner.h), fg)?;
+            let fill_x = if props.is_rtl() {
+                inner.x + (iw - fill_w as i32)
+            } else {
+                inner.x
+            };
+            canvas.fill(Rect::new(fill_x, inner.y, fill_w, inner.h), fg)?;
         }
     }
     Ok(PaintOverride::Handled)
 }
 
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 fn paint_mono_reticle_input(
     part: PaintPart,
     props: &StoredProps,
@@ -1854,16 +1885,28 @@ fn paint_mono_reticle_input(
     Ok(PaintOverride::Default)
 }
 
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 static MONO_BUTTON_PAINTER: PartPainter = PartPainter(paint_mono_button);
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 static MONO_TOGGLE_PAINTER: PartPainter = PartPainter(paint_mono_toggle);
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 static MONO_SLIDER_PAINTER: PartPainter = PartPainter(paint_mono_slider);
-#[cfg(feature = "mono-design-system")]
+#[cfg(feature = "interactive-overlays")]
 static MONO_PROGRESS_PAINTER: PartPainter = PartPainter(paint_mono_progress);
-#[cfg(feature = "mono-design-system")]
-static MONO_INPUT_PAINTER: PartPainter = PartPainter(paint_mono_reticle_input);
+#[cfg(feature = "interactive-overlays")]
+pub static MONO_INPUT_PAINTER: PartPainter = PartPainter(paint_mono_reticle_input);
+
+#[cfg(feature = "interactive-overlays")]
+const MONO_NAV_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: WidgetPartStyle::new().with_painter(Some(&MONO_BUTTON_PAINTER)),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: WidgetPartStyle::new().with_painter(Some(&MONO_BUTTON_PAINTER)),
+    },
+];
 
 impl ComponentParts {
     pub const DEFAULT: Self = Self {
@@ -1924,16 +1967,19 @@ impl ComponentParts {
             .with_indicator_inset(2)
             .with_indicator_color(fg);
         let text_input = WidgetPartStyle::new();
-        #[cfg(feature = "mono-design-system")]
-        let (button, toggle, slider, progress, text_input) = (
+        #[cfg(feature = "interactive-overlays")]
+        let (rules, button, toggle, slider, progress, text_input) = (
+            MONO_NAV_RULES,
             button.with_painter(Some(&MONO_BUTTON_PAINTER)),
             toggle.with_painter(Some(&MONO_TOGGLE_PAINTER)),
             slider.with_painter(Some(&MONO_SLIDER_PAINTER)),
             progress.with_painter(Some(&MONO_PROGRESS_PAINTER)),
             text_input.with_painter(Some(&MONO_INPUT_PAINTER)),
         );
+        #[cfg(not(feature = "interactive-overlays"))]
+        let rules: &'static [PartRule] = &[];
         Self {
-            rules: &[],
+            rules,
             tab,
             button,
             toggle,

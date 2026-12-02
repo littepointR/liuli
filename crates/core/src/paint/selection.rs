@@ -449,7 +449,6 @@ fn tab_surface(
             if let Some(ir) = part.indicator_radius() {
                 fill_sil.radius = u32::from(ir);
                 fill_sil.corners = None;
-                fill_sil.smooth = false;
             }
             super::emit_silhouette_surface(
                 out,
@@ -488,7 +487,8 @@ fn tab_surface(
             out,
         )?;
     }
-    let divider = u32::from(part.track_thickness().unwrap_or(1)).min(rect.h);
+    let default_div = if shape == IndicatorShape::Fill { 0 } else { 1 };
+    let divider = u32::from(part.track_thickness().unwrap_or(default_div)).min(rect.h);
     if divider > 0 {
         let (in_l, in_r) = sil.bottom_chord_insets(divider);
         let div_w = rect.w.saturating_sub(in_l.saturating_add(in_r));

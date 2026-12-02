@@ -1,12 +1,17 @@
 //! Material Design 2 (Shape Theming, Cut Corners, Notched BottomAppBar & Dark Elevation).
 
 use crate::{ThemeVariant, mix_rgb565, with_font_id};
+use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
-use liuli_widgets::{ColorScheme, ComponentParts, ElevationScale, Motion, Shape, Theme, rgb8};
+use liuli_widgets::{
+    ColorScheme, ComponentParts, ElevationScale, InteractionStyle, Motion, PartRule, Shape, Theme,
+    WidgetClass, rgb8,
+};
 
 pub const PURPLE_600: Rgb565 = rgb8(98, 0, 238);
 pub const PURPLE_200: Rgb565 = rgb8(187, 134, 252);
 pub const TEAL_200: Rgb565 = rgb8(3, 218, 198);
+pub const TEAL_700: Rgb565 = rgb8(1, 135, 134);
 pub const DARK_BASE: Rgb565 = rgb8(18, 18, 18);
 
 pub const LIGHT_COLORS: ColorScheme = ColorScheme {
@@ -26,8 +31,8 @@ pub const LIGHT_COLORS: ColorScheme = ColorScheme {
     on_danger: rgb8(255, 255, 255),
     success: rgb8(0, 137, 123),
     warning: rgb8(245, 124, 0),
-    focus: TEAL_200,
-    overlay: PURPLE_600,
+    focus: TEAL_700,
+    overlay: rgb8(0, 0, 0),
     knob: rgb8(255, 255, 255),
     is_dark: false,
     color_mode: liuli_widgets::ColorMode::FullColor,
@@ -51,7 +56,7 @@ pub const DARK_COLORS: ColorScheme = ColorScheme {
     success: TEAL_200,
     warning: rgb8(255, 183, 77),
     focus: TEAL_200,
-    overlay: PURPLE_200,
+    overlay: rgb8(0, 0, 0),
     knob: rgb8(245, 245, 248),
     is_dark: true,
     color_mode: liuli_widgets::ColorMode::FullColor,
@@ -78,12 +83,12 @@ pub fn dark_elevation_surface(dp: u8) -> Rgb565 {
 /// With `hit_outline: true`, pointer taps outside the beveled corner miss accurately.
 static CUT_BUTTON_PREPARED: PreparedPath<8> = match PreparedPath::prepare(
     &[
-        PathVerb::Move(100, 0),
-        PathVerb::Line(924, 0),
+        PathVerb::Move(120, 0),
+        PathVerb::Line(904, 0),
         PathVerb::Line(1024, 240),
         PathVerb::Line(1024, 784),
-        PathVerb::Line(924, 1024),
-        PathVerb::Line(100, 1024),
+        PathVerb::Line(904, 1024),
+        PathVerb::Line(120, 1024),
         PathVerb::Line(0, 784),
         PathVerb::Line(0, 240),
         PathVerb::Close,
@@ -175,10 +180,10 @@ fn paint_md2_outlined_input(
     let stroke = if active {
         props.accent
     } else {
-        props.border_color().unwrap_or(props.overlay_color)
+        props.border_color().unwrap_or(props.fg)
     };
     let bw = if active { 2 } else { 1 };
-    let r = (sil.radius.min(255) as u8).max(4);
+    let r = sil.radius.min(255) as u8;
     canvas.stroke_rounded_rect(sil.bounds, stroke, bw, r)?;
     Ok(PaintOverride::Default)
 }
@@ -237,6 +242,55 @@ pub const fn ripple_button_parts() -> WidgetPartStyle {
 pub const fn outlined_input_parts() -> WidgetPartStyle {
     WidgetPartStyle::new().with_painter(Some(&MD2_OUTLINE_INPUT_PAINTER))
 }
+
+/// High-contrast MD2 toggle part style across Light & Dark themes.
+#[inline]
+pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+    if variant.is_dark() {
+        WidgetPartStyle::new()
+            .with_track_color(rgb8(54, 52, 62))
+            .with_track_border(rgb8(136, 132, 148), 1)
+            .with_knob_color(rgb8(245, 245, 248))
+            .with_knob_border(rgb8(180, 176, 192), 1)
+            .with_indicator_color(rgb8(118, 66, 196))
+    } else {
+        WidgetPartStyle::new()
+            .with_track_color(rgb8(130, 126, 138))
+            .with_track_border(rgb8(102, 98, 110), 1)
+            .with_knob_color(rgb8(255, 255, 255))
+            .with_knob_border(rgb8(116, 112, 124), 1)
+    }
+}
+
+const MD2_LIGHT_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::TOGGLE,
+        parts: toggle_parts(ThemeVariant::Light),
+    },
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: ripple_button_parts(),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: ripple_button_parts(),
+    },
+];
+
+const MD2_DARK_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::TOGGLE,
+        parts: toggle_parts(ThemeVariant::Dark),
+    },
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: ripple_button_parts(),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: ripple_button_parts(),
+    },
+];
 
 /// MD2 3px content-width pill-top tab indicator with bounded radial ink ripple.
 #[inline]
@@ -316,21 +370,44 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     } else {
         Theme::LIGHT.with_colors(LIGHT_COLORS)
     };
+    let ink = if variant.is_dark() {
+        PURPLE_200
+    } else {
+        PURPLE_600
+    };
     let parts = ComponentParts {
+        rules: if variant.is_dark() {
+            MD2_DARK_RULES
+        } else {
+            MD2_LIGHT_RULES
+        },
         button: ripple_button_parts(),
         tab: tab_parts(variant),
         text_input: outlined_input_parts(),
         ..ComponentParts::DEFAULT
     };
-    let t = base
+    let mut t = base
         .with_shape(MD2_SHAPE)
         .with_elevations(ElevationScale::SUBTLE)
         .with_shadows(!variant.is_dark())
         .with_press_depth(true)
+        .with_glass_blur(false)
+        .with_interaction(
+            if variant.is_dark() {
+                InteractionStyle::DARK
+            } else {
+                InteractionStyle::LIGHT
+            }
+            .with_press_surface(PressFeedback::None)
+            .with_press_accent(PressFeedback::None)
+            .with_ink_color(Some(ink)),
+        )
         .with_motion(Motion {
             state_ms: 160,
             ..Motion::STANDARD
         })
         .with_parts(parts);
-    with_font_id(t, font)
+    t = with_font_id(t, font);
+    t.source = StyleSource::with_schema("md2::theme", &Theme::TOKENS);
+    t
 }

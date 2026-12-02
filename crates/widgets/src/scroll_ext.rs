@@ -331,6 +331,22 @@ impl PullToRefresh {
         self.animate_to(0, now);
     }
 
+    /// Keyboard / rotary fallback: `Activate` triggers refresh, `Dismiss` finishes/cancels.
+    pub fn handle_action(&mut self, action: ActionKind, now: InstantMs) -> (bool, Change) {
+        match action {
+            ActionKind::Activate if !self.refreshing => {
+                self.refreshing = true;
+                self.animate_to(self.threshold_px, now);
+                (true, Change::View)
+            }
+            ActionKind::Dismiss if self.refreshing || self.pull_px() > 0 => {
+                self.finish_refresh(now);
+                (false, Change::View)
+            }
+            _ => (false, Change::Unchanged),
+        }
+    }
+
     /// Render the compact pull indicator strip when pulled or actively refreshing.
     pub fn indicator_view(
         &self,
@@ -348,6 +364,7 @@ impl PullToRefresh {
         }
         let min_refresh_h = if self.refreshing {
             self.threshold_px
+                .max(crate::font_min_line_height(theme.font()).saturating_add(4))
         } else {
             0
         };

@@ -1333,6 +1333,7 @@ pub struct NodeProps {
     pub nav_2d: bool,
     pub stay_editing_on_activate: bool,
     pub active_segment: Option<u8>,
+    pub reduced_motion: bool,
     pub paint_mode: PaintMode,
     pub stack_align: StackAlign,
     pub justify: Justify,
@@ -1416,6 +1417,7 @@ impl NodeProps {
             nav_2d: false,
             stay_editing_on_activate: false,
             active_segment: None,
+            reduced_motion: false,
             paint_mode: PaintMode::Default,
             stack_align: StackAlign::TopStart,
             justify: Justify::Start,
@@ -1736,6 +1738,13 @@ impl NodeProps {
     #[inline]
     pub const fn stay_editing_on_activate(mut self, enabled: bool) -> Self {
         self.stay_editing_on_activate = enabled;
+        self
+    }
+
+    /// Mark reduced motion preference for animated custom widgets (`Marquee`).
+    #[inline]
+    pub const fn reduced_motion(mut self, enabled: bool) -> Self {
+        self.reduced_motion = enabled;
         self
     }
 
@@ -2114,6 +2123,7 @@ impl StoredProps {
                 p.series
             } else {
                 (u8::from(p.stay_editing_on_activate) << 7)
+                    | (u8::from(p.reduced_motion) << 5)
                     | p.active_segment
                         .map_or(0, |seg| 0x40 | (seg.min(15) & 0x0F))
             },
@@ -2155,6 +2165,11 @@ impl StoredProps {
         } else {
             None
         }
+    }
+
+    #[inline]
+    pub const fn reduced_motion(&self) -> bool {
+        (self.series & 0x20) != 0
     }
 
     #[inline]
@@ -2887,6 +2902,15 @@ impl<'a, 'b> Children<'a, 'b> {
     #[inline]
     pub const fn viewport_size(&self) -> Size {
         self.builder.viewport
+    }
+
+    /// Whether the enclosing container resolves horizontal layout right-to-left.
+    #[inline]
+    pub fn is_rtl(&self) -> bool {
+        self.builder.depth > 0
+            && self.builder.stack[self.builder.depth - 1]
+                .get()
+                .is_some_and(|p| self.builder.draft.nodes[p].props.is_rtl())
     }
 
     /// Mount a bounded component in a scoped layout. Its entire declared shape

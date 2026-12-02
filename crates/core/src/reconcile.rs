@@ -350,8 +350,8 @@ fn reconcile_prepare<M: TextMeasurer>(
         Some(r) => active.nodes[r].layout_rect,
         None => Rect::ZERO,
     };
-    let modal_changed = active.modal_key() != candidate.modal_key()
-        || !active.visible_overlay_set_eq(&candidate);
+    let modal_changed =
+        active.modal_key() != candidate.modal_key() || !active.visible_overlay_set_eq(&candidate);
     let global_invalidate =
         !has_active || active_theme != cand_theme || old_screen != screen || modal_changed;
     outcome.modal_changed = modal_changed;
@@ -659,8 +659,7 @@ fn reconcile_prepare<M: TextMeasurer>(
             || old.motion.state() != node.motion.state()
             || timing_changed
             || op.checked() != np.checked()
-            || ((node.kind == NodeKind::Slider || node.props.editable())
-                && op.series != np.series)
+            || ((node.kind == NodeKind::Slider || node.props.editable()) && op.series != np.series)
             || op.enabled() != np.enabled()
             || op.focusable() != np.focusable()
             || op.clickable() != np.clickable()

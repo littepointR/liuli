@@ -1648,9 +1648,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let tree = &self.storage.trees[active_t_idx];
         for (idx, n) in tree.nodes.iter().enumerate() {
             if n.occupied && n.kind == NodeKind::Toggle {
-                self.storage
-                    .anims
-                    .update_rect(n.key, AnimProp::ToggleKnob, tree.screen_visible_rect(idx as u16));
+                self.storage.anims.update_rect(
+                    n.key,
+                    AnimProp::ToggleKnob,
+                    tree.screen_visible_rect(idx as u16),
+                );
             }
         }
     }
@@ -1849,7 +1851,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     }),
                 _ => None,
             };
-            let cancel_active_for_pair = |this: &mut Self, only_if_active: bool| -> Result<(), TransactionError<RawInput>> {
+            let cancel_active_for_pair = |this: &mut Self,
+                                          only_if_active: bool|
+             -> Result<(), TransactionError<RawInput>> {
                 #[cfg(liuli_pointer)]
                 {
                     if only_if_active && this.storage.pointer.active_id().is_none() {
@@ -1867,9 +1871,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             this.screen,
                             &mut this.storage.cand_damage,
                             &mut tx.scroll_log,
-                            |id, node, g| {
-                                this.scroll.input::<A>(&mut this.model, id, node, g, now)
-                            },
+                            |id, node, g| this.scroll.input::<A>(&mut this.model, id, node, g, now),
                         );
                         cancel_ev = ev;
                     }
@@ -1889,12 +1891,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         let cancel_msg = {
                             let cur_tree = &this.storage.trees[active_t_idx];
                             if let Some(slot) = cur_tree.find_slot_by_key(cancel_key)
-                                && let Some(handler) =
-                                    liuli_core::part_style::effective_behavior(
-                                        &cur_tree.nodes[usize::from(slot)].props,
-                                        &cur_tree.part_styles.get(usize::from(slot)),
-                                    )
-                                    .and_then(|b| b.on_pointer)
+                                && let Some(handler) = liuli_core::part_style::effective_behavior(
+                                    &cur_tree.nodes[usize::from(slot)].props,
+                                    &cur_tree.part_styles.get(usize::from(slot)),
+                                )
+                                .and_then(|b| b.on_pointer)
                                 && let Some(kind) =
                                     handler(&cur_tree.nodes[usize::from(slot)].props, ev)
                             {
@@ -2289,8 +2290,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     if animation.release_grab(now) {
                         if A::animation_paints_only(anim_key) {
                             if let Some(anim_s) = tree_ref.find_slot_by_key(anim_key) {
-                                cand_damage
-                                    .add(tree_ref.screen_visible_rect(anim_s), screen);
+                                cand_damage.add(tree_ref.screen_visible_rect(anim_s), screen);
                                 had_local_damage = true;
                             }
                         } else {
@@ -2585,8 +2585,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                                 _ => None,
                             };
                             self.storage.cand_damage.clear();
-                            let vis =
-                                self.storage.trees[active_t_idx].screen_visible_rect(target_slot as u16);
+                            let vis = self.storage.trees[active_t_idx]
+                                .screen_visible_rect(target_slot as u16);
                             self.storage.trees[active_t_idx].nodes[target_slot].pressed = false;
                             self.storage.cand_damage.add(vis, self.screen);
                             #[cfg(liuli_pointer)]

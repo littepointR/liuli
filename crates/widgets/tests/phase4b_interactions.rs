@@ -1102,9 +1102,8 @@ fn marquee_charts_qr_formrow_wizard_and_collapsing_header() {
         "Marquee Length::Content static text should measure intrinsically (got {})",
         mq_short.w
     );
-    assert_eq!(
-        tree.node_by_key(Key(501)).unwrap().props.min,
-        1,
+    assert!(
+        tree.node_by_key(Key(501)).unwrap().props.reduced_motion(),
         "ThemedUi::marquee_label should propagate reduced motion flag"
     );
     assert!(

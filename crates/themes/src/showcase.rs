@@ -4,9 +4,11 @@
 
 use crate::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3, mono};
 use liuli::prelude::*;
+#[cfg(feature = "surfaces")]
+use liuli_widgets::apply_modal_backdrop_scale;
 use liuli_widgets::{
-    FixedTextEditor, SwipeBack, TabLayout, Theme, apply_modal_backdrop_scale, paint_text_box, rgb8,
-    tab_strip, text_box_on_pointer, text_box_with_focus,
+    FixedTextEditor, SwipeBack, TabLayout, Theme, paint_text_box, rgb8, tab_strip,
+    text_box_on_pointer, text_box_with_focus,
 };
 
 pub const KEY_ROOT: Key = Key(1);
@@ -316,6 +318,7 @@ impl App for ThemeShowcaseApp {
                                 build_bottom_bar(shell, &snapshot, theme)
                             },
                         )?;
+                        #[cfg(feature = "surfaces")]
                         if snapshot.system == DesignSystem::Ios {
                             apply_modal_backdrop_scale(
                                 st,
@@ -328,13 +331,16 @@ impl App for ThemeShowcaseApp {
                         // Layer 1 (Modeless): bottom Snackbar banner.
                         if st.optional(snapshot.snackbar_open) {
                             let sb_w = vw.saturating_sub(24).max(120);
-                            let sb_y = (vh as i32 - 86).max(60) as i16;
+                            let sb_h = liuli_widgets::font_min_line_height(snapshot.font)
+                                .saturating_add(10)
+                                .max(36);
+                            let sb_y = (vh as i32 - 50 - i32::from(sb_h)).max(60) as i16;
                             st.overlay(
                                 KEY_SNACKBAR_OVERLAY,
                                 OverlayPolicy::Modeless,
                                 NodeProps {
                                     width: Length::Px(sb_w),
-                                    height: Length::Px(36),
+                                    height: Length::Px(u32::from(sb_h)),
                                     ..NodeProps::new()
                                 },
                                 |ov| {
@@ -367,9 +373,15 @@ impl App for ThemeShowcaseApp {
                                                 KEY_SNACKBAR_CLOSE,
                                                 NodeProps {
                                                     width: Length::Px(48),
-                                                    height: Length::Px(26),
+                                                    height: Length::Px(u32::from(
+                                                        sb_h.saturating_sub(8).max(26),
+                                                    )),
                                                     text: TextRef::Static("OK"),
-                                                    fg: md1::PINK_A200,
+                                                    fg: if theme.is_monochrome() {
+                                                        theme.on_accent
+                                                    } else {
+                                                        md1::PINK_A100
+                                                    },
                                                     font: snapshot.font,
                                                     clickable: true,
                                                     focusable: true,
@@ -391,6 +403,8 @@ impl App for ThemeShowcaseApp {
                             let is_md2 = snapshot.system == DesignSystem::Md2;
                             let fab_x = if is_md2 {
                                 ((vw as i32 - 56) / 2).max(8) as i16
+                            } else if st.is_rtl() {
+                                16
                             } else {
                                 (vw as i32 - 72).max(8) as i16
                             };
@@ -536,6 +550,9 @@ fn handle_action(model: &mut ShowcaseModel, act: UiAction) -> Change {
                 model.slider_value = (model.slider_value + delta * 5).clamp(0, 100);
                 return Change::View;
             }
+            if act.key == KEY_TEXT_FIELD || model.form_focused {
+                return Change::Unchanged;
+            }
             model.system = if delta > 0 {
                 model.system.next()
             } else {
@@ -546,6 +563,9 @@ fn handle_action(model: &mut ShowcaseModel, act: UiAction) -> Change {
         }
         ActionKind::Activate | ActionKind::Toggle => {
             let k = act.key.0;
+            if act.key != KEY_TEXT_FIELD && model.form_focused {
+                model.form_focused = false;
+            }
             if (SYS_BTN_BASE..SYS_BTN_BASE + DesignSystem::ALL.len() as u32).contains(&k) {
                 model.system = DesignSystem::ALL[(k - SYS_BTN_BASE) as usize];
                 model.ios_sheet_open = false;
@@ -888,7 +908,8 @@ fn build_side_rail(
     model: &ShowcaseModel,
     theme: Theme,
 ) -> Result<(), BuildError> {
-    let rail_is_acrylic = model.system == DesignSystem::Fluent;
+    let rail_is_acrylic = model.system == DesignSystem::Fluent && cfg!(feature = "layers");
+    let min_item_h = liuli_widgets::font_min_line_height(model.font).saturating_add(6);
     let rail_bg = match model.system {
         DesignSystem::Md3 => {
             md3::Md3Scheme::from_seed(model.md3_seed(), model.variant).surface_container
@@ -917,7 +938,9 @@ fn build_side_rail(
                     k,
                     NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(if is_mono { 28 } else { 34 }),
+                        height: Length::Px(u32::from(
+                            if is_mono { 28 } else { 34 }.max(min_item_h),
+                        )),
                         padding: EdgeInsets::symmetric(10, if is_mono { 2 } else { 4 }),
                         radius: theme.shape.radius_md,
                         bg: if is_mono {
@@ -1019,9 +1042,11 @@ fn build_overview_page(
                     } else {
                         WidgetPartStyle::ZERO
                     };
+                    let min_btn_h =
+                        liuli_widgets::font_min_line_height(model.font).saturating_add(6);
                     let mut p_props = NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(if is_mono { 28 } else { 38 }),
+                        height: Length::Px(u32::from(if is_mono { 28 } else { 38 }.max(min_btn_h))),
                         radius: theme.shape.radius_md,
                         smooth_corners: theme.shape.smooth_corners,
                         bg: Some(theme.accent),
@@ -1056,7 +1081,7 @@ fn build_overview_page(
 
                     let mut s_props = NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(if is_mono { 28 } else { 38 }),
+                        height: Length::Px(u32::from(if is_mono { 28 } else { 38 }.max(min_btn_h))),
                         radius: if model.system == DesignSystem::Md3 {
                             12
                         } else {
@@ -1247,22 +1272,26 @@ fn build_forms_page(
             if model.system == DesignSystem::Mono {
                 row.toggle(KEY_TOGGLE, theme.toggle(model.toggle_on))?;
             } else {
+                let min_tgl_h = liuli_widgets::font_min_line_height(model.font).saturating_add(6);
                 row.toggle(
                     KEY_TOGGLE,
                     theme
                         .toggle(model.toggle_on)
                         .width(Length::Px(56))
-                        .height(Length::Px(30))
-                        .accent(theme.success),
+                        .height(Length::Px(u32::from(30u16.max(min_tgl_h)))),
                 )?;
             }
+            let min_chip_h = liuli_widgets::font_min_line_height(model.font).saturating_add(6);
             let chip_props = NodeProps {
                 width: Length::Fill(1),
-                height: Length::Px(if model.system == DesignSystem::Mono {
-                    24
-                } else {
-                    32
-                }),
+                height: Length::Px(u32::from(
+                    if model.system == DesignSystem::Mono {
+                        24
+                    } else {
+                        32
+                    }
+                    .max(min_chip_h),
+                )),
                 radius: if model.system == DesignSystem::Md3 {
                     10
                 } else {
@@ -1392,11 +1421,14 @@ fn build_bottom_bar(
     } else {
         theme.text_muted
     };
+    let bar_h = liuli_widgets::font_min_line_height(model.font)
+        .saturating_add(10)
+        .max(40);
     shell.row(
         KEY_BOTTOM_BAR,
         NodeProps {
             width: Length::Fill(1),
-            height: Length::Px(40),
+            height: Length::Px(u32::from(bar_h)),
             padding: EdgeInsets::symmetric(10, 4),
             bg: Some(bar_bg),
             align_cross: Align::Center,

@@ -860,7 +860,9 @@ fn nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel() {
                 |ui| {
                     ui.column(
                         Key(2),
-                        NodeProps::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
+                        NodeProps::new()
+                            .size(Length::Fill(1), Length::Fill(1))
+                            .gap(4),
                         |col| {
                             col.custom(
                                 Key(10),
@@ -938,34 +940,58 @@ fn nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel() {
     assert_eq!(engine.focus().focused_key(), Some(Key(10)));
 
     // nav_2d while editing routes directional Nav into UiAction::Nav.
-    engine.dispatch(RawInput::Activate, InstantMs(10), false).unwrap();
+    engine
+        .dispatch(RawInput::Activate, InstantMs(10), false)
+        .unwrap();
     assert!(engine.focus().editing);
-    engine.dispatch(RawInput::Nav(NavDir::Right), InstantMs(20), false).unwrap();
+    engine
+        .dispatch(RawInput::Nav(NavDir::Right), InstantMs(20), false)
+        .unwrap();
     assert_eq!(engine.model().nav_count, 1);
     // stay_editing_on_activate preserves editing = true after Activate, exited by Back.
-    engine.dispatch(RawInput::Activate, InstantMs(25), false).unwrap();
+    engine
+        .dispatch(RawInput::Activate, InstantMs(25), false)
+        .unwrap();
     assert!(engine.focus().editing);
-    engine.dispatch(RawInput::Back, InstantMs(30), false).unwrap();
+    engine
+        .dispatch(RawInput::Back, InstantMs(30), false)
+        .unwrap();
     assert!(!engine.focus().editing);
 
     // SINGLE_BUTTON wraps ranged max -> min on positive Adjust.
-    engine.dispatch(RawInput::Nav(NavDir::Next), InstantMs(40), false).unwrap();
+    engine
+        .dispatch(RawInput::Nav(NavDir::Next), InstantMs(40), false)
+        .unwrap();
     assert_eq!(engine.focus().focused_key(), Some(Key(11)));
-    engine.dispatch(RawInput::Activate, InstantMs(50), false).unwrap();
-    engine.dispatch(RawInput::Adjust(1), InstantMs(60), false).unwrap();
+    engine
+        .dispatch(RawInput::Activate, InstantMs(50), false)
+        .unwrap();
+    engine
+        .dispatch(RawInput::Adjust(1), InstantMs(60), false)
+        .unwrap();
     assert_eq!(engine.model().ranged, 0);
-    engine.dispatch(RawInput::Back, InstantMs(70), false).unwrap();
+    engine
+        .dispatch(RawInput::Back, InstantMs(70), false)
+        .unwrap();
 
     // Modeless overlay button participates in focus ring traversal.
-    engine.dispatch(RawInput::Nav(NavDir::Next), InstantMs(80), false).unwrap();
+    engine
+        .dispatch(RawInput::Nav(NavDir::Next), InstantMs(80), false)
+        .unwrap();
     assert_eq!(engine.focus().focused_key(), Some(Key(31)));
-    engine.dispatch(RawInput::Activate, InstantMs(90), false).unwrap();
+    engine
+        .dispatch(RawInput::Activate, InstantMs(90), false)
+        .unwrap();
     assert!(engine.model().modeless_clicked);
 
     // CustomPointer drag active behind opening modal must receive PointerPhase::Cancel.
     engine.set_input_profile(InputProfile::HYBRID);
     let drag_pt = {
-        let r = engine.active_tree().node_by_key(Key(12)).unwrap().layout_rect;
+        let r = engine
+            .active_tree()
+            .node_by_key(Key(12))
+            .unwrap()
+            .layout_rect;
         Point::new(r.x + 10, r.y + 10)
     };
     engine

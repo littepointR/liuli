@@ -452,7 +452,6 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         let mut props = self.theme.caption();
         props.text = text;
         props.monochrome = Some(self.theme.is_monochrome());
-        props.min = i16::from(self.theme.motion.reduced);
         crate::marquee_label(self.ui, key, props, &st)
     }
 
@@ -488,9 +487,18 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         checked: bool,
     ) -> Result<(), BuildError> {
         let t = self.theme;
+        let min_h =
+            t.density
+                .control_height
+                .saturating_add(8)
+                .max(if t.font() == FontId::Display28 {
+                    crate::font_min_line_height(FontId::Display28).saturating_add(8)
+                } else {
+                    0
+                });
         let row_props = NodeProps {
             padding: EdgeInsets::symmetric(t.density.pad_x, t.density.pad_y + 2),
-            height: Length::Px(u32::from(t.density.control_height).saturating_add(8)),
+            height: Length::Content,
             align_cross: Align::Center,
             ..t.card()
         };
@@ -514,7 +522,15 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                 },
             )?;
             r.toggle(toggle_key, t.toggle(checked))
-        })
+        })?;
+        #[cfg(feature = "interactive-overlays")]
+        {
+            self.ui
+                .set_layout_constraints(row_key, None, None, Some(min_h), None)?;
+        }
+        #[cfg(not(feature = "interactive-overlays"))]
+        let _ = min_h;
+        Ok(())
     }
 
     #[track_caller]

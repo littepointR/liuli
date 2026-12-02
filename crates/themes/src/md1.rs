@@ -3,9 +3,11 @@
 //! snackbar-dodging circular FAB.
 
 use crate::{ThemeVariant, with_font_id};
+use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
 use liuli_widgets::{
-    ColorScheme, ComponentParts, ElevationLevel, ElevationScale, Motion, Shape, Theme, rgb8,
+    ColorScheme, ComponentParts, ElevationLevel, ElevationScale, InteractionStyle, Motion,
+    PartRule, Shape, Theme, WidgetClass, rgb8,
 };
 
 pub const INDIGO_500: Rgb565 = rgb8(63, 81, 181);
@@ -56,7 +58,7 @@ pub const DARK_COLORS: ColorScheme = ColorScheme {
     success: rgb8(102, 187, 106),
     warning: rgb8(255, 167, 38),
     focus: PINK_A100,
-    overlay: rgb8(255, 255, 255),
+    overlay: rgb8(0, 0, 0),
     knob: rgb8(245, 245, 245),
     is_dark: true,
     color_mode: liuli_widgets::ColorMode::FullColor,
@@ -148,7 +150,7 @@ fn paint_md1_underline_input(
     let color = if active {
         props.accent
     } else {
-        props.border_color().unwrap_or(props.overlay_color)
+        props.border_color().unwrap_or(props.fg)
     };
     let (in_l, in_r) = sil.bottom_chord_insets(bar_h);
     let w = sil.bounds.w.saturating_sub(in_l.saturating_add(in_r));
@@ -180,6 +182,55 @@ pub const fn raised_button_parts() -> WidgetPartStyle {
 pub const fn input_parts() -> WidgetPartStyle {
     WidgetPartStyle::new().with_painter(Some(&MD1_INPUT_PAINTER))
 }
+
+/// High-contrast MD1 toggle part style across Light & Dark themes.
+#[inline]
+pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+    if variant.is_dark() {
+        WidgetPartStyle::new()
+            .with_track_color(rgb8(56, 56, 62))
+            .with_track_border(rgb8(136, 136, 144), 1)
+            .with_knob_color(rgb8(245, 245, 245))
+            .with_knob_border(rgb8(180, 180, 188), 1)
+            .with_indicator_color(rgb8(88, 102, 180))
+    } else {
+        WidgetPartStyle::new()
+            .with_track_color(rgb8(130, 134, 142))
+            .with_track_border(rgb8(105, 108, 118), 1)
+            .with_knob_color(rgb8(255, 255, 255))
+            .with_knob_border(rgb8(120, 124, 132), 1)
+    }
+}
+
+const MD1_LIGHT_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::TOGGLE,
+        parts: toggle_parts(ThemeVariant::Light),
+    },
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: raised_button_parts(),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: raised_button_parts(),
+    },
+];
+
+const MD1_DARK_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::TOGGLE,
+        parts: toggle_parts(ThemeVariant::Dark),
+    },
+    PartRule {
+        class: WidgetClass::NAV_ITEM,
+        parts: raised_button_parts(),
+    },
+    PartRule {
+        class: WidgetClass::MENU_ITEM,
+        parts: raised_button_parts(),
+    },
+];
 
 /// Crisp 2dp MD1 tab indicator with quantum ink ripple.
 #[inline]
@@ -318,21 +369,44 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     } else {
         Theme::LIGHT.with_colors(LIGHT_COLORS)
     };
+    let ink = if variant.is_dark() {
+        rgb8(255, 255, 255)
+    } else {
+        rgb8(0, 0, 0)
+    };
     let parts = ComponentParts {
+        rules: if variant.is_dark() {
+            MD1_DARK_RULES
+        } else {
+            MD1_LIGHT_RULES
+        },
         button: raised_button_parts(),
         tab: tab_parts(variant),
         text_input: input_parts(),
         ..ComponentParts::DEFAULT
     };
-    let t = base
+    let mut t = base
         .with_shape(MD1_SHAPE)
         .with_elevations(elevations(variant))
         .with_shadows(true)
         .with_press_depth(true)
+        .with_glass_blur(false)
+        .with_interaction(
+            if variant.is_dark() {
+                InteractionStyle::DARK
+            } else {
+                InteractionStyle::LIGHT
+            }
+            .with_press_surface(PressFeedback::None)
+            .with_press_accent(PressFeedback::None)
+            .with_ink_color(Some(ink)),
+        )
         .with_motion(Motion {
             state_ms: 150,
             ..Motion::STANDARD
         })
         .with_parts(parts);
-    with_font_id(t, font)
+    t = with_font_id(t, font);
+    t.source = StyleSource::with_schema("md1::theme", &Theme::TOKENS);
+    t
 }

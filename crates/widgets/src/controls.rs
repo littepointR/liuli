@@ -3,6 +3,7 @@ use liuli::render::vector::{atan2_deg_q4, sin_cos_q12};
 
 use crate::Theme;
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_arc_knob_behavior(
     props: &StoredProps,
     state: PaintState,
@@ -12,6 +13,7 @@ fn paint_arc_knob_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn arc_knob_on_pointer_behavior(props: &StoredProps, ev: PointerEvent) -> Option<ActionKind> {
     if !matches!(
         ev.phase,
@@ -43,6 +45,7 @@ fn arc_knob_on_pointer_behavior(props: &StoredProps, ev: PointerEvent) -> Option
     Some(ActionKind::SetValue(v))
 }
 
+#[cfg(feature = "widget-behaviors")]
 static ARC_KNOB_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -50,6 +53,7 @@ static ARC_KNOB_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: Some(arc_knob_on_pointer_behavior),
 };
 
+#[cfg(feature = "widget-behaviors")]
 static ARC_KNOB_GEOMETRY: WidgetGeometry = WidgetGeometry::DIAL.with_behavior(&ARC_KNOB_BEHAVIOR);
 
 /// Interactive 270-degree rotary dial backed by `NodeKind::Custom` with free pointer capture.
@@ -79,7 +83,10 @@ pub fn arc_knob(
             accent: theme.accent,
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            #[cfg(feature = "widget-behaviors")]
             geometry: Some(&ARC_KNOB_GEOMETRY),
+            #[cfg(not(feature = "widget-behaviors"))]
+            geometry: None,
             font: theme.font(),
             min,
             max,
@@ -262,6 +269,7 @@ fn scale_u32_mul_div(mut rel: u32, mul: u32, mut span: u32) -> i32 {
     }
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_ticked_slider_behavior(
     props: &StoredProps,
     state: PaintState,
@@ -270,6 +278,7 @@ fn paint_ticked_slider_behavior(
     paint_ticked_slider(props, state, props.series.max(2), canvas)
 }
 
+#[cfg(feature = "widget-behaviors")]
 static TICKED_SLIDER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -277,6 +286,7 @@ static TICKED_SLIDER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
+#[cfg(feature = "widget-behaviors")]
 static TICKED_SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
     focus: liuli::core::composition::FocusTarget::Part(&liuli::core::composition::FocusPart {
         part: WidgetPart::Track,
@@ -286,6 +296,16 @@ static TICKED_SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
     ..WidgetGeometry::SURFACE
 }
 .with_behavior(&TICKED_SLIDER_BEHAVIOR);
+
+#[cfg(not(feature = "widget-behaviors"))]
+static TICKED_SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
+    focus: liuli::core::composition::FocusTarget::Part(&liuli::core::composition::FocusPart {
+        part: WidgetPart::Track,
+        bounds: liuli::core::composition::PartBounds::SliderTravel,
+        outline: liuli::core::composition::Outline::Surface,
+    }),
+    ..WidgetGeometry::SURFACE
+};
 
 /// Self-contained `NodeKind::Slider` with tick marks and circular thumb (`paint_mode: PaintMode::Override`).
 #[track_caller]
@@ -355,6 +375,7 @@ pub fn paint_ticked_slider(
     } else {
         exact_pm
     };
+    let rtl = props.is_rtl();
     let mono_fg_eq_accent =
         props.fg == props.accent && canvas.parts().track_border_width().is_some();
     if mono_fg_eq_accent && usable_w > 0 {
@@ -377,11 +398,21 @@ pub fn paint_ticked_slider(
             let iw = inner.w.min(u16::MAX as u32) as i32;
             let fill_w = ((iw * raw_p.clamp(0, 1000) + 500) / 1000).clamp(0, iw) as u32;
             if fill_w > 0 {
-                canvas.fill(Rect::new(inner.x, inner.y, fill_w, inner.h), fg)?;
+                let fill_x = if rtl {
+                    inner.x + (iw - fill_w as i32)
+                } else {
+                    inner.x
+                };
+                canvas.fill(Rect::new(fill_x, inner.y, fill_w, inner.h), fg)?;
             }
         }
         let uw = usable_w.clamp(0, u16::MAX as i32);
-        let cx = (pad_x + ((uw * raw_p.clamp(-1000, 2000) + 500) / 1000)).clamp(pad_x, end_x);
+        let travel = (uw * raw_p.clamp(-1000, 2000) + 500) / 1000;
+        let cx = if rtl {
+            (end_x - travel).clamp(pad_x, end_x)
+        } else {
+            (pad_x + travel).clamp(pad_x, end_x)
+        };
         let cy = (size.height / 2) as i32;
         let knob_r = (size.height / 2).saturating_sub(3).clamp(4, 9) as u16;
         canvas.circle(
@@ -397,11 +428,12 @@ pub fn paint_ticked_slider(
     canvas.paint_slider_track()?;
 
     let uw = usable_w.max(0) as u32;
-    let cx = if props.has_state_motion() {
-        pad_x + ((uw.min(u16::MAX as u32) as i32 * raw_p.clamp(0, 1000) + 500) / 1000)
+    let offset = if props.has_state_motion() {
+        (uw.min(u16::MAX as u32) as i32 * raw_p.clamp(0, 1000) + 500) / 1000
     } else {
-        pad_x + scale_u32_mul_div(rel, uw, span)
+        scale_u32_mul_div(rel, uw, span)
     };
+    let cx = if rtl { end_x - offset } else { pad_x + offset };
     let cy = (size.height / 2) as i32;
     let knob_r = (size.height / 2).saturating_sub(3).clamp(4, 9) as u16;
     let border_col = if state.editing {
@@ -430,14 +462,15 @@ pub fn badge_button(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
+    let rtl = ui.is_rtl();
     let mut stack_p = NodeProps::new();
     stack_p.width = Length::Fill(1);
     stack_p.height = Length::Px(u32::from(theme.control_height()).saturating_add(4));
     stack_p.padding = EdgeInsets {
         top: 4,
-        right: 4,
+        right: if rtl { 0 } else { 4 },
         bottom: 0,
-        left: 0,
+        left: if rtl { 4 } else { 0 },
     };
     ui.stack(keys[0], stack_p, |s| {
         s.button(
@@ -479,6 +512,6 @@ pub fn badge_button(
                 ..NodeProps::new()
             },
         )?;
-        s.set_offset(keys[2], -4, -4)
+        s.set_offset(keys[2], if rtl { 4 } else { -4 }, -4)
     })
 }

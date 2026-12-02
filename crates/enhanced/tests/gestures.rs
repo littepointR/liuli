@@ -193,7 +193,13 @@ fn draining_swallows_new_contact_until_all_release_and_respects_slop_and_min_bas
     let c = PointerId(3);
     let mut three = TouchPair::default();
     assert!(matches!(
-        three.feed(RawInput::PointerDown { id: a, pos: Point::new(0, 0) }, owner),
+        three.feed(
+            RawInput::PointerDown {
+                id: a,
+                pos: Point::new(0, 0)
+            },
+            owner
+        ),
         Delivery::Pass
     ));
     assert!(matches!(
@@ -201,7 +207,13 @@ fn draining_swallows_new_contact_until_all_release_and_respects_slop_and_min_bas
         Delivery::Gesture(_, g) if g.phase == GesturePhase::Begin
     ));
     assert!(matches!(
-        three.feed(RawInput::PointerDown { id: c, pos: Point::new(20, 0) }, owner),
+        three.feed(
+            RawInput::PointerDown {
+                id: c,
+                pos: Point::new(20, 0)
+            },
+            owner
+        ),
         Delivery::Consume
     ));
     assert!(matches!(
@@ -210,11 +222,23 @@ fn draining_swallows_new_contact_until_all_release_and_respects_slop_and_min_bas
     ));
     // Residual moves/up from 1st and 3rd contacts must still be swallowed, not leaked as stale moves/taps.
     assert!(matches!(
-        three.feed(RawInput::PointerMove { id: c, pos: Point::new(22, 0) }, owner),
+        three.feed(
+            RawInput::PointerMove {
+                id: c,
+                pos: Point::new(22, 0)
+            },
+            owner
+        ),
         Delivery::Consume
     ));
     assert!(matches!(
-        three.feed(RawInput::PointerUp { id: c, pos: Point::new(22, 0) }, owner),
+        three.feed(
+            RawInput::PointerUp {
+                id: c,
+                pos: Point::new(22, 0)
+            },
+            owner
+        ),
         Delivery::Consume
     ));
 }

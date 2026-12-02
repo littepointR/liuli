@@ -309,12 +309,23 @@ impl<'a, const N: usize, const D: usize, const M: usize> MonoPage<'a, N, D, M> {
                     let paint = full;
                     if paint {
                         changed = true;
-                        canvas.fill(rect, MonoInk::Set);
+                        #[cfg(feature = "flow-elevation")]
+                        let elevated = values.elevation(item.key) != crate::Elevation::Flat
+                            && rect.w > 2
+                            && rect.h > 2;
+                        #[cfg(not(feature = "flow-elevation"))]
+                        let elevated = false;
+                        let body = if elevated {
+                            Rect::new(rect.x, rect.y, rect.w - 1, rect.h - 1)
+                        } else {
+                            rect
+                        };
+                        canvas.fill(body, MonoInk::Set);
                         let inner = Rect::new(
-                            rect.x + 1,
-                            rect.y + 1,
-                            rect.w.saturating_sub(2),
-                            rect.h.saturating_sub(2),
+                            body.x + 1,
+                            body.y + 1,
+                            body.w.saturating_sub(2),
+                            body.h.saturating_sub(2),
                         );
                         canvas.fill(inner, MonoInk::Clear);
                         canvas.fill(
@@ -326,6 +337,16 @@ impl<'a, const N: usize, const D: usize, const M: usize> MonoPage<'a, N, D, M> {
                             ),
                             MonoInk::Set,
                         );
+                        if elevated {
+                            canvas.fill(
+                                Rect::new(rect.x + 1, rect.y + rect.h as i32 - 1, rect.w - 1, 1),
+                                MonoInk::Set,
+                            );
+                            canvas.fill(
+                                Rect::new(rect.x + rect.w as i32 - 1, rect.y + 1, 1, rect.h - 1),
+                                MonoInk::Set,
+                            );
+                        }
                         if self.inverted {
                             canvas.fill(rect, MonoInk::Invert);
                         }
@@ -333,10 +354,32 @@ impl<'a, const N: usize, const D: usize, const M: usize> MonoPage<'a, N, D, M> {
                 }
                 Control::Menu if body => {
                     assert_eq!(menu.key, item.key);
+                    #[cfg(feature = "flow-elevation")]
+                    let elevated = values.elevation(item.key) != crate::Elevation::Flat
+                        && rect.w > 2
+                        && rect.h > 2;
+                    #[cfg(not(feature = "flow-elevation"))]
+                    let elevated = false;
+                    let menu_rect = if elevated {
+                        Rect::new(rect.x, rect.y, rect.w - 1, rect.h - 1)
+                    } else {
+                        rect
+                    };
                     if full {
-                        self.menu.arrange(&menu, rect, self.style.row_height, now);
+                        self.menu
+                            .arrange(&menu, menu_rect, self.style.row_height, now);
                     }
                     self.menu.paint(&menu, &mut canvas, self.style.body);
+                    if elevated {
+                        canvas.fill(
+                            Rect::new(rect.x + 1, rect.y + rect.h as i32 - 1, rect.w - 1, 1),
+                            MonoInk::Set,
+                        );
+                        canvas.fill(
+                            Rect::new(rect.x + rect.w as i32 - 1, rect.y + 1, 1, rect.h - 1),
+                            MonoInk::Set,
+                        );
+                    }
                     if self.inverted {
                         canvas.fill(rect, MonoInk::Invert);
                     }

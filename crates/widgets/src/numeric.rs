@@ -130,6 +130,7 @@ pub struct SpinBoxState {
     pub prefix: &'static str,
     pub suffix: &'static str,
     pub show_buttons: bool,
+    rtl: bool,
     pointer_active: bool,
     scrub_steps: i16,
     rev: u32,
@@ -164,10 +165,22 @@ impl SpinBoxState {
             prefix: "",
             suffix: "",
             show_buttons: true,
+            rtl: false,
             pointer_active: false,
             scrub_steps: 0,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
+    #[inline]
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
     }
 
     #[inline]
@@ -212,10 +225,27 @@ impl SpinBoxState {
     }
 
     #[inline]
+    pub const fn max_power_10(&self) -> u8 {
+        let a = self.min.unsigned_abs();
+        let b = self.max.unsigned_abs();
+        let mag = if a > b { a } else { b };
+        if mag >= 1_000_000 {
+            6
+        } else if mag >= 100_000 {
+            5
+        } else if mag >= 10_000 {
+            4
+        } else {
+            3
+        }
+    }
+
+    #[inline]
     const fn segment_count(&self) -> u8 {
         match self.cursor_digit {
             Some(p) => {
-                let top = if p > 3 { p } else { 3 };
+                let mp = self.max_power_10();
+                let top = if p > mp { p } else { mp };
                 top + 1
             }
             None => 1,
@@ -285,7 +315,7 @@ impl SpinBoxState {
             ActionKind::Adjust(delta) => self.step_by(i32::from(delta)),
             ActionKind::SwipeLeft if self.cursor_digit.is_some() => {
                 let cur = self.cursor_digit.unwrap_or(0);
-                let top = cur.max(3);
+                let top = self.max_power_10().max(cur);
                 let next = (cur + 1).min(top);
                 if next != cur {
                     self.cursor_digit = Some(next);
@@ -306,10 +336,10 @@ impl SpinBoxState {
                     false
                 }
             }
-            ActionKind::SwipeRight => self.step_by(1),
-            ActionKind::SwipeLeft => self.step_by(-1),
+            ActionKind::SwipeRight => self.step_by(if self.rtl { -1 } else { 1 }),
+            ActionKind::SwipeLeft => self.step_by(if self.rtl { 1 } else { -1 }),
             ActionKind::Activate if self.cursor_digit.is_some() => {
-                let top = self.cursor_digit.unwrap_or(0).max(3);
+                let top = self.max_power_10().max(self.cursor_digit.unwrap_or(0));
                 self.cycle_digit_cursor(top)
             }
             _ => false,
@@ -317,6 +347,11 @@ impl SpinBoxState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        let scrub_dx = if self.rtl {
+            -event.delta.x
+        } else {
+            event.delta.x
+        };
         match event.phase {
             PointerPhase::Cancel => {
                 self.pointer_active = false;
@@ -324,8 +359,7 @@ impl SpinBoxState {
                 return false;
             }
             PointerPhase::Move => {
-                let target =
-                    (event.delta.x / 12).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                let target = (scrub_dx / 12).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                 let diff = i32::from(target) - i32::from(self.scrub_steps);
                 if diff != 0 {
                     self.scrub_steps = target;
@@ -346,10 +380,10 @@ impl SpinBoxState {
                 if event.delta.x.abs() >= 6 {
                     self.pointer_active = true;
                     let target =
-                        (event.delta.x / 12).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                        (scrub_dx / 12).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                     let steps = if target != 0 {
                         i32::from(target)
-                    } else if event.delta.x > 0 {
+                    } else if scrub_dx > 0 {
                         1
                     } else {
                         -1
@@ -362,22 +396,24 @@ impl SpinBoxState {
             }
         }
         let has_btns = self.show_buttons && size.width >= 76;
+        let left_delta = if self.rtl { 1 } else { -1 };
+        let right_delta = -left_delta;
         if has_btns {
             let btn_w = (size.height.clamp(16, 34)) as i32;
             if event.local.x < btn_w {
-                return self.step_by(-1);
+                return self.step_by(left_delta);
             }
             if event.local.x >= (size.width as i32) - btn_w {
-                return self.step_by(1);
+                return self.step_by(right_delta);
             }
             if self.cursor_digit.is_some() {
-                return self.cycle_digit_cursor(3);
+                return self.cycle_digit_cursor(self.max_power_10());
             }
             false
         } else if event.local.x < (size.width as i32) / 2 {
-            self.step_by(-1)
+            self.step_by(left_delta)
         } else {
-            self.step_by(1)
+            self.step_by(right_delta)
         }
     }
 }
@@ -392,7 +428,12 @@ pub fn spin_box(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
+    let active_seg = state
+        .cursor_digit
+        .map(|p| state.max_power_10().max(p).saturating_sub(p));
     ui.custom(
         key,
         NodeProps {
@@ -409,9 +450,10 @@ pub fn spin_box(
                 .radius(theme.shape.radius_md)
                 .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(state.segment_count()))
+                .active_segment(active_seg)
         },
     )?;
-    #[cfg(feature = "mono-design-system")]
+    #[cfg(feature = "interactive-overlays")]
     if h < 28 {
         ui.set_hit_slop(key, 6)?;
     }
@@ -444,6 +486,7 @@ pub fn paint_spin_box(
     };
     canvas.body_surface(Some(bg), Some(border), bw)?;
 
+    let rtl = props.is_rtl();
     let has_btns = state.show_buttons && sz.width >= 76;
     let btn_w = if has_btns { sz.height.clamp(16, 34) } else { 0 };
     if has_btns {
@@ -456,10 +499,15 @@ pub fn paint_spin_box(
             Rect::new((sz.width - btn_w) as i32 - 1, div_inset as i32, 1, div_h),
             border,
         )?;
-        canvas.icon(Rect::new(icon_inset, iy, 12, 12), IconKind::Minus, props.fg)?;
+        let (left_icon, right_icon) = if rtl {
+            (IconKind::Plus, IconKind::Minus)
+        } else {
+            (IconKind::Minus, IconKind::Plus)
+        };
+        canvas.icon(Rect::new(icon_inset, iy, 12, 12), left_icon, props.fg)?;
         canvas.icon(
             Rect::new((sz.width - btn_w) as i32 + icon_inset, iy, 12, 12),
-            IconKind::Plus,
+            right_icon,
             props.fg,
         )?;
     }
@@ -498,6 +546,51 @@ pub fn paint_spin_box(
         props.font(),
         TextAlign::Center,
     )?;
+
+    if let Some(pow) = state.cursor_digit
+        && (paint_state.focused || paint_state.editing)
+        && center_w >= 8
+    {
+        let prefix_len = state.prefix.len().min(text.len());
+        let suffix_len = state
+            .suffix
+            .len()
+            .min(text.len().saturating_sub(prefix_len));
+        let num_end = text.len().saturating_sub(suffix_len);
+        let bytes = text.as_bytes();
+        let mut seen = 0u8;
+        let mut digit_idx = None;
+        let mut idx = num_end;
+        while idx > prefix_len {
+            idx -= 1;
+            if bytes[idx].is_ascii_digit() {
+                if seen == pow {
+                    digit_idx = Some(idx);
+                    break;
+                }
+                seen = seen.saturating_add(1);
+            }
+        }
+        let total_w = canvas.measure_text(props.font(), text, center_w).width;
+        let start_x = center_x + ((center_w.saturating_sub(total_w)) / 2) as i32;
+        if let Some(di) = digit_idx {
+            let pre_w = canvas
+                .measure_text(props.font(), &text[..di], center_w)
+                .width;
+            let ch_w = canvas
+                .measure_text(props.font(), &text[di..di + 1], center_w)
+                .width
+                .clamp(4, center_w);
+            let ux = start_x + pre_w as i32;
+            let uy = (ty + line_h as i32).min(sz.height as i32 - 3);
+            let ul_col = if highlight {
+                text_col
+            } else {
+                props.focus_color
+            };
+            canvas.fill(Rect::new(ux, uy, ch_w, 2), ul_col)?;
+        }
+    }
 
     if paint_state.editing && !has_btns && sz.width >= 36 {
         let arrow_y = (sz.height / 2) as i32;
@@ -680,6 +773,26 @@ impl<const N: usize> PinInputState<N> {
         let Some((cell_w, gap)) = pin_cell_layout::<N>(size.width) else {
             return false;
         };
+        let pin_h = if size.height >= 52 && size.width >= 96 {
+            (size.height * 45 / 100).clamp(20, 34)
+        } else {
+            size.height
+        };
+        if size.height >= 52 && size.width >= 96 && event.local.y >= (pin_h + 4) as i32 {
+            let strip_w = size.width;
+            let key_gap = if strip_w < 140 { 1u32 } else { 2u32 };
+            let key_w = (strip_w.saturating_sub(key_gap * 10)) / 11;
+            if key_w == 0 || event.local.x < 0 {
+                return false;
+            }
+            let key_stride = key_w + key_gap;
+            let k_idx = ((event.local.x as u32) / key_stride).min(10);
+            return if k_idx < 10 {
+                self.push_digit(k_idx as u8)
+            } else {
+                self.backspace()
+            };
+        }
         let stride = cell_w + gap;
         if event.local.x < 0 {
             return false;
@@ -717,7 +830,26 @@ pub fn pin_input<const N: usize>(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
+    pin_input_sized(ui, key, state, width, h, theme)
+}
+
+#[track_caller]
+pub fn pin_input_sized<const N: usize>(
+    ui: &mut Children<'_, '_>,
+    key: Key,
+    state: &PinInputState<N>,
+    width: Length,
+    height: u16,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let theme = theme.borrow();
+    let h = height.max(crate::font_min_line_height(theme.font()).saturating_add(4));
+    let segs = N.clamp(1, 16) as u8;
+    let active_seg = state.len().min(usize::from(segs.saturating_sub(1))) as u8;
+    let stay_editing = state.pending_digit >= 10 || state.len().saturating_add(1) < N;
     ui.custom(
         key,
         NodeProps {
@@ -733,10 +865,12 @@ pub fn pin_input<const N: usize>(
                 .accent(theme.accent)
                 .radius(theme.shape.radius_md)
                 .font(theme.font())
-                .input(InputSpec::SCRUB_X.with_segments(N.clamp(1, 16) as u8))
+                .input(InputSpec::SCRUB_X.with_segments(segs))
+                .active_segment(Some(active_seg))
+                .stay_editing_on_activate(stay_editing)
         },
     )?;
-    #[cfg(feature = "mono-design-system")]
+    #[cfg(feature = "interactive-overlays")]
     if h < 28 {
         ui.set_hit_slop(key, 6)?;
     }
@@ -751,9 +885,17 @@ pub fn paint_pin_input<const N: usize>(
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
     let Some((cell_w, gap)) = pin_cell_layout::<N>(sz.width) else {
+        if sz.width >= 8 && sz.height >= 8 {
+            canvas.body_surface(props.bg(), props.border_color(), 1)?;
+        }
         return Ok(());
     };
-    let cell_h = sz.height;
+    let show_strip = sz.height >= 52 && sz.width >= 96;
+    let cell_h = if show_strip {
+        (sz.height * 45 / 100).clamp(20, 34)
+    } else {
+        sz.height
+    };
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
@@ -818,6 +960,32 @@ pub fn paint_pin_input<const N: usize>(
                 sym,
                 ink,
                 props.font(),
+                TextAlign::Center,
+            )?;
+        }
+    }
+    if show_strip {
+        let strip_y = (cell_h + 4) as i32;
+        let strip_h = sz.height.saturating_sub(cell_h + 4);
+        let key_gap = if sz.width < 140 { 1u32 } else { 2u32 };
+        let key_w = ((sz.width.saturating_sub(key_gap * 10)) / 11).max(6);
+        let key_lh = canvas.line_height(FontId::Small12).min(strip_h);
+        let key_ty = strip_y + ((strip_h.saturating_sub(key_lh)) / 2) as i32;
+        const STRIP_LABELS: [&str; 11] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "<"];
+        for (idx, &lbl) in STRIP_LABELS.iter().enumerate() {
+            let kx = (idx as i32) * ((key_w + key_gap) as i32);
+            canvas.rounded_rect(
+                Rect::new(kx, strip_y, key_w, strip_h),
+                bg,
+                props.radius.min(4),
+                Some(props.border_color().unwrap_or(props.fg)),
+                1,
+            )?;
+            canvas.text(
+                Rect::new(kx, key_ty, key_w, key_lh),
+                lbl,
+                props.fg,
+                FontId::Small12,
                 TextAlign::Center,
             )?;
         }
@@ -939,7 +1107,10 @@ impl Ipv4InputState {
         if size.width == 0 {
             return false;
         }
-        let seg = ((event.local.x.max(0) as usize * 4) / (size.width as usize)).min(3) as u8;
+        let pad_x = (size.width / 32).clamp(3, 6) as i32;
+        let inner_w = size.width.saturating_sub((pad_x as u32) * 2);
+        let seg_w = (inner_w / 4).max(10) as i32;
+        let seg = ((event.local.x - pad_x).max(0) / seg_w).clamp(0, 3) as u8;
         if seg != self.active_octet {
             self.select_octet(seg)
         } else if event.local.y < (size.height as i32) / 2 {
@@ -959,7 +1130,9 @@ pub fn ipv4_input(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
     ui.custom(
         key,
         NodeProps {
@@ -976,9 +1149,10 @@ pub fn ipv4_input(
                 .radius(theme.shape.radius_md)
                 .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(4))
+                .active_segment(Some(state.active_octet.min(3)))
         },
     )?;
-    #[cfg(feature = "mono-design-system")]
+    #[cfg(feature = "interactive-overlays")]
     if h < 28 {
         ui.set_hit_slop(key, 6)?;
     }
@@ -992,9 +1166,6 @@ pub fn paint_ipv4_input(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
-    if sz.width < 48 || sz.height < 12 {
-        return Ok(());
-    }
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
@@ -1003,13 +1174,35 @@ pub fn paint_ipv4_input(
     } else {
         props.border_color().unwrap_or(props.fg)
     };
+    if sz.width < 48 || sz.height < 12 {
+        if sz.width >= 8 && sz.height >= 8 {
+            canvas.body_surface(Some(bg), Some(border), 1)?;
+            if sz.width >= 20 && sz.height >= 12 {
+                let lh = canvas.line_height(props.font()).min(sz.height);
+                let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+                let mut compact = [0u8; 4];
+                let mut cp = 0usize;
+                push_u32_dec(&mut compact, &mut cp, u32::from(state.octets[0]), 1);
+                let s = core::str::from_utf8(&compact[..cp]).unwrap_or("0");
+                canvas.text_ellipsis(
+                    Rect::new(2, ty, sz.width.saturating_sub(4), lh),
+                    s,
+                    props.fg,
+                    props.font(),
+                    TextAlign::Center,
+                    EllipsisMode::End,
+                )?;
+            }
+        }
+        return Ok(());
+    }
     canvas.body_surface(
         Some(bg),
         Some(border),
         if paint_state.editing { 2 } else { 1 },
     )?;
 
-    let pad_x = i32::from((props.radius / 2).max(3));
+    let pad_x = (sz.width / 32).clamp(3, 6) as i32;
     let inner_x = pad_x;
     let inner_w = sz.width.saturating_sub((pad_x as u32) * 2);
     let seg_w = (inner_w / 4).max(10);
@@ -1210,7 +1403,9 @@ pub fn hex_input(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
     ui.custom(
         key,
         NodeProps {
@@ -1227,9 +1422,12 @@ pub fn hex_input(
                 .radius(theme.shape.radius_md)
                 .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(state.nibbles))
+                .active_segment(Some(
+                    state.active_nibble.min(state.nibbles.saturating_sub(1)),
+                ))
         },
     )?;
-    #[cfg(feature = "mono-design-system")]
+    #[cfg(feature = "interactive-overlays")]
     if h < 28 {
         ui.set_hit_slop(key, 6)?;
     }
@@ -1317,6 +1515,7 @@ pub struct RangeSliderState {
     pub step: i16,
     /// `0` edits low thumb, `1` edits high thumb.
     pub active_thumb: u8,
+    rtl: bool,
     pointer_active: bool,
     rev: u32,
 }
@@ -1353,9 +1552,21 @@ impl RangeSliderState {
             max: hi_bound,
             step: if step <= 0 { 1 } else { step },
             active_thumb: 0,
+            rtl: false,
             pointer_active: false,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+
+    #[inline]
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
     }
 
     #[inline]
@@ -1436,11 +1647,15 @@ impl RangeSliderState {
         }
         let pad = 8i32;
         let track_w = (size.width as i32 - pad * 2).max(1);
-        let (min, max, step) = (self.min, self.max, self.step);
+        let (min, max, step, rtl) = (self.min, self.max, self.step, self.rtl);
         let span = (i32::from(max) - i32::from(min)) as u32;
         let track_wu = track_w as u32;
         let val_from_x = |lx: i32| -> i16 {
-            let clamped_x = (lx - pad).clamp(0, track_w) as u32;
+            let clamped_x = if rtl {
+                (track_w - (lx - pad)).clamp(0, track_w) as u32
+            } else {
+                (lx - pad).clamp(0, track_w) as u32
+            };
             let raw = i32::from(min)
                 + ((clamped_x.min(u16::MAX as u32) * span + track_wu / 2) / track_wu) as i32;
             let step = i32::from(step.max(1));
@@ -1449,7 +1664,8 @@ impl RangeSliderState {
         };
         let x_of = |v: i16| -> i32 {
             let rel = (i32::from(v.clamp(min, max)) - i32::from(min)) as u32;
-            pad + ((rel * track_wu.min(u16::MAX as u32)) / span) as i32
+            let px = ((rel * track_wu.min(u16::MAX as u32)) / span) as i32;
+            if rtl { pad + track_w - px } else { pad + px }
         };
 
         let select_and_move = |this: &mut Self, lx: i32| -> bool {
@@ -1458,7 +1674,7 @@ impl RangeSliderState {
             let d_lo = (lx - x_lo).abs();
             let d_hi = (lx - x_hi).abs();
             this.active_thumb = if d_lo == d_hi {
-                u8::from(lx >= x_hi)
+                u8::from(if rtl { lx <= x_hi } else { lx >= x_hi })
             } else if d_lo < d_hi {
                 0
             } else {
@@ -1519,7 +1735,9 @@ pub fn range_slider(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
     ui.custom(
         key,
         NodeProps {
@@ -1534,9 +1752,10 @@ pub fn range_slider(
                 .border(theme.border, theme.shape.border_width.max(1))
                 .accent(theme.accent)
                 .input(InputSpec::SCRUB_X.with_segments(2))
+                .active_segment(Some(state.active_thumb.min(1)))
         },
     )?;
-    #[cfg(feature = "mono-design-system")]
+    #[cfg(feature = "interactive-overlays")]
     if h < 28 {
         ui.set_hit_slop(key, 6)?;
     }
@@ -1553,6 +1772,7 @@ pub fn paint_range_slider(
     if sz.width < 16 || sz.height < 10 {
         return Ok(());
     }
+    let rtl = props.is_rtl();
     let pad = 8i32;
     let track_w = (sz.width as i32 - pad * 2).max(1);
     let track_h = (sz.height / 5).clamp(4, 8);
@@ -1574,12 +1794,19 @@ pub fn paint_range_slider(
     let span = (i32::from(state.max) - i32::from(state.min)).max(1) as u32;
     let x_of = |v: i16| -> i32 {
         let rel = (i32::from(v.clamp(state.min, state.max)) - i32::from(state.min)) as u32;
-        pad + ((rel * (track_w.max(0) as u32).min(u16::MAX as u32)) / span) as i32
+        let px = ((rel * (track_w.max(0) as u32).min(u16::MAX as u32)) / span) as i32;
+        if rtl { pad + track_w - px } else { pad + px }
     };
     let lx = x_of(state.low);
-    let hx = x_of(state.high).max(lx);
-    let sel_w = ((hx - lx) as u32).max(2);
-    canvas.fill(Rect::new(lx, ty, sel_w, track_h), props.accent)?;
+    let hx = x_of(state.high);
+    let (sel_x, sel_w) = if rtl {
+        let rx = hx.min(lx);
+        (rx, ((lx - hx).max(0) as u32).max(2))
+    } else {
+        let rx = hx.max(lx);
+        (lx, ((rx - lx) as u32).max(2))
+    };
+    canvas.fill(Rect::new(sel_x, ty, sel_w, track_h), props.accent)?;
 
     let thumb_r = ((sz.height / 2).saturating_sub(2)).clamp(4, 8) as u16;
     for (idx, tx) in [(0u8, lx), (1u8, hx)] {
@@ -1601,6 +1828,7 @@ pub fn paint_range_slider(
     Ok(())
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_color_temp_slider_behavior(
     props: &StoredProps,
     paint_state: PaintState,
@@ -1610,6 +1838,7 @@ fn paint_color_temp_slider_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn color_temp_slider_on_pointer_behavior(
     props: &StoredProps,
     ev: PointerEvent,
@@ -1620,6 +1849,7 @@ fn color_temp_slider_on_pointer_behavior(
     ) {
         return None;
     }
+    let rtl = props.is_rtl();
     let pad = 6i32;
     let readout_w = if ev.size.width >= 96 { 48u32 } else { 0 };
     let bar_w = ev
@@ -1627,7 +1857,17 @@ fn color_temp_slider_on_pointer_behavior(
         .width
         .saturating_sub(readout_w + (pad as u32) * 2)
         .max(12) as i32;
-    if readout_w > 0 && ev.local.x > pad + bar_w + 8 && ev.delta.x.abs() < 4 {
+    let bar_x = if rtl && readout_w > 0 {
+        pad + readout_w as i32 + 4
+    } else {
+        pad
+    };
+    let in_readout = if rtl {
+        readout_w > 0 && ev.local.x < bar_x - 4
+    } else {
+        readout_w > 0 && ev.local.x > pad + bar_w + 8
+    };
+    if in_readout && ev.delta.x.abs() < 4 {
         return if ev.phase == PointerPhase::Up {
             let next = props
                 .value
@@ -1638,7 +1878,11 @@ fn color_temp_slider_on_pointer_behavior(
             None
         };
     }
-    let rel = (ev.local.x - pad).clamp(0, bar_w);
+    let rel = if rtl {
+        (bar_w - (ev.local.x - bar_x)).clamp(0, bar_w)
+    } else {
+        (ev.local.x - bar_x).clamp(0, bar_w)
+    };
     let span = i32::from(props.max) - i32::from(props.min);
     if span <= 0 {
         return Some(ActionKind::SetValue(props.min));
@@ -1649,6 +1893,7 @@ fn color_temp_slider_on_pointer_behavior(
     ))
 }
 
+#[cfg(feature = "widget-behaviors")]
 static COLOR_TEMP_SLIDER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -1656,6 +1901,7 @@ static COLOR_TEMP_SLIDER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: Some(color_temp_slider_on_pointer_behavior),
 };
 
+#[cfg(feature = "widget-behaviors")]
 static COLOR_TEMP_SLIDER_GEOMETRY: WidgetGeometry =
     WidgetGeometry::SURFACE.with_behavior(&COLOR_TEMP_SLIDER_BEHAVIOR);
 
@@ -1670,12 +1916,15 @@ pub fn color_temp_slider(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme.control_height().max(16);
+    let h = theme
+        .control_height()
+        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
     ui.custom(
         key,
         NodeProps {
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
+            #[cfg(feature = "widget-behaviors")]
             geometry: Some(&COLOR_TEMP_SLIDER_GEOMETRY),
             monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
@@ -1702,52 +1951,72 @@ pub fn paint_color_temp_slider(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
+    let bg = props
+        .bg()
+        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     if sz.width < 24 || sz.height < 12 {
+        if sz.width >= 6 && sz.height >= 6 {
+            canvas.body_surface(Some(bg), props.border_color(), 1)?;
+        }
         return Ok(());
     }
+    let rtl = props.is_rtl();
     let readout_w = if sz.width >= 96 { 48u32 } else { 0 };
     let pad = 6i32;
     let bar_w = sz
         .width
         .saturating_sub(readout_w + (pad as u32) * 2)
         .max(12);
+    let bar_x = if rtl && readout_w > 0 {
+        pad + readout_w as i32 + 4
+    } else {
+        pad
+    };
     let bar_h = (sz.height / 2).clamp(8, 16);
     let bar_y = ((sz.height.saturating_sub(bar_h)) / 2) as i32;
-    let bg = props
-        .bg()
-        .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     let mono = canvas.is_monochrome();
 
     if mono {
         let half = bar_w / 2;
         canvas.rounded_rect(
-            Rect::new(pad, bar_y, bar_w, bar_h),
+            Rect::new(bar_x, bar_y, bar_w, bar_h),
             bg,
             3,
             Some(props.fg),
             1,
         )?;
+        let (warm_pat, cool_pat) = if rtl {
+            (
+                FillPattern::DiagSlash { step: 4 },
+                FillPattern::SparseDots { step: 4 },
+            )
+        } else {
+            (
+                FillPattern::SparseDots { step: 4 },
+                FillPattern::DiagSlash { step: 4 },
+            )
+        };
         fill_pattern_rect(
             canvas,
             Rect::new(
-                pad + 1,
+                bar_x + 1,
                 bar_y + 1,
                 half.saturating_sub(1),
                 bar_h.saturating_sub(2),
             ),
-            FillPattern::SparseDots { step: 4 },
+            warm_pat,
             props.fg,
             None,
         )?;
         fill_pattern_rect(
             canvas,
             Rect::new(
-                pad + half as i32,
+                bar_x + half as i32,
                 bar_y + 1,
                 (bar_w - half).saturating_sub(1),
                 bar_h.saturating_sub(2),
             ),
-            FillPattern::DiagSlash { step: 4 },
+            cool_pat,
             props.fg,
             None,
         )?;
@@ -1756,11 +2025,12 @@ pub fn paint_color_temp_slider(
         let warm = Rgb565::new(31, 38, 8);
         let neutral = Rgb565::new(31, 61, 29);
         let cool = Rgb565::new(18, 52, 31);
-        let left_clip = Rect::new(pad, bar_y, half.max(1), bar_h);
+        let (left_start, right_end) = if rtl { (cool, warm) } else { (warm, cool) };
+        let left_clip = Rect::new(bar_x, bar_y, half.max(1), bar_h);
         if canvas.push_clip(left_clip) {
             let res = canvas.gradient_rect(
-                Rect::new(pad, bar_y, (half + 3).min(bar_w).max(1), bar_h),
-                warm,
+                Rect::new(bar_x, bar_y, (half + 3).min(bar_w).max(1), bar_h),
+                left_start,
                 neutral,
                 GRADIENT_HORIZONTAL,
                 3,
@@ -1769,18 +2039,18 @@ pub fn paint_color_temp_slider(
             res?;
         }
         let right_w = bar_w.saturating_sub(half);
-        let right_clip = Rect::new(pad + half as i32, bar_y, right_w, bar_h);
+        let right_clip = Rect::new(bar_x + half as i32, bar_y, right_w, bar_h);
         if right_w > 0 && canvas.push_clip(right_clip) {
             let overlap = 3.min(half);
             let res = canvas.gradient_rect(
                 Rect::new(
-                    pad + half as i32 - overlap as i32,
+                    bar_x + half as i32 - overlap as i32,
                     bar_y,
                     right_w + overlap,
                     bar_h,
                 ),
                 neutral,
-                cool,
+                right_end,
                 GRADIENT_HORIZONTAL,
                 3,
             );
@@ -1788,16 +2058,16 @@ pub fn paint_color_temp_slider(
             res?;
         }
         canvas.stroke_rounded_rect(
-            Rect::new(pad, bar_y, bar_w, bar_h),
+            Rect::new(bar_x, bar_y, bar_w, bar_h),
             props.border_color().unwrap_or(props.fg),
             1,
             3,
         )?;
     }
 
-    let tx = if props.has_state_motion() {
+    let offset = if props.has_state_motion() {
         let p = paint_state.anim_progress.clamp(0, 1000) as u32;
-        pad + ((p * bar_w.min(u16::MAX as u32) + 500) / 1000) as i32
+        ((p * bar_w.min(u16::MAX as u32) + 500) / 1000) as i32
     } else {
         let span = u32::from(props.max.abs_diff(props.min)).max(1);
         let rel = u32::from(
@@ -1806,7 +2076,12 @@ pub fn paint_color_temp_slider(
                 .clamp(props.min, props.max.max(props.min))
                 .abs_diff(props.min),
         );
-        pad + ((rel * bar_w.min(u16::MAX as u32)) / span) as i32
+        ((rel * bar_w.min(u16::MAX as u32)) / span) as i32
+    };
+    let tx = if rtl {
+        bar_x + bar_w as i32 - offset
+    } else {
+        bar_x + offset
     };
     let cy = (sz.height / 2) as i32;
     let r = ((sz.height / 2).saturating_sub(2)).clamp(4, 8) as u16;
@@ -1827,12 +2102,17 @@ pub fn paint_color_temp_slider(
         let s = format_fixed_decimal(&mut buf, props.value as i32, 0, "", "K");
         let lh = canvas.line_height(FontId::Small12).min(sz.height);
         let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
+        let rx = if rtl { 2 } else { bar_x + bar_w as i32 + 4 };
         canvas.text(
-            Rect::new(pad + bar_w as i32 + 4, ty, readout_w, lh),
+            Rect::new(rx, ty, readout_w, lh),
             s,
             props.fg,
             FontId::Small12,
-            TextAlign::End,
+            if rtl {
+                TextAlign::Start
+            } else {
+                TextAlign::End
+            },
         )?;
     }
     Ok(())

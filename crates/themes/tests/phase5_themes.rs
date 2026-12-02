@@ -1,9 +1,11 @@
 use liuli::prelude::*;
 use liuli_sim::session::AppSession;
 use liuli_themes::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3};
+#[cfg(feature = "surfaces")]
+use liuli_widgets::{BottomSheet, SwipeBack, apply_modal_backdrop_scale, rgb8};
 use liuli_widgets::{
-    BottomSheet, ButtonVariant, FixedTextEditor, Motion, Style, SurfaceSpec, SwipeBack, Theme,
-    WidgetClass, apply_modal_backdrop_scale, paint_text_box, rgb8, text_box_with_focus,
+    ButtonVariant, FixedTextEditor, Motion, Style, SurfaceSpec, Theme, WidgetClass, paint_text_box,
+    text_box_with_focus,
 };
 
 const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
@@ -367,6 +369,7 @@ fn md1_and_md2_text_boxes_paint_clean_without_fake_label_bars_or_double_borders(
     assert_eq!(top_stroke, top_mid_stroke);
 }
 
+#[cfg(feature = "surfaces")]
 #[derive(Clone, Copy)]
 struct BackdropSwipeModel {
     sheet: BottomSheet<2>,
@@ -375,6 +378,7 @@ struct BackdropSwipeModel {
     popped: bool,
 }
 
+#[cfg(feature = "surfaces")]
 #[derive(Debug)]
 enum BackdropSwipeMsg {
     OpenSheet,
@@ -382,8 +386,10 @@ enum BackdropSwipeMsg {
     DetailPtr(PointerEvent),
 }
 
+#[cfg(feature = "surfaces")]
 struct BackdropSwipeApp;
 
+#[cfg(feature = "surfaces")]
 impl App for BackdropSwipeApp {
     type Model = BackdropSwipeModel;
     type Msg = BackdropSwipeMsg;
@@ -467,6 +473,7 @@ impl App for BackdropSwipeApp {
     }
 }
 
+#[cfg(feature = "surfaces")]
 #[test]
 fn swipe_back_rtl_and_bottom_sheet_backdrop_scale() {
     let mut sheet = BottomSheet::new([0, 200], OverlayPolicy::Modal).with_backdrop_scale(920);
@@ -574,4 +581,127 @@ fn swipe_back_rtl_and_bottom_sheet_backdrop_scale() {
     }
     assert!(app.engine().model().sheet.open);
     assert_eq!(app.screen().pixel(1, 1), 0);
+}
+
+#[test]
+fn r1_all_six_design_systems_scrim_toggle_contrast_ios_tab_and_rules_contracts() {
+    fn rel_luminance(c: Rgb565) -> f64 {
+        let (r8, g8, b8) = liuli_themes::rgb565_to_rgb8(c);
+        fn chan(v: u8) -> f64 {
+            let x = f64::from(v) / 255.0;
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * chan(r8) + 0.7152 * chan(g8) + 0.0722 * chan(b8)
+    }
+    fn contrast_ratio(a: Rgb565, b: Rgb565) -> f64 {
+        let la = rel_luminance(a);
+        let lb = rel_luminance(b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    assert_eq!(md2::LIGHT_COLORS.focus, md2::TEAL_700);
+
+    for sys in DesignSystem::ALL {
+        for variant in [ThemeVariant::Light, ThemeVariant::Dark] {
+            let t = build_theme(sys, variant, md3::SEED_PRESETS[0].1, FontId::Body16);
+
+            // 1. ColorScheme.overlay is a true dark scrim/shadow on chromatic themes (not white washout).
+            if sys != DesignSystem::Mono {
+                assert!(
+                    rel_luminance(t.overlay) < 0.05,
+                    "{sys:?} {variant:?} overlay scrim must stay dark, got {:?} (L={:.3})",
+                    t.overlay,
+                    rel_luminance(t.overlay)
+                );
+                assert!(
+                    t.interaction.ink_color.is_some(),
+                    "{sys:?} {variant:?} must configure InteractionStyle.ink_color"
+                );
+            }
+
+            // 2. Toggle achieves >= 3:1 knob-to-track contrast (or 1-bit border contrast in Mono) in both On and Off states.
+            let t_off = t.toggle(false);
+            let t_on = t.toggle(true);
+            let knob = t_off.parts.knob_color().unwrap_or(t_off.fg);
+            let track_off = t_off
+                .parts
+                .track_color()
+                .or(t_off.bg)
+                .unwrap_or(t.surface_alt);
+            let track_on = t_on
+                .parts
+                .indicator_color()
+                .or_else(|| t_on.parts.checked_bg())
+                .unwrap_or(t_on.accent);
+            let cr_off = if sys == DesignSystem::Mono {
+                contrast_ratio(
+                    knob,
+                    t_off
+                        .parts
+                        .knob_border_color()
+                        .or(t_off.border_color)
+                        .unwrap_or(t.text),
+                )
+            } else {
+                contrast_ratio(knob, track_off)
+            };
+            let cr_on = contrast_ratio(knob, track_on);
+            assert!(
+                cr_off >= 3.0 && cr_on >= 3.0,
+                "{sys:?} {variant:?} Toggle contrast < 3:1 (off={cr_off:.2}, on={cr_on:.2})"
+            );
+
+            // 3. Outline button always has border_width >= 1.
+            assert!(
+                t.button(ButtonVariant::Outline).border_width >= 1,
+                "{sys:?} {variant:?} outline_button missing border"
+            );
+
+            // 4. NAV_ITEM and MENU_ITEM rules present across all 6 systems.
+            assert!(
+                !t.parts.resolve(WidgetClass::NAV_ITEM).is_empty(),
+                "{sys:?} {variant:?} missing NAV_ITEM parts"
+            );
+            assert!(
+                !t.parts.resolve(WidgetClass::MENU_ITEM).is_empty(),
+                "{sys:?} {variant:?} missing MENU_ITEM parts"
+            );
+
+            // 5. Accurate StyleSource schema name (never generic DEFAULT).
+            let src_name = t.source.theme;
+            assert!(
+                src_name != "Theme::DARK" && src_name != "Theme::LIGHT",
+                "{sys:?} {variant:?} has stale StyleSource name {src_name}"
+            );
+        }
+    }
+
+    // MD1/MD2/MD3 disable glass_blur; iOS Light/Dark tab pill & text contrast >= 4.5:1
+    for variant in [ThemeVariant::Light, ThemeVariant::Dark] {
+        assert!(!md1::theme(variant, FontId::Body16).effects.glass_blur);
+        assert!(!md2::theme(variant, FontId::Body16).effects.glass_blur);
+        assert!(
+            !md3::theme(md3::SEED_PRESETS[0].1, variant, FontId::Body16)
+                .effects
+                .glass_blur
+        );
+
+        let ios_t = ios::theme(variant, FontId::Body16);
+        let tab_p = ios_t.parts.resolve(WidgetClass::TAB);
+        assert_eq!(tab_p.indicator_layout().shape, IndicatorShape::Fill);
+        assert_eq!(tab_p.indicator_layout().thickness, 0);
+        assert!(
+            contrast_ratio(ios_t.text, tab_p.indicator_color().unwrap()) >= 4.5,
+            "iOS {variant:?} active tab label contrast < 4.5:1"
+        );
+        assert!(
+            contrast_ratio(ios_t.text, tab_p.track_color().unwrap()) >= 4.5,
+            "iOS {variant:?} inactive tab label contrast < 4.5:1"
+        );
+    }
 }

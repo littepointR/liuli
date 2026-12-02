@@ -125,7 +125,8 @@ pub fn data_table<C: Copy + Into<TextRef>>(
                         .font(theme.typography.caption)
                         .text(col.title)
                         .text_align(col.align)
-                        .max_lines(1),
+                        .max_lines(1)
+                        .ellipsis(EllipsisMode::End),
                 )?;
             }
             Ok(())
@@ -179,7 +180,8 @@ pub fn data_table<C: Copy + Into<TextRef>>(
                             .font(theme.font())
                             .text(cell)
                             .text_align(col.align)
-                            .max_lines(1),
+                            .max_lines(1)
+                            .ellipsis(EllipsisMode::End),
                     )?;
                 }
                 Ok(())
@@ -200,6 +202,7 @@ pub struct GaugeSpec {
     pub label: TextRef,
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_gauge_behavior(
     props: &StoredProps,
     _state: PaintState,
@@ -218,6 +221,7 @@ fn paint_gauge_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
 static GAUGE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -225,8 +229,12 @@ static GAUGE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
+#[cfg(feature = "widget-behaviors")]
 static GAUGE_GEOMETRY: WidgetGeometry =
     WidgetGeometry::new(Outline::Circle).with_behavior(&GAUGE_BEHAVIOR);
+
+#[cfg(not(feature = "widget-behaviors"))]
+static GAUGE_GEOMETRY: WidgetGeometry = WidgetGeometry::new(Outline::Circle);
 
 /// Declare a dial gauge widget (`NodeKind::Custom`) painted with [`paint_gauge`].
 #[track_caller]
@@ -498,6 +506,7 @@ pub fn paint_multi_line_chart(
     Ok(())
 }
 
+#[cfg(feature = "widget-behaviors")]
 fn paint_spinner_behavior(
     props: &StoredProps,
     _state: PaintState,
@@ -507,6 +516,7 @@ fn paint_spinner_behavior(
     Ok(PaintOverride::Handled)
 }
 
+#[cfg(feature = "widget-behaviors")]
 static SPINNER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     measure: None,
     layout: None,
@@ -514,8 +524,12 @@ static SPINNER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: None,
 };
 
+#[cfg(feature = "widget-behaviors")]
 static SPINNER_GEOMETRY: WidgetGeometry =
     WidgetGeometry::new(Outline::Circle).with_behavior(&SPINNER_BEHAVIOR);
+
+#[cfg(not(feature = "widget-behaviors"))]
+static SPINNER_GEOMETRY: WidgetGeometry = WidgetGeometry::new(Outline::Circle);
 
 /// Declare an animated circular [`spinner`] backed by `NodeKind::Custom`.
 #[track_caller]

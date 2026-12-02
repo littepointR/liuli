@@ -1,8 +1,8 @@
 use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
 
+use crate::Theme;
 use crate::canvas_ext::contrast_text_on;
-use crate::{Theme, ViewportClass};
 
 /// Inline styled fragment for [`paint_rich_text`], [`paint_rich_text_with`], and [`measure_rich_text`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,16 +168,16 @@ pub fn rich_text(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let min_h = if ViewportClass::from_size(Size::new(320, u32::from(height))).is_micro() {
-        16
+    let h = if height == 0 {
+        Length::Content
     } else {
-        height
+        Length::Px(u32::from(height))
     };
     ui.custom(
         key,
         NodeProps::new()
             .width(width)
-            .height(Length::Px(u32::from(min_h)))
+            .height(h)
             .fg(theme.text)
             .accent(theme.accent)
             .font(theme.font())
@@ -784,7 +784,16 @@ pub fn paint_rich_text_with(
             line_w > sz.width || (opts.wrap == WrapMode::None && cur.span_idx < spans.len());
         let eff_ellipsis = opts.ellipsis && (clipped_ellipsis || height_clamped || line_overflow);
         let y = cur.y;
-        let mut x = line_align_offset(opts.align, sz.width, line_w.min(sz.width));
+        let eff_align = if props.is_rtl() {
+            match opts.align {
+                TextAlign::Start => TextAlign::End,
+                TextAlign::End => TextAlign::Start,
+                TextAlign::Center => TextAlign::Center,
+            }
+        } else {
+            opts.align
+        };
+        let mut x = line_align_offset(eff_align, sz.width, line_w.min(sz.width));
         for (pi, p) in pieces[..cnt].iter().enumerate() {
             let span = spans[usize::from(p.span_idx)];
             let font = span.font.unwrap_or(default_font);

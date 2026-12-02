@@ -1179,7 +1179,8 @@ mod layers {
                 };
                 let out_off = (y - band.y) as usize * band_w + out_x;
                 let out_row = &mut words[out_off..out_off + len];
-                let bd_row_valid = has_backdrop && y >= cache.capture.y && i64::from(y) < cache.capture.bottom64();
+                let bd_row_valid =
+                    has_backdrop && y >= cache.capture.y && i64::from(y) < cache.capture.bottom64();
                 let bd_off = if bd_row_valid {
                     (y - cache.capture.y) as usize * cap_w
                 } else {

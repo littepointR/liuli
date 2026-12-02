@@ -410,6 +410,10 @@ impl FocusState {
         if let Some(slot) = self.focused_slot(tree)
             && is_focus_eligible_in_scope(tree, slot, scope_root)
         {
+            if let Some(seg) = tree.nodes[slot as usize].props.active_segment() {
+                let segs = tree.nodes[slot as usize].props.segments();
+                self.edit_segment = seg.min(segs.saturating_sub(1));
+            }
             return;
         }
         self.editing = false;
@@ -429,6 +433,10 @@ impl FocusState {
         if let Some(slot) = self.focused_slot(tree)
             && is_focus_eligible_in_scope(tree, slot, scope_root)
         {
+            if let Some(seg) = tree.nodes[slot as usize].props.active_segment() {
+                let segs = tree.nodes[slot as usize].props.segments();
+                self.edit_segment = seg.min(segs.saturating_sub(1));
+            }
             return;
         }
         self.set_focused_key(None);
@@ -1656,11 +1664,18 @@ fn dispatch_non_pointer_input(
                 if segs > 1 && node.props.editable() {
                     damage.add(tree.screen_visible_rect(slot), screen);
                     let key = node.key;
-                    if focus.edit_segment + 1 < segs {
-                        focus.edit_segment += 1;
+                    let cur_seg = node
+                        .props
+                        .active_segment()
+                        .unwrap_or(focus.edit_segment)
+                        .min(segs - 1);
+                    if cur_seg + 1 < segs {
+                        focus.edit_segment = cur_seg + 1;
                     } else if !node.props.stay_editing_on_activate() {
                         focus.editing = false;
                         focus.edit_segment = 0;
+                    } else {
+                        focus.edit_segment = cur_seg;
                     }
                     return (
                         true,
@@ -2861,8 +2876,19 @@ fn is_in_unblocked_modeless_overlay(tree: &RetainedTree, slot: u16, scope_root: 
 
 #[inline]
 fn valid_custom_capture_slot(tree: &RetainedTree, id: NodeId, scope_root: u16) -> Option<u16> {
-    capture_id_in_scope(tree, id, scope_root)
-        .filter(|&slot| tree.is_effectively_enabled_and_visible(slot))
+    if !tree.is_id_valid(id) {
+        return None;
+    }
+    let slot = id.slot();
+    if let Some(s) = capture_id_in_scope(tree, id, scope_root)
+        && tree.is_effectively_enabled_and_visible(s)
+    {
+        return Some(s);
+    }
+    if tree.is_descendant_of(scope_root, slot) && tree.is_effectively_enabled_and_visible(slot) {
+        return Some(slot);
+    }
+    None
 }
 
 pub fn build_pointer_cancel_event(
@@ -2870,9 +2896,8 @@ pub fn build_pointer_cancel_event(
     id: NodeId,
     start_pos: Point,
 ) -> Option<(Key, PointerEvent)> {
-    tree.is_id_valid(id).then(|| {
-        build_pointer_event(tree, id.slot(), PointerPhase::Cancel, start_pos, start_pos)
-    })
+    tree.is_id_valid(id)
+        .then(|| build_pointer_event(tree, id.slot(), PointerPhase::Cancel, start_pos, start_pos))
 }
 
 pub fn valid_custom_capture_in_scope(tree: &RetainedTree, id: NodeId) -> Option<u16> {

@@ -32,7 +32,7 @@ pub fn paint_ink_ripple(
     if sil.bounds.is_empty() {
         return Ok(PaintOverride::Default);
     }
-    let color = props.accent;
+    let color = props.overlay_color;
     let progress = canvas.state_progress(MotionState::Pressed);
     if progress > 0 || canvas.state.pressed {
         let eff_p = if canvas.state.pressed && progress == 0 {
@@ -88,8 +88,11 @@ pub const fn with_ink_ripple(
     ripple_color: Rgb565,
     duration_ms: u16,
 ) -> NodeProps {
-    props.accent = ripple_color;
+    props.overlay_color = ripple_color;
     props.parts = props.parts.with_painter(Some(&RIPPLE_PAINTER));
+    if duration_ms == 0 {
+        return props;
+    }
     let mask = props.state_motion_mask.union(StateMotionMask::PRESSED);
     props.state_motion_channels(mask, duration_ms, Easing::EaseOutCubic)
 }

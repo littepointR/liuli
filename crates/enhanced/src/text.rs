@@ -436,11 +436,8 @@ fn grapheme_bounds(slice: &str) -> Vec<(usize, usize, bool)> {
         {
             prev.2 = true;
         }
-        let is_brk = g == " "
-            || g == "\t"
-            || g == "-"
-            || g == "/"
-            || (!is_kinsoku_no_end(g) && is_cjk);
+        let is_brk =
+            g == " " || g == "\t" || g == "-" || g == "/" || (!is_kinsoku_no_end(g) && is_cjk);
         bounds.push((start, start + g.len(), is_brk));
     }
     bounds
@@ -1192,7 +1189,8 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
                 *max_content_w = (*max_content_w).max((lx1 - lx0).max(0) as u32);
                 let y_top = i64::from(ln) * line_step;
                 let visible = style.vis_y.is_none_or(|(vy0, vy1)| {
-                    y_top - overhang_pad < i64::from(vy1) && y_top + line_ink_extent > i64::from(vy0)
+                    y_top - overhang_pad < i64::from(vy1)
+                        && y_top + line_ink_extent > i64::from(vy0)
                 });
                 if visible {
                     emit(liuli_text::ProviderLayoutEvent::Line(

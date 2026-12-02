@@ -2,8 +2,11 @@
 //! Reveal proximity cursor border spotlight (`hover_origin`), and Fluent 2 top-lit gradient border.
 
 use crate::{ThemeVariant, with_font_id};
+use liuli::core::style_source::StyleSource;
 use liuli::prelude::*;
-use liuli_widgets::{ColorScheme, GlassStyle, Motion, PartRule, Shape, Theme, WidgetClass, rgb8};
+use liuli_widgets::{
+    ColorScheme, GlassStyle, InteractionStyle, Motion, PartRule, Shape, Theme, WidgetClass, rgb8,
+};
 
 pub const FLUENT_BLUE_LIGHT: Rgb565 = rgb8(0, 103, 192);
 pub const FLUENT_BLUE_DARK: Rgb565 = rgb8(96, 205, 255);
@@ -26,7 +29,7 @@ pub const LIGHT_COLORS: ColorScheme = ColorScheme {
     success: rgb8(15, 123, 15),
     warning: rgb8(157, 93, 0),
     focus: rgb8(26, 26, 28),
-    overlay: rgb8(255, 255, 255),
+    overlay: rgb8(0, 0, 0),
     knob: rgb8(255, 255, 255),
     is_dark: false,
     color_mode: liuli_widgets::ColorMode::FullColor,
@@ -50,8 +53,8 @@ pub const DARK_COLORS: ColorScheme = ColorScheme {
     success: rgb8(108, 203, 95),
     warning: rgb8(252, 225, 0),
     focus: rgb8(245, 245, 247),
-    overlay: rgb8(255, 255, 255),
-    knob: rgb8(24, 24, 24),
+    overlay: rgb8(0, 0, 0),
+    knob: rgb8(245, 245, 245),
     is_dark: true,
     color_mode: liuli_widgets::ColorMode::FullColor,
 };
@@ -108,13 +111,12 @@ fn paint_fluent_reveal_impl(
         } else {
             props.accent
         };
-        canvas.rounded_rect(
-            Rect::new(sil.bounds.x + 2, pill_y, 3, pill_h),
-            pill_col,
-            1,
-            None,
-            0,
-        )?;
+        let pill_x = if props.is_rtl() {
+            sil.bounds.right64() as i32 - 5
+        } else {
+            sil.bounds.x + 2
+        };
+        canvas.rounded_rect(Rect::new(pill_x, pill_y, 3, pill_h), pill_col, 1, None, 0)?;
     }
     Ok(PaintOverride::Default)
 }
@@ -284,7 +286,30 @@ pub const fn tab_parts(variant: ThemeVariant) -> WidgetPartStyle {
         .with_indicator_color(color)
 }
 
+/// High-contrast Fluent 2 toggle part style across Light & Dark themes.
+#[inline]
+pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
+    if variant.is_dark() {
+        WidgetPartStyle::new()
+            .with_track_color(rgb8(54, 54, 60))
+            .with_track_border(rgb8(150, 152, 160), 1)
+            .with_knob_color(rgb8(245, 245, 245))
+            .with_knob_border(rgb8(184, 186, 192), 1)
+            .with_indicator_color(rgb8(0, 120, 212))
+    } else {
+        WidgetPartStyle::new()
+            .with_track_color(rgb8(130, 132, 138))
+            .with_track_border(rgb8(98, 100, 108), 1)
+            .with_knob_color(rgb8(255, 255, 255))
+            .with_knob_border(rgb8(116, 118, 124), 1)
+    }
+}
+
 const FLUENT_LIGHT_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::TOGGLE,
+        parts: toggle_parts(ThemeVariant::Light),
+    },
     PartRule {
         class: WidgetClass::NAV_ITEM,
         parts: nav_item_parts(ThemeVariant::Light),
@@ -296,6 +321,10 @@ const FLUENT_LIGHT_RULES: &[PartRule] = &[
 ];
 
 const FLUENT_DARK_RULES: &[PartRule] = &[
+    PartRule {
+        class: WidgetClass::TOGGLE,
+        parts: toggle_parts(ThemeVariant::Dark),
+    },
     PartRule {
         class: WidgetClass::NAV_ITEM,
         parts: nav_item_parts(ThemeVariant::Dark),
@@ -363,16 +392,33 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         text_input: top_lit_control_parts_for(variant),
         ..liuli_widgets::ComponentParts::DEFAULT
     };
-    let t = base
+    let ink = if variant.is_dark() {
+        rgb8(255, 255, 255)
+    } else {
+        rgb8(0, 0, 0)
+    };
+    let mut t = base
         .with_shape(FLUENT_SHAPE)
         .with_shadows(false)
         .with_press_depth(false)
         .with_blur_radius(16)
+        .with_glass_blur(true)
         .with_proximity_radius(72)
+        .with_interaction(
+            if variant.is_dark() {
+                InteractionStyle::DARK
+            } else {
+                InteractionStyle::LIGHT
+            }
+            .with_proximity_radius(72)
+            .with_ink_color(Some(ink)),
+        )
         .with_motion(Motion {
             state_ms: 150,
             ..Motion::STANDARD
         })
         .with_parts(parts);
-    with_font_id(t, font)
+    t = with_font_id(t, font);
+    t.source = StyleSource::with_schema("fluent::theme", &Theme::TOKENS);
+    t
 }

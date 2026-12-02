@@ -5,7 +5,7 @@ use crate::{
     SpinBoxState, TabLayout, TableColumn, Theme, TimePickerState, WeekdayRepeatState,
 };
 use liuli::{
-    component::{Component, Demand},
+    component::{AuxDemand, Component, Demand},
     prelude::*,
 };
 
@@ -22,6 +22,11 @@ where
             .enclosed()
     } else {
         Demand::LEAF.repeated(N).enclosed()
+    };
+    const AUX_DEMAND: AuxDemand = if PANEL && cfg!(feature = "interactive-overlays") {
+        AuxDemand::EMPTY.with_overlays(1).with_layout_extras(1)
+    } else {
+        AuxDemand::EMPTY
     };
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         if self.1 > N {
@@ -69,6 +74,7 @@ pub fn tab_strip<const TABS: usize>(
 struct Panel<C>(Key, Key, NodeProps, C);
 impl<C: Component> Component for Panel<C> {
     const DEMAND: Demand = C::DEMAND.enclosed();
+    const AUX_DEMAND: AuxDemand = C::AUX_DEMAND;
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         ui.tab_panel(self.0, self.1, self.2, |p| self.3.render(p))
     }
@@ -138,6 +144,7 @@ where
     F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 {
     const DEMAND: Demand = Demand::LEAF;
+    const AUX_DEMAND: AuxDemand = AuxDemand::EMPTY.with_layout_extras(1);
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         (self.0)(ui)
     }

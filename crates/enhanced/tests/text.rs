@@ -523,7 +523,11 @@ fn shaped_font_set_uncacheable_fallback_trailing_nl_spacing_rtl_start_and_field_
     };
 
     let ar = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
-    let sc = ShapingFont::from_bytes(include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"), 0).unwrap();
+    let sc = ShapingFont::from_bytes(
+        include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"),
+        0,
+    )
+    .unwrap();
 
     // 1. Tiny cache_bytes=24 must still draw uncacheable glyphs via direct fallback in ShapedFontSet.
     let fs_tiny = ShapedFontSet::new(
@@ -552,7 +556,10 @@ fn shaped_font_set_uncacheable_fallback_trailing_nl_spacing_rtl_start_and_field_
                         non_zero = bytes.iter().any(|&b| b != 0);
                     })
                     .unwrap();
-                assert!(non_zero, "uncacheable glyph must still rasterize non-empty bytes");
+                assert!(
+                    non_zero,
+                    "uncacheable glyph must still rasterize non-empty bytes"
+                );
                 drawn += 1;
             }
         },

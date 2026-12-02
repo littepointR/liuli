@@ -954,14 +954,24 @@ fn rtl_scroll_x_wheel_and_tab_bar_reveal_work_across_clip_and_tools() {
     .unwrap();
 
     // 1. RTL inline trailing tool Key(29) sits on the left and must not overlap tab viewport.
-    let tool = engine.active_tree().node_by_key(Key(29)).unwrap().layout_rect;
-    let first_tab = engine.active_tree().node_by_key(Key(20)).unwrap().layout_rect;
+    let tool = engine
+        .active_tree()
+        .node_by_key(Key(29))
+        .unwrap()
+        .layout_rect;
+    let first_tab = engine
+        .active_tree()
+        .node_by_key(Key(20))
+        .unwrap()
+        .layout_rect;
     assert!(tool.right64() <= first_tab.x as i64);
 
     // 2. Navigate through offscreen tabs in RTL TabBar -> reveal increases scroll_y smoothly.
     assert_eq!(engine.focus().focused_key(), Some(Key(20)));
     for _ in 0..3 {
-        engine.dispatch(RawInput::Nav(NavDir::Next), InstantMs(10), false).unwrap();
+        engine
+            .dispatch(RawInput::Nav(NavDir::Next), InstantMs(10), false)
+            .unwrap();
     }
     assert!(
         engine.active_tree().node_by_key(Key(10)).unwrap().scroll_y > 0,
@@ -970,7 +980,11 @@ fn rtl_scroll_x_wheel_and_tab_bar_reveal_work_across_clip_and_tools() {
 
     // 3. RTL ScrollX wheel with leftward delta (dx < 0) scrolls positive (moving right to reveal left content).
     let sx_pt = {
-        let r = engine.active_tree().node_by_key(Key(30)).unwrap().layout_rect;
+        let r = engine
+            .active_tree()
+            .node_by_key(Key(30))
+            .unwrap()
+            .layout_rect;
         Point::new(r.x + 20, r.y + 10)
     };
     engine
