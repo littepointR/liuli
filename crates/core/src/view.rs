@@ -2754,6 +2754,7 @@ pub struct DraftTree {
     pub modal: SlotLink,
     pub(crate) overlays: [SlotLink; crate::node::OVERLAY_POOL],
     overlay_count: [u8; crate::node::HAS_OVERLAY_POOL as usize],
+    pub invalidate_text_measure: bool,
 }
 
 impl DraftTree {
@@ -2800,6 +2801,7 @@ impl DraftTree {
         modal: SlotLink::NONE,
         overlays: [SlotLink::NONE; crate::node::OVERLAY_POOL],
         overlay_count: [0; crate::node::HAS_OVERLAY_POOL as usize],
+        invalidate_text_measure: false,
     };
 
     pub const fn new() -> Self {
@@ -2816,6 +2818,7 @@ impl DraftTree {
         self.modal = SlotLink::NONE;
         self.overlays.fill(SlotLink::NONE);
         self.overlay_count.fill(0);
+        self.invalidate_text_measure = false;
     }
 }
 

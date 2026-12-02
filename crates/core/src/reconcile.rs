@@ -296,7 +296,7 @@ fn reconcile_prepare<M: TextMeasurer>(
         }
 
         if matches!(d.kind, NodeKind::Label | NodeKind::Button | NodeKind::Tab) {
-            let cache = if old_slot == NO_MAP {
+            let cache = if old_slot == NO_MAP || draft.invalidate_text_measure {
                 TextCache::ZERO
             } else {
                 *active.text_cache(usize::from(old_slot))
@@ -376,8 +376,11 @@ fn reconcile_prepare<M: TextMeasurer>(
     };
     let modal_changed =
         active.modal_key() != candidate.modal_key() || !active.visible_overlay_set_eq(&candidate);
-    let global_invalidate =
-        !has_active || active_theme != cand_theme || old_screen != screen || modal_changed;
+    let global_invalidate = !has_active
+        || active_theme != cand_theme
+        || old_screen != screen
+        || modal_changed
+        || draft.invalidate_text_measure;
     outcome.modal_changed = modal_changed;
 
     // Check diffs per node.
@@ -776,7 +779,11 @@ fn reconcile_prepare<M: TextMeasurer>(
                 new_overflow,
             );
         }
-        if order_changed || structural_changed || text_changed_measure {
+        if order_changed
+            || structural_changed
+            || text_changed_measure
+            || draft.invalidate_text_measure
+        {
             outcome.tree_changed = true;
             c_node.dirty_measure = true;
             c_node.dirty_paint = true;
@@ -945,7 +952,7 @@ fn reconcile_prepare<M: TextMeasurer>(
 
     if global_invalidate {
         candidate.nodes[root_c].dirty_measure |=
-            !has_active || old_screen != screen || modal_changed;
+            !has_active || old_screen != screen || modal_changed || draft.invalidate_text_measure;
         candidate.nodes[root_c].dirty_paint = true;
         outcome.tree_changed = true;
     }

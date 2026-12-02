@@ -264,9 +264,9 @@ impl RichMetrics for OptMeasurer<'_> {
 
 #[derive(Clone, Copy)]
 struct LinePiece {
-    span_idx: u16,
-    b_start: u16,
-    b_len: u16,
+    span_idx: usize,
+    b_start: usize,
+    b_len: usize,
     width: u16,
     height: u16,
     ascent: u16,
@@ -502,7 +502,7 @@ fn next_rich_line<M: RichMetrics>(
                 break;
             }
             out[count] = LinePiece {
-                span_idx: cur.span_idx as u16,
+                span_idx: cur.span_idx,
                 b_start: 0,
                 b_len: 0,
                 width: iw.min(u16::MAX as u32) as u16,
@@ -566,9 +566,9 @@ fn next_rich_line<M: RichMetrics>(
         if cur_x == 0 && tw > max_width && opts.wrap == WrapMode::None {
             let eff_h = if is_pill { lh + 2 } else { lh };
             out[count] = LinePiece {
-                span_idx: cur.span_idx as u16,
-                b_start: cur.byte_off.min(u16::MAX as usize) as u16,
-                b_len: take.min(u16::MAX as usize) as u16,
+                span_idx: cur.span_idx,
+                b_start: cur.byte_off,
+                b_len: take,
                 width: max_width.min(u16::MAX as u32) as u16,
                 height: eff_h.min(u16::MAX as u32) as u16,
                 ascent: asc.min(u16::MAX as u32) as u16,
@@ -589,9 +589,9 @@ fn next_rich_line<M: RichMetrics>(
         }
         let eff_h = if is_pill { lh + 2 } else { lh };
         out[count] = LinePiece {
-            span_idx: cur.span_idx as u16,
-            b_start: cur.byte_off.min(u16::MAX as usize) as u16,
-            b_len: take.min(u16::MAX as usize) as u16,
+            span_idx: cur.span_idx,
+            b_start: cur.byte_off,
+            b_len: take,
             width: tw.min(u16::MAX as u32) as u16,
             height: eff_h.min(u16::MAX as u32) as u16,
             ascent: asc.min(u16::MAX as u32) as u16,
@@ -715,7 +715,7 @@ pub fn hit_test_rich_text(
             for p in pcs {
                 let pw = i32::from(p.width);
                 if point.x >= x && point.x < x + pw {
-                    hit = spans.get(usize::from(p.span_idx)).and_then(|s| s.link_id);
+                    hit = spans.get(p.span_idx).and_then(|s| s.link_id);
                     break;
                 }
                 x += pw;
@@ -812,7 +812,7 @@ pub fn paint_rich_text_with(
         };
         let mut x = line_align_offset(eff_align, sz.width, line_w.min(sz.width));
         for (pi, p) in pieces[..cnt].iter().enumerate() {
-            let span = spans[usize::from(p.span_idx)];
+            let span = spans[p.span_idx];
             let font = span.font.unwrap_or(default_font);
             let span_fg = if mono {
                 props.fg
@@ -830,7 +830,7 @@ pub fn paint_rich_text_with(
                 continue;
             }
 
-            let raw_txt = &span.text[usize::from(p.b_start)..usize::from(p.b_start + p.b_len)];
+            let raw_txt = &span.text[p.b_start..p.b_start + p.b_len];
             let draw_fg = if p.is_pill {
                 let fill = if mono {
                     span.bg.map(|_| props.accent)

@@ -84,6 +84,7 @@ fn plan_all_showcase(
             ShowcaseTab::Themes => {
                 m.theme_style = DemoTheme::Fluent;
                 m.toast_until = Some(InstantMs(1000));
+                m.toast_presence.set_open(true, InstantMs(0));
                 m.transition
                     .start(liuli_widgets::TransitionKind::SlideLeft, InstantMs(0), 200);
                 m.transition.advance(InstantMs(50));
@@ -104,6 +105,7 @@ fn plan_all_showcase(
                     mi.input_sub = sub;
                     if sub == InputSub::Pickers {
                         mi.dropdown.open = true;
+                        mi.dropdown_presence.set_open(true, InstantMs(0));
                     }
                     plan_showcase(&mi, tree, aux, storage.as_deref_mut(), peak_cmds);
                 }
@@ -121,6 +123,21 @@ fn plan_all_showcase(
     ] {
         let mut mm = ShowcaseModel::for_size(size);
         mm.modal = modal;
+        mm.toast_until = Some(InstantMs(1000));
+        mm.toast_presence.set_open(true, InstantMs(0));
+        match modal {
+            ModalKind::ThemePicker | ModalKind::Confirm => {
+                mm.closing_modal = modal;
+                mm.modal_presence.set_open(true, InstantMs(0));
+            }
+            ModalKind::BottomSheet => {
+                mm.bottom_sheet.open_detent(1, InstantMs(0));
+            }
+            ModalKind::NavDrawer => {
+                mm.nav_drawer.set_open(true, InstantMs(0));
+            }
+            ModalKind::None => {}
+        }
         plan_showcase(&mm, tree, aux, storage.as_deref_mut(), peak_cmds);
     }
     let mut loc0 = ShowcaseModel::for_size(size);

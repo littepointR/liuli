@@ -51,10 +51,10 @@ oled.flush_mono_diff(&amp;prev_frame, &amp;next_frame)?;
 
 <span class="tok-kw">let</span> <span class="tok-kw">mut</span> epd = <span class="tok-ty">Ssd1680</span>::new(spi_bus, <span class="tok-num">128</span>, <span class="tok-num">296</span>);
 epd.init()?;
-epd.flush_bw_rect(dirty_rect, bw_bytes, <span class="tok-ty">EpdRefreshMode</span>::<span class="tok-ty">Partial</span>)?;</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli::prelude::{<span class="tok-ty">Point</span>, <span class="tok-ty">TouchId</span>, <span class="tok-ty">TouchPoint</span>};
+epd.flush_bw_rect(dirty_rect, bw_bytes, <span class="tok-ty">EpdRefreshMode</span>::<span class="tok-ty">Partial</span>)?;</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli::prelude::{<span class="tok-ty">Point</span>, <span class="tok-ty">TouchPoint</span>};
 <span class="tok-kw">use</span> liuli_render::drivers::{<span class="tok-ty">Cst816Decoder</span>, <span class="tok-ty">Ft3168Decoder</span>, <span class="tok-ty">Gt911Decoder</span>, <span class="tok-ty">Xpt2046Calibrator</span>};
 
-<span class="tok-kw">let</span> <span class="tok-kw">mut</span> pts = [<span class="tok-ty">TouchPoint</span>::new(<span class="tok-ty">TouchId</span>(<span class="tok-num">0</span>), <span class="tok-ty">Point</span>::ZERO); <span class="tok-num">5</span>];
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> pts = [<span class="tok-ty">TouchPoint</span>::new(<span class="tok-num">0</span>, <span class="tok-ty">Point</span>::zero()); <span class="tok-num">5</span>];
 <span class="tok-kw">let</span> count = <span class="tok-ty">Ft3168Decoder</span>::decode(&amp;raw_i2c_buf, &amp;<span class="tok-kw">mut</span> pts);
 <span class="tok-kw">let</span> gt_cnt = <span class="tok-ty">Gt911Decoder</span>::decode(status_byte, &amp;gt_regs, &amp;<span class="tok-kw">mut</span> pts).unwrap_or(<span class="tok-num">0</span>);
 <span class="tok-kw">let</span> cst = <span class="tok-ty">Cst816Decoder</span>::decode(&amp;buf6);

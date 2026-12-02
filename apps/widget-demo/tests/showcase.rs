@@ -474,6 +474,9 @@ fn full_matrix_fits_stock_capacity_matches_reference_and_fits_labels() {
                             model.bottom_sheet.open_detent(1, InstantMs(0));
                         } else if modal == ModalKind::NavDrawer {
                             model.nav_drawer.set_open(true, InstantMs(0));
+                        } else if matches!(modal, ModalKind::ThemePicker | ModalKind::Confirm) {
+                            model.closing_modal = modal;
+                            model.modal_presence.set_open(true, InstantMs(0));
                         }
                         model.live_sample = false;
                         let mut storage = Storage::new();
@@ -495,6 +498,25 @@ fn full_matrix_fits_stock_capacity_matches_reference_and_fits_labels() {
                 }
             }
         }
+        let mut fluent_anim = ShowcaseModel::for_size(size);
+        fluent_anim.tab = ShowcaseTab::Themes;
+        fluent_anim.theme_style = DemoTheme::Fluent;
+        fluent_anim.toast_until = Some(InstantMs(1000));
+        fluent_anim.toast_presence.set_open(true, InstantMs(0));
+        fluent_anim
+            .transition
+            .start(TransitionKind::SlideLeft, InstantMs(0), 200);
+        fluent_anim.transition.advance(InstantMs(50));
+        let mut fluent_storage = Storage::new();
+        AppSession::<ShowcaseApp>::new(
+            &mut fluent_storage,
+            fluent_anim,
+            showcase_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            false,
+        )
+        .expect("Fluent Themes tab with transition + toast must fit stock MAX_LAYOUT_EXTRAS");
     }
 }
 

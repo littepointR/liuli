@@ -1476,7 +1476,7 @@
       scene: SCENES.FONTS_I18N,
       title: "字体、OpenType 塑形与多语引擎",
       subtitle: "实时切换 LF4 中文/ASCII、Arabic BiDi 与 Devanagari 连字渲染",
-      code: 'let faces = [EXAMPLE_TTF, ARABIC_TTF, DEVANAGARI_TTF];\nlet field = TextField::new(text.into(), faces, style, 256)?;',
+      code: 'let faces = [EXAMPLE_TTF, ARABIC_TTF, DEVANAGARI_TTF]\n    .into_iter().filter_map(|b| ShapingFont::from_bytes(b, 0)).collect();\nlet field = TextField::new(text.into(), faces, style, 256)?;',
       buildControls: function (pane, api) {
         addPillGroup(pane, "实时语言脚本", [
           { label: "中文 + ASCII (LF4/TTF)", a: 0, active: true },
@@ -1721,7 +1721,7 @@
       scene: SCENES.SLIDER,
       title: "滑块、刻度条与色温控制",
       subtitle: "在实屏内直接横向拖拽，或用右侧实时滑杆精准调制",
-      code: 'ui.slider_range(Key(10), 0..=100, val, 5)?;\nrange_slider(ui.raw(), Key(11), range, Length::Fill(1), theme)?;',
+      code: 'ui.slider_range(Key(10), 0, 100, 5, val)?;\nrange_slider(ui.raw(), Key(11), range, Length::Fill(1), theme)?;',
       buildControls: function (pane, api) {
         addSliderControl(pane, "主滑块数值", 0, 100, 62, 1, "%", function (v) { api.runAction(1, v, true); });
         addSliderControl(pane, "色温控制 (K)", 2700, 6500, 4400, 100, "K", function (v) { api.runAction(2, v, true); });
@@ -1965,7 +1965,7 @@
       scene: SCENES.QRCODE,
       title: "片上编码离线二维码",
       subtitle: "自动切换亮底黑块高反差静区与横行像素合并优化",
-      code: 'let qr = QrCode::encode_bytes(payload, QrEcc::Medium);\nqr_code(ui.raw(), Key(100), &qr, 128, theme)?;',
+      code: 'if let Some(qr) = QrCode::encode_bytes(payload, QrEcc::Medium) {\n    qr_code(ui.raw(), Key(100), &qr, 128, theme)?;\n}',
       buildControls: function (pane, api) {
         addPillGroup(pane, "编码载荷", [
           { label: "官方链接 V1", a: 0, active: true },

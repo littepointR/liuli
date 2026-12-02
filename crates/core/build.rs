@@ -18,6 +18,9 @@ fn main() {
     }
     let overlays_enabled = env::var_os("CARGO_FEATURE_OVERLAYS").is_some();
     let max_modals_default = if overlays_enabled { 4 } else { 2 };
+    let interactions_or_layout_plus = env::var_os("CARGO_FEATURE_INTERACTIONS").is_some()
+        || env::var_os("CARGO_FEATURE_LAYOUT_PLUS").is_some();
+    let max_layout_extras_default = if interactions_or_layout_plus { 20 } else { 12 };
     let mut output = String::new();
     let mut custom = false;
     for (name, default, min, max) in [
@@ -32,7 +35,7 @@ fn main() {
         ("MAX_SPARKLINES", 2, 0, 254),
         ("MAX_SPARKLINE_SAMPLES", 32, 1, 255),
         ("MAX_PART_STYLES", 12, 0, 254),
-        ("MAX_LAYOUT_EXTRAS", 12, 0, 254),
+        ("MAX_LAYOUT_EXTRAS", max_layout_extras_default, 0, 254),
         ("MAX_EFFECTS", 8, 0, 254),
         ("MAX_CUSTOM_CHILDREN", 16, 1, 250),
         ("MAX_CLIP_DEPTH", 4, 1, 250),

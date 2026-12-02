@@ -436,17 +436,30 @@ pub fn paint_ticked_slider(
     let cx = if rtl { end_x - offset } else { pad_x + offset };
     let cy = (size.height / 2) as i32;
     let knob_r = (size.height / 2).saturating_sub(3).clamp(4, 9) as u16;
-    let border_col = if state.editing {
-        props.focus_color
+    let parts = canvas.parts();
+    let knob_fill = parts.knob_color().unwrap_or(props.fg);
+    let default_border_w = parts.knob_border_width().unwrap_or(1);
+    let mut border_col = if state.editing {
+        parts.focused_border().unwrap_or(props.focus_color)
     } else {
-        props.accent
+        parts.knob_border_color().unwrap_or(props.accent)
     };
+    let mut border_w = if state.editing {
+        default_border_w.max(2)
+    } else {
+        default_border_w
+    };
+    if crate::tokens::contrast_ratio_x10(knob_fill, border_col) < 30 {
+        let alt = parts.track_color().unwrap_or(Rgb565::new(0, 0, 0));
+        border_col = crate::canvas_ext::contrast_text_on(knob_fill, alt, Rgb565::new(0, 0, 0));
+        border_w = border_w.max(2);
+    }
     canvas.circle(
         Point::new(cx, cy),
         knob_r,
-        Some(props.fg),
+        Some(knob_fill),
         Some(border_col),
-        if state.editing { 2 } else { 1 },
+        border_w,
     )?;
     Ok(PaintOverride::Handled)
 }
@@ -491,7 +504,22 @@ pub fn badge_button(
                 theme.shape.radius_md.min(2),
             )
         } else {
-            (Some(badge_bg), theme.on_accent, None, 0, 6)
+            let badge_fg = if crate::tokens::contrast_ratio_x10(badge_bg, theme.on_accent) >= 35 {
+                theme.on_accent
+            } else if crate::tokens::contrast_ratio_x10(badge_bg, theme.text) >= 45 {
+                theme.text
+            } else {
+                let black = Rgb565::new(0, 0, 0);
+                let white = Rgb565::new(31, 63, 31);
+                if crate::tokens::contrast_ratio_x10(badge_bg, black)
+                    >= crate::tokens::contrast_ratio_x10(badge_bg, white)
+                {
+                    black
+                } else {
+                    white
+                }
+            };
+            (Some(badge_bg), badge_fg, None, 0, 6)
         };
         s.label(
             keys[2],

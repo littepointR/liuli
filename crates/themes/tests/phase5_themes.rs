@@ -866,3 +866,114 @@ fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob_and_showcase() {
         );
     }
 }
+
+#[test]
+fn r4_ticked_slider_honors_md3_dark_parts_and_badge_button_contrasts() {
+    use liuli_themes::md3;
+    use liuli_widgets::{badge_button, contrast_ratio_x10, ticked_slider};
+
+    struct ControlsApp {
+        theme: Theme,
+        badge_bg: Rgb565,
+    }
+    impl App for ControlsApp {
+        type Model = ControlsApp;
+        type Msg = ();
+        fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+            None
+        }
+        fn view(m: &Self::Model) -> impl Scene {
+            let t = m.theme;
+            let badge_bg = m.badge_bg;
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .width(Length::Px(240))
+                    .height(Length::Px(120))
+                    .bg(t.background),
+                move |ui| {
+                    ticked_slider(ui, Key(10), 0..=100, 50, 10, 5, t)?;
+                    badge_button(
+                        ui,
+                        [Key(20), Key(21), Key(22)],
+                        TextRef::Static("Alerts"),
+                        TextRef::Static("9"),
+                        badge_bg,
+                        t,
+                    )
+                },
+            )
+        }
+    }
+
+    let fonts = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
+    let dark_md3 = md3::theme(md3::SEED_PRESETS[0].1, ThemeVariant::Dark, FontId::Body16);
+    let mut storage = Storage::new();
+    let sess_dark = AppSession::<ControlsApp>::new(
+        &mut storage,
+        ControlsApp {
+            theme: dark_md3,
+            badge_bg: dark_md3.colors.success,
+        },
+        fonts,
+        Size::new(240, 120),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let tree_d = sess_dark.engine().active_tree();
+    let slider_n = tree_d.node_by_key(Key(10)).unwrap();
+    let knob_r = Rect::new(
+        slider_n.layout_rect.x + slider_n.layout_rect.w as i32 / 2 - 8,
+        slider_n.layout_rect.y,
+        16,
+        slider_n.layout_rect.h,
+    );
+    let on_pri = md3::Md3Scheme::from_seed(md3::SEED_PRESETS[0].1, ThemeVariant::Dark).on_primary;
+    let on_pri_u16 = liuli::core::geometry::rgb565_to_u16(on_pri);
+    let mut has_border_px = false;
+    for y in knob_r.y..(knob_r.y + knob_r.h as i32) {
+        for x in knob_r.x..(knob_r.x + knob_r.w as i32) {
+            if sess_dark.screen().pixel(x as u32, y as u32) == on_pri_u16 {
+                has_border_px = true;
+            }
+        }
+    }
+    assert!(
+        has_border_px,
+        "ticked_slider under MD3 Dark must render contrasting on_primary knob border"
+    );
+    let badge_d = tree_d.node_by_key(Key(22)).unwrap().props;
+    assert!(
+        contrast_ratio_x10(badge_d.fg, badge_d.bg().unwrap()) >= 35,
+        "badge_button under MD3 Dark on success badge must preserve >= 3.5:1 contrast"
+    );
+
+    let light = Theme::LIGHT;
+    let mut storage_l = Storage::new();
+    let sess_light = AppSession::<ControlsApp>::new(
+        &mut storage_l,
+        ControlsApp {
+            theme: light,
+            badge_bg: light.colors.warning,
+        },
+        fonts,
+        Size::new(240, 120),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    let badge_l = sess_light
+        .engine()
+        .active_tree()
+        .node_by_key(Key(22))
+        .unwrap()
+        .props;
+    assert!(
+        contrast_ratio_x10(badge_l.fg, badge_l.bg().unwrap()) >= 35,
+        "badge_button on Theme::LIGHT warning must preserve >= 3.5:1 contrast"
+    );
+}

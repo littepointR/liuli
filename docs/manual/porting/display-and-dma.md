@@ -31,8 +31,9 @@ impl DisplaySink for MyLcd {
 ```
 @tab 字节流与软件旋转
 ```rust
-let mut sink = ByteWindowSink::new(&mut my_byte_bus, ByteOrder::BigEndian);
-let mut rot = RotatedDisplaySink::<_, { 320 * 8 }>::new(&mut sink, Rotation::Deg90);
+let mut chunk = [0u8; 320 * 8 * 2];
+let mut sink = ByteWindowSink::new(&mut my_byte_bus, screen_rect, ByteOrder::BigEndian, &mut chunk)?;
+let mut rot = RotatedDisplaySink::<_, { 320 * 8 }>::new(&mut sink, Size::new(240, 320), Rotation::Deg90);
 let mut eg = EgDisplaySink(my_eg_display);
 ```
 :::

@@ -3696,4 +3696,80 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
         InstantMs(20),
     );
     assert!(r_drawer == Change::View && drawer_inh.current_open_permille() > 0);
+
+    // 7. Round 4: rich_text handles >= 65536-byte TextSpan with multi-byte UTF-8 without u16 overflow.
+    static BIG_RICH_TXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let big_txt = BIG_RICH_TXT.get_or_init(|| {
+        let mut s = String::with_capacity(67_000);
+        for _ in 0..265 {
+            s.push_str(&" ".repeat(250));
+            s.push('\n');
+        }
+        // Starts at byte 265 * 251 = 66_515 (past u16::MAX).
+        s.push_str("中文测试");
+        s
+    });
+    let big_spans = [TextSpan::new(big_txt.as_str())];
+    let f = fonts();
+    let sz = measure_rich_text(
+        Some(&f),
+        &big_spans,
+        FontId::Body16,
+        240,
+        RichTextOptions::DEFAULT.with_wrap(WrapMode::None),
+    );
+    assert!(sz.height > 4_000);
+    static BIG_H: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    BIG_H.store(sz.height, std::sync::atomic::Ordering::Relaxed);
+    struct BigRichApp;
+    impl App for BigRichApp {
+        type Model = ();
+        type Msg = ();
+        fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+            None
+        }
+        fn view(_: &Self::Model) -> impl Scene {
+            let h = BIG_H.load(std::sync::atomic::Ordering::Relaxed);
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .width(Length::Px(240))
+                    .height(Length::Px(120))
+                    .clip_children(true),
+                move |ui| {
+                    ui.custom(
+                        Key(2),
+                        NodeProps::new()
+                            .width(Length::Px(240))
+                            .height(Length::Px(h)),
+                    )?;
+                    ui.set_offset(Key(2), 0, -((h as i32).saturating_sub(60)) as i16)
+                },
+            )
+        }
+        fn paint_custom(
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(2) {
+                let spans = [TextSpan::new(BIG_RICH_TXT.get().unwrap().as_str())];
+                paint_rich_text(&spans, props, canvas)?;
+            }
+            Ok(())
+        }
+    }
+    let mut big_storage = Storage::new();
+    let _big_sess = liuli_sim::session::AppSession::<BigRichApp>::new(
+        &mut big_storage,
+        (),
+        f,
+        Size::new(240, 120),
+        InstantMs(0),
+        false,
+    )
+    .expect("rich_text >= 65536 bytes must measure and paint without panicking");
 }

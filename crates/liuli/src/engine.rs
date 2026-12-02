@@ -185,6 +185,7 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
     #[cfg(all(feature = "multitouch", liuli_pointer))]
     pair: liuli_enhanced::gestures::TouchPair,
     has_committed_once: bool,
+    invalidate_fonts_pending: bool,
     used_external_font: bool,
     input_profile: InputProfile,
     active_page: u8,
@@ -347,6 +348,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             #[cfg(all(feature = "multitouch", liuli_pointer))]
             pair: Default::default(),
             has_committed_once: false,
+            invalidate_fonts_pending: false,
             used_external_font: false,
             animation_wake: [NextWakeup::OnEvent;
                 (liuli_core::capacity::SCROLL || liuli_core::capacity::MAX_ANIMATIONS > 0) as usize],
@@ -469,17 +471,39 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::Busy(()));
         }
         self.storage.clock.advance_to(now)?;
-        self.fonts = fonts;
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        self.storage.trees[active_t_idx].invalidate_text_measurements();
-        let mut mask = self.storage.trees[active_t_idx].occupied_mask;
-        while let Some(idx) = mask.pop_first() {
-            let node = &mut self.storage.trees[active_t_idx].nodes[idx];
-            node.dirty_measure = true;
-            node.dirty_paint = true;
+        let prev_fonts = core::mem::replace(&mut self.fonts, fonts);
+        self.invalidate_fonts_pending = true;
+        let res = self.commit_view_inner(now);
+        self.invalidate_fonts_pending = false;
+        if let Err(err) = res {
+            self.fonts = prev_fonts;
+            return Err(TransactionError::Build(err));
         }
-        self.commit_view_inner(now)
-            .map_err(TransactionError::Build)?;
+        #[cfg(feature = "layers")]
+        if let Some(layers) = self.storage.cmds[self.storage.active_cmd_idx as usize]
+            .layers
+            .as_mut()
+        {
+            for layer in layers {
+                layer.group.get_mut().ready = false;
+                layer.retained = Rect::ZERO;
+                layer.backdrop.get_mut().clear = None;
+            }
+        }
+        self.storage.damage.mark_full_screen(self.screen);
+        Ok(())
+    }
+
+    /// Marks all text nodes for re-measurement against the current font provider and redraws.
+    pub fn invalidate_fonts(&mut self, now: InstantMs) -> Result<(), TransactionError<()>> {
+        if self.is_dma_busy() {
+            return Err(TransactionError::Busy(()));
+        }
+        self.storage.clock.advance_to(now)?;
+        self.invalidate_fonts_pending = true;
+        let res = self.commit_view_inner(now);
+        self.invalidate_fonts_pending = false;
+        res.map_err(TransactionError::Build)?;
         #[cfg(feature = "layers")]
         if let Some(layers) = self.storage.cmds[self.storage.active_cmd_idx as usize]
             .layers
@@ -939,6 +963,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.last_build_error = Some(err);
             return Err(err);
         }
+        self.storage.draft.invalidate_text_measure = self.invalidate_fonts_pending;
         Ok(())
     }
 
@@ -3366,6 +3391,122 @@ mod tests {
         assert_eq!(
             engine.screen(),
             Rect::new(0, 0, target.width, target.height)
+        );
+    }
+
+    #[test]
+    fn reload_fonts_remeasures_content_label_and_rolls_back_on_error() {
+        const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+
+        struct ReloadApp;
+        impl App for ReloadApp {
+            type Model = bool;
+            type Msg = ();
+            fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
+                Change::Unchanged
+            }
+            fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+                None
+            }
+            fn view(fail_paint: &Self::Model) -> impl Scene {
+                let fail = *fail_paint;
+                layout(
+                    Key(1),
+                    NodeProps::new()
+                        .width(Length::Px(200))
+                        .height(Length::Px(80)),
+                    move |ui| {
+                        ui.label(
+                            Key(10),
+                            NodeProps::new().text(liuli_core::view::TextRef::Static("Hello 123")),
+                        )?;
+                        if fail {
+                            ui.custom(
+                                Key(20),
+                                NodeProps::new()
+                                    .width(Length::Px(10))
+                                    .height(Length::Px(10))
+                                    .checked(true),
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )
+            }
+            fn paint_custom(
+                key: Key,
+                props: &StoredProps,
+                canvas: &mut liuli_core::paint::WidgetCanvas<'_>,
+            ) -> Result<(), BuildError> {
+                if props.checked() && key == Key(20) {
+                    let c = liuli_core::geometry::Rgb565::new(31, 0, 0);
+                    for _ in 0..=liuli_core::capacity::MAX_COMMANDS {
+                        canvas.fill(Rect::new(0, 0, 1, 1), c)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+
+        let body16 = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+        let small12 = Lf4Font::from_bytes(SMALL12_LF4).unwrap();
+        let mut storage = Storage::new();
+        let mut engine = Engine::<ReloadApp>::new_in_place_with_fonts(
+            &mut storage,
+            false,
+            liuli_text::font::FontSet::single(body16),
+            Rect::new(0, 0, 200, 80),
+            InstantMs(0),
+        )
+        .unwrap();
+
+        let w16 = engine
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .layout_rect
+            .w;
+        assert!(w16 > 0);
+
+        engine
+            .reload_fonts(liuli_text::font::FontSet::single(small12), InstantMs(10))
+            .unwrap();
+        let w12 = engine
+            .active_tree()
+            .node_by_key(Key(10))
+            .unwrap()
+            .layout_rect
+            .w;
+        assert!(
+            w12 < w16,
+            "reload_fonts must re-measure/re-layout Content label ({w12} < {w16})"
+        );
+
+        engine.try_with_model(|m| *m = true).unwrap();
+        let err = engine
+            .reload_fonts(liuli_text::font::FontSet::single(body16), InstantMs(20))
+            .unwrap_err();
+        assert_eq!(err, TransactionError::Build(BuildError::Commands));
+        // Previous FontSet (small12) and layout width must stay intact on BuildError.
+        assert_eq!(
+            engine
+                .active_tree()
+                .node_by_key(Key(10))
+                .unwrap()
+                .layout_rect
+                .w,
+            w12
+        );
+        engine.try_with_model(|m| *m = false).unwrap();
+        engine.invalidate_fonts(InstantMs(30)).unwrap();
+        assert_eq!(
+            engine
+                .active_tree()
+                .node_by_key(Key(10))
+                .unwrap()
+                .layout_rect
+                .w,
+            w12
         );
     }
 }
