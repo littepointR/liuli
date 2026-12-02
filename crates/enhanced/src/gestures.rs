@@ -38,6 +38,9 @@ impl TouchPair {
     pub fn owner(&self) -> Option<NodeId> {
         self.owner
     }
+    pub fn has_second_contact(&self) -> bool {
+        self.second.is_some()
+    }
     /// Cancel the winning recognizer and consume releases from its old contacts.
     pub fn cancel(&mut self) -> Delivery {
         let last = if self.started {
@@ -45,12 +48,12 @@ impl TouchPair {
         } else {
             Delivery::Pass
         };
-        self.draining = [
-            self.first.take().map(|p| p.id),
-            self.second.take().map(|p| p.id),
-            None,
-            None,
-        ];
+        if let Some(id) = self.first.take().map(|p| p.id) {
+            self.record_draining(id);
+        }
+        if let Some(id) = self.second.take().map(|p| p.id) {
+            self.record_draining(id);
+        }
         self.owner = None;
         self.started = false;
         last
@@ -117,6 +120,10 @@ impl TouchPair {
                     }
                     return Delivery::Consume;
                 }
+                if self.second.is_some() {
+                    self.record_draining(id);
+                    return Delivery::Consume;
+                }
             }
             RawInput::PointerMove { id, pos } => {
                 let is_first = self.first.is_some_and(|c| c.id == id);
@@ -131,11 +138,9 @@ impl TouchPair {
                     c.pos = pos;
                     if !self.started {
                         if let (Some(a), Some(b)) = (self.first.as_mut(), self.second.as_mut()) {
-                            let slop = i32::from(self.slop_px);
+                            let slop = u32::from(self.slop_px);
                             let moved = |p: &Contact| {
-                                (p.pos.x - p.origin.x)
-                                    .abs()
-                                    .max((p.pos.y - p.origin.y).abs())
+                                p.pos.x.abs_diff(p.origin.x).max(p.pos.y.abs_diff(p.origin.y))
                                     >= slop
                             };
                             if moved(a) || moved(b) {
@@ -172,8 +177,13 @@ impl TouchPair {
                     } else {
                         None
                     };
+                    let mut draining = self.draining;
                     self.reset();
-                    self.draining = [remaining, None, None, None];
+                    self.draining = draining;
+                    if let Some(rem_id) = remaining {
+                        self.record_draining(rem_id);
+                    }
+                    let _ = &mut draining;
                     return delivery;
                 }
             }

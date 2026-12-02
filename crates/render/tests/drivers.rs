@@ -274,4 +274,72 @@ fn monochrome_oled_cog_and_epd_drivers_emit_valid_sequences_and_dirty_spans() {
             .any(|(c, d)| *c == 0x22 && d == &[0xFF])
     );
     assert_eq!(epd.bus().pixels.len(), bw.len());
+    // X window end byte must be inclusive byte index (128 / 8 - 1 = 0x0F, not 0x10).
+    assert!(
+        epd.bus()
+            .cmds
+            .iter()
+            .any(|(c, d)| *c == 0x44 && d == &[0x00, 0x0F]),
+        "expected SSD1680 0x44 end byte 0x0F, got {:?}",
+        epd.bus().cmds
+    );
+}
+
+#[test]
+fn paged_mono_chunks_narrow_page_buf_and_touch_decoders_filter_bad_packets() {
+    use liuli_core::capacity::PresentError;
+    use liuli_core::damage::DamageSet;
+    use liuli_core::paint::{CommandList, SliceSceneResources};
+    use liuli_text::{FontSet, Lf4Font};
+
+    let settings_lf4 = include_bytes!("../../../apps/settings/assets/settings.lf4");
+    let font = FontSet::single(Lf4Font::from_bytes(settings_lf4).unwrap());
+
+    let mut oled = Ssd1306::new(MockCmdBus::default(), 32, 16);
+    let mut page_buf = [0u8; 8];
+    let pixels = vec![0xFFFFu16; 32 * 8];
+    {
+        let mut sink = oled.as_sink(&mut page_buf, 128);
+        sink.flush_rect(Rect::new(0, 0, 32, 8), &pixels).unwrap();
+    }
+    // 32 cols chunked by 8-byte page_buf => 4 page span transmissions of 8 bytes each = 32 bytes.
+    assert_eq!(oled.bus().pixels.len(), 32);
+
+    // Sub-page scratch buffer (< 8 rows) must error cleanly on multi-page paged sink.
+    let mut short_scratch = vec![0u16; 32 * 4];
+    let mut dmg = DamageSet::new();
+    let screen = Rect::new(0, 0, 32, 16);
+    dmg.mark_full_screen(screen);
+    let mut oled2 = Ssd1306::new(MockCmdBus::default(), 32, 16);
+    let mut pb2 = [0u8; 32];
+    let mut cmds = CommandList::new();
+    cmds.screen = screen;
+    let err = liuli_render::present_sink(
+        &mut oled2.as_sink(&mut pb2, 128),
+        &mut short_scratch,
+        screen,
+        8,
+        &cmds,
+        &mut dmg,
+        &SliceSceneResources::EMPTY,
+        &font,
+    );
+    assert!(matches!(
+        err,
+        Err(liuli_render::FrameError::Display(
+            PresentError::BufferTooSmall
+        ))
+    ));
+
+    assert!(Cst816Decoder::decode(&[0xFF; 6]).is_none());
+    let mut out = [TouchPoint::new(0, Point::zero()); 4];
+    assert!(Gt911Decoder::decode(0x8F, &[0x80u8; 64], &mut out).is_none());
+    let mut gt_buf = [0u8; 16];
+    gt_buf[0] = 0x01;
+    gt_buf[1] = 10;
+    gt_buf[3] = 20;
+    gt_buf[8] = 0x01; // duplicate id=1
+    gt_buf[9] = 99;
+    assert_eq!(Gt911Decoder::decode(0x82, &gt_buf, &mut out), Some(1));
+    assert_eq!(out[0].pos, Point::new(10, 20));
 }

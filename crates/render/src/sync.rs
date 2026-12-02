@@ -303,6 +303,9 @@ fn present_sink_frame<S: DisplaySink + ?Sized, R: SceneResources + ?Sized, F>(
     }
     let band_h = if y_align > 1 {
         let max_rows = (scratch.len() / (screen.w.max(1) as usize)).max(1) as u32;
+        if max_rows < y_align && screen.h > max_rows {
+            return Err(PresentError::BufferTooSmall.into());
+        }
         if max_rows >= y_align {
             let aligned = (band_h.max(y_align) / y_align) * y_align;
             aligned.min((max_rows / y_align) * y_align).max(y_align)

@@ -707,8 +707,8 @@ fn paint_range<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::D
                         | PaintCmd::RoundedOverlay { .. }
                         | PaintCmd::Group { .. }
                 ) && (matches!(c, PaintCmd::PathEdges { .. } | PaintCmd::Empty) || {
-                    let b = c.bounds();
-                    b.is_empty() || rect_contains(area, b)
+                    let cb = c.bounds().intersect(band_rect);
+                    cb.is_empty() || rect_contains(area, cb)
                 })
             }) {
             match cmds.cmds[next + 1] {
@@ -2413,10 +2413,13 @@ fn draw_text_cmd<T: BandTextSource>(
     } else {
         0
     };
-    let vis_y = Some((
-        width_limit_clip.y - pos.y - decor_pad.max(8),
-        (width_limit_clip.y + width_limit_clip.h as i32) - pos.y + decor_pad.max(8),
-    ));
+    let pad = i64::from(decor_pad.max(8));
+    let vy0 = (i64::from(width_limit_clip.y) - i64::from(pos.y) - pad)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let vy1 = (i64::from(width_limit_clip.y) + i64::from(width_limit_clip.h) - i64::from(pos.y)
+        + pad)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    let vis_y = Some((vy0, vy1));
     text_source.draw_text(
         target,
         band_rect,

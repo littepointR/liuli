@@ -115,7 +115,7 @@ impl CommandList {
         backdrop_end: usize,
     ) -> Result<usize, BuildError> {
         let out_rect = style.output_bounds(rect);
-        let output = out_rect.intersect(clip);
+        let output = out_rect.intersect(clip).intersect(self.screen);
         let capture = if style.has_backdrop_filter() {
             output
                 .expand(style.backdrop_radius.into())

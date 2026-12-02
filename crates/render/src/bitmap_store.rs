@@ -349,11 +349,16 @@ impl StoredBitmap {
 
             for py in 0..area.h {
                 let y = area.y as i64 + i64::from(py);
-                let ly = (y - i64::from(dst.y)) as usize;
-                let sy = ((ly * usize::from(self.height)) / dst.h as usize)
-                    .min(usize::from(self.height - 1));
+                let ly = (y - i64::from(dst.y)) as u64;
+                let sy = ((ly * u64::from(self.height)) / u64::from(dst.h))
+                    .min(u64::from(self.height - 1)) as usize;
                 read_exact_at(reader, self.data_offset + sy * 4, &mut tbl_buf)?;
-                let mut stream_pos = self.payload_offset + u32::from_le_bytes(tbl_buf) as usize;
+                let row_rel = usize::try_from(u32::from_le_bytes(tbl_buf))
+                    .map_err(|_| StoredBitmapError::InvalidFormat)?;
+                let mut stream_pos = self
+                    .payload_offset
+                    .checked_add(row_rel)
+                    .ok_or(StoredBitmapError::InvalidFormat)?;
 
                 let row_dst_base = (y - i64::from(band_rect.y)) as usize * stride;
                 let mut rle_col = 0usize;
@@ -369,9 +374,9 @@ impl StoredBitmap {
 
                 for px in 0..area.w {
                     let x = area.x as i64 + i64::from(px);
-                    let lx = (x - i64::from(dst.x)) as usize;
-                    let sx = ((lx * usize::from(self.width)) / dst.w as usize)
-                        .min(usize::from(self.width - 1));
+                    let lx = (x - i64::from(dst.x)) as u64;
+                    let sx = ((lx * u64::from(self.width)) / u64::from(dst.w))
+                        .min(u64::from(self.width - 1)) as usize;
 
                     let (rgb, px_alpha) = if last_sx == Some(sx) {
                         cached_px
@@ -460,9 +465,9 @@ impl StoredBitmap {
 
         for py in 0..area.h {
             let y = area.y as i64 + i64::from(py);
-            let ly = (y - i64::from(dst.y)) as usize;
-            let sy = ((ly * usize::from(self.height)) / dst.h as usize)
-                .min(usize::from(self.height - 1));
+            let ly = (y - i64::from(dst.y)) as u64;
+            let sy = ((ly * u64::from(self.height)) / u64::from(dst.h))
+                .min(u64::from(self.height - 1)) as usize;
             let row_dst_base = (y - i64::from(band_rect.y)) as usize * stride;
 
             if dst.w == u32::from(self.width) && area.x >= dst.x {
@@ -534,9 +539,9 @@ impl StoredBitmap {
             } else {
                 for px in 0..area.w {
                     let x = area.x as i64 + i64::from(px);
-                    let lx = (x - i64::from(dst.x)) as usize;
-                    let sx = ((lx * usize::from(self.width)) / dst.w as usize)
-                        .min(usize::from(self.width - 1));
+                    let lx = (x - i64::from(dst.x)) as u64;
+                    let sx = ((lx * u64::from(self.width)) / u64::from(dst.w))
+                        .min(u64::from(self.width - 1)) as usize;
                     let (rgb, pa) = self.read_raw_pixel(reader, &palette, sx, sy)?;
                     let eff_a = ((u16::from(pa) * u16::from(g_alpha) + 7) / 15) as u8;
                     if eff_a > 0 {

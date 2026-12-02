@@ -190,6 +190,27 @@ fn is_cjk_char(ch: char) -> bool {
 }
 
 #[inline]
+fn is_cjk_break_after(ch: char) -> bool {
+    matches!(
+        ch,
+        '，' | '。'
+            | '、'
+            | '！'
+            | '？'
+            | '；'
+            | '：'
+            | '”'
+            | '’'
+            | '）'
+            | '】'
+            | '》'
+            | '」'
+            | '』'
+            | '〉'
+    )
+}
+
+#[inline]
 fn no_line_start(ch: char) -> bool {
     matches!(
         ch,
@@ -365,12 +386,14 @@ fn resolve_ellipsis_spec<P: FontProvider>(
     if provider.has_exact_char(slot, '…')? {
         let glyph = provider.resolve_char(slot, '…')?;
         let adv = glyph_raw_adv_q2(&glyph).max(0) as u64;
-        return Ok((adv <= max_width_q2).then_some(EllipsisSpec {
-            glyph,
-            count: 1,
-            char_ch: '…',
-            total_adv_q2: adv,
-        }));
+        if adv <= max_width_q2 {
+            return Ok(Some(EllipsisSpec {
+                glyph,
+                count: 1,
+                char_ch: '…',
+                total_adv_q2: adv,
+            }));
+        }
     }
     if provider.has_exact_char(slot, '.')? {
         let glyph = provider.resolve_char(slot, '.')?;
@@ -547,9 +570,9 @@ fn emit_span<P: FontProvider>(
     if line_px > 0 || ellipsis.is_some() {
         on_event(ProviderLayoutEvent::Line(LineDecor {
             line: line_idx,
-            x_start: align_x as i32,
-            x_end: (align_x + i64::from(line_px)) as i32,
-            baseline_y: baseline as i32,
+            x_start: clamp_i64_to_i32(align_x),
+            x_end: clamp_i64_to_i32(align_x + i64::from(line_px)),
+            baseline_y: clamp_i64_to_i32(baseline),
             ascent: font_ascent,
         }));
     }
@@ -588,7 +611,7 @@ fn will_overflow_after_provider<P: FontProvider>(
         has_char = true;
         prev = Some(ch);
         pen_x_q2 = pen_x_q2.saturating_add(adv);
-        if pen_x_q2 > max_width_q2 && idx < bytes.len() {
+        if pen_x_q2 > max_width_q2 {
             return Ok(true);
         }
     }
@@ -817,10 +840,22 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                     .next()
                     .map_or(1, char::len_utf8);
                 suffix_start += step;
-                while suffix_start < line_end
-                    && matches!(self.text[suffix_start..].chars().next(), Some(' ' | '\t'))
-                {
-                    suffix_start += 1;
+                while suffix_start < line_end {
+                    let Some(c) = self.text[suffix_start..line_end].chars().next() else {
+                        break;
+                    };
+                    if matches!(c, ' ' | '\t') {
+                        suffix_start += c.len_utf8();
+                        continue;
+                    }
+                    if (c as u32) >= 0x0300 {
+                        let res = self.provider.resolve_char(self.slot, c)?;
+                        if is_combining_zero_adv(c, glyph_raw_adv_q2(&res)) {
+                            suffix_start += c.len_utf8();
+                            continue;
+                        }
+                    }
+                    break;
                 }
             } else if prefix_end > line_start {
                 let step = self.text[line_start..prefix_end]
@@ -946,20 +981,21 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
             first_char = Some(ch);
             first_res = Some(res);
         }
+        let mut trimmed_suf = slice.len();
         for (off, c) in slice[suf_start..].char_indices() {
             if c == ' ' || c == '\t' {
                 continue;
             }
             if (c as u32) >= 0x0300 {
                 let res = self.provider.resolve_char(self.slot, c)?;
-                if glyph_raw_adv_q2(&res) == 0 {
+                if is_combining_zero_adv(c, glyph_raw_adv_q2(&res)) {
                     continue;
                 }
             }
-            suf_start += off;
+            trimmed_suf = suf_start + off;
             break;
         }
-        Ok(suf_start)
+        Ok(trimmed_suf)
     }
 
     #[inline(never)]
@@ -1093,14 +1129,18 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
 
             if self.wrap == WrapMode::Word && line_has_char {
                 if ch == ' ' || ch == '\t' {
-                    let mut next_after = self.byte_idx;
-                    while next_after < bytes.len() && matches!(bytes[next_after], b' ' | b'\t') {
-                        next_after += 1;
+                    if !matches!(prev, Some(' ' | '\t')) {
+                        let mut next_after = self.byte_idx;
+                        while next_after < bytes.len() && matches!(bytes[next_after], b' ' | b'\t')
+                        {
+                            next_after += 1;
+                        }
+                        last_break = Some((next_after, span_end, line_adv_q2));
                     }
-                    last_break = Some((next_after, span_end, line_adv_q2));
-                } else if is_cjk_char(ch)
-                    && !no_line_start(ch)
-                    && prev.is_some_and(|p| !no_line_end(p) && p != ' ' && p != '\t')
+                } else if !no_line_start(ch)
+                    && (is_cjk_char(ch)
+                        && prev.is_some_and(|p| !no_line_end(p) && p != ' ' && p != '\t')
+                        || prev.is_some_and(|p| is_cjk_char(p) || is_cjk_break_after(p)))
                 {
                     last_break = Some((saved_idx, span_end, line_adv_q2));
                 }
@@ -1114,6 +1154,16 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                     self.byte_idx = brk_next;
                     span_end = brk_end;
                     line_adv_q2 = brk_adv;
+                    if self.byte_idx < bytes.len() && bytes[self.byte_idx] == b'\r' {
+                        self.byte_idx += 1;
+                        if self.byte_idx < bytes.len() && bytes[self.byte_idx] == b'\n' {
+                            self.byte_idx += 1;
+                        }
+                        ended_by_newline = true;
+                    } else if self.byte_idx < bytes.len() && bytes[self.byte_idx] == b'\n' {
+                        self.byte_idx += 1;
+                        ended_by_newline = true;
+                    }
                 } else {
                     self.byte_idx = saved_idx;
                 }
@@ -1164,7 +1214,11 @@ pub fn visit_layout_events_provider<P: FontProvider>(
 
     let eff_ellipsis = style.resolved_ellipsis(opts.ellipsis);
     let lh = provider.line_height(slot);
-    let line_step = (lh as i64 + i64::from(style.line_spacing)).max(1);
+    let lh_i64 = i64::from(lh);
+    let raw_line_step = lh_i64 + i64::from(style.line_spacing);
+    let line_step = raw_line_step.max(1);
+    let overhang_pad = (lh_i64 / 2).max(8);
+    let line_ink_extent = lh_i64.max(line_step) + overhang_pad;
     let font_ascent = provider.ascent(slot);
     let ascent = if font_ascent > 0 {
         i64::from(font_ascent)
@@ -1185,7 +1239,7 @@ pub fn visit_layout_events_provider<P: FontProvider>(
         && matches!(style.wrap, WrapMode::Char | WrapMode::None)
     {
         if let Some((vy0, vy1)) = style.vis_y
-            && (0 >= i64::from(vy1) || line_step <= i64::from(vy0))
+            && (-overhang_pad >= i64::from(vy1) || line_ink_extent <= i64::from(vy0))
         {
             return Ok(TextMeasureOut {
                 size: Size::new(0, line_step as u32),
@@ -1246,7 +1300,10 @@ pub fn visit_layout_events_provider<P: FontProvider>(
     };
 
     if let Some((vy0, _)) = style.vis_y
-        && i64::from(max_lines).saturating_mul(line_step) <= i64::from(vy0)
+        && i64::from(max_lines - 1)
+            .saturating_mul(line_step)
+            .saturating_add(line_ink_extent)
+            <= i64::from(vy0)
     {
         return Ok(TextMeasureOut {
             size: Size::new(0, 0),
@@ -1266,13 +1323,14 @@ pub fn visit_layout_events_provider<P: FontProvider>(
         }
         let line_top = i64::from(line_idx) * line_step;
         if let Some((_, vy1)) = style.vis_y
-            && line_top >= i64::from(vy1)
+            && line_step > 0
+            && line_top - overhang_pad >= i64::from(vy1)
         {
             break;
         }
         let skip_emit = style
             .vis_y
-            .is_some_and(|(vy0, _)| line_top + line_step <= i64::from(vy0));
+            .is_some_and(|(vy0, _)| line_top + line_ink_extent <= i64::from(vy0));
         let baseline = line_top + ascent;
         let is_last_allowed_line = line_idx + 1 == max_lines;
 

@@ -1059,6 +1059,13 @@ mod layers {
         let words = target.words_mut();
 
         if cache.style.projection.0 == 0 {
+            let mut area = area.intersect(cache.source);
+            if has_backdrop {
+                area = area.intersect(cache.capture);
+            }
+            if area.is_empty() {
+                return;
+            }
             let len = area.w as usize;
             let out_x = (area.x - band.x) as usize;
             let src_x = (area.x - cache.source.x) as usize;
@@ -1166,19 +1173,15 @@ mod layers {
                 continue;
             }
             let out_x = (tile_x - band.x) as usize;
-            let bd_x = if has_backdrop {
-                (tile_x - cache.capture.x) as usize
-            } else {
-                0
-            };
             for y in area.y..area_bottom {
                 let Some(norm) = Projection::row_norm(rect.y, rect.h, y) else {
                     continue;
                 };
                 let out_off = (y - band.y) as usize * band_w + out_x;
                 let out_row = &mut words[out_off..out_off + len];
-                let bd_off = if has_backdrop {
-                    (y - cache.capture.y) as usize * cap_w + bd_x
+                let bd_row_valid = has_backdrop && y >= cache.capture.y && i64::from(y) < cache.capture.bottom64();
+                let bd_off = if bd_row_valid {
+                    (y - cache.capture.y) as usize * cap_w
                 } else {
                     0
                 };
@@ -1193,8 +1196,12 @@ mod layers {
                         continue;
                     }
                     let i = (p.y - src_y0) as usize * src_w + col_x_off[lx];
-                    let bd_word = if has_backdrop {
-                        backdrop.pixels[bd_off + lx]
+                    let gx = tile_x + lx as i32;
+                    let bd_word = if bd_row_valid
+                        && gx >= cache.capture.x
+                        && i64::from(gx) < cache.capture.right64()
+                    {
+                        backdrop.pixels[bd_off + (gx - cache.capture.x) as usize]
                     } else {
                         0
                     };

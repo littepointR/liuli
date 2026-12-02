@@ -1849,76 +1849,95 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     }),
                 _ => None,
             };
+            let cancel_active_for_pair = |this: &mut Self, only_if_active: bool| -> Result<(), TransactionError<RawInput>> {
+                #[cfg(liuli_pointer)]
+                {
+                    if only_if_active && this.storage.pointer.active_id().is_none() {
+                        return Ok(());
+                    }
+                    let mut tx = this.capture_fast_path_tx();
+                    let mut cancel_ev = None;
+                    if let Some(active_id) = this.storage.pointer.active_id() {
+                        let (_, _, ev) = dispatch_input_with_profile(
+                            &mut this.storage.trees[active_t_idx],
+                            &mut this.storage.focus,
+                            &mut this.storage.pointer,
+                            &this.input_profile,
+                            RawInput::PointerCancel { id: active_id },
+                            this.screen,
+                            &mut this.storage.cand_damage,
+                            &mut tx.scroll_log,
+                            |id, node, g| {
+                                this.scroll.input::<A>(&mut this.model, id, node, g, now)
+                            },
+                        );
+                        cancel_ev = ev;
+                    }
+                    this.scroll.stop::<A>(&mut this.model);
+                    this.storage.cand_damage.clear();
+                    this.storage.pointer.clear(
+                        &mut this.storage.trees[active_t_idx],
+                        &mut this.storage.cand_damage,
+                        this.screen,
+                    );
+                    this.storage.set_repeat(RepeatState::ZERO);
+                    if let Err(err) = this.commit_commands(true, Some(now)) {
+                        this.rollback_fast_path(tx);
+                        return Err(TransactionError::Build(err));
+                    }
+                    if let Some((cancel_key, ev)) = cancel_ev {
+                        let cancel_msg = {
+                            let cur_tree = &this.storage.trees[active_t_idx];
+                            if let Some(slot) = cur_tree.find_slot_by_key(cancel_key)
+                                && let Some(handler) =
+                                    liuli_core::part_style::effective_behavior(
+                                        &cur_tree.nodes[usize::from(slot)].props,
+                                        &cur_tree.part_styles.get(usize::from(slot)),
+                                    )
+                                    .and_then(|b| b.on_pointer)
+                                && let Some(kind) =
+                                    handler(&cur_tree.nodes[usize::from(slot)].props, ev)
+                            {
+                                A::on_action(
+                                    &this.model,
+                                    UiAction {
+                                        key: cancel_key,
+                                        kind,
+                                    },
+                                )
+                            } else {
+                                A::on_pointer(&this.model, cancel_key, ev)
+                            }
+                        };
+                        if let Some(msg) = cancel_msg {
+                            if A::update(&mut this.model, msg, now) == Change::View {
+                                this.commit_view_inner(now).map_err(|err| {
+                                    this.view_pending = true;
+                                    this.last_build_error = Some(err);
+                                    TransactionError::Build(err)
+                                })?;
+                            } else {
+                                this.sync_animations(now, false);
+                            }
+                        }
+                    }
+                }
+                #[cfg(not(liuli_pointer))]
+                let _ = (this, only_if_active);
+                Ok(())
+            };
             match self.pair.feed(input, owner) {
                 Delivery::Pass => {}
-                Delivery::Consume => return Ok(true),
+                Delivery::Consume => {
+                    if self.pair.has_second_contact() {
+                        cancel_active_for_pair(self, true)?;
+                    }
+                    return Ok(true);
+                }
                 Delivery::Gesture(id, gesture) => {
                     let key = self.storage.trees[active_t_idx].nodes[id.slot() as usize].key;
                     if gesture.phase == liuli_core::input::GesturePhase::Begin {
-                        let mut tx = self.capture_fast_path_tx();
-                        let mut cancel_ev = None;
-                        #[cfg(liuli_pointer)]
-                        if let Some(active_id) = self.storage.pointer.active_id() {
-                            let (_, _, ev) = dispatch_input_with_profile(
-                                &mut self.storage.trees[active_t_idx],
-                                &mut self.storage.focus,
-                                &mut self.storage.pointer,
-                                &self.input_profile,
-                                RawInput::PointerCancel { id: active_id },
-                                self.screen,
-                                &mut self.storage.cand_damage,
-                                &mut tx.scroll_log,
-                                |id, node, g| {
-                                    self.scroll.input::<A>(&mut self.model, id, node, g, now)
-                                },
-                            );
-                            cancel_ev = ev;
-                        }
-                        self.scroll.stop::<A>(&mut self.model);
-                        self.storage.cand_damage.clear();
-                        #[cfg(liuli_pointer)]
-                        self.storage.pointer.clear(
-                            &mut self.storage.trees[active_t_idx],
-                            &mut self.storage.cand_damage,
-                            self.screen,
-                        );
-                        self.storage.set_repeat(RepeatState::ZERO);
-                        if let Err(err) = self.commit_commands(true, Some(now)) {
-                            self.rollback_fast_path(tx);
-                            return Err(TransactionError::Build(err));
-                        }
-                        if let Some((cancel_key, ev)) = cancel_ev {
-                            let cancel_msg = {
-                                let cur_tree = &self.storage.trees[active_t_idx];
-                                if let Some(slot) = cur_tree.find_slot_by_key(cancel_key)
-                                    && let Some(handler) =
-                                        liuli_core::part_style::effective_behavior(
-                                            &cur_tree.nodes[usize::from(slot)].props,
-                                            &cur_tree.part_styles.get(usize::from(slot)),
-                                        )
-                                        .and_then(|b| b.on_pointer)
-                                    && let Some(kind) =
-                                        handler(&cur_tree.nodes[usize::from(slot)].props, ev)
-                                {
-                                    A::on_action(
-                                        &self.model,
-                                        UiAction {
-                                            key: cancel_key,
-                                            kind,
-                                        },
-                                    )
-                                } else {
-                                    A::on_pointer(&self.model, cancel_key, ev)
-                                }
-                            };
-                            if let Some(msg) = cancel_msg {
-                                if A::update(&mut self.model, msg, now) == Change::View {
-                                    self.commit_view_inner(now)?;
-                                } else {
-                                    self.sync_animations(now, false);
-                                }
-                            }
-                        }
+                        cancel_active_for_pair(self, false)?;
                     }
                     if let Some(msg) = A::on_transform(&self.model, key, gesture) {
                         if A::update(&mut self.model, msg, now) == Change::View {

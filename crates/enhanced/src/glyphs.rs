@@ -71,7 +71,7 @@ pub fn raster_glyph(
     let Some(bounds) = font.cmap.glyph_bounding_box(id) else {
         return Ok(());
     };
-    let scale = f32::from(px) / f32::from(font.cmap.units_per_em());
+    let scale = f32::from(px) / f32::from(font.cmap.units_per_em().max(1));
     let left = libm::floorf(f32::from(bounds.x_min) * scale);
     let top = libm::ceilf(f32::from(bounds.y_max) * scale);
     let w = (libm::ceilf(f32::from(bounds.x_max) * scale) - left) as usize;
@@ -167,6 +167,88 @@ impl GlyphCache {
     }
 
     /// Looks up `(font_idx, id, px)` in the LRU cache, rasterizing and inserting on miss.
+    fn rasterize_glyph_bitmap(
+        font: &ShapingFont<'_>,
+        id: u16,
+        px: u16,
+        pixel_budget: usize,
+        max_entry_bytes: usize,
+    ) -> Result<Option<CachedGlyph>, GlyphError> {
+        if px == 0 {
+            return Err(GlyphError::InvalidSize);
+        }
+        let gid = GlyphId(id);
+        if gid.0 >= font.cmap.number_of_glyphs() {
+            return Err(GlyphError::MissingGlyph);
+        }
+        let Some(bounds) = font.cmap.glyph_bounding_box(gid) else {
+            return Ok(None);
+        };
+        let scale = f32::from(px) / f32::from(font.cmap.units_per_em().max(1));
+        let left_f = libm::floorf(f32::from(bounds.x_min) * scale);
+        let top_f = libm::ceilf(f32::from(bounds.y_max) * scale);
+        let w = (libm::ceilf(f32::from(bounds.x_max) * scale) - left_f) as usize;
+        let h = (top_f - libm::floorf(f32::from(bounds.y_min) * scale)) as usize;
+        if w == 0 || h == 0 {
+            return Ok(None);
+        }
+        w.checked_mul(h)
+            .filter(|&area| area <= pixel_budget && area <= isize::MAX as usize / 8)
+            .ok_or(GlyphError::PixelBudget)?;
+
+        const ENTRY_OVERHEAD: usize = core::mem::size_of::<CacheEntry>();
+        let row_bytes = w.div_ceil(2);
+        let data_len = row_bytes * h;
+        if ENTRY_OVERHEAD.saturating_add(data_len) > max_entry_bytes {
+            return Ok(None);
+        }
+        let (Ok(left), Ok(top), Ok(width), Ok(height)) = (
+            i16::try_from(left_f as i32),
+            i16::try_from(top_f as i32),
+            u16::try_from(w),
+            u16::try_from(h),
+        ) else {
+            return Ok(None);
+        };
+
+        let mut outline = Outline {
+            raster: Rasterizer::new(w, h),
+            scale,
+            left: left_f,
+            top: top_f,
+            cursor: point(0., 0.),
+            start: point(0., 0.),
+        };
+        font.cmap
+            .outline_glyph(gid, &mut outline)
+            .ok_or(GlyphError::MissingGlyph)?;
+        let mut data = vec![0u8; data_len];
+        outline.raster.for_each_pixel_2d(|x, y, coverage| {
+            let a = libm::roundf(15. * coverage.clamp(0., 1.)) as u8;
+            if a > 0 {
+                let idx = (y as usize) * row_bytes + (x as usize >> 1);
+                data[idx] |= if (x & 1) == 0 { a << 4 } else { a };
+            }
+        });
+        Ok(Some(CachedGlyph {
+            left,
+            top,
+            width,
+            height,
+            data,
+        }))
+    }
+
+    /// Rasterize an outline directly without consulting or mutating cache capacity (`max_bytes`).
+    pub fn raster_glyph_direct(
+        font: &ShapingFont<'_>,
+        id: u16,
+        px: u16,
+        pixel_budget: usize,
+    ) -> Result<Option<CachedGlyph>, GlyphError> {
+        Self::rasterize_glyph_bitmap(font, id, px, pixel_budget, usize::MAX)
+    }
+
     /// Returns `Ok(None)` when the glyph has no outline/area or exceeds `max_bytes`.
     pub fn raster_glyph_cached(
         &mut self,
@@ -187,62 +269,13 @@ impl GlyphCache {
             return Ok(Some(&self.entries[pos].glyph));
         }
 
-        let gid = GlyphId(id);
-        if gid.0 >= font.cmap.number_of_glyphs() {
-            return Err(GlyphError::MissingGlyph);
-        }
-        let Some(bounds) = font.cmap.glyph_bounding_box(gid) else {
+        let Some(glyph) = Self::rasterize_glyph_bitmap(font, id, px, pixel_budget, self.max_bytes)?
+        else {
             return Ok(None);
         };
-        let scale = f32::from(px) / f32::from(font.cmap.units_per_em());
-        let left_f = libm::floorf(f32::from(bounds.x_min) * scale);
-        let top_f = libm::ceilf(f32::from(bounds.y_max) * scale);
-        let w = (libm::ceilf(f32::from(bounds.x_max) * scale) - left_f) as usize;
-        let h = (top_f - libm::floorf(f32::from(bounds.y_min) * scale)) as usize;
-        if w == 0 || h == 0 {
-            return Ok(None);
-        }
-        w.checked_mul(h)
-            .filter(|&area| area <= pixel_budget && area <= isize::MAX as usize / 8)
-            .ok_or(GlyphError::PixelBudget)?;
-
         const ENTRY_OVERHEAD: usize = core::mem::size_of::<CacheEntry>();
-        let row_bytes = w.div_ceil(2);
-        let data_len = row_bytes * h;
-        let entry_cost = ENTRY_OVERHEAD.saturating_add(data_len);
-        if entry_cost > self.max_bytes {
-            return Ok(None);
-        }
-        let Ok(left) = i16::try_from(left_f as i32) else {
-            return Ok(None);
-        };
-        let Ok(top) = i16::try_from(top_f as i32) else {
-            return Ok(None);
-        };
-        let (Ok(width), Ok(height)) = (u16::try_from(w), u16::try_from(h)) else {
-            return Ok(None);
-        };
-
+        let entry_cost = ENTRY_OVERHEAD.saturating_add(glyph.data.len());
         self.misses = self.misses.wrapping_add(1);
-        let mut outline = Outline {
-            raster: Rasterizer::new(w, h),
-            scale,
-            left: left_f,
-            top: top_f,
-            cursor: point(0., 0.),
-            start: point(0., 0.),
-        };
-        font.cmap
-            .outline_glyph(gid, &mut outline)
-            .ok_or(GlyphError::MissingGlyph)?;
-        let mut data = vec![0u8; data_len];
-        outline.raster.for_each_pixel_2d(|x, y, coverage| {
-            let a = libm::roundf(15. * coverage.clamp(0., 1.)) as u8;
-            if a > 0 {
-                let idx = (y as usize) * row_bytes + (x as usize >> 1);
-                data[idx] |= if (x & 1) == 0 { a << 4 } else { a };
-            }
-        });
 
         while self.used_bytes + entry_cost > self.max_bytes && !self.entries.is_empty() {
             let victim = self
@@ -262,13 +295,7 @@ impl GlyphCache {
         self.entries.push(CacheEntry {
             key,
             last_used: self.tick,
-            glyph: CachedGlyph {
-                left,
-                top,
-                width,
-                height,
-                data,
-            },
+            glyph,
         });
         Ok(self.entries.last().map(|e| &e.glyph))
     }

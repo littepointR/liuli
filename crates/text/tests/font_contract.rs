@@ -658,4 +658,54 @@ fn ellipsis_modes_wrap_none_trimming_and_ascii_dot_fallback() {
         collect(&f_no_ell, "ABCDE", 20, 1, EllipsisMode::End, WrapMode::Char),
         vec![(0, 'A'), (0, '.'), (0, '.'), (0, '.')]
     );
+
+    // 3. WrapMode::Word allows CJK->Latin break, suppresses phantom blank line on "hello \nworld",
+    //    and degrades oversized '…' to ".." when max_width fits '.' twice.
+    let mut g_cjk: Vec<SyntheticGlyph<'_>> = vec![
+        ('.', 4, 0, 10, 1, 1, raw1),
+        (' ', 4, 0, 10, 1, 1, raw1),
+        ('A', 8, 0, 10, 1, 1, raw1),
+        ('h', 6, 0, 10, 1, 1, raw1),
+        ('e', 6, 0, 10, 1, 1, raw1),
+        ('l', 4, 0, 10, 1, 1, raw1),
+        ('o', 6, 0, 10, 1, 1, raw1),
+        ('w', 6, 0, 10, 1, 1, raw1),
+        ('r', 4, 0, 10, 1, 1, raw1),
+        ('d', 6, 0, 10, 1, 1, raw1),
+        ('…', 14, 0, 10, 1, 1, raw1),
+        ('中', 12, 0, 10, 1, 1, raw1),
+    ];
+    g_cjk.sort_by_key(|g| g.0 as u32);
+    let b_cjk = build_synthetic_lf4(&g_cjk);
+    let f_cjk = Lf4Font::from_bytes(&b_cjk).unwrap();
+    assert_eq!(
+        collect(&f_cjk, "中A中", 20, 4, EllipsisMode::None, WrapMode::Word),
+        vec![(0, '中'), (0, 'A'), (1, '中')]
+    );
+    assert_eq!(
+        collect(
+            &f_cjk,
+            "hello \nworld",
+            28,
+            4,
+            EllipsisMode::None,
+            WrapMode::Word
+        ),
+        vec![
+            (0, 'h'),
+            (0, 'e'),
+            (0, 'l'),
+            (0, 'l'),
+            (0, 'o'),
+            (1, 'w'),
+            (1, 'o'),
+            (1, 'r'),
+            (1, 'l'),
+            (1, 'd'),
+        ]
+    );
+    assert_eq!(
+        collect(&f_cjk, "hello", 8, 1, EllipsisMode::End, WrapMode::Char),
+        vec![(0, '.'), (0, '.')]
+    );
 }

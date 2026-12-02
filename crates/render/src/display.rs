@@ -554,7 +554,13 @@ impl<S: DisplaySink, const MAX_PIXELS: usize> DisplaySink for RotatedDisplaySink
         }
 
         let max_tile_w = MAX_PIXELS.min(phys_w);
-        let max_tile_h = (MAX_PIXELS / max_tile_w).max(1).min(phys_h);
+        let inner_align = usize::try_from(self.inner.y_align().max(1)).unwrap_or(1);
+        let raw_tile_h = (MAX_PIXELS / max_tile_w).max(1).min(phys_h);
+        let max_tile_h = if inner_align > 1 && phys_h > raw_tile_h && raw_tile_h >= inner_align {
+            (raw_tile_h / inner_align) * inner_align
+        } else {
+            raw_tile_h
+        };
         let mut py_base = 0usize;
         while py_base < phys_h {
             let tile_h = (phys_h - py_base).min(max_tile_h);

@@ -61,7 +61,7 @@ pub struct TextField<'a> {
     scroll: i32,
     focused: bool,
     cursor_visible: bool,
-    next_blink_ms: InstantMs,
+    next_blink_ms: Option<InstantMs>,
 }
 
 impl<'a> TextField<'a> {
@@ -118,7 +118,7 @@ impl<'a> TextField<'a> {
             scroll,
             focused: true,
             cursor_visible: true,
-            next_blink_ms: InstantMs(BLINK_PERIOD_MS),
+            next_blink_ms: None,
         })
     }
 
@@ -156,33 +156,52 @@ impl<'a> TextField<'a> {
         let was_visible = self.cursor_visible;
         self.focused = focused;
         self.cursor_visible = focused;
-        self.next_blink_ms = InstantMs(now.0.saturating_add(BLINK_PERIOD_MS));
+        self.next_blink_ms = focused.then(|| InstantMs(now.0.saturating_add(BLINK_PERIOD_MS)));
         was_visible != self.cursor_visible
     }
 
     /// Advances caret blinking without re-rasterizing glyphs. Returns `true` if caret visibility flipped.
     pub fn tick_blink(&mut self, now: InstantMs) -> bool {
-        if !self.focused || now < self.next_blink_ms {
+        if !self.focused {
+            return false;
+        }
+        let Some(next) = self.next_blink_ms else {
+            let initial = if now.0 < BLINK_PERIOD_MS {
+                InstantMs(BLINK_PERIOD_MS)
+            } else {
+                InstantMs(now.0.saturating_add(BLINK_PERIOD_MS))
+            };
+            self.next_blink_ms = Some(initial);
+            return false;
+        };
+        if now < next {
             return false;
         }
         self.cursor_visible = !self.cursor_visible;
-        let elapsed = now.0.saturating_sub(self.next_blink_ms.0);
+        let elapsed = now.0.saturating_sub(next.0);
         let steps = elapsed / BLINK_PERIOD_MS + 1;
-        self.next_blink_ms = InstantMs(
-            self.next_blink_ms
-                .0
-                .saturating_add(steps.saturating_mul(BLINK_PERIOD_MS)),
-        );
+        self.next_blink_ms = Some(InstantMs(
+            next.0.saturating_add(steps.saturating_mul(BLINK_PERIOD_MS)),
+        ));
         true
     }
 
     pub fn next_blink_wakeup(&self, now: InstantMs) -> NextWakeup {
         if !self.focused {
             NextWakeup::OnEvent
-        } else if now >= self.next_blink_ms {
-            NextWakeup::Now
+        } else if let Some(next) = self.next_blink_ms {
+            if now >= next {
+                NextWakeup::Now
+            } else {
+                NextWakeup::At(next)
+            }
         } else {
-            NextWakeup::At(self.next_blink_ms)
+            let initial = if now.0 < BLINK_PERIOD_MS {
+                InstantMs(BLINK_PERIOD_MS)
+            } else {
+                InstantMs(now.0.saturating_add(BLINK_PERIOD_MS))
+            };
+            NextWakeup::At(initial)
         }
     }
 
@@ -271,7 +290,9 @@ impl<'a> TextField<'a> {
         let Some(shaped) = &self.shaped else {
             return false;
         };
-        if !self.editor.preedit().is_none() || self.editor.text() != shaped.text {
+        let cancelled_preedit = !self.editor.preedit().is_none() || self.editor.text() != shaped.text;
+        let old_scroll = self.scroll;
+        if cancelled_preedit {
             self.editor.cancel();
             if render_mask_scratch(
                 &self.editor,
@@ -330,13 +351,30 @@ impl<'a> TextField<'a> {
         if !self.editor.set_cursor(best_pos) {
             return false;
         }
-        let new_caret_x = compute_caret_x(shaped, best_pos);
-        self.caret_x = new_caret_x;
-        self.scroll = (new_caret_x - (i32::from(self.style.width) - 2)).max(0);
-        if self.editor.cursor() != old_cursor {
+        let new_caret_x = compute_caret_x(shaped, best_pos, self.editor.visual_stop());
+        let new_scroll = (new_caret_x - (i32::from(self.style.width) - 2)).max(0);
+        let cursor_changed = self.editor.cursor() != old_cursor;
+        let scroll_changed = new_scroll != old_scroll;
+        if (cursor_changed || scroll_changed)
+            && let Ok((cx, sc)) = render_mask_scratch(
+                &self.editor,
+                &self.fonts,
+                self.style,
+                &mut self.cache,
+                &mut self.shaped,
+                &mut self.mask_scratch,
+            )
+        {
+            self.caret_x = cx;
+            self.scroll = sc;
+        } else {
+            self.caret_x = new_caret_x;
+            self.scroll = new_scroll;
+        }
+        if cursor_changed || scroll_changed || cancelled_preedit {
             let _ = self.commit_scratch(self.style, self.gamma);
             self.revision = self.revision.wrapping_add(1);
-            return true;
+            return cursor_changed || cancelled_preedit;
         }
         false
     }
@@ -424,8 +462,15 @@ fn set_mask_nibble_max(mask: &mut [u8], idx: usize, a: u8) {
     }
 }
 
-fn compute_caret_x(shaped: &ShapedLine, cursor: usize) -> i32 {
-    let mut caret = 0;
+fn compute_caret_x(shaped: &ShapedLine, cursor: usize, visual_stop: Option<usize>) -> i32 {
+    let prefer_rtl = visual_stop.and_then(|vs| {
+        let stops = crate::text::visual_carets_with_dir(&shaped.text);
+        stops
+            .get(vs)
+            .filter(|&&(pos, _)| pos == cursor)
+            .map(|&(_, rtl)| rtl)
+    });
+    let mut fallback = None;
     for span in shaped.clusters.windows(2) {
         if cursor < span[0] || cursor > span[1] {
             continue;
@@ -443,15 +488,17 @@ fn compute_caret_x(shaped: &ShapedLine, cursor: usize) -> i32 {
             .graphemes(true)
             .count()
             .min(count);
-        let n = if shaped.bidi_rtl[span[0]] {
-            count - elapsed
-        } else {
-            elapsed
-        };
-        caret = x.saturating_add((i64::from(advance) * n as i64 / count as i64) as i32);
-        break;
+        let span_rtl = shaped.bidi_rtl[span[0]];
+        let n = if span_rtl { count - elapsed } else { elapsed };
+        let val = x.saturating_add((i64::from(advance) * n as i64 / count as i64) as i32);
+        if prefer_rtl.is_none_or(|r| r == span_rtl) {
+            return val;
+        }
+        if fallback.is_none() {
+            fallback = Some(val);
+        }
     }
-    caret
+    fallback.unwrap_or(0)
 }
 
 fn render_mask_scratch(
@@ -504,7 +551,7 @@ fn render_mask_scratch(
         });
     }
     let shaped = shaped_cache.as_ref().unwrap();
-    let caret = compute_caret_x(shaped, cursor);
+    let caret = compute_caret_x(shaped, cursor, editor.visual_stop());
     let scroll = (caret - (w as i32 - 2)).max(0);
     let byte_len = (w * h).div_ceil(2);
     mask.clear();

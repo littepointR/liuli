@@ -506,3 +506,165 @@ fn glyph_cache_accounts_for_entry_metadata_overhead() {
     }
     assert_eq!(tiny.bytes_used(), 0);
 }
+
+#[test]
+fn shaped_font_set_uncacheable_fallback_trailing_nl_spacing_rtl_start_and_field_scroll() {
+    use liuli_core::geometry::Rgb565;
+    use liuli_core::input::TextInput;
+    use liuli_core::layout::{TextMeasureSpec, TextMeasurer};
+    use liuli_core::time::InstantMs;
+    use liuli_core::view::{EllipsisMode, FontId, TextAlign, WrapMode};
+    use liuli_enhanced::field::{FieldStyle, TextField};
+    use liuli_enhanced::{
+        ParagraphAlign, ParagraphOptions, ShapedFontSet, shape_paragraph_wrapped,
+    };
+    use liuli_text::{
+        FontProvider, ProviderLayoutStyle, TextLayoutOptions, visit_layout_events_provider,
+    };
+
+    let ar = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
+    let sc = ShapingFont::from_bytes(include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"), 0).unwrap();
+
+    // 1. Tiny cache_bytes=24 must still draw uncacheable glyphs via direct fallback in ShapedFontSet.
+    let fs_tiny = ShapedFontSet::new(
+        vec![ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()],
+        24,
+    );
+    let mut drawn = 0usize;
+    let out = visit_layout_events_provider(
+        &fs_tiny,
+        FontId::Body16,
+        "س\n",
+        TextLayoutOptions {
+            max_width: 200,
+            max_lines: 0,
+            ellipsis: false,
+            align: TextAlign::Start,
+        },
+        ProviderLayoutStyle::default(),
+        |ev| {
+            if let liuli_text::ProviderLayoutEvent::Glyph(g) = ev
+                && g.metrics.width > 0
+            {
+                let mut non_zero = false;
+                fs_tiny
+                    .with_glyph_bytes(FontId::Body16, g.from_fallback, g.metrics, |bytes, _| {
+                        non_zero = bytes.iter().any(|&b| b != 0);
+                    })
+                    .unwrap();
+                assert!(non_zero, "uncacheable glyph must still rasterize non-empty bytes");
+                drawn += 1;
+            }
+        },
+    )
+    .unwrap();
+    assert!(drawn >= 1);
+    // Trailing '\n' preserves trailing empty paragraph => 2 lines.
+    assert_eq!(out.lines, 2);
+
+    // 2. RTL paragraph with TextAlign::Start aligns near max_width edge, and letter_spacing expands advance.
+    let fs_ar = ShapedFontSet::new(
+        vec![ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()],
+        4096,
+    );
+    let mut xs_start = Vec::new();
+    let _ = visit_layout_events_provider(
+        &fs_ar,
+        FontId::Body16,
+        "سلام",
+        TextLayoutOptions {
+            max_width: 120,
+            max_lines: 1,
+            ellipsis: false,
+            align: TextAlign::Start,
+        },
+        ProviderLayoutStyle::default(),
+        |ev| {
+            if let liuli_text::ProviderLayoutEvent::Glyph(g) = ev {
+                xs_start.push(g.x);
+            }
+        },
+    )
+    .unwrap();
+    assert!(
+        xs_start.iter().all(|&x| x > 60),
+        "RTL TextAlign::Start should right-align inside max_width=120: {:?}",
+        xs_start
+    );
+
+    let m0 = fs_ar.measure(
+        "ABC",
+        TextMeasureSpec {
+            font: FontId::Body16,
+            max_width: 200,
+            max_lines: 1,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::None,
+            align: TextAlign::Start,
+            letter_spacing: 0,
+            line_spacing: 0,
+        },
+    );
+    let m_spaced = fs_ar.measure(
+        "ABC",
+        TextMeasureSpec {
+            font: FontId::Body16,
+            max_width: 200,
+            max_lines: 1,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::None,
+            align: TextAlign::Start,
+            letter_spacing: 4,
+            line_spacing: 0,
+        },
+    );
+    assert!(m_spaced.size.width > m0.size.width);
+
+    // 3. Latin->CJK break in WrapMode::Word
+    let mut cjk_lines = Vec::new();
+    let sc_slice = [sc];
+    shape_paragraph_wrapped(
+        "ab测试",
+        &sc_slice,
+        14,
+        ParagraphOptions {
+            max_width: 28,
+            max_lines: 4,
+            ellipsis: EllipsisMode::None,
+            wrap: WrapMode::Word,
+            align: ParagraphAlign::Left,
+        },
+        |g| cjk_lines.push((g.line, g.glyph.cluster)),
+    );
+    assert!(cjk_lines.iter().any(|&(ln, _)| ln == 1));
+
+    // 4. TextField blink live clock anchoring & place_caret_at_x cancels preedit + re-scrolls
+    let style = FieldStyle {
+        width: 36,
+        height: 24,
+        px: 14,
+        foreground: Rgb565::new(31, 63, 31),
+    };
+    let mut tf = TextField::new("0123456789ABCDEF".into(), vec![ar], style, 64).unwrap();
+    let snap_rgba = |f: &TextField<'_>| -> Vec<(u16, u8)> {
+        let view = f.image().view();
+        let mut out = Vec::with_capacity(36 * 24);
+        for y in 0..24 {
+            for x in 0..36 {
+                out.push(view.pixel_rgba(x, y).unwrap());
+            }
+        }
+        out
+    };
+    // Live clock starting at 10_000ms must NOT flip immediately on first tick.
+    assert!(!tf.tick_blink(InstantMs(10_000)));
+    assert!(tf.cursor_visible());
+    assert!(tf.tick_blink(InstantMs(10_530)));
+    assert!(!tf.cursor_visible());
+
+    tf.apply(TextInput::Compose("z")).unwrap();
+    let before = snap_rgba(&tf);
+    assert!(tf.place_caret_at_x(0));
+    assert!(tf.editor().preedit().is_none());
+    assert_ne!(snap_rgba(&tf), before);
+}

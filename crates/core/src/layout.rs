@@ -3561,7 +3561,7 @@ pub(crate) fn refresh_node_ink_rect_with(
     if node.props.unbounded_clip() {
         ink = ink.union(node.clip_rect);
     }
-    #[cfg(not(any(feature = "overlays", feature = "surfaces", feature = "interactions")))]
+    #[cfg(not(feature = "interactions"))]
     let _ = paint_overflow;
     node.ink_rect = ink;
     node.visible_rect = ink.intersect(node.clip_rect);

@@ -191,7 +191,7 @@ impl<B: DisplayCmdBus> MipiDcsPanel<B> {
 
     fn madctl_byte(&self, rot: Rotation) -> u8 {
         let base = self.spec.madctl_by_rot[rot as usize];
-        if self.cfg.bgr || self.pixel_format().is_bgr() {
+        if self.cfg.bgr != self.pixel_format().is_bgr() {
             base | 0x08
         } else {
             base
@@ -377,17 +377,29 @@ impl Gt911Decoder {
         if (status & 0x80) == 0 {
             return None;
         }
-        let touches = usize::from(status & 0x0F)
+        let raw_count = usize::from(status & 0x0F);
+        if raw_count > 10 {
+            return None;
+        }
+        let touches = raw_count
             .min(points_buf.len() / Self::POINT_STRIDE)
             .min(out.len());
-        for (i, slot) in out[..touches].iter_mut().enumerate() {
+        let mut written = 0usize;
+        let mut seen_ids = 0u16;
+        for i in 0..touches {
             let p = &points_buf[i * Self::POINT_STRIDE..(i + 1) * Self::POINT_STRIDE];
             let id = p[0] & 0x0F;
+            let bit = 1u16 << id;
+            if (seen_ids & bit) != 0 {
+                continue;
+            }
+            seen_ids |= bit;
             let x = i32::from(u16::from_le_bytes([p[1], p[2]]));
             let y = i32::from(u16::from_le_bytes([p[3], p[4]]));
-            *slot = TouchPoint::new(id, Point::new(x, y));
+            out[written] = TouchPoint::new(id, Point::new(x, y));
+            written += 1;
         }
-        Some(touches)
+        Some(written)
     }
 }
 
@@ -463,11 +475,11 @@ impl Cst816Decoder {
 
     pub fn decode(buf: &[u8; 6]) -> Option<TouchPoint> {
         let finger_num = buf[1] & 0x0F;
-        if finger_num == 0 {
+        if finger_num == 0 || finger_num > 2 {
             return None;
         }
         let event = buf[2] >> 6;
-        if event == 1 {
+        if matches!(event, 1 | 3) {
             return None;
         }
         let x = i32::from((u16::from(buf[2] & 0x0F) << 8) | u16::from(buf[3]));
@@ -479,13 +491,13 @@ impl Cst816Decoder {
 /// Pure fixed-point resistive touch calibrator (2-point axis-aligned or 3-point affine) for XPT2046.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Xpt2046Calibrator {
-    ax: i64,
-    bx: i64,
-    cx: i64,
-    ay: i64,
-    by: i64,
-    cy: i64,
-    det: i64,
+    ax: i128,
+    bx: i128,
+    cx: i128,
+    ay: i128,
+    by: i128,
+    cy: i128,
+    det: i128,
 }
 
 impl Xpt2046Calibrator {
@@ -496,18 +508,18 @@ impl Xpt2046Calibrator {
         screen_a: Point,
         screen_b: Point,
     ) -> Option<Self> {
-        let dx_raw = i64::from(raw_b.0) - i64::from(raw_a.0);
-        let dy_raw = i64::from(raw_b.1) - i64::from(raw_a.1);
+        let dx_raw = i128::from(raw_b.0) - i128::from(raw_a.0);
+        let dy_raw = i128::from(raw_b.1) - i128::from(raw_a.1);
         let det = dx_raw.checked_mul(dy_raw)?;
         if det == 0 {
             return None;
         }
-        let dx_scr = i64::from(screen_b.x) - i64::from(screen_a.x);
-        let dy_scr = i64::from(screen_b.y) - i64::from(screen_a.y);
+        let dx_scr = i128::from(screen_b.x) - i128::from(screen_a.x);
+        let dy_scr = i128::from(screen_b.y) - i128::from(screen_a.y);
         let ax = dx_scr * dy_raw;
-        let cx = i64::from(screen_a.x) * det - i64::from(raw_a.0) * ax;
+        let cx = i128::from(screen_a.x) * det - i128::from(raw_a.0) * ax;
         let by = dy_scr * dx_raw;
-        let cy = i64::from(screen_a.y) * det - i64::from(raw_a.1) * by;
+        let cy = i128::from(screen_a.y) * det - i128::from(raw_a.1) * by;
         Some(Self {
             ax,
             bx: 0,
@@ -521,29 +533,29 @@ impl Xpt2046Calibrator {
 
     /// Full 3-point affine calibration solving linear ADC `(x, y)` -> display `(x, y)` with rotation/skew.
     pub fn from_three_points(raw: [(u16, u16); 3], screen: [Point; 3]) -> Option<Self> {
-        let x0 = i64::from(raw[0].0);
-        let y0 = i64::from(raw[0].1);
-        let x1 = i64::from(raw[1].0);
-        let y1 = i64::from(raw[1].1);
-        let x2 = i64::from(raw[2].0);
-        let y2 = i64::from(raw[2].1);
+        let x0 = i128::from(raw[0].0);
+        let y0 = i128::from(raw[0].1);
+        let x1 = i128::from(raw[1].0);
+        let y1 = i128::from(raw[1].1);
+        let x2 = i128::from(raw[2].0);
+        let y2 = i128::from(raw[2].1);
 
         let det = (x0 - x2) * (y1 - y2) - (x1 - x2) * (y0 - y2);
         if det == 0 {
             return None;
         }
 
-        let sx0 = i64::from(screen[0].x);
-        let sx1 = i64::from(screen[1].x);
-        let sx2 = i64::from(screen[2].x);
+        let sx0 = i128::from(screen[0].x);
+        let sx1 = i128::from(screen[1].x);
+        let sx2 = i128::from(screen[2].x);
         let ax = (sx0 - sx2) * (y1 - y2) - (sx1 - sx2) * (y0 - y2);
         let bx = (x0 - x2) * (sx1 - sx2) - (sx0 - sx2) * (x1 - x2);
         let cx =
             y0 * (x2 * sx1 - x1 * sx2) + y1 * (x0 * sx2 - x2 * sx0) + y2 * (x1 * sx0 - x0 * sx1);
 
-        let sy0 = i64::from(screen[0].y);
-        let sy1 = i64::from(screen[1].y);
-        let sy2 = i64::from(screen[2].y);
+        let sy0 = i128::from(screen[0].y);
+        let sy1 = i128::from(screen[1].y);
+        let sy2 = i128::from(screen[2].y);
         let ay = (sy0 - sy2) * (y1 - y2) - (sy1 - sy2) * (y0 - y2);
         let by = (x0 - x2) * (sy1 - sy2) - (sy0 - sy2) * (x1 - x2);
         let cy =
@@ -562,14 +574,16 @@ impl Xpt2046Calibrator {
 
     #[inline]
     pub fn map(&self, raw_x: u16, raw_y: u16) -> Point {
-        let rx = i64::from(raw_x);
-        let ry = i64::from(raw_y);
+        let rx = i128::from(raw_x);
+        let ry = i128::from(raw_y);
         let num_x = self.ax * rx + self.bx * ry + self.cx;
         let num_y = self.ay * rx + self.by * ry + self.cy;
         let sign = self.det.signum();
         let den = self.det.abs();
-        let x = ((num_x * sign + den / 2 * num_x.signum() * sign) / den) as i32;
-        let y = ((num_y * sign + den / 2 * num_y.signum() * sign) / den) as i32;
+        let x = ((num_x * sign + den / 2 * num_x.signum() * sign) / den)
+            .clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32;
+        let y = ((num_y * sign + den / 2 * num_y.signum() * sign) / den)
+            .clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32;
         Point::new(x, y)
     }
 }
@@ -622,8 +636,8 @@ fn flush_rgb565_band_paged<B: DisplayCmdBus>(
     if vis.is_empty() {
         return Ok(());
     }
-    let cols = (vis.w as usize).min(page_buf.len());
-    if cols == 0 {
+    let vis_w = vis.w as usize;
+    if vis_w == 0 || page_buf.is_empty() {
         return Ok(());
     }
     let src_stride = rect.w as usize;
@@ -631,28 +645,35 @@ fn flush_rgb565_band_paged<B: DisplayCmdBus>(
     let skip_y = (vis.y - rect.y) as usize;
     let start_page = (vis.y as usize) / 8;
     let end_page = (vis.y as usize + vis.h as usize).div_ceil(8);
-    let start_col = (vis.x as u8).saturating_add(col_offset);
+    let base_col = (vis.x as u8).saturating_add(col_offset);
+    let chunk_cap = page_buf.len();
 
     for page in start_page..end_page {
         let py0 = page * 8;
         let row_lo = (vis.y as usize).saturating_sub(py0);
         let row_hi = (vis.y as usize + vis.h as usize).saturating_sub(py0).min(8);
-        let slice = &mut page_buf[..cols];
-        slice.fill(0);
-        for yy in row_lo..row_hi {
-            let gy = py0 + yy;
-            let ry = gy - (vis.y as usize) + skip_y;
-            let row_base = ry.saturating_mul(src_stride).saturating_add(skip_x);
-            let bit = 1u8 << yy;
-            for (dx, dst) in slice.iter_mut().enumerate() {
-                if let Some(&word) = pixels.get(row_base + dx)
-                    && rgb565_word_is_on(word, threshold)
-                {
-                    *dst |= bit;
+        let mut col_off = 0usize;
+        while col_off < vis_w {
+            let chunk = (vis_w - col_off).min(chunk_cap);
+            let slice = &mut page_buf[..chunk];
+            slice.fill(0);
+            for yy in row_lo..row_hi {
+                let gy = py0 + yy;
+                let ry = gy - (vis.y as usize) + skip_y;
+                let row_base = ry.saturating_mul(src_stride).saturating_add(skip_x + col_off);
+                let bit = 1u8 << yy;
+                for (dx, dst) in slice.iter_mut().enumerate() {
+                    if let Some(&word) = pixels.get(row_base + dx)
+                        && rgb565_word_is_on(word, threshold)
+                    {
+                        *dst |= bit;
+                    }
                 }
             }
+            let start_col = base_col.saturating_add(col_off.min(usize::from(u8::MAX)) as u8);
+            emit_mono_page_span(bus, page as u8, start_col, slice)?;
+            col_off += chunk;
         }
-        emit_mono_page_span(bus, page as u8, start_col, slice)?;
     }
     Ok(())
 }
@@ -1272,9 +1293,8 @@ impl<B: DisplayCmdBus> Ssd1680<B> {
             return Ok(());
         }
         let x_start_byte = (rect.x.max(0) as u16) / 8;
-        let x_end_byte = ((rect.x.max(0) as u32 + rect.w)
-            .saturating_sub(1)
-            .div_ceil(8)) as u16;
+        let x_end_byte =
+            (((rect.x.max(0) as u32 + rect.w).saturating_sub(1)) / 8) as u16;
         let x_end_byte = x_end_byte.max(x_start_byte);
         let y0 = rect.y.max(0) as u16;
         let y1 = y0.saturating_add(rect.h.saturating_sub(1).min(u32::from(u16::MAX)) as u16);

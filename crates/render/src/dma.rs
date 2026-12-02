@@ -71,6 +71,7 @@ pub enum TeError<E> {
 pub struct TeGate {
     mode: TeMode,
     armed_frame: Option<u32>,
+    ready_frame: Option<u32>,
     wait_start: Option<InstantMs>,
     edge_seen: bool,
 }
@@ -80,6 +81,7 @@ impl TeGate {
         Self {
             mode,
             armed_frame: None,
+            ready_frame: None,
             wait_start: None,
             edge_seen: false,
         }
@@ -97,6 +99,7 @@ impl TeGate {
 
     pub fn reset(&mut self) {
         self.armed_frame = None;
+        self.ready_frame = None;
         self.wait_start = None;
         self.edge_seen = false;
     }
@@ -116,11 +119,12 @@ impl TeGate {
             TeMode::Immediate => return TeWait::Ready,
             TeMode::WaitForTe { timeout_ms } => timeout_ms,
         };
-        if seq > 0 {
+        if seq > 0 || self.ready_frame == Some(frame) {
             return TeWait::Ready;
         }
         if self.armed_frame != Some(frame) {
             self.armed_frame = Some(frame);
+            self.ready_frame = None;
             self.wait_start = Some(now);
             self.edge_seen = false;
             return TeWait::Waiting;
@@ -128,12 +132,14 @@ impl TeGate {
         if self.edge_seen {
             self.wait_start = None;
             self.edge_seen = false;
+            self.ready_frame = Some(frame);
             return TeWait::Ready;
         }
         if let Some(start) = self.wait_start
             && now.saturating_sub(start) >= timeout_ms as u64
         {
             self.armed_frame = None;
+            self.ready_frame = None;
             self.wait_start = None;
             self.edge_seen = false;
             return TeWait::TimedOut;
@@ -779,7 +785,12 @@ impl<'a> DmaCoordinator<'a> {
         }
 
         if !self.active_frame {
-            return Ok((PresentStatus::Idle, self.metrics.snapshot()));
+            let status = if self.in_flight.is_some() {
+                PresentStatus::Pending
+            } else {
+                PresentStatus::Idle
+            };
+            return Ok((status, self.metrics.snapshot()));
         }
 
         // 2. If DMA is idle and we have a queued ReadyBand, try to start it.

@@ -333,17 +333,20 @@ pub fn draw_circle_alpha<S: PixelSink>(
     if (fill.is_none() && bw == 0) || alpha == 0 {
         return;
     }
-    let bound_r = i32::from(radius) + 2;
-    let bounds = Rect::new(
-        center.x - bound_r,
-        center.y - bound_r,
-        (bound_r * 2 + 1) as u32,
-        (bound_r * 2 + 1) as u32,
-    );
-    let eff = bounds.intersect(clip).intersect(buf_rect);
-    if eff.is_empty() {
+    let bound_r = i64::from(radius) + 2;
+    let x0 = (i64::from(center.x) - bound_r).max(i64::from(buf_rect.x).max(i64::from(clip.x)));
+    let y0 = (i64::from(center.y) - bound_r).max(i64::from(buf_rect.y).max(i64::from(clip.y)));
+    let x1 = (i64::from(center.x) + bound_r + 1).min(buf_rect.right64().min(clip.right64()));
+    let y1 = (i64::from(center.y) + bound_r + 1).min(buf_rect.bottom64().min(clip.bottom64()));
+    if x1 <= x0 || y1 <= y0 {
         return;
     }
+    let eff = Rect::new(
+        x0 as i32,
+        y0 as i32,
+        (x1 - x0).min(i64::from(u32::MAX)) as u32,
+        (y1 - y0).min(i64::from(u32::MAX)) as u32,
+    );
     let stride = buf_rect.w as usize;
     let r_outer_q4 = if radius == 0 {
         0
@@ -372,10 +375,10 @@ pub fn draw_circle_alpha<S: PixelSink>(
 
     for gy in gy0..gy1 {
         let row_off = ((gy - buf_rect.y) as usize) * stride;
-        let dy_q4 = i64::from(gy - center.y) * 16;
+        let dy_q4 = (i64::from(gy) - i64::from(center.y)) * 16;
         let dy2 = dy_q4 * dy_q4;
         for gx in gx0..gx1 {
-            let dx_q4 = i64::from(gx - center.x) * 16;
+            let dx_q4 = (i64::from(gx) - i64::from(center.x)) * 16;
             let dist_sq = dx_q4 * dx_q4 + dy2;
             if dist_sq >= r_outer_max_sq {
                 continue;
@@ -464,17 +467,20 @@ pub fn draw_arc_alpha<S: PixelSink>(
     if width == 0 || sweep_deg == 0 || alpha == 0 {
         return;
     }
-    let bound_r = i32::from(radius) + i32::from(width) + 2;
-    let bounds = Rect::new(
-        center.x - bound_r,
-        center.y - bound_r,
-        (bound_r * 2 + 1) as u32,
-        (bound_r * 2 + 1) as u32,
-    );
-    let eff = bounds.intersect(clip).intersect(buf_rect);
-    if eff.is_empty() {
+    let bound_r = i64::from(radius) + i64::from(width) + 2;
+    let x0 = (i64::from(center.x) - bound_r).max(i64::from(buf_rect.x).max(i64::from(clip.x)));
+    let y0 = (i64::from(center.y) - bound_r).max(i64::from(buf_rect.y).max(i64::from(clip.y)));
+    let x1 = (i64::from(center.x) + bound_r + 1).min(buf_rect.right64().min(clip.right64()));
+    let y1 = (i64::from(center.y) + bound_r + 1).min(buf_rect.bottom64().min(clip.bottom64()));
+    if x1 <= x0 || y1 <= y0 {
         return;
     }
+    let eff = Rect::new(
+        x0 as i32,
+        y0 as i32,
+        (x1 - x0).min(i64::from(u32::MAX)) as u32,
+        (y1 - y0).min(i64::from(u32::MAX)) as u32,
+    );
     let fg = rgb565_to_u16(color);
     let stride = buf_rect.w as usize;
     let r_q4 = i64::from(radius) * 16;
@@ -516,13 +522,13 @@ pub fn draw_arc_alpha<S: PixelSink>(
 
     for gy in gy0..gy1 {
         let row_off = ((gy - buf_rect.y) as usize) * stride;
-        let dy = gy - center.y;
-        let dy_q4 = i64::from(dy) * 16;
+        let dy64 = i64::from(gy) - i64::from(center.y);
+        let dy_q4 = dy64 * 16;
         let dy2 = dy_q4 * dy_q4;
         let gy_q4 = i64::from(gy) * 16;
         for gx in gx0..gx1 {
-            let dx = gx - center.x;
-            let dx_q4 = i64::from(dx) * 16;
+            let dx64 = i64::from(gx) - i64::from(center.x);
+            let dx_q4 = dx64 * 16;
             let dist_sq = dx_q4 * dx_q4 + dy2;
             if dist_sq > r_max_sq || (r_min_q4 > 0 && dist_sq < r_min_sq) {
                 continue;
@@ -536,7 +542,7 @@ pub fn draw_arc_alpha<S: PixelSink>(
             let in_sector = if full_ring {
                 true
             } else {
-                let th_q4 = atan2_deg_q4(dy, dx);
+                let th_q4 = atan2_deg_q4(dy64 as i32, dx64 as i32);
                 let mut rel_q4 = th_q4 - start_q4;
                 if rel_q4 < 0 {
                     rel_q4 += 360 * 16;

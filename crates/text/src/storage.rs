@@ -381,7 +381,9 @@ impl<R: ReadAt> StoredFont<R> {
                     .bitmap
                     .checked_add(g.data_offset as usize)
                     .ok_or(Format(FontError::TruncatedBitmap))?;
-                let raw_len = font.raw_bitmap_len(g);
+                let raw_len = font
+                    .raw_bitmap_len_checked(g)
+                    .ok_or(Format(FontError::TruncatedBitmap))?;
                 if raw_len == 0 {
                     if start > byte_len {
                         return Err(Format(FontError::TruncatedBitmap));
@@ -398,6 +400,34 @@ impl<R: ReadAt> StoredFont<R> {
                 previous = Some(g.unicode);
             }
             idx += batch as u16;
+        }
+        if font.kern_count > 0 {
+            const KERN_SCAN_CAP: usize = 12;
+            let mut kbuf = [0u8; LF4_KERN_ENTRY_SIZE * KERN_SCAN_CAP];
+            let mut prev_pair: Option<(u32, u32)> = None;
+            let mut kidx = 0usize;
+            while kidx < font.kern_count {
+                let batch = (font.kern_count - kidx).min(KERN_SCAN_CAP);
+                exact(
+                    &mut font.source,
+                    font.kern_offset + 4 + kidx * LF4_KERN_ENTRY_SIZE,
+                    &mut kbuf[..batch * LF4_KERN_ENTRY_SIZE],
+                )?;
+                for item in 0..batch {
+                    let off = item * LF4_KERN_ENTRY_SIZE;
+                    let left = u32::from_le_bytes(kbuf[off..off + 4].try_into().unwrap());
+                    let right = u32::from_le_bytes(kbuf[off + 4..off + 8].try_into().unwrap());
+                    if char::from_u32(left).is_none() || char::from_u32(right).is_none() {
+                        return Err(Format(FontError::InvalidKerningTable));
+                    }
+                    let pair = (left, right);
+                    if prev_pair.is_some_and(|p| p >= pair) {
+                        return Err(Format(FontError::InvalidKerningTable));
+                    }
+                    prev_pair = Some(pair);
+                }
+                kidx += batch;
+            }
         }
         Ok(font)
     }
@@ -461,8 +491,14 @@ impl<R: ReadAt> StoredFont<R> {
         };
         asc + u32::from(self.descent) + u32::from(self.gap)
     }
+    fn raw_bitmap_len_checked(&self, g: GlyphMetrics) -> Option<usize> {
+        self.format
+            .row_bytes(g.width)
+            .checked_mul(usize::from(g.height))
+            .and_then(|v| v.checked_mul(usize::from(self.subpixel_phases)))
+    }
     pub fn raw_bitmap_len(&self, g: GlyphMetrics) -> usize {
-        self.format.row_bytes(g.width) * usize::from(g.height) * usize::from(self.subpixel_phases)
+        self.raw_bitmap_len_checked(g).unwrap_or(usize::MAX)
     }
     pub fn build_sparse_index<const ANCHORS: usize>(
         &mut self,
@@ -470,7 +506,8 @@ impl<R: ReadAt> StoredFont<R> {
         if ANCHORS == 0 || self.count == 0 {
             return Ok(SparseIndex::empty());
         }
-        let stride = self.count.div_ceil(ANCHORS as u16).max(1);
+        let anchor_cap = ANCHORS.min(usize::from(self.count)).max(1) as u16;
+        let stride = self.count.div_ceil(anchor_cap).max(1);
         let mut anchors = [(0u32, 0u16); ANCHORS];
         let mut len = 0u16;
         let mut idx = 0u16;
@@ -561,9 +598,7 @@ impl<R: ReadAt> StoredFont<R> {
             .bitmap
             .checked_add(g.data_offset as usize)
             .ok_or_else(error)?;
-        let raw_len = self.format.row_bytes(g.width)
-            * usize::from(g.height)
-            * usize::from(self.subpixel_phases);
+        let raw_len = self.raw_bitmap_len_checked(g).ok_or_else(error)?;
         if raw_len == 0 {
             return Ok(start..start);
         }

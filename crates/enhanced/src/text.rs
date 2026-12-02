@@ -32,6 +32,9 @@ impl Editor {
     pub fn preedit(&self) -> Option<&str> {
         self.preedit.as_deref()
     }
+    pub(crate) fn visual_stop(&self) -> Option<usize> {
+        self.visual_stop
+    }
     pub fn set_cursor(&mut self, pos: usize) -> bool {
         if pos != self.text.len() && !self.text.grapheme_indices(true).any(|(i, _)| i == pos) {
             return false;
@@ -58,11 +61,11 @@ impl Editor {
     }
     /// Move one grapheme boundary in on-screen order, retaining the caret's affinity at run edges.
     pub fn move_visual(&mut self, right: bool) {
-        let stops = visual_carets(&self.text);
+        let stops = visual_carets_with_dir(&self.text);
         let Some(i) = self
             .visual_stop
-            .filter(|&i| stops.get(i) == Some(&self.cursor))
-            .or_else(|| stops.iter().position(|&pos| pos == self.cursor))
+            .filter(|&i| stops.get(i).is_some_and(|&(pos, _)| pos == self.cursor))
+            .or_else(|| stops.iter().position(|&(pos, _)| pos == self.cursor))
         else {
             return;
         };
@@ -72,7 +75,7 @@ impl Editor {
             i.saturating_sub(1)
         };
         self.visual_stop = Some(next);
-        self.cursor = stops[next];
+        self.cursor = stops[next].0;
         self.preedit = None;
     }
     pub fn backspace(&mut self) {
@@ -106,8 +109,8 @@ impl Editor {
             .unwrap_or(self.text.len());
     }
 }
-/// UTF-8 caret offsets in visual order, with an entry for each edge of a directional run.
-pub fn visual_carets(text: &str) -> Vec<usize> {
+/// UTF-8 caret offsets and run direction in visual order, with an entry for each edge of a directional run.
+pub(crate) fn visual_carets_with_dir(text: &str) -> Vec<(usize, bool)> {
     let bidi = BidiInfo::new(text, None);
     let boundaries: Vec<_> = text
         .grapheme_indices(true)
@@ -121,21 +124,29 @@ pub fn visual_carets(text: &str) -> Vec<usize> {
             if run.is_empty() {
                 continue;
             }
+            let rtl = levels[run.start].is_rtl();
             let lo = boundaries.partition_point(|&i| i < run.start);
             let hi = boundaries.partition_point(|&i| i <= run.end);
             let edges = &boundaries[lo..hi];
-            if levels[run.start].is_rtl() {
-                result.extend(edges.iter().rev().copied());
+            if rtl {
+                result.extend(edges.iter().rev().map(|&pos| (pos, true)));
             } else {
-                result.extend_from_slice(edges);
+                result.extend(edges.iter().map(|&pos| (pos, false)));
             }
         }
     }
     if result.is_empty() {
-        result.push(0);
+        result.push((0, false));
     }
-    result.dedup();
+    result.dedup_by(|a, b| a.0 == b.0);
     result
+}
+/// UTF-8 caret offsets in visual order, with an entry for each edge of a directional run.
+pub fn visual_carets(text: &str) -> Vec<usize> {
+    visual_carets_with_dir(text)
+        .into_iter()
+        .map(|(pos, _)| pos)
+        .collect()
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Glyph {
@@ -308,22 +319,40 @@ pub struct ShapedLineGlyph {
     pub glyph: Glyph,
 }
 
-fn shape_width_only(text: &str, fonts: &[ShapingFont<'_>], scale: i32) -> i32 {
+fn shape_width_only_spaced(
+    text: &str,
+    fonts: &[ShapingFont<'_>],
+    scale: i32,
+    letter_spacing: i8,
+) -> i32 {
     let mut pen = 0i32;
+    let mut prev_cluster: Option<usize> = None;
+    let extra = i32::from(letter_spacing);
     shape_paragraph(text, fonts, scale, |_, g| {
+        if extra != 0 && prev_cluster.is_some_and(|c| c != g.cluster) {
+            pen = pen.saturating_add(extra).max(0);
+        }
+        prev_cluster = Some(g.cluster);
         pen = pen.saturating_add(g.advance);
     });
     pen
 }
 
-fn shape_measure_width(
+fn shape_measure_width_spaced(
     text: &str,
     fonts: &[ShapingFont<'_>],
     scale: i32,
+    letter_spacing: i8,
 ) -> (i32, Vec<(usize, Glyph, i32)>) {
     let mut glyphs = Vec::new();
     let mut pen = 0i32;
+    let mut prev_cluster: Option<usize> = None;
+    let extra = i32::from(letter_spacing);
     shape_paragraph(text, fonts, scale, |font_index, g| {
+        if extra != 0 && prev_cluster.is_some_and(|c| c != g.cluster) {
+            pen = pen.saturating_add(extra).max(0);
+        }
+        prev_cluster = Some(g.cluster);
         let x = pen;
         pen = pen.saturating_add(g.advance);
         glyphs.push((font_index, g, x));
@@ -399,11 +428,19 @@ fn is_cjk_breakable(c: char) -> bool {
 fn grapheme_bounds(slice: &str) -> Vec<(usize, usize, bool)> {
     let mut bounds: Vec<(usize, usize, bool)> = Vec::new();
     for (start, g) in slice.grapheme_indices(true) {
+        let is_cjk = g.chars().next().is_some_and(is_cjk_breakable);
+        if is_cjk
+            && !is_kinsoku_no_start(g)
+            && let Some(prev) = bounds.last_mut()
+            && !is_kinsoku_no_end(&slice[prev.0..prev.1])
+        {
+            prev.2 = true;
+        }
         let is_brk = g == " "
             || g == "\t"
             || g == "-"
             || g == "/"
-            || (!is_kinsoku_no_end(g) && g.chars().next().is_some_and(is_cjk_breakable));
+            || (!is_kinsoku_no_end(g) && is_cjk);
         bounds.push((start, start + g.len(), is_brk));
     }
     bounds
@@ -414,12 +451,13 @@ fn find_grapheme_fit(
     max_width: i32,
     fonts: &[ShapingFont<'_>],
     scale: i32,
+    letter_spacing: i8,
 ) -> (Vec<(usize, usize, bool)>, usize) {
     let bounds = grapheme_bounds(slice);
     if bounds.is_empty() {
         return (bounds, 0);
     }
-    let full_w = shape_width_only(slice, fonts, scale);
+    let full_w = shape_width_only_spaced(slice, fonts, scale, letter_spacing);
     if full_w <= max_width {
         let len = bounds.len();
         return (bounds, len);
@@ -429,7 +467,7 @@ fn find_grapheme_fit(
     let mut best = 1usize;
     while lo <= hi {
         let mid = (lo + hi) / 2;
-        let w = shape_width_only(&slice[..bounds[mid - 1].1], fonts, scale);
+        let w = shape_width_only_spaced(&slice[..bounds[mid - 1].1], fonts, scale, letter_spacing);
         if w <= max_width {
             best = mid;
             lo = mid + 1;
@@ -451,6 +489,7 @@ fn shape_ellipsis_line(
     max_width: i32,
     fonts: &[ShapingFont<'_>],
     scale: i32,
+    letter_spacing: i8,
     line_byte_off: usize,
     known_full_w: Option<i32>,
 ) -> Vec<(usize, Glyph, i32)> {
@@ -460,12 +499,13 @@ fn shape_ellipsis_line(
         mode
     };
     if !eff_mode.is_enabled() {
-        let (bounds, fit_cnt) = find_grapheme_fit(slice, max_width, fonts, scale);
+        let (bounds, fit_cnt) = find_grapheme_fit(slice, max_width, fonts, scale, letter_spacing);
         if bounds.is_empty() {
             return Vec::new();
         }
         let end_b = bounds[fit_cnt.max(1) - 1].1;
-        let (_, mut glyphs) = shape_measure_width(&slice[..end_b], fonts, scale);
+        let (_, mut glyphs) =
+            shape_measure_width_spaced(&slice[..end_b], fonts, scale, letter_spacing);
         for (_, g, _) in &mut glyphs {
             g.cluster += line_byte_off;
         }
@@ -477,18 +517,19 @@ fn shape_ellipsis_line(
         return Vec::new();
     }
     let ell = choose_ellipsis_str(fonts);
-    let ell_w = shape_width_only(ell, fonts, scale);
+    let ell_w = shape_width_only_spaced(ell, fonts, scale, letter_spacing);
     if ell_w > max_width {
         return Vec::new();
     }
-    let full_w = known_full_w.unwrap_or_else(|| shape_width_only(slice, fonts, scale));
+    let full_w = known_full_w
+        .unwrap_or_else(|| shape_width_only_spaced(slice, fonts, scale, letter_spacing));
     let mut cand = String::with_capacity(slice.len() + ell.len());
     if force_end && full_w <= max_width {
         cand.clear();
         let pre = slice.trim_end_matches([' ', '\t']);
         cand.push_str(pre);
         cand.push_str(ell);
-        let (w, mut glyphs) = shape_measure_width(&cand, fonts, scale);
+        let (w, mut glyphs) = shape_measure_width_spaced(&cand, fonts, scale, letter_spacing);
         if w <= max_width {
             for (_, g, _) in &mut glyphs {
                 let mapped = if g.cluster < pre.len() {
@@ -519,7 +560,7 @@ fn shape_ellipsis_line(
                 cand.clear();
                 cand.push_str(pre);
                 cand.push_str(ell);
-                let w = shape_width_only(&cand, fonts, scale);
+                let w = shape_width_only_spaced(&cand, fonts, scale, letter_spacing);
                 if w <= max_width {
                     best_k = mid;
                     lo = mid + 1;
@@ -538,7 +579,7 @@ fn shape_ellipsis_line(
             cand.clear();
             cand.push_str(pre);
             cand.push_str(ell);
-            let mut glyphs = shape_measure_width(&cand, fonts, scale).1;
+            let mut glyphs = shape_measure_width_spaced(&cand, fonts, scale, letter_spacing).1;
             for (_, g, _) in &mut glyphs {
                 let mapped = if g.cluster < pre.len() {
                     g.cluster
@@ -563,7 +604,7 @@ fn shape_ellipsis_line(
                 cand.clear();
                 cand.push_str(ell);
                 cand.push_str(suf);
-                let w = shape_width_only(&cand, fonts, scale);
+                let w = shape_width_only_spaced(&cand, fonts, scale, letter_spacing);
                 if w <= max_width {
                     best_k = mid;
                     lo = mid + 1;
@@ -585,7 +626,7 @@ fn shape_ellipsis_line(
             cand.clear();
             cand.push_str(ell);
             cand.push_str(suf);
-            let mut glyphs = shape_measure_width(&cand, fonts, scale).1;
+            let mut glyphs = shape_measure_width_spaced(&cand, fonts, scale, letter_spacing).1;
             for (_, g, _) in &mut glyphs {
                 let mapped = if g.cluster < ell.len() {
                     0
@@ -611,7 +652,7 @@ fn shape_ellipsis_line(
                 cand.clear();
                 cand.push_str(pre);
                 cand.push_str(ell);
-                let w = shape_width_only(&cand, fonts, scale);
+                let w = shape_width_only_spaced(&cand, fonts, scale, letter_spacing);
                 if w <= half_budget.max(ell_w) {
                     best_pre = mid;
                     lo = mid + 1;
@@ -642,7 +683,7 @@ fn shape_ellipsis_line(
                 cand.push_str(pre);
                 cand.push_str(ell);
                 cand.push_str(suf);
-                let w = shape_width_only(&cand, fonts, scale);
+                let w = shape_width_only_spaced(&cand, fonts, scale, letter_spacing);
                 if w <= max_width {
                     best_suf = mid;
                     lo_s = mid + 1;
@@ -665,7 +706,7 @@ fn shape_ellipsis_line(
             cand.push_str(pre);
             cand.push_str(ell);
             cand.push_str(suf);
-            let mut glyphs = shape_measure_width(&cand, fonts, scale).1;
+            let mut glyphs = shape_measure_width_spaced(&cand, fonts, scale, letter_spacing).1;
             let ell_end = pre.len() + ell.len();
             for (_, g, _) in &mut glyphs {
                 let mapped = if g.cluster < pre.len() {
@@ -691,6 +732,17 @@ pub fn shape_paragraph_wrapped(
     fonts: &[ShapingFont<'_>],
     scale: i32,
     opts: ParagraphOptions,
+    emit: impl FnMut(ShapedLineGlyph),
+) -> u16 {
+    shape_paragraph_wrapped_spaced(text, fonts, scale, opts, 0, emit)
+}
+
+fn shape_paragraph_wrapped_spaced(
+    text: &str,
+    fonts: &[ShapingFont<'_>],
+    scale: i32,
+    opts: ParagraphOptions,
+    letter_spacing: i8,
     mut emit: impl FnMut(ShapedLineGlyph),
 ) -> u16 {
     if fonts.is_empty() || text.is_empty() || opts.max_width <= 0 {
@@ -722,12 +774,12 @@ pub fn shape_paragraph_wrapped(
             idx += 1;
         }
     }
-    if start < bytes.len() {
+    if start <= bytes.len() {
         logical_paras.push((start, bytes.len()));
     }
 
     let align_offset = |glyphs: &[(usize, Glyph, i32)], rtl_line: bool| -> i32 {
-        if opts.max_width == i32::MAX {
+        if opts.max_width >= (u32::MAX / 8) as i32 {
             return 0;
         }
         let line_w = glyphs
@@ -772,7 +824,8 @@ pub fn shape_paragraph_wrapped(
         while off < para_str.len() && line_idx < max_lines {
             let is_last_allowed = line_idx + 1 == max_lines;
             let rest = &para_str[off..];
-            let (full_w, full_glyphs) = shape_measure_width(rest, fonts, scale);
+            let (full_w, full_glyphs) =
+                shape_measure_width_spaced(rest, fonts, scale, letter_spacing);
             let has_following_para = p_idx + 1 < logical_paras.len();
 
             if opts.wrap == WrapMode::None {
@@ -786,6 +839,7 @@ pub fn shape_paragraph_wrapped(
                         opts.max_width,
                         fonts,
                         scale,
+                        letter_spacing,
                         p_start + off,
                         Some(full_w),
                     );
@@ -812,13 +866,15 @@ pub fn shape_paragraph_wrapped(
                         });
                     }
                 } else {
-                    let (bounds, fit_cnt) = find_grapheme_fit(rest, opts.max_width, fonts, scale);
+                    let (bounds, fit_cnt) =
+                        find_grapheme_fit(rest, opts.max_width, fonts, scale, letter_spacing);
                     let end_b = if bounds.is_empty() {
                         0
                     } else {
                         bounds[fit_cnt.max(1) - 1].1
                     };
-                    let (_, glyphs) = shape_measure_width(&rest[..end_b], fonts, scale);
+                    let (_, glyphs) =
+                        shape_measure_width_spaced(&rest[..end_b], fonts, scale, letter_spacing);
                     let x_off = align_offset(&glyphs, rtl_line);
                     for (fi, mut g, x) in glyphs {
                         g.cluster += p_start + off;
@@ -859,6 +915,7 @@ pub fn shape_paragraph_wrapped(
                     opts.max_width,
                     fonts,
                     scale,
+                    letter_spacing,
                     p_start + off,
                     Some(full_w),
                 );
@@ -876,7 +933,8 @@ pub fn shape_paragraph_wrapped(
                 break;
             }
 
-            let (bounds, fit_cnt) = find_grapheme_fit(rest, opts.max_width, fonts, scale);
+            let (bounds, fit_cnt) =
+                find_grapheme_fit(rest, opts.max_width, fonts, scale, letter_spacing);
             if bounds.is_empty() {
                 break;
             }
@@ -913,7 +971,8 @@ pub fn shape_paragraph_wrapped(
                 (bounds[fit_cnt - 1].1, bounds[fit_cnt - 1].1)
             };
 
-            let (_, glyphs) = shape_measure_width(&rest[..line_end], fonts, scale);
+            let (_, glyphs) =
+                shape_measure_width_spaced(&rest[..line_end], fonts, scale, letter_spacing);
             let x_off = align_offset(&glyphs, rtl_line);
             for (fi, mut g, x) in glyphs {
                 g.cluster += p_start + off;
@@ -939,6 +998,7 @@ pub struct ShapedFontSet<'a> {
     slot_px: [u16; liuli_core::capacity::FONT_SLOTS],
     pixel_budget: usize,
     cache: core::cell::RefCell<crate::glyphs::GlyphCache>,
+    uncached_glyph: core::cell::RefCell<Option<((usize, u16, u16), crate::glyphs::CachedGlyph)>>,
 }
 
 impl<'a> ShapedFontSet<'a> {
@@ -952,6 +1012,7 @@ impl<'a> ShapedFontSet<'a> {
             slot_px,
             pixel_budget: 65_536,
             cache: core::cell::RefCell::new(crate::glyphs::GlyphCache::new(cache_bytes)),
+            uncached_glyph: core::cell::RefCell::new(None),
         }
     }
 
@@ -1052,7 +1113,22 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
         if let Some(cached) =
             cache.raster_glyph_cached(font_idx, font, glyph_id, px, self.pixel_budget)?
         {
-            Ok(f(&cached.data, liuli_text::GlyphEncoding::Raw))
+            return Ok(f(&cached.data, liuli_text::GlyphEncoding::Raw));
+        }
+        drop(cache);
+        let key = (font_idx, glyph_id, px);
+        let mut uncached = self.uncached_glyph.borrow_mut();
+        if !uncached.as_ref().is_some_and(|(k, _)| *k == key) {
+            *uncached = crate::glyphs::GlyphCache::raster_glyph_direct(
+                font,
+                glyph_id,
+                px,
+                self.pixel_budget,
+            )?
+            .map(|g| (key, g));
+        }
+        if let Some((_, g)) = uncached.as_ref() {
+            Ok(f(&g.data, liuli_text::GlyphEncoding::Raw))
         } else {
             Ok(f(&[], liuli_text::GlyphEncoding::Raw))
         }
@@ -1060,6 +1136,7 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
 
     fn clear_caches(&self) {
         self.clear_cache();
+        *self.uncached_glyph.borrow_mut() = None;
     }
 
     fn visit_shaped_events(
@@ -1075,12 +1152,15 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
         }
         let px = self.px_for(slot);
         let (asc, _, _, lh) = self.face_metrics(slot);
-        let line_step = (lh as i64 + i64::from(style.line_spacing)).max(1);
+        let lh_i64 = i64::from(lh);
+        let line_step = (lh_i64 + i64::from(style.line_spacing)).max(1);
+        let overhang_pad = (lh_i64 / 2).max(8);
+        let line_ink_extent = lh_i64.max(line_step) + overhang_pad;
         let eff_ellipsis = style.resolved_ellipsis(opts.ellipsis);
         let max_w_i32 = opts.max_width.min(i32::MAX as u32) as i32;
 
         let mut shaped: Vec<ShapedLineGlyph> = Vec::new();
-        let line_count = shape_paragraph_wrapped(
+        let line_count = shape_paragraph_wrapped_spaced(
             text,
             &self.fonts,
             i32::from(px),
@@ -1090,11 +1170,12 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
                 ellipsis: eff_ellipsis,
                 wrap: style.wrap,
                 align: match opts.align {
-                    liuli_core::view::TextAlign::Start => ParagraphAlign::Left,
+                    liuli_core::view::TextAlign::Start => ParagraphAlign::Auto,
                     liuli_core::view::TextAlign::Center => ParagraphAlign::Center,
                     liuli_core::view::TextAlign::End => ParagraphAlign::Right,
                 },
             },
+            style.letter_spacing,
             |sg| shaped.push(sg),
         );
 
@@ -1110,10 +1191,9 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
                 };
                 *max_content_w = (*max_content_w).max((lx1 - lx0).max(0) as u32);
                 let y_top = i64::from(ln) * line_step;
-                let y_bot = y_top + line_step;
-                let visible = style
-                    .vis_y
-                    .is_none_or(|(vy0, vy1)| y_top < i64::from(vy1) && y_bot > i64::from(vy0));
+                let visible = style.vis_y.is_none_or(|(vy0, vy1)| {
+                    y_top - overhang_pad < i64::from(vy1) && y_top + line_ink_extent > i64::from(vy0)
+                });
                 if visible {
                     emit(liuli_text::ProviderLayoutEvent::Line(
                         liuli_text::LineDecor {
@@ -1141,10 +1221,9 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
             }
 
             let y_top = i64::from(sg.line) * line_step;
-            let y_bot = y_top + line_step;
-            let visible = style
-                .vis_y
-                .is_none_or(|(vy0, vy1)| y_top < i64::from(vy1) && y_bot > i64::from(vy0));
+            let visible = style.vis_y.is_none_or(|(vy0, vy1)| {
+                y_top - overhang_pad < i64::from(vy1) && y_top + line_ink_extent > i64::from(vy0)
+            });
             if !visible {
                 continue;
             }
@@ -1162,7 +1241,27 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
                     self.pixel_budget,
                 ) {
                     Ok(Some(c)) => (c.left, c.top, c.width, c.height),
-                    Ok(None) => (0, 0, 0, 0),
+                    Ok(None) => {
+                        drop(cache);
+                        let key = (sg.font_index, sg.glyph.id, px);
+                        let mut uncached = self.uncached_glyph.borrow_mut();
+                        if !uncached.as_ref().is_some_and(|(k, _)| *k == key) {
+                            match crate::glyphs::GlyphCache::raster_glyph_direct(
+                                font,
+                                sg.glyph.id,
+                                px,
+                                self.pixel_budget,
+                            ) {
+                                Ok(opt) => *uncached = opt.map(|g| (key, g)),
+                                Err(e) => return Some(Err(e)),
+                            }
+                        }
+                        if let Some((_, g)) = uncached.as_ref() {
+                            (g.left, g.top, g.width, g.height)
+                        } else {
+                            (0, 0, 0, 0)
+                        }
+                    }
                     Err(e) => return Some(Err(e)),
                 }
             };

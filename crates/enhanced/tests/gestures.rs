@@ -188,4 +188,33 @@ fn draining_swallows_new_contact_until_all_release_and_respects_slop_and_min_bas
         panic!("expected Update")
     };
     assert!(g.scale <= 11.0, "expected baseline clamp, got {}", g.scale);
+
+    // 3rd finger arriving while 2nd is active must enter draining and remain consumed after 2nd lifts.
+    let c = PointerId(3);
+    let mut three = TouchPair::default();
+    assert!(matches!(
+        three.feed(RawInput::PointerDown { id: a, pos: Point::new(0, 0) }, owner),
+        Delivery::Pass
+    ));
+    assert!(matches!(
+        three.feed(RawInput::PointerDown { id: b, pos: Point::new(10, 0) }, owner),
+        Delivery::Gesture(_, g) if g.phase == GesturePhase::Begin
+    ));
+    assert!(matches!(
+        three.feed(RawInput::PointerDown { id: c, pos: Point::new(20, 0) }, owner),
+        Delivery::Consume
+    ));
+    assert!(matches!(
+        three.feed(RawInput::PointerUp { id: b, pos: Point::new(10, 0) }, owner),
+        Delivery::Gesture(_, g) if g.phase == GesturePhase::End
+    ));
+    // Residual moves/up from 1st and 3rd contacts must still be swallowed, not leaked as stale moves/taps.
+    assert!(matches!(
+        three.feed(RawInput::PointerMove { id: c, pos: Point::new(22, 0) }, owner),
+        Delivery::Consume
+    ));
+    assert!(matches!(
+        three.feed(RawInput::PointerUp { id: c, pos: Point::new(22, 0) }, owner),
+        Delivery::Consume
+    ));
 }

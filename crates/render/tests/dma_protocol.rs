@@ -961,3 +961,113 @@ fn dma_coordinator_wire_order_encodes_in_place_before_seal() {
     assert!(dmg.is_empty());
     assert_eq!(drv.fb, expected_be);
 }
+
+#[test]
+fn te_gate_ready_survives_busy_retry_and_aborted_in_flight_reports_pending() {
+    use liuli_core::geometry::Point;
+    use liuli_core::paint::TextId;
+    use liuli_core::view::{EllipsisMode, FontId, TextAlign, TextStyleFlags};
+    use liuli_text::{FontProvider, GlyphEncoding, GlyphMetrics, ResolvedGlyph};
+
+    let mut te = TeGate::new(TeMode::WaitForTe { timeout_ms: 50 });
+    assert_eq!(te.check_band(7, 0, InstantMs(0)), TeWait::Waiting);
+    te.on_te_edge();
+    assert_eq!(te.check_band(7, 0, InstantMs(5)), TeWait::Ready);
+    // StartOutcome::Busy causes engine to re-query (frame=7, seq=0): must stay Ready, not re-arm.
+    assert_eq!(te.check_band(7, 0, InstantMs(6)), TeWait::Ready);
+
+    struct ErrOnSecondBand;
+    impl FontProvider for ErrOnSecondBand {
+        type Error = ();
+        fn line_height(&self, _: FontId) -> u32 {
+            8
+        }
+        fn ascent(&self, _: FontId) -> i16 {
+            6
+        }
+        fn descent(&self, _: FontId) -> u16 {
+            2
+        }
+        fn line_gap(&self, _: FontId) -> u16 {
+            0
+        }
+        fn has_kerning(&self, _: FontId) -> bool {
+            false
+        }
+        fn kerning(&self, _: FontId, _: char, _: char) -> Result<i16, Self::Error> {
+            Ok(0)
+        }
+        fn resolve_char(&self, _: FontId, _: char) -> Result<ResolvedGlyph, Self::Error> {
+            Err(())
+        }
+        fn with_glyph_bytes<R>(
+            &self,
+            _: FontId,
+            _: bool,
+            _: GlyphMetrics,
+            _: impl FnOnce(&[u8], GlyphEncoding) -> R,
+        ) -> Result<R, Self::Error> {
+            Err(())
+        }
+    }
+
+    let screen = Rect::new(0, 0, 16, 8);
+    let mut cmds = CommandList::new();
+    cmds.screen = screen;
+    // Band 1 (`y = 4..8`): eff_clip = clip.intersect(band_rect) is empty on Band 0, then hits resolve_char on Band 1.
+    cmds.push(PaintCmd::Text {
+        pos: Point::new(2, 4),
+        clip: Rect::new(0, 4, 16, 4),
+        wrap_width: 16,
+        text: TextId(0),
+        color: Rgb565::new(31, 63, 31),
+        font: FontId::Body16,
+        align: TextAlign::Start,
+        max_lines: 1,
+        ellipsis: EllipsisMode::None,
+        style: TextStyleFlags::default(),
+        letter_spacing: 0,
+        line_spacing: 0,
+    })
+    .unwrap();
+    let res = SliceSceneResources {
+        texts: &["A"],
+        sparklines: &[],
+    };
+    let mut dmg = DamageSet::new();
+    dmg.mark_full_screen(screen);
+
+    let mut a = AlignedBand::<{ 16 * 4 }>::zeroed();
+    let mut b = AlignedBand::<{ 16 * 4 }>::zeroed();
+    let mut coord = DmaCoordinator::new(a.as_mut_slice(), b.as_mut_slice());
+    let mut drv = FakeDmaDriver::new(16, 8, TeMode::Immediate);
+    coord
+        .begin_frame::<TeError<&'static str>>(&dmg, screen, 4)
+        .unwrap();
+    // Band 0 starts DMA (`in_flight` becomes Some), then Band 1 hits Font(()) -> aborts frame while in_flight!
+    let err = coord.step_with_provider(&mut drv, &cmds, &mut dmg, &res, &ErrOnSecondBand);
+    assert!(matches!(err, Err(liuli_render::FrameError::Font(()))));
+    // With active_frame = false but in_flight = Some, step must report Pending until DMA completes.
+    let font = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
+    let (st_pending, _) = coord
+        .step(
+            &mut drv,
+            &cmds,
+            &mut dmg,
+            &SliceSceneResources::EMPTY,
+            &font,
+        )
+        .unwrap();
+    assert_eq!(st_pending, PresentStatus::Pending);
+    drv.complete_current();
+    let (st_done, _) = coord
+        .step(
+            &mut drv,
+            &cmds,
+            &mut dmg,
+            &SliceSceneResources::EMPTY,
+            &font,
+        )
+        .unwrap();
+    assert_eq!(st_done, PresentStatus::Idle);
+}
