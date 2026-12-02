@@ -197,7 +197,12 @@ impl PreviewServer {
 
 trait PreviewSession {
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource>;
-    fn text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String>;
+    fn text(
+        &mut self,
+        now: InstantMs,
+        owner: Option<Key>,
+        input: TextInput<'_>,
+    ) -> Result<bool, String>;
     fn frame_report(&self, id: u64) -> Option<&str>;
     fn step(
         &mut self,
@@ -228,8 +233,16 @@ fn format_focus_summary(focus: &liuli::core::focus::FocusState, tree: &RetainedT
 }
 #[cfg(feature = "demos")]
 impl PreviewSession for SimSession<'_> {
-    fn text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String> {
-        self.text(now, input, false).map(|_| ())
+    fn text(
+        &mut self,
+        now: InstantMs,
+        owner: Option<Key>,
+        input: TextInput<'_>,
+    ) -> Result<bool, String> {
+        match self {
+            SimSession::Settings(s) => s.text_for(now, owner, input, false),
+            SimSession::Terminal(s) => s.text_for(now, owner, input, false),
+        }
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
         match self {
@@ -277,8 +290,13 @@ impl PreviewSession for SimSession<'_> {
     }
 }
 impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '_, A, F> {
-    fn text(&mut self, now: InstantMs, input: TextInput<'_>) -> Result<(), String> {
-        AppSession::text(self, now, input, false).map(|_| ())
+    fn text(
+        &mut self,
+        now: InstantMs,
+        owner: Option<Key>,
+        input: TextInput<'_>,
+    ) -> Result<bool, String> {
+        self.text_for(now, owner, input, false)
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
         self.engine().style_source(key)
@@ -878,7 +896,18 @@ fn handle_connection(
             )
         }
         ("POST", "/text") => {
-            let op = req.query.strip_prefix("op=").unwrap_or("");
+            let (op, owner) = match ime_query(&req.query) {
+                Ok(params) => params,
+                Err(err) => {
+                    return write_http(
+                        stream,
+                        "400 Bad Request",
+                        "text/plain",
+                        &[],
+                        err.as_bytes(),
+                    );
+                }
+            };
             let now = clock.sample_wall(Instant::now());
             let input = match parse_text(op, &req.body) {
                 Ok(inp) => inp,
@@ -892,10 +921,9 @@ fn handle_connection(
                     );
                 }
             };
-            if let Err(err) = session.text(now, input) {
+            if let Err(err) = preview_text(session, trace, now, owner, input) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
-            trace.record_text(now, input);
             let json = session.state_json(clock.is_paused(), clock.rate());
             write_http(
                 stream,
@@ -919,8 +947,19 @@ fn handle_connection(
                 }
             };
             let now = clock.sample_wall(Instant::now());
-            trace.record_raw(now, input);
-            if let Err(err) = session.step(now, Some(input), false) {
+            let (_, owner) = match ime_query(&req.query) {
+                Ok(params) => params,
+                Err(err) => {
+                    return write_http(
+                        stream,
+                        "400 Bad Request",
+                        "text/plain",
+                        &[],
+                        err.as_bytes(),
+                    );
+                }
+            };
+            if let Err(err) = preview_input(session, trace, now, input, owner) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
             let json = session.state_json(clock.is_paused(), clock.rate());
@@ -952,6 +991,64 @@ fn handle_connection(
         }
         _ => write_http(stream, "404 Not Found", "text/plain", &[], b"not found"),
     }
+}
+
+fn ime_query(query: &str) -> Result<(&str, Option<Key>), &'static str> {
+    let mut op = "";
+    let mut owner = None;
+    for pair in query.split('&').filter(|s| !s.is_empty()) {
+        match pair.split_once('=') {
+            Some(("op", v)) => op = v,
+            Some(("owner", v)) if owner.is_none() => {
+                owner = Some(Key(v.parse().map_err(|_| "invalid text owner")?));
+            }
+            _ => return Err("invalid preview input query"),
+        }
+    }
+    Ok((op, owner))
+}
+
+fn preview_text(
+    session: &mut impl PreviewSession,
+    trace: &mut Trace,
+    now: InstantMs,
+    owner: Option<Key>,
+    input: TextInput<'_>,
+) -> Result<(), String> {
+    let frame = session.snapshot().frame_id;
+    if session.text(now, owner, input)? {
+        trace.record_text(now, input);
+    } else if session.snapshot().frame_id != frame {
+        trace.record_tick(now);
+    }
+    Ok(())
+}
+
+fn preview_input(
+    session: &mut impl PreviewSession,
+    trace: &mut Trace,
+    now: InstantMs,
+    input: RawInput,
+    owner: Option<Key>,
+) -> Result<(), String> {
+    let same_editor = match (input, owner) {
+        (RawInput::PointerDown { pos, .. }, Some(key)) => {
+            let tree = session.tree();
+            liuli::core::focus::hit_test_interactive(tree, pos)
+                .is_some_and(|slot| tree.nodes[usize::from(slot)].key == key)
+        }
+        (_, Some(_)) => return Err("composition owner requires a pointer down".into()),
+        (_, None) => false,
+    };
+    if owner.is_some() && !same_editor {
+        preview_text(session, trace, now, owner, TextInput::Cancel)?;
+    }
+    trace.record_raw(now, input);
+    session.step(now, Some(input), false)?;
+    if same_editor {
+        preview_text(session, trace, now, owner, TextInput::Cancel)?;
+    }
+    Ok(())
 }
 
 fn parse_frame_query(query: &str) -> Result<Option<u64>, String> {

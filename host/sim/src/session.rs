@@ -484,21 +484,38 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         input: TextInput<'_>,
         verify: bool,
     ) -> Result<&FrameSnapshot, String> {
-        self.trigger = format!("text {:?} focus={:?}", input, self.engine.text_target());
+        self.text_for(now, None, input, verify)?;
+        Ok(&self.snapshot)
+    }
+    pub(crate) fn text_for(
+        &mut self,
+        now: InstantMs,
+        owner: Option<Key>,
+        input: TextInput<'_>,
+        verify: bool,
+    ) -> Result<bool, String> {
+        let target = self.engine.text_target();
+        if owner.is_some() && owner != target {
+            return Ok(false);
+        }
+        self.trigger = format!("text {input:?} focus={target:?}");
         let step_t0 = std::time::Instant::now();
         self.engine
             .try_advance(now, false)
             .map_err(|e| format!("advance: {e:?}"))?;
-        if !self
-            .engine
-            .try_text(input, now)
-            .map_err(|e| format!("text: {e:?}, view={:?}", self.engine.build_failure()))?
+        // A timer may have moved focus during advance.
+        let deliver = owner.is_none() || self.engine.text_target() == owner;
+        if deliver
+            && !self
+                .engine
+                .try_text(input, now)
+                .map_err(|e| format!("text: {e:?}, view={:?}", self.engine.build_failure()))?
         {
             return Err("no focused text field".into());
         }
         self.pending_step_us = step_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         self.present_and_record(now, verify)?;
-        Ok(&self.snapshot)
+        Ok(deliver)
     }
     pub fn resize(
         &mut self,

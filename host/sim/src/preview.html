@@ -253,7 +253,7 @@
       });
     }
 
-    function sendInput(kind, v, x, y, extra) {
+    function sendInput(kind, v, x, y, extra, compositionOwner = null) {
       return enqueue(async () => {
         const params = new URLSearchParams({ kind });
         if (v !== undefined && v !== null) params.set('v', String(v));
@@ -264,7 +264,9 @@
             if (val !== undefined && val !== null) params.set(k, String(val));
           }
         }
-        const res = await fetch('/input', { method: 'POST', body: params.toString() });
+        const owner = await compositionOwner;
+        const url = owner === null ? '/input' : '/input?owner=' + owner;
+        const res = await fetch(url, { method: 'POST', body: params.toString() });
         if (res.ok) applyState(await res.json());
         else document.getElementById('input-error').textContent = await res.text();
       });
@@ -312,6 +314,7 @@
     }
 
     function cancelAllContactsAndKeys() {
+      cancelComposition();
       heldActivateKeys.clear();
       for (const id of contacts.keys()) {
         if (img.hasPointerCapture(id)) img.releasePointerCapture(id);
@@ -336,7 +339,13 @@
       contacts.set(ev.pointerId, id);
       try { img.setPointerCapture(ev.pointerId); } catch (_) {}
       const [x, y] = mapCoords(ev);
-      sendInput('down', id, x, y);
+      commitPending();
+      const owner = composingOwner;
+      if (owner !== null) {
+        composingOwner = null;
+        ime.value = '';
+      }
+      sendInput('down', id, x, y, null, owner);
     });
     img.addEventListener('pointermove', (ev) => {
       const id = contacts.get(ev.pointerId);
@@ -390,29 +399,72 @@
     });
 
     const ime = document.getElementById('ime');
-    function sendText(op, body = '') {
+    function textOwner() {
+      // Resolve once, after earlier queued focus changes and before this edit is sent.
+      return queue.then(() => lastState?.text_input ? lastState.focus : null, () => null);
+    }
+    function sendText(op, body = '', owner = textOwner()) {
+      if (owner === null) return;
       enqueue(async () => {
-        const res = await fetch('/text?op=' + op, {method: 'POST', body});
+        const key = await owner;
+        if (key === null) return;
+        const res = await fetch('/text?op=' + op + '&owner=' + key, {method: 'POST', body});
         if (res.ok) applyState(await res.json());
         else document.getElementById('input-error').textContent = await res.text();
       });
     }
-    // Use composition events for preedit. A plain input event commits direct typing or paste.
-    let composing = false;
-    ime.addEventListener('compositionstart', () => { composing = true; });
-    ime.addEventListener('compositionupdate', ev => sendText('compose', ev.data));
+    let composingOwner = null, pendingCommit = null, outsideMouseDown = null;
+    function commitPending() {
+      if (!pendingCommit) return;
+      const { owner, text } = pendingCommit;
+      pendingCommit = null;
+      sendText('commit', text, owner);
+    }
+    function cancelComposition() {
+      const owner = composingOwner ?? pendingCommit?.owner;
+      composingOwner = pendingCommit = outsideMouseDown = null;
+      if (owner != null) {
+        ime.value = '';
+        sendText('cancel', '', owner);
+      }
+    }
+    document.addEventListener('mousedown', ev => {
+      if (composingOwner !== null && ev.button === 0 && ev.target !== ime) outsideMouseDown = ev;
+    }, true);
+    window.addEventListener('mouseup', () => {
+      if (outsideMouseDown) {
+        outsideMouseDown = null;
+        commitPending();
+      }
+    }, true);
+    ime.addEventListener('blur', cancelComposition);
+    ime.addEventListener('compositionstart', () => {
+      commitPending();
+      outsideMouseDown = null;
+      composingOwner = textOwner();
+    });
+    ime.addEventListener('compositionupdate', ev => sendText('compose', ev.data, composingOwner));
     ime.addEventListener('compositionend', ev => {
-      composing = false;
-      sendText(ev.data ? 'commit' : 'cancel', ev.data || '');
+      const owner = composingOwner;
+      composingOwner = null;
       ime.value = '';
+      if (owner === null) return;
+      if (!ev.data) { sendText('cancel', '', owner); return; }
+      // A forced end can precede blur; a confirmed edit precedes the next browser input.
+      const pending = { owner, text: ev.data };
+      pendingCommit = pending;
+      queueMicrotask(() => {
+        if (pending === pendingCommit && (!outsideMouseDown || outsideMouseDown.defaultPrevented)) commitPending();
+      });
     });
     ime.addEventListener('input', ev => {
-      if (composing || ev.isComposing || ev.inputType === 'insertFromComposition') return;
-      if (ime.value) sendText('commit', ime.value);
+      if (composingOwner !== null || ev.isComposing || ev.inputType === 'insertFromComposition') return;
+      if (ime.value) { commitPending(); sendText('commit', ime.value); }
       ime.value = '';
     });
     ime.addEventListener('keydown', ev => {
-      if (composing || ev.isComposing) return;
+      if (composingOwner !== null || ev.isComposing) return;
+      commitPending();
       const op = {Backspace:'backspace', ArrowLeft:'left', ArrowRight:'right'}[ev.key];
       if (op) { ev.preventDefault(); sendText(op); return; }
       if (ev.key === 'Escape') { ev.preventDefault(); sendInput('back'); }

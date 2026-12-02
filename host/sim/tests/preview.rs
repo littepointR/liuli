@@ -569,3 +569,123 @@ fn preview_inspect_respects_modeless_overlay_z_order_projection_and_idle_tick_tr
     stop.store(true, Ordering::Relaxed);
     handle.join().expect("inspect preview server exits cleanly");
 }
+
+#[test]
+fn preview_composition_press_preserves_its_editor_and_trace_order() {
+    use liuli::prelude::*;
+    use liuli::text::misc_fixed::MEDIUM_6X10;
+    use liuli_sim::session::AppSession;
+
+    struct Editors;
+    impl App for Editors {
+        type Model = Vec<(Key, String)>;
+        type Msg = ();
+        fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn view(_: &Self::Model) -> impl Scene {
+            layout(Key(1), NodeProps::new(), |root| {
+                root.row(Key(4), NodeProps::new(), |row| {
+                    for key in [Key(2), Key(3)] {
+                        row.custom(
+                            key,
+                            NodeProps::new()
+                                .size(Length::Px(8), Length::Px(8))
+                                .focusable(true)
+                                .clickable(true),
+                        )?;
+                    }
+                    Ok(())
+                })
+            })
+        }
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<()> {
+            None
+        }
+        fn accepts_text(_: &Self::Model, key: Key) -> bool {
+            matches!(key, Key(2) | Key(3))
+        }
+        fn update_text(
+            model: &mut Self::Model,
+            key: Key,
+            text: TextInput<'_>,
+            _: InstantMs,
+        ) -> Option<Change> {
+            model.push((key, format!("{text:?}")));
+            Some(Change::Unchanged)
+        }
+    }
+
+    let server = PreviewServer::bind(0).unwrap();
+    let addr = server.addr();
+    let stop = server.stop_handle();
+    let handle = thread::spawn(move || {
+        let mut storage = Box::new(Storage::new());
+        let mut app = AppSession::<Editors>::new(
+            &mut storage,
+            vec![],
+            FontSet::single(MEDIUM_6X10),
+            Size::new(24, 12),
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        server.serve_app(&mut app).unwrap();
+        app.engine().model().clone()
+    });
+    let post = |path, body| {
+        let (header, data) = post_form(addr, path, body);
+        assert!(header.starts_with("HTTP/1.1 200"), "{header} {data}");
+    };
+    let down_a = "kind=down&v=1&x=3&y=3";
+    let up_a = "kind=up&v=1&x=3&y=3";
+    let down_b = "kind=down&v=1&x=11&y=3";
+    post("/input", down_a);
+    post("/input", up_a);
+    post("/text?op=compose&owner=2", "first");
+    post("/input?owner=2", down_a);
+    post("/input", up_a);
+    post("/text?op=compose&owner=2", "second");
+    post("/input?owner=2", down_b);
+    post("/input", "kind=up&v=1&x=11&y=3");
+    post("/text?op=commit&owner=2", "stale");
+    post("/text?op=commit&owner=3", "local");
+    let (_, bytes) = http_request(
+        addr,
+        &format!("GET /trace HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+    );
+    stop.store(true, Ordering::Relaxed);
+    assert_eq!(
+        handle.join().unwrap(),
+        [
+            (Key(2), "Compose(\"first\")".into()),
+            (Key(2), "Cancel".into()),
+            (Key(2), "Compose(\"second\")".into()),
+            (Key(2), "Cancel".into()),
+            (Key(3), "Commit(\"local\")".into()),
+        ]
+    );
+    let trace = String::from_utf8(bytes).unwrap();
+    let events: Vec<_> = trace
+        .lines()
+        .skip(1)
+        .map(|s| s.split_once(' ').unwrap().1)
+        .filter(|e| *e != "tick")
+        .collect();
+    assert_eq!(
+        events,
+        [
+            down_a,
+            up_a,
+            "text compose 6669727374",
+            down_a,
+            "text cancel",
+            up_a,
+            "text compose 7365636f6e64",
+            "text cancel",
+            down_b,
+            "kind=up&v=1&x=11&y=3",
+            "text commit 6c6f63616c"
+        ]
+    );
+}
