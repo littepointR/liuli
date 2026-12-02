@@ -76,10 +76,19 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
     const ROOT: Key = Key(1);
     const DIALOG: Key = Key(3);
 
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    enum EditorView {
+        #[default]
+        Field,
+        Dialog,
+        Button,
+        DialogReusingRoot,
+    }
+
     #[derive(Clone, Copy, Debug, Default)]
     struct Editors {
         page: u8,
-        dialog: bool,
+        view: EditorView,
         disabled: bool,
         invalid: bool,
         paint_fails: bool,
@@ -91,17 +100,31 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
         type Msg = Self;
 
         fn view(m: &Self) -> impl Scene {
-            layout(ROOT, NodeProps::new(), move |ui| {
+            let root = if m.view == EditorView::DialogReusingRoot {
+                Key(4)
+            } else {
+                ROOT
+            };
+            layout(root, NodeProps::new(), move |ui| {
                 if m.invalid {
                     return Err(BuildError::InvalidRange);
                 }
                 let editor = NodeProps::new()
                     .size(Length::Px(10), Length::Px(10))
                     .focusable(true);
-                if m.dialog {
-                    ui.modal(DIALOG, NodeProps::new(), |ui| ui.custom(EDITOR, editor))
-                } else {
-                    ui.custom(EDITOR, editor)
+                // Keep a painter mounted when the editor changes kind.
+                ui.custom(Key(5), NodeProps::new().size(Length::Px(1), Length::Px(1)))?;
+                match m.view {
+                    EditorView::Field => ui.custom(EDITOR, editor),
+                    EditorView::Button => ui.button(EDITOR, editor),
+                    EditorView::Dialog | EditorView::DialogReusingRoot => {
+                        let modal = if m.view == EditorView::Dialog {
+                            DIALOG
+                        } else {
+                            ROOT
+                        };
+                        ui.modal(modal, NodeProps::new(), |ui| ui.custom(EDITOR, editor))
+                    }
                 }
             })
         }
@@ -146,12 +169,11 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
         InstantMs(0),
     )
     .unwrap();
-    let original = TextOwner {
-        page: 0,
-        scope: ROOT,
-        key: EDITOR,
-    };
-    assert_eq!(engine.text_owner(), Some(original));
+    let original = engine.text_owner().unwrap();
+    assert_eq!(
+        (original.page, original.scope, original.key),
+        (0, ROOT, EDITOR)
+    );
     state.page = 1;
     state.invalid = true;
     assert!(engine.send(state, InstantMs(1)).is_err());
@@ -163,12 +185,10 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
     assert_eq!(engine.model().edits, 0);
     state.invalid = false;
     engine.send(state, InstantMs(2)).unwrap();
-    let page = TextOwner {
-        page: 1,
-        ..original
-    };
-    assert_eq!(engine.text_owner(), Some(page));
-    state.dialog = true;
+    let page = engine.text_owner().unwrap();
+    assert_eq!((page.page, page.scope, page.key), (1, ROOT, EDITOR));
+    assert_ne!(original, page);
+    state.view = EditorView::Dialog;
     state.invalid = true;
     assert!(engine.send(state, InstantMs(3)).is_err());
     assert_eq!(engine.text_owner(), None);
@@ -181,11 +201,9 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
     assert_eq!(engine.model().edits, 0);
     state.paint_fails = false;
     engine.send(state, InstantMs(5)).unwrap();
-    let dialog = TextOwner {
-        scope: DIALOG,
-        ..page
-    };
-    assert_eq!(engine.text_owner(), Some(dialog));
+    let dialog = engine.text_owner().unwrap();
+    assert_eq!((dialog.page, dialog.scope, dialog.key), (1, DIALOG, EDITOR));
+    assert_ne!(page, dialog);
     state.paint_fails = true;
     assert!(engine.send(state, InstantMs(6)).is_err());
     assert_eq!(engine.text_owner(), Some(dialog));
@@ -198,6 +216,35 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
     state.disabled = true;
     engine.send(state, InstantMs(7)).unwrap();
     assert_eq!(engine.text_owner(), None);
+
+    // Replace either the editor or the active root while retaining their application keys.
+    for view in [EditorView::Button, EditorView::DialogReusingRoot] {
+        state = Editors::default();
+        engine.send(state, InstantMs(8)).unwrap();
+        let before = engine.text_owner().unwrap();
+        state.view = view;
+        state.paint_fails = true;
+        assert!(engine.send(state, InstantMs(8)).is_err());
+        assert_eq!(engine.text_owner(), None);
+        assert_eq!(
+            engine.try_text(TextInput::Commit("old"), InstantMs(8)),
+            Ok(false)
+        );
+        assert_eq!(engine.model().edits, 0);
+        state.paint_fails = false;
+        engine.send(state, InstantMs(8)).unwrap();
+        let after = engine.text_owner().unwrap();
+        assert_eq!(
+            (after.page, after.scope, after.key),
+            (before.page, before.scope, before.key)
+        );
+        assert_ne!(after, before);
+        assert_eq!(
+            engine.try_text(TextInput::Commit("fresh"), InstantMs(8)),
+            Ok(true)
+        );
+        assert_eq!(engine.model().edits, 1);
+    }
 }
 
 #[test]

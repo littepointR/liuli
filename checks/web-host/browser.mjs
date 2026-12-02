@@ -112,6 +112,7 @@ async function testReplacedEditor() {
     ["swap", "confirm", true], ["reuse", "confirm", true], ["remove", "confirm", true],
     ["swap", "blur", true], ["swap", "press", true], ["swap", "press", false],
     ["reuse", "confirm", false], ["swap", "new edit", true], ["reuse", "API", true],
+    ["kind", "confirm", true], ["kind", "new edit", true], ["modal", "API", true],
   ]) {
     const canvas = document.createElement("canvas");
     const outside = document.createElement("button");

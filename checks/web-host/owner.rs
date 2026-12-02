@@ -1,10 +1,19 @@
 use liuli::prelude::*;
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Replacement {
+    #[default]
+    OtherKey,
+    ReuseKey,
+    Remove,
+    OtherKind,
+    ModalRoot,
+}
+
 #[derive(Default)]
 struct Model {
     page: u8,
-    reuse_key: bool,
-    remove_editor: bool,
+    replacement: Replacement,
     switch_at: Option<InstantMs>,
     color: Rgb565,
 }
@@ -13,32 +22,41 @@ impl App for Editors {
     type Model = Model;
     type Msg = ();
     fn view(m: &Model) -> impl Scene {
+        let switched = m.page != 0;
+        let modal = switched && m.replacement == Replacement::ModalRoot;
         layout(
-            Key(1),
+            if modal { Key(4) } else { Key(1) },
             NodeProps::new()
                 .bg(m.color)
                 .size(Length::Fill(1), Length::Fill(1)),
-            |ui| {
-                if m.page == 0 || !m.remove_editor {
-                    let key = if m.page == 0 || m.reuse_key {
-                        Key(2)
-                    } else {
-                        Key(3)
-                    };
-                    ui.custom(
-                        key,
-                        NodeProps::new()
-                            .size(Length::Px(8), Length::Px(8))
-                            .focusable(true)
-                            .clickable(true),
-                    )?;
+            move |ui| {
+                if switched && m.replacement == Replacement::Remove {
+                    return Ok(());
                 }
-                Ok(())
+                let key = if switched && m.replacement == Replacement::OtherKey {
+                    Key(3)
+                } else {
+                    Key(2)
+                };
+                let field = NodeProps::new()
+                    .size(Length::Px(8), Length::Px(8))
+                    .focusable(true)
+                    .clickable(true);
+                if modal {
+                    ui.modal(Key(1), NodeProps::new(), |ui| ui.custom(key, field))
+                } else if switched && m.replacement == Replacement::OtherKind {
+                    ui.button(key, field)
+                } else {
+                    ui.custom(key, field)
+                }
             },
         )
     }
     fn page_id(m: &Model) -> u8 {
-        m.page
+        match m.replacement {
+            Replacement::OtherKind | Replacement::ModalRoot => 0,
+            _ => m.page,
+        }
     }
     fn on_action(_: &Model, _: UiAction) -> Option<()> {
         None
@@ -62,8 +80,13 @@ impl App for Editors {
         match op {
             TextInput::Compose(s) if m.page == 0 => {
                 m.switch_at = Some(now.saturating_add(100));
-                m.reuse_key = s == "reuse";
-                m.remove_editor = s == "remove";
+                m.replacement = match s {
+                    "reuse" => Replacement::ReuseKey,
+                    "remove" => Replacement::Remove,
+                    "kind" => Replacement::OtherKind,
+                    "modal" => Replacement::ModalRoot,
+                    _ => Replacement::OtherKey,
+                };
             }
             TextInput::Commit("old") if m.page == 0 => m.color = Rgb565::new(0, 63, 0),
             TextInput::Commit("new") => m.color = Rgb565::new(0, 63, 0),

@@ -72,7 +72,7 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `Engine::text_owner()` / `TextOwner` | 给异步宿主识别输入框 | 组字开始时保存页面、活动根与控件键。接收者一旦改变，丢弃本次组字后续的更新、确认与取消。 |
+| `Engine::text_owner()` / `TextOwner` | 给异步宿主识别输入框 | 组字开始时保存完整返回值，后续更新、确认与取消只交给同一接收者。重新挂载的输入框或模态根即使复用原键，也有新的身份。 |
 | `FixedTextEditor` / `MultiLineState` | 定长单行与多行栈缓冲编辑器 | `apply_ime` / `apply_nav` / `on_pointer_measured` / `preedit_range` / `with_password` |
 | `ImeController` / `ImeState` / `InputMode` / `ImeEvent` / `SoftKeyLabels` | 输入控制器、软键盘状态与可定制功能键标签 | 模式：`ZhPinyin`/`ZhT9`/`EnLower`/`EnUpper`/`Numeric`/`Symbols`；`ImeController` 同步取消 preedit |
 | `StaticPinyinDict` / `DEFAULT_PINYIN_DICT` / `ImeDict` | 内置静态词典与定制词表特性 | 不引用即零 `.rodata` 占用 |

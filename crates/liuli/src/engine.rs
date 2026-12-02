@@ -170,7 +170,8 @@ pub enum InitialFocusRing {
     Visible,
 }
 
-/// A focused editor in the committed scene. A new page or modal may reuse an editor key.
+/// A focused editor in the committed scene. Compare the full value to check
+/// whether an asynchronous event still belongs to the same mounted editor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextOwner {
     /// Application page containing the editor.
@@ -179,6 +180,8 @@ pub struct TextOwner {
     pub scope: Key,
     /// Key receiving text input.
     pub key: Key,
+    scope_id: NodeId,
+    editor_id: NodeId,
 }
 
 // A failed scene build can leave the application model ahead of the visible tree.
@@ -190,8 +193,8 @@ enum TextFocus {
     Candidate(u16),
 }
 
-fn active_scope_key(tree: &RetainedTree) -> Option<Key> {
-    liuli_core::focus::active_scope_root(tree).map(|slot| tree.nodes[usize::from(slot)].key)
+fn active_scope_id(tree: &RetainedTree) -> Option<NodeId> {
+    liuli_core::focus::active_scope_root(tree).map(|slot| tree.nodes[usize::from(slot)].id(slot))
 }
 
 /// Transient render-pass context yielded by [`Engine::present_scoped`].
@@ -1958,11 +1961,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
     }
 
-    /// The focused key that currently accepts text input.
-    pub fn text_target(&self) -> Option<Key> {
+    fn text_slot(&self) -> Option<u16> {
         let tree = self.active_tree();
         let slot = self.storage.focus.focused_slot(tree)?;
-        let key = tree.nodes[slot as usize].key;
+        let node = &tree.nodes[usize::from(slot)];
         if A::page_id(&self.model) != self.active_page
             || !self.storage.focus.is_slot_eligible_in_scope(tree, slot)
         {
@@ -1973,28 +1975,39 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             TextFocus::Unresolved => return None,
             TextFocus::Candidate(candidate_slot) => {
                 let candidate = &self.storage.trees[1 - usize::from(self.storage.active_tree_idx)];
-                if candidate.nodes[usize::from(candidate_slot)].key != key
+                if candidate.nodes[usize::from(candidate_slot)].id(candidate_slot) != node.id(slot)
                     || !self
                         .storage
                         .focus
                         .is_slot_eligible_in_scope(candidate, candidate_slot)
-                    || active_scope_key(candidate) != active_scope_key(tree)
+                    || active_scope_id(candidate) != active_scope_id(tree)
                 {
                     return None;
                 }
             }
         }
-        A::accepts_text(&self.model, key).then_some(key)
+        A::accepts_text(&self.model, node.key).then_some(slot)
+    }
+
+    /// The focused key that currently accepts text input.
+    pub fn text_target(&self) -> Option<Key> {
+        self.text_slot()
+            .map(|slot| self.active_tree().nodes[usize::from(slot)].key)
     }
 
     /// Identifies the editor that owns a host text event across asynchronous callbacks.
     /// If a page change fails to build, ownership resumes once its scene commits.
     pub fn text_owner(&self) -> Option<TextOwner> {
-        let key = self.text_target()?;
+        let slot = self.text_slot()?;
+        let tree = self.active_tree();
+        let node = &tree.nodes[usize::from(slot)];
+        let scope_id = active_scope_id(tree)?;
         Some(TextOwner {
             page: self.active_page,
-            scope: active_scope_key(self.active_tree())?,
-            key,
+            scope: tree.nodes[usize::from(scope_id.slot())].key,
+            key: node.key,
+            scope_id,
+            editor_id: node.id(slot),
         })
     }
 

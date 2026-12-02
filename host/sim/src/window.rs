@@ -1617,82 +1617,72 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
 mod tests {
     use super::*;
 
-    const EDITOR: TextOwner = TextOwner {
-        page: 0,
-        scope: Key(1),
-        key: Key(2),
-    };
+    #[derive(Default)]
+    struct Editors {
+        page: u8,
+        edits: Vec<(u8, String)>,
+    }
+    impl App for Editors {
+        type Model = Self;
+        type Msg = ();
+        fn view(m: &Self) -> impl Scene {
+            let color = Rgb565::new(m.page, (m.edits.len() * 4) as u8, 10);
+            layout(Key(1), NodeProps::new().bg(color), |ui| {
+                ui.custom(
+                    Key(2),
+                    NodeProps::new()
+                        .focusable(true)
+                        .size(Length::Px(8), Length::Px(8)),
+                )
+            })
+        }
+        fn page_id(m: &Self) -> u8 {
+            m.page
+        }
+        fn on_timer(m: &mut Self, now: InstantMs) -> Change {
+            let page = u8::from((4..8).contains(&now.0));
+            if m.page == page {
+                return Change::Unchanged;
+            }
+            m.page = page;
+            Change::View
+        }
+        fn accepts_text(_: &Self, key: Key) -> bool {
+            key == Key(2)
+        }
+        fn update_text(m: &mut Self, _: Key, op: TextInput<'_>, _: InstantMs) -> Option<Change> {
+            m.edits.push((m.page, format!("{op:?}")));
+            Some(Change::View)
+        }
+        fn update(_: &mut Self, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Self, _: UiAction) -> Option<()> {
+            None
+        }
+    }
+    fn editor_session(storage: &mut Storage) -> AppSession<'_, 'static, Editors, Lf4Font<'static>> {
+        let font =
+            Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
+                .unwrap();
+        AppSession::new(
+            storage,
+            Editors::default(),
+            font,
+            Size::new(24, 16),
+            InstantMs(0),
+            true,
+        )
+        .unwrap()
+    }
 
     #[test]
     fn native_ime_keeps_its_editor_across_timer_page_changes_and_replay() {
-        #[derive(Default)]
-        struct Editors {
-            page: u8,
-            edits: Vec<(u8, String)>,
-        }
-        impl App for Editors {
-            type Model = Self;
-            type Msg = ();
-            fn view(m: &Self) -> impl Scene {
-                let color = Rgb565::new(m.page, (m.edits.len() * 4) as u8, 10);
-                layout(Key(1), NodeProps::new().bg(color), |ui| {
-                    ui.custom(
-                        Key(2),
-                        NodeProps::new()
-                            .focusable(true)
-                            .size(Length::Px(8), Length::Px(8)),
-                    )
-                })
-            }
-            fn page_id(m: &Self) -> u8 {
-                m.page
-            }
-            fn on_timer(m: &mut Self, now: InstantMs) -> Change {
-                let page = u8::from((4..8).contains(&now.0));
-                if m.page == page {
-                    return Change::Unchanged;
-                }
-                m.page = page;
-                Change::View
-            }
-            fn accepts_text(_: &Self, key: Key) -> bool {
-                key == Key(2)
-            }
-            fn update_text(
-                m: &mut Self,
-                _: Key,
-                op: TextInput<'_>,
-                _: InstantMs,
-            ) -> Option<Change> {
-                m.edits.push((m.page, format!("{op:?}")));
-                Some(Change::View)
-            }
-            fn update(_: &mut Self, _: (), _: InstantMs) -> Change {
-                Change::Unchanged
-            }
-            fn on_action(_: &Self, _: UiAction) -> Option<()> {
-                None
-            }
-        }
-        fn session(storage: &mut Storage) -> AppSession<'_, 'static, Editors, Lf4Font<'static>> {
-            let font =
-                Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
-                    .unwrap();
-            AppSession::new(
-                storage,
-                Editors::default(),
-                font,
-                Size::new(24, 16),
-                InstantMs(0),
-                true,
-            )
-            .unwrap()
-        }
         let layout = ViewportLayout::compute(440, 200, 24, 16, false);
         for terminal in [OsEvent::ImeCommit("é🙂".into()), OsEvent::ImeCancel] {
             for old_returns in [false, true] {
                 let mut storage = Storage::new();
-                let mut live = session(&mut storage);
+                let mut live = editor_session(&mut storage);
                 let mut tracker = InteractionTracker::new();
                 let mut trace =
                     Trace::with_metadata(Size::new(24, 16), live.engine().input_profile());
@@ -1753,7 +1743,7 @@ mod tests {
                 }
                 assert_eq!(live.engine().model().edits, expected);
                 let mut replay_storage = Storage::new();
-                let mut replay = session(&mut replay_storage);
+                let mut replay = editor_session(&mut replay_storage);
                 crate::trace::replay_trace(&mut replay, trace.as_str()).unwrap();
                 assert_eq!(replay.engine().model().edits, expected);
                 assert_eq!(replay.screen().to_png(), live.screen().to_png());
@@ -1763,11 +1753,13 @@ mod tests {
 
     #[test]
     fn capture_loss_cancels_only_an_unreleased_pointer() {
+        let mut storage = Storage::new();
+        let editor = editor_session(&mut storage).engine().text_owner().unwrap();
         let layout = ViewportLayout::compute(440, 200, 128, 64, true);
         let (x, y) = (layout.dest.x + 10, layout.dest.y + 10);
         for released in [false, true] {
             let mut tracker = InteractionTracker::new();
-            tracker.ime = NativeIme::Composing(EDITOR);
+            tracker.ime = NativeIme::Composing(editor);
             tracker.enter_down = true;
             let mut events = vec![OsEvent::PointerDown { x, y }];
             if released {
@@ -1778,7 +1770,7 @@ mod tests {
             translate_os_events(
                 &events,
                 &layout,
-                Some(EDITOR),
+                Some(editor),
                 &mut tracker,
                 &mut actions,
                 &mut None,
@@ -1797,12 +1789,14 @@ mod tests {
                     }),
                 ]
             );
-            assert!(tracker.ime == NativeIme::Composing(EDITOR) && tracker.enter_down);
+            assert!(tracker.ime == NativeIme::Composing(editor) && tracker.enter_down);
         }
     }
 
     #[test]
     fn key_repeat_filtering_focus_lost_ime_and_paste_translation() {
+        let mut storage = Storage::new();
+        let editor = editor_session(&mut storage).engine().text_owner().unwrap();
         let layout = ViewportLayout::compute(440, 200, 128, 64, true);
         let mut tracker = InteractionTracker::new();
         let mut actions = Vec::new();
@@ -1908,7 +1902,7 @@ mod tests {
         translate_os_events(
             &text_events,
             &layout,
-            Some(EDITOR),
+            Some(editor),
             &mut tracker,
             &mut actions,
             &mut resized,
@@ -1940,13 +1934,13 @@ mod tests {
         translate_os_events(
             &[OsEvent::ImePreedit("ni".into())],
             &layout,
-            Some(EDITOR),
+            Some(editor),
             &mut tracker,
             &mut actions,
             &mut resized,
             &mut redraw,
         );
-        assert_eq!(tracker.ime, NativeIme::Composing(EDITOR));
+        assert_eq!(tracker.ime, NativeIme::Composing(editor));
         actions.clear();
         translate_os_events(
             &[],
@@ -1964,7 +1958,7 @@ mod tests {
                 repeat: false,
             }],
             &layout,
-            Some(EDITOR),
+            Some(editor),
             &mut tracker,
             &mut actions,
             &mut resized,
