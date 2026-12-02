@@ -163,9 +163,19 @@ fn plan_all_studio(
 }
 
 fn main() {
+    // The planner's maximum-sized scratch storage exceeds the Windows main thread stack.
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<Storage> = const { std::cell::RefCell::new(Storage::ZERO) };
+    }
+    if std::env::var_os("LIULI_PRINT_AUX_CAPACITY").is_some() {
+        SCRATCH.with_borrow_mut(|storage| print_plan(Some(storage)));
+    } else {
+        print_plan(None);
+    }
+}
+
+fn print_plan(mut storage: Option<&mut Storage>) {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let print_aux = std::env::var_os("LIULI_PRINT_AUX_CAPACITY").is_some();
-    let mut storage = print_aux.then(|| Box::new(Storage::ZERO));
     let mut tree = Demand::EMPTY;
     let mut aux = AuxDemand::EMPTY;
     let mut peak_cmds = 0usize;
@@ -225,7 +235,7 @@ fn main() {
         "liuli-capacity-v1 {} {} {}",
         tree.nodes, tree.depth, tree.text_slots
     );
-    if print_aux {
+    if storage.is_some() {
         let max_commands = (peak_cmds + 64).max(512);
         let max_text_bytes = (aux.text_bytes + 128).max(2048).div_ceil(32) * 32;
         let max_part_styles = (aux.part_styles + 4).max(8);

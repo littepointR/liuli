@@ -110,10 +110,20 @@ fn visit_models(mut visit: impl FnMut(MonoDemoModel, Size)) {
 }
 
 fn main() {
+    // The planner's maximum-sized scratch storage exceeds the Windows main thread stack.
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<Storage> = const { std::cell::RefCell::new(Storage::ZERO) };
+    }
+    if std::env::var_os("LIULI_PRINT_AUX_CAPACITY").is_some() {
+        SCRATCH.with_borrow_mut(|storage| print_plan(Some(storage)));
+    } else {
+        print_plan(None);
+    }
+}
+
+fn print_plan(mut storage: Option<&mut Storage>) {
     let mut tree = Demand::EMPTY;
     let mut aux = AuxDemand::EMPTY;
-    let print_aux = std::env::var_os("LIULI_PRINT_AUX_CAPACITY").is_some();
-    let mut storage = print_aux.then(|| Box::new(Storage::ZERO));
     let mut peak_cmds = 0usize;
 
     visit_models(|model, size| {
@@ -129,7 +139,7 @@ fn main() {
         "liuli-capacity-v1 {} {} {}",
         tree.nodes, tree.depth, tree.text_slots
     );
-    if print_aux {
+    if storage.is_some() {
         let max_commands = (peak_cmds + 48).max(64);
         let max_text_bytes = (aux.text_bytes + 96).max(192).div_ceil(32) * 32;
         let max_part_styles = (aux.part_styles + 4).max(8);
