@@ -112,6 +112,7 @@ def package(output, fetch=False):
             "build-ui.py",
             "liuli-i18n.py",
             "liuli-figma.py",
+            "test-figma.py",
         ):
             shutil.copyfile(ROOT/"tools"/script, stage/"tools"/script)
         nucleo = stage / "boards/nucleo-u545re-q"
@@ -182,6 +183,7 @@ def package(output, fetch=False):
                    CARGO_TARGET_DIR=str(Path(scratch)/"build"))
         subprocess.run([sys.executable,str(stage/"tools/build-ui.py"),"--app",str(app/"Cargo.toml"),"--offline","--action","run","--","--example","preview","--","--headless"],cwd=app,env=env,check=True)
         check_panel_traces(stage, Path(scratch), env)
+        subprocess.run([sys.executable, "-B", str(stage / "tools/test-figma.py")], cwd=stage, env=env, check=True)
         cargo("generate-lockfile", "--offline", cwd=product, env=env)
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)

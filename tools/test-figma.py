@@ -165,6 +165,12 @@ def test_tokens_compile_lint_and_diff() -> None:
 
         crate_dir = d / "crate"
         (crate_dir / "src").mkdir(parents=True, exist_ok=True)
+        local_crates = (ROOT / "crates/liuli/Cargo.toml").is_file()
+        dependencies = []
+        for name, directory in [("liuli", "liuli"), ("liuli-widgets", "widgets")]:
+            crate = ROOT / "crates" / directory
+            source = f"path = {json.dumps(crate.as_posix(), ensure_ascii=False)}" if local_crates else 'version = "*"'
+            dependencies.append(f"{name} = {{ {source}, default-features = false }}")
         (crate_dir / "Cargo.toml").write_text(
             "\n".join([
                 "[package]",
@@ -173,8 +179,7 @@ def test_tokens_compile_lint_and_diff() -> None:
                 'edition = "2024"',
                 "",
                 "[dependencies]",
-                f'liuli = {{ path = "{(ROOT / "crates" / "liuli").as_posix()}", default-features = false }}',
-                f'liuli-widgets = {{ path = "{(ROOT / "crates" / "widgets").as_posix()}", default-features = false }}',
+                *dependencies,
                 "",
             ]),
             encoding="utf-8",
@@ -193,8 +198,9 @@ def test_tokens_compile_lint_and_diff() -> None:
                 "--manifest-path",
                 str(crate_dir / "Cargo.toml"),
                 "--target-dir",
-                str(ROOT / "target" / "tool-selftest"),
+                str(ROOT / "target/tool-selftest" if local_crates else d / "target"),
             ],
+            cwd=ROOT,
             check=True,
         )
 
