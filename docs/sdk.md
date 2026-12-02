@@ -382,6 +382,8 @@ loop {
 
 try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还尚待处理的消息或输入，在 DMA 完成后重试。WentBackwards 要求宿主修正时间。Build 表示提交失败，活动树和之前完成的帧仍可使用；模型可能已更新。读取 build_failure，按其中的页面、可用的控件键和资源类别修正模型，再调用 commit_view。重复业务消息可能重复执行它的副作用。AppSession::recover 可在桌面执行同样的修复和像素校验。
 
+启用 `inspector` 的宿主可用 `Engine::try_dispatch_with_receipt` 获取原始输入的录制标记。即使绘制失败，引擎仍会标记已经通知应用或保留了交互状态的输入。
+
 导航示例在 liuli-alarms/src/lib.rs。Navigator 以 const 容量保存携带参数的页面枚举。确认框关闭后才处理页面返回。离开列表前保存条目键、偏移和焦点，返回时通过 page_restore 提供这些值。运行 workflow 测试可检查整条路径。
 
 一页有多个滚动容器时，通过 `page_restore(model, page).scroll_key` 指定要随页保存和恢复的容器。方向键将焦点移入嵌套视口时，发生移动的每一层都会触发一次 `on_scroll`，本次输入的模型更新合并为一次视图提交。

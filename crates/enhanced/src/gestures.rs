@@ -4,13 +4,13 @@ use liuli_core::{
     node::NodeId,
 };
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Eq, PartialEq)]
 struct Contact {
     id: PointerId,
     origin: Point,
     pos: Point,
 }
-#[derive(Default)]
+#[derive(Clone, Default, Eq, PartialEq)]
 pub struct TouchPair {
     owner: Option<NodeId>,
     first: Option<Contact>,

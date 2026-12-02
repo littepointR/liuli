@@ -202,13 +202,15 @@ trait PreviewSession {
         now: InstantMs,
         owner: Option<Key>,
         input: TextInput<'_>,
-    ) -> Result<bool, String>;
+        trace: &mut Trace,
+    ) -> Result<(), String>;
     fn frame_report(&self, id: u64) -> Option<&str>;
     fn step(
         &mut self,
         now: InstantMs,
         input: Option<RawInput>,
         verify: bool,
+        trace: Option<&mut Trace>,
     ) -> Result<&FrameSnapshot, String>;
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup;
     fn png_for_frame(&self, id: Option<u64>) -> Result<(u64, &[u8]), FrameLookupError>;
@@ -238,10 +240,11 @@ impl PreviewSession for SimSession<'_> {
         now: InstantMs,
         owner: Option<Key>,
         input: TextInput<'_>,
-    ) -> Result<bool, String> {
+        trace: &mut Trace,
+    ) -> Result<(), String> {
         match self {
-            SimSession::Settings(s) => s.text_for(now, owner, input, false),
-            SimSession::Terminal(s) => s.text_for(now, owner, input, false),
+            SimSession::Settings(s) => s.text_for(now, owner, input, false, Some(trace)),
+            SimSession::Terminal(s) => s.text_for(now, owner, input, false, Some(trace)),
         }
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
@@ -261,8 +264,12 @@ impl PreviewSession for SimSession<'_> {
         now: InstantMs,
         input: Option<RawInput>,
         verify: bool,
+        trace: Option<&mut Trace>,
     ) -> Result<&FrameSnapshot, String> {
-        self.step(now, input, verify)
+        match self {
+            SimSession::Settings(s) => s.step_recorded(now, input, verify, trace),
+            SimSession::Terminal(s) => s.step_recorded(now, input, verify, trace),
+        }
     }
     fn png_for_frame(&self, id: Option<u64>) -> Result<(u64, &[u8]), FrameLookupError> {
         self.png_for_frame(id)
@@ -295,8 +302,9 @@ impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '
         now: InstantMs,
         owner: Option<Key>,
         input: TextInput<'_>,
-    ) -> Result<bool, String> {
-        self.text_for(now, owner, input, false)
+        trace: &mut Trace,
+    ) -> Result<(), String> {
+        self.text_for(now, owner, input, false, Some(trace))
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
         self.engine().style_source(key)
@@ -309,8 +317,9 @@ impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '
         now: InstantMs,
         input: Option<RawInput>,
         verify: bool,
+        trace: Option<&mut Trace>,
     ) -> Result<&FrameSnapshot, String> {
-        self.step(now, input, verify)
+        self.step_recorded(now, input, verify, trace)
     }
     fn png_for_frame(&self, id: Option<u64>) -> Result<(u64, &[u8]), FrameLookupError> {
         self.png_for_frame(id)
@@ -879,12 +888,8 @@ fn handle_connection(
         }
         ("POST", "/tick") => {
             let now = clock.sample_wall(Instant::now());
-            let prev_frame = session.snapshot().frame_id;
-            if let Err(err) = session.step(now, None, false) {
+            if let Err(err) = session.step(now, None, false, Some(trace)) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
-            }
-            if session.snapshot().frame_id != prev_frame {
-                trace.record_tick(now);
             }
             let json = session.state_json(clock.is_paused(), clock.rate());
             write_http(
@@ -921,7 +926,7 @@ fn handle_connection(
                     );
                 }
             };
-            if let Err(err) = preview_text(session, trace, now, owner, input) {
+            if let Err(err) = session.text(now, owner, input, trace) {
                 return write_http(stream, "400 Bad Request", "text/plain", &[], err.as_bytes());
             }
             let json = session.state_json(clock.is_paused(), clock.rate());
@@ -1008,22 +1013,6 @@ fn ime_query(query: &str) -> Result<(&str, Option<Key>), &'static str> {
     Ok((op, owner))
 }
 
-fn preview_text(
-    session: &mut impl PreviewSession,
-    trace: &mut Trace,
-    now: InstantMs,
-    owner: Option<Key>,
-    input: TextInput<'_>,
-) -> Result<(), String> {
-    let frame = session.snapshot().frame_id;
-    if session.text(now, owner, input)? {
-        trace.record_text(now, input);
-    } else if session.snapshot().frame_id != frame {
-        trace.record_tick(now);
-    }
-    Ok(())
-}
-
 fn preview_input(
     session: &mut impl PreviewSession,
     trace: &mut Trace,
@@ -1041,12 +1030,11 @@ fn preview_input(
         (_, None) => false,
     };
     if owner.is_some() && !same_editor {
-        preview_text(session, trace, now, owner, TextInput::Cancel)?;
+        session.text(now, owner, TextInput::Cancel, trace)?;
     }
-    trace.record_raw(now, input);
-    session.step(now, Some(input), false)?;
+    session.step(now, Some(input), false, Some(trace))?;
     if same_editor {
-        preview_text(session, trace, now, owner, TextInput::Cancel)?;
+        session.text(now, owner, TextInput::Cancel, trace)?;
     }
     Ok(())
 }
@@ -1113,7 +1101,7 @@ fn handle_clock_op(
         Some("pause") => {
             clock.pause(wall);
             trace.record_tick(clock.now());
-            session.step(clock.now(), None, false)?;
+            session.step(clock.now(), None, false, None)?;
             Ok(())
         }
         Some("resume") => {
@@ -1127,14 +1115,14 @@ fn handle_clock_op(
             }
             let target = clock.step_ms(delta, wall);
             trace.record_tick(target);
-            session.step(target, None, false)?;
+            session.step(target, None, false, None)?;
             Ok(())
         }
         Some("next_deadline") => {
             let wakeup = session.next_wakeup(clock.now());
             let target = clock.jump_next_deadline(wakeup, wall);
             trace.record_tick(target);
-            session.step(target, None, false)?;
+            session.step(target, None, false, None)?;
             Ok(())
         }
         Some("rate") => {

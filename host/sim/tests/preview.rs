@@ -689,3 +689,246 @@ fn preview_composition_press_preserves_its_editor_and_trace_order() {
         ]
     );
 }
+
+#[test]
+fn preview_records_delivered_text_through_paint_failure_and_replays_the_frame() {
+    use liuli::prelude::*;
+    use liuli::text::misc_fixed::MEDIUM_6X10;
+    use liuli_sim::{
+        session::AppSession,
+        trace::{OwnedTextOp, replay_trace},
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8},
+    };
+
+    #[derive(Default)]
+    struct Model {
+        value: String,
+        activations: usize,
+        suspend_editor: bool,
+        preedit: String,
+        received: Vec<OwnedTextOp>,
+        fail_paint: Arc<AtomicBool>,
+        timer_mode: Arc<AtomicU8>,
+    }
+    struct Editor;
+    impl App for Editor {
+        type Model = Model;
+        type Msg = ();
+        fn view(m: &Model) -> impl Scene {
+            layout(Key(1), NodeProps::new(), |ui| {
+                ui.row(Key(5), NodeProps::new(), |row| {
+                    for key in [Key(2), Key(3)] {
+                        row.button(
+                            key,
+                            NodeProps::new()
+                                .size(Length::Px(18), Length::Px(12))
+                                .focusable(true)
+                                .clickable(true),
+                        )?;
+                    }
+                    Ok(())
+                })?;
+                ui.custom(
+                    Key(4),
+                    NodeProps::new().size(Length::Px(48), Length::Px(12)),
+                )?;
+                ui.set_custom_rev(
+                    Key(4),
+                    ((m.received.len() + m.activations) * 2) as u32 + u32::from(m.suspend_editor),
+                )
+            })
+        }
+        fn on_action(_: &Model, action: UiAction) -> Option<()> {
+            matches!(action.kind, ActionKind::Activate).then_some(())
+        }
+        fn update(m: &mut Model, _: (), _: InstantMs) -> Change {
+            m.activations += 1;
+            Change::View
+        }
+        fn accepts_text(m: &Model, key: Key) -> bool {
+            key == Key(2) && !m.suspend_editor
+        }
+        fn on_timer(m: &mut Model, _: InstantMs) -> Change {
+            let mode = m.timer_mode.swap(0, Ordering::Relaxed);
+            if mode != 0 {
+                m.suspend_editor = !m.suspend_editor;
+            }
+            if mode == 1 {
+                Change::View
+            } else {
+                Change::Unchanged
+            }
+        }
+        fn update_text(m: &mut Model, _: Key, op: TextInput<'_>, _: InstantMs) -> Option<Change> {
+            m.received.push(OwnedTextOp::from_input(op));
+            match op {
+                TextInput::Compose(s) => m.preedit = s.into(),
+                TextInput::Commit(s) => {
+                    m.value.push_str(s);
+                    m.preedit.clear();
+                }
+                TextInput::Cancel => m.preedit.clear(),
+                _ => {}
+            }
+            Some(Change::View)
+        }
+        fn paint_model(
+            m: &Model,
+            key: Key,
+            _: &StoredProps,
+            c: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(4) {
+                if m.fail_paint.load(Ordering::Relaxed) {
+                    return Err(BuildError::InvalidRange);
+                }
+                let text = if m.preedit.is_empty() {
+                    &m.value
+                } else {
+                    &m.preedit
+                };
+                c.text(
+                    Rect::new(0, 0, 48, 12),
+                    text,
+                    Rgb565::new(31, 63, 31),
+                    FontId(0),
+                    TextAlign::Start,
+                )?;
+            }
+            Ok(())
+        }
+    }
+    let size = Size::new(48, 24);
+    let server = PreviewServer::bind(0).unwrap();
+    let addr = server.addr();
+    let stop = server.stop_handle();
+    let model = Model::default();
+    let fail_paint = model.fail_paint.clone();
+    let timer_mode = model.timer_mode.clone();
+    let handle = thread::spawn(move || {
+        let mut storage = Box::new(Storage::new());
+        let mut app = AppSession::<Editor>::new(
+            &mut storage,
+            model,
+            FontSet::single(MEDIUM_6X10),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        server.serve_app(&mut app).unwrap();
+        let m = app.engine().model();
+        (
+            m.received.clone(),
+            m.value.clone(),
+            m.activations,
+            app.screen().words().to_vec(),
+        )
+    });
+    let post = |path: &str, body: &str, status: &str| {
+        let (head, data) = post_form(addr, path, body);
+        assert!(head.starts_with(status), "{path}: {head} {data}");
+    };
+    let get = |path| {
+        http_request(
+            addr,
+            &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        )
+        .1
+    };
+    let ok = "HTTP/1.1 200";
+    let bad = "HTTP/1.1 400";
+    post("/input", "kind=down&v=1&x=23&y=3", ok);
+    post("/input", "kind=up&v=1&x=23&y=3", ok);
+    post("/text?op=commit", "no editor", bad);
+    post("/input", "kind=down&v=1&x=3&y=3", ok);
+    post("/input", "kind=up&v=1&x=3&y=3", ok);
+    post("/text?op=commit&owner=3", "stale", ok);
+    let trace_tail = || {
+        String::from_utf8(get("/trace"))
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap()
+            .split_once(' ')
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    assert!(
+        String::from_utf8(get("/state"))
+            .unwrap()
+            .contains("\"focus\":2")
+    );
+    // Revoking a text target can leave the visible view unchanged.
+    timer_mode.store(2, Ordering::Relaxed);
+    post("/text?op=commit&owner=2", "owner left during advance", ok);
+    assert_eq!(trace_tail(), "tick");
+    timer_mode.store(1, Ordering::Relaxed);
+    post("/tick", "", ok);
+    for (path, body) in [
+        ("/text?op=commit&owner=2", "rejected before delivery"),
+        ("/input", "kind=activate"),
+    ] {
+        timer_mode.store(1, Ordering::Relaxed);
+        fail_paint.store(true, Ordering::Relaxed);
+        post(path, body, bad);
+        assert_eq!(trace_tail(), "tick", "only the timer ran for {path}");
+        fail_paint.store(false, Ordering::Relaxed);
+        timer_mode.store(1, Ordering::Relaxed);
+        post("/tick", "", ok);
+    }
+    // An accepted button activation can also precede a paint failure.
+    fail_paint.store(true, Ordering::Relaxed);
+    post("/input", "kind=activate", bad);
+    assert_eq!(trace_tail(), "kind=activate");
+    let before_rejected = get("/trace");
+    post("/input", "kind=down&v=1&x=23&y=3", bad);
+    assert_eq!(get("/trace"), before_rejected);
+    fail_paint.store(false, Ordering::Relaxed);
+    post("/tick", "", ok);
+    for (op, value) in [
+        ("compose", "a中"),
+        ("cancel", ""),
+        ("compose", "b輸"),
+        ("commit", "é🙂"),
+    ] {
+        let before = get("/frame.png");
+        fail_paint.store(true, Ordering::Relaxed);
+        post(&format!("/text?op={op}&owner=2"), value, bad);
+        post("/tick", "", bad);
+        assert_eq!(get("/frame.png"), before);
+        fail_paint.store(false, Ordering::Relaxed);
+        post("/tick", "", ok);
+        assert_ne!(get("/frame.png"), before, "recover {op}");
+    }
+    let trace = String::from_utf8(get("/trace")).unwrap();
+    stop.store(true, Ordering::Relaxed);
+    let (received, value, activations, pixels) = handle.join().unwrap();
+    let expected = [
+        OwnedTextOp::Compose("a中".into()),
+        OwnedTextOp::Cancel,
+        OwnedTextOp::Compose("b輸".into()),
+        OwnedTextOp::Commit("é🙂".into()),
+    ];
+    assert_eq!(received, expected);
+    assert_eq!(value, "é🙂");
+    let mut storage = Box::new(Storage::new());
+    let mut replay = AppSession::<Editor>::new(
+        &mut storage,
+        Model::default(),
+        FontSet::single(MEDIUM_6X10),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    replay_trace(&mut replay, &trace).unwrap();
+    assert_eq!(replay.engine().model().received, expected);
+    assert_eq!(replay.engine().model().value, value);
+    assert_eq!(replay.engine().model().activations, activations);
+    assert_eq!(replay.screen().words(), pixels);
+}

@@ -134,6 +134,13 @@ fn pointer_message<A: App>(
     }
 }
 
+#[cfg(all(feature = "inspector", not(target_os = "none")))]
+#[derive(Default)]
+struct InputReceipt {
+    primary: bool,
+    recognizer: bool,
+}
+
 struct FastPathTx {
     notified: bool,
     focus: FocusState,
@@ -214,6 +221,8 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
         (liuli_core::capacity::SCROLL || liuli_core::capacity::MAX_ANIMATIONS > 0) as usize],
     scroll: crate::scroll::TouchScroll,
     pending_unbound_scroll: ScrollDeltaLog,
+    #[cfg(all(feature = "inspector", not(target_os = "none")))]
+    input_receipt: InputReceipt,
     last_build_error: Option<BuildError>,
     build_key: Option<Key>,
     #[cfg(liuli_metrics)]
@@ -377,6 +386,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             band_height: DEFAULT_BAND_HEIGHT as u32,
             view_pending: false,
             pending_unbound_scroll: ScrollDeltaLog::new(),
+            #[cfg(all(feature = "inspector", not(target_os = "none")))]
+            input_receipt: InputReceipt::default(),
             timer_pending_after_dma: false,
             last_build_error: None,
             build_key: None,
@@ -1847,6 +1858,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     }
 
     fn recover_input_frame(&mut self, tx: &FastPathTx) {
+        #[cfg(all(feature = "inspector", not(target_os = "none")))]
+        {
+            self.input_receipt.primary = tx.notified;
+        }
         if tx.notified {
             // The application owns the delivered input, even if neither paint succeeded.
             self.view_pending = true;
@@ -2041,6 +2056,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 rebuild |= A::update(&mut self.model, msg, now) == Change::View;
             }
         }
+        #[cfg(all(feature = "inspector", not(target_os = "none")))]
+        {
+            self.input_receipt.primary = tx.notified || new_off != prev_off;
+        }
         if rebuild || self.view_pending {
             self.commit_input_view(&tx, now, new_off != prev_off)?;
         } else if new_off != prev_off {
@@ -2114,6 +2133,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         Ok(true)
     }
 
+    /// Dispatch a raw input and report whether a trace should retain the event.
+    /// Successful calls retain even an unhandled input. On an error the flag is true
+    /// when the application observed the input or the engine retained its interaction.
+    #[cfg(all(feature = "inspector", not(target_os = "none")))]
+    pub fn try_dispatch_with_receipt(
+        &mut self,
+        input: RawInput,
+        now: InstantMs,
+        dma_busy: bool,
+    ) -> (Result<bool, TransactionError<RawInput>>, bool) {
+        self.input_receipt = InputReceipt::default();
+        let result = self.try_dispatch(input, now, dma_busy);
+        let record = result.is_ok() || self.input_receipt.primary || self.input_receipt.recognizer;
+        (result, record)
+    }
+
     // Let fixed-input firmware callers discard unused device routes at link time.
     #[cfg_attr(target_os = "none", inline(always))]
     #[cfg_attr(not(target_os = "none"), inline)]
@@ -2157,6 +2192,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if let RawInput::PointerWheel { pos, delta } = input {
             return self.dispatch_wheel(pos, delta, now);
         }
+        #[cfg(all(
+            feature = "inspector",
+            not(target_os = "none"),
+            feature = "multitouch",
+            liuli_pointer
+        ))]
+        let previous_pair = self.pair.clone();
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         let cancelled_gesture = if input == RawInput::CancelAll {
             let event = self.pair.cancel();
@@ -2189,6 +2231,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             match self.pair.feed(input, owner) {
                 Delivery::Pass => {}
                 Delivery::Consume => {
+                    #[cfg(all(feature = "inspector", not(target_os = "none")))]
+                    {
+                        self.input_receipt.recognizer = true;
+                    }
                     if self.pair.has_second_contact() && self.storage.pointer.active_id().is_some()
                     {
                         self.take_over_for_pair(now, None)?;
@@ -2196,6 +2242,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     return Ok(true);
                 }
                 Delivery::Gesture(id, gesture) => {
+                    #[cfg(all(feature = "inspector", not(target_os = "none")))]
+                    {
+                        self.input_receipt.recognizer = true;
+                    }
                     let key = self.storage.trees[active_t_idx].nodes[id.slot() as usize].key;
                     if gesture.phase == liuli_core::input::GesturePhase::Begin {
                         return self.take_over_for_pair(now, Some((key, gesture)));
@@ -2210,6 +2260,17 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     return Ok(true);
                 }
             }
+        }
+        // A single contact can still be tracked by the transform recognizer when
+        // it passes the event on to primary routing and that transaction rolls back.
+        #[cfg(all(
+            feature = "inspector",
+            not(target_os = "none"),
+            feature = "multitouch",
+            liuli_pointer
+        ))]
+        {
+            self.input_receipt.recognizer = self.pair != previous_pair;
         }
         let mut tx = self.capture_fast_path_tx();
         let saved_pointer = tx.pointer;
@@ -2642,6 +2703,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 );
                 had_local_damage = true;
             }
+        }
+        // A failed view may still retain input even when it only changed focus,
+        // a key hold or pointer capture. An actual rollback overrides this receipt.
+        #[cfg(all(feature = "inspector", not(target_os = "none")))]
+        {
+            self.input_receipt.primary = tx.notified
+                || had_local_damage
+                || tx.focus != self.storage.focus
+                || tx.pointer != *self.storage.pointer_state()
+                || tx.repeat != *self.storage.repeat_state();
         }
         if rebuild || self.view_pending {
             self.sync_toggle_anim_rects(active_t_idx);

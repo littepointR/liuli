@@ -37,6 +37,7 @@ static GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&PRESS);
 struct Model {
     child: Child,
     child_held: bool,
+    transform: bool,
     consume_scroll: bool,
     change: Change,
     fail_paint: Cell<bool>,
@@ -143,8 +144,8 @@ impl<const NESTED: bool> App for ScrollApp<NESTED> {
         model.events.push(Event::Scroll(update));
         model.change
     }
-    fn accepts_transform(_: &Model, key: Key) -> bool {
-        key == VIEWPORT
+    fn accepts_transform(model: &Model, key: Key) -> bool {
+        model.transform && key == VIEWPORT
     }
     fn on_transform(_: &Model, _: Key, gesture: TransformGesture) -> Option<Event> {
         Some(Event::Transform(gesture.phase))
@@ -180,6 +181,7 @@ fn engine<const NESTED: bool>(
             bound,
             child: Child::Button,
             child_held: false,
+            transform: true,
             consume_scroll: false,
             controller: ScrollPhysics::ZERO,
             fail_paint: Cell::new(false),
@@ -674,4 +676,79 @@ fn ordinary_scroll_finishes_at_its_observed_offset_while_the_frame_is_pending() 
         }
         assert_eq!(e.model().events, expected);
     }
+}
+
+#[cfg(feature = "inspector")]
+#[test]
+fn raw_trace_receipts_distinguish_preflight_rollback_and_delivered_input() {
+    let error = Err(TransactionError::Build(BuildError::InvalidRange));
+    for (child, pending, keep) in [
+        (Child::Button, true, false),
+        (Child::Button, false, false),
+        (Child::Tap, false, true),
+    ] {
+        let mut storage = Storage::new();
+        let mut e = engine::<true>(&mut storage, Change::View, true);
+        e.try_with_model(|m| {
+            m.child = child;
+            m.transform = false;
+        })
+        .unwrap();
+        e.commit_view(InstantMs(1)).unwrap();
+        let stray = RawInput::PointerUp {
+            id: PointerId(99),
+            pos: Point::new(50, 50),
+        };
+        assert_eq!(
+            e.try_dispatch_with_receipt(stray, InstantMs(1), false),
+            (Ok(false), true)
+        );
+        e.model().fail_paint.set(true);
+        if pending {
+            assert!(e.commit_view(InstantMs(2)).is_err());
+        }
+        assert_eq!(
+            e.try_dispatch_with_receipt(DOWN, InstantMs(3), false),
+            (error, keep)
+        );
+        assert_eq!(e.pointer().active_id().is_some(), keep);
+        assert_eq!(e.model().child_held, keep);
+        if pending {
+            assert_eq!(
+                e.try_dispatch_with_receipt(stray, InstantMs(4), false),
+                (error, false)
+            );
+        }
+        assert_eq!(
+            e.try_dispatch_with_receipt(DOWN, InstantMs(5), true),
+            (Err(TransactionError::Busy(DOWN)), false)
+        );
+        assert_eq!(
+            e.try_dispatch_with_receipt(DOWN, InstantMs(0), false),
+            (Err(TransactionError::WentBackwards), false)
+        );
+    }
+}
+
+#[cfg(all(feature = "inspector", feature = "multitouch"))]
+#[test]
+fn failed_first_contact_is_recorded_when_the_transform_recognizer_keeps_it() {
+    let mut storage = Storage::new();
+    let mut e = engine::<true>(&mut storage, Change::View, true);
+    e.model().fail_paint.set(true);
+    assert_eq!(
+        e.try_dispatch_with_receipt(DOWN, InstantMs(1), false),
+        (Err(TransactionError::Build(BuildError::InvalidRange)), true)
+    );
+    assert!(e.pointer().active_id().is_none());
+    e.model().fail_paint.set(false);
+    e.handle_input(
+        RawInput::PointerDown {
+            id: PointerId(2),
+            pos: Point::new(30, 20),
+        },
+        InstantMs(2),
+    )
+    .unwrap();
+    assert_eq!(e.model().events, [Event::Transform(GesturePhase::Begin)]);
 }

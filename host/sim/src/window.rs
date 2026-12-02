@@ -1338,8 +1338,13 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                         if action == WindowAction::FocusLostReset
                             && session.engine().text_target().is_some()
                         {
-                            trace.record_text(now, TextInput::Cancel);
-                            session.text(now, TextInput::Cancel, false)?;
+                            session.text_for(
+                                now,
+                                None,
+                                TextInput::Cancel,
+                                false,
+                                Some(&mut trace),
+                            )?;
                             refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                             needs_redraw = true;
                         }
@@ -1382,9 +1387,8 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                         if clock.is_paused() {
                             now = clock.step_ms(16, wall_now);
                             let prev_frame = session.snapshot().frame_id;
-                            session.step(now, None, false)?;
+                            session.step_recorded(now, None, false, Some(&mut trace))?;
                             if session.snapshot().frame_id != prev_frame {
-                                trace.record_tick(now);
                                 refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                             }
                             needs_redraw = true;
@@ -1431,24 +1435,21 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                             needs_redraw = true;
                         }
                         if let Some(input) = ev {
-                            trace.record_raw(now, input);
-                            session.step(now, Some(input), false)?;
+                            session.step_recorded(now, Some(input), false, Some(&mut trace))?;
                             refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                             needs_redraw = true;
                         }
                     }
                     WindowAction::Input(input) => {
-                        trace.record_raw(now, input);
-                        session.step(now, Some(input), false)?;
+                        session.step_recorded(now, Some(input), false, Some(&mut trace))?;
                         refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
                         needs_redraw = true;
                     }
                     WindowAction::TextCompose(s) => {
                         if session.engine().text_target().is_some() {
                             let ti = TextInput::Compose(&s);
-                            match session.text(now, ti, false) {
+                            match session.text_for(now, None, ti, false, Some(&mut trace)) {
                                 Ok(_) => {
-                                    trace.record_text(now, ti);
                                     refresh_overlays(
                                         session,
                                         &mut dirty_overlay,
@@ -1464,9 +1465,8 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                     WindowAction::TextCommit(s) => {
                         if session.engine().text_target().is_some() {
                             let ti = TextInput::Commit(&s);
-                            match session.text(now, ti, false) {
+                            match session.text_for(now, None, ti, false, Some(&mut trace)) {
                                 Ok(_) => {
-                                    trace.record_text(now, ti);
                                     refresh_overlays(
                                         session,
                                         &mut dirty_overlay,
@@ -1487,9 +1487,8 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                                 TextKey::Left => TextInput::Left,
                                 TextKey::Right => TextInput::Right,
                             };
-                            match session.text(now, ti, false) {
+                            match session.text_for(now, None, ti, false, Some(&mut trace)) {
                                 Ok(_) => {
-                                    trace.record_text(now, ti);
                                     refresh_overlays(
                                         session,
                                         &mut dirty_overlay,
@@ -1514,8 +1513,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
             needs_redraw = true;
         }
         if let Some(input) = b1_ev {
-            trace.record_raw(now, input);
-            session.step(now, Some(input), false)?;
+            session.step_recorded(now, Some(input), false, Some(&mut trace))?;
             refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
             needs_redraw = true;
         }
@@ -1525,9 +1523,8 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
         }
 
         let prev_frame = session.snapshot().frame_id;
-        session.step(now, None, false)?;
+        session.step_recorded(now, None, false, Some(&mut trace))?;
         if session.snapshot().frame_id != prev_frame {
-            trace.record_tick(now);
             refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
             needs_redraw = true;
         }

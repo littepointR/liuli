@@ -1,4 +1,5 @@
 use crate::screen::{MemoryScreen, render_reference_fullscreen_with_provider};
+use crate::trace::Trace;
 use liuli::core::layout::TextMeasurer;
 use liuli::prelude::*;
 use liuli::text::FontProvider;
@@ -431,6 +432,52 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         input: Option<RawInput>,
         verify_ref: bool,
     ) -> Result<&FrameSnapshot, String> {
+        self.step_recorded(now, input, verify_ref, None)
+    }
+
+    fn advance_recorded(
+        &mut self,
+        now: InstantMs,
+        trace: Option<&mut Trace>,
+    ) -> Result<bool, String> {
+        let result = self.engine.try_advance(now, false);
+        // Timer callbacks have run by the time advance reports a build failure.
+        if matches!(result, Err(TransactionError::Build(_)))
+            && let Some(trace) = trace
+        {
+            trace.record_tick(now);
+        }
+        result.map_err(|e| format!("advance: {e:?}, view={:?}", self.engine.build_failure()))
+    }
+
+    fn dispatch_recorded(
+        &mut self,
+        now: InstantMs,
+        input: RawInput,
+        advanced: bool,
+        trace: Option<&mut Trace>,
+    ) -> Result<(), String> {
+        let (result, record) = self.engine.try_dispatch_with_receipt(input, now, false);
+        if let Some(trace) = trace {
+            if record {
+                trace.record_raw(now, input);
+            } else if advanced {
+                trace.record_tick(now);
+            }
+        }
+        result
+            .map(|_| ())
+            .map_err(|e| format!("dispatch: {e:?}, view={:?}", self.engine.build_failure()))
+    }
+
+    pub(crate) fn step_recorded(
+        &mut self,
+        now: InstantMs,
+        input: Option<RawInput>,
+        verify_ref: bool,
+        mut trace: Option<&mut Trace>,
+    ) -> Result<&FrameSnapshot, String> {
+        let frame = self.snapshot.frame_id;
         self.trigger = match input {
             None => "timer".into(),
             Some(event) => {
@@ -459,23 +506,39 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
             }
         };
         let step_t0 = std::time::Instant::now();
-        let mut input = input;
-        if let Some(cancel) = input.filter(|event| event.is_cancel()) {
-            self.engine
-                .try_dispatch(cancel, now, false)
-                .map_err(|e| format!("cancel: {e:?}, view={:?}", self.engine.build_failure()))?;
-            input = None;
-        }
-        self.engine
-            .try_advance(now, false)
-            .map_err(|e| format!("advance: {e:?}, view={:?}", self.engine.build_failure()))?;
-        if let Some(input) = input {
-            self.engine
-                .try_dispatch(input, now, false)
-                .map_err(|e| format!("dispatch: {e:?}, view={:?}", self.engine.build_failure()))?;
+        let mut timer_changed = false;
+        match input {
+            Some(cancel) if cancel.is_cancel() => {
+                self.dispatch_recorded(now, cancel, false, trace.as_deref_mut())?;
+                // Replaying a cancellation advances the timer after dispatch.
+                self.advance_recorded(now, None)?;
+            }
+            Some(event) => {
+                let advanced = self.advance_recorded(now, trace.as_deref_mut())?;
+                self.dispatch_recorded(now, event, advanced, trace.as_deref_mut())?;
+            }
+            None => {
+                timer_changed = self.advance_recorded(now, trace.as_deref_mut())?;
+                if self.engine.view_pending() && !self.engine.is_dma_busy() {
+                    let result = self.engine.commit_view(now);
+                    if result.is_err()
+                        && let Some(log) = trace.as_deref_mut()
+                    {
+                        log.record_tick(now);
+                    }
+                    result.map_err(|e| format!("recover view: {e:?}"))?;
+                }
+            }
         }
         self.pending_step_us = step_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
-        self.present_and_record(now, verify_ref)?;
+        let presentation = self.present_and_record(now, verify_ref);
+        if input.is_none()
+            && (timer_changed || self.snapshot.frame_id != frame)
+            && let Some(trace) = trace
+        {
+            trace.record_tick(now);
+        }
+        presentation?;
         Ok(&self.snapshot)
     }
     pub fn text(
@@ -484,7 +547,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         input: TextInput<'_>,
         verify: bool,
     ) -> Result<&FrameSnapshot, String> {
-        self.text_for(now, None, input, verify)?;
+        self.text_for(now, None, input, verify, None)?;
         Ok(&self.snapshot)
     }
     pub(crate) fn text_for(
@@ -493,29 +556,49 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         owner: Option<Key>,
         input: TextInput<'_>,
         verify: bool,
-    ) -> Result<bool, String> {
+        mut trace: Option<&mut Trace>,
+    ) -> Result<(), String> {
+        let frame = self.snapshot.frame_id;
         let target = self.engine.text_target();
         if owner.is_some() && owner != target {
-            return Ok(false);
+            return Ok(());
         }
         self.trigger = format!("text {input:?} focus={target:?}");
         let step_t0 = std::time::Instant::now();
-        self.engine
-            .try_advance(now, false)
-            .map_err(|e| format!("advance: {e:?}"))?;
-        // A timer may have moved focus during advance.
-        let deliver = owner.is_none() || self.engine.text_target() == owner;
-        if deliver
-            && !self
-                .engine
-                .try_text(input, now)
-                .map_err(|e| format!("text: {e:?}, view={:?}", self.engine.build_failure()))?
-        {
-            return Err("no focused text field".into());
+        let advanced = self.advance_recorded(now, trace.as_deref_mut())?;
+        // A timer may revoke an editor even if the visible view stayed the same.
+        let current = self.engine.text_target();
+        let timer_changed = advanced || target != current;
+        let result = if owner.is_none() || current == owner {
+            self.engine.try_text(input, now)
+        } else {
+            Ok(false)
+        };
+        // try_text checks the clock, DMA and focus before calling update_text.
+        // Its Build error happens after the editor received the input.
+        let delivered = matches!(result, Ok(true) | Err(TransactionError::Build(_)));
+        if let Some(log) = trace.as_deref_mut() {
+            if delivered {
+                log.record_text(now, input);
+            } else if timer_changed {
+                log.record_tick(now);
+            }
         }
+        let accepted =
+            result.map_err(|e| format!("text: {e:?}, view={:?}", self.engine.build_failure()))?;
         self.pending_step_us = step_t0.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
         self.present_and_record(now, verify)?;
-        Ok(deliver)
+        if !accepted
+            && !timer_changed
+            && self.snapshot.frame_id != frame
+            && let Some(log) = trace
+        {
+            log.record_tick(now);
+        }
+        if !accepted && owner.is_none() {
+            return Err("no focused text field".into());
+        }
+        Ok(())
     }
     pub fn resize(
         &mut self,
