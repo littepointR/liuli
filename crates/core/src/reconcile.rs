@@ -458,6 +458,8 @@ fn reconcile_prepare<M: TextMeasurer>(
         let old_cache = active.text_cache(usize::from(old_slot));
         let op = &old.props;
         let np = &node.props;
+        let old_behavior = crate::part_style::effective_behavior(op, &old_part);
+        let new_behavior = crate::part_style::effective_behavior(np, &new_part);
         let structural_changed = op.width_len() != np.width_len()
             || (cfg!(feature = "controlled-scroll") && old.scroll_y != node.scroll_y)
             || op.height_len() != np.height_len()
@@ -518,8 +520,7 @@ fn reconcile_prepare<M: TextMeasurer>(
             }
             || button_part_measure
             || (matches!(node.kind, NodeKind::Custom | NodeKind::CustomContainer)
-                && (crate::part_style::effective_behavior(op, &old_part)
-                    != crate::part_style::effective_behavior(np, &new_part)
+                && (old_behavior != new_behavior
                     || (node.kind == NodeKind::Custom
                         && part_changed
                         && old_part.metrics() != new_part.metrics())))
@@ -744,8 +745,13 @@ fn reconcile_prepare<M: TextMeasurer>(
         let anim_easing = np.anim_easing();
         let focus_lost = focused_slot == Some(old_slot as u16)
             && (!candidate.is_effectively_enabled_and_visible(c_idx as u16) || !np.focusable());
+        let pointer_handler = |behavior: Option<&crate::part_style::WidgetBehavior>| {
+            behavior.and_then(|b| b.on_pointer).map(|f| f as usize)
+        };
         let cap_lost = captured_slot == Some(old_slot as u16)
             && (op.pointer_capture() != np.pointer_capture()
+                || (op.pointer_capture() != crate::input::PointerCaptureMode::None
+                    && pointer_handler(old_behavior) != pointer_handler(new_behavior))
                 || !candidate.is_effectively_enabled_and_visible(c_idx as u16));
 
         let focus_ink_changed = (op.focus_ring_raw & 0x7F) != (np.focus_ring_raw & 0x7F)

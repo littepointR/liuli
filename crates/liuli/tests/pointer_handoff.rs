@@ -20,15 +20,19 @@ static GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&BEHAVIO
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Event {
     Action(ActionKind),
+    Child(PointerPhase),
     Parent(PointerPhase),
     ReplaceChild,
 }
 
 struct Model {
     role: InputSpec,
+    geometry: Option<&'static WidgetGeometry>,
+    input_change: Change,
     child_held: bool,
     events: Vec<Event>,
     fail_next_build: Cell<bool>,
+    fail_paint: Cell<bool>,
 }
 
 struct Handoff;
@@ -40,8 +44,10 @@ impl App for Handoff {
     fn view(model: &Model) -> impl Scene {
         let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
         let mut child = fill.input(model.role);
-        if model.role != InputSpec::TRIGGER {
-            child = child.geometry(&GEOMETRY);
+        if model.role != InputSpec::TRIGGER
+            && let Some(geometry) = model.geometry
+        {
+            child = child.geometry(geometry);
         }
         let parent = if model.role == InputSpec::TAP {
             InputSpec::PAN_X
@@ -61,20 +67,37 @@ impl App for Handoff {
     }
 
     fn on_pointer(model: &Model, key: Key, event: PointerEvent) -> Option<Event> {
+        if key == CHILD {
+            return Some(Event::Child(event.phase));
+        }
         if key == PARENT && (event.phase != PointerPhase::Down || !model.child_held) {
             return Some(Event::Parent(event.phase));
         }
         None
     }
 
+    fn paint_model(
+        m: &Model,
+        _: Key,
+        _: &StoredProps,
+        _: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        if m.fail_paint.get() {
+            return Err(BuildError::InvalidRange);
+        }
+        Ok(())
+    }
+
     fn update(model: &mut Model, event: Event, _: InstantMs) -> Change {
         model.events.push(event);
         match event {
             Event::Action(ActionKind::SetValue(value)) => model.child_held = value != 0,
+            Event::Child(PointerPhase::Down) => model.child_held = true,
+            Event::Child(PointerPhase::Cancel | PointerPhase::Up) => model.child_held = false,
             Event::ReplaceChild => model.role = InputSpec::TRIGGER,
             _ => {}
         }
-        Change::View
+        model.input_change
     }
 }
 
@@ -83,9 +106,12 @@ fn engine(storage: &mut Storage, role: InputSpec) -> Engine<'_, 'static, Handoff
         storage,
         Model {
             role,
+            geometry: Some(&GEOMETRY),
+            input_change: Change::View,
             child_held: false,
             events: vec![],
             fail_next_build: Cell::new(false),
+            fail_paint: Cell::new(false),
         },
         FontSet::single(Lf4Font::from_bytes(FONT).unwrap()),
         Rect::new(0, 0, 100, 80),
@@ -198,5 +224,143 @@ fn recognized_swipe_and_hold_cancel_behavior_before_delivering_action() {
             ]
         );
         assert!(!engine.model().child_held);
+    }
+}
+
+#[test]
+fn same_key_and_role_keep_only_the_original_pointer_handler() {
+    static RESTYLED: WidgetBehavior = WidgetBehavior {
+        paint: Some(|_, _, _| Ok(PaintOverride::Default)),
+        ..BEHAVIOR
+    };
+    static REPLACED: WidgetBehavior = WidgetBehavior {
+        on_pointer: Some(|_, ev| {
+            Some(ActionKind::Adjust(i16::from(
+                ev.phase == PointerPhase::Down,
+            )))
+        }),
+        ..WidgetBehavior::EMPTY
+    };
+    static RESTYLED_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&RESTYLED);
+    static REPLACED_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&REPLACED);
+    let tap_up = RawInput::PointerUp {
+        id: ID,
+        pos: Point::new(10, 12),
+    };
+    for (role, original, replacement, keeps_contact) in [
+        (
+            InputSpec::TAP,
+            Some(&GEOMETRY),
+            Some(&RESTYLED_GEOMETRY),
+            true,
+        ),
+        (
+            InputSpec::TAP,
+            Some(&GEOMETRY),
+            Some(&REPLACED_GEOMETRY),
+            false,
+        ),
+        (InputSpec::TAP, Some(&GEOMETRY), None, false),
+        (InputSpec::PAN_X, Some(&GEOMETRY), None, false),
+        (InputSpec::POINTER_FREE, None, Some(&GEOMETRY), false),
+    ] {
+        let mut storage = Storage::new();
+        let mut engine = engine(&mut storage, role);
+        engine.try_with_model(|m| m.geometry = original).unwrap();
+        engine.commit_view(InstantMs(1)).unwrap();
+        engine.handle_input(DOWN, InstantMs(2)).unwrap();
+        engine.try_with_model(|m| m.geometry = replacement).unwrap();
+        engine.model().fail_next_build.set(true);
+        assert!(engine.commit_view(InstantMs(3)).is_err());
+        assert!(engine.model().child_held);
+        engine.commit_view(InstantMs(4)).unwrap();
+        assert_eq!(engine.model().child_held, keeps_contact);
+        engine.handle_input(tap_up, InstantMs(5)).unwrap();
+        let expected = if original.is_some() {
+            [
+                Event::Action(ActionKind::SetValue(1)),
+                Event::Action(ActionKind::SetValue(0)),
+            ]
+        } else {
+            [
+                Event::Child(PointerPhase::Down),
+                Event::Child(PointerPhase::Cancel),
+            ]
+        };
+        assert_eq!(engine.model().events, expected);
+        assert!(!engine.model().child_held);
+        engine.handle_input(DOWN, InstantMs(6)).unwrap();
+        engine.handle_input(tap_up, InstantMs(7)).unwrap();
+        let next = match replacement {
+            Some(g) if g == &REPLACED_GEOMETRY => [
+                Event::Action(ActionKind::Adjust(1)),
+                Event::Action(ActionKind::Adjust(0)),
+            ],
+            Some(_) => [
+                Event::Action(ActionKind::SetValue(1)),
+                Event::Action(ActionKind::SetValue(0)),
+            ],
+            None => [
+                Event::Child(PointerPhase::Down),
+                Event::Child(PointerPhase::Up),
+            ],
+        };
+        assert_eq!(engine.model().events[2..], next);
+    }
+}
+
+#[test]
+fn repaint_failure_keeps_the_handoff_already_delivered_to_the_model() {
+    for geometry in [None, Some(&GEOMETRY)] {
+        for change in [Change::Unchanged, Change::View] {
+            let mut storage = Storage::new();
+            let mut engine = engine(&mut storage, InputSpec::TAP);
+            engine
+                .try_with_model(|m| {
+                    m.geometry = geometry;
+                    m.input_change = change;
+                })
+                .unwrap();
+            engine.commit_view(InstantMs(0)).unwrap();
+            engine.handle_input(DOWN, InstantMs(1)).unwrap();
+            engine.model().fail_paint.set(true);
+            assert_eq!(
+                engine.handle_input(MOVE, InstantMs(2)),
+                Err(TransactionError::Build(BuildError::InvalidRange))
+            );
+            assert!(engine.view_pending());
+            let version = engine.scene_version();
+            let child = if geometry.is_some() {
+                [
+                    Event::Action(ActionKind::SetValue(1)),
+                    Event::Action(ActionKind::SetValue(0)),
+                ]
+            } else {
+                [
+                    Event::Child(PointerPhase::Down),
+                    Event::Child(PointerPhase::Cancel),
+                ]
+            };
+            assert_eq!(
+                engine.model().events,
+                [child[0], child[1], Event::Parent(PointerPhase::Down)]
+            );
+            assert!(engine.commit_view(InstantMs(3)).is_err());
+            assert_eq!(engine.scene_version(), version);
+            engine.model().fail_paint.set(false);
+            engine.commit_view(InstantMs(4)).unwrap();
+            assert!(engine.scene_version() > version);
+            assert!(!engine.view_pending());
+            engine.handle_input(UP, InstantMs(5)).unwrap();
+            assert_eq!(
+                engine.model().events,
+                [
+                    child[0],
+                    child[1],
+                    Event::Parent(PointerPhase::Down),
+                    Event::Parent(PointerPhase::Up)
+                ]
+            );
+        }
     }
 }

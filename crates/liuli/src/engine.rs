@@ -1849,6 +1849,15 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.storage.cand_damage.clear();
     }
 
+    fn recover_input_frame(&mut self, tx: FastPathTx, notified: bool) {
+        if notified {
+            // The application has observed this input. Retry the frame with its current owner.
+            self.view_pending = true;
+        } else {
+            self.rollback_fast_path(tx);
+        }
+    }
+
     pub fn text_target(&self) -> Option<Key> {
         let tree = self.active_tree();
         let slot = self.storage.focus.focused_slot(tree)?;
@@ -2394,6 +2403,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     .filter(|_| !cancel_with_action)
                     .and_then(|event| pointer_message::<A>(&self.model, cur_tree, event))
             });
+        let mut notified = pointer_ev.is_some() || message.is_some();
         // Focus may reveal more than one nested viewport in a single input transaction.
         let mut rebuild = self.scroll.take_pending_view() || grab_rebuild || cancel_rebuild;
         #[cfg(all(feature = "multitouch", liuli_pointer))]
@@ -2401,6 +2411,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             && let Some(node) = cur_tree.node_by_id(id)
             && let Some(msg) = A::on_transform(&self.model, node.key, event)
         {
+            notified = true;
             rebuild |= A::update(&mut self.model, msg, now) == Change::View;
         }
         let (scroll_slots, scroll_prevs) = tx.scroll_log.entries();
@@ -2418,6 +2429,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     node.content_height,
                 );
                 if let Some(msg) = A::on_scroll(&self.model, key, scroll_y) {
+                    notified = true;
                     rebuild |= A::update(&mut self.model, msg, now) == Change::View;
                 }
                 if A::NESTED_SCROLL && self.scroll.active_key() != Some(key) {
@@ -2507,12 +2519,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 had_local_damage = true;
             }
         }
-        if rebuild {
+        if rebuild || self.view_pending {
             self.sync_toggle_anim_rects(active_t_idx);
             if let Err(err) = self.commit_view_preserving_cand_damage(now) {
                 if had_local_damage {
                     if self.commit_commands(true, Some(now)).is_err() {
-                        self.rollback_fast_path(tx);
+                        self.recover_input_frame(tx, notified);
                     }
                     self.last_build_error = Some(err);
                 }
@@ -2521,31 +2533,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Ok(consumed);
         }
 
-        if self.view_pending {
-            match self.commit_view_inner(now) {
-                Ok(()) => {
-                    if had_local_damage {
-                        self.storage.damage.mark_full_screen(self.screen);
-                    }
-                    return Ok(consumed);
-                }
-                Err(commit_err) => {
-                    if had_local_damage {
-                        self.sync_toggle_anim_rects(active_t_idx);
-                        if self.commit_commands(true, Some(now)).is_err() {
-                            self.rollback_fast_path(tx);
-                        }
-                        self.last_build_error = Some(commit_err);
-                    }
-                    return Err(TransactionError::Build(commit_err));
-                }
-            }
-        }
-
         if had_local_damage {
             self.sync_toggle_anim_rects(active_t_idx);
             if let Err(err) = self.commit_commands(true, Some(now)) {
-                self.rollback_fast_path(tx);
+                self.recover_input_frame(tx, notified);
                 return Err(TransactionError::Build(err));
             }
         }

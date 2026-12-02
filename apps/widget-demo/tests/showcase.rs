@@ -2428,7 +2428,29 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
             app.step(InstantMs(now), Some(event), true).unwrap();
         }
         assert_eq!(app.engine().model().overview_chart_mode, 0);
-        tap_pos(&mut app, &mut now, link_point);
+        // A full host rebuild during a press keeps the telemetry link's input handler.
+        now += 16;
+        app.step(
+            InstantMs(now),
+            Some(RawInput::PointerDown {
+                id,
+                pos: link_point,
+            }),
+            true,
+        )
+        .unwrap();
+        now += 16;
+        app.engine_mut().commit_view(InstantMs(now)).unwrap();
+        now += 16;
+        app.step(
+            InstantMs(now),
+            Some(RawInput::PointerUp {
+                id,
+                pos: link_point,
+            }),
+            true,
+        )
+        .unwrap();
         assert_eq!(app.engine().model().overview_chart_mode, 1);
         tap_pos(&mut app, &mut now, non_link_pt);
         assert_eq!(app.engine().model().overview_chart_mode, 1);
