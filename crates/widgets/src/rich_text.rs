@@ -121,6 +121,7 @@ pub struct RichTextOptions {
     pub line_gap: u8,
     pub align: TextAlign,
     pub wrap: WrapMode,
+    pub rtl: bool,
 }
 
 impl RichTextOptions {
@@ -130,6 +131,7 @@ impl RichTextOptions {
         line_gap: 2,
         align: TextAlign::Start,
         wrap: WrapMode::Word,
+        rtl: false,
     };
 
     #[inline]
@@ -154,6 +156,12 @@ impl RichTextOptions {
     #[inline]
     pub const fn with_wrap(mut self, wrap: WrapMode) -> Self {
         self.wrap = wrap;
+        self
+    }
+
+    #[inline]
+    pub const fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
         self
     }
 }
@@ -694,7 +702,16 @@ pub fn hit_test_rich_text(
             if hit.is_some() || point.y < y || point.y >= y + (lh as i32) {
                 return Ok(());
             }
-            let mut x = line_align_offset(opts.align, max_width, line_w);
+            let eff_align = if opts.rtl {
+                match opts.align {
+                    TextAlign::Start => TextAlign::End,
+                    TextAlign::End => TextAlign::Start,
+                    TextAlign::Center => TextAlign::Center,
+                }
+            } else {
+                opts.align
+            };
+            let mut x = line_align_offset(eff_align, max_width, line_w);
             for p in pcs {
                 let pw = i32::from(p.width);
                 if point.x >= x && point.x < x + pw {
@@ -784,7 +801,7 @@ pub fn paint_rich_text_with(
             line_w > sz.width || (opts.wrap == WrapMode::None && cur.span_idx < spans.len());
         let eff_ellipsis = opts.ellipsis && (clipped_ellipsis || height_clamped || line_overflow);
         let y = cur.y;
-        let eff_align = if props.is_rtl() {
+        let eff_align = if opts.rtl || props.is_rtl() {
             match opts.align {
                 TextAlign::Start => TextAlign::End,
                 TextAlign::End => TextAlign::Start,

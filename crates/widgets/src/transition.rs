@@ -16,7 +16,10 @@ impl TransitionFrame {
     /// Call after declaring and decorating the target. Layout motion also moves its hit region.
     pub fn apply(self, ui: &mut Children<'_, '_>, key: Key) -> Result<(), BuildError> {
         ui.set_layout_motion(key, self.layout)?;
-        ui.animate_layer(key, self.opacity, self.turn)
+        if SurfaceStyle::has_layers_support() && (self.opacity < 15 || self.turn != 0) {
+            ui.animate_layer(key, self.opacity, self.turn)?;
+        }
+        Ok(())
     }
 }
 
@@ -928,5 +931,68 @@ mod tests {
         assert_eq!(t.next_wakeup(InstantMs(70)), NextWakeup::OnEvent);
         t.start(TransitionKind::SlideDown, InstantMs(100), 0);
         assert_eq!(t.frame(), TransitionFrame::IDENTITY);
+    }
+
+    #[test]
+    fn transition_frame_apply_succeeds_across_presets_with_and_without_layers() {
+        struct NoopSink;
+        impl liuli::render::DisplaySink for NoopSink {
+            type Error = core::convert::Infallible;
+            fn flush_rect(&mut self, _: Rect, _: &[u16]) -> Result<(), Self::Error> {
+                Ok(())
+            }
+        }
+        struct TrApp;
+        impl App for TrApp {
+            type Model = TransitionFrame;
+            type Msg = ();
+            fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
+                Change::Unchanged
+            }
+            fn on_action(_: &Self::Model, _: UiAction) -> Option<()> {
+                None
+            }
+            fn view(frame: &Self::Model) -> impl Scene {
+                layout(
+                    Key(1),
+                    NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                    move |ui| {
+                        ui.column(
+                            Key(2),
+                            NodeProps::new().size(Length::Px(120), Length::Px(80)),
+                            |_| Ok(()),
+                        )?;
+                        frame.apply(ui, Key(2))
+                    },
+                )
+            }
+        }
+        let font = liuli::text::misc_fixed::medium_6x10();
+        let mut storage = Storage::new();
+        for kind in [
+            TransitionKind::FloatUp,
+            TransitionKind::Fade,
+            TransitionKind::Flip,
+        ] {
+            let mut tr = PageTransition::new();
+            tr.start(kind, InstantMs(0), 200);
+            tr.advance(InstantMs(60));
+            let f = tr.frame();
+            assert!(
+                f.opacity < 15 || f.turn != 0,
+                "{kind:?} mid-flight frame should carry opacity/turn"
+            );
+            let mut eng = Engine::<TrApp, _>::new_in_place(
+                &mut storage,
+                f,
+                font,
+                Rect::new(0, 0, 160, 120),
+                InstantMs(0),
+            )
+            .expect("TransitionFrame::apply must succeed regardless of liuli/layers");
+            let mut sink = NoopSink;
+            let mut band = [0u16; 160 * 8];
+            let _ = eng.present(&mut sink, &mut band);
+        }
     }
 }

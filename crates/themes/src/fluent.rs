@@ -307,10 +307,6 @@ pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
 
 const FLUENT_LIGHT_RULES: &[PartRule] = &[
     PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Light),
-    },
-    PartRule {
         class: WidgetClass::NAV_ITEM,
         parts: nav_item_parts(ThemeVariant::Light),
     },
@@ -321,10 +317,6 @@ const FLUENT_LIGHT_RULES: &[PartRule] = &[
 ];
 
 const FLUENT_DARK_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Dark),
-    },
     PartRule {
         class: WidgetClass::NAV_ITEM,
         parts: nav_item_parts(ThemeVariant::Dark),
@@ -388,6 +380,7 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
             FLUENT_LIGHT_RULES
         },
         button: reveal_button_parts_for(variant),
+        toggle: toggle_parts(variant),
         tab: tab_parts(variant),
         text_input: top_lit_control_parts_for(variant),
         ..liuli_widgets::ComponentParts::DEFAULT

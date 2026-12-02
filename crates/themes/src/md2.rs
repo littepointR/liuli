@@ -262,26 +262,7 @@ pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
     }
 }
 
-const MD2_LIGHT_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Light),
-    },
-    PartRule {
-        class: WidgetClass::NAV_ITEM,
-        parts: ripple_button_parts(),
-    },
-    PartRule {
-        class: WidgetClass::MENU_ITEM,
-        parts: ripple_button_parts(),
-    },
-];
-
-const MD2_DARK_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Dark),
-    },
+const MD2_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
         parts: ripple_button_parts(),
@@ -376,12 +357,9 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         PURPLE_600
     };
     let parts = ComponentParts {
-        rules: if variant.is_dark() {
-            MD2_DARK_RULES
-        } else {
-            MD2_LIGHT_RULES
-        },
+        rules: MD2_RULES,
         button: ripple_button_parts(),
+        toggle: toggle_parts(variant),
         tab: tab_parts(variant),
         text_input: outlined_input_parts(),
         ..ComponentParts::DEFAULT

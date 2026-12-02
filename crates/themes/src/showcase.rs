@@ -46,6 +46,9 @@ pub const KEY_CHIP_CHECK: Key = Key(63);
 pub const KEY_DETAIL_CONTAINER: Key = Key(70);
 pub const KEY_DETAIL_INNER_BTN: Key = Key(71);
 pub const KEY_DETAIL_BACK_BTN: Key = Key(72);
+pub const KEY_DETAIL_EXIT_CONTAINER: Key = Key(73);
+pub const KEY_DETAIL_EXIT_INNER_BTN: Key = Key(74);
+pub const KEY_DETAIL_EXIT_BACK_BTN: Key = Key(75);
 
 pub const KEY_BOTTOM_BAR: Key = Key(80);
 pub const KEY_BOTTOM_STATUS: Key = Key(81);
@@ -378,7 +381,7 @@ impl App for ThemeShowcaseApp {
                                                     )),
                                                     text: TextRef::Static("OK"),
                                                     fg: if theme.is_monochrome() {
-                                                        theme.on_accent
+                                                        rgb8(255, 255, 255)
                                                     } else {
                                                         md1::PINK_A100
                                                     },
@@ -682,11 +685,20 @@ fn build_header(
         _ => theme.text,
     };
     let mono_mode = model.system == DesignSystem::Mono;
+    let wide_btn_h = if wide {
+        26u16.max(liuli_widgets::font_min_line_height(model.font).saturating_add(6))
+    } else if mono_mode {
+        22
+    } else {
+        26
+    };
+    let hdr_h = wide_btn_h.saturating_add(if mono_mode { 6 } else { 8 });
+    let btn_ink = theme.interaction.ink_color.unwrap_or(theme.text);
     shell.row(
         KEY_HEADER,
         NodeProps {
             width: Length::Fill(1),
-            height: Length::Px(if mono_mode && !wide { 28 } else { 34 }),
+            height: Length::Px(u32::from(hdr_h)),
             padding: EdgeInsets::symmetric(4, if mono_mode { 2 } else { 3 }),
             gap: if wide { 6 } else { 2 },
             bg: Some(hdr_bg),
@@ -707,13 +719,13 @@ fn build_header(
                     Key(SYS_BTN_BASE + idx as u32),
                     NodeProps {
                         width: bw,
-                        height: Length::Px(if mono_mode && !wide { 22 } else { 26 }),
+                        height: Length::Px(u32::from(wide_btn_h)),
                         padding: EdgeInsets::symmetric(if wide { 6 } else { 2 }, 2),
                         radius: theme.shape.radius_sm,
                         bg: Some(if sel { theme.accent } else { theme.surface_alt }),
                         fg: if sel { theme.on_accent } else { theme.text },
                         accent: theme.accent,
-                        overlay_color: theme.overlay,
+                        overlay_color: if sel { theme.on_accent } else { btn_ink },
                         border_color: Some(theme.border),
                         border_width: if mono_mode { 1 } else { 0 },
                         parts: theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON),
@@ -743,13 +755,13 @@ fn build_header(
                 KEY_POLARITY_BTN,
                 NodeProps {
                     width: Length::Px(if wide { 56 } else { 24 }),
-                    height: Length::Px(if mono_mode && !wide { 22 } else { 26 }),
+                    height: Length::Px(u32::from(wide_btn_h)),
                     padding: EdgeInsets::symmetric(if wide { 6 } else { 2 }, 2),
                     radius: theme.shape.radius_sm,
                     bg: Some(theme.surface),
                     fg: theme.text,
                     accent: theme.accent,
-                    overlay_color: theme.overlay,
+                    overlay_color: btn_ink,
                     border_color: Some(theme.border),
                     border_width: if mono_mode { 1 } else { 0 },
                     parts: theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON),
@@ -781,11 +793,13 @@ fn build_sub_bar(
     theme: Theme,
     vw: u16,
 ) -> Result<(), BuildError> {
+    let tab_h = 28u16.max(liuli_widgets::font_min_line_height(model.font).saturating_add(6));
+    let sub_h = tab_h.saturating_add(4);
     shell.row(
         KEY_SUB_BAR,
         NodeProps {
             width: Length::Fill(1),
-            height: Length::Px(32),
+            height: Length::Px(u32::from(sub_h)),
             padding: EdgeInsets::symmetric(6, 2),
             gap: 6,
             bg: Some(theme.surface),
@@ -802,7 +816,7 @@ fn build_sub_bar(
                 Key(19),
                 NodeProps {
                     width: Length::Px(u32::from(tab_w.max(120))),
-                    height: Length::Px(28),
+                    height: Length::Px(u32::from(tab_h)),
                     ..NodeProps::new()
                 },
                 |wrap| {
@@ -819,14 +833,21 @@ fn build_sub_bar(
             if model.system == DesignSystem::Md3 {
                 let (seed_name, seed_col) =
                     md3::SEED_PRESETS[model.md3_seed_idx % md3::SEED_PRESETS.len()];
+                let seed_fg = if liuli_widgets::contrast_ratio_x10(seed_col, rgb8(255, 255, 255))
+                    >= liuli_widgets::contrast_ratio_x10(seed_col, rgb8(16, 16, 20))
+                {
+                    rgb8(255, 255, 255)
+                } else {
+                    rgb8(16, 16, 20)
+                };
                 row.button(
                     KEY_SEED_BTN,
                     NodeProps {
                         width: Length::Px(56),
-                        height: Length::Px(24),
+                        height: Length::Px(u32::from(tab_h)),
                         radius: 12,
                         bg: Some(seed_col),
-                        fg: rgb8(255, 255, 255),
+                        fg: seed_fg,
                         font: model.font,
                         text: TextRef::Static(seed_name),
                         focusable: true,
@@ -1062,7 +1083,7 @@ fn build_overview_page(
                             0
                         },
                         parts: btn_parts,
-                        overlay_color: theme.overlay,
+                        overlay_color: theme.on_accent,
                         font: model.font,
                         text: TextRef::Static("Primary"),
                         focusable: true,
@@ -1101,7 +1122,7 @@ fn build_overview_page(
                             0
                         },
                         parts: btn_parts,
-                        overlay_color: theme.overlay,
+                        overlay_color: theme.interaction.ink_color.unwrap_or(theme.text),
                         font: model.font,
                         text: TextRef::Static(if model.system == DesignSystem::Ios {
                             "Sheet"
@@ -1134,6 +1155,8 @@ fn build_overview_page(
                                 KEY_SECONDARY_BTN,
                                 md2::cut_button_surface(model.variant),
                             )?;
+                            brow.style_parts(KEY_PRIMARY_BTN, md2::ripple_button_parts())?;
+                            brow.style_parts(KEY_SECONDARY_BTN, md2::ripple_button_parts())?;
                         }
                         DesignSystem::Md3 => {
                             brow.style_parts(KEY_PRIMARY_BTN, md3::pill_button_parts())?;
@@ -1175,6 +1198,8 @@ fn build_overview_page(
         DesignSystem::Md3 => {}
     }
 
+    let ctrl_btn_h =
+        u32::from(34u16.max(liuli_widgets::font_min_line_height(model.font).saturating_add(10)));
     sc.row(
         KEY_CTRL_ROW,
         NodeProps {
@@ -1187,7 +1212,7 @@ fn build_overview_page(
                 KEY_OPEN_SHEET_BTN,
                 NodeProps {
                     width: Length::Fill(1),
-                    height: Length::Px(34),
+                    height: Length::Px(ctrl_btn_h),
                     text: TextRef::Static("Open Sheet"),
                     ..theme.secondary_button()
                 },
@@ -1196,7 +1221,7 @@ fn build_overview_page(
                 KEY_OPEN_DETAIL_BTN,
                 NodeProps {
                     width: Length::Fill(1),
-                    height: Length::Px(34),
+                    height: Length::Px(ctrl_btn_h),
                     text: TextRef::Static("Swipe Detail"),
                     ..theme.secondary_button()
                 },
@@ -1205,7 +1230,7 @@ fn build_overview_page(
                 KEY_SNACKBAR_BTN,
                 NodeProps {
                     width: Length::Fill(1),
-                    height: Length::Px(34),
+                    height: Length::Px(ctrl_btn_h),
                     text: TextRef::Static("Snack"),
                     ..theme.secondary_button()
                 },
@@ -1242,17 +1267,11 @@ fn build_forms_page(
         sc.slider(
             KEY_SLIDER,
             NodeProps {
-                width: Length::Fill(1),
                 height: Length::Px(32),
-                value: model.slider_value,
                 min: 0,
                 max: 100,
                 step: 5,
-                accent: theme.accent,
-                bg: Some(theme.surface_alt),
-                fg: theme.text,
-                focusable: true,
-                ..NodeProps::new()
+                ..theme.slider(model.slider_value)
             },
         )?;
     }
@@ -1308,7 +1327,11 @@ fn build_forms_page(
                     theme.text
                 },
                 accent: theme.accent,
-                overlay_color: theme.overlay,
+                overlay_color: if model.chip_checked {
+                    theme.on_accent
+                } else {
+                    theme.interaction.ink_color.unwrap_or(theme.text)
+                },
                 border_color: Some(theme.border),
                 border_width: if model.system == DesignSystem::Mono {
                     1
@@ -1347,6 +1370,20 @@ fn build_detail_page(
     theme: Theme,
     interactive: bool,
 ) -> Result<(), BuildError> {
+    let (container_key, inner_key, back_key) = if interactive {
+        (
+            KEY_DETAIL_CONTAINER,
+            KEY_DETAIL_INNER_BTN,
+            KEY_DETAIL_BACK_BTN,
+        )
+    } else {
+        (
+            KEY_DETAIL_EXIT_CONTAINER,
+            KEY_DETAIL_EXIT_INNER_BTN,
+            KEY_DETAIL_EXIT_BACK_BTN,
+        )
+    };
+    let min_h = liuli_widgets::font_min_line_height(model.font).saturating_add(10);
     let container_props = NodeProps {
         width: Length::Fill(1),
         height: Length::Fill(1),
@@ -1362,12 +1399,12 @@ fn build_detail_page(
     } else {
         container_props
     };
-    wrap.column(KEY_DETAIL_CONTAINER, container_props, |detail| {
+    wrap.column(container_key, container_props, |detail| {
         detail.button(
-            KEY_DETAIL_INNER_BTN,
+            inner_key,
             NodeProps {
                 width: Length::Px(148),
-                height: Length::Px(38),
+                height: Length::Px(u32::from(38u16.max(min_h))),
                 radius: theme.shape.radius_md,
                 smooth_corners: theme.shape.smooth_corners,
                 bg: Some(theme.accent),
@@ -1381,10 +1418,10 @@ fn build_detail_page(
             },
         )?;
         detail.button(
-            KEY_DETAIL_BACK_BTN,
+            back_key,
             NodeProps {
                 width: Length::Px(120),
-                height: Length::Px(34),
+                height: Length::Px(u32::from(34u16.max(min_h))),
                 text: TextRef::Static("Back Overview"),
                 enabled: interactive,
                 focusable: interactive,
@@ -1393,9 +1430,7 @@ fn build_detail_page(
             },
         )
     })?;
-    model
-        .swipe_back
-        .attach(wrap, KEY_DETAIL_CONTAINER, interactive)
+    model.swipe_back.attach(wrap, container_key, interactive)
 }
 
 fn build_bottom_bar(

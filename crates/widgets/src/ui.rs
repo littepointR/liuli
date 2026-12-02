@@ -304,7 +304,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                 ..self.theme.button(variant)
             },
         )?;
-        #[cfg(feature = "mono-design-system")]
+        #[cfg(feature = "interactive-overlays")]
         if self.theme.interaction.proximity_radius > 0 {
             let _ = self
                 .ui
@@ -330,7 +330,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                 ..self.theme.button_state(variant, enabled)
             },
         )?;
-        #[cfg(feature = "mono-design-system")]
+        #[cfg(feature = "interactive-overlays")]
         if enabled && self.theme.interaction.proximity_radius > 0 {
             let _ = self
                 .ui
@@ -361,7 +361,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                 ..overrides
             },
         )?;
-        #[cfg(feature = "mono-design-system")]
+        #[cfg(feature = "interactive-overlays")]
         if self.theme.interaction.proximity_radius > 0 {
             let _ = self
                 .ui

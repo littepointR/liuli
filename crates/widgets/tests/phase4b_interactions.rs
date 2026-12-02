@@ -580,7 +580,7 @@ fn bottom_sheet_permille_modeless_and_drawer_end_policies() {
 // 3. ImeController, SoftKeyLabels, soft_keyboard_on_nav/action, text_box_on_pointer_measured
 // ============================================================================
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ImeAppModel {
     ctl: ImeController<64>,
     done_count: u8,
@@ -600,7 +600,7 @@ impl App for ImeApp {
 
     fn view(m: &ImeAppModel) -> impl Scene {
         let theme = Theme::MONO_DARK;
-        let ctl = m.ctl;
+        let ctl = m.ctl.clone();
         layout(
             Key(1),
             NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
@@ -730,7 +730,7 @@ fn ime_controller_nav_rotary_labels_and_measured_textbox() {
         "TextBox tap must clear editor preedit"
     );
 
-    let mut ime = ctl.ime;
+    let mut ime = ctl.ime.clone();
     ime.set_mode(InputMode::EnLower);
     assert_eq!(ime.cursor_idx(), 0);
     assert!(soft_keyboard_on_nav(
@@ -1178,4 +1178,118 @@ fn marquee_charts_qr_formrow_wizard_and_collapsing_header() {
         assert!(hdr.handle_action(ActionKind::Adjust(-1)));
         assert_eq!(hdr.current_height(), 32);
     }
+}
+
+#[cfg(feature = "interactive-overlays")]
+#[test]
+fn r2_themed_ui_proximity_hover_and_wizard_steps_keypad_actions() {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use liuli_widgets::{ButtonVariant, ComponentParts, InteractionStyle};
+
+    static SAW_PROXIMITY_HOVER: AtomicBool = AtomicBool::new(false);
+    SAW_PROXIMITY_HOVER.store(false, Ordering::SeqCst);
+
+    fn paint_prox(
+        _: PaintPart,
+        _: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<PaintOverride, BuildError> {
+        if canvas.hover_origin().is_some() {
+            SAW_PROXIMITY_HOVER.store(true, Ordering::SeqCst);
+        }
+        Ok(PaintOverride::Default)
+    }
+    static PROX_PAINTER: PartPainter = PartPainter(paint_prox);
+
+    struct ProxApp;
+    impl App for ProxApp {
+        type Model = u8;
+        type Msg = UiAction;
+        fn update(step: &mut u8, msg: UiAction, _: InstantMs) -> Change {
+            if msg.key == Key(20) && wizard_steps_on_action(msg, 4, step) {
+                Change::View
+            } else {
+                Change::Unchanged
+            }
+        }
+        fn on_action(_: &u8, action: UiAction) -> Option<UiAction> {
+            Some(action)
+        }
+        fn view(step: &u8) -> impl Scene {
+            let theme = Theme::DARK
+                .with_interaction(InteractionStyle::DARK.with_proximity_radius(60))
+                .with_parts(
+                    ComponentParts::DEFAULT
+                        .with_button(WidgetPartStyle::new().with_painter(Some(&PROX_PAINTER))),
+                );
+            let s = *step;
+            layout(
+                Key(1),
+                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                move |ui| {
+                    ui.column(
+                        Key(2),
+                        NodeProps::new()
+                            .size(Length::Fill(1), Length::Fill(1))
+                            .gap(8),
+                        move |col| {
+                            let mut tui = ThemedUi::new(col, &theme);
+                            tui.button(Key(10), "Prox", IconKind::None, ButtonVariant::Secondary)?;
+                            wizard_steps(col, Key(20), &["A", "B", "C", "D"], s, 28, &theme)
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    let mut storage = Storage::new();
+    let mut app = AppSession::<ProxApp>::new(
+        &mut storage,
+        1,
+        test_fonts(),
+        Size::new(240, 160),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let btn_rect = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(10))
+        .unwrap()
+        .layout_rect;
+    app.step(
+        InstantMs(16),
+        Some(RawInput::PointerHover {
+            id: PointerId(1),
+            pos: Point::new(btn_rect.x + 8, btn_rect.y + btn_rect.h as i32 + 18),
+        }),
+        false,
+    )
+    .unwrap();
+    assert!(
+        SAW_PROXIMITY_HOVER.load(Ordering::SeqCst),
+        "ThemedUi proximity hover must register with interactive-overlays without mono-design-system"
+    );
+
+    // Tab to wizard_steps (Key(20)) in KEYPAD profile, activate edit mode, and step Right/Left.
+    app.engine_mut().set_input_profile(InputProfile::KEYPAD);
+    for _ in 0..4 {
+        app.step(InstantMs(32), Some(RawInput::Nav(NavDir::Next)), false)
+            .unwrap();
+        if app.engine().focus().focused_key() == Some(Key(20)) {
+            break;
+        }
+    }
+    assert_eq!(app.engine().focus().focused_key(), Some(Key(20)));
+    app.step(InstantMs(48), Some(RawInput::Activate), false)
+        .unwrap();
+    assert!(app.engine().focus().editing);
+    app.step(InstantMs(64), Some(RawInput::Nav(NavDir::Right)), false)
+        .unwrap();
+    assert_eq!(*app.engine().model(), 2);
+    app.step(InstantMs(80), Some(RawInput::Nav(NavDir::Left)), false)
+        .unwrap();
+    assert_eq!(*app.engine().model(), 1);
 }

@@ -3222,3 +3222,458 @@ fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
     ime.set_layout_size(Size::new(320, 96));
     assert_eq!(ime.layout_size(), Size::new(320, 96));
 }
+
+#[test]
+fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
+    // 1. paint_mono_slider at height = 6 and height = 7 never panics on u32 underflow.
+    struct MonoSliderApp;
+    impl App for MonoSliderApp {
+        type Model = ();
+        type Msg = ();
+        fn update(_: &mut (), _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &(), _: UiAction) -> Option<()> {
+            None
+        }
+        fn view(_: &()) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                |ui| {
+                    ui.column(
+                        Key(2),
+                        NodeProps::new().size(Length::Px(40), Length::Px(20)).gap(1),
+                        |col| {
+                            col.slider(Key(3), Theme::MONO_DARK.slider(50).height(Length::Px(6)))?;
+                            col.slider(Key(4), Theme::MONO_DARK.slider(75).height(Length::Px(7)))
+                        },
+                    )
+                },
+            )
+        }
+    }
+    let mut storage = Storage::new();
+    let mut sess = liuli_sim::session::AppSession::<MonoSliderApp>::new(
+        &mut storage,
+        (),
+        fonts(),
+        Size::new(64, 32),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    sess.step(InstantMs(16), None, false).unwrap();
+
+    // 2. SoftKeyboard multimodal layout_size sync without prior touch (<48x32 and 48x48)
+    //    and left-to-right candidate-bar order [ClearCode, PrevPage, Candidate.., NextPage].
+    let mut tiny_ime = ImeState::new(InputMode::ZhPinyin);
+    struct TinyKbApp;
+    impl App for TinyKbApp {
+        type Model = (ImeState, Size);
+        type Msg = ();
+        fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<()> {
+            None
+        }
+        fn view((ime, kb_sz): &Self::Model) -> impl Scene {
+            let ime = ime.clone();
+            let (kw, kh) = (kb_sz.width, kb_sz.height);
+            layout(
+                Key(1),
+                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                move |ui| {
+                    ui.row(
+                        Key(2),
+                        NodeProps::new().size(Length::Px(kw), Length::Px(kh)),
+                        move |r| soft_keyboard(r, Key(10), &ime, kh as u16, Theme::DARK),
+                    )
+                },
+            )
+        }
+        fn paint_model(
+            (ime, _): &Self::Model,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(10) {
+                paint_soft_keyboard(ime, &DEFAULT_PINYIN_DICT, props, canvas)?;
+            }
+            Ok(())
+        }
+    }
+    let tiny_sess = liuli_sim::session::AppSession::<TinyKbApp>::new(
+        &mut storage,
+        (tiny_ime.clone(), Size::new(40, 20)),
+        fonts(),
+        Size::new(64, 32),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        tiny_sess.engine().model().0.layout_size(),
+        Size::new(40, 20)
+    );
+    tiny_ime = tiny_sess.engine().model().0.clone();
+    assert!(!soft_keyboard_on_nav(
+        &mut tiny_ime,
+        &DEFAULT_PINYIN_DICT,
+        NavDir::Down
+    ));
+
+    let kb_sz = Size::new(320, 160);
+    let _ = liuli_sim::session::AppSession::<TinyKbApp>::new(
+        &mut storage,
+        (ImeState::new(InputMode::ZhPinyin), kb_sz),
+        fonts(),
+        kb_sz,
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    // Candidate bar at 320x160 Left/Right order: ClearCode -> PrevPage("<") -> Candidates -> NextPage(">").
+    let mut comp_ime = ImeState::new(InputMode::ZhPinyin);
+    comp_ime.set_layout_size(kb_sz);
+    for lbl in ["s", "h"] {
+        let kr = comp_ime.key_rect(&DEFAULT_PINYIN_DICT, kb_sz, lbl).unwrap();
+        let pt = rect_mid(kr);
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = soft_keyboard_on_pointer(
+                &mut comp_ime,
+                &DEFAULT_PINYIN_DICT,
+                PointerEvent {
+                    phase,
+                    rtl: false,
+                    local: pt,
+                    delta: Point::zero(),
+                    size: kb_sz,
+                },
+            );
+        }
+    }
+    assert_eq!(comp_ime.code(), "sh");
+    while comp_ime.cursor_idx() > 0
+        && soft_keyboard_on_nav(&mut comp_ime, &DEFAULT_PINYIN_DICT, NavDir::Up)
+    {}
+    while comp_ime.cursor_idx() > 0
+        && soft_keyboard_on_nav(&mut comp_ime, &DEFAULT_PINYIN_DICT, NavDir::Left)
+    {}
+    assert_eq!(comp_ime.cursor_idx(), 0);
+    assert!(soft_keyboard_on_nav(
+        &mut comp_ime,
+        &DEFAULT_PINYIN_DICT,
+        NavDir::Right
+    ));
+    assert_eq!(comp_ime.cursor_idx(), 1); // "<"
+    assert!(soft_keyboard_on_nav(
+        &mut comp_ime,
+        &DEFAULT_PINYIN_DICT,
+        NavDir::Right
+    ));
+    assert_eq!(comp_ime.cursor_idx(), 2); // Candidate(0), not ">"
+    for _ in 0..4 {
+        let _ = soft_keyboard_on_nav(&mut comp_ime, &DEFAULT_PINYIN_DICT, NavDir::Right);
+    }
+    let prev_page_cursor = comp_ime.cursor_idx();
+    let _ = soft_keyboard_on_action(&mut comp_ime, &DEFAULT_PINYIN_DICT, ActionKind::Activate);
+    assert!(prev_page_cursor >= 3);
+
+    // 3. NavigationDrawer LTR/RTL double-inversion check in narrow modal (240x320) & wide inline (800x480).
+    let mut drawer_rtl = NavigationDrawer::new(220, 600).with_side(DrawerSide::Start);
+    drawer_rtl.set_rtl(true);
+    drawer_rtl.set_open(true, InstantMs(0));
+    let mut drawer_left_rtl = NavigationDrawer::new(220, 600).with_side(DrawerSide::Left);
+    drawer_left_rtl.set_rtl(true);
+    drawer_left_rtl.set_open(true, InstantMs(0));
+    struct DrawerApp;
+    impl App for DrawerApp {
+        type Model = NavigationDrawer;
+        type Msg = ();
+        fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<()> {
+            None
+        }
+        fn view(d: &Self::Model) -> impl Scene {
+            let d = *d;
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .dir(LayoutDir::Rtl),
+                move |ui| {
+                    d.view(
+                        ui,
+                        [Key(10), Key(11), Key(12), Key(13)],
+                        &[
+                            (Key(14), TextRef::Static("One"), IconKind::Check),
+                            (Key(15), TextRef::Static("Two"), IconKind::Plus),
+                        ],
+                        0,
+                        Theme::DARK,
+                        |body| {
+                            body.label(Key(20), Theme::DARK.caption().text(TextRef::Static("Body")))
+                        },
+                    )
+                },
+            )
+        }
+    }
+    let ds = liuli_sim::session::AppSession::<DrawerApp>::new(
+        &mut storage,
+        drawer_rtl,
+        fonts(),
+        Size::new(240, 320),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    let panel_r = ds
+        .engine()
+        .active_tree()
+        .node_by_key(Key(12))
+        .unwrap()
+        .layout_rect;
+    assert!(
+        panel_r.x > 100,
+        "RTL Start modal drawer must be on right, got {:?}",
+        panel_r
+    );
+    let ds_wide = liuli_sim::session::AppSession::<DrawerApp>::new(
+        &mut storage,
+        drawer_rtl,
+        fonts(),
+        Size::new(800, 480),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    let rail_start_r = ds_wide
+        .engine()
+        .active_tree()
+        .node_by_key(Key(12))
+        .unwrap()
+        .layout_rect;
+    assert!(
+        rail_start_r.x >= 500,
+        "RTL Start wide rail must be on right, got {:?}",
+        rail_start_r
+    );
+    let ds_wide_left = liuli_sim::session::AppSession::<DrawerApp>::new(
+        &mut storage,
+        drawer_left_rtl,
+        fonts(),
+        Size::new(800, 480),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    let rail_left_r = ds_wide_left
+        .engine()
+        .active_tree()
+        .node_by_key(Key(12))
+        .unwrap()
+        .layout_rect;
+    assert_eq!(
+        rail_left_r.x, 0,
+        "RTL Left wide rail must stay on left, got {:?}",
+        rail_left_r
+    );
+
+    // 4. AUX_DEMAND completeness + Menu RTL chevron.
+    use liuli::component::Component;
+    fn demand_of<C: Component>(_: &C) -> liuli::component::AuxDemand {
+        C::AUX_DEMAND
+    }
+    let cols = [
+        TableColumn::new("A", Length::Fill(1), TextAlign::Start),
+        TableColumn::new("B", Length::Fill(1), TextAlign::Start),
+    ];
+    let empty_rows: &[&[&str]] = &[];
+    const SUB: [MenuItem<'static, u8>; 1] = [MenuItem::action(2, "Leaf", 1u8)];
+    const ITEMS: [MenuItem<'static, u8>; 1] = [MenuItem::branch(1, "Sub", &SUB)];
+    let mc = MenuController::<4>::new();
+    let menu = Menu::<u8, 2, 240, 36>::new(Key(100), &ITEMS, "Back");
+    let dlg_aux = demand_of(&liuli::component::presence(
+        false,
+        dialog_component(
+            DialogKeys::new([Key(30), Key(31), Key(32), Key(33)]),
+            DialogSpec::confirm("Confirm", "Cancel"),
+            &Theme::DARK,
+        ),
+    ));
+    let tbl_aux = demand_of(&components::data_table::<&str, 4, 2>(
+        Key(40),
+        &cols,
+        empty_rows,
+        None,
+        24,
+        Theme::DARK,
+    ));
+    let dd_aux = demand_of(&components::dropdown::<2, &str>(
+        [Key(50), Key(51), Key(52)],
+        28,
+        &["A", "B"],
+        DropdownState::new(0),
+        Theme::DARK,
+    ));
+    let menu_aux = demand_of(&menu.component(&mc.state, Theme::DARK));
+    assert!(
+        dlg_aux.effects >= 1 && dlg_aux.part_styles >= 2,
+        "dialog aux: {:?}",
+        dlg_aux
+    );
+    assert!(tbl_aux.part_styles >= 2, "table aux: {:?}", tbl_aux);
+    assert!(
+        dd_aux.effects >= 1 && dd_aux.part_styles >= 2,
+        "dropdown aux: {:?}",
+        dd_aux
+    );
+    assert!(
+        menu_aux.text_bytes >= 128 && menu_aux.part_styles >= 3 && menu_aux.effects >= 1,
+        "menu aux: {:?}",
+        menu_aux
+    );
+
+    // Verify Menu branch icon uses ChevronLeft in RTL tree.
+    struct MenuRtlApp;
+    impl App for MenuRtlApp {
+        type Model = ();
+        type Msg = ();
+        fn update(_: &mut (), _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &(), _: UiAction) -> Option<()> {
+            None
+        }
+        fn view(_: &()) -> impl Scene {
+            layout(
+                Key(1),
+                NodeProps::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .dir(LayoutDir::Rtl),
+                |ui| {
+                    let mc = MenuController::<4>::new();
+                    let menu = Menu::<u8, 2, 240, 36>::new(Key(100), &ITEMS, "Back");
+                    menu.component(&mc.state, Theme::DARK).render(ui)
+                },
+            )
+        }
+    }
+    let mut msess = liuli_sim::session::AppSession::<MenuRtlApp>::new(
+        &mut storage,
+        (),
+        fonts(),
+        Size::new(320, 240),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    msess.step(InstantMs(16), None, false).unwrap();
+    assert_eq!(
+        msess
+            .engine()
+            .active_tree()
+            .node_by_key(menu.item_key(1))
+            .unwrap()
+            .props
+            .icon,
+        IconKind::ChevronLeft
+    );
+
+    // 5. RTL visual-vs-input parity: hit_test_rich_text, RangeSliderState, and inherited LayoutDir::Rtl.
+    let link_spans = [TextSpan::new("Tap").with_link(77)];
+    let rt_opts = RichTextOptions::DEFAULT.with_rtl(true);
+    assert_eq!(
+        hit_test_rich_text(
+            None,
+            &link_spans,
+            FontId::Body16,
+            200,
+            rt_opts,
+            Point::new(190, 8)
+        ),
+        Some(77)
+    );
+    assert_eq!(
+        hit_test_rich_text(
+            None,
+            &link_spans,
+            FontId::Body16,
+            200,
+            rt_opts,
+            Point::new(10, 8)
+        ),
+        None
+    );
+
+    let mut range_rtl = RangeSliderState::new(20, 80, 0, 100, 5).with_rtl(true);
+    assert_eq!(range_rtl.active_thumb, 0);
+    assert!(range_rtl.on_action(UiAction {
+        key: Key(1),
+        kind: ActionKind::SwipeLeft,
+    }));
+    assert_eq!(range_rtl.active_thumb, 1);
+    assert!(range_rtl.on_action(UiAction {
+        key: Key(1),
+        kind: ActionKind::SwipeRight,
+    }));
+    assert_eq!(range_rtl.active_thumb, 0);
+
+    let mut spin_inh = SpinBoxState::new(50, 0, 100, 1);
+    assert!(spin_inh.on_pointer(
+        Size::new(160, 32),
+        PointerEvent {
+            phase: PointerPhase::Up,
+            rtl: true,
+            local: Point::new(8, 16),
+            delta: Point::zero(),
+            size: Size::new(160, 32),
+        }
+    ));
+    assert_eq!(spin_inh.value, 51);
+
+    let mut rep_inh = WeekdayRepeatState::new(WeekdayRepeat::NONE);
+    assert!(rep_inh.on_pointer(
+        Size::new(210, 32),
+        PointerEvent {
+            phase: PointerPhase::Down,
+            rtl: true,
+            local: Point::new(8, 16),
+            delta: Point::zero(),
+            size: Size::new(210, 32),
+        }
+    ));
+    assert_eq!(rep_inh.mask, WeekdayRepeat(1 << 6));
+
+    let mut cal_inh = CalendarState::new(CalendarDate::new(2026, 11, 1));
+    assert!(cal_inh.on_pointer(
+        Size::new(210, 140),
+        PointerEvent {
+            phase: PointerPhase::Down,
+            rtl: true,
+            local: Point::new(8, 8),
+            delta: Point::zero(),
+            size: Size::new(210, 140),
+        }
+    ));
+    assert_eq!(cal_inh.view_month, 12);
+
+    let mut rng_inh = RangeSliderState::new(20, 80, 0, 100, 5);
+    assert!(rng_inh.on_pointer(
+        Size::new(200, 32),
+        PointerEvent {
+            phase: PointerPhase::Down,
+            rtl: true,
+            local: Point::new(16, 16),
+            delta: Point::zero(),
+            size: Size::new(200, 32),
+        }
+    ));
+    assert!(rng_inh.high > 80);
+}

@@ -347,11 +347,8 @@ impl SpinBoxState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
-        let scrub_dx = if self.rtl {
-            -event.delta.x
-        } else {
-            event.delta.x
-        };
+        let rtl = self.rtl || event.rtl;
+        let scrub_dx = if rtl { -event.delta.x } else { event.delta.x };
         match event.phase {
             PointerPhase::Cancel => {
                 self.pointer_active = false;
@@ -396,7 +393,7 @@ impl SpinBoxState {
             }
         }
         let has_btns = self.show_buttons && size.width >= 76;
-        let left_delta = if self.rtl { 1 } else { -1 };
+        let left_delta = if rtl { 1 } else { -1 };
         let right_delta = -left_delta;
         if has_btns {
             let btn_w = (size.height.clamp(16, 34)) as i32;
@@ -434,25 +431,27 @@ pub fn spin_box(
     let active_seg = state
         .cursor_digit
         .map(|p| state.max_power_10().max(p).saturating_sub(p));
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(h)))
-                .bg(theme.surface_alt)
-                .fg(theme.text)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .accent(theme.accent)
-                .radius(theme.shape.radius_md)
-                .font(theme.font())
-                .input(InputSpec::SCRUB_X.with_segments(state.segment_count()))
-                .active_segment(active_seg)
-        },
-    )?;
+    let mut node_props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: theme.interaction.focus,
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(width)
+            .height(Length::Px(u32::from(h)))
+            .bg(theme.surface_alt)
+            .fg(theme.text)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .accent(theme.accent)
+            .radius(theme.shape.radius_md)
+            .font(theme.font())
+            .input(InputSpec::SCRUB_X.with_segments(state.segment_count()))
+            .active_segment(active_seg)
+            .mirror_rtl_actions(!state.rtl)
+    };
+    if state.rtl {
+        node_props = node_props.dir(LayoutDir::Rtl);
+    }
+    ui.custom(key, node_props)?;
     #[cfg(feature = "interactive-overlays")]
     if h < 28 {
         ui.set_hit_slop(key, 6)?;
@@ -486,7 +485,7 @@ pub fn paint_spin_box(
     };
     canvas.body_surface(Some(bg), Some(border), bw)?;
 
-    let rtl = props.is_rtl();
+    let rtl = state.rtl || props.is_rtl();
     let has_btns = state.show_buttons && sz.width >= 76;
     let btn_w = if has_btns { sz.height.clamp(16, 34) } else { 0 };
     if has_btns {
@@ -1615,8 +1614,9 @@ impl RangeSliderState {
             }
             ActionKind::Adjust(d) => self.step_active(i32::from(d)),
             ActionKind::SwipeLeft => {
-                if self.active_thumb != 0 {
-                    self.active_thumb = 0;
+                let target = u8::from(self.rtl);
+                if self.active_thumb != target {
+                    self.active_thumb = target;
                     self.rev = self.rev.wrapping_add(1).max(1);
                     true
                 } else {
@@ -1624,8 +1624,9 @@ impl RangeSliderState {
                 }
             }
             ActionKind::SwipeRight => {
-                if self.active_thumb != 1 {
-                    self.active_thumb = 1;
+                let target = u8::from(!self.rtl);
+                if self.active_thumb != target {
+                    self.active_thumb = target;
                     self.rev = self.rev.wrapping_add(1).max(1);
                     true
                 } else {
@@ -1647,7 +1648,7 @@ impl RangeSliderState {
         }
         let pad = 8i32;
         let track_w = (size.width as i32 - pad * 2).max(1);
-        let (min, max, step, rtl) = (self.min, self.max, self.step, self.rtl);
+        let (min, max, step, rtl) = (self.min, self.max, self.step, self.rtl || event.rtl);
         let span = (i32::from(max) - i32::from(min)) as u32;
         let track_wu = track_w as u32;
         let val_from_x = |lx: i32| -> i16 {
@@ -1738,23 +1739,25 @@ pub fn range_slider(
     let h = theme
         .control_height()
         .max(crate::font_min_line_height(theme.font()).saturating_add(4));
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: FocusRingStyle::OFF,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(h)))
-                .bg(theme.surface_alt)
-                .fg(theme.knob_or_text())
-                .border(theme.border, theme.shape.border_width.max(1))
-                .accent(theme.accent)
-                .input(InputSpec::SCRUB_X.with_segments(2))
-                .active_segment(Some(state.active_thumb.min(1)))
-        },
-    )?;
+    let mut node_props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: FocusRingStyle::OFF,
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(width)
+            .height(Length::Px(u32::from(h)))
+            .bg(theme.surface_alt)
+            .fg(theme.knob_or_text())
+            .border(theme.border, theme.shape.border_width.max(1))
+            .accent(theme.accent)
+            .input(InputSpec::SCRUB_X.with_segments(2))
+            .active_segment(Some(state.active_thumb.min(1)))
+            .mirror_rtl_actions(!state.rtl)
+    };
+    if state.rtl {
+        node_props = node_props.dir(LayoutDir::Rtl);
+    }
+    ui.custom(key, node_props)?;
     #[cfg(feature = "interactive-overlays")]
     if h < 28 {
         ui.set_hit_slop(key, 6)?;
@@ -1772,7 +1775,7 @@ pub fn paint_range_slider(
     if sz.width < 16 || sz.height < 10 {
         return Ok(());
     }
-    let rtl = props.is_rtl();
+    let rtl = state.rtl || props.is_rtl();
     let pad = 8i32;
     let track_w = (sz.width as i32 - pad * 2).max(1);
     let track_h = (sz.height / 5).clamp(4, 8);

@@ -17,5 +17,5 @@ layers = ["surfaces", "liuli/layers"]
 showcase = []
 
 [dev-dependencies]
-liuli = { workspace = true, features = ["host-testing", "design-system", "layers"] }
+liuli = { workspace = true, features = ["host-testing", "design-system", "layers", "scene-planner"] }
 liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false }

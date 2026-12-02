@@ -1754,9 +1754,9 @@ fn paint_mono_slider(
     let (fg, bg) = mono_fg_bg(props.accent);
     let rtl = props.is_rtl();
     let kw = (sz.width / 3).min(7).max(4);
-    let kh = sz.height.saturating_sub(4).clamp(8, 16);
-    let track_h = sz.height.saturating_sub(2).min(7).max(5);
-    let track_y = ((sz.height - track_h) / 2) as i32;
+    let kh = sz.height.saturating_sub(2).clamp(4, 16).min(sz.height);
+    let track_h = sz.height.saturating_sub(2).min(7).max(5).min(sz.height);
+    let track_y = (sz.height.saturating_sub(track_h) / 2) as i32;
     let pad_x = (kw / 2 + 1) as i32;
     let usable_w = sz.width.saturating_sub(kw + 2);
     let min = props.min;
@@ -1794,7 +1794,12 @@ fn paint_mono_slider(
         pad_x + travel
     };
     let cx = raw_cx.clamp((kw / 2) as i32, sz.width as i32 - ((kw + 1) / 2) as i32);
-    let knob = Rect::new(cx - (kw / 2) as i32, ((sz.height - kh) / 2) as i32, kw, kh);
+    let knob = Rect::new(
+        cx - (kw / 2) as i32,
+        (sz.height.saturating_sub(kh) / 2) as i32,
+        kw,
+        kh,
+    );
     let bw = if canvas.state.editing { 2 } else { 1 };
     canvas.rounded_rect(knob, bg, 1, Some(fg), bw)?;
     if knob.w >= 5 && knob.h >= 6 {

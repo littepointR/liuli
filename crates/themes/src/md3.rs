@@ -106,40 +106,67 @@ impl Md3Scheme {
         let neu_sat = 44u8;
 
         match variant {
-            ThemeVariant::Light => Self {
-                primary: tonal_color(hue, pri_sat, 40),
-                on_primary: rgb8(255, 255, 255),
-                primary_container: tonal_color(hue, pri_sat / 2 + 40, 88),
-                on_primary_container: tonal_color(hue, pri_sat, 16),
-                secondary_container: tonal_color(hue, sec_sat + 24, 88),
-                tertiary_container: tonal_color(ter_hue, pri_sat / 2 + 30, 88),
-                surface: tonal_color(hue, neu_sat, 97),
-                surface_container_low: tonal_color(hue, neu_sat, 94),
-                surface_container: tonal_color(hue, neu_sat + 4, 90),
-                surface_container_high: tonal_color(hue, neu_sat + 6, 86),
-                surface_container_highest: tonal_color(hue, neu_sat + 8, 81),
-                outline: tonal_color(hue, neu_sat + 10, 48),
-                text: tonal_color(hue, neu_sat, 12),
-                text_muted: tonal_color(hue, neu_sat, 34),
-                danger: rgb8(179, 38, 30),
-            },
-            ThemeVariant::Dark => Self {
-                primary: tonal_color(hue, pri_sat, 78),
-                on_primary: tonal_color(hue, pri_sat, 18),
-                primary_container: tonal_color(hue, pri_sat / 2 + 36, 30),
-                on_primary_container: tonal_color(hue, pri_sat / 2 + 36, 90),
-                secondary_container: tonal_color(hue, sec_sat + 20, 28),
-                tertiary_container: tonal_color(ter_hue, pri_sat / 2 + 30, 30),
-                surface: tonal_color(hue, neu_sat, 8),
-                surface_container_low: tonal_color(hue, neu_sat, 12),
-                surface_container: tonal_color(hue, neu_sat + 4, 15),
-                surface_container_high: tonal_color(hue, neu_sat + 6, 19),
-                surface_container_highest: tonal_color(hue, neu_sat + 8, 24),
-                outline: tonal_color(hue, neu_sat + 10, 56),
-                text: tonal_color(hue, neu_sat, 92),
-                text_muted: tonal_color(hue, neu_sat, 72),
-                danger: rgb8(242, 184, 181),
-            },
+            ThemeVariant::Light => {
+                let on_primary = rgb8(255, 255, 255);
+                let surface = tonal_color(hue, neu_sat, 97);
+                let mut pri_tone = 40u8;
+                let mut primary = tonal_color(hue, pri_sat, pri_tone);
+                while (liuli_widgets::contrast_ratio_x10(primary, on_primary) < 46
+                    || liuli_widgets::contrast_ratio_x10(primary, surface) < 30)
+                    && pri_tone > 12
+                {
+                    pri_tone = pri_tone.saturating_sub(2);
+                    primary = tonal_color(hue, pri_sat, pri_tone);
+                }
+                Self {
+                    primary,
+                    on_primary,
+                    primary_container: tonal_color(hue, pri_sat / 2 + 40, 88),
+                    on_primary_container: tonal_color(hue, pri_sat, 16),
+                    secondary_container: tonal_color(hue, sec_sat + 24, 88),
+                    tertiary_container: tonal_color(ter_hue, pri_sat / 2 + 30, 88),
+                    surface,
+                    surface_container_low: tonal_color(hue, neu_sat, 94),
+                    surface_container: tonal_color(hue, neu_sat + 4, 90),
+                    surface_container_high: tonal_color(hue, neu_sat + 6, 86),
+                    surface_container_highest: tonal_color(hue, neu_sat + 8, 81),
+                    outline: tonal_color(hue, neu_sat + 10, 48),
+                    text: tonal_color(hue, neu_sat, 12),
+                    text_muted: tonal_color(hue, neu_sat, 34),
+                    danger: rgb8(179, 38, 30),
+                }
+            }
+            ThemeVariant::Dark => {
+                let surface = tonal_color(hue, neu_sat, 8);
+                let surface_container_low = tonal_color(hue, neu_sat, 12);
+                let on_primary = tonal_color(hue, pri_sat, 18);
+                let mut pri_tone = 78u8;
+                let mut primary = tonal_color(hue, pri_sat, pri_tone);
+                while (liuli_widgets::contrast_ratio_x10(primary, on_primary) < 46
+                    || liuli_widgets::contrast_ratio_x10(primary, surface_container_low) < 46)
+                    && pri_tone < 94
+                {
+                    pri_tone = pri_tone.saturating_add(2).min(94);
+                    primary = tonal_color(hue, pri_sat, pri_tone);
+                }
+                Self {
+                    primary,
+                    on_primary,
+                    primary_container: tonal_color(hue, pri_sat / 2 + 36, 30),
+                    on_primary_container: tonal_color(hue, pri_sat / 2 + 36, 90),
+                    secondary_container: tonal_color(hue, sec_sat + 20, 28),
+                    tertiary_container: tonal_color(ter_hue, pri_sat / 2 + 30, 30),
+                    surface,
+                    surface_container_low,
+                    surface_container: tonal_color(hue, neu_sat + 4, 15),
+                    surface_container_high: tonal_color(hue, neu_sat + 6, 19),
+                    surface_container_highest: tonal_color(hue, neu_sat + 8, 24),
+                    outline: tonal_color(hue, neu_sat + 10, 56),
+                    text: tonal_color(hue, neu_sat, 92),
+                    text_muted: tonal_color(hue, neu_sat, 72),
+                    danger: rgb8(242, 184, 181),
+                }
+            }
         }
     }
 
@@ -167,7 +194,11 @@ impl Md3Scheme {
             warning: rgb8(230, 126, 34),
             focus: self.primary,
             overlay: rgb8(8, 8, 12),
-            knob: self.on_primary,
+            knob: if variant.is_dark() {
+                self.primary
+            } else {
+                self.on_primary
+            },
             is_dark: variant.is_dark(),
             color_mode: liuli_widgets::ColorMode::FullColor,
         }
@@ -297,26 +328,7 @@ pub const fn nav_item_parts() -> WidgetPartStyle {
     WidgetPartStyle::new().with_painter(Some(&MD3_SOFT_RIPPLE_PAINTER))
 }
 
-const MD3_LIGHT_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Light),
-    },
-    PartRule {
-        class: WidgetClass::NAV_ITEM,
-        parts: nav_item_parts(),
-    },
-    PartRule {
-        class: WidgetClass::MENU_ITEM,
-        parts: nav_item_parts(),
-    },
-];
-
-const MD3_DARK_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Dark),
-    },
+const MD3_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
         parts: nav_item_parts(),
@@ -361,12 +373,9 @@ pub fn theme(seed_rgb: Rgb565, variant: ThemeVariant, font: FontId) -> Theme {
         Theme::LIGHT.with_colors(scheme.to_color_scheme(variant))
     };
     let parts = ComponentParts {
-        rules: if variant.is_dark() {
-            MD3_DARK_RULES
-        } else {
-            MD3_LIGHT_RULES
-        },
+        rules: MD3_RULES,
         button: pill_button_parts(),
+        toggle: toggle_parts(variant),
         tab: tab_parts(scheme),
         text_input: filled_input_parts(),
         ..ComponentParts::DEFAULT

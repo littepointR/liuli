@@ -23,10 +23,17 @@ where
     } else {
         Demand::LEAF.repeated(N).enclosed()
     };
-    const AUX_DEMAND: AuxDemand = if PANEL && cfg!(feature = "interactive-overlays") {
-        AuxDemand::EMPTY.with_overlays(1).with_layout_extras(1)
-    } else {
+    const AUX_DEMAND: AuxDemand = {
+        let overlay_n = if PANEL && cfg!(feature = "interactive-overlays") {
+            1
+        } else {
+            0
+        };
         AuxDemand::EMPTY
+            .with_overlays(overlay_n)
+            .with_layout_extras(overlay_n)
+            .with_effects(overlay_n)
+            .with_part_styles(2)
     };
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         if self.1 > N {
@@ -104,6 +111,8 @@ impl<C: Copy + Into<TextRef>, const ROWS: usize, const COLS: usize> Component
         .enclosed()
         .repeated(ROWS.saturating_add(1))
         .enclosed();
+    const AUX_DEMAND: AuxDemand =
+        AuxDemand::EMPTY.with_part_styles(if cfg!(feature = "surfaces") { 2 } else { 0 });
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         if self.rows.len() > ROWS {
             return Err(ui.business_limit(self.key));

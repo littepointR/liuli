@@ -149,26 +149,7 @@ pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
     }
 }
 
-const IOS_LIGHT_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Light),
-    },
-    PartRule {
-        class: WidgetClass::NAV_ITEM,
-        parts: vibrant_bar_parts(),
-    },
-    PartRule {
-        class: WidgetClass::MENU_ITEM,
-        parts: vibrant_bar_parts(),
-    },
-];
-
-const IOS_DARK_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Dark),
-    },
+const IOS_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
         parts: vibrant_bar_parts(),
@@ -272,11 +253,8 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         rgb8(0, 0, 0)
     };
     let parts = ComponentParts {
-        rules: if variant.is_dark() {
-            IOS_DARK_RULES
-        } else {
-            IOS_LIGHT_RULES
-        },
+        rules: IOS_RULES,
+        toggle: toggle_parts(variant),
         tab: tab_parts(variant),
         text_input: input_parts(),
         ..ComponentParts::DEFAULT

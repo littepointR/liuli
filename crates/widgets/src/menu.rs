@@ -727,10 +727,18 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
         let pane = list.siblings(Demand::LEAF).enclosed();
         pane.repeated(if D > 1 { 2 } else { 1 }).enclosed()
     };
-    const AUX_DEMAND: AuxDemand = if cfg!(feature = "menu-motion") {
-        AuxDemand::EMPTY.with_layout_extras(1)
-    } else {
-        AuxDemand::EMPTY
+    const AUX_DEMAND: AuxDemand = {
+        let visible = window_bound(H, R);
+        let rows = if visible < N { visible } else { N };
+        let panes = if D > 1 { 2 } else { 1 };
+        let base = AuxDemand::EMPTY
+            .with_text_bytes((rows * panes + 2) * 64)
+            .with_part_styles(3);
+        if cfg!(feature = "menu-motion") {
+            base.with_layout_extras(1).with_effects(1)
+        } else {
+            base
+        }
     };
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         let Self { menu, state, theme } = self;
@@ -812,7 +820,11 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                             let icon = match (item.checked, item.icon, item.target) {
                                 (true, _, _) => IconKind::Check,
                                 (_, IconKind::None, MenuTarget::Branch(_)) => {
-                                    IconKind::ChevronRight
+                                    if list.is_rtl() {
+                                        IconKind::ChevronLeft
+                                    } else {
+                                        IconKind::ChevronRight
+                                    }
                                 }
                                 _ => item.icon,
                             };

@@ -1260,7 +1260,7 @@ impl Default for SoftKeyLabels<'static> {
     }
 }
 
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Clone, Eq, PartialEq, Debug)]
 pub struct ImeState {
     mode: InputMode,
     code: [u8; MAX_CODE_BYTES],
@@ -1270,7 +1270,8 @@ pub struct ImeState {
     pressed_action: Option<HitAction>,
     cursor_idx: u16,
     pointer_activated: bool,
-    layout_size: Size,
+    layout_size: core::cell::Cell<Size>,
+    size_measured: core::cell::Cell<bool>,
     labels: SoftKeyLabels<'static>,
     rev: u32,
 }
@@ -1286,27 +1287,30 @@ impl ImeState {
             pressed_action: None,
             cursor_idx: 0,
             pointer_activated: false,
-            layout_size: Size::new(320, 160),
+            layout_size: core::cell::Cell::new(Size::new(320, 160)),
+            size_measured: core::cell::Cell::new(false),
             labels: SoftKeyLabels::DEFAULT,
             rev: 1,
         }
     }
 
     #[inline]
-    pub const fn layout_size(&self) -> Size {
-        self.layout_size
+    pub fn layout_size(&self) -> Size {
+        self.layout_size.get()
     }
 
     #[inline]
     pub const fn with_layout_size(mut self, size: Size) -> Self {
-        self.layout_size = size;
+        self.layout_size = core::cell::Cell::new(size);
+        self.size_measured = core::cell::Cell::new(size.width > 0 && size.height > 0);
         self
     }
 
     #[inline]
     pub fn set_layout_size(&mut self, size: Size) {
-        if size.width > 0 && size.height > 0 && self.layout_size != size {
-            self.layout_size = size;
+        if size.width > 0 && size.height > 0 {
+            self.layout_size.set(size);
+            self.size_measured.set(true);
         }
     }
 
@@ -1879,7 +1883,7 @@ pub fn text_box_on_pointer_measured<const CAP: usize>(
 }
 
 /// Synchronized controller bundling [`FixedTextEditor`] + [`ImeState`] with automatic preedit sync.
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Clone, Eq, PartialEq, Debug)]
 pub struct ImeController<const CAP: usize> {
     pub editor: FixedTextEditor<CAP>,
     pub ime: ImeState,
@@ -1987,6 +1991,12 @@ pub fn soft_keyboard(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
+    if !state.size_measured.get() {
+        let vp_w = ui.viewport_size().width;
+        if vp_w > 0 && height > 0 {
+            state.layout_size.set(Size::new(vp_w, u32::from(height)));
+        }
+    }
     ui.custom(
         key,
         NodeProps {
@@ -2108,13 +2118,6 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
             secondary: true,
         })?;
         let next_x = w - pad - pager_w;
-        emit(HitButton {
-            rect: Rect::new(next_x, bar_y, pager_w as u32, bar_h as u32),
-            action: HitAction::NextPage,
-            label: if has_more { ">" } else { "." },
-            accent: false,
-            secondary: true,
-        })?;
         let area_x = prev_x + pager_w + gap;
         let area_w = (next_x - gap - area_x).max(0);
         if cnt > 0 && area_w > 10 {
@@ -2130,6 +2133,13 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
                 })?;
             }
         }
+        emit(HitButton {
+            rect: Rect::new(next_x, bar_y, pager_w as u32, bar_h as u32),
+            action: HitAction::NextPage,
+            label: if has_more { ">" } else { "." },
+            accent: false,
+            secondary: true,
+        })?;
         true
     } else {
         false
@@ -2595,6 +2605,8 @@ pub fn paint_soft_keyboard<D: ImeDict>(
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
     let sz = canvas.size();
+    state.layout_size.set(sz);
+    state.size_measured.set(true);
     let surface = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));

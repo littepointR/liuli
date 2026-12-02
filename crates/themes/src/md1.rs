@@ -202,26 +202,7 @@ pub const fn toggle_parts(variant: ThemeVariant) -> WidgetPartStyle {
     }
 }
 
-const MD1_LIGHT_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Light),
-    },
-    PartRule {
-        class: WidgetClass::NAV_ITEM,
-        parts: raised_button_parts(),
-    },
-    PartRule {
-        class: WidgetClass::MENU_ITEM,
-        parts: raised_button_parts(),
-    },
-];
-
-const MD1_DARK_RULES: &[PartRule] = &[
-    PartRule {
-        class: WidgetClass::TOGGLE,
-        parts: toggle_parts(ThemeVariant::Dark),
-    },
+const MD1_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
         parts: raised_button_parts(),
@@ -375,12 +356,9 @@ pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
         rgb8(0, 0, 0)
     };
     let parts = ComponentParts {
-        rules: if variant.is_dark() {
-            MD1_DARK_RULES
-        } else {
-            MD1_LIGHT_RULES
-        },
+        rules: MD1_RULES,
         button: raised_button_parts(),
+        toggle: toggle_parts(variant),
         tab: tab_parts(variant),
         text_input: input_parts(),
         ..ComponentParts::DEFAULT

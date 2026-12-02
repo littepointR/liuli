@@ -1380,7 +1380,8 @@ impl NavigationDrawer {
         } else {
             0
         };
-        let is_right = self.side.is_right(self.is_rtl);
+        let modal_rtl = ui.is_rtl() || self.is_rtl;
+        let is_right = self.side.is_right(modal_rtl);
         let raw_dx = (open_px - eff_panel_w as i32 - shadow_extra)
             .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
         let dx = if is_right { -raw_dx } else { raw_dx };
@@ -1392,47 +1393,46 @@ impl NavigationDrawer {
             OverlayPolicy::Modal
         };
         let overlay_alpha = scaled_scrim_alpha(theme.interaction.modal_scrim_alpha, slide_p, 1000);
-        ui.overlay(
-            keys[0],
-            policy,
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                enabled: show_drawer,
-                stack_align: if is_right {
-                    StackAlign::CenterEnd
-                } else {
-                    StackAlign::CenterStart
+        let mut ov_props = NodeProps {
+            width: Length::Fill(1),
+            height: Length::Fill(1),
+            enabled: show_drawer,
+            stack_align: if is_right == modal_rtl {
+                StackAlign::CenterStart
+            } else {
+                StackAlign::CenterEnd
+            },
+            overlay_color: theme.overlay,
+            overlay_alpha,
+            ..NodeProps::new()
+        };
+        if self.is_rtl && !ui.is_rtl() {
+            ov_props = ov_props.dir(LayoutDir::Rtl);
+        }
+        ui.overlay(keys[0], policy, ov_props, |ov| {
+            ov.column(
+                keys[1],
+                NodeProps {
+                    width: Length::Px(eff_panel_w),
+                    height: Length::Fill(1),
+                    padding: EdgeInsets::all(theme.density.card_pad),
+                    gap: theme.spacing(),
+                    bg: Some(theme.colors.surface_floating),
+                    border_color: Some(theme.colors.border_strong),
+                    border_width: theme.shape.border_width.max(1),
+                    align_cross: Align::Stretch,
+                    ..NodeProps::new().input(InputSpec::PAN_X)
                 },
-                overlay_color: theme.overlay,
-                overlay_alpha,
-                ..NodeProps::new()
-            },
-            |ov| {
-                ov.column(
-                    keys[1],
-                    NodeProps {
-                        width: Length::Px(eff_panel_w),
-                        height: Length::Fill(1),
-                        padding: EdgeInsets::all(theme.density.card_pad),
-                        gap: theme.spacing(),
-                        bg: Some(theme.colors.surface_floating),
-                        border_color: Some(theme.colors.border_strong),
-                        border_width: theme.shape.border_width.max(1),
-                        align_cross: Align::Stretch,
-                        ..NodeProps::new().input(InputSpec::PAN_X)
-                    },
-                    f,
-                )?;
-                if dx != 0 {
-                    ov.set_offset(keys[1], dx, 0)?;
-                }
-                if eff.shadow.is_some() {
-                    ov.decorate(keys[1], eff)?;
-                }
-                Ok(())
-            },
-        )
+                f,
+            )?;
+            if dx != 0 {
+                ov.set_offset(keys[1], dx, 0)?;
+            }
+            if eff.shadow.is_some() {
+                ov.decorate(keys[1], eff)?;
+            }
+            Ok(())
+        })
     }
 
     fn build_scrollable_items(
@@ -1481,71 +1481,72 @@ impl NavigationDrawer {
             ui.viewport_size().width.min(u32::from(u16::MAX)) as u16
         };
         let panel_w = u32::from(self.effective_panel_width(eff_vw));
-        let is_right = self.side.is_right(self.is_rtl);
+        let eff_rtl = ui.is_rtl() || self.is_rtl;
+        let is_right = self.side.is_right(eff_rtl);
         if self.is_wide(eff_vw) {
-            ui.row(
-                keys[0],
-                NodeProps {
+            let mut row_props = NodeProps {
+                width: Length::Fill(1),
+                height: Length::Fill(1),
+                align_cross: Align::Stretch,
+                ..NodeProps::new()
+            };
+            if self.is_rtl && !ui.is_rtl() {
+                row_props = row_props.dir(LayoutDir::Rtl);
+            }
+            ui.row(keys[0], row_props, |row| {
+                let rail_props = NodeProps {
+                    width: Length::Px(panel_w),
+                    height: Length::Fill(1),
+                    padding: EdgeInsets::all(theme.density.card_pad),
+                    gap: theme.spacing(),
+                    bg: Some(theme.surface),
+                    border_color: Some(theme.border),
+                    border_width: theme.shape.border_width.max(1),
+                    align_cross: Align::Stretch,
+                    ..NodeProps::new()
+                };
+                let body_props = NodeProps {
                     width: Length::Fill(1),
                     height: Length::Fill(1),
                     align_cross: Align::Stretch,
                     ..NodeProps::new()
-                },
-                |row| {
-                    let rail_props = NodeProps {
-                        width: Length::Px(panel_w),
-                        height: Length::Fill(1),
-                        padding: EdgeInsets::all(theme.density.card_pad),
-                        gap: theme.spacing(),
-                        bg: Some(theme.surface),
-                        border_color: Some(theme.border),
-                        border_width: theme.shape.border_width.max(1),
-                        align_cross: Align::Stretch,
-                        ..NodeProps::new()
-                    };
-                    let body_props = NodeProps {
+                };
+                if is_right != eff_rtl {
+                    row.column(keys[3], body_props, content)?;
+                    row.column(keys[2], rail_props, |drawer| {
+                        self.build_scrollable_items(drawer, scroll_key, items, theme)
+                    })
+                } else {
+                    row.column(keys[2], rail_props, |drawer| {
+                        self.build_scrollable_items(drawer, scroll_key, items, theme)
+                    })?;
+                    row.column(keys[3], body_props, content)
+                }
+            })
+        } else {
+            let mut stack_props = NodeProps {
+                width: Length::Fill(1),
+                height: Length::Fill(1),
+                ..NodeProps::new()
+            };
+            if self.is_rtl && !ui.is_rtl() {
+                stack_props = stack_props.dir(LayoutDir::Rtl);
+            }
+            ui.stack(keys[0], stack_props, |stack| {
+                stack.column(
+                    keys[3],
+                    NodeProps {
                         width: Length::Fill(1),
                         height: Length::Fill(1),
                         align_cross: Align::Stretch,
                         ..NodeProps::new()
-                    };
-                    if is_right {
-                        row.column(keys[3], body_props, content)?;
-                        row.column(keys[2], rail_props, |drawer| {
-                            self.build_scrollable_items(drawer, scroll_key, items, theme)
-                        })
-                    } else {
-                        row.column(keys[2], rail_props, |drawer| {
-                            self.build_scrollable_items(drawer, scroll_key, items, theme)
-                        })?;
-                        row.column(keys[3], body_props, content)
-                    }
-                },
-            )
-        } else {
-            ui.stack(
-                keys[0],
-                NodeProps {
-                    width: Length::Fill(1),
-                    height: Length::Fill(1),
-                    ..NodeProps::new()
-                },
-                |stack| {
-                    stack.column(
-                        keys[3],
-                        NodeProps {
-                            width: Length::Fill(1),
-                            height: Length::Fill(1),
-                            align_cross: Align::Stretch,
-                            ..NodeProps::new()
-                        },
-                        content,
-                    )?;
-                    self.modal_view(stack, [keys[1], keys[2]], panel_w, theme, |drawer| {
-                        self.build_scrollable_items(drawer, scroll_key, items, theme)
-                    })
-                },
-            )?;
+                    },
+                    content,
+                )?;
+                self.modal_view(stack, [keys[1], keys[2]], panel_w, theme, |drawer| {
+                    self.build_scrollable_items(drawer, scroll_key, items, theme)
+                })
+            })?;
             if !self.open {
                 let edge_w = (eff_vw / 20).clamp(8, 18) as u8;
                 ui.set_edge_pan(

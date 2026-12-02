@@ -1088,11 +1088,9 @@ impl liuli::component::Component for DialogPanelBody {
         .siblings(liuli::component::Demand::LEAF)
         .siblings(liuli::component::Demand::LEAF.repeated(2).enclosed())
         .enclosed();
-    const AUX_DEMAND: liuli::component::AuxDemand = if cfg!(feature = "surfaces") {
-        liuli::component::AuxDemand::EMPTY.with_effects(1)
-    } else {
-        liuli::component::AuxDemand::EMPTY
-    };
+    const AUX_DEMAND: liuli::component::AuxDemand = liuli::component::AuxDemand::EMPTY
+        .with_effects(1)
+        .with_part_styles(2);
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         emit_dialog_panel_content(ui, self.keys, &self.spec, &self.theme)
     }

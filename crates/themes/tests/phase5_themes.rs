@@ -2,10 +2,10 @@ use liuli::prelude::*;
 use liuli_sim::session::AppSession;
 use liuli_themes::{DesignSystem, ThemeVariant, build_theme, fluent, ios, md1, md2, md3};
 #[cfg(feature = "surfaces")]
-use liuli_widgets::{BottomSheet, SwipeBack, apply_modal_backdrop_scale, rgb8};
+use liuli_widgets::{BottomSheet, SwipeBack, apply_modal_backdrop_scale};
 use liuli_widgets::{
     ButtonVariant, FixedTextEditor, Motion, Style, SurfaceSpec, Theme, WidgetClass, paint_text_box,
-    text_box_with_focus,
+    rgb8, text_box_with_focus,
 };
 
 const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
@@ -702,6 +702,157 @@ fn r1_all_six_design_systems_scrim_toggle_contrast_ios_tab_and_rules_contracts()
         assert!(
             contrast_ratio(ios_t.text, tab_p.track_color().unwrap()) >= 4.5,
             "iOS {variant:?} inactive tab label contrast < 4.5:1"
+        );
+    }
+}
+
+#[test]
+fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob_and_showcase() {
+    use liuli_widgets::contrast_ratio_x10;
+
+    // 1. All 5 design systems place TOGGLE in ComponentParts::toggle so map_parts().with_toggle() overrides cleanly.
+    let custom_knob = rgb8(255, 0, 0);
+    for sys in [
+        DesignSystem::Md1,
+        DesignSystem::Md2,
+        DesignSystem::Md3,
+        DesignSystem::Ios,
+        DesignSystem::Fluent,
+    ] {
+        for variant in [ThemeVariant::Light, ThemeVariant::Dark] {
+            let t = build_theme(sys, variant, md3::SEED_PRESETS[0].1, FontId::Body16)
+                .map_parts(|p| p.with_toggle(WidgetPartStyle::new().with_knob_color(custom_knob)));
+            assert_eq!(
+                t.toggle(true).parts.knob_color(),
+                Some(custom_knob),
+                "{sys:?} {variant:?} must allow map_parts().with_toggle() override"
+            );
+        }
+    }
+
+    // 2. All MD3 SEED_PRESETS (including Emerald Light) meet WCAG AA accent/on_accent >= 4.5:1 and accent/surface >= 3.0:1,
+    //    and Dark mode slider knob fill uses bright primary (>= 4.5:1 vs surface).
+    for (name, seed) in md3::SEED_PRESETS {
+        let light = md3::theme(seed, ThemeVariant::Light, FontId::Body16);
+        assert!(
+            contrast_ratio_x10(light.accent, light.on_accent) >= 45,
+            "MD3 {name} Light on_accent contrast {} < 45",
+            contrast_ratio_x10(light.accent, light.on_accent)
+        );
+        assert!(
+            contrast_ratio_x10(light.accent, light.surface) >= 30,
+            "MD3 {name} Light accent-on-surface contrast {} < 30",
+            contrast_ratio_x10(light.accent, light.surface)
+        );
+        let dark = md3::theme(seed, ThemeVariant::Dark, FontId::Body16);
+        assert!(
+            contrast_ratio_x10(dark.slider(50).fg, dark.surface) >= 45,
+            "MD3 {name} Dark slider knob contrast {} < 45",
+            contrast_ratio_x10(dark.slider(50).fg, dark.surface)
+        );
+    }
+
+    // 3. ShowcaseModel regressions: ShowcasePage::Detail scene::capacity, Mono Dark snackbar OK contrast,
+    //    Display28 button height >= line height, Md2 cut-button ripple painter, KEY_SLIDER geometry.
+    #[cfg(feature = "showcase")]
+    {
+        use liuli_themes::showcase::{
+            KEY_HEADER, KEY_OPEN_SHEET_BTN, KEY_PRIMARY_BTN, KEY_SEED_BTN, KEY_SLIDER,
+            KEY_SNACKBAR_CLOSE, KEY_SUB_BAR, ShowcaseModel, ShowcasePage, ThemeShowcaseApp,
+        };
+
+        let mut m = ShowcaseModel::new(Size::new(800, 480), FontId::Display28);
+        m.page = ShowcasePage::Detail;
+        liuli::scene::capacity::<ThemeShowcaseApp>(&m)
+            .expect("ShowcasePage::Detail capacity must never fail with DuplicateKey");
+
+        let mut storage = Storage::new();
+        let mut mono_m = ShowcaseModel::new(Size::new(800, 480), FontId::Body16);
+        mono_m.system = DesignSystem::Mono;
+        mono_m.variant = ThemeVariant::Dark;
+        mono_m.snackbar_open = true;
+        let mono_s = AppSession::<ThemeShowcaseApp>::new(
+            &mut storage,
+            mono_m,
+            font_set(),
+            Size::new(800, 480),
+            InstantMs(0),
+            false,
+        )
+        .unwrap();
+        let ok_fg = mono_s
+            .engine()
+            .active_tree()
+            .node_by_key(KEY_SNACKBAR_CLOSE)
+            .unwrap()
+            .props
+            .fg;
+        assert!(
+            contrast_ratio_x10(ok_fg, rgb8(50, 50, 52)) >= 45,
+            "Mono Dark snackbar OK contrast {} < 45",
+            contrast_ratio_x10(ok_fg, rgb8(50, 50, 52))
+        );
+
+        let mut d28_m = ShowcaseModel::new(Size::new(800, 480), FontId::Display28);
+        d28_m.system = DesignSystem::Md3;
+        let d28_s = AppSession::<ThemeShowcaseApp>::new(
+            &mut storage,
+            d28_m,
+            font_set(),
+            Size::new(800, 480),
+            InstantMs(0),
+            false,
+        )
+        .unwrap();
+        let tree = d28_s.engine().active_tree();
+        for k in [KEY_HEADER, KEY_SUB_BAR, KEY_SEED_BTN, KEY_OPEN_SHEET_BTN] {
+            let h = tree.node_by_key(k).unwrap().layout_rect.h;
+            assert!(h >= 34, "Display28 node {:?} too short: h={h}", k);
+        }
+
+        let mut md2_m = ShowcaseModel::new(Size::new(800, 480), FontId::Body16);
+        md2_m.system = DesignSystem::Md2;
+        md2_m.page = ShowcasePage::Forms;
+        let md2_forms = AppSession::<ThemeShowcaseApp>::new(
+            &mut storage,
+            md2_m,
+            font_set(),
+            Size::new(800, 480),
+            InstantMs(0),
+            false,
+        )
+        .unwrap();
+        let sl_props = &md2_forms
+            .engine()
+            .active_tree()
+            .node_by_key(KEY_SLIDER)
+            .unwrap()
+            .props;
+        assert!(sl_props.geometry.is_some());
+        assert!(!sl_props.input_spec().repeatable);
+
+        md2_m.page = ShowcasePage::Overview;
+        let md2_over = AppSession::<ThemeShowcaseApp>::new(
+            &mut storage,
+            md2_m,
+            font_set(),
+            Size::new(800, 480),
+            InstantMs(0),
+            false,
+        )
+        .unwrap();
+        let pri_key = md2_over
+            .engine()
+            .active_tree()
+            .node_by_key(KEY_PRIMARY_BTN)
+            .unwrap()
+            .key;
+        assert!(
+            md2_over
+                .engine()
+                .active_tree()
+                .part_style(pri_key)
+                .has_painter()
         );
     }
 }

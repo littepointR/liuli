@@ -707,22 +707,20 @@ pub fn wizard_steps(
                 .border(theme.border, 1)
                 .font(theme.typography.caption)
                 .text(text_ref)
-                .input(
-                    InputSpec::SCRUB_X
-                        .with_clickable(true)
-                        .with_segments(count.clamp(1, 16) as u8),
-                )
+                .input(InputSpec::SCRUB_X.with_clickable(true))
         },
     )
 }
 
-/// Handle `SetValue` (scrub/tap segment), `Adjust` (rotary step), or `Activate` actions for [`wizard_steps`].
+/// Handle `SetValue` (scrub/tap segment), `Adjust` (rotary step), `SwipeLeft`/`SwipeRight` (keypad), or `Activate` actions for [`wizard_steps`].
 pub fn wizard_steps_on_action(action: UiAction, step_count: u8, current: &mut u8) -> bool {
     let count = step_count.clamp(1, 6);
     let next = match action.kind {
         ActionKind::Adjust(steps) => {
             (i32::from(*current) + i32::from(steps)).clamp(0, i32::from(count - 1)) as u8
         }
+        ActionKind::SwipeLeft => (*current).saturating_sub(1),
+        ActionKind::SwipeRight => (i32::from(*current) + 1).min(i32::from(count - 1)) as u8,
         ActionKind::SetValue(v) => v.clamp(0, i16::from(count - 1)) as u8,
         ActionKind::Activate => (*current + 1) % count,
         _ => return false,

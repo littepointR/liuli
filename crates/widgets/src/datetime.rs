@@ -997,6 +997,7 @@ impl CalendarState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
+        let rtl = self.rtl || event.rtl;
         match event.phase {
             PointerPhase::Cancel => {
                 self.pointer_active = false;
@@ -1007,7 +1008,7 @@ impl CalendarState {
                 let was_down = self.pointer_active;
                 self.pointer_active = false;
                 if event.delta.x.abs() >= 18 && event.delta.x.abs() > event.delta.y.abs() {
-                    let forward = (event.delta.x < 0) ^ self.rtl;
+                    let forward = (event.delta.x < 0) ^ rtl;
                     self.shift_month(if forward { 1 } else { -1 });
                     return true;
                 }
@@ -1033,11 +1034,11 @@ impl CalendarState {
         };
         if event.local.y < header_h {
             if event.local.x < header_h + 8 {
-                self.shift_month(if self.rtl { 1 } else { -1 });
+                self.shift_month(if rtl { 1 } else { -1 });
                 return true;
             }
             if event.local.x >= (size.width as i32) - (header_h + 8) {
-                self.shift_month(if self.rtl { -1 } else { 1 });
+                self.shift_month(if rtl { -1 } else { 1 });
                 return true;
             }
             return false;
@@ -1055,7 +1056,7 @@ impl CalendarState {
         let left_pad = ((size.width.saturating_sub((cell_w as u32) * 7)) / 2) as i32;
         let cell_h = ((size.height as i32 - grid_y0) / 6).max(6);
         let vis_col = ((event.local.x - left_pad).max(0) / cell_w).clamp(0, 6);
-        let col = if self.rtl { 6 - vis_col } else { vis_col };
+        let col = if rtl { 6 - vis_col } else { vis_col };
         let row = ((event.local.y - grid_y0) / cell_h).clamp(0, 5);
         let slot = row * 7 + col;
 
@@ -1085,24 +1086,26 @@ pub fn calendar(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(height.max(52))))
-                .bg(theme.surface)
-                .fg(theme.text)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .accent(theme.accent)
-                .radius(theme.shape.radius_md)
-                .font(theme.typography.caption)
-                .input(InputSpec::SCRUB_X.with_editable(true).with_nav_2d(true))
-        },
-    )?;
+    let mut node_props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: theme.interaction.focus,
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(width)
+            .height(Length::Px(u32::from(height.max(52))))
+            .bg(theme.surface)
+            .fg(theme.text)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .accent(theme.accent)
+            .radius(theme.shape.radius_md)
+            .font(theme.typography.caption)
+            .input(InputSpec::SCRUB_X.with_editable(true).with_nav_2d(true))
+            .mirror_rtl_actions(!state.rtl)
+    };
+    if state.rtl {
+        node_props = node_props.dir(LayoutDir::Rtl);
+    }
+    ui.custom(key, node_props)?;
     ui.set_custom_rev(key, state.revision())
 }
 
@@ -1151,7 +1154,7 @@ pub fn paint_calendar(
         }
         return Ok(());
     }
-    let rtl = props.is_rtl();
+    let rtl = state.rtl || props.is_rtl();
     canvas.rounded_rect(
         Rect::new(0, 0, sz.width, sz.height),
         bg,
@@ -2576,7 +2579,7 @@ impl WeekdayRepeatState {
         let (cell_w, gap) = weekday_cell_layout(size.width);
         let stride = cell_w + gap;
         let total_w = cell_w * 7 + gap * 6;
-        let rtl = self.rtl;
+        let rtl = self.rtl || event.rtl;
         let day_strict = |x: i32| -> Option<u8> {
             if x < 0 || (x as u32) >= total_w {
                 return None;
@@ -2677,26 +2680,28 @@ pub fn weekday_repeat(
     let theme = theme.borrow();
     let min_h = crate::font_min_line_height(theme.typography.caption).saturating_add(4);
     let h = theme.control_height().clamp(min_h, 38);
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: FocusRingStyle::OFF,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(h)))
-                .bg(theme.surface_alt)
-                .fg(theme.text)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .accent(theme.accent)
-                .radius(theme.shape.radius_md)
-                .font(theme.typography.caption)
-                .input(InputSpec::SCRUB_X.with_segments(7))
-                .active_segment(Some(state.cursor.min(6)))
-                .stay_editing_on_activate(true)
-        },
-    )?;
+    let mut node_props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: FocusRingStyle::OFF,
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(width)
+            .height(Length::Px(u32::from(h)))
+            .bg(theme.surface_alt)
+            .fg(theme.text)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .accent(theme.accent)
+            .radius(theme.shape.radius_md)
+            .font(theme.typography.caption)
+            .input(InputSpec::SCRUB_X.with_segments(7))
+            .active_segment(Some(state.cursor.min(6)))
+            .stay_editing_on_activate(true)
+            .mirror_rtl_actions(!state.rtl)
+    };
+    if state.rtl {
+        node_props = node_props.dir(LayoutDir::Rtl);
+    }
+    ui.custom(key, node_props)?;
     ui.set_custom_rev(key, state.revision())
 }
 
@@ -2724,7 +2729,7 @@ pub fn paint_weekday_repeat(
         }
         return Ok(());
     }
-    let rtl = props.is_rtl();
+    let rtl = state.rtl || props.is_rtl();
     let (cell_w, gap) = weekday_cell_layout(sz.width);
     let days = labels.or(state.labels).unwrap_or(EN_DAYS);
     let lh = canvas.line_height(props.font()).min(sz.height);
