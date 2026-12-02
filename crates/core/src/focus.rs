@@ -1964,6 +1964,39 @@ pub fn dispatch_input_with_profile(
     scroll_log: &mut ScrollDeltaLog,
     scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
+    let mut scroll = None;
+    let result = route_input_with_profile(
+        tree,
+        focus,
+        pointer,
+        profile,
+        input,
+        screen,
+        damage,
+        scroll_log,
+        &mut scroll,
+    );
+    deliver_scroll_gesture(scroll, tree, screen, damage, scroll_log, scroll_input);
+    result
+}
+
+/// Resolve input ownership before notifying the winning viewport. A departing tap and its
+/// scroll request can share one input; the engine delivers the cancellation first.
+#[doc(hidden)]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub fn route_input_with_profile(
+    tree: &mut RetainedTree,
+    focus: &mut FocusState,
+    pointer: &mut PointerState,
+    profile: &InputProfile,
+    input: RawInput,
+    screen: Rect,
+    damage: &mut DamageSet,
+    scroll_log: &mut ScrollDeltaLog,
+    scroll: &mut Option<(NodeId, ScrollGesture)>,
+) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
+    *scroll = None;
     let input = if matches!(input, RawInput::KeyCancel(_) | RawInput::CancelAll) {
         if matches!(
             input,
@@ -2015,17 +2048,8 @@ pub fn dispatch_input_with_profile(
         }
         _ => None,
     };
-    let (consumed, action, event) = route_pointer_input(
-        tree,
-        focus,
-        pointer,
-        profile,
-        input,
-        screen,
-        damage,
-        scroll_log,
-        scroll_input,
-    );
+    let (consumed, action, event) =
+        route_pointer_input(tree, focus, pointer, profile, input, screen, damage, scroll);
     if consumed
         && let Some(tap) = route_tap(tree, pointer, previous, input, profile, screen, damage)
         && event.is_none_or(|(_, ev)| ev.phase != PointerPhase::Down)
@@ -2092,8 +2116,7 @@ fn route_pointer_input(
     input: RawInput,
     screen: Rect,
     damage: &mut DamageSet,
-    scroll_log: &mut ScrollDeltaLog,
-    mut scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
+    scroll_request: &mut Option<(NodeId, ScrollGesture)>,
 ) -> (bool, Option<UiAction>, Option<(Key, PointerEvent)>) {
     if profile.focus_nav {
         focus.ensure_valid(tree);
@@ -2473,17 +2496,13 @@ fn route_pointer_input(
                                 } else {
                                     axis_delta
                                 };
-                                let offset = scroll_input(
+                                *scroll_request = Some((
                                     node.id(owner_slot),
-                                    node,
                                     ScrollGesture {
                                         phase: ScrollPhase::Begin,
                                         offset: s_off.saturating_sub(eff_delta),
                                     },
-                                );
-                                apply_scroll_drag(
-                                    tree, owner_slot, offset, screen, damage, scroll_log,
-                                );
+                                ));
                                 return (true, None, None);
                             }
                         }
@@ -2520,15 +2539,13 @@ fn route_pointer_input(
                     } else {
                         axis_delta
                     };
-                    let offset = scroll_input(
+                    *scroll_request = Some((
                         scroll,
-                        node,
                         ScrollGesture {
                             phase: ScrollPhase::Move,
                             offset: start_offset.saturating_sub(eff_delta),
                         },
-                    );
-                    apply_scroll_drag(tree, scroll_slot, offset, screen, damage, scroll_log);
+                    ));
                     (true, None, None)
                 }
                 #[cfg(feature = "interactions")]
@@ -2661,17 +2678,13 @@ fn route_pointer_input(
                                     } else {
                                         axis_delta
                                     };
-                                    let offset = scroll_input(
+                                    *scroll_request = Some((
                                         node.id(owner_slot),
-                                        node,
                                         ScrollGesture {
                                             phase: ScrollPhase::Begin,
                                             offset: s_off.saturating_sub(eff_delta),
                                         },
-                                    );
-                                    apply_scroll_drag(
-                                        tree, owner_slot, offset, screen, damage, scroll_log,
-                                    );
+                                    ));
                                     return (true, None, None);
                                 }
                             }
@@ -2803,15 +2816,13 @@ fn route_pointer_input(
                         } else {
                             pos.y.saturating_sub(start_pos.y)
                         };
-                        let offset = scroll_input(
+                        *scroll_request = Some((
                             scroll,
-                            node,
                             ScrollGesture {
                                 phase: ScrollPhase::Release,
                                 offset: start_offset.saturating_sub(delta),
                             },
-                        );
-                        apply_scroll_drag(tree, slot, offset, screen, damage, scroll_log);
+                        ));
                         (true, None, None)
                     } else {
                         (false, None, None)
@@ -2872,14 +2883,13 @@ fn route_pointer_input(
             if let CaptureKind::Scrolling { scroll, .. } = pointer.capture
                 && let Some(node) = tree.node_by_id(scroll)
             {
-                scroll_input(
+                *scroll_request = Some((
                     scroll,
-                    node,
                     ScrollGesture {
                         phase: ScrollPhase::Cancel,
                         offset: node.scroll_y,
                     },
-                );
+                ));
             }
             let cancel_ev = if let CaptureKind::CustomPointer {
                 id: target_id,
@@ -3341,6 +3351,27 @@ fn activate_if_hit_on_up(
         return (true, Some(UiAction { key: n.key, kind }));
     }
     (true, None)
+}
+
+/// Deliver the routed scroll phase and apply the viewport's accepted offset.
+#[doc(hidden)]
+#[inline]
+pub fn deliver_scroll_gesture(
+    request: Option<(NodeId, ScrollGesture)>,
+    tree: &mut RetainedTree,
+    screen: Rect,
+    damage: &mut DamageSet,
+    scroll_log: &mut ScrollDeltaLog,
+    mut scroll_input: impl FnMut(NodeId, &crate::node::RetainedNode, ScrollGesture) -> i32,
+) {
+    if let Some((id, gesture)) = request
+        && let Some(node) = tree.node_by_id(id)
+    {
+        let offset = scroll_input(id, node, gesture);
+        if gesture.phase != ScrollPhase::Cancel {
+            apply_scroll_drag(tree, id.slot(), offset, screen, damage, scroll_log);
+        }
+    }
 }
 
 fn apply_scroll_drag(

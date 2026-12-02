@@ -2505,13 +2505,18 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
                 .is_some_and(|limit| limit > scroller.scroll_y)
         {
             let previous = scroller.scroll_y;
-            drag(
-                &mut app,
-                &mut now,
-                link_point,
-                Point::new(link_point.x, link_point.y - 42),
-                80,
-            );
+            let dest = Point::new(link_point.x, link_point.y - 42);
+            for event in [
+                RawInput::PointerDown {
+                    id,
+                    pos: link_point,
+                },
+                RawInput::PointerMove { id, pos: dest },
+            ] {
+                now += 40;
+                app.step(InstantMs(now), Some(event), true).unwrap();
+            }
+            // The viewport must move on the first accepted sample while the finger is still down.
             assert!(
                 app.engine()
                     .active_tree()
@@ -2520,6 +2525,13 @@ fn expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly() {
                     .scroll_y
                     > previous
             );
+            now += 40;
+            app.step(
+                InstantMs(now),
+                Some(RawInput::PointerUp { id, pos: dest }),
+                true,
+            )
+            .unwrap();
             assert_eq!(app.engine().model().overview_chart_mode, 1);
         }
 

@@ -967,6 +967,12 @@ impl ScrollPhysics {
         self.reported_offset = None;
     }
 
+    /// Last scroll offset delivered while a viewport frame is pending.
+    #[doc(hidden)]
+    pub fn observed_view_offset(&self) -> Option<i32> {
+        self.reported_offset
+    }
+
     #[inline]
     pub fn set_offset(&mut self, offset_px: i32) {
         self.dragging = false;

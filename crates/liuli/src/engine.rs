@@ -5,9 +5,12 @@ use liuli_core::capacity::{
     PresentError, PresentStatus, TimeError, TransactionError,
 };
 use liuli_core::damage::DamageSet;
+#[cfg(all(feature = "multitouch", liuli_pointer))]
+use liuli_core::focus::dispatch_input_with_profile;
 use liuli_core::focus::{
     CaptureKind, FocusState, PointerState, RepeatSource, RepeatState, build_pointer_cancel_event,
-    dispatch_input_with_profile, is_valid_repeat_target, valid_custom_capture_in_scope,
+    deliver_scroll_gesture, is_valid_repeat_target, route_input_with_profile,
+    valid_custom_capture_in_scope,
 };
 #[cfg(liuli_repeat)]
 use liuli_core::focus::{
@@ -1860,6 +1863,50 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
     }
 
+    fn recover_input_view(&mut self, input: RawInput, now: InstantMs) -> Result<(), BuildError> {
+        let Err(error) = self.commit_view_inner(now) else {
+            return Ok(());
+        };
+        // The last usable tree can still handle input unless a published scroll offset
+        // moved its hit targets. Terminals belong to the existing owner at that offset.
+        let terminal = matches!(
+            input,
+            RawInput::PointerUp { .. }
+                | RawInput::PointerCancel { .. }
+                | RawInput::KeyUp(_)
+                | RawInput::KeyCancel(_)
+                | RawInput::CancelAll
+                | RawInput::Back
+        );
+        let tree = &mut self.storage.trees[self.storage.active_tree_idx as usize];
+        if let Some(mut slots) = tree.scroll_views.first().copied() {
+            while let Some(idx) = slots.pop_first() {
+                let node = &tree.nodes[idx];
+                if let Some((motion, _)) =
+                    self.scroll
+                        .controller::<A>(&mut self.model, node.id(idx as u16), node.key)
+                    && let Some(offset) = motion.observed_view_offset()
+                {
+                    if !terminal && node.scroll_y != offset {
+                        return Err(error);
+                    }
+                    motion.view_offset_committed();
+                    if node.scroll_y == offset {
+                        continue;
+                    }
+                    tree.nodes[idx].scroll_y = offset;
+                    relayout_scroll_subtree_with_damage(
+                        tree,
+                        idx as u16,
+                        self.screen,
+                        &mut self.storage.cand_damage,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn text_target(&self) -> Option<Key> {
         let tree = self.active_tree();
         let slot = self.storage.focus.focused_slot(tree)?;
@@ -2075,6 +2122,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if !enabled {
             return Ok(false);
         }
+        if self.view_pending {
+            self.recover_input_view(input, now)?;
+        }
         let active_t_idx = self.storage.active_tree_idx as usize;
         if let RawInput::PointerWheel { pos, delta } = input {
             return self.dispatch_wheel(pos, delta, now);
@@ -2151,7 +2201,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         #[cfg(not(liuli_pointer))]
         let mut no_pointer = PointerState::ZERO;
-        let (consumed, action, pointer_ev) = dispatch_input_with_profile(
+        let mut scroll_gesture = None;
+        let (consumed, action, mut pointer_ev) = route_input_with_profile(
             &mut self.storage.trees[active_t_idx],
             &mut self.storage.focus,
             #[cfg(liuli_pointer)]
@@ -2163,12 +2214,38 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.screen,
             &mut self.storage.cand_damage,
             &mut tx.scroll_log,
+            &mut scroll_gesture,
+        );
+        let tree = &self.storage.trees[active_t_idx];
+        let interrupted_tap = if pointer_ev
+            .is_some_and(|(_, ev)| ev.phase == liuli_core::input::PointerPhase::Cancel)
+        {
+            pointer_ev.take()
+        } else if matches!(input, RawInput::PointerMove { .. })
+            && pointer_ev.is_some_and(|(_, ev)| ev.phase == liuli_core::input::PointerPhase::Down)
+        {
+            saved_pointer
+                .pointer_recipient(tree)
+                .and_then(|(id, start)| build_pointer_cancel_event(tree, id, start))
+        } else {
+            None
+        };
+        // Finish the old contact before its winner reads the model to handle Down or Begin.
+        tx.notified = interrupted_tap.is_some();
+        let cancel_rebuild = interrupted_tap
+            .and_then(|event| pointer_message::<A>(&self.model, tree, event))
+            .is_some_and(|msg| A::update(&mut self.model, msg, now) == Change::View);
+        deliver_scroll_gesture(
+            scroll_gesture,
+            &mut self.storage.trees[active_t_idx],
+            self.screen,
+            &mut self.storage.cand_damage,
+            &mut tx.scroll_log,
             |id, node, gesture| {
                 self.scroll
                     .input::<A>(&mut self.model, id, node, gesture, now, &mut tx.notified)
             },
         );
-
         let interrupt_at = match input {
             RawInput::PointerDown { id, .. }
                 if self.storage.pointer_state().active_id() == Some(id) =>
@@ -2395,31 +2472,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             });
         let mut had_local_damage = !self.storage.cand_damage.is_empty();
         let consumed = consumed || local_back.is_some();
-        // Drag transfer can end the child's tap and start a parent's pointer stream in one input.
-        let cancel_with_action = effective_action.is_some()
-            && pointer_ev
-                .is_some_and(|(_, ev)| ev.phase == liuli_core::input::PointerPhase::Cancel);
-        let interrupted_tap = if cancel_with_action {
-            pointer_ev
-        } else if matches!(input, RawInput::PointerMove { .. })
-            && pointer_ev.is_some_and(|(_, ev)| ev.phase == liuli_core::input::PointerPhase::Down)
-        {
-            saved_pointer
-                .pointer_recipient(cur_tree)
-                .and_then(|(id, start)| build_pointer_cancel_event(cur_tree, id, start))
-        } else {
-            None
-        };
-        // A parent may decide whether to accept Down from the child's just-released model state.
-        let cancel_rebuild = interrupted_tap
-            .and_then(|event| pointer_message::<A>(&self.model, cur_tree, event))
-            .is_some_and(|msg| A::update(&mut self.model, msg, now) == Change::View);
         let message = local_back
             .or_else(|| effective_action.and_then(|act| A::on_action(&self.model, act)))
             .or_else(|| {
-                pointer_ev
-                    .filter(|_| !cancel_with_action)
-                    .and_then(|event| pointer_message::<A>(&self.model, cur_tree, event))
+                pointer_ev.and_then(|event| pointer_message::<A>(&self.model, cur_tree, event))
             });
         tx.notified |= pointer_ev.is_some() || effective_action.is_some() || message.is_some();
         // Focus may reveal more than one nested viewport in a single input transaction.
