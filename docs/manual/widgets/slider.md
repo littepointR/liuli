@@ -34,7 +34,7 @@
 @tab 声明挂载
 ```rust
 let mut ui = ThemedUi::new(root, theme);
-ui.slider_range(Key(10), 0..=100, model.volume, 5)?;
+ui.slider_range(Key(10), 0, 100, 5, model.volume)?;
 ui.ticked_slider(Key(13), 0..=100, model.volume, 10, 6)?;
 range_slider(ui.raw(), Key(11), model.temp_band, Length::Fill(1), theme)?;
 color_temp_slider(ui.raw(), Key(12), model.kelvin, 2700, 6500, theme)?;

@@ -46,8 +46,11 @@ let spec = SurfaceSpec::CARD
     .with_material(Material::GLASS)
     .with_compositor(Compositor::isolated(alpha_0_to_15, Projection(turn_0_to_255)));
 ui.card(K_SLEEVE, spec, |c| { ... })?;
-ui.decorate(K_SLEEVE, SurfaceStyle::FLAT.with_glass(true, 6))?;
-ui.animate_layer(K_SLEEVE, opacity_0_to_15, turn_0_to_255)?;
+ui.raw().decorate(
+    K_SLEEVE,
+    SurfaceStyle::FLAT.with_layer(Layer::OPAQUE.with_backdrop_radius(6)),
+)?;
+ui.raw().animate_layer(K_SLEEVE, opacity_0_to_15, turn_0_to_255)?;
 ```
 :::
 

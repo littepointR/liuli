@@ -36,7 +36,7 @@
 let mut ui = ThemedUi::new(root, theme);
 ui.button(Key(10), TextRef::Static("应用设置"), IconKind::Check, ButtonVariant::Primary)?;
 ui.button_enabled(Key(11), TextRef::Static("锁定参数"), IconKind::Lock, ButtonVariant::Outline, model.unlocked)?;
-ui.elevated_button(Key(12), TextRef::Static("保存预设"), IconKind::Check)?;
+ui.elevated_button(Key(12), TextRef::Static("保存预设"), IconKind::Check, ButtonVariant::Primary, Elevation::Raised)?;
 
 badge_button(
     ui.raw(),
@@ -64,14 +64,14 @@ let parts = ComponentParts::DEFAULT.with_button(
     WidgetPartStyle::new().with_pressed_bg(rgb8(210, 120, 40)),
 );
 let props = with_ink_ripple(
-    NodeProps::new()
+    u.theme().button(ButtonVariant::Danger)
         .text(TextRef::Static("急停"))
         .icon(IconKind::Warning),
     theme.accent,
     220,
 );
 ui.with_parts(parts, |u| {
-    u.raw().button(Key(13), NodeProps { ..u.theme().button(ButtonVariant::Danger) }.overlay_color(props.overlay_color).part_painter(props.part_painter))
+    u.raw().button(Key(13), props)
 })?;
 ```
 :::
@@ -82,7 +82,7 @@ ui.with_parts(parts, |u| {
 |---|---|---|
 | `ThemedUi::button` | 渲染标准语义按钮 | `(key, text, icon, ButtonVariant)` |
 | `ThemedUi::button_enabled` | 受控启用或禁用按钮 | 禁用后自动跳过键盘与编码器焦点 |
-| `ThemedUi::elevated_button` | 带抬升表面与投影的按钮 | `(key, text, icon)` |
+| `ThemedUi::elevated_button` | 带抬升表面与投影的按钮 | `(key, text, icon, ButtonVariant, Elevation)` |
 | `button_props` | 构造扩展按钮属性模板 | 可叠加角标、图标与局部配色 |
 | `badge_button` | 带计数角标的复合按钮 | 需传入 3 个互不冲突的连续 `Key` |
 | `ComponentParts::with_button` | 覆写按压底色、圆角与波纹 | 搭配 `WidgetPartStyle` 与 `with_ink_ripple` |

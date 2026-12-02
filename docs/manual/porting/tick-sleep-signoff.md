@@ -30,12 +30,16 @@ queue.finish_snapshot(count == 0);
 
 ```rust
 let cutoff_ms = clock.sample(raw_hw_cnt_u32());
+let cutoff = cutoff_ms.0 as u32;
 
-while let Some((sample_ms, sample)) = queue.pop_due(cutoff_ms.0 as u32) {
+while let Some((sample_ms, sample)) = queue.pop_due(cutoff) {
+    let sample_time = InstantMs(cutoff_ms.0.saturating_sub(u64::from(cutoff.wrapping_sub(sample_ms))));
     match sample {
-        TouchSample::Input(ev) => { let _ = engine.handle_input(ev, InstantMs(sample_ms as u64)); }
-        TouchSample::Tick => { let _ = engine.tick(InstantMs(sample_ms as u64)); }
-        TouchSample::CancelContacts => {}
+        TouchSample::Input(ev) => { let _ = engine.handle_input(ev, sample_time); }
+        TouchSample::Tick => { let _ = engine.tick(sample_time); }
+        TouchSample::CancelContacts => {
+            let _ = tracker.try_cancel_all(|ev| engine.handle_input(ev, sample_time).map(|_| ()));
+        }
     }
 }
 ```

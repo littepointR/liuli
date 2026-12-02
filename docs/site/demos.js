@@ -929,10 +929,6 @@
     });
     cv.addEventListener("pointerup", function () { dragging = false; });
     cv.addEventListener("pointercancel", function () { dragging = false; });
-    cv.addEventListener("wheel", function (e) {
-      e.preventDefault();
-      dispatchStageKey(stage, e.deltaY > 0 ? 4 : 5);
-    }, { passive: false });
 
     // Hardware keypad buttons -> KeyboardEvent on canvas (consumed by LiuliWeb)
     ui.body.querySelectorAll("[data-wk]").forEach(function (b) {

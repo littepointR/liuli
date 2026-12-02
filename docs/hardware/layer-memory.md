@@ -36,7 +36,7 @@ U545 带动效的 OLED 菜单完整固件为 24,348 B Flash、2,204 B 静态 RAM
 
 通用 Cortex-M 参考应用通过固件、启动和栈审计，完整 ELF 占 196,236 B Flash、65,520 B 静态 RAM，从复位入口分析得到的最深调用链为 5,888 B。
 
-桌面分配计数器覆盖连续 64 次改变尺寸、重新构建带背景滤镜的图层并呈现。固定块模式在初始化后没有调用分配、清零分配或扩容；连续模式触发了分配。事务回归同时保留旧帧和候选帧，验证容量不足后画面完整，降低需求后可以继续提交。[分配回归](../../apps/liuli-widget-demo/tests/layer_allocations.rs) · [事务与像素回归](../../apps/liuli-widget-demo/tests/composition.rs)
+桌面分配计数器覆盖连续 64 次改变尺寸、重新构建带背景滤镜的图层并呈现。固定块模式在初始化后没有调用分配、清零分配或扩容；连续模式触发了分配。事务回归同时保留旧帧和候选帧，验证容量不足后画面完整，降低需求后可以继续提交。[分配回归](../../apps/widget-demo/tests/layer_allocations.rs) · [事务与像素回归](../../apps/widget-demo/tests/composition.rs)
 
 ## 复测
 
@@ -44,14 +44,14 @@ U545 带动效的 OLED 菜单完整固件为 24,348 B Flash、2,204 B 静态 RAM
 
 ```powershell
 $cargoDemo = "target/release/liuli-widget-demo.exe"
-$trace = "apps/liuli-widget-demo/tests/fixtures/h743-input-burst.trace"
-python tools/build-ui.py --offline --locked --app apps/liuli-widget-demo/Cargo.toml --app-features desktop,enhanced --plan-arg showcase --plan-arg 800 --plan-arg 480 -- --bin liuli-widget-demo --release
+$trace = "apps/widget-demo/tests/fixtures/h743-input-burst.trace"
+python tools/build-ui.py --offline --locked --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --plan-arg showcase --plan-arg 800 --plan-arg 480 -- --bin liuli-widget-demo --release
 & $cargoDemo --showcase --size 800x480 --replay $trace --scanout target/h743-reference.rgb565
 python boards/fk743m2-iit6/build.py --offline --profile enhanced --backend st-hal --layer-memory blocks --layer-block-bytes 16384 --accel required --replay-trace $trace --out target/h743-replay
 python boards/fk743m2-iit6/jlink.py --jlink $jlink --serial $serial --speed 4000 --ram-writer --flash target/h743-replay/widget-demo.bin
 python boards/fk743m2-iit6/frame-bench.py --jlink $jlink --serial $serial --speed 4000 --trace $trace --reference target/h743-reference.rgb565 --batch --capture-budget-ms 4 --move-p95-budget-ms 100 --runs 3 --require-upload dma --out target/h743-frames.csv
 
-$trace = "apps/liuli-widget-demo/tests/fixtures/portrait-layer-blend.trace"
+$trace = "apps/widget-demo/tests/fixtures/portrait-layer-blend.trace"
 python boards/waveshare-s3-amoled/build.py --offline --profile widget-demo --layer-memory blocks --layer-block-bytes 4096 --accel required --replay-trace $trace --replay-check-pixels --out target/s3-replay
 python boards/waveshare-s3-amoled/verify-menu.py --demo $cargoDemo --trace $trace --log board.log --check-moves --require-blend simd
 python checks/cost-probe/menu.py

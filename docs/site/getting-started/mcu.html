@@ -50,9 +50,11 @@
     clock.now(),
 ).expect(<span class="tok-str">&quot;scene fits in static capacity&quot;</span>);</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>挂接显示输出与按需休眠</h3><div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="同步低功耗主循环">同步低功耗主循环</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="显示输出接口实现">显示输出接口实现</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">loop</span> {
     <span class="tok-kw">let</span> now = clock.now();
-    <span class="tok-kw">while</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>((t, sample)) = input_queue.pop_due(now) {
+    <span class="tok-kw">let</span> cutoff = now.<span class="tok-num">0</span> <span class="tok-kw">as</span> <span class="tok-ty">u32</span>;
+    <span class="tok-kw">while</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>((t, sample)) = input_queue.pop_due(cutoff) {
+        <span class="tok-kw">let</span> time = <span class="tok-ty">InstantMs</span>(now.<span class="tok-num">0</span>.saturating_sub(<span class="tok-ty">u64</span>::from(cutoff.wrapping_sub(t))));
         <span class="tok-kw">if</span> <span class="tok-kw">let</span> <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Input</span>(ev) = sample {
-            <span class="tok-kw">let</span> _ = engine.handle_input(ev, <span class="tok-ty">InstantMs</span>(t <span class="tok-kw">as</span> <span class="tok-ty">u64</span>));
+            <span class="tok-kw">let</span> _ = engine.handle_input(ev, time);
         }
     }
     <span class="tok-kw">let</span> _ = engine.tick(now);

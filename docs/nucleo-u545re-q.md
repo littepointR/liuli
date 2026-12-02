@@ -32,7 +32,7 @@ llvm-objcopy -O ihex boards/nucleo-u545re-q/target/thumbv8m.main-none-eabi/relea
 STM32_Programmer_CLI -c port=SWD sn=SERIAL mode=UR reset=HWrst -d oled.hex -v -rst
 ```
 
-三块板通过 `apps/liuli-menu-demo` 共享一份行、列、标题、进度条、菜单和说明文字声明，以及同一棵 `Menu`。U545 使用 `liuli-widgets/mono` 把这份声明直接绘制到单色页缓冲；默认的 `motion` 板级特性启用焦点、滚动、切页、按压及进度动效。`--no-default-features` 会裁掉动效状态和周期绘制调度。运行时的 `set_reduced_motion` 则可在有动效的版本中立即收束运动。H743 和 S3 将同一声明挂入保留树，获得触摸命中、主题样式和自适应单双栏。
+三块板通过 `apps/menu-demo` 共享一份行、列、标题、进度条、菜单和说明文字声明，以及同一棵 `Menu`。U545 使用 `liuli-widgets/mono` 把这份声明直接绘制到单色页缓冲；默认的 `motion` 板级特性启用焦点、滚动、切页、按压及进度动效。`--no-default-features` 会裁掉动效状态和周期绘制调度。运行时的 `set_reduced_motion` 则可在有动效的版本中立即收束运动。H743 和 S3 将同一声明挂入保留树，获得触摸命中、主题样式和自适应单双栏。
 
 本固件直接绘制到两个 1,024 字节的单色页缓冲。每个字节表示同一列的 8 个像素。ST LL 驱动通过 `I2C1` 的 `RELOAD` + `TCR` 三阶段零拷贝中断直接从帧缓冲推送变化列区间（先发页/列命令，再发 `0x40` 控制字节，最后零拷贝连续发出变化列数据直至 `AUTOEND STOP`），不再额外拷贝 129 字节发送暂存区。全部传输收到 STOP 后再发布已提交帧。传输期间可以继续采样 B1，下一帧按当前时间绘制。连接恢复后强制完整发送一次。链接器将 `--bin oled` 整个镜像限制在 32 KiB Flash，并将静态区和栈共同放入 6 KiB SRAM。
 

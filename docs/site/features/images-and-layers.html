@@ -45,8 +45,11 @@ canvas.bitmap(<span class="tok-ty">Rect</span>::new(<span class="tok-num">10</sp
     .with_material(<span class="tok-ty">Material</span>::GLASS)
     .with_compositor(<span class="tok-ty">Compositor</span>::isolated(alpha_0_to_15, <span class="tok-ty">Projection</span>(turn_0_to_255)));
 ui.card(K_SLEEVE, spec, |c| { ... })?;
-ui.decorate(K_SLEEVE, <span class="tok-ty">SurfaceStyle</span>::FLAT.with_glass(<span class="tok-kw">true</span>, <span class="tok-num">6</span>))?;
-ui.animate_layer(K_SLEEVE, opacity_0_to_15, turn_0_to_255)?;</code></pre></div></div></div>
+ui.raw().decorate(
+    K_SLEEVE,
+    <span class="tok-ty">SurfaceStyle</span>::FLAT.with_layer(<span class="tok-ty">Layer</span>::OPAQUE.with_backdrop_radius(<span class="tok-num">6</span>)),
+)?;
+ui.raw().animate_layer(K_SLEEVE, opacity_0_to_15, turn_0_to_255)?;</code></pre></div></div></div>
 <h2 id="配置速查"><a class="anchor-link" href="#配置速查" title="复制小节链接">#</a>配置速查</h2>
 <div class="table-wrap"><table><thead><tr><th>类型与特性</th><th>用途说明</th><th>硬件与内存说明</th></tr></thead><tbody><tr data-filterable><td><code>Bitmap::from_asset</code> / <code>StoredBitmap</code> / <code>L565_*</code></td><td>只读区 L565 RLE + A4 透明通道位图</td><td>无整图内存拷贝，逐条带直接合成</td></tr><tr data-filterable><td><code>Compositor</code> / <code>Projection</code> / <code>animate_layer</code> / <code>set_layout_motion</code></td><td>0..255 Y 轴三维倾斜、离屏合成与透明渐变</td><td>需开启 <code>liuli/layers</code> 特性</td></tr><tr data-filterable><td><code>DrawAccel</code> / <code>present_with_accel</code></td><td>对接 STM32 DMA2D / 硬件混合加速接口</td><td>保持默认软件 <code>SoftAccel</code> 可零适配直接运行</td></tr><tr data-filterable><td><code>layer-pool</code> / <code>MemoryPlan</code></td><td>受控固定页内存池隔离离屏层缓冲</td><td><code>.data</code> 段依然严守 <code>0 B</code></td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../features/fonts-and-i18n.html"><small>← 上一篇</small><div>字体、塑形与多语言</div></a><a data-dir="next" style="text-align:right" href="../features/footprint.html"><small>下一篇 →</small><div>按需裁剪与容量预算</div></a></div>

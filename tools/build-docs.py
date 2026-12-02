@@ -1921,6 +1921,34 @@ def run_checks(nav: list[NavEntry], headings_by_md: dict[Path, list[tuple[int, s
                     if frag not in known:
                         errors.append(f"{rel_md}:{lineno}: missing anchor '#{frag}' in {path_part or rel_md}")
 
+    for extra_md in sorted([
+        ROOT / "README.md",
+        *(ROOT / "docs").glob("*.md"),
+        *(ROOT / "docs" / "hardware").glob("*.md"),
+        *(ROOT / "tools").rglob("*.md"),
+    ]):
+        if not extra_md.is_file():
+            continue
+        rel_extra = str(extra_md.relative_to(ROOT))
+        in_fence = False
+        for lineno, line in enumerate(extra_md.read_text(encoding="utf-8").splitlines(), 1):
+            s = line.strip()
+            if s.startswith("```") or s.startswith("~~~"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            clean_line = re.sub(r"(`+)([^`]+?)\1", "", line)
+            targets = [m.group(1).strip() for m in re.finditer(r"!?\[[^\]]*\]\(([^)]+)\)", clean_line)]
+            targets += [m.group(1).strip() for m in re.finditer(r'<img\b[^>]*\bsrc="([^"]+)"', clean_line)]
+            for tgt in targets:
+                if re.match(r"^[a-zA-Z]+://", tgt) or tgt.startswith("mailto:"):
+                    continue
+                path_part, _, frag = tgt.partition("#")
+                target_file = extra_md.resolve() if not path_part else (extra_md.parent / path_part).resolve()
+                if not target_file.exists():
+                    errors.append(f"{rel_extra}:{lineno}: broken relative target '{tgt}'")
+
     # 4. Generated HTML broken ref, leaked directives, valid playgrounds, zero <select>, JS asset paths
     demos_js = DEMOS_SRC.read_text(encoding="utf-8") if DEMOS_SRC.is_file() else ""
     if re.search(r"<select\b", demos_js, flags=re.IGNORECASE):
@@ -1969,7 +1997,13 @@ def run_checks(nav: list[NavEntry], headings_by_md: dict[Path, list[tuple[int, s
 
     # 5. Exported Widget & Driver API anti-rot check & renamed workspace path check
     pkg_dirs = workspace_pkg_dirs(ROOT)
-    for md_doc in [ROOT / "README.md", *MANUAL_DIR.rglob("*.md")]:
+    for md_doc in [
+        ROOT / "README.md",
+        *MANUAL_DIR.rglob("*.md"),
+        *(ROOT / "docs").glob("*.md"),
+        *(ROOT / "docs" / "hardware").glob("*.md"),
+        *(ROOT / "tools").rglob("*.md"),
+    ]:
         if md_doc.is_file():
             doc_txt = md_doc.read_text(encoding="utf-8")
             if re.search(r"\b(?:crates|apps|host)/liuli-|tools/liuli-fontpack\b", doc_txt):

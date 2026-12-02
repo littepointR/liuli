@@ -35,9 +35,9 @@
 :::tabs
 @tab 静态多语言模板格式化
 ```rust
-use liuli_core::i18n::{TemplateDisplay, plural_cjk, plural_en};
+use liuli::core::i18n::{LocaleTable, TemplateDisplay, plural_cjk, plural_en};
 
-let raw = LOCALES[locale_id.0 as usize].get(keys::ALARM_COUNT);
+let raw = LocaleTable::resolve(&LOCALES, locale_id, keys::ALARM_COUNT);
 let msg_ref = ui.text_fmt(format_args!("{}", TemplateDisplay::new(raw, &[&count])))?;
 ```
 @tab 复杂脚本与双向文字框
@@ -56,7 +56,7 @@ let props = NodeProps::new()
     .width(Length::Fill(1))
     .height(Length::Px(22))
     .max_lines(1)
-    .ellipsis_mode(EllipsisMode::Middle)
+    .ellipsis(EllipsisMode::Middle)
     .wrap(WrapMode::Word)
     .fit_font(true);
 ```

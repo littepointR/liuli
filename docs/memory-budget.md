@@ -20,7 +20,7 @@ Measured directly by `cargo test -p liuli --test capacity --locked -- --nocaptur
 Notes:
 - Synchronous 8-bit SPI targets (`SpiWindowTarget`) need only a small caller-provided chunk buffer (`RECOMMENDED_SPI_CHUNK_BYTES = 64 B`).
 - Asynchronous 8-bit SPI DMA targets whose hardware lacks 16-bit word swap mode require an additional `10,240 B` BSP-owned byte staging pair outside `ReadyBand`/`InFlightBand`, accounted separately in that board's firmware RAM budget.
-- Host-only simulation buffers (`MemoryScreen` `320 × 240 × u16` = `153,600 B`, PNG/PPM Vecs, HTTP buffers) exist solely in `host/liuli-sim` and are excluded from firmware RAM.
+- Host-only simulation buffers (`MemoryScreen` `320 × 240 × u16` = `153,600 B`, PNG/PPM Vecs, HTTP buffers) exist solely in `host/sim` and are excluded from firmware RAM.
 
 ## 2. Bare-Metal ELF Section & Stack Audit (`thumbv7em-none-eabihf`)
 
@@ -59,12 +59,12 @@ Measured on final release Thumb machine code via `llvm-objdump` (`-MaxThreadByte
 
 ## 3. Zero-Allocation Proof & Transfer Bounds
 
-- **Zero heap allocations**: Verified single-threaded in `host/liuli-sim/tests/allocation.rs` (`--test-threads=1`) across two full suites:
+- **Zero heap allocations**: Verified single-threaded in `host/sim/tests/allocation.rs` (`--test-threads=1`) across two full suites:
   - `runtime_loop_performs_zero_heap_allocations` (`SettingsApp` legacy workflow + DMA): `alloc == 0`, `alloc_zeroed == 0`, `realloc == 0`.
   - `terminal_three_page_full_lifecycle_performs_zero_heap_allocations` (`TerminalApp` initial SPI frame via `SpiWindowTarget`, telemetry ticks, long-press repeat, 3-page navigation & focus/scroll restore, `EaseOutCubic` toggle animation, modal confirm, `Toast` visibility/expiry, and `poll_dma` frame with `Busy` lock): `alloc == 0`, `alloc_zeroed == 0`, `realloc == 0`.
 - **No global allocator in firmware**: `checks/firmware` omits any `#[global_allocator]` while reaching both sync SPI (`SpiWindowTarget`) and ping-pong DMA (`AuditSink` + `Engine::poll_dma`).
 - **Bounded traversal stack**: Layout/arrange iterate over fixed stacks (`[MeasureFrame; MAX_DEPTH + 2]`, `[ArrangeFrame; MAX_NODES]`) without recursion or stack-allocated `Storage`/`CommandList` temporaries.
-- **Pixel transfer bounds** (`host/liuli-sim/tests/incremental.rs`):
+- **Pixel transfer bounds** (`host/sim/tests/incremental.rs`):
   - Initial present (`SettingsApp` & `TerminalApp`): exact `76,800` pixels (`30` bands of height `8`).
   - Idle re-present: `0` bands, `0` pixels.
   - Clipped offscreen temperature update (`SettingsApp`, `scroll_y = 0`): `measured_nodes == 0`, `0` bands, `0` pixels.

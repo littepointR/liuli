@@ -67,10 +67,10 @@ P0 直接影响最小固件、生产运行或附加功能的隔离。P1 涉及�
 
 实现定位按依赖层查阅。
 
-- [Storage](../crates/liuli/src/storage.rs)、[保留树](../crates/liuli-core/src/node.rs)、[草稿与节点编码](../crates/liuli-core/src/view.rs)、[事务复制](../crates/liuli-core/src/reconcile.rs)、[容量档](../crates/liuli-core/src/capacity.rs)
-- [命令与内置绘制](../crates/liuli-core/src/paint.rs)、[部件存储](../crates/liuli-core/src/part_style.rs)、[光栅回放](../crates/liuli-render/src/raster.rs)、[自定义布局](../crates/liuli-core/src/layout.rs)
-- [引擎调度](../crates/liuli/src/engine.rs)、[滚动扫描](../crates/liuli/src/scroll.rs)、[时间策略](../crates/liuli-core/src/time.rs)、[命中与焦点](../crates/liuli-core/src/focus.rs)、[顶层特性](../crates/liuli/Cargo.toml)、[增强依赖](../crates/liuli-enhanced/Cargo.toml)
-- [字体描述符](../crates/liuli-text/src/font.rs)、[外部字库缓存](../crates/liuli-text/src/cache.rs)、[输入法](../crates/liuli-widgets/src/ime.rs)、[表格](../crates/liuli-widgets/src/data.rs)、[控件绘制](../crates/liuli-widgets/src/inputs.rs)
+- [Storage](../crates/liuli/src/storage.rs)、[保留树](../crates/core/src/node.rs)、[草稿与节点编码](../crates/core/src/view.rs)、[事务复制](../crates/core/src/reconcile.rs)、[容量档](../crates/core/src/capacity.rs)
+- [命令与内置绘制](../crates/core/src/paint.rs)、[部件存储](../crates/core/src/part_style.rs)、[光栅回放](../crates/render/src/raster.rs)、[自定义布局](../crates/core/src/layout.rs)
+- [引擎调度](../crates/liuli/src/engine.rs)、[滚动扫描](../crates/liuli/src/scroll.rs)、[时间策略](../crates/core/src/time.rs)、[命中与焦点](../crates/core/src/focus.rs)、[顶层特性](../crates/liuli/Cargo.toml)、[增强依赖](../crates/enhanced/Cargo.toml)
+- [字体描述符](../crates/text/src/font.rs)、[外部字库缓存](../crates/text/src/cache.rs)、[输入法](../crates/widgets/src/ime.rs)、[表格](../crates/widgets/src/data.rs)、[控件绘制](../crates/widgets/src/inputs.rs)
 - [H743 主循环](../boards/fk743m2-iit6/src/main.rs)、[截图窗口](../boards/fk743m2-iit6/src/display.rs)、[外部堆](../boards/fk743m2-iit6/src/heap.rs)、[S3 主循环](../boards/waveshare-s3-amoled/rust/src/lib.rs)、[S3 计时与日志](../boards/waveshare-s3-amoled/main/board.c)
 
 ## 空闲、栈与已经有效的裁剪
@@ -79,7 +79,7 @@ P0 直接影响最小固件、生产运行或附加功能的隔离。P1 涉及�
 - 基础探针反汇编的静态调用链上界为 4,880 B，其中阴影函数帧 2,024 B、遮罩瓦片帧 608 B。静态分析包含运行时命令分支。无阴影的标签不执行阴影函数。文字命令的 256 B 行缓冲则位于进入解码分支之前。实际设备栈高水位、输入到呈现耗时和耗电均未在本轮测量。
 - `liuli-widgets` 无细粒度 Cargo 特性，但仅加入依赖的 ELF 与基础同大。词典经显式引用才出现。当前证据支持沿用独立函数和资源包的自然裁剪。
 - 字节屏输出做了独立的 32 像素探针。固定 RGB565 大端输出只占 **460 B** Flash；同一入口、同一无抖动设置，把格式改为仅在运行时得知，占 **1,492 B**。这只度量输出适配器。固定格式在这条 LTO 路径已经获益，无需据格式枚举数量推断整套编码器都常驻。
-- 检查器的来源字段、堆上检查记录和 S3 原始输入录制有编译期守卫。关闭检查器时，草稿为 8,072 B；仅启用检查器为 8,076 B，Storage 总大小因对齐相同。图层像素缓存按实际创建的图层申请，默认预算不是启动预分配。应用可以更换字体提供者、字典、条带高度、图形输出 sink 和局部主题。公开接口的四条控件定制回归已在本轮通过。[检查器实现](../crates/liuli-core/src/style_source.rs) · [图层分配](../crates/liuli-core/src/layers.rs) · [公开 API 回归](../crates/liuli/tests/custom_widgets.rs)
+- 检查器的来源字段、堆上检查记录和 S3 原始输入录制有编译期守卫。关闭检查器时，草稿为 8,072 B；仅启用检查器为 8,076 B，Storage 总大小因对齐相同。图层像素缓存按实际创建的图层申请，默认预算不是启动预分配。应用可以更换字体提供者、字典、条带高度、图形输出 sink 和局部主题。公开接口的四条控件定制回归已在本轮通过。[检查器实现](../crates/core/src/style_source.rs) · [图层分配](../crates/core/src/layers.rs) · [公开 API 回归](../crates/liuli/tests/custom_widgets.rs)
 
 ## 重构的验收顺序
 

@@ -76,9 +76,9 @@ python boards/fk743m2-iit6/jlink.py --speed 12000 --ram-writer --probe-api --fla
 同一条 800 × 480 轨迹会按住屏幕，把顶部卡片完全滑出，再沿原路滑回。桌面回放逐帧比较增量与整屏绘制。实板工具按每次提交的确认序号注入轨迹坐标，在四个位置读回完整扫描缓冲区，与桌面输出逐字节比较。触摸由工具产生，板上的时钟用于帧耗时测量。
 
 ~~~sh
-python tools/build-ui.py --app apps/liuli-widget-demo/Cargo.toml --app-features desktop,enhanced --action build --locked --offline -- --bin liuli-widget-demo --release
-target/release/liuli-widget-demo --studio --size 800x480 --replay apps/liuli-widget-demo/tests/fixtures/h743-depth-scroll.trace
-python boards/fk743m2-iit6/jlink.py --speed 12000 --depth-scroll apps/liuli-widget-demo/tests/fixtures/h743-depth-scroll.trace target/release/liuli-widget-demo
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action build --locked --offline -- --bin liuli-widget-demo --release
+target/release/liuli-widget-demo --studio --size 800x480 --replay apps/widget-demo/tests/fixtures/h743-depth-scroll.trace
+python boards/fk743m2-iit6/jlink.py --speed 12000 --depth-scroll apps/widget-demo/tests/fixtures/h743-depth-scroll.trace target/release/liuli-widget-demo
 ~~~
 
 Windows 把桌面程序路径写为 `target/release/liuli-widget-demo.exe`。在含本次修复的离线 SDK 中，使用 `liuli-widget-demo/tests/fixtures/h743-depth-scroll.trace` 和 `tools/bin/` 下的桌面程序，板上运行同一构建的增强版 Widget Demo。工具在卡片接近顶部与完全隐藏时分别取中位数，两组相差超过 18 ms（约一个面板刷新周期）、检测到 LTDC 欠载或传输错误、扫描像素不匹配时均会报错。

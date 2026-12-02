@@ -46,9 +46,11 @@ let mut engine = Engine::<'static, 'static, MyApp, FontSet<'static>>::new_in_pla
 ```rust
 loop {
     let now = clock.now();
-    while let Some((t, sample)) = input_queue.pop_due(now) {
+    let cutoff = now.0 as u32;
+    while let Some((t, sample)) = input_queue.pop_due(cutoff) {
+        let time = InstantMs(now.0.saturating_sub(u64::from(cutoff.wrapping_sub(t))));
         if let TouchSample::Input(ev) = sample {
-            let _ = engine.handle_input(ev, InstantMs(t as u64));
+            let _ = engine.handle_input(ev, time);
         }
     }
     let _ = engine.tick(now);

@@ -34,7 +34,7 @@ let mut cog = St7565::new(bus, 128, 64).with_contrast(0x20);
 
 let mut epd = Ssd1680::new(spi_bus, 128, 296);
 epd.init()?;
-epd.flush_bw_rect(dirty_rect, bw_bytes)?;
+epd.flush_bw_rect(dirty_rect, bw_bytes, EpdRefreshMode::Partial)?;
 ```
 @tab 触控芯片解码器
 ```rust
@@ -44,7 +44,7 @@ let mut pts = [TouchPoint::default(); 5];
 let count = Ft3168Decoder::decode(&raw_i2c_buf, &mut pts);
 let gt_cnt = Gt911Decoder::decode(status_byte, &gt_regs, &mut pts).unwrap_or(0);
 let cst = Cst816Decoder::decode(&buf6);
-let pt = xpt_calibrator.calibrate(raw_x, raw_y, z_pressure);
+let pt = xpt_calibrator.map(raw_x, raw_y);
 ```
 :::
 

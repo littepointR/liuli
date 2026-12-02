@@ -42,12 +42,16 @@
 });
 queue.finish_snapshot(count == <span class="tok-num">0</span>);</code></pre></div></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>时钟回绕隔离与中断解耦</h3><p>将微秒或微控制器高速硬件定时器通过单调转换器折算为连续单调毫秒时间戳，确保主循环始终在严格有序的时间线推进而不发生时间倒流错误：</p>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> cutoff_ms = clock.sample(raw_hw_cnt_u32());
+<span class="tok-kw">let</span> cutoff = cutoff_ms.<span class="tok-num">0</span> <span class="tok-kw">as</span> <span class="tok-ty">u32</span>;
 
-<span class="tok-kw">while</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>((sample_ms, sample)) = queue.pop_due(cutoff_ms.<span class="tok-num">0</span> <span class="tok-kw">as</span> <span class="tok-ty">u32</span>) {
+<span class="tok-kw">while</span> <span class="tok-kw">let</span> <span class="tok-ty">Some</span>((sample_ms, sample)) = queue.pop_due(cutoff) {
+    <span class="tok-kw">let</span> sample_time = <span class="tok-ty">InstantMs</span>(cutoff_ms.<span class="tok-num">0</span>.saturating_sub(<span class="tok-ty">u64</span>::from(cutoff.wrapping_sub(sample_ms))));
     <span class="tok-kw">match</span> sample {
-        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Input</span>(ev) =&gt; { <span class="tok-kw">let</span> _ = engine.handle_input(ev, <span class="tok-ty">InstantMs</span>(sample_ms <span class="tok-kw">as</span> <span class="tok-ty">u64</span>)); }
-        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Tick</span> =&gt; { <span class="tok-kw">let</span> _ = engine.tick(<span class="tok-ty">InstantMs</span>(sample_ms <span class="tok-kw">as</span> <span class="tok-ty">u64</span>)); }
-        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">CancelContacts</span> =&gt; {}
+        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Input</span>(ev) =&gt; { <span class="tok-kw">let</span> _ = engine.handle_input(ev, sample_time); }
+        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Tick</span> =&gt; { <span class="tok-kw">let</span> _ = engine.tick(sample_time); }
+        <span class="tok-ty">TouchSample</span>::<span class="tok-ty">CancelContacts</span> =&gt; {
+            <span class="tok-kw">let</span> _ = tracker.try_cancel_all(|ev| engine.handle_input(ev, sample_time).map(|_| ()));
+        }
     }
 }</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>真机签核勾选清单</h3><p>点击勾选下列出厂验收条目（进度自动本地保存）：</p>
 <ul class="signoff-list" data-signoff-list="true"><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>零数据段初始化</strong>：确认最终固件镜像数据段严格为零字节，静态池全部位于未初始化清零区</span></label></li><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>静态栈安全水位</strong>：离线检查任务最坏调用链远低于可用栈预算上限</span></label></li><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>静止零总线轮询</strong>：静止画面半秒窗口内引脚抓包确认无无效轮询波形</span></label></li><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>真机触摸回放一致</strong>：采集实板串口轨迹在桌面模拟器重放得到完全一致的点击与偏移结果</span></label></li><li><label class="task-item"><input type="checkbox" class="interactive-chk" /> <span><strong>显存逐像素核对</strong>：读取实板显示内存并与桌面渲染基准比对零失配</span></label></li></ul></div></div></div>

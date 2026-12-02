@@ -95,7 +95,13 @@ def package(output, fetch=False):
         web_app = stage / "web-alarms"
         shutil.copytree(ROOT / "checks/web-host/consumer", web_app, ignore=shutil.ignore_patterns("target"))
         shutil.copyfile(ROOT / "apps/alarms/assets/body.lf4", web_app / "body.lf4")
-        for script in ("check-ui.py", "export-touch-trace.py", "build-ui.py"):
+        for script in (
+            "check-ui.py",
+            "export-touch-trace.py",
+            "build-ui.py",
+            "liuli-i18n.py",
+            "liuli-figma.py",
+        ):
             shutil.copyfile(ROOT/"tools"/script, stage/"tools"/script)
         nucleo = stage / "boards/nucleo-u545re-q"
         shutil.copytree(ROOT / "boards/nucleo-u545re-q", nucleo, ignore=shutil.ignore_patterns("target", "__pycache__"))
@@ -199,7 +205,7 @@ def package(output, fetch=False):
                 (firmware/"SHA256SUMS").write_text("\n".join(digests) + "\n", encoding="ascii")
         planner = [sys.executable, str(stage/"tools/build-ui.py"), "--offline"]
         def planned_env(manifest, features=()):
-            output = subprocess.check_output([*planner, "--app", str(manifest), "--plan-only", *features], cwd=stage, env=env, text=True)
+            output = subprocess.check_output([*planner, "--app", str(manifest), "--plan-only", "--plan-aux", *features], cwd=stage, env=env, text=True)
             lines = output.splitlines()
             _, nodes, depth, slots = lines[0].split()
             planned_vars = dict(env, LIULI_PLANNED="1", LIULI_MAX_NODES=nodes, LIULI_MAX_DEPTH=depth, LIULI_TEXT_SLOTS_LIMIT=slots)

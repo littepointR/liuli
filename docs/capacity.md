@@ -60,9 +60,9 @@ python device-ui/board/build.py --profile basic --offline --out target/starter
 
 Cargo 特性 `owned-images`、`layers`、`multitouch`、`complex-text`、`text-field`、`overlays`、`surfaces`、`part-painters`、`interactions`、`layout-plus`、`scroll-coord` 可以按需分别启用，`enhanced` 提供常用增强预设，`design-system` 组合完整第三方设计系统扩展缝（背景缩放、色相/颗粒/混合模式由 `layers` 提供；径向/渐变描边与状态圆角插值由 `surfaces` 提供；悬停邻近与边缘滑动抢占由 `interactions` 提供；`default = []` 下体积与静态 RAM 保持零增长）。启用 `part-painters` 后，可在主题和实例的 `WidgetPartStyle` 中注册静态 `PartPainter` 与 `WidgetBehavior`。回调获得部件角色（含 `Background` / `Foreground`）、实测边界、当前状态和受裁剪的画布。渲染后端可通过 `Engine::present_with_accel` 和 `poll_dma_with_accel` 注入 `DrawAccel`。
 
-可用 `AuxDemand`（`effects`、`part_styles`、`layout_extras`、`overlays`）与 `python tools/build-ui.py --plan-aux` 估算辅助池容量，并在 `[env]` 中单独调优 `LIULI_EFFECTS_BUDGET` 等可选预算。
+可用 `AuxDemand`（`effects`、`part_styles`、`layout_extras`、`overlays`）与 `python tools/build-ui.py --plan-aux` 估算辅助池容量，并在 `[env]` 中单独调优 `LIULI_MAX_EFFECTS` 等可选预算。
 
-产品可在 Cargo 配置的 `[env]` 中设置带 `LIULI_` 前缀的预算和开关。完整范围和独立预算默认值见[构建定义](../crates/liuli-core/build.rs)。
+产品可在 Cargo 配置的 `[env]` 中设置带 `LIULI_` 前缀的预算和开关。完整范围和独立预算默认值见[构建定义](../crates/core/build.rs)。
 
 | 类别 | 参数 |
 |---|---|

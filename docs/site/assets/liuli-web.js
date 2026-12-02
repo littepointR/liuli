@@ -147,9 +147,18 @@ async function mount(canvas, source, options = {}) {
       });
       listen(imeEl, "keydown", e => {
         if (composing || e.isComposing) return;
-        const op = { Backspace: "backspace", ArrowLeft: "left", ArrowRight: "right", Escape: "cancel" }[e.key];
+        const op = { Backspace: "backspace", ArrowLeft: "left", ArrowRight: "right" }[e.key];
         if (op) { e.preventDefault(); emitText(op); return; }
-        if (e.key === "Tab" || e.key === "ArrowUp" || e.key === "ArrowDown") key(e);
+        const flags = wasm?.liuli_web_ime_state?.(0) ?? 0;
+        if (
+          e.key === "Escape"
+          || e.key === "Tab"
+          || e.key === "ArrowUp"
+          || e.key === "ArrowDown"
+          || (e.key === "Enter" && (flags & 4) === 0)
+        ) {
+          key(e);
+        }
       });
       listen(imeEl, "keyup", keyUp);
       listen(imeEl, "blur", e => {
@@ -161,14 +170,18 @@ async function mount(canvas, source, options = {}) {
       });
     }
     const r = canvas.getBoundingClientRect();
-    const ix = wasm.liuli_web_ime_state?.(1);
-    const iy = wasm.liuli_web_ime_state?.(2);
-    const iw = wasm.liuli_web_ime_state?.(3);
-    const ih = wasm.liuli_web_ime_state?.(4);
+    const ix = wasm.liuli_web_ime_state?.(1) ?? 0;
+    const iy = wasm.liuli_web_ime_state?.(2) ?? 0;
+    const iw = wasm.liuli_web_ime_state?.(3) ?? 0;
+    const ih = wasm.liuli_web_ime_state?.(4) ?? 0;
     const left = Number.isFinite(iw) && iw > 0 && r.width > 0 ? r.left + (ix * r.width) / canvas.width : r.left;
     const top = Number.isFinite(ih) && ih > 0 && r.height > 0 ? r.top + (iy * r.height) / canvas.height : r.top;
+    const width = Number.isFinite(iw) && iw > 0 && r.width > 0 ? (iw * r.width) / canvas.width : 1;
+    const height = Number.isFinite(ih) && ih > 0 && r.height > 0 ? (ih * r.height) / canvas.height : 1;
     imeEl.style.left = `${Math.round(left)}px`;
     imeEl.style.top = `${Math.round(top)}px`;
+    imeEl.style.width = `${Math.max(1, Math.round(width))}px`;
+    imeEl.style.height = `${Math.max(1, Math.round(height))}px`;
     if (doc.activeElement === canvas || doc.activeElement === imeEl) {
       imeEl.focus({ preventScroll: true });
     }
@@ -355,8 +368,15 @@ async function mount(canvas, source, options = {}) {
       wheelAccY -= stepY * 16;
       const dx = Math.max(-32768, Math.min(32767, stepX));
       const dy = Math.max(-32768, Math.min(32767, stepY));
-      if (dx !== 0 || dy !== 0) step(pointer.wheel, (dx << 16) | (dy & 0xffff), ...xy);
+      if (dx !== 0 || dy !== 0) {
+        if (typeof wasm?.liuli_web_ime_state === "function") {
+          step(pointer.wheel, (dx << 16) | (dy & 0xffff), ...xy);
+        } else if (dy !== 0) {
+          step(14, dy < 0 ? 1 : -1);
+        }
+      }
     }, { passive: false });
+    listen(canvas, "focus", syncIme);
     listen(canvas, "keydown", key);
     listen(canvas, "keyup", keyUp);
     listen(canvas, "contextrestored", () => screen.restore());

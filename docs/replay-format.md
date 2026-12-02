@@ -1,6 +1,6 @@
 # Event Replay Script Format (`liuli-sim replay`)
 
-Replay scripts are UTF-8 line-oriented text files parsed by `host/liuli-sim/src/replay.rs`. Comments starting with `#` and blank lines are ignored.
+Replay scripts are UTF-8 line-oriented text files parsed by `host/sim/src/replay.rs`. Comments starting with `#` and blank lines are ignored.
 
 An optional header line may appear before the first timestamped event to select the application scenario (default when omitted: `settings` for backwards compatibility with v0.1 scripts):
 
@@ -68,6 +68,6 @@ Timestamps (`u64` milliseconds) must be non-decreasing across lines. Every mutat
 ## CLI Usage
 
 ```powershell
-python tools/build-ui.py --app apps/liuli-settings/Cargo.toml --firmware host/liuli-sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay host/liuli-sim/tests/fixtures/terminal.events --out target/liuli-v02-png --format png
-python tools/build-ui.py --app apps/liuli-settings/Cargo.toml --firmware host/liuli-sim/Cargo.toml --action run --locked -- --bin liuli-sim -- preview --port 7878 --scenario terminal
+python tools/build-ui.py --app apps/settings/Cargo.toml --firmware host/sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay host/sim/tests/fixtures/terminal.events --out target/liuli-v02-png --format png
+python tools/build-ui.py --app apps/settings/Cargo.toml --firmware host/sim/Cargo.toml --action run --locked -- --bin liuli-sim -- preview --port 7878 --scenario terminal
 ```
