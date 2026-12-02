@@ -1,6 +1,6 @@
 # 从空目录使用琉璃 SDK
 
-解压对应操作系统的 SDK 到空目录。桌面开发需要 Rust 1.100 和系统链接器。SDK 内的 .cargo/config.toml 已指向随包供应的 Cargo 源。保留该目录和 vendor，然后在 SDK 根目录运行：
+解压对应操作系统的 SDK 到空目录。桌面开发需要 Python 3.11 或更新版本、Rust 1.100 和系统链接器。SDK 内的 .cargo/config.toml 已指向随包供应的 Cargo 源。保留该目录和 vendor，然后在 SDK 根目录运行：
 
 ~~~
 python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --example preview -- --headless
@@ -11,7 +11,7 @@ python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --
 
 ## 无人值守的 UI 回归
 
-安装 Python 3 和桌面 Rust 工具链后，在解压的 SDK 根目录执行以下命令。源码仓库也有相同入口，首次使用源码时先用 `cargo fetch --locked` 准备依赖。
+在解压的 SDK 根目录用同一套桌面工具链执行以下命令。源码仓库也有相同入口，首次使用源码时先用 `cargo fetch --locked` 准备依赖。
 
 ~~~sh
 python tools/check-ui.py

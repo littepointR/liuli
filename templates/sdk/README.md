@@ -1,6 +1,6 @@
 # 琉璃离线 SDK
 
-把 SDK 解压到空目录，保留 `.cargo/` 和 `vendor/`。安装 Python 3、Rust 1.100 和系统链接器后，从解压目录运行以下命令。第一条会构建模板应用并检验两帧画面，第二条会验证 Figma 代码生成、布局检查和像素比对。
+把 SDK 解压到空目录，保留 `.cargo/` 和 `vendor/`。安装 Python 3.11 或更新版本、Rust 1.100 和系统链接器后，从解压目录运行以下命令。第一条会构建模板应用并检验两帧画面，第二条会验证 Figma 代码生成、布局检查和像素比对。
 
 ```sh
 python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --example preview -- --headless

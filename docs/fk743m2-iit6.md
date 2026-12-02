@@ -4,7 +4,7 @@
 
 ## 从 SDK 构建和写入
 
-安装 Python 3、支持 ARM 目标的 LLVM Clang、Rust 的 `thumbv7em-none-eabihf` 标准库和 SEGGER J-Link Commander。`FK743_CLANG` 可指定 Clang 的绝对路径。SDK 已包含固定版本的 STM32CubeH7、CMSIS 源码和 Embassy crates。以下命令从解压的 SDK 根目录或源码根目录运行。输出目录保留 ELF 和可直接写入的二进制。发布包的 `boards/fk743m2-iit6/firmware/` 还提供四个预构建镜像、RAM 写入器和 `SHA256SUMS`。
+安装 Python 3.11 或更新版本、支持 ARM 目标的 LLVM Clang、Rust 的 `thumbv7em-none-eabihf` 标准库和 SEGGER J-Link Commander。`FK743_CLANG` 可指定 Clang 的绝对路径。SDK 已包含固定版本的 STM32CubeH7、CMSIS 源码和 Embassy crates。以下命令从解压的 SDK 根目录或源码根目录运行。输出目录保留 ELF 和可直接写入的二进制。发布包的 `boards/fk743m2-iit6/firmware/` 还提供四个预构建镜像、RAM 写入器和 `SHA256SUMS`。
 
 ~~~sh
 rustup target add thumbv7em-none-eabihf

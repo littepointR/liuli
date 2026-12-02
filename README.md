@@ -35,7 +35,7 @@
 
 ## 常用构建与无头回归命令
 
-在仓库或解压后的 SDK 根目录运行 `python tools/check-ui.py`，即可离线回归控件、焦点框、告警触摸流程、长按、输入法和诊断工具。加上 `--screenshots shots` 可保存本次控件画面。三平台打包 CI 执行相同命令。[编写自己的回放](docs/sdk.md#无人值守的-ui-回归)
+使用 Python 3.11 或更新版本，在仓库或解压后的 SDK 根目录运行 `python tools/check-ui.py`，即可离线回归控件、焦点框、告警触摸流程、长按、输入法和诊断工具。加上 `--screenshots shots` 可保存本次控件画面。三平台打包 CI 执行相同命令。[编写自己的回放](docs/sdk.md#无人值守的-ui-回归)
 
 ```powershell
 # 运行完整的桌面 Widget Demo 预览（浏览器打开终端打印地址）
