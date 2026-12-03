@@ -908,7 +908,8 @@ fn measure_leaf<M: TextMeasurer>(
                 ),
             );
 
-            let w = resolve_axis_size(width_prop, tm.size.width.saturating_add(pad_w), c.max_w);
+            let content_w = tm.size.width.max(tm.ink.w);
+            let w = resolve_axis_size(width_prop, content_w.saturating_add(pad_w), c.max_w);
             let (_, block_height) = label_vertical_bounds(height_prop, tm.size.height, tm.ink);
             let h = resolve_axis_size(height_prop, block_height.saturating_add(pad_h), c.max_h);
             c.clamp_size(Size::new(w, h))
@@ -3796,11 +3797,22 @@ pub(crate) fn label_text_origin(node: &RetainedNode, cache: &TextCache, inner: R
     if !cache.valid() {
         return Point::new(inner.x, inner.y);
     }
-    let (above, height) = label_vertical_bounds(
-        node.props.height_len(),
-        cache.size().height,
-        cache.rel_ink(),
-    );
+    let ink = cache.rel_ink();
+    let align = node.props.effective_text_align();
+    // A first or last glyph can extend past its advance. When the ink fits, find the
+    // smallest shift that keeps both edges in the label. A content-width label can
+    // have been measured with more space than it ultimately occupies.
+    let origin_x = if !ink.is_empty()
+        && ink.w <= inner.w
+        && cache.align() == align
+        && (cache.wrap_width() == inner.w || (align == TextAlign::Start && ink.x <= 0))
+    {
+        let dx = 0i64.clamp(-i64::from(ink.x), i64::from(inner.w) - ink.right64());
+        (i64::from(inner.x) + dx).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    } else {
+        inner.x
+    };
+    let (above, height) = label_vertical_bounds(node.props.height_len(), cache.size().height, ink);
     let remaining = inner.h.saturating_sub(height);
     let offset = match node.props.align_cross() {
         Align::Center => remaining / 2,
@@ -3808,7 +3820,7 @@ pub(crate) fn label_text_origin(node: &RetainedNode, cache: &TextCache, inner: R
         _ => 0,
     };
     Point::new(
-        inner.x,
+        origin_x,
         inner
             .y
             .saturating_add(above)

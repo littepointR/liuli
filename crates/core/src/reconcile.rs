@@ -647,7 +647,9 @@ fn reconcile_prepare<M: TextMeasurer>(
                     };
                     height(new_tm.size.height, new_tm.ink)
                         == height(old_cache.size().height, old_cache.rel_ink())
-                        && (fixed_width_label || new_tm.size.width == old_cache.size().width)
+                        && (fixed_width_label
+                            || new_tm.size.width.max(new_tm.ink.w)
+                                == old_cache.size().width.max(old_cache.rel_ink().w))
                 } else {
                     new_tm.size == old_cache.size()
                 };
