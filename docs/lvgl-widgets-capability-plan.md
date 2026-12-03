@@ -2,17 +2,19 @@
 
 以 LVGL 9.6.0 的 Profile、Analytics、Shop 为外部样本，检验一位只拿到琉璃 SDK 的开发者能否做出同类产品。一次页面验收回答“这个页面能用吗”，一次库能力验收还要回答“换一组数据、另一种字体、另一块屏，另一个应用还能用同一接口吗”。下表记录本轮已经运行的场景和剩余验收项，后文保留评估基线、完整实施计划和板测方法。[LVGL 参考提交 80ca777](https://github.com/lvgl/lvgl/tree/80ca777e37a2b176770726a02e07a6fb79ef0b39/demos/widgets) · [琉璃评估基线 56bc904](https://github.com/littepointR/liuli/tree/56bc904a35b5edc3134f0020c5ca2a47bc2eda7b) · [架构与按需成本约束](architecture.md)
 
-## 首轮实装与待验收项（2026-12-03）
+## 本轮软件验收（2026-12-03）
 
-| 阶段 | 本轮取得的证据 | 后续验收 |
+| 阶段 | 可重复证据 | 验收范围 |
 | --- | --- | --- |
-| M0 基准 | 固定 LVGL 9.6.0 源码哈希、随机种子、时钟和点击。原版 C 程序在主机与 Cortex-M4 分别运行，320×240、800×480 的三页共六帧逐像素一致。[捕获程序](../checks/lvgl-reference/reference.c) | 跨实现按场景比较内容、字形完整性和操作结果，增补弹层与长内容的参考截图。 |
-| M1 布局 | 公开的固定、内容、比例轨道和跨行列单元用于资料卡。独立设置表单和商品网格覆盖窄宽度、RTL、跨轨命中与非法跨度恢复。64 节点无默认特性的 Cortex-M4 交叉编译中，开启轨道使 `Storage` 从 50,584 增至 51,704 字节（+1,120），静态规划排除 Grid 后回到 50,584 字节。[公开消费者](../crates/liuli/tests/grid_tracks.rs) | 在不同字体、语言和实际板卡上分别量布局与内存成本。 |
-| M2 输入与日期 | 可复用日期字段区分浏览、确认和取消，覆盖闰日、焦点返回和 128×64 下确认按钮滚入视口。软键盘出现时引擎把编辑控件滚入可见区域。密码字段可为组合输入选择掩码，提交前后的命中采用同一字宽。软键盘按实际字高布局，在小屏上可以翻看各排。触控键帽后可接着用系统输入法，完成后焦点回到原字段。Profile 默认使用已有中文输入字库作为后备，小容量应用可关闭这项特性。焦点切换可结束原编辑者的组合输入。[独立预约表](../crates/widgets/tests/appointment_date.rs) · [资料页回放](../apps/lvgl-widgets/tests/profile_edit.rs) | 补大字号、双向文本和跨输入法组合，验证滑块读数锚点。 |
-| M3 图表 | 固定纵轴、横滚月份、折线与分组／堆叠柱共用绘制与选样几何。独立趋势与能耗图覆盖触摸、旋钮及父容器接手纵拖。800×480 的 Analytics 横滚、双读数和调色条场景，渐变下沉到渲染器后峰值由 262 降至 170 条绘制命令，默认容量为 256。[整页容量回归](../apps/lvgl-widgets/tests/analytics_capacity.rs) · [图表消费者](../crates/widgets/tests/cartesian_chart.rs) · [跨带像素回归](../crates/render/tests/band_equivalence.rs) | 在各目标板上量持续横拖的成本，并扩充多语言刻度／长单位的回放。 |
-| M4 仪表与素材 | 公开圆弧刻度、标签、分段与线宽支持不同量程。位图可绕源图中的指定点旋转。设备温控表用另一组角度、量程和透明蒙版检查旧针擦除。[温控表消费者](../apps/lvgl-widgets/tests/thermostat.rs) | 收集目标板不同渲染带高度的时间和内存数据。 |
-| M5 场景 | 三页已接入公开控件，有两种屏幕尺寸的交互回放，可切主题、自动滚动或通过标签接管。离线 SDK 收录应用及其资源。[运行说明](../apps/lvgl-widgets/README.md) · [消费程序回放](../apps/lvgl-widgets/tests/pages.rs) | 按下文矩阵验收整页 RTL、长翻译、大字号及辅助输入，登记与原版仍有差异的细节。 |
-| M6 板级 | 新增 QEMU MPS2-AN386 Cortex-M4，八个琉璃入口共 24 个画面（含原 Widget 折线图的中英文图例和两轴、姓名软键盘底排与中文输入）与主机全量重绘逐像素一致，另有上述六个原版画面。浏览器可持续操作同一来宾。[运行与输出说明](../boards/qemu-m4/README.md) | H743、S3、U545 的物理显示、传输时间、栈高水位及冷暖帧成本待板测。 |
+| M0 参考 | [原版 C](../checks/lvgl-reference/reference.c)、[原生消费者](../apps/lvgl-widgets/examples/semantic-reference.rs)、[意图清单](../checks/lvgl-reference/intents.tsv)和[对照程序](../checks/lvgl-reference/compare.py)在 320×240、800×480、240×536 上执行同一组 22 个用户意图。 | 跨实现核对编辑、生日、图表、通知、主题和返回结果。各自的 QEMU 与主机像素另行精确比对。帧、轨迹、时刻和哈希随报告交付。 |
+| M1 布局 | [独立设置表单与网格](../crates/liuli/tests/grid_tracks.rs)和[三页语言矩阵](../apps/lvgl-widgets/tests/international.rs)覆盖尺寸断点两侧、跨轨命中、RTL 及更大的字体。[商品行回放](../apps/lvgl-widgets/tests/shop_rows.rs)验证 800 像素宽窗口内的窄货架、可重排 SKU 与完整商品名称和价格。 | 64 节点 Cortex-M4 链接探针的 .bss 分别为关闭轨道 51,608 B、固定轨道 52,728 B、另开容器断点 52,824 B。固定轨道比关闭时增加 1,120 B，容器断点再增加 96 B，来自稀疏布局附加池中每槽一个指针。静态计划排除 Grid 时，两种轨道配置都为 51,608 B。复现命令为 `python3 checks/cost-probe/measure.py --grid`。 |
+| M2 输入与日期 | [独立预约表](../crates/widgets/tests/appointment_date.rs)按十二年分页选年份、选月，验证闰日、上下限、取消、确认和焦点返回。[资料页](../apps/lvgl-widgets/tests/profile_edit.rs)验证系统输入与软键盘接续。[滑块消费者](../crates/widgets/tests/slider_readout.rs)用公开手柄锚点定位读数。 | 日期字段可保留原来的紧凑入口。Profile 与另一应用通过同一控件完成跳选；滑块覆盖拖出容器、取消和旋钮。 |
+| M3 图表 | [独立趋势／能耗图](../crates/widgets/tests/cartesian_chart.rs)和[整页回放](../apps/lvgl-widgets/tests/readout_gestures.rs)覆盖滚动中更新数据、固定轴、端点刻度避让、长单位及不同字体的字形外伸。 | 折线、分组读数和命中共用几何。800×480 的 Analytics 和调色条在签收场景使用 170/256 条绘制命令。 |
+| M4 仪表与素材 | [温控仪表消费者](../apps/lvgl-widgets/tests/thermostat.rs)和[整页不同带高回放](../apps/lvgl-widgets/tests/readout_gestures.rs)检查偏轴图片、旋转与旧针擦除。[素材工具](../checks/lvgl-reference/pack_images.py)验证资源字节及预算。 | 三件原版美术转换后占 30,126 字节，预算为 32,768。1、3、8、17 行渲染带下分别核对同一画面。 |
+| M5 集成与发布 | [布局／字形矩阵](../apps/lvgl-widgets/tests/international.rs)、[页面操作](../apps/lvgl-widgets/tests/pages.rs)和[SDK 打包验收](../checks/package-sdk.py)分别从应用与公开消费者入口运行。 | 默认字体保留无堆路径。可选国际化配置支持长英文、中文、混排阿拉伯文、大字号与明暗主题。旧版 SDK 的模板源码和 manifest 可在新版离线 vendor 中重新构建。 |
+| M6 目标板 | [QEMU Cortex-M4](../boards/qemu-m4/README.md)运行八个入口。H743、S3 的固件运行同一个三页应用，支持按实际屏幕尺寸编译原始轨迹。U545 的 B1 轨迹覆盖双位日期、选中、跨月和退出。[交付与板测步骤](hardware/widgets-qualification.md) | 主机与模拟器可报告像素与状态，固件可报告静态资源。本轮无实体板，面板读回、总线时间、欠载、栈高水位和冷暖性能留待接板采集。 |
+
+下文“已有／待补”记录评估起点和设计依据。本轮结果见上表及[板级验收记录](hardware/widgets-qualification.md)。
 
 ## 基线判断与范围
 

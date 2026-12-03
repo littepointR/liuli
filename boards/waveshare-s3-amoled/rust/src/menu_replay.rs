@@ -94,7 +94,22 @@ pub(super) fn run(
         #[cfg(feature = "panel-scanout")]
         mirror: &mut mirror,
     };
+    #[cfg(native_widgets)]
+    let cold_start = unsafe {
+        board_begin_sample();
+        board_now_us()
+    };
     present(e, &mut timed, scratch, glyphs)?;
+    #[cfg(native_widgets)]
+    unsafe {
+        board_replay_timing(
+            0,
+            0,
+            board_now_us() - cold_start,
+            timed.sink_us,
+            e.last_metrics().pixels_sent,
+        );
+    }
     for &(ms, event) in STEPS {
         let t = InstantMs(u64::from(ms));
         let start = unsafe { board_now_us() };
@@ -127,7 +142,7 @@ pub(super) fn run(
                 );
             }
         }
-        if matches!(event, Some(RawInput::PointerMove { .. })) {
+        if cfg!(native_widgets) || matches!(event, Some(RawInput::PointerMove { .. })) {
             unsafe {
                 board_raster_sample(
                     sample.microseconds.as_ptr(),

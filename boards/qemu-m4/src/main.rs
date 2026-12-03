@@ -21,12 +21,20 @@ const OLED_SIZE: Size = Size::new(128, 64);
 const LANDSCAPE: Size = Size::new(800, 480);
 const COMPACT: Size = Size::new(320, 240);
 const PORTRAIT: Size = Size::new(240, 536);
+const LVGL_SCREEN: Size = if cfg!(feature = "lvgl-landscape") {
+    LANDSCAPE
+} else if cfg!(feature = "lvgl-portrait") {
+    PORTRAIT
+} else {
+    COMPACT
+};
 
 const fn panel_capacity() -> (usize, usize) {
     let screens = [
         (OLED_SIZE, cfg!(feature = "mono")),
         (LANDSCAPE, cfg!(feature = "widget")),
-        (COMPACT, cfg!(any(feature = "lvgl", feature = "settings"))),
+        (COMPACT, cfg!(feature = "settings")),
+        (LVGL_SCREEN, cfg!(feature = "lvgl")),
         (PORTRAIT, cfg!(feature = "alarms")),
     ];
     let (mut width, mut pixels) = (0, 0);
@@ -365,7 +373,7 @@ fn run() {
         #[cfg(feature = "lvgl")]
         "lvgl" => {
             use liuli_lvgl_widgets::{Model, WidgetsApp, fonts};
-            let size = COMPACT;
+            let size = LVGL_SCREEN;
             replay::<WidgetsApp>(trace, size, Model::new(size), fonts(), false);
         }
         #[cfg(feature = "mono")]

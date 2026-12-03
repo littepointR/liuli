@@ -15,16 +15,19 @@ jobs:
           targets: thumbv7em-none-eabihf
           components: rustfmt
       - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y qemu-system-arm gcc-arm-none-eabi libnewlib-dev libnewlib-arm-none-eabi ninja-build
+      - run: cargo fetch --locked
       - run: cargo fmt --manifest-path boards/qemu-m4/Cargo.toml -- --check
       - run: python3 boards/qemu-m4/run.py
       - run: python3 boards/qemu-m4/run.py --offline --demo lvgl --check-live
-      - run: python3 boards/qemu-m4/run_reference.py
+      - run: python3 checks/lvgl-reference/compare.py --offline
+      - run: python3 -m pip install Pillow==12.2.0
+      - run: python3 checks/lvgl-reference/pack_images.py --check target/qemu-m4/upstream-host/_deps/upstream-src
       - uses: actions/upload-artifact@v4
         with:
           name: qemu-cortex-m4-frames
           path: |
             target/qemu-m4/frames
-            target/qemu-m4/upstream
+            target/lvgl-semantic
 
   windows-workspace:
     runs-on: windows-latest
@@ -72,22 +75,55 @@ jobs:
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           }
+      - name: Generate H743 native Widgets trace and RGB565 checkpoints
+        run: cargo run --release --locked -p liuli-lvgl-widgets --example semantic-reference -- 800 480 target/widgets-h743
+      - shell: pwsh
+        run: |
+          foreach ($profile in 'basic', 'enhanced') {
+            $band = if ($profile -eq 'basic') { 8 } else { 32 }
+            $backend = if ($profile -eq 'basic') { 'st-hal' } else { 'embassy' }
+            $out = "target/fk743-$backend-$profile"
+            python boards/fk743m2-iit6/build.py --lvgl-widgets --backend $backend --profile $profile --band-height $band --replay-trace target/widgets-h743/input.trace --out $out
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python checks/lvgl-reference/firmware_report.py h743 "$backend-$profile-replay" $band "$out/lvgl-widgets.elf" --image "$out/lvgl-widgets.bin" --out "$out/sections.json"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: liuli-fk743m2-firmware
-          path: target/fk743-*/widget-demo.bin
+          path: |
+            target/fk743-*/widget-demo.bin
+            target/fk743-*/lvgl-widgets.bin
+            target/fk743-*/lvgl-widgets.elf
+            target/fk743-*/sections.json
+            target/widgets-h743
           if-no-files-found: error
       - run: cargo fetch --locked --manifest-path checks/cost-probe/Cargo.toml
       - run: python checks/cost-probe/measure.py
+      - run: python checks/cost-probe/measure.py --grid --offline
       - run: cargo fetch --locked --manifest-path boards/nucleo-u545re-q/Cargo.toml
       - run: python checks/cost-probe/menu.py
+      - name: Generate U545 single-button OLED checkpoints
+        run: cargo run --locked --release --manifest-path boards/nucleo-u545re-q/Cargo.toml --features showcase --example showcase_reference -- target/widgets-u545
       - shell: pwsh
         run: |
-          foreach ($feature in 'layers', 'layer-pool', 'owned-images', 'multitouch', 'complex-text', 'text-field', 'overlays', 'surfaces', 'part-painters', 'interactions', 'layout-plus', 'scroll-coord', 'design-system', 'grid-tracks', 'bitmap-pivot') {
+          python tools/build-ui.py --locked --app apps/mono-demo/Cargo.toml --firmware boards/nucleo-u545re-q/Cargo.toml -- --target thumbv8m.main-none-eabi --release --features showcase,diagnostics --bin mono-showcase
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item boards/nucleo-u545re-q/target/thumbv8m.main-none-eabi/release/mono-showcase target/widgets-u545/mono-showcase.elf
+          python checks/lvgl-reference/firmware_report.py u545 mono-showcase-diagnostics 8 target/widgets-u545/mono-showcase.elf --out target/widgets-u545/sections.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: liuli-u545-oled
+          path: target/widgets-u545
+          if-no-files-found: error
+      - shell: pwsh
+        run: |
+          foreach ($feature in 'layers', 'layer-pool', 'owned-images', 'multitouch', 'complex-text', 'text-field', 'overlays', 'surfaces', 'part-painters', 'interactions', 'layout-plus', 'scroll-coord', 'design-system', 'grid-tracks', 'responsive-grid', 'bitmap-pivot') {
             cargo check --locked --target thumbv7em-none-eabihf -p liuli --no-default-features --features $feature
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - run: cargo check -p liuli-settings --target thumbv7em-none-eabihf --no-default-features --locked
+      - run: cargo check -p liuli-lvgl-widgets --target thumbv7em-none-eabihf --no-default-features --features international --locked
       - run: cargo check -p liuli-themes --target thumbv7em-none-eabihf --no-default-features --locked
       - run: cargo check -p liuli-themes --target thumbv7em-none-eabihf --locked
       - working-directory: checks/firmware
@@ -120,6 +156,7 @@ jobs:
       - run: rustup target add thumbv7em-none-eabihf thumbv8m.main-none-eabi
       - run: cargo fetch --locked
       - run: cargo fetch --locked --manifest-path boards/fk743m2-iit6/Cargo.toml
+      - run: cargo fetch --locked --manifest-path boards/waveshare-s3-amoled/rust/Cargo.toml
       - run: cargo fetch --locked --manifest-path boards/nucleo-u545re-q/Cargo.toml
       - run: cargo test --workspace --all-features --release --locked
       - run: cargo run -p liuli-fontpack --locked -- verify --project apps/alarms/assets/fonts.toml
@@ -143,7 +180,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [basic, enhanced, benchmark, sleep-benchmark, widget-demo, enhanced-trace]
+        profile: [basic, enhanced, benchmark, sleep-benchmark, widget-demo, enhanced-trace, widgets-basic, widgets-enhanced]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -153,13 +190,34 @@ jobs:
         with:
           buildtargets: esp32s3
           version: '1.97.0.0'
-      - if: matrix.profile != 'enhanced-trace'
+      - if: matrix.profile != 'enhanced-trace' && !startsWith(matrix.profile, 'widgets-')
         run: python3 boards/waveshare-s3-amoled/build.py --rust-only --profile ${{ matrix.profile }}
       - if: matrix.profile == 'enhanced-trace'
         run: python3 boards/waveshare-s3-amoled/build.py --rust-only --profile enhanced --trace-input
+      - if: startsWith(matrix.profile, 'widgets-')
+        run: cargo run --release --locked -p liuli-lvgl-widgets --example semantic-reference -- 240 536 target/widgets-s3
+      - if: matrix.profile == 'widgets-basic'
+        run: python3 boards/waveshare-s3-amoled/build.py --rust-only --profile basic --lvgl-widgets --band-height 8 --replay-trace target/widgets-s3/input.trace
+      - if: matrix.profile == 'widgets-enhanced'
+        run: python3 boards/waveshare-s3-amoled/build.py --rust-only --profile enhanced --lvgl-widgets --band-height 32 --replay-trace target/widgets-s3/input.trace --replay-check-pixels
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v5.5.2
           target: esp32s3
           path: boards/waveshare-s3-amoled
-          command: idf.py -DLIULI_DIAGNOSTICS=${{ contains(matrix.profile, 'benchmark') && 'ON' || 'OFF' }} -DLIULI_RUNTIME=$PWD/../../target/s3/rust/xtensa-esp32s3-none-elf/release/libliuli_s3_runtime.a build
+          command: idf.py -DLIULI_DIAGNOSTICS=${{ (contains(matrix.profile, 'benchmark') || startsWith(matrix.profile, 'widgets-')) && 'ON' || 'OFF' }} -DLIULI_RUNTIME=$PWD/../../target/s3/rust/xtensa-esp32s3-none-elf/release/libliuli_s3_runtime.a build
+      - if: startsWith(matrix.profile, 'widgets-')
+        run: python3 checks/lvgl-reference/firmware_report.py s3 ${{ matrix.profile }} ${{ matrix.profile == 'widgets-basic' && 8 || 32 }} boards/waveshare-s3-amoled/build/liuli_amoled.elf --image boards/waveshare-s3-amoled/build/liuli_amoled.bin --out target/widgets-s3/sections.json
+      - if: startsWith(matrix.profile, 'widgets-')
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32s3-${{ matrix.profile }}
+          path: |
+            boards/waveshare-s3-amoled/build/*.elf
+            boards/waveshare-s3-amoled/build/*.bin
+            boards/waveshare-s3-amoled/build/*.map
+            boards/waveshare-s3-amoled/build/flasher_args.json
+            boards/waveshare-s3-amoled/build/bootloader/bootloader.bin
+            boards/waveshare-s3-amoled/build/partition_table/partition-table.bin
+            target/widgets-s3
+          if-no-files-found: error

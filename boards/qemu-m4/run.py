@@ -206,6 +206,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", choices=tuple(DEMOS), action="append", help="run one or more demos (default: all)")
     parser.add_argument("--trace", type=Path, help="liuli-trace 1 file with shot records, for a single --demo")
+    parser.add_argument("--size", choices=("320x240","240x536","800x480"), help="three-page demo panel dimensions")
     parser.add_argument("--offline", action="store_true", help="use Cargo's local dependency cache")
     parser.add_argument("--check-live", action="store_true", help="compare a persistent board session with batch captures")
     parser.add_argument("--live", action="store_true", help="serve one persistent interactive QEMU display on loopback")
@@ -223,6 +224,8 @@ def main():
         parser.error("invalid TCP port")
     if args.trace and len(demos) != 1:
         parser.error("--trace requires one --demo")
+    if args.size and (demos != ["lvgl"] or (args.size != "320x240" and not (args.trace or args.live))):
+        parser.error("--size requires --demo lvgl and a matching --trace or --live")
     qemu = shutil.which(args.qemu)
     if not qemu:
         parser.error("install qemu-system-arm or pass --qemu")
@@ -231,9 +234,15 @@ def main():
     report = []
     for demo in dict.fromkeys(demos):
         app, feature, plan = DEMOS[demo]
+        if args.size == "240x536":
+            feature = "lvgl-portrait"
+        elif args.size == "800x480":
+            feature = "lvgl-landscape"
         # Each application plan produces a distinct executable, including the two
         # views sharing the settings dependency. Concurrent runs can use different plans.
         build_dir = target / ("widget" if demo == "menu" else demo)
+        if args.size and args.size != "320x240":
+            build_dir = target / feature
         binaries = build(app, feature, plan, build_dir, args.offline)
         if args.live:
             from live import serve

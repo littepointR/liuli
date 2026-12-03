@@ -57,7 +57,7 @@ python3 boards/qemu-m4/run.py --demo lvgl --check-live
 
 ## Official LVGL C reference on the same Cortex-M4
 
-The separate reference runner builds the pinned LVGL 9.6.0 C Widgets Demo for both the host and AN386 using the same capture harness, fonts, seed and simulated ticks. It sends pointer presses to the official tab bar, compares their coordinates and timestamps, and compares the complete Profile, Analytics and Shop PPMs at 320×240 and 800×480. This comparison pairs LVGL with itself across architectures. The native Rust consumer above has its own UI contracts and rasterizer. [Pinned harness and source hash](../../checks/lvgl-reference/CMakeLists.txt)
+The C reference runner builds the pinned LVGL 9.6.0 Widgets Demo for the host and AN386 using the same fonts, seed, simulated ticks and pointer samples. It drives 22 checked states at 320×240, 800×480 and 240×536, covering keyboard editing, the birthday overlay, revenue chart gestures, the speed scale, Shop notifications, theme changes and return navigation. It compares physical input samples, widget observations and complete PPMs at all 66 checkpoints. [Scenario matrix and cross-implementation runner](../../checks/lvgl-reference/README.md)
 
 With CMake, Ninja, a native C/C++ compiler and an Arm GNU toolchain containing newlib and rdimon semihosting, run
 
@@ -68,3 +68,9 @@ python3 boards/qemu-m4/run_reference.py
 The host configuration fetches the archive using the pinned URL and SHA-256 in the shared harness. Pass `--upstream /path/to/lvgl-80ca777e37a2b176770726a02e07a6fb79ef0b39` to reuse an already verified source tree offline. The runner exports PNGs, PPMs, input traces and the exact comparison report to `target/qemu-m4/upstream`.
 
 On Debian or Ubuntu, the toolchain packages are `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi` and `libnewlib-dev`. When using a compiler distributed without a C library, set `QEMU_M4_NEWLIB_INCLUDE` to the matching newlib header directory and `QEMU_M4_NEWLIB_LIB` to the Cortex-M4 soft-float multilib directory containing `libc.a`, `libm.a` and `librdimon.a` at initial CMake configuration. The C reference uses the AN386 SRAM banks and a reset vector independent of the Rust firmware. [Debian newlib](https://packages.debian.org/bookworm/libnewlib-arm-none-eabi) · [QEMU semihosting options](https://www.qemu.org/docs/master/system/invocation.html)
+
+Cross-implementation replay and physical panel fixtures can be generated with the command below. The native board runner also accepts `--demo lvgl --size 800x480` or `--size 240x536` with a matching trace, or with `--live` for an interactive panel. Without a size option it uses 320×240 and its bundled trace.
+
+```sh
+python3 checks/lvgl-reference/compare.py
+```

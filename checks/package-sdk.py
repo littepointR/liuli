@@ -97,16 +97,47 @@ def check_sdk_readme(stage, env):
         subprocess.run([sys.executable, "-B", *shlex.split(example)[1:]], cwd=stage, env=env, check=True)
 
 
-def package(output, fetch=False):
+def check_previous_consumer(archive, stage, env):
+    # Preserve the previous application's exact source, manifest and artwork.
+    # Building inside the new SDK resolves registry dependencies through its vendor configuration.
+    consumer = stage / "previous-device-ui"
+    with zipfile.ZipFile(archive) as old:
+        for entry in old.infolist():
+            parts = Path(entry.filename).parts
+            if not parts or parts[0] != "device-ui" or ".." in parts or entry.is_dir():
+                continue
+            if len(parts) == 2 and parts[1] == "Cargo.toml" or (
+                len(parts) > 2 and parts[1] in {"assets", "src", "examples"}
+            ):
+                dest = consumer.joinpath(*parts[1:])
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(old.read(entry))
+    try:
+        cargo("generate-lockfile", "--offline", cwd=consumer, env=env)
+        subprocess.run([sys.executable, str(stage/"tools/build-ui.py"), "--offline", "--locked",
+                        "--app", str(consumer/"Cargo.toml"), "--action", "run", "--",
+                        "--release", "--example", "preview", "--", "--headless"],
+                       cwd=stage, env=env, check=True)
+    finally:
+        shutil.rmtree(consumer)
+    print(f"Previous SDK device-ui preview passed: {archive.name}", flush=True)
+
+
+def package(output, fetch=False, previous=None):
     output.mkdir(exist_ok=True, parents=True)
     cargo("package", "--workspace", "--no-verify", "--allow-dirty", "--locked", "--offline")
     with tempfile.TemporaryDirectory(prefix="liuli-sdk-") as scratch:
         stage = Path(scratch) / "liuli-sdk"
         stage.mkdir()
+        if (ROOT / ".git").exists() and shutil.which("git"):
+            source = dict(revision=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+                          dirty=bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()))
+            (stage / "sdk-source.json").write_text(json.dumps(source, indent=2) + "\n")
         vendor = stage / "vendor"
         cargo("vendor", "--locked", "--offline", "--sync", str(ROOT/"boards/fk743m2-iit6/Cargo.toml"),
               "--sync", str(ROOT/"boards/nucleo-u545re-q/Cargo.toml"),
               "--sync", str(ROOT/"boards/qemu-m4/Cargo.toml"),
+              "--sync", str(ROOT/"boards/waveshare-s3-amoled/rust/Cargo.toml"),
               "--versioned-dirs", str(vendor))
         lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
         for pkg in (p for p in lock["package"] if "source" not in p):
@@ -156,7 +187,7 @@ def package(output, fetch=False):
         bundle_probe_wheels(fk743, fetch)
         fk_manifest = fk743 / "Cargo.toml"
         contents = fk_manifest.read_text()
-        for path in ("../../crates/core", "../../crates/liuli", "../../apps/widget-demo"):
+        for path in ("../../crates/core", "../../crates/liuli", "../../apps/widget-demo", "../../apps/lvgl-widgets"):
             contents = contents.replace(f'path = "{path}", ', "")
         fk_manifest.write_text(contents)
         (fk743 / "Cargo.lock").unlink()
@@ -167,7 +198,7 @@ def package(output, fetch=False):
         board_tool.write_text(board_tool.read_text().replace("apps/alarms/Cargo.toml", "liuli-alarms/Cargo.toml").replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         manifest = board / "rust/Cargo.toml"
         text = manifest.read_text().replace('path = "../../../crates/core", ', "")
-        for path in ("../../../crates/liuli", "../../../apps/alarms", "../../../apps/widget-demo"):
+        for path in ("../../../crates/liuli", "../../../apps/alarms", "../../../apps/widget-demo", "../../../apps/lvgl-widgets"):
             text = text.replace(f'path="{path}"', f'version="={VERSION}"')
         manifest.write_text(text)
         # The BSP lock in the checkout describes workspace path dependencies.
@@ -218,15 +249,21 @@ def package(output, fetch=False):
         env = dict(os.environ, CARGO_HOME=str(Path(scratch)/"cargo-home"), CARGO_NET_OFFLINE="true",
                    CARGO_TARGET_DIR=str(Path(scratch)/"build"))
         check_sdk_readme(stage, env)
+        if previous:
+            check_previous_consumer(previous, stage, env)
         check_panel_traces(stage, Path(scratch), env)
         engine_tests = Path(scratch) / "engine-consumer"
         shutil.copytree(vendor / f"liuli-{VERSION}", engine_tests)
         cargo("test", "--release", "--offline", "--manifest-path", str(engine_tests / "Cargo.toml"),
-              "--features", "grid-tracks", "--test", "grid_tracks", "--test", "editor_viewport",
+              "--features", "responsive-grid", "--test", "grid_tracks", "--test", "editor_viewport",
               cwd=stage, env=env)
         cargo("generate-lockfile", "--offline", cwd=comparison, env=env)
         cargo("generate-lockfile", "--offline", cwd=qemu, env=env)
         cargo("test", "--release", "--locked", "--offline", "--tests", cwd=comparison, env=env)
+        cargo("test", "--release", "--locked", "--offline", "--features", "international", "--test", "international", cwd=comparison, env=env)
+        subprocess.run([sys.executable, str(stage/"tools/build-ui.py"), "--offline", "--locked", "--plan-only",
+                        "--plan-aux", "--app", str(comparison/"Cargo.toml"), "--app-features", "international"],
+                       cwd=stage, env=env, check=True)
         cargo("generate-lockfile", "--offline", cwd=product, env=env)
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)
@@ -254,6 +291,8 @@ def package(output, fetch=False):
                     "--app", str(mono_demo/"Cargo.toml"), "--firmware", str(nucleo/"Cargo.toml"),
                     "--", "--target", m33, "--release", "--features", features, "--bin", "mono-showcase",
                 ], cwd=stage, env=env, check=True)
+                image_name = "mono-showcase-diagnostics" if "diagnostics" in features else "mono-showcase"
+                shutil.copyfile(Path(env["CARGO_TARGET_DIR"])/m33/"release/mono-showcase", nucleo/"firmware"/(image_name + ".elf"))
         # Cross-build the extracted MCU consumer when the target is installed.
         installed = subprocess.check_output(["rustc", "--print", "target-libdir", "--target",
                                              "thumbv7em-none-eabihf"], text=True).strip()
@@ -278,6 +317,12 @@ def package(output, fetch=False):
                         image = (Path(cross)/"build/widget-demo.bin").read_bytes()
                         (firmware / name).write_bytes(image)
                         digests.append(f"{hashlib.sha256(image).hexdigest()}  {name}")
+                subprocess.run([sys.executable, str(fk743/"build.py"), "--lvgl-widgets", "--backend", "st-hal",
+                                "--profile", "basic", "--offline", "--out", str(Path(cross)/"build")],
+                               cwd=fk743, env=env, check=True)
+                image = (Path(cross)/"build/lvgl-widgets.bin").read_bytes()
+                (firmware/"lvgl-widgets-basic.bin").write_bytes(image)
+                digests.append(f"{hashlib.sha256(image).hexdigest()}  lvgl-widgets-basic.bin")
                 subprocess.run([sys.executable, str(fk743/"st/compile.py"), cross, "--writer"], check=True)
                 helper = (Path(cross)/"flash-writer.bin").read_bytes()
                 (firmware/"flash-writer.bin").write_bytes(helper)
@@ -351,6 +396,13 @@ def package(output, fetch=False):
               "--test", "showcase", "--test", "composition", "--test", "effects",
               "--test", "frame_profile", "--test", "layer_allocations", cwd=catalog, env=env)
         cargo("generate-lockfile", "--offline", cwd=board / "rust", env=env)
+        def third_party_lock(file):
+            return {(p["name"], p["version"], p["checksum"]) for p in tomllib.loads(file.read_text())["package"]
+                    if "checksum" in p and p["name"] != "liuli" and not p["name"].startswith("liuli-")}
+        board_lock = third_party_lock(ROOT / "boards/waveshare-s3-amoled/rust/Cargo.lock")
+        sdk_lock = third_party_lock(board / "rust/Cargo.lock")
+        if board_lock != sdk_lock:
+            raise ValueError(f"ESP32-S3 checkout and SDK dependencies differ: {sorted(board_lock ^ sdk_lock)}")
         cargo("doc", "--offline", "--no-deps", "--features", "enhanced,liuli-widgets/menu-motion", "-p", "liuli-alarms",
               "-p", "liuli","-p","liuli-core","-p","liuli-text","-p","liuli-render",
               "-p","liuli-enhanced","-p","liuli-widgets",cwd=product,env=env)
@@ -369,5 +421,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, default=ROOT/"target"/"dist")
     parser.add_argument("--fetch-toolchain-inputs",action="store_true",help="download pinned Rust sysroot crates and host probe wheels")
+    parser.add_argument("--previous-sdk", type=Path, help="rebuild an unchanged device-ui consumer from a previous SDK")
     args=parser.parse_args()
-    package(args.out.resolve(), args.fetch_toolchain_inputs)
+    package(args.out.resolve(), args.fetch_toolchain_inputs, args.previous_sdk)

@@ -21,6 +21,8 @@ cortex-m-rt = "0.7.7"
 
 [features]
 lvgl = ["dep:liuli-lvgl-widgets"]
+lvgl-landscape = ["lvgl"]
+lvgl-portrait = ["lvgl"]
 alarms = ["dep:liuli-alarms"]
 mono = ["dep:liuli-mono-demo"]
 settings = ["dep:liuli-settings"]
