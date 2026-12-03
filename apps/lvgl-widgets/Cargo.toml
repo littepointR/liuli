@@ -10,11 +10,12 @@ description = "A native Profile, Analytics and Shop consumer for the LVGL Widget
 capacity-example = "lvgl-widgets-capacity"
 
 [dependencies]
-liuli = { workspace = true, features = ["design-system", "bitmap-pivot", "grid-tracks"] }
-liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["design-system", "grid-tracks"] }
+liuli = { workspace = true, features = ["design-system", "bitmap-pivot", "responsive-grid"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["design-system", "responsive-grid"] }
 liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false, optional = true }
 
 [features]
+international = ["liuli/text-field", "ime-zh-font"]
 default = ["ime-zh-font"]
 ime-zh-font = ["liuli-widgets/ime-zh-font"]
 desktop = ["dep:liuli-sim"]

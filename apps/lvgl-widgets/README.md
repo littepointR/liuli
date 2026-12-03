@@ -12,6 +12,22 @@ cargo run --release -p liuli-lvgl-widgets --features desktop
 
 这个只读 LF4 子集占 204,108 字节。其他应用可单独启用 `liuli-widgets/ime-zh-font`，并调用 `FontSet::with_fallback(liuli_widgets::ime::ZH_BODY16)`。小容量配置可关闭演示应用的默认特性，例如桌面验证使用 `cargo run --release -p liuli-lvgl-widgets --no-default-features --features desktop`。对应的 SIL OFL 1.1 许可证和完整字符清单位于 `liuli-widgets` 发布包的 `examples/assets/FONT-LICENSE.txt` 和 `examples/assets/ime_charset.txt`。
 
+## 语言、字号和输入
+
+启用 `international` 可在整页切换简体中文（`zh`）、阿拉伯语（`ar`）和用于检验空间的长英文（`en-long`）。`--size` 接受像素宽高，`--theme` 接受 `light` 或 `dark`。例如在 240×536 的竖屏窗口检查暗色大字阿拉伯语，或在 320×240 检查中文：
+
+```sh
+cargo run --release -p liuli-lvgl-widgets --features desktop,international -- --size 240x536 --locale ar --theme dark --large-text
+cargo run --release -p liuli-lvgl-widgets --features desktop,international -- --size 320x240 --locale zh
+cargo test --release -p liuli-lvgl-widgets --features international --test international
+```
+
+嵌入应用可以把同一份 `Presentation { locale, dark, large_text }` 传给 `Model::with_presentation(size, options)`。当 `options.uses_shaping()` 为真时向引擎传入 `options.shaped_fonts()`，其余配置使用 `fonts()`。普通字号的英文和默认 Cortex-M4 演示保留原有 LF4 路径。增强布局的四档字号是 16、14、20、28 px，大字配置对应 24、20、28、32 px。
+
+阿拉伯语页面镜像布局、日历与价格列。文字经 Unicode 双向排序及 HarfRust OpenType 塑形，姓名框通过 `TextField::set_start_edge(LayoutDir::Rtl)` 将短文本贴右，超长内容随光标滚动。光标以视觉顺序移动，并支持平台输入法的预编辑、提交与取消。软键盘提供拉丁字母、数字、符号和模式键，平台输入法负责输入阿拉伯语等语言原文。中文使用按字形选择的可缩放字体。两份 OpenType 子集随 `international` 编译，共 510,356 字节，增强字体按需分配字形缓存。字体源来自固定上游版本，保留阿拉伯语连写所用的 OpenType 表。[DejaVu 源文件](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/scripts/generators/built_in_font/DejaVuSans.ttf) · [DejaVu 许可证](assets/DEJAVU-LICENSE.txt) · [Noto Sans SC 源文件](https://github.com/lvgl/lvgl/blob/80ca777e37a2b176770726a02e07a6fb79ef0b39/tests/src/test_files/fonts/noto/NotoSansSC-Regular.ttf) · [Noto OFL 许可证](assets/NOTO-SC-OFL.txt)
+
+## Cortex-M4
+
 在仓库或解压后的 SDK 根目录运行 Cortex-M4 版，打开浏览器即可操作 320×240 的来宾画面。回放模式保存九个检查点，覆盖三页、生日弹层、营收组选中、仪表，以及姓名软键盘打开、预编辑和提交后的画面。
 
 ```sh

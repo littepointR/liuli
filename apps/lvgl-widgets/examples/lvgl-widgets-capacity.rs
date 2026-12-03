@@ -1,5 +1,5 @@
 use liuli::{component::FullDemand, prelude::*, scene::capacity_full};
-use liuli_lvgl_widgets::{BIRTHDAY, Message, Model, Page, WidgetsApp, fonts};
+use liuli_lvgl_widgets::{BIRTHDAY, Message, Model, Page, Presentation, WidgetsApp, fonts};
 use liuli_widgets::ChartCursor;
 
 fn activate(model: &mut Model, key: Key) {
@@ -13,45 +13,100 @@ fn activate(model: &mut Model, key: Key) {
     );
 }
 
+/// Measure live custom paint storage independently of structural scene alternatives.
+fn sample<F: FontProvider + liuli::core::layout::TextMeasurer>(
+    storage: &mut Storage,
+    model: Model,
+    screen: Rect,
+    fonts: F,
+    peak: &mut FullDemand,
+    commands: &mut usize,
+) {
+    let mut engine = Engine::<WidgetsApp, F>::new_in_place_with_provider(
+        storage,
+        model,
+        fonts,
+        screen,
+        InstantMs(0),
+    )
+    .unwrap();
+    for ms in [0, 100, 500, 1500] {
+        engine.try_advance(InstantMs(ms), false).unwrap();
+        let list = engine.active_commands();
+        *commands = (*commands).max(list.count);
+        let run_bytes: usize = list.cmds[..list.count]
+            .iter()
+            .filter_map(|cmd| match cmd {
+                liuli::core::paint::PaintCmd::TextRun { len, .. } => Some(usize::from(*len)),
+                _ => None,
+            })
+            .sum();
+        peak.aux.text_bytes = peak.aux.text_bytes.max(run_bytes);
+    }
+}
+
 fn print_plan(storage: &mut Storage) {
     let mut peak = FullDemand::default();
     let mut commands = 0;
-    for size in [Size::new(320, 240), Size::new(800, 480)] {
-        let screen = Rect::new(0, 0, size.width, size.height);
-        // The scene planner enumerates hidden structural alternatives. Separately
-        // render the live states whose paint demand depends on actual model data.
-        let full =
-            capacity_full::<WidgetsApp>(&Model::new(size)).expect("enumerate widgets scenes");
-        peak.tree = peak.tree.alternative(full.tree);
-        peak.aux = peak.aux.alternative(full.aux);
-        for (page, action) in [
-            (Page::Profile, None),
-            (Page::Profile, Some(BIRTHDAY)),
-            (Page::Profile, Some(Key(50))),
-            (Page::Profile, Some(Key(54))),
-            (Page::Analytics, None),
-            (Page::Analytics, Some(Key(13))),
-            (Page::Shop, None),
+    let presentations = [Presentation::default()];
+    #[cfg(feature = "international")]
+    let presentations = presentations.into_iter().chain(
+        [
+            liuli_lvgl_widgets::Locale::LongEnglish,
+            liuli_lvgl_widgets::Locale::Chinese,
+            liuli_lvgl_widgets::Locale::Arabic,
+        ]
+        .map(|locale| Presentation {
+            locale,
+            dark: true,
+            large_text: true,
+        }),
+    );
+    for options in presentations {
+        for size in [
+            Size::new(320, 240),
+            Size::new(240, 536),
+            Size::new(800, 480),
         ] {
-            let mut model = Model::new(size);
-            model.page = page;
-            model.revenue.cursor = ChartCursor {
-                sample_index: Some(3),
-            };
-            if let Some(key) = action {
-                activate(&mut model, key);
-            }
-            let mut engine = Engine::<WidgetsApp>::new_in_place_with_fonts(
-                storage,
-                model,
-                fonts(),
-                screen,
-                InstantMs(0),
-            )
-            .unwrap();
-            for ms in [0, 100, 500, 1500] {
-                engine.try_advance(InstantMs(ms), false).unwrap();
-                commands = commands.max(engine.active_commands().count);
+            let screen = Rect::new(0, 0, size.width, size.height);
+            let full = capacity_full::<WidgetsApp>(&Model::with_presentation(size, options))
+                .expect("enumerate widgets scenes");
+            peak.tree = peak.tree.alternative(full.tree);
+            peak.aux = peak.aux.alternative(full.aux);
+            for (page, action) in [
+                (Page::Profile, None),
+                (Page::Profile, Some(BIRTHDAY)),
+                (Page::Profile, Some(Key(1200))),
+                (Page::Profile, Some(Key(50))),
+                (Page::Profile, Some(Key(54))),
+                (Page::Analytics, None),
+                (Page::Analytics, Some(Key(13))),
+                (Page::Shop, None),
+            ] {
+                let mut model = Model::with_presentation(size, options);
+                model.page = page;
+                model.revenue.cursor = ChartCursor {
+                    sample_index: Some(3),
+                };
+                if let Some(key) = action {
+                    if key == Key(1200) {
+                        activate(&mut model, BIRTHDAY);
+                    }
+                    activate(&mut model, key);
+                }
+                #[cfg(feature = "international")]
+                if options.uses_shaping() {
+                    sample(
+                        storage,
+                        model,
+                        screen,
+                        options.shaped_fonts(),
+                        &mut peak,
+                        &mut commands,
+                    );
+                    continue;
+                }
+                sample(storage, model, screen, fonts(), &mut peak, &mut commands);
             }
         }
     }

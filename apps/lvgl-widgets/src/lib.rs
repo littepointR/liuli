@@ -1,7 +1,14 @@
 #![no_std]
 #![forbid(unsafe_code)]
 mod analytics;
+mod locale;
+#[cfg(feature = "international")]
+extern crate alloc;
+#[cfg(feature = "international")]
+mod international;
+pub use locale::{Locale, Presentation};
 mod pages;
+pub mod products;
 mod slideshow;
 
 use analytics::*;
@@ -35,6 +42,10 @@ pub enum Page {
 }
 pub struct Model {
     pub page: Page,
+    pub presentation: Presentation,
+    pub products: &'static [products::Product],
+    #[cfg(feature = "international")]
+    international: Option<alloc::boxed::Box<international::International>>,
     pub birthday: DateField,
     pub revenue: ChartNavigation,
     visitors: ChartNavigation,
@@ -58,18 +69,33 @@ pub struct Model {
 }
 impl Model {
     pub fn new(size: Size) -> Self {
+        Self::with_presentation(size, Presentation::default())
+    }
+    pub fn with_presentation(size: Size, presentation: Presentation) -> Self {
+        let locale = presentation.locale;
+        let mut calendar = CalendarState::new(CalendarDate::new(1995, 6, 18)).with_today(None);
+        if locale != Locale::English {
+            calendar = calendar
+                .with_weekday_labels(*locale.weekdays())
+                .with_rtl(locale.direction() == LayoutDir::Rtl);
+        }
+        let controller = |editor| {
+            let ime = liuli_widgets::ImeState::new(InputMode::EnLower);
+            #[cfg(feature = "international")]
+            let ime = ime.with_labels(locale.keyboard_labels());
+            ImeController { editor, ime }
+        };
         Self {
             page: Page::Profile,
-            birthday: DateField::new(
-                BIRTHDAY,
-                CalendarState::new(CalendarDate::new(1995, 6, 18)).with_today(None),
-            ),
-            name: ImeController::with_editor(
-                InputMode::EnLower,
-                FixedTextEditor::from_text("Elena Smith"),
-            ),
-            password: ImeController::with_editor(
-                InputMode::EnLower,
+            presentation,
+            products: &products::CATALOG,
+            #[cfg(feature = "international")]
+            international: presentation
+                .uses_shaping()
+                .then(|| alloc::boxed::Box::new(international::International::new(presentation))),
+            birthday: DateField::new(BIRTHDAY, calendar).with_period_picker(Key(1200)),
+            name: controller(FixedTextEditor::from_text(locale.text("Elena Smith"))),
+            password: controller(
                 FixedTextEditor::new()
                     .with_password(true)
                     .with_password_preedit(liuli_widgets::PasswordPreedit::Masked),
@@ -100,7 +126,28 @@ impl Model {
         self.tour.is_some()
     }
     fn theme(&self) -> Theme {
-        Theme::LIGHT.with_accent(pages::COLORS[self.palette])
+        let base = if self.presentation.dark {
+            Theme::DARK
+        } else {
+            Theme::LIGHT
+        };
+        let base = if self.presentation.large_text {
+            base.with_density(liuli_widgets::Density {
+                control_height: 44,
+                ..base.density
+            })
+        } else {
+            base
+        };
+        base.with_accent(pages::COLORS[self.palette])
+    }
+    fn measurer(&self) -> &dyn liuli::core::layout::TextMeasurer {
+        #[cfg(feature = "international")]
+        if let Some(advanced) = &self.international {
+            return &advanced.fonts;
+        }
+        const BASE: FontSet<'static> = fonts();
+        &BASE
     }
     fn editor(&mut self, key: Key) -> &mut ImeController<48> {
         if key == PROFILE_NAME {
@@ -109,9 +156,60 @@ impl Model {
             &mut self.password
         }
     }
+    fn cancel_editor(&mut self, key: Key) -> bool {
+        #[cfg(feature = "international")]
+        if key == PROFILE_NAME
+            && let Some(state) = &mut self.international
+            && state.name.editor().preedit().is_some()
+        {
+            return state.input(TextInput::Cancel, &mut self.name.editor);
+        }
+        self.editor(key).cancel_preedit()
+    }
+
+    fn keyboard_input(&mut self, event: Message) -> (bool, bool) {
+        let Some(key) = self.editing else {
+            return (false, false);
+        };
+        #[cfg(feature = "international")]
+        if key == PROFILE_NAME
+            && let Some(state) = &mut self.international
+        {
+            return state.keyboard(&mut self.name, event);
+        }
+        let editor = self.editor(key);
+        match event {
+            Message::Pointer(_, ev) => editor.on_keyboard_pointer(&AsciiImeDict, ev),
+            Message::Action(UiAction {
+                kind: ActionKind::Nav(dir),
+                ..
+            }) => (editor.on_keyboard_nav(&AsciiImeDict, dir), false),
+            Message::Action(a) => editor.on_keyboard_action(&AsciiImeDict, a.kind),
+        }
+    }
+
+    fn field_pointer(&mut self, key: Key, ev: PointerEvent) -> bool {
+        #[cfg(feature = "international")]
+        if let Some(state) = &mut self.international {
+            if key == PROFILE_NAME {
+                if ev.phase != PointerPhase::Down {
+                    return false;
+                }
+                let changed = state.name.place_caret_at_x(ev.local.x - 8);
+                state.sync(&mut self.name.editor);
+                return changed;
+            }
+            return self
+                .password
+                .on_textbox_pointer_measured(ev, FontId::Body16, &state.fonts);
+        }
+        self.editor(key)
+            .on_textbox_pointer_measured(ev, FontId::Body16, &fonts())
+    }
+
     fn close_keyboard(&mut self) -> bool {
         if let Some(key) = self.editing.take() {
-            self.editor(key).cancel_preedit();
+            self.cancel_editor(key);
             true
         } else {
             false
@@ -138,7 +236,7 @@ impl Model {
         } else {
             &mut self.visitors
         };
-        let changed = with_chart(key, accent, |chart| {
+        let changed = with_chart(key, accent, self.presentation.locale, self.tick, |chart| {
             let size = match event {
                 Message::Pointer(_, ev) => ev.size,
                 _ => self.chart_sizes[index],
@@ -180,7 +278,15 @@ impl App for WidgetsApp {
     const ADAPTIVE_LAYOUT: bool = true;
     fn resolve_layout(m: &mut Model, ctx: &mut LayoutContext<'_>) -> bool {
         let size = ctx.current_rect(Key(1)).map_or(m.size, |r| r.size());
-        let changed = size != m.size;
+        #[allow(unused_mut)]
+        let mut changed = size != m.size;
+        #[cfg(feature = "international")]
+        if let Some(advanced) = &mut m.international
+            && let Some(r) = ctx.current_rect(PROFILE_NAME)
+            && advanced.resize(r.size())
+        {
+            changed = true;
+        }
         m.size = size;
         for (i, k) in [REVENUE, VISITORS].into_iter().enumerate() {
             if let Some(r) = ctx.current_rect(k) {
@@ -258,7 +364,7 @@ impl App for WidgetsApp {
         let changed = if m.editing == Some(key) {
             m.close_keyboard()
         } else {
-            m.editor(key).cancel_preedit()
+            m.cancel_editor(key)
         };
         Some(if changed {
             Change::View
@@ -278,6 +384,16 @@ impl App for WidgetsApp {
     }
     fn update_text(m: &mut Model, k: Key, input: TextInput<'_>, _: InstantMs) -> Option<Change> {
         Self::accepts_text(m, k).then(|| {
+            #[cfg(feature = "international")]
+            if k == PROFILE_NAME
+                && let Some(state) = &mut m.international
+            {
+                return if state.input(input, &mut m.name.editor) {
+                    Change::View
+                } else {
+                    Change::Unchanged
+                };
+            }
             if m.editor(k).editor.apply(input) {
                 Change::View
             } else {
@@ -300,15 +416,11 @@ impl App for WidgetsApp {
                 m.birthday.on_pointer(k, ev)
             }
             Message::Pointer(k, ev) if matches!(k, PROFILE_NAME | PROFILE_PASSWORD) => {
-                let changed = m
-                    .editor(k)
-                    .on_textbox_pointer_measured(ev, FontId::Body16, &fonts());
+                let changed = m.field_pointer(k, ev);
                 (ev.phase == PointerPhase::Down && m.open_keyboard(k)) || changed
             }
-            Message::Pointer(pages::KEYBOARD, ev) if m.editing.is_some() => {
-                let (changed, done) = m
-                    .editor(m.editing.unwrap())
-                    .on_keyboard_pointer(&AsciiImeDict, ev);
+            Message::Pointer(pages::KEYBOARD, _) if m.editing.is_some() => {
+                let (changed, done) = m.keyboard_input(message);
                 (done && m.finish_keyboard()) || changed
             }
             Message::Pointer(k, _) if matches!(k, REVENUE | VISITORS) => m.chart_input(k, message),
@@ -343,14 +455,9 @@ impl App for WidgetsApp {
                         m.open_keyboard(k)
                     }
                     (pages::KEYBOARD, ActionKind::Dismiss) => m.finish_keyboard(),
-                    (pages::KEYBOARD, kind) if m.editing.is_some() => {
-                        let ctrl = m.editor(m.editing.unwrap());
-                        if let ActionKind::Nav(dir) = kind {
-                            ctrl.on_keyboard_nav(&AsciiImeDict, dir)
-                        } else {
-                            let (changed, done) = ctrl.on_keyboard_action(&AsciiImeDict, kind);
-                            (done && m.finish_keyboard()) || changed
-                        }
+                    (pages::KEYBOARD, _) if m.editing.is_some() => {
+                        let (changed, done) = m.keyboard_input(message);
+                        (done && m.finish_keyboard()) || changed
                     }
                     (Key(67), ActionKind::SetValue(v)) => {
                         m.experience = v;
@@ -419,6 +526,13 @@ impl App for WidgetsApp {
     ) -> Result<(), BuildError> {
         match key {
             k if k == m.birthday.calendar_key() => m.birthday.paint(props, c),
+            #[cfg(feature = "international")]
+            PROFILE_NAME if m.international.is_some() => {
+                m.international
+                    .as_ref()
+                    .unwrap()
+                    .paint(props, c, m.editing == Some(PROFILE_NAME))
+            }
             PROFILE_NAME | PROFILE_PASSWORD => liuli_widgets::paint_text_box(
                 if key == PROFILE_NAME {
                     &m.name.editor
@@ -437,24 +551,30 @@ impl App for WidgetsApp {
                 };
                 liuli_widgets::paint_soft_keyboard(&ed.ime, &AsciiImeDict, props, c)
             }
-            REVENUE | VISITORS | SUMMARY => with_chart(key, m.theme().accent, |chart| {
-                let nav = if key == VISITORS {
-                    &m.visitors
-                } else {
-                    &m.revenue
-                };
-                let (offset, cursor) = if key == SUMMARY {
-                    (0, liuli_widgets::ChartCursor::default())
-                } else {
-                    (nav.scroll_x, nav.display_cursor())
-                };
-                chart.paint(
-                    chart.geometry(c.size(), c.line_height(FontId::Small12), offset),
-                    cursor,
-                    props,
-                    c,
-                )
-            }),
+            REVENUE | VISITORS | SUMMARY => with_chart(
+                key,
+                m.theme().accent,
+                m.presentation.locale,
+                m.tick,
+                |chart| {
+                    let nav = if key == VISITORS {
+                        &m.visitors
+                    } else {
+                        &m.revenue
+                    };
+                    let (offset, cursor) = if key == SUMMARY {
+                        (0, liuli_widgets::ChartCursor::default())
+                    } else {
+                        (nav.scroll_x, nav.display_cursor())
+                    };
+                    chart.paint(
+                        chart.geometry(c.size(), c.line_height(FontId::Small12), offset),
+                        cursor,
+                        props,
+                        c,
+                    )
+                },
+            ),
             TARGET | SESSIONS | SPEED => dial(key, m.tick, props, c),
             Key(25) | Key(310..=314) => {
                 let size = c.size();

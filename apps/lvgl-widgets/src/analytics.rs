@@ -10,13 +10,9 @@ pub(super) const SUMMARY: Key = Key(222);
 pub(super) const TARGET: Key = Key(230);
 pub(super) const SESSIONS: Key = Key(231);
 pub(super) const SPEED: Key = Key(232);
-const MONTHS: &[&str] = &[
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const WEEKS: &[&str] = &["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const RETAIL: &[i16] = &[38, 55, 44, 71, 56, 74, 63, 87, 72, 58, 79, 93];
 const ONLINE: &[i16] = &[24, 32, 46, 36, 54, 48, 60, 44, 69, 81, 62, 76];
-const VISITS: &[i16] = &[31, 43, 37, 58, 48, 67, 61, 76, 72, 91, 78, 85];
+const VISITS: [i16; 12] = [31, 43, 37, 58, 48, 67, 61, 76, 72, 91, 78, 85];
 const SALES: &[ChartSeries<'static>] = &[
     ChartSeries {
         name: "Clothes",
@@ -37,31 +33,45 @@ const SALES: &[ChartSeries<'static>] = &[
 pub(super) fn with_chart<T>(
     key: Key,
     accent: Rgb565,
+    locale: super::Locale,
+    tick: u32,
     f: impl FnOnce(CartesianChart<'_>) -> T,
 ) -> T {
+    let sales = [0, 1, 2].map(|i| ChartSeries {
+        name: locale.text(SALES[i].name),
+        ..SALES[i]
+    });
     let revenue = [
         ChartSeries {
-            name: "Retail",
+            name: locale.text("Retail"),
             color: accent,
             values: RETAIL,
         },
         ChartSeries {
-            name: "Online",
+            name: locale.text("Online"),
             color: Rgb565::new(26, 30, 8),
             values: ONLINE,
         },
     ];
+    let mut visits = VISITS;
+    // Only the current month is provisional. Replay its change once per second.
+    visits[11] += ((tick / 10) % 8) as i16;
     let visitors = [ChartSeries {
-        name: "Visitors",
+        name: locale.text("Visitors"),
         color: accent,
-        values: VISITS,
+        values: &visits,
     }];
     let (kind, series, labels, visible) = match key {
-        SUMMARY => (ChartKind::StackedBar, SALES, WEEKS, 7),
-        VISITORS => (ChartKind::Line, &visitors[..], MONTHS, 6),
-        _ => (ChartKind::GroupedBar, &revenue[..], MONTHS, 6),
+        SUMMARY => (ChartKind::StackedBar, &sales[..], &locale.weekdays()[..], 7),
+        VISITORS => (ChartKind::Line, &visitors[..], &locale.months()[..], 6),
+        _ => (ChartKind::GroupedBar, &revenue[..], &locale.months()[..], 6),
     };
     let axis = ChartAxisSpec {
+        unit: locale.text(if key == VISITORS {
+            " visits"
+        } else {
+            " orders"
+        }),
         y_ticks: 11,
         x_labels: labels,
         ..ChartAxisSpec::DEFAULT

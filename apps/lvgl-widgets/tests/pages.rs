@@ -59,6 +59,16 @@ fn raw_profile_analytics_shop_across_viewports() {
         tap(&mut app, &mut now, BIRTHDAY);
         assert!(app.engine().model().birthday.is_open());
         capture(&app, "calendar");
+        let picker = Key(1200);
+        reveal(&mut app, &mut now, picker);
+        tap(&mut app, &mut now, picker);
+        capture(&app, "birthday-years");
+        tap(&mut app, &mut now, picker.sub(1));
+        tap(&mut app, &mut now, picker.sub(3)); // first year on the preceding page
+        tap(&mut app, &mut now, picker.sub(4)); // February
+        let date = &app.engine().model().birthday;
+        assert_eq!(date.draft().unwrap().month, 2);
+        assert!(date.draft().unwrap().year < date.value().year);
         tap(&mut app, &mut now, BIRTHDAY.sub(7));
         assert!(!app.engine().model().birthday.is_open());
         assert_eq!(app.engine().focus().focused_key(), Some(BIRTHDAY));
