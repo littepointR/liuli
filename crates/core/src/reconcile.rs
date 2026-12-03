@@ -498,7 +498,12 @@ fn reconcile_prepare<M: TextMeasurer>(
             || {
                 #[cfg(feature = "grid-tracks")]
                 {
-                    old_extra.grid != new_extra.grid
+                    #[cfg(feature = "responsive-grid")]
+                    let different_breakpoint =
+                        old_extra.grid_breakpoint != new_extra.grid_breakpoint;
+                    #[cfg(not(feature = "responsive-grid"))]
+                    let different_breakpoint = false;
+                    old_extra.grid != new_extra.grid || different_breakpoint
                 }
                 #[cfg(not(feature = "grid-tracks"))]
                 {
@@ -636,8 +641,13 @@ fn reconcile_prepare<M: TextMeasurer>(
                 );
                 let fixed_width_label = node.kind == NodeKind::Label
                     && !matches!(np.width_len(), crate::view::Length::Content);
-                let size_same = if fixed_width_label {
-                    new_tm.size.height == old_cache.size().height
+                let size_same = if node.kind == NodeKind::Label {
+                    let height = |logical, ink| {
+                        crate::layout::label_vertical_bounds(np.height_len(), logical, ink).1
+                    };
+                    height(new_tm.size.height, new_tm.ink)
+                        == height(old_cache.size().height, old_cache.rel_ink())
+                        && (fixed_width_label || new_tm.size.width == old_cache.size().width)
                 } else {
                     new_tm.size == old_cache.size()
                 };

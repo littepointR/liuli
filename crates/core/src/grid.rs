@@ -58,6 +58,14 @@ pub struct GridTemplate {
     pub cells: &'static [GridCell],
 }
 
+/// Switch a track grid to this template at the inclusive content-box width.
+#[cfg(feature = "responsive-grid")]
+#[derive(Debug, Eq, PartialEq)]
+pub struct GridBreakpoint {
+    pub min_width: u16,
+    pub template: &'static GridTemplate,
+}
+
 impl GridTemplate {
     pub(crate) fn needs_intrinsic(tracks: &[GridTrack], limit: u32) -> bool {
         // The layout engine uses MAX/4 for the unbounded scrolling dimension.

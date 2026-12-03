@@ -909,7 +909,8 @@ fn measure_leaf<M: TextMeasurer>(
             );
 
             let w = resolve_axis_size(width_prop, tm.size.width.saturating_add(pad_w), c.max_w);
-            let h = resolve_axis_size(height_prop, tm.size.height.saturating_add(pad_h), c.max_h);
+            let (_, block_height) = label_vertical_bounds(height_prop, tm.size.height, tm.ink);
+            let h = resolve_axis_size(height_prop, block_height.saturating_add(pad_h), c.max_h);
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::Button | NodeKind::Tab
@@ -1380,7 +1381,7 @@ fn measure_iterative<M: TextMeasurer>(
                 #[cfg(feature = "grid-tracks")]
                 let (pad_w, pad_h) = if HAS_GRID
                     && n_kind == NodeKind::Grid
-                    && let Some(t) = tree.layout_extras.grid(slot as usize)
+                    && let Some(t) = tree.layout_extras.grid_at(slot as usize, inner_max_w)
                 {
                     (
                         pad_w.saturating_add(crate::grid::assign_axis(
@@ -1401,6 +1402,16 @@ fn measure_iterative<M: TextMeasurer>(
                 } else {
                     (pad_w, pad_h)
                 };
+                #[cfg(feature = "responsive-grid")]
+                let pad_w = extra
+                    .grid_breakpoint
+                    .filter(|b| inner_max_w >= u32::from(b.min_width))
+                    .map_or(pad_w, |b| {
+                        pad_w.max(
+                            u32::from(b.min_width)
+                                + tree.nodes[slot as usize].props.padding.horizontal(),
+                        )
+                    });
                 let w = resolve_axis_size(width_prop, pad_w, c.max_w);
                 let h = resolve_axis_size(height_prop, pad_h, c.max_h);
                 if n_kind == NodeKind::ScrollY {
@@ -1548,7 +1559,7 @@ fn measure_iterative<M: TextMeasurer>(
                         first_non_fill.expect("a grid with visible children has a first child");
                     let template = tree
                         .layout_extras
-                        .grid(slot as usize)
+                        .grid_at(slot as usize, inner_max_w)
                         .expect("track grid template");
                     stack[top].enter_track_pass(tree, template, TRACK_INTRINSIC_WIDTH);
                     stack[sp] = stack[top].track_child(tree, first);
@@ -1901,7 +1912,7 @@ fn measure_iterative<M: TextMeasurer>(
                         let grid = slot as usize;
                         let template = tree
                             .layout_extras
-                            .grid(grid)
+                            .grid_at(grid, stack[top].inner_max_w)
                             .expect("template in track measurement");
                         stack[top].enter_track_pass(tree, template, phase + 1);
                         next = first_visible_child(tree, tree.nodes[grid].first_child);
@@ -1910,6 +1921,13 @@ fn measure_iterative<M: TextMeasurer>(
                         stack[sp] = stack[top].track_child(tree, child);
                         sp += 1;
                     } else {
+                        #[cfg(feature = "responsive-grid")]
+                        if let Some(b) = tree.layout_extras.get(slot as usize).grid_breakpoint
+                            && stack[top].inner_max_w >= u32::from(b.min_width)
+                        {
+                            stack[top].non_fill_used =
+                                stack[top].non_fill_used.max(u32::from(b.min_width));
+                        }
                         let n = &mut tree.nodes[slot as usize];
                         let w = resolve_axis_size(
                             n.props.width_len(),
@@ -3031,7 +3049,7 @@ fn arrange_iterative(
                     stack[top].hard_clip = child_hard_clip;
                     stack[top].cursor = 0;
                     #[cfg(feature = "grid-tracks")]
-                    if let Some(template) = tree.layout_extras.grid(slot as usize) {
+                    if let Some(template) = tree.layout_extras.grid_at(slot as usize, content.w) {
                         crate::grid::arrange(tree, slot as usize, template, content);
                     }
                     stack[top].grid_cols = tree.nodes[slot as usize].props.grid_cols().max(1);
@@ -3758,16 +3776,44 @@ pub fn compute_text_origin(node: &RetainedNode, cache: &TextCache) -> Point {
         node.props.padding.right as u32,
         node.props.padding.bottom as u32,
     );
-    let mut text_y = inner.y;
-    if cache.valid() {
-        let text_size = cache.size();
-        if node.props.align_cross() == Align::Center && inner.h > text_size.height {
-            text_y += ((inner.h - text_size.height) / 2) as i32;
-        } else if node.props.align_cross() == Align::End && inner.h > text_size.height {
-            text_y += (inner.h - text_size.height) as i32;
-        }
+    label_text_origin(node, cache, inner)
+}
+
+/// The font's logical lines and its rasterized accents or descenders can have different extents.
+pub(crate) fn label_vertical_bounds(height: Length, logical: u32, ink: Rect) -> (i32, u32) {
+    if height != Length::Content || ink.is_empty() {
+        return (0, logical);
     }
-    Point::new(inner.x, text_y)
+    let above = ink.y.min(0).saturating_neg();
+    let bottom = i64::from(logical).max(ink.bottom64());
+    (
+        above,
+        (i64::from(above) + bottom).min(i64::from(u32::MAX)) as u32,
+    )
+}
+
+pub(crate) fn label_text_origin(node: &RetainedNode, cache: &TextCache, inner: Rect) -> Point {
+    if !cache.valid() {
+        return Point::new(inner.x, inner.y);
+    }
+    let (above, height) = label_vertical_bounds(
+        node.props.height_len(),
+        cache.size().height,
+        cache.rel_ink(),
+    );
+    let remaining = inner.h.saturating_sub(height);
+    let offset = match node.props.align_cross() {
+        Align::Center => remaining / 2,
+        Align::End => remaining,
+        _ => 0,
+    };
+    Point::new(
+        inner.x,
+        inner
+            .y
+            .saturating_add(above)
+            .saturating_add(offset.min(i32::MAX as u32) as i32),
+    )
 }
 
 pub fn refresh_node_ink_rect(node: &mut RetainedNode, cache: &TextCache) {

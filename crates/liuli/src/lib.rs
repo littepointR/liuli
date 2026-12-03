@@ -64,6 +64,8 @@ pub mod prelude {
     pub use liuli_core::focus::ScrollPhase;
     pub use liuli_core::focus::hit_test_interactive;
     pub use liuli_core::geometry::{Rect, Rotation, rgb565_to_u16, u16_to_rgb565};
+    #[cfg(feature = "responsive-grid")]
+    pub use liuli_core::grid::GridBreakpoint;
     #[cfg(feature = "grid-tracks")]
     pub use liuli_core::grid::{GridCell, GridTemplate, GridTrack, MAX_GRID_TRACKS};
     pub use liuli_core::i18n::{

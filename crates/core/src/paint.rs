@@ -5,9 +5,8 @@ use crate::node::{RetainedNode, RetainedTree};
 use crate::part_style::{IconPosition, VisualState, WidgetPartStyle};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp};
 use crate::view::{
-    Align, BUTTON_ICON_GAP, BUTTON_ICON_SIZE, EllipsisMode, FontId, IconKind, Key, NodeKind,
-    PaintMode, SlotLink, StoredProps, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags,
-    WrapMode,
+    BUTTON_ICON_GAP, BUTTON_ICON_SIZE, EllipsisMode, FontId, IconKind, Key, NodeKind, PaintMode,
+    SlotLink, StoredProps, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags, WrapMode,
 };
 use selection::{
     paint_selection, paint_sliding_indicator, paint_sliding_invert_indicator, paint_tab,
@@ -4728,8 +4727,10 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
                 node.props.padding.right as u32,
                 node.props.padding.bottom as u32,
             );
-            let text_x = inner.x;
-            let mut text_y = inner.y;
+            let Point {
+                x: text_x,
+                y: text_y,
+            } = crate::layout::label_text_origin(node, ctx.text, inner);
             let align = node.props.effective_text_align();
             let font = ctx
                 .text
@@ -4742,11 +4743,6 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             let mut text_clip = clip;
             if ctx.text.valid() {
                 let text_size = ctx.text.size();
-                if node.props.align_cross() == Align::Center && inner.h > text_size.height {
-                    text_y += ((inner.h - text_size.height) / 2) as i32;
-                } else if node.props.align_cross() == Align::End && inner.h > text_size.height {
-                    text_y += (inner.h - text_size.height) as i32;
-                }
                 if ctx.text.align() == align
                     && (align == TextAlign::Start || ctx.text.wrap_width() == inner.w)
                 {

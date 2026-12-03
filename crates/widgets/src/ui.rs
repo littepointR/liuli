@@ -215,6 +215,26 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
             })
     }
 
+    /// Select the track template using the available inner width of this container.
+    #[cfg(feature = "responsive-grid")]
+    pub fn responsive_grid<F>(
+        &mut self,
+        key: Key,
+        base: &'static GridTemplate,
+        breakpoint: &'static GridBreakpoint,
+        props: NodeProps,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
+    {
+        let t = self.theme;
+        self.ui
+            .responsive_grid(key, base, breakpoint, apply_mono(props, &t), |c| {
+                f(&mut ThemedUi::new(c, t))
+            })
+    }
+
     #[inline]
     pub fn wrap<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
     where

@@ -3589,6 +3589,38 @@ impl<'a, 'b> Children<'a, 'b> {
             .map_err(|err| self.builder.fail(err))
     }
 
+    /// Measure and arrange the same cells using the template selected by this grid's inner width.
+    /// Both templates must describe the same number of cells. A content-sized grid reserves at
+    /// least the selected breakpoint width so its measured and arranged tracks agree.
+    #[cfg(feature = "responsive-grid")]
+    pub fn responsive_grid<F>(
+        &mut self,
+        key: Key,
+        base: &'static crate::grid::GridTemplate,
+        breakpoint: &'static crate::grid::GridBreakpoint,
+        props: NodeProps,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
+    {
+        self.builder.operation_key = Some(key);
+        breakpoint
+            .template
+            .validate()
+            .map_err(|err| self.builder.fail(err))?;
+        if breakpoint.template.cells.len() != base.cells.len() {
+            return Err(self.builder.fail(BuildError::InvalidRange));
+        }
+        let slot = usize::from(self.builder.draft.count);
+        self.grid_tracks(key, base, props, f)?;
+        self.builder
+            .pools
+            .layout_extras
+            .set_grid_breakpoint(slot, breakpoint)
+            .map_err(|err| self.builder.fail(err))
+    }
+
     #[inline]
     pub fn modal<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
     where

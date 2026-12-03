@@ -319,3 +319,115 @@ fn wrapped_product_height_updates_from_assigned_width_in_a_narrow_container() {
         wide
     );
 }
+
+#[cfg(feature = "responsive-grid")]
+mod container_width {
+    use super::*;
+
+    static STACKED: GridTemplate = GridTemplate {
+        columns: &[GridTrack::Fr(1)],
+        rows: &[GridTrack::Content; 2],
+        cells: &[GridCell::new(0, 0, 1, 1), GridCell::new(0, 1, 1, 1)],
+    };
+    static SIDE_BY_SIDE: GridBreakpoint = GridBreakpoint {
+        min_width: 200,
+        template: &GridTemplate {
+            columns: &[GridTrack::Fr(1); 2],
+            rows: &[GridTrack::Content],
+            cells: &[GridCell::new(0, 0, 1, 1), GridCell::new(1, 0, 1, 1)],
+        },
+    };
+
+    struct Instruments;
+    impl App for Instruments {
+        type Model = (u32, bool, Option<Key>);
+        type Msg = Option<(u32, bool)>;
+        fn on_action(_: &Self::Model, a: UiAction) -> Option<Self::Msg> {
+            (a.kind == ActionKind::Activate && a.key == Key(31)).then_some(None)
+        }
+        fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+            if let Some((width, reverse)) = msg {
+                m.0 = width;
+                m.1 = reverse;
+                Change::View
+            } else {
+                m.2 = Some(Key(31));
+                Change::Unchanged
+            }
+        }
+        fn view(m: &Self::Model) -> impl Scene {
+            layout(Key(1), NodeProps::new(), move |ui| {
+                ui.column(Key(2), NodeProps::new().width(Length::Px(m.0)), |ui| {
+                    let props = NodeProps {
+                        padding: EdgeInsets::all(5),
+                        ..NodeProps::new().width(Length::Fill(1)).gap(4)
+                    };
+                    ui.responsive_grid(Key(3), &STACKED, &SIDE_BY_SIDE, props, |cells| {
+                        for key in if m.1 { [32, 31] } else { [31, 32] } {
+                            cells.button(
+                                Key(key),
+                                NodeProps::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(24))
+                                    .focusable(true)
+                                    .clickable(true),
+                            )?;
+                        }
+                        Ok(())
+                    })
+                })
+            })
+        }
+    }
+    #[test]
+    fn embedded_instrument_panel_switches_at_its_inner_width_and_keeps_focused_identity() {
+        let mut storage = Storage::new();
+        let mut e = Engine::<Instruments>::new_in_place_with_profile(
+            &mut storage,
+            (209, false, None),
+            fonts(),
+            Rect::new(0, 0, 800, 480),
+            InstantMs(0),
+            InputProfile::DESKTOP,
+        )
+        .unwrap();
+        let top = e.active_tree().node_by_key(Key(31)).unwrap().layout_rect;
+        assert_eq!(top, Rect::new(5, 5, 199, 24));
+        assert_eq!(
+            e.active_tree().node_by_key(Key(32)).unwrap().layout_rect.y,
+            33
+        );
+        let pos = Point::new(10, 12);
+        for (t, input) in [
+            (
+                1,
+                RawInput::PointerDown {
+                    id: PointerId(0),
+                    pos,
+                },
+            ),
+            (
+                2,
+                RawInput::PointerUp {
+                    id: PointerId(0),
+                    pos,
+                },
+            ),
+        ] {
+            e.dispatch(input, InstantMs(t), false).unwrap();
+        }
+        assert_eq!(e.model().2, Some(Key(31)));
+        assert_eq!(e.focus().focused_key(), Some(Key(31)));
+        let id = e.active_tree().find_slot_by_key(Key(31)).unwrap();
+        for (time, width) in [(3, 210), (4, 211)] {
+            e.send(Some((width, true)), InstantMs(time)).unwrap();
+            assert_eq!(e.active_tree().find_slot_by_key(Key(31)), Some(id));
+            assert_eq!(e.focus().focused_key(), Some(Key(31)));
+            let right = e.active_tree().node_by_key(Key(31)).unwrap().layout_rect;
+            let left = e.active_tree().node_by_key(Key(32)).unwrap().layout_rect;
+            assert_eq!((left.y, right.y), (5, 5));
+            assert_eq!(left.right64() + 4, i64::from(right.x));
+            assert_eq!(right.right64(), i64::from(width - 5));
+        }
+    }
+}

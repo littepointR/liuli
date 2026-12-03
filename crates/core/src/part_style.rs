@@ -1505,6 +1505,8 @@ impl LayoutMotion {
 pub struct LayoutExtra {
     #[cfg(feature = "grid-tracks")]
     pub grid: Option<&'static crate::grid::GridTemplate>,
+    #[cfg(feature = "responsive-grid")]
+    pub grid_breakpoint: Option<&'static crate::grid::GridBreakpoint>,
     pub offset_x: i16,
     pub offset_y: i16,
     pub motion: LayoutMotion,
@@ -1572,6 +1574,8 @@ impl LayoutExtra {
     pub const ZERO: Self = Self {
         #[cfg(feature = "grid-tracks")]
         grid: None,
+        #[cfg(feature = "responsive-grid")]
+        grid_breakpoint: None,
         offset_x: 0,
         offset_y: 0,
         motion: LayoutMotion::IDENTITY,
@@ -1664,14 +1668,16 @@ impl LayoutExtra {
 #[cfg(feature = "grid-tracks")]
 #[repr(C, packed(2))]
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
-struct PackedGridRef(Option<&'static crate::grid::GridTemplate>);
+struct PackedGridRef<T: Copy>(Option<T>);
 
 // Keep the 16-bit geometry records contiguous. Only the revision needs 32 bits;
 // callers work on an aligned copy, including on targets that forbid unaligned loads.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 struct PackedLayoutExtra {
     #[cfg(feature = "grid-tracks")]
-    grid: [PackedGridRef; crate::grid::ENABLED],
+    grid: [PackedGridRef<&'static crate::grid::GridTemplate>; crate::grid::ENABLED],
+    #[cfg(feature = "responsive-grid")]
+    grid_breakpoint: [PackedGridRef<&'static crate::grid::GridBreakpoint>; crate::grid::ENABLED],
     offset: (i16, i16),
     motion_base: [i16; 3],
     #[cfg(feature = "layout-plus")]
@@ -1731,6 +1737,8 @@ impl PackedLayoutExtra {
         Self {
             #[cfg(feature = "grid-tracks")]
             grid: [PackedGridRef(v.grid); crate::grid::ENABLED],
+            #[cfg(feature = "responsive-grid")]
+            grid_breakpoint: [PackedGridRef(v.grid_breakpoint); crate::grid::ENABLED],
             offset: (v.offset_x, v.offset_y),
             motion_base: [v.motion.x, v.motion.y, v.motion.grow],
             #[cfg(feature = "layout-plus")]
@@ -1811,6 +1819,8 @@ impl PackedLayoutExtra {
         LayoutExtra {
             #[cfg(feature = "grid-tracks")]
             grid: self.grid.first().and_then(|r| r.0),
+            #[cfg(feature = "responsive-grid")]
+            grid_breakpoint: self.grid_breakpoint.first().and_then(|r| r.0),
             offset_x: self.offset.0,
             offset_y: self.offset.1,
             motion: LayoutMotion {
@@ -1975,6 +1985,35 @@ impl LayoutExtras {
     pub(crate) fn grid(&self, node: usize) -> Option<&'static crate::grid::GridTemplate> {
         let i = self.id(node).checked_sub(1)?;
         self.items[usize::from(i)].grid.first().and_then(|r| r.0)
+    }
+
+    #[cfg(feature = "responsive-grid")]
+    pub(crate) fn set_grid_breakpoint(
+        &mut self,
+        node: usize,
+        breakpoint: &'static crate::grid::GridBreakpoint,
+    ) -> Result<(), BuildError> {
+        self.upsert(node, |e| e.grid_breakpoint = Some(breakpoint))
+    }
+
+    #[cfg(feature = "grid-tracks")]
+    pub(crate) fn grid_at(
+        &self,
+        node: usize,
+        width: u32,
+    ) -> Option<&'static crate::grid::GridTemplate> {
+        #[cfg(feature = "responsive-grid")]
+        if let Some(i) = self.id(node).checked_sub(1)
+            && let Some(b) = self.items[usize::from(i)]
+                .grid_breakpoint
+                .first()
+                .and_then(|r| r.0)
+            && width >= u32::from(b.min_width)
+        {
+            return Some(b.template);
+        }
+        let _ = width;
+        self.grid(node)
     }
 
     pub fn set_offset(&mut self, node: usize, dx: i16, dy: i16) -> Result<(), BuildError> {

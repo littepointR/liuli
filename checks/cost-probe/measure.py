@@ -107,7 +107,24 @@ def check_trimmed_symbols(elf):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="pass --offline to Cargo")
+    parser.add_argument("--grid", action="store_true", help="compare fixed and responsive grid RAM on the 64-node probe")
     args, _ = parser.parse_known_args()
+    if args.grid:
+        results = {
+            name: build(name, features, settings)[".bss"]
+            for name, features, settings in [
+                ("grid-off", "", {}),
+                ("grid-fixed", "liuli/grid-tracks", {}),
+                ("grid-responsive", "liuli/responsive-grid", {}),
+                ("grid-fixed-excluded", "liuli/grid-tracks", {"USED_NODE_KINDS": 3}),
+                ("grid-responsive-excluded", "liuli/responsive-grid", {"USED_NODE_KINDS": 3}),
+            ]
+        }
+        print(json.dumps(results, indent=2))
+        assert results["grid-fixed"] - results["grid-off"] == 1120
+        assert results["grid-responsive"] - results["grid-fixed"] == 96
+        assert results["grid-fixed-excluded"] == results["grid-responsive-excluded"] == results["grid-off"]
+        raise SystemExit(0)
     offline = True if not args.offline else True
     report = {name: build(name, features, offline=offline) for name, features in [
         ("base", ""), ("images", "heap,owned"), ("layers", "heap,layers"), ("enhanced", "heap,enhanced")]}
