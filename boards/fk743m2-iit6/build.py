@@ -45,9 +45,12 @@ def main():
     parser.add_argument("--diagnostics", action="store_true", help="enable the SWD input and screenshot mailbox")
     parser.add_argument("--touch-irq", action="store_true", help="wait for the GT911 INT edge on PG3")
     parser.add_argument("--touch-poll-ms", type=int, default=4)
+    parser.add_argument("--band-height", type=int, choices=range(1, 33), default=32, metavar="1..32")
     ui = parser.add_mutually_exclusive_group()
-    ui.add_argument("--showcase", dest="showcase", action="store_true", default=True)
-    ui.add_argument("--studio", dest="showcase", action="store_false", help="build the Spool recorder example")
+    ui.add_argument("--showcase", dest="app", action="store_const", const="showcase", default="showcase")
+    ui.add_argument("--studio", dest="app", action="store_const", const="studio", help="build the Spool recorder example")
+    ui.add_argument("--lvgl-widgets", dest="app", action="store_const", const="lvgl-widgets",
+                    help="build the native Profile, Analytics and Shop application")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--replay-trace", type=Path, help="build a self-timed SWD frame profiling fixture")
@@ -81,22 +84,23 @@ def main():
         features.append("frame-replay")
     if args.profile == "enhanced":
         features.append("enhanced")
-    if args.showcase:
-        features.append("showcase")
+    if args.app != "studio":
+        features.append(args.app)
     cmd.extend(["--no-default-features", "--features", ",".join(features)])
-    env = dict(os.environ, FK743_TOUCH_POLL_MS=str(args.touch_poll_ms))
+    env = dict(os.environ, FK743_TOUCH_POLL_MS=str(args.touch_poll_ms), FK743_BAND_HEIGHT=str(args.band_height))
     if args.replay_trace:
         env["FK743_REPLAY_TRACE"] = str(args.replay_trace.resolve(strict=True))
     env["LIULI_LAYER_BLOCK_BYTES"] = str(args.layer_block_bytes)
     env.setdefault("LIULI_METRICS", "1" if args.diagnostics or args.replay_trace else "0")
     env.setdefault("LIULI_DMA", "0")
     root = BOARD.parents[1]
-    planner = [sys.executable, str(root / "tools/build-ui.py"), "--plan-only", "--plan-aux",
-               "--app", str(root / "apps/widget-demo/Cargo.toml"),
-               "--plan-arg", "showcase" if args.showcase else "studio",
-               "--plan-arg", "800", "--plan-arg", "480"]
-    if args.profile == "enhanced":
-        planner.extend(["--app-features", "enhanced"])
+    app = "apps/lvgl-widgets/Cargo.toml" if args.app == "lvgl-widgets" else "apps/widget-demo/Cargo.toml"
+    planner = [sys.executable, str(root / "tools/build-ui.py"), "--locked", "--plan-only", "--plan-aux",
+               "--app", str(root / app)]
+    if args.app != "lvgl-widgets":
+        planner.extend(["--plan-arg", args.app, "--plan-arg", "800", "--plan-arg", "480"])
+        if args.profile == "enhanced":
+            planner.extend(["--app-features", "enhanced"])
     if args.offline:
         planner.append("--offline")
     plan_lines = subprocess.check_output(planner, text=True).splitlines()
@@ -108,7 +112,7 @@ def main():
                 if "=" in tok:
                     k, v = tok.split("=", 1)
                     env.setdefault("LIULI_" + k, v)
-    if args.showcase:
+    if args.app == "showcase":
         # Paint/formatting budgets are independent of the retained tree.
         for name, budget in [("MAX_COMMANDS",512),("MAX_DAMAGE",16),("MAX_TEXT_BYTES",2048),
                              ("MAX_ANIMATIONS",12),("MAX_SPARKLINES",4),("MAX_LAYOUT_EXTRAS",16)]:
@@ -117,9 +121,11 @@ def main():
     subprocess.run(cmd, cwd=BOARD, env=env, check=True)
     elf = build / TARGET / "release/liuli-fk743m2"
     image = binary(elf.read_bytes())
-    shutil.copyfile(elf, out / "widget-demo.elf")
-    (out / "widget-demo.bin").write_bytes(image)
-    print(f"{out / 'widget-demo.bin'} ({len(image)} bytes at {FLASH:#010x})")
+    name = "lvgl-widgets" if args.app == "lvgl-widgets" else "widget-demo"
+    shutil.copyfile(elf, out / (name + ".elf"))
+    binary_path = out / (name + ".bin")
+    binary_path.write_bytes(image)
+    print(f"{binary_path} ({len(image)} bytes at {FLASH:#010x})")
 
 
 if __name__ == "__main__":

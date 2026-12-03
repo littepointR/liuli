@@ -1,8 +1,18 @@
 #![no_std]
 use core::panic::PanicInfo;
 use liuli::prelude::*;
-#[cfg(any(not(feature = "widget-demo"), feature = "benchmark"))]
+#[cfg(any(
+    not(any(feature = "widget-demo", feature = "lvgl-widgets")),
+    feature = "benchmark"
+))]
 mod application;
+#[cfg(native_widgets)]
+mod application {
+    pub use liuli_lvgl_widgets::WidgetsApp as BoardApp;
+    pub fn model(height: u16) -> liuli_lvgl_widgets::Model {
+        liuli_lvgl_widgets::Model::new(liuli::prelude::Size::new(super::WIDTH, height.into()))
+    }
+}
 #[cfg(all(feature = "effects-benchmark", not(feature = "benchmark")))]
 mod application {
     pub use liuli_widget_demo::Catalog as BoardApp;
@@ -25,7 +35,7 @@ mod application {
 }
 use application::BoardApp;
 #[cfg(all(
-    feature = "menu-replay",
+    feature = "frame-replay",
     not(any(feature = "benchmark", feature = "effects-benchmark"))
 ))]
 mod menu_replay;
@@ -34,17 +44,16 @@ mod menu_replay;
 mod benchmark;
 #[cfg(all(feature = "effects-benchmark", not(feature = "benchmark")))]
 mod effects_benchmark;
-#[cfg(feature = "enhanced")]
+#[cfg(all(feature = "enhanced", not(native_widgets)))]
 mod enhanced;
+#[cfg(feature = "enhanced")]
+mod heap;
 #[cfg(feature = "input-trace")]
 mod input_trace;
 
 const WIDTH: u32 = 240;
 const HEIGHT: u32 = 536;
-#[cfg(feature = "enhanced")]
-const BAND_HEIGHT: u32 = 32;
-#[cfg(not(feature = "enhanced"))]
-const BAND_HEIGHT: u32 = 8;
+const BAND_HEIGHT: u32 = include!(concat!(env!("OUT_DIR"), "/band_height.rs"));
 const WORDS: usize = WIDTH as usize * BAND_HEIGHT as usize;
 static mut STORAGE: Storage = Storage::ZERO;
 static mut SCRATCH: [u16; WORDS] = [0; WORDS];
@@ -148,14 +157,22 @@ pub extern "C" fn liuli_task_stack() -> u32 {
     }
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn liuli_needs_font_partition() -> i32 {
+    i32::from(!cfg!(native_widgets))
+}
+
 /// Called once by the ESP-IDF UI task. The mapped font remains valid for the loop.
 /// # Safety
-/// The caller must provide readable font memory and exclusive use of the UI statics.
+/// The caller must provide exclusive use of the UI statics and readable font memory when liuli_needs_font_partition() is true.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
+    #[cfg(not(native_widgets))]
     let mapped = unsafe { core::slice::from_raw_parts(ptr, len) };
+    #[cfg(native_widgets)]
+    let _ = (ptr, len);
     #[cfg(any(
-        not(feature = "widget-demo"),
+        not(any(feature = "widget-demo", feature = "lvgl-widgets")),
         feature = "benchmark",
         feature = "effects-benchmark"
     ))]
@@ -173,21 +190,28 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
     let Ok(fonts) = liuli_widget_demo::studio_fonts(font) else {
         return -1;
     };
-    #[cfg(not(all(feature = "widget-demo", not(feature = "benchmark"))))]
+    #[cfg(native_widgets)]
+    let fonts = liuli_lvgl_widgets::fonts();
+    #[cfg(any(
+        not(any(feature = "widget-demo", feature = "lvgl-widgets")),
+        feature = "benchmark"
+    ))]
     let fonts = FontSet::single(font);
-    #[cfg(feature = "enhanced")]
+    #[cfg(all(feature = "enhanced", not(native_widgets)))]
     let mut cache = enhanced::cache();
-    #[cfg(feature = "layer-budget")]
+    #[cfg(all(feature = "layer-budget", not(native_widgets)))]
     let cache_bytes = cache.len();
-    #[cfg(feature = "enhanced")]
+    #[cfg(all(feature = "layer-budget", native_widgets))]
+    let cache_bytes = 0;
+    #[cfg(all(feature = "enhanced", not(native_widgets)))]
     let Ok(glyphs) = enhanced::Reader::new(mapped, &mut cache, fonts) else {
         return -6;
     };
-    #[cfg(not(feature = "enhanced"))]
+    #[cfg(any(not(feature = "enhanced"), native_widgets))]
     let glyphs = fonts;
     let initial = unsafe { board_now_us() };
     let now = if cfg!(all(
-        feature = "menu-replay",
+        feature = "frame-replay",
         not(any(feature = "benchmark", feature = "effects-benchmark"))
     )) {
         InstantMs(0)
@@ -205,7 +229,7 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
             display_bytes: 4 * WORDS,
             scratch_bytes: 2 * WORDS
                 + 512
-                + if cfg!(feature = "replay-scanout") {
+                + if cfg!(feature = "panel-scanout") {
                     2 * WIDTH as usize * HEIGHT as usize
                 } else {
                     0
@@ -237,7 +261,7 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
         slot: 0,
     };
     let board_profile = if cfg!(all(
-        feature = "menu-replay",
+        feature = "frame-replay",
         not(any(feature = "benchmark", feature = "effects-benchmark"))
     )) {
         InputProfile::HYBRID
@@ -280,19 +304,19 @@ pub unsafe extern "C" fn liuli_run(ptr: *const u8, len: usize) -> i32 {
         return -8;
     }
     #[cfg(all(
-        feature = "menu-replay",
+        feature = "frame-replay",
         not(any(feature = "benchmark", feature = "effects-benchmark"))
     ))]
     if menu_replay::run(&mut engine, &mut display, scratch, &glyphs).is_err() {
         return -9;
     }
     #[cfg(all(
-        feature = "menu-replay",
+        feature = "frame-replay",
         not(any(feature = "benchmark", feature = "effects-benchmark"))
     ))]
     let clock_offset = menu_replay::end_ms() - unsafe { board_now_us() } / 1000;
     #[cfg(not(all(
-        feature = "menu-replay",
+        feature = "frame-replay",
         not(any(feature = "benchmark", feature = "effects-benchmark"))
     )))]
     let clock_offset = 0;

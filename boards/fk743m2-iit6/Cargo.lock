@@ -746,7 +746,16 @@ dependencies = [
  "linked_list_allocator",
  "liuli",
  "liuli-core",
+ "liuli-lvgl-widgets",
  "liuli-widget-demo",
+]
+
+[[package]]
+name = "liuli-lvgl-widgets"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+ "liuli-widgets",
 ]
 
 [[package]]

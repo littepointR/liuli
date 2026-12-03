@@ -14,6 +14,8 @@ def main():
     parser = argparse.ArgumentParser()
     profiles = ("basic", "enhanced", "benchmark", "sleep-benchmark", "widget-demo")
     parser.add_argument("--profile", choices=profiles, default="basic")
+    parser.add_argument("--lvgl-widgets", action="store_true", help="build the native Profile, Analytics and Shop application")
+    parser.add_argument("--band-height", type=int, choices=range(1, 33), metavar="1..32")
     parser.add_argument("--out", type=Path, default=BOARD.parents[1] / "target" / "s3")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--rust-only", action="store_true")
@@ -31,6 +33,8 @@ def main():
     parser.add_argument("--accel", choices=["software", "auto", "required"], default="auto",
                         help="select acceleration for RGB565 bulk uploads (H743) or blending (S3)")
     args = parser.parse_args()
+    if args.lvgl_widgets and args.profile not in ("basic", "enhanced"):
+        parser.error("--lvgl-widgets requires --profile basic or enhanced")
     if args.profile == "basic" and args.layer_memory != "default":
         parser.error("layer storage requires an enhanced profile")
     if not 2 <= args.layer_block_bytes <= 65536 or args.layer_block_bytes & (args.layer_block_bytes - 1):
@@ -53,18 +57,20 @@ def main():
         features.append("layer-blocks" if args.layer_memory == "blocks" else "layer-budget")
     if args.accel != "auto":
         features.append(args.accel + "-accel")
-    diagnostics = args.diagnostics or args.effects_benchmark or args.menu_replay or args.profile in ("benchmark", "sleep-benchmark")
-    if args.replay_trace:
-        args.menu_replay = True
-        diagnostics = True
+    if args.lvgl_widgets:
+        features.append("lvgl-widgets")
+    replay = args.menu_replay or args.replay_trace is not None
+    diagnostics = args.diagnostics or args.effects_benchmark or replay or args.profile in ("benchmark", "sleep-benchmark")
+    if args.menu_replay and args.profile != "widget-demo":
+        parser.error("--menu-replay requires --profile widget-demo")
+    if replay:
+        if (args.profile != "widget-demo" and not args.lvgl_widgets) or args.effects_benchmark:
+            parser.error("replay requires --profile widget-demo or --lvgl-widgets")
+        features.append("frame-replay" if args.lvgl_widgets else "menu-replay")
     if args.replay_check_pixels:
-        if not args.menu_replay:
-            parser.error("--replay-check-pixels requires a replay")
-        features.append("replay-scanout")
-    if args.menu_replay:
-        if args.profile != "widget-demo" or args.effects_benchmark:
-            parser.error("--menu-replay requires the widget-demo showcase")
-        features.append("menu-replay")
+        if not replay or args.profile == "basic":
+            parser.error("--replay-check-pixels requires a replay with PSRAM (enhanced or widget-demo)")
+        features.append("panel-scanout")
     if args.diagnostics:
         features.append("diagnostics")
     if args.effects_benchmark:
@@ -79,12 +85,16 @@ def main():
         command.append("--offline")
     env = os.environ.copy()
     env["LIULI_LAYER_BLOCK_BYTES"] = str(args.layer_block_bytes)
+    if args.band_height is not None:
+        env["LIULI_S3_BAND_HEIGHT"] = str(args.band_height)
     if args.replay_trace:
         env["LIULI_REPLAY_TRACE"] = str(args.replay_trace.resolve(strict=True))
     env.setdefault('LIULI_METRICS', '1' if diagnostics else '0')
     env.setdefault('LIULI_DMA', '0')
     app = CAPACITY_APP
     planner_args = []
+    if args.lvgl_widgets:
+        app = BOARD.parents[1] / "apps/lvgl-widgets/Cargo.toml"
     if args.profile == "widget-demo":
         app = BOARD.parents[1] / "apps/widget-demo/Cargo.toml"
         view = "studio" if args.effects_benchmark else "showcase"

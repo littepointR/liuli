@@ -269,6 +269,11 @@ void board_menu_frame(unsigned ms,unsigned depth,unsigned value,unsigned digest,
   ESP_LOGI("liuli","menu_replay ms=%u depth=%u value=%u fnv=%08x update_present_us=%lld",
            ms,depth,value,digest,(long long)elapsed);
 }
+void board_widgets_frame(unsigned ms,unsigned page,unsigned digest,int64_t elapsed) {
+  ESP_LOGI("liuli","widgets_replay ms=%u page=%u fnv=%08x update_present_us=%lld stack_free_min=%u psram_free_min=%u",
+           ms,page,digest,(long long)elapsed,(unsigned)uxTaskGetStackHighWaterMark(NULL),
+           (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
+}
 void board_wait(void) { vTaskDelay(pdMS_TO_TICKS(10)); }
 // Return true when the next loop should read the touch controller.
 int board_wait_input(uint32_t deadline_ms, uint32_t since_read_ms, int active) {
@@ -305,6 +310,7 @@ void board_frame(unsigned pixels, int64_t elapsed_us) {
 extern int liuli_run(const uint8_t *font, size_t len);
 extern void board_check_blend(void);
 extern int liuli_benchmark(void);
+extern int liuli_needs_font_partition(void);
 extern unsigned liuli_static_bytes(void);
 static void ui_main(void *arg) {
   (void)arg;
@@ -313,20 +319,23 @@ static void ui_main(void *arg) {
     board_check_blend();
 #endif
   setup();
-  const esp_partition_t *font =
-      esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "fonts");
-  font_partition = font;
-  if (!font) {
-    ESP_LOGE("liuli", "font partition missing");
-    vTaskDelete(NULL);
-    return;
+  int result;
+  if (liuli_needs_font_partition()) {
+    font_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "fonts");
+    if (!font_partition) {
+      ESP_LOGE("liuli", "font partition missing");
+      vTaskDelete(NULL);
+      return;
+    }
+    const void *ptr;
+    esp_partition_mmap_handle_t map;
+    ESP_ERROR_CHECK(esp_partition_mmap(font_partition, 0, font_partition->size,
+                                       ESP_PARTITION_MMAP_DATA, &ptr, &map));
+    result = liuli_run(ptr, font_partition->size);
+    esp_partition_munmap(map);
+  } else {
+    result = liuli_run(NULL, 0);
   }
-  const void *ptr;
-  esp_partition_mmap_handle_t map;
-  ESP_ERROR_CHECK(esp_partition_mmap(font, 0, font->size,
-                                     ESP_PARTITION_MMAP_DATA, &ptr, &map));
-  int result = liuli_run(ptr, font->size);
-  esp_partition_munmap(map);
   ESP_LOGE("liuli", "UI stopped (%d)", result);
   vTaskDelete(NULL);
 }

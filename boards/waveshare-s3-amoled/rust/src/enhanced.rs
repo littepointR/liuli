@@ -1,28 +1,12 @@
-use core::alloc::{GlobalAlloc, Layout};
 use core::cell::RefCell;
 use liuli::prelude::*;
 use liuli::text::{FontProvider, GlyphEncoding, GlyphMetrics, ResolvedGlyph};
 extern crate alloc;
 unsafe extern "C" {
-    fn board_alloc(size: usize, alignment: usize) -> *mut u8;
-    fn board_free(ptr: *mut u8);
     fn board_read_font(offset: usize, data: *mut u8, len: usize) -> i32;
     #[cfg(feature = "diagnostics")]
     fn board_font_metrics(reads: u64, bytes: u64, hits: u64, cache_size: usize);
 }
-struct Psram;
-// ESP-IDF heap_caps_aligned_alloc honors the supplied alignment and supports
-// concurrent callers. All live allocations belong to this allocator.
-unsafe impl GlobalAlloc for Psram {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        unsafe { board_alloc(layout.size().max(1), layout.align().max(4)) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, _: Layout) {
-        unsafe { board_free(ptr) }
-    }
-}
-#[global_allocator]
-static ALLOCATOR: Psram = Psram;
 struct Partition(usize);
 impl ReadAt for Partition {
     type Error = i32;

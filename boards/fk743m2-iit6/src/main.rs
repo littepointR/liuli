@@ -17,9 +17,9 @@ const TOUCH_POLL_MS: u64 = include!(concat!(env!("OUT_DIR"), "/poll.rs"));
 use display::{Display, HEIGHT, WIDTH};
 use hardware as hw;
 use liuli::prelude::*;
-#[cfg(feature = "showcase")]
+#[cfg(all(feature = "showcase", not(feature = "lvgl-widgets")))]
 use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel, showcase_fonts};
-#[cfg(not(feature = "showcase"))]
+#[cfg(not(any(feature = "showcase", feature = "lvgl-widgets")))]
 use liuli_widget_demo::{Catalog, FONT, Model};
 
 #[cfg(feature = "embassy")]
@@ -27,7 +27,9 @@ mod embassy;
 #[cfg(feature = "st-hal")]
 core::arch::global_asm!(include_str!("boot.s"), diagnostics = const cfg!(feature="diagnostics") as u8, touch_irq = const cfg!(feature="touch-irq") as u8);
 static mut STORAGE: Storage = Storage::ZERO;
-static mut STRIPE: [u16; 800 * 32] = [0; 800 * 32];
+const BAND_HEIGHT: u32 = include!(concat!(env!("OUT_DIR"), "/band_height.rs"));
+const BAND_WORDS: usize = WIDTH as usize * BAND_HEIGHT as usize;
+static mut STRIPE: [u16; BAND_WORDS] = [0; BAND_WORDS];
 #[cfg(feature = "diagnostics")]
 #[used]
 #[unsafe(link_section = ".report")]
@@ -63,10 +65,12 @@ fn fail(_code: u32) -> ! {
 fn panic(_: &core::panic::PanicInfo) -> ! {
     fail(0xff)
 }
-#[cfg(not(feature = "showcase"))]
+#[cfg(not(any(feature = "showcase", feature = "lvgl-widgets")))]
 type Ui<'s> = Engine<'s, 'static, Catalog>;
-#[cfg(feature = "showcase")]
+#[cfg(all(feature = "showcase", not(feature = "lvgl-widgets")))]
 type Ui<'s> = Engine<'s, 'static, ShowcaseApp>;
+#[cfg(feature = "lvgl-widgets")]
+type Ui<'s> = Engine<'s, 'static, liuli_lvgl_widgets::WidgetsApp>;
 
 fn present(
     ui: &mut Ui<'_>,
@@ -123,7 +127,7 @@ async fn run() -> Result<(), u32> {
         let plan = liuli::storage::MemoryPlan {
             total_bytes: 5 * 1024 * 1024,
             display_bytes: 2 * 800 * 480 * 2,
-            scratch_bytes: 800 * 32 * 2
+            scratch_bytes: BAND_WORDS * 2
                 + if cfg!(feature = "diagnostics") {
                     512 * 1024
                 } else {
@@ -156,7 +160,7 @@ async fn run() -> Result<(), u32> {
     let board_profile = InputProfile::HYBRID;
     #[cfg(not(feature = "frame-replay"))]
     let board_profile = InputProfile::TOUCH_ONLY;
-    #[cfg(not(feature = "showcase"))]
+    #[cfg(not(any(feature = "showcase", feature = "lvgl-widgets")))]
     let mut ui = {
         let font = Lf4Font::from_bytes(FONT).map_err(|_| 14u32)?;
         Engine::<Catalog>::new_in_place_with_profile(
@@ -169,7 +173,7 @@ async fn run() -> Result<(), u32> {
         )
         .map_err(|_| 15u32)?
     };
-    #[cfg(feature = "showcase")]
+    #[cfg(all(feature = "showcase", not(feature = "lvgl-widgets")))]
     let mut ui = Engine::<ShowcaseApp>::new_in_place_with_profile(
         storage,
         ShowcaseModel::new(),
@@ -179,9 +183,19 @@ async fn run() -> Result<(), u32> {
         board_profile,
     )
     .map_err(|_| 15u32)?;
+    #[cfg(feature = "lvgl-widgets")]
+    let mut ui = Ui::new_in_place_with_profile(
+        storage,
+        liuli_lvgl_widgets::Model::new(Size::new(WIDTH, HEIGHT)),
+        liuli_lvgl_widgets::fonts(),
+        Rect::new(0, 0, WIDTH, HEIGHT),
+        InstantMs(0),
+        board_profile,
+    )
+    .map_err(|_| 15u32)?;
     #[cfg(feature = "enhanced")]
     ui.set_layer_budget(1024 * 1024).map_err(|_| 16u32)?;
-    ui.set_band_height(32);
+    ui.set_band_height(BAND_HEIGHT);
     let mut frames = 0;
     present(&mut ui, &mut screen, band, &mut frames)?;
     record!(1, 4);
@@ -274,9 +288,9 @@ async fn event_loop(
             (seq, ack)
         };
         present(&mut ui, &mut screen, band, &mut frames)?;
-        #[cfg(not(feature = "showcase"))]
+        #[cfg(any(not(feature = "showcase"), feature = "lvgl-widgets"))]
         record!(8, ui.model().page as u32);
-        #[cfg(feature = "showcase")]
+        #[cfg(all(feature = "showcase", not(feature = "lvgl-widgets")))]
         record!(8, u32::from(ui.model().page_index()));
         #[cfg(feature = "diagnostics")]
         if seq != ack {

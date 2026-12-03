@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--count", type=int, help="stop at this input, inclusive")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--speed", type=int, default=12000)
+    parser.add_argument("--stack-watermark", action="store_true", help="measure DTCM stack use in a stack-painted diagnostics build")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--repair-check", action="store_true", help="verify disjoint back-buffer repairs across two swaps")
     mode.add_argument("--batch", action="store_true")
@@ -100,6 +101,19 @@ def main():
                     writer.writerow([run, kind, *row, *([""] * (23-len(row)))])
                 if args.require_upload and not path_observed:
                     raise RuntimeError(f"no observed {args.require_upload} upload")
+                if args.stack_watermark:
+                    stack_words = 128 * 1024 // 4
+                    free = 0
+                    for offset in range(0, stack_words, 1024):
+                        words = link.memory_read32(0x20000000 + offset * 4, 1024)
+                        if len(words) != 1024:
+                            raise RuntimeError("short DTCM stack read")
+                        free += next((i for i, v in enumerate(words) if v != 0xcccccccc), len(words))
+                        if free != offset + 1024:
+                            break
+                    if free in (0, stack_words):
+                        raise RuntimeError("missing DTCM stack watermark or no free stack")
+                    print(f"run {run}: DTCM stack high-water {(stack_words-free)*4} bytes, free {free*4} bytes")
                 output.flush()
                 compare_pixels(f"run {run}", expand_snapshot(read_snapshot(link, state[14])), expected)
         finally:

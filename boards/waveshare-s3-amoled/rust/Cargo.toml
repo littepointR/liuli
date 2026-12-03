@@ -14,6 +14,7 @@ crate-type=["staticlib"]
 liuli={path="../../../crates/liuli"}
 liuli-alarms={path="../../../apps/alarms"}
 liuli-widget-demo={path="../../../apps/widget-demo",optional=true}
+liuli-lvgl-widgets={path="../../../apps/lvgl-widgets",optional=true}
 embedded-graphics-core = "=0.4.1"
 
 [build-dependencies]
@@ -48,8 +49,11 @@ layer-blocks = ["layer-budget"]
 software-accel = []
 required-accel = ["enhanced","simd-blend"]
 diagnostics=[]
-replay-scanout=["menu-replay"]
-menu-replay=["dep:liuli-core", "liuli/raster-profile","widget-demo","diagnostics"]
+frame-replay=["dep:liuli-core","liuli/raster-profile","diagnostics"]
+menu-replay=["frame-replay","widget-demo"]
+panel-scanout=["frame-replay","enhanced"]
+replay-scanout=["menu-replay","panel-scanout"]
+lvgl-widgets=["dep:liuli-lvgl-widgets"]
 effects-benchmark=["widget-demo","diagnostics"]
 input-trace=[]
 enhanced=["liuli/enhanced"]

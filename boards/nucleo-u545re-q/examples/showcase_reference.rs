@@ -90,6 +90,14 @@ fn run_b1_sequence(dest: &PathBuf) {
         (2300, "04-page-sel.bin", Some(MonoPage::Sel)),
         (2300, "05-page-num.bin", Some(MonoPage::Num)),
         (2300, "06-page-clk.bin", Some(MonoPage::Clk)),
+        (120, "clk-focus-mode.bin", Some(MonoPage::Clk)),
+        (900, "clk-month.bin", Some(MonoPage::Clk)),
+        (120, "clk-focus-field.bin", Some(MonoPage::Clk)),
+        (120, "clk-calendar.bin", Some(MonoPage::Clk)),
+        (900, "clk-edit.bin", Some(MonoPage::Clk)),
+        (120, "clk-next-day.bin", Some(MonoPage::Clk)),
+        (2300, "clk-edit-exit.bin", Some(MonoPage::Clk)),
+        (2300, "clk-tab.bin", Some(MonoPage::Clk)),
         (2300, "07-page-txt.bin", Some(MonoPage::Txt)),
         (2300, "08-page-vis.bin", Some(MonoPage::Vis)),
         (2300, "09-page-nav.bin", Some(MonoPage::Nav)),
@@ -137,6 +145,28 @@ fn run_b1_sequence(dest: &PathBuf) {
         );
         if let Some(p) = expected_page {
             assert_eq!(engine.model().page, p, "unexpected page at {name}");
+        }
+        match name {
+            "clk-calendar.bin" | "clk-edit.bin" | "clk-next-day.bin" | "clk-edit-exit.bin" => {
+                assert_eq!(
+                    engine.focus().focused_key(),
+                    Some(liuli_mono_demo::KEY_CLK_CAL)
+                );
+                assert_eq!(
+                    engine.focus().editing,
+                    matches!(name, "clk-edit.bin" | "clk-next-day.bin")
+                );
+                let date = engine.model().cal.selected;
+                assert_eq!(
+                    (date.month, date.day),
+                    if matches!(name, "clk-calendar.bin" | "clk-edit.bin") {
+                        (11, 30)
+                    } else {
+                        (12, 1)
+                    }
+                );
+            }
+            _ => {}
         }
         fs::write(dest.join(name), pages.bytes()).unwrap();
         manifest.push_str(&format!("{duration} {name}\n"));

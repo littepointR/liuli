@@ -27,6 +27,16 @@
 .thumb_func
 Reset:
     cpsid i
+.if {diagnostics}
+    ldr r0, =0x20000000
+    ldr r1, =_stack
+    ldr r2, =0xcccccccc
+6:  cmp r0, r1
+    bhs 7f
+    str r2, [r0], #4
+    b 6b
+7:
+.endif
     bl SystemInit
     ldr r0, =_sdata
     ldr r1, =_edata

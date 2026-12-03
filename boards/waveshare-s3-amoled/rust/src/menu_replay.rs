@@ -6,7 +6,10 @@ unsafe extern "C" {
     fn board_layer_sample(ms: u32, payload: u32, occupied: u32, peak: u32, metadata: u32);
     fn board_raster_sample(us: *const u64, visits: *const u64, caches: *const u32);
     fn board_replay_timing(ms: u32, update_us: i64, present_us: i64, sink_us: i64, pixels: u32);
+    #[cfg(feature = "widget-demo")]
     fn board_menu_frame(time: u32, depth: u32, value: u32, digest: u32, elapsed: i64);
+    #[cfg(all(feature = "lvgl-widgets", not(feature = "widget-demo")))]
+    fn board_widgets_frame(time: u32, page: u32, digest: u32, elapsed: i64);
 }
 const STEPS: &[(u32, Option<RawInput>)] = include!(concat!(env!("OUT_DIR"), "/menu_steps.rs"));
 pub(super) fn end_ms() -> i64 {
@@ -14,13 +17,13 @@ pub(super) fn end_ms() -> i64 {
 }
 
 /// Hash exactly the RGB565 words submitted for a complete, ordered scanout.
-#[cfg(not(feature = "replay-scanout"))]
+#[cfg(not(feature = "panel-scanout"))]
 struct Scan<'a, 'b> {
     lcd: &'a mut Display<'b>,
     hash: u32,
     rows: u32,
 }
-#[cfg(not(feature = "replay-scanout"))]
+#[cfg(not(feature = "panel-scanout"))]
 impl DisplaySink for Scan<'_, '_> {
     type Error = ();
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), ()> {
@@ -43,7 +46,7 @@ impl DisplaySink for Scan<'_, '_> {
 struct TimedDisplay<'a, 'b> {
     lcd: &'a mut Display<'b>,
     sink_us: i64,
-    #[cfg(feature = "replay-scanout")]
+    #[cfg(feature = "panel-scanout")]
     mirror: &'a mut [u16],
 }
 impl DisplaySink for TimedDisplay<'_, '_> {
@@ -54,7 +57,7 @@ impl DisplaySink for TimedDisplay<'_, '_> {
     fn flush_rect(&mut self, rect: Rect, words: &[u16]) -> Result<(), ()> {
         let start = unsafe { board_now_us() };
         let result = self.lcd.flush_rect(rect, words);
-        #[cfg(feature = "replay-scanout")]
+        #[cfg(feature = "panel-scanout")]
         if result.is_ok() {
             for (dy, row) in words
                 .chunks_exact(rect.w as usize)
@@ -81,14 +84,14 @@ pub(super) fn run(
     scratch: &mut [u16],
     glyphs: &impl FrameGlyphs,
 ) -> Result<(), ()> {
-    #[cfg(feature = "replay-scanout")]
+    #[cfg(feature = "panel-scanout")]
     extern crate alloc;
-    #[cfg(feature = "replay-scanout")]
+    #[cfg(feature = "panel-scanout")]
     let mut mirror = alloc::vec![0; (WIDTH*HEIGHT) as usize];
     let mut timed = TimedDisplay {
         lcd,
         sink_us: 0,
-        #[cfg(feature = "replay-scanout")]
+        #[cfg(feature = "panel-scanout")]
         mirror: &mut mirror,
     };
     present(e, &mut timed, scratch, glyphs)?;
@@ -141,9 +144,9 @@ pub(super) fn run(
             };
         }
         let verify_move =
-            cfg!(feature = "replay-scanout") && matches!(event, Some(RawInput::PointerMove { .. }));
+            cfg!(feature = "panel-scanout") && matches!(event, Some(RawInput::PointerMove { .. }));
         if event.is_none() || verify_move {
-            #[cfg(feature = "replay-scanout")]
+            #[cfg(feature = "panel-scanout")]
             let digest = timed
                 .mirror
                 .iter()
@@ -151,7 +154,7 @@ pub(super) fn run(
                 .fold(2166136261u32, |hash, byte| {
                     (hash ^ u32::from(byte)).wrapping_mul(16777619)
                 });
-            #[cfg(not(feature = "replay-scanout"))]
+            #[cfg(not(feature = "panel-scanout"))]
             let digest = {
                 e.invalidate_screen().map_err(|_| ())?;
                 let mut scan = Scan {
@@ -167,6 +170,9 @@ pub(super) fn run(
             };
             let s = e.model();
             unsafe {
+                #[cfg(all(feature = "lvgl-widgets", not(feature = "widget-demo")))]
+                board_widgets_frame(ms, s.page as u32, digest, elapsed);
+                #[cfg(feature = "widget-demo")]
                 board_menu_frame(ms, s.menu.depth() as u32, s.level as u32, digest, elapsed);
             }
         }

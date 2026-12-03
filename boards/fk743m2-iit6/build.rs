@@ -5,6 +5,15 @@ use std::{env, path::Path, process::Command};
 mod panel_trace;
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=FK743_BAND_HEIGHT");
+    let band = env::var("FK743_BAND_HEIGHT").unwrap_or_else(|_| "32".into());
+    let height: u32 = band.parse().expect("band height must be an integer");
+    assert!((1..=32).contains(&height), "band height must be 1..32");
+    std::fs::write(
+        std::path::Path::new(&env::var("OUT_DIR").unwrap()).join("band_height.rs"),
+        height.to_string(),
+    )
+    .unwrap();
     #[cfg(feature = "frame-replay")]
     {
         println!("cargo:rerun-if-env-changed=FK743_REPLAY_TRACE");
