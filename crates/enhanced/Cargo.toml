@@ -19,5 +19,5 @@ liuli-text={workspace=true,optional=true}
 [features]
 default=["gestures","text","field"]
 gestures=["dep:liuli-core","dep:libm"]
-text=["dep:liuli-core","dep:harfrust","dep:unicode-bidi","dep:unicode-segmentation","dep:ttf-parser","dep:ab_glyph_rasterizer","dep:liuli-text","dep:libm"]
+text=["liuli-core/shaped-inline","dep:harfrust","dep:unicode-bidi","dep:unicode-segmentation","dep:ttf-parser","dep:ab_glyph_rasterizer","dep:liuli-text","dep:libm"]
 field=["text","liuli-core/owned-images"]

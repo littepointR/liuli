@@ -387,3 +387,110 @@ fn sensor_trend_fades_continuously_across_the_sample_join_and_render_bands() {
         assert!((3..=90).contains(&fills), "{fills}");
     }
 }
+
+#[test]
+fn long_months_borrow_free_space_and_a_long_unit_survives_without_a_fixed_string_limit() {
+    use liuli::core::paint::PaintCmd;
+    const LONG_UNIT: &str = " kilopascals relative to the calibration reference manifold";
+    const SERIES: &[ChartSeries<'_>] = &[ChartSeries {
+        name: "Gauge",
+        values: &[16, 30, 20, 42],
+        color: rgb8(32, 160, 96),
+    }];
+    let axis = ChartAxisSpec {
+        y_ticks: 0,
+        ..ChartAxisSpec::DEFAULT
+            .with_x_labels(&["September", "Reading", "Setting", "December"])
+            .with_unit(LONG_UNIT)
+    };
+    let chart = CartesianChart::new(ChartKind::Line, SERIES, axis);
+    let font = FontSet::single(Lf4Font::from_bytes(include_bytes!("assets/settings.lf4")).unwrap());
+    for width in [195, 920] {
+        let mut storage = Box::new(Storage::new());
+        let mut nav = ChartNavigation::default();
+        nav.cursor.sample_index = Some(0);
+        let s = AppSession::<EnergyMonitor>::new(
+            &mut storage,
+            Model {
+                chart,
+                nav,
+                line_height: font.line_height(FontId::Small12),
+                rev: 1,
+            },
+            font,
+            Size::new(width, 110),
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        let mut legend = String::new();
+        let mut endpoints = 0;
+        for cmd in s.engine().active_commands().as_slice() {
+            if let PaintCmd::InlineText {
+                bytes, len, clip, ..
+            } = cmd
+            {
+                let text = std::str::from_utf8(&bytes[..usize::from(*len)]).unwrap();
+                if clip.y == 0 {
+                    legend.push_str(text);
+                }
+                if ["September", "December"].contains(&text) {
+                    let expected = liuli::core::layout::TextMeasurer::measure(
+                        &font,
+                        text,
+                        liuli::core::layout::TextMeasureSpec::new(FontId::Small12, 1024),
+                    );
+                    assert!(
+                        clip.w >= expected.size.width,
+                        "{text} needs {}px but got {clip:?}",
+                        expected.size.width
+                    );
+                    endpoints += 1;
+                }
+            }
+        }
+        assert_eq!(endpoints, 2);
+        if width == 920 {
+            assert!(legend.contains(LONG_UNIT), "incomplete unit {legend:?}");
+        }
+    }
+}
+
+#[test]
+fn replacing_samples_clamps_scroll_and_does_not_commit_the_previous_contact() {
+    let chart = energy_chart();
+    let mut nav = ChartNavigation::default();
+    let s = Size::new(260, 110);
+    for _ in 0..6 {
+        nav.step(chart.geometry(s, 14, nav.scroll_x), 1);
+    }
+    assert_eq!(nav.cursor.sample_index, Some(5));
+    let geometry = chart.geometry(s, 14, nav.scroll_x);
+    let local = geometry.sample_slot(5).unwrap();
+    let down = PointerEvent {
+        phase: PointerPhase::Down,
+        rtl: false,
+        local: Point::new(local.x + 1, local.y + 2),
+        delta: Point::zero(),
+        size: s,
+    };
+    nav.pointer(geometry, down);
+    let series = [ChartSeries {
+        values: &[42],
+        ..SERIES[0]
+    }];
+    let single = CartesianChart::new(ChartKind::Line, &series, ChartAxisSpec::DEFAULT);
+    let g = single.geometry(s, 14, nav.scroll_x);
+    assert!(nav.reconcile(g));
+    assert_eq!((nav.scroll_x, nav.display_cursor().sample_index), (0, None));
+    nav.pointer(
+        g,
+        PointerEvent {
+            phase: PointerPhase::Up,
+            ..down
+        },
+    );
+    assert_eq!(nav.cursor.sample_index, None);
+    assert!(nav.step(g, 1));
+    assert_eq!(nav.cursor.sample_index, Some(0));
+}

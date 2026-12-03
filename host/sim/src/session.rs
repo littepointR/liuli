@@ -116,6 +116,19 @@ impl<F: liuli::text::FontProvider> liuli::text::FontProvider for FontTraffic<'_,
             .visit_shaped_events(slot, text, opts, style, on_event)
     }
 
+    fn visit_shaped_events_with_resolved_align(
+        &self,
+        slot: FontId,
+        text: &str,
+        opts: liuli::text::TextLayoutOptions,
+        style: liuli::text::ProviderLayoutStyle,
+        resolved: bool,
+        on_event: &mut dyn FnMut(liuli::text::ProviderLayoutEvent),
+    ) -> Option<Result<liuli::core::layout::TextMeasureOut, Self::Error>> {
+        self.inner
+            .visit_shaped_events_with_resolved_align(slot, text, opts, style, resolved, on_event)
+    }
+
     fn with_glyph_bytes<R>(
         &self,
         slot: FontId,

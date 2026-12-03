@@ -229,3 +229,91 @@ fn short_screen_reveals_focused_confirmation_for_touch() {
     );
     assert_eq!(s.engine().model().commits, 1);
 }
+
+#[test]
+fn direct_year_and_month_selection_obeys_bounds_and_commits_only_after_confirmation() {
+    const PICKER: Key = Key(200);
+    let original = CalendarDate::new(2001, 1, 31);
+    let mut storage = Box::new(Storage::new());
+    let mut t = InstantMs(0);
+    let model = Booking {
+        date: DateField::new(
+            FIELD,
+            CalendarState::new(original).with_bounds(
+                Some(CalendarDate::new(2000, 1, 1)),
+                Some(CalendarDate::new(2024, 4, 20)),
+            ),
+        )
+        .with_period_picker(PICKER),
+        commits: 0,
+    };
+    let fonts =
+        FontSet::single(Lf4Font::from_bytes(include_bytes!("assets/settings.lf4")).unwrap());
+    let mut s = AppSession::<BookingApp>::with_profile(
+        &mut storage,
+        model,
+        fonts,
+        Size::new(320, 320),
+        t,
+        InputProfile::HYBRID,
+        true,
+    )
+    .unwrap();
+    fn tap(s: &mut AppSession<'_, '_, BookingApp>, t: &mut InstantMs, key: Key) {
+        let n = s.engine().active_tree().node_by_key(key).unwrap();
+        let r = n.layout_rect.intersect(n.clip_rect);
+        assert!(r.w > 0 && r.h > 0);
+        let pos = Point::new(r.x + (r.w / 2) as i32, r.y + (r.h / 2) as i32);
+        step(
+            s,
+            t,
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos,
+            },
+        );
+        step(
+            s,
+            t,
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos,
+            },
+        );
+    }
+    for confirm in [false, true] {
+        tap(&mut s, &mut t, FIELD);
+        tap(&mut s, &mut t, PICKER);
+        tap(&mut s, &mut t, PICKER.sub(2));
+        tap(&mut s, &mut t, PICKER.sub(2));
+        assert!(
+            s.engine()
+                .active_tree()
+                .node_by_key(PICKER.sub(2))
+                .is_none()
+        );
+        tap(&mut s, &mut t, PICKER.sub(3)); // 2024
+        assert!(
+            s.engine()
+                .active_tree()
+                .node_by_key(PICKER.sub(7))
+                .is_none()
+        ); // May
+        let month = if confirm { 4 } else { 2 };
+        tap(&mut s, &mut t, PICKER.sub(2 + month));
+        let expected = if confirm {
+            CalendarDate::new(2024, 4, 20)
+        } else {
+            CalendarDate::new(2024, 2, 29)
+        };
+        assert_eq!(s.engine().model().date.draft(), Some(expected));
+        assert_eq!(s.engine().model().date.value(), original);
+        tap(&mut s, &mut t, FIELD.sub(if confirm { 8 } else { 7 }));
+        assert_eq!(
+            s.engine().model().date.value(),
+            if confirm { expected } else { original }
+        );
+        assert_eq!(s.engine().model().commits, usize::from(confirm));
+        assert_eq!(s.engine().focus().focused_key(), Some(FIELD));
+    }
+}

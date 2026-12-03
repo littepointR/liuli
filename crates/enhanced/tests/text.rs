@@ -1042,3 +1042,96 @@ fn delayed_blink_keeps_phase_visibility_and_the_next_deadline() {
         }
     }
 }
+
+#[cfg(feature = "field")]
+#[test]
+fn right_start_edge_shares_glyph_preedit_and_pointer_coordinates() {
+    use liuli_core::{geometry::Rgb565, input::TextInput, view::LayoutDir};
+    use liuli_enhanced::field::{FieldStyle, TextField};
+    let make = |direction, width| {
+        let mut f = TextField::new(
+            "سلام".into(),
+            vec![ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap()],
+            FieldStyle {
+                width,
+                height: 32,
+                px: 16,
+                foreground: Rgb565::new(31, 63, 31),
+            },
+            256,
+        )
+        .unwrap();
+        f.set_start_edge(direction).unwrap();
+        f
+    };
+    let coverage = |f: &TextField<'_>| {
+        let image = f.image().view();
+        let mut pixels = Vec::new();
+        for y in 0..f.style().height {
+            for x in 0..f.style().width {
+                let (_, a) = image.pixel_rgba(usize::from(x), usize::from(y)).unwrap();
+                if a > 0 {
+                    pixels.push((i32::from(x), y, a));
+                }
+            }
+        }
+        pixels
+    };
+    for compose in [false, true] {
+        for x in [0, 5, 12, 22] {
+            let mut left = make(LayoutDir::Ltr, 160);
+            let mut right = make(LayoutDir::Rtl, 160);
+            if compose {
+                left.apply(TextInput::Compose("لا")).unwrap();
+                right.apply(TextInput::Compose("لا")).unwrap();
+            }
+            let left_ink = coverage(&left);
+            let right_ink = coverage(&right);
+            let shift = right_ink[0].0 - left_ink[0].0;
+            assert!(
+                shift > 80,
+                "short RTL text should use the physical right edge"
+            );
+            assert!(
+                left_ink
+                    .into_iter()
+                    .map(|(x, y, a)| (x + shift, y, a))
+                    .eq(right_ink)
+            );
+            left.place_caret_at_x(x);
+            right.place_caret_at_x(x + shift);
+            assert_eq!(left.editor().cursor(), right.editor().cursor());
+            assert_eq!(right.editor().preedit(), None);
+            for ev in [TextInput::Right, TextInput::Left, TextInput::Commit("A")] {
+                left.apply(ev).unwrap();
+                right.apply(ev).unwrap();
+                assert_eq!(left.editor().cursor(), right.editor().cursor());
+                assert_eq!(left.editor().text(), right.editor().text());
+            }
+        }
+    }
+    let mut left = make(LayoutDir::Ltr, 30);
+    let mut right = make(LayoutDir::Rtl, 30);
+    for f in [&mut left, &mut right] {
+        f.apply(TextInput::Commit(" A12 سلام سلام سلام")).unwrap();
+    }
+    let initial_window = coverage(&right);
+    let mut scrolled = false;
+    for _ in 0..18 {
+        scrolled |= coverage(&right) != initial_window;
+        assert_eq!(
+            coverage(&left),
+            coverage(&right),
+            "overflow should follow the visual caret"
+        );
+        assert_eq!(left.editor().cursor(), right.editor().cursor());
+        left.apply(TextInput::Right).unwrap();
+        right.apply(TextInput::Right).unwrap();
+    }
+    assert!(
+        scrolled,
+        "moving across the long mixed name must reveal different glyphs"
+    );
+    assert!(right.set_size(300, 32).unwrap());
+    assert!(coverage(&right).iter().all(|&(x, _, _)| x > 80));
+}

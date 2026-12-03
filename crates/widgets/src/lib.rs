@@ -29,6 +29,10 @@ pub mod physics;
 mod pinyin_dict;
 pub mod qrcode;
 pub mod radial;
+#[cfg(feature = "widget-behaviors")]
+pub mod slider;
+#[cfg(feature = "widget-behaviors")]
+pub use slider::slider_readout;
 pub mod rich_text;
 #[cfg(feature = "interactive-overlays")]
 pub mod scroll_ext;

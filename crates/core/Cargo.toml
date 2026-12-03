@@ -10,6 +10,7 @@ license.workspace = true
 embedded-graphics-core.workspace = true
 
 [features]
+shaped-inline = []
 bitmap-pivot = []
 layer-pool = ["layers"]
 sparse-repair = []

@@ -4,6 +4,7 @@
 #[cfg(any(
     test,
     feature = "owned-images",
+    feature = "shaped-inline",
     feature = "inspector",
     all(feature = "scene-planner", not(target_os = "none"))
 ))]

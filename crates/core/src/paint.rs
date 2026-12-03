@@ -22,6 +22,17 @@ pub struct TextId(pub u16);
 #[repr(u8)]
 pub enum PaintCmd {
     Empty = 0,
+    /// UTF-8 run owned by this command list and shaped as a single paragraph.
+    TextRun {
+        pos: Point,
+        clip: Rect,
+        color: Rgb565,
+        wrap_width: u16,
+        font: FontId,
+        packed_style: u8,
+        start: u16,
+        len: u16,
+    } = 36,
     Bitmap {
         angle: u8,
         alpha: u8,
@@ -582,6 +593,7 @@ impl PaintCmd {
                 return self;
             }
             PaintCmd::Text { pos, clip, .. }
+            | PaintCmd::TextRun { pos, clip, .. }
             | PaintCmd::InlineText { pos, clip, .. }
             | PaintCmd::SubText { pos, clip, .. } => {
                 point(pos);
@@ -732,6 +744,7 @@ impl PaintCmd {
             )
             .intersect(clip.to_rect()),
             Self::Text { clip, .. }
+            | Self::TextRun { clip, .. }
             | Self::InlineText { clip, .. }
             | Self::SubText { clip, .. } => clip,
             Self::Line {
@@ -793,13 +806,13 @@ impl PaintCmd {
 }
 
 /// Explicit zero discriminant keeps empty owned resources in .bss on MCU targets.
-#[cfg(feature = "owned-images")]
+#[cfg(any(feature = "owned-images", feature = "shaped-inline"))]
 #[repr(u8)]
 pub enum ResourceList<T> {
     Empty,
     Items(alloc::vec::Vec<T>),
 }
-#[cfg(feature = "owned-images")]
+#[cfg(any(feature = "owned-images", feature = "shaped-inline"))]
 impl<T> ResourceList<T> {
     pub fn as_ref(&self) -> Option<&alloc::vec::Vec<T>> {
         match self {
@@ -824,6 +837,8 @@ impl<T> ResourceList<T> {
     }
 }
 pub struct CommandList {
+    #[cfg(feature = "shaped-inline")]
+    text_runs: ResourceList<u8>,
     #[cfg(feature = "raster-profile")]
     pub profile: crate::profile::RasterProfile,
     has_masks: [bool; (crate::capacity::MASKS && crate::capacity::MAX_EFFECTS > 0) as usize],
@@ -889,7 +904,32 @@ fn cmd_strip_mask(cmd: &PaintCmd) -> u32 {
 }
 
 impl CommandList {
+    /// Text emitted by a custom canvas command, borrowed for this frame.
+    pub fn canvas_text<'a>(&'a self, cmd: &'a PaintCmd) -> Option<&'a str> {
+        match cmd {
+            PaintCmd::InlineText { bytes, len, .. } => {
+                core::str::from_utf8(bytes.get(..usize::from(*len))?).ok()
+            }
+            PaintCmd::TextRun { start, len, .. } => Some(self.text_run(*start, *len)),
+            _ => None,
+        }
+    }
+
+    /// Borrow a logical run referenced by `PaintCmd::TextRun` for this frame.
+    pub fn text_run(&self, _start: u16, _len: u16) -> &str {
+        #[cfg(feature = "shaped-inline")]
+        if let Some(bytes) = self
+            .text_runs
+            .as_ref()
+            .and_then(|all| all.get(usize::from(_start)..usize::from(_start) + usize::from(_len)))
+        {
+            return core::str::from_utf8(bytes).unwrap_or("");
+        }
+        ""
+    }
     pub const ZERO: Self = Self {
+        #[cfg(feature = "shaped-inline")]
+        text_runs: ResourceList::Empty,
         #[cfg(feature = "raster-profile")]
         profile: crate::profile::RasterProfile::new(),
         has_masks: [false; (crate::capacity::MASKS && crate::capacity::MAX_EFFECTS > 0) as usize],
@@ -919,6 +959,10 @@ impl CommandList {
         self.has_masks.first().copied().unwrap_or(false)
     }
     pub fn reset(&mut self) {
+        #[cfg(feature = "shaped-inline")]
+        if let Some(text) = self.text_runs.as_mut() {
+            text.clear();
+        }
         self.has_masks.fill(false);
         self.count = 0;
         self.effect_error_key = None;
@@ -1155,6 +1199,8 @@ impl Default for CommandList {
 
 #[cfg(not(feature = "layers"))]
 pub(super) struct PreflightState {
+    #[cfg(feature = "shaped-inline")]
+    text_bytes: usize,
     pub count: usize,
     pub root_bg: Rgb565,
     pub effect_error_key: Option<crate::view::Key>,
@@ -1163,6 +1209,8 @@ pub(super) struct PreflightState {
 #[cfg(not(feature = "layers"))]
 impl PreflightState {
     const ZERO: Self = Self {
+        #[cfg(feature = "shaped-inline")]
+        text_bytes: 0,
         count: 0,
         root_bg: Rgb565::new(0, 0, 0),
         effect_error_key: None,
@@ -1176,6 +1224,51 @@ pub(super) enum CmdSink<'a> {
 }
 
 impl CmdSink<'_> {
+    #[cfg(feature = "shaped-inline")]
+    #[allow(clippy::too_many_arguments)]
+    fn push_text_run(
+        &mut self,
+        pos: Point,
+        clip: Rect,
+        text: &str,
+        color: Rgb565,
+        wrap_width: u16,
+        font: FontId,
+        packed_style: u8,
+    ) -> Result<(), BuildError> {
+        let used = match self {
+            Self::Write(out) => out.text_runs.as_ref().map_or(0, |v| v.len()),
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => p.text_bytes,
+        };
+        let end = used
+            .checked_add(text.len())
+            .filter(|&n| n <= crate::capacity::MAX_TEXT_BYTES && n <= usize::from(u16::MAX))
+            .ok_or(BuildError::TextBytes)?;
+        #[allow(irrefutable_let_patterns)] // With layers enabled only the write pass is used.
+        if let Self::Write(out) = self {
+            out.text_runs
+                .items()
+                .try_reserve_exact(text.len())
+                .map_err(|_| BuildError::TextBytes)?;
+        }
+        self.push(PaintCmd::TextRun {
+            pos,
+            clip,
+            color,
+            wrap_width,
+            font,
+            packed_style,
+            start: used as u16,
+            len: (end - used) as u16,
+        })?;
+        match self {
+            Self::Write(out) => out.text_runs.items().extend_from_slice(text.as_bytes()),
+            #[cfg(not(feature = "layers"))]
+            Self::Preflight(p) => p.text_bytes = end,
+        }
+        Ok(())
+    }
     fn reborrow(&mut self) -> CmdSink<'_> {
         match self {
             Self::Write(out) => CmdSink::Write(&mut **out),
@@ -1193,6 +1286,10 @@ impl CmdSink<'_> {
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => {
                 p.count = 0;
+                #[cfg(feature = "shaped-inline")]
+                {
+                    p.text_bytes = 0;
+                }
                 p.root_bg = Rgb565::new(0, 0, 0);
                 p.effect_error_key = None;
             }
@@ -1755,7 +1852,7 @@ pub struct WidgetCanvas<'a> {
     ctx: BuiltinPaintCtx<'a>,
 }
 
-impl WidgetCanvas<'_> {
+impl<'a> WidgetCanvas<'a> {
     /// Whether this node or an ancestor declared 1-bit monochrome presentation.
     #[inline]
     pub const fn is_monochrome(&self) -> bool {
@@ -3098,12 +3195,34 @@ impl WidgetCanvas<'_> {
         color: Rgb565,
         font: FontId,
     ) -> Result<(), BuildError> {
+        self.aligned_text_ellipsis(
+            rect,
+            text,
+            color,
+            font,
+            TextAlign::Center,
+            EllipsisMode::None,
+        )
+    }
+
+    /// Align a single line horizontally and keep its visible ink vertically inside
+    /// the content rectangle, including descenders and font fallback overhang.
+    pub fn aligned_text_ellipsis(
+        &mut self,
+        rect: Rect,
+        text: &str,
+        color: Rgb565,
+        font: FontId,
+        align: TextAlign,
+        ellipsis: EllipsisMode,
+    ) -> Result<(), BuildError> {
         let ink = self
             .measure_spec(
                 text,
                 crate::layout::TextMeasureSpec::new(font, rect.w)
                     .max_lines(1)
-                    .wrap(WrapMode::None),
+                    .wrap(WrapMode::None)
+                    .ellipsis(ellipsis),
             )
             .ink;
         let nominal =
@@ -3113,15 +3232,7 @@ impl WidgetCanvas<'_> {
         let origin_y = nominal
             .clamp(top, bottom.max(top))
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        self.text_in_clip(
-            rect,
-            origin_y,
-            text,
-            color,
-            font,
-            TextAlign::Center,
-            EllipsisMode::None,
-        )
+        self.text_in_clip(rect, origin_y, text, color, font, align, ellipsis)
     }
 
     /// Draw single-line UTF-8 text (arbitrary length) inside widget-local `rect` without ellipsis.
@@ -3194,6 +3305,24 @@ impl WidgetCanvas<'_> {
             return Ok(());
         }
 
+        #[cfg(feature = "shaped-inline")]
+        if self.ctx.measurer.is_some_and(|m| m.shapes_full_runs()) {
+            let packed = PaintCmd::pack_inline_style(
+                eff_align,
+                ellipsis,
+                TextGamma::Linear,
+                SubpixelOrder::None,
+            ) | (u8::from(self.ctx.node.props.is_rtl()) << 7);
+            return self.commands.push_text_run(
+                Point::new(g.x, g.y),
+                eff_clip,
+                line,
+                color,
+                wrap_w,
+                font,
+                packed,
+            );
+        }
         let full_w = self.measure_single_line_px(font, line);
         let vis_w = if ellipsis.is_enabled() && full_w > g.w {
             self.measure_spec(
@@ -3361,6 +3490,12 @@ impl WidgetCanvas<'_> {
         emit_box_bg_and_border(ctx, &mut self.commands)
     }
 
+    /// Current widget-local bounds of the native slider thumb, including its
+    /// animation, part styling, and writing direction. Available to paint overrides.
+    pub fn slider_thumb_rect(&self) -> Option<Rect> {
+        (self.ctx.node.kind == NodeKind::Slider).then(|| slider_parts_geometry(self.ctx).1)
+    }
+
     pub fn paint_slider_track(&mut self) -> Result<(), BuildError> {
         let ctx = self.ctx;
         if crate::capacity::has_kind(NodeKind::Slider) && ctx.node.kind == NodeKind::Slider {
@@ -3409,6 +3544,19 @@ impl WidgetCanvas<'_> {
                 .size
         } else {
             Size::new((s.chars().count() as u32).saturating_mul(8).min(max_w), 16)
+        }
+    }
+
+    /// Single-line advance and ink bearings measured from the physical left
+    /// of the run, independent of script and containing layout direction.
+    pub fn measure_line(&self, font: FontId, text: &str) -> crate::layout::TextMeasureOut {
+        let spec = crate::layout::TextMeasureSpec::new(font, u32::from(u16::MAX))
+            .max_lines(1)
+            .wrap(WrapMode::None);
+        if let Some(m) = self.ctx.measurer {
+            m.measure_with_resolved_align(text, spec, true)
+        } else {
+            self.measure_spec(text, spec)
         }
     }
 
@@ -3481,7 +3629,7 @@ impl WidgetCanvas<'_> {
     }
 
     /// Borrow the text stored on this widget node (`props.text()`).
-    pub fn node_text_str(&self) -> &str {
+    pub fn node_text_str(&self) -> &'a str {
         self.ctx.tree.text_str(self.ctx.node.props.text())
     }
 
@@ -5082,6 +5230,27 @@ fn animated_width(ctx: BuiltinPaintCtx<'_>, width: u32, final_width: u32) -> u32
     final_width
 }
 
+fn slider_parts_geometry(ctx: BuiltinPaintCtx<'_>) -> (Rect, Rect, u32) {
+    let size = ctx.node.layout_rect.size();
+    let (track, _) = ctx.part.slider_track_bounds(size);
+    let (kw, kh) = ctx.part.slider_knob_size(size);
+    let p = &ctx.node.props;
+    let min = i64::from(p.min);
+    let span = (i64::from(p.max) - min).max(1);
+    let value = i64::from(p.value.clamp(p.min, p.max.max(p.min))) - min;
+    let fill = animated_width(ctx, track.w, (i64::from(track.w) * value / span) as u32);
+    let x = if p.is_rtl() {
+        track.w.saturating_sub(fill)
+    } else {
+        fill
+    };
+    (
+        track,
+        Rect::new(x as i32, ((size.height - kh) / 2) as i32, kw, kh),
+        fill,
+    )
+}
+
 fn paint_slider_parts(
     ctx: BuiltinPaintCtx<'_>,
     draw_track: bool,
@@ -5095,23 +5264,13 @@ fn paint_slider_parts(
     if rect.is_empty() {
         return Ok(());
     }
-    let (track, _) = part.slider_track_bounds(rect.size());
-    let track = track.translate(rect.x, rect.y);
-    let (knob_w, knob_h) = part.slider_knob_size(rect.size());
-    let pad_x = (knob_w / 2) as i32;
+    let (local_track, local_knob, fill_w) = slider_parts_geometry(ctx);
+    let track = local_track.translate(rect.x, rect.y);
     let (track_x, track_y, track_h, usable_w) = (track.x, track.y, track.h, track.w);
     let track_bg = part
         .track_color()
         .or_else(|| node.props.bg())
         .unwrap_or(Rgb565::new(10, 20, 10));
-
-    let min = node.props.min as i64;
-    let max = node.props.max as i64;
-    let span = (max - min).max(1);
-    let clamped = (node.props.value as i64).clamp(min, max.max(min));
-    let rel = (clamped - min).max(0);
-    let exact_width = ((usable_w as i64 * rel) / span) as u32;
-    let fill_w = animated_width(ctx, usable_w, exact_width);
 
     if draw_track && usable_w > 0 {
         let track_rect = Rect::new(track_x, track_y, usable_w, track_h);
@@ -5163,21 +5322,11 @@ fn paint_slider_parts(
         }
     }
 
-    if draw_knob && knob_w > 0 && knob_h > 0 {
-        let knob_x = if usable_w > 0 {
-            if node.props.is_rtl() {
-                track_x + (usable_w.saturating_sub(fill_w)) as i32 - pad_x
-            } else {
-                track_x + fill_w as i32 - pad_x
-            }
-        } else {
-            rect.x + ((rect.w.saturating_sub(knob_w)) / 2) as i32
-        };
-        let knob_y = rect.y + ((rect.h.saturating_sub(knob_h)) / 2) as i32;
+    if draw_knob && !local_knob.is_empty() {
+        let knob_rect = local_knob.translate(rect.x, rect.y);
         let is_editing = ctx.focus.editing && ctx.focus.focused_slot == Some(ctx.slot);
         let knob_col = part.knob_color().unwrap_or_else(|| ctx.state_fg());
         let default_border_w = part.knob_border_width().unwrap_or(1);
-        let knob_rect = Rect::new(knob_x, knob_y, knob_w, knob_h);
         if ctx.paint_part(
             crate::part_style::WidgetPart::Knob,
             knob_rect,
@@ -5193,7 +5342,7 @@ fn paint_slider_parts(
                 color: knob_col,
                 radius: part
                     .knob_radius()
-                    .unwrap_or_else(|| 4u8.min((knob_h / 2) as u8)),
+                    .unwrap_or_else(|| 4u8.min((knob_rect.h / 2) as u8)),
                 border_color: Some(if is_editing {
                     part.focused_border().unwrap_or(node.props.focus_color)
                 } else {

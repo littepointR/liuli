@@ -46,6 +46,9 @@ use liuli_core::view::FontId;
 
 struct AppMeasure<'a, A: App, F>(&'a F, &'a A::Model);
 impl<A: App, F: TextMeasurer> TextMeasurer for AppMeasure<'_, A, F> {
+    fn shapes_full_runs(&self) -> bool {
+        self.0.shapes_full_runs()
+    }
     fn custom_size(
         &self,
         key: Key,
@@ -89,6 +92,9 @@ impl<A: App, F: TextMeasurer> TextMeasurer for AppMeasure<'_, A, F> {
 
 struct FontsOnlyMeasure<'a, F>(&'a F);
 impl<F: TextMeasurer> TextMeasurer for FontsOnlyMeasure<'_, F> {
+    fn shapes_full_runs(&self) -> bool {
+        self.0.shapes_full_runs()
+    }
     fn line_height(&self, font: FontId) -> u32 {
         self.0.line_height(font)
     }

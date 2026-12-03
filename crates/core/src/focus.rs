@@ -211,6 +211,7 @@ impl PointerState {
     pub fn clear(&mut self, tree: &mut RetainedTree, damage: &mut DamageSet, screen: Rect) {
         let pressed_id = match self.capture {
             CaptureKind::Button(id)
+            | CaptureKind::Slider { id }
             | CaptureKind::ScrollCandidate { candidate: id, .. }
             | CaptureKind::CustomPointer { id, .. } => Some(id),
             #[cfg(feature = "interactions")]
@@ -2301,6 +2302,8 @@ fn route_pointer_input(
                 (true, None, None)
             } else if hit_kind == NodeKind::Slider && !lock_anc.is_some_and(|l| l != hit_slot) {
                 focus.focus_pointer_target(tree, hit_slot, damage, screen);
+                tree.nodes[hit_slot as usize].pressed = true;
+                damage.add(tree.screen_visible_rect(hit_slot), screen);
                 pointer.capture = CaptureKind::Slider { id: hit_id };
                 let (_, action) = update_slider_from_pos(tree, hit_slot, pos, damage, screen);
                 (true, action, None)
@@ -2437,10 +2440,6 @@ fn route_pointer_input(
                         );
                     }
                     if slider_candidate && adx >= drag_threshold && adx > ady {
-                        if tree.nodes[candidate_slot as usize].pressed {
-                            tree.nodes[candidate_slot as usize].pressed = false;
-                            damage.add(tree.screen_visible_rect(candidate_slot), screen);
-                        }
                         pointer.capture = CaptureKind::Slider { id: candidate };
                         let (_, action) =
                             update_slider_from_pos(tree, candidate_slot, pos, damage, screen);
@@ -2617,10 +2616,6 @@ fn route_pointer_input(
                                 );
                             }
                             if slider_candidate && adx >= drag_threshold && adx > ady {
-                                if tree.nodes[cs as usize].pressed {
-                                    tree.nodes[cs as usize].pressed = false;
-                                    damage.add(tree.screen_visible_rect(cs), screen);
-                                }
                                 pointer.capture = CaptureKind::Slider { id: cid };
                                 let (_, action) =
                                     update_slider_from_pos(tree, cs, pos, damage, screen);
@@ -2756,6 +2751,7 @@ fn route_pointer_input(
                     }
                 }
                 CaptureKind::Slider { id: target_id } => {
+                    release_pressed_if_valid(tree, target_id, damage, screen);
                     let Some(slot) = capture_id_in_scope(tree, target_id, scope_root) else {
                         return (false, None, None);
                     };
@@ -2769,6 +2765,7 @@ fn route_pointer_input(
                 } => {
                     if let Some(candidate_slot) = capture_id_in_scope(tree, candidate, scope_root) {
                         if tree.nodes[candidate_slot as usize].kind == NodeKind::Slider {
+                            release_pressed_if_valid(tree, candidate, damage, screen);
                             let (_, action) =
                                 update_slider_from_pos(tree, candidate_slot, pos, damage, screen);
                             (true, action, None)
@@ -2849,6 +2846,7 @@ fn route_pointer_input(
                         if let Some(candidate_slot) = capture_id_in_scope(tree, cand_id, scope_root)
                         {
                             if tree.nodes[candidate_slot as usize].kind == NodeKind::Slider {
+                                release_pressed_if_valid(tree, cand_id, damage, screen);
                                 let (_, action) = update_slider_from_pos(
                                     tree,
                                     candidate_slot,

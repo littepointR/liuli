@@ -13,10 +13,10 @@ use liuli::prelude::{
     FontId, IconKind, Point, Rect, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags,
 };
 use liuli::text::{
-    FontProvider, FontSet, GlyphEncoding, GlyphFormat, LineDecor, ProviderLayoutStyle,
-    TextLayoutOptions, a2_pixel, blend_over_rgb565_a4, blend_rgb565_a4, blend_rgb565_a4_u16,
-    blend_rgb565_a8_u16, blend_rgb565_lcd_a4_u16, decode_rle_rows, gamma_remap_a4, gamma_remap_a8,
-    lcd_rgb_pixel, visit_layout_glyphs_provider,
+    FontProvider, FontSet, GlyphEncoding, GlyphFormat, LineDecor, ProviderLayoutEvent,
+    ProviderLayoutStyle, TextLayoutOptions, a2_pixel, blend_over_rgb565_a4, blend_rgb565_a4,
+    blend_rgb565_a4_u16, blend_rgb565_a8_u16, blend_rgb565_lcd_a4_u16, decode_rle_rows,
+    gamma_remap_a4, gamma_remap_a8, layout::visit_layout_events_with_resolved_align, lcd_rgb_pixel,
 };
 
 use crate::image::{encode_png_rgb8, encode_ppm, rgb565_to_rgb8};
@@ -359,7 +359,7 @@ impl<F: FontProvider> SimTextSource for SimProviderSource<'_, F> {
         let subpixel = style.subpixel();
         let mut decors = Vec::new();
         let mut fetch_err = None;
-        visit_layout_glyphs_provider(
+        visit_layout_events_with_resolved_align(
             self.0,
             font_id,
             s,
@@ -376,7 +376,15 @@ impl<F: FontProvider> SimTextSource for SimProviderSource<'_, F> {
                 vis_y,
                 ellipsis_mode: Some(ellipsis),
             },
-            |pg| {
+            style.resolved_align(),
+            |ev| {
+                let pg = match ev {
+                    ProviderLayoutEvent::Glyph(pg) => pg,
+                    ProviderLayoutEvent::Line(dec) => {
+                        decors.push(dec);
+                        return;
+                    }
+                };
                 if fetch_err.is_some() {
                     return;
                 }
@@ -404,7 +412,6 @@ impl<F: FontProvider> SimTextSource for SimProviderSource<'_, F> {
                     fetch_err = Some(e);
                 }
             },
-            |dec| decors.push(dec),
         )?;
         if let Some(e) = fetch_err {
             return Err(e);
@@ -1380,18 +1387,26 @@ fn reference_range_with_source<S: SimTextSource>(
                     line_spacing,
                 )?;
             }
-            PaintCmd::InlineText {
+            PaintCmd::TextRun {
                 pos,
                 clip,
                 color,
                 wrap_width,
                 font: font_id,
                 packed_style,
-                len,
-                bytes,
+                ..
+            }
+            | PaintCmd::InlineText {
+                pos,
+                clip,
+                color,
+                wrap_width,
+                font: font_id,
+                packed_style,
+                ..
             } => {
                 let (align, ellipsis, style) = PaintCmd::unpack_inline_style(packed_style);
-                let s = core::str::from_utf8(&bytes[..usize::from(len).min(12)]).unwrap_or("");
+                let s = cmds.canvas_text(cmd).unwrap_or("");
                 draw_sim_text_cmd(
                     &mut screen,
                     full,

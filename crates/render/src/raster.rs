@@ -2151,18 +2151,26 @@ fn paint_flat<R: SceneResources + ?Sized, T: BandTextSource, A: crate::accel::Dr
                     line_spacing,
                 )?;
             }
-            PaintCmd::InlineText {
+            PaintCmd::TextRun {
                 pos,
                 clip,
                 color,
                 wrap_width,
                 font: font_id,
                 packed_style,
-                len,
-                bytes,
+                ..
+            }
+            | PaintCmd::InlineText {
+                pos,
+                clip,
+                color,
+                wrap_width,
+                font: font_id,
+                packed_style,
+                ..
             } => {
                 let (align, ellipsis, style) = PaintCmd::unpack_inline_style(packed_style);
-                let s = core::str::from_utf8(&bytes[..usize::from(len).min(12)]).unwrap_or("");
+                let s = cmds.canvas_text(cmd).unwrap_or("");
                 draw_text_cmd(
                     target,
                     band_rect,

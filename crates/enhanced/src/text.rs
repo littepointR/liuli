@@ -1315,15 +1315,30 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
 
         let mut ink = liuli_core::geometry::Rect::ZERO;
         let mut max_content_w = 0u32;
+        let mut line_ink = liuli_core::geometry::Rect::ZERO;
         let mut cur_line: Option<(u16, i32, i32)> = None;
         let flush_line =
             |line_info: Option<(u16, i32, i32)>,
              max_content_w: &mut u32,
+             line_ink: liuli_core::geometry::Rect,
              emit: &mut dyn FnMut(liuli_text::ProviderLayoutEvent)| {
                 let Some((ln, lx0, lx1)) = line_info else {
                     return;
                 };
-                *max_content_w = (*max_content_w).max((lx1 - lx0).max(0) as u32);
+                // Content tracks need room for glyph bearings beyond the pen advances,
+                // including a negative left bearing on right-aligned RTL amounts.
+                let mut extent = liuli_core::geometry::Rect::new(
+                    lx0,
+                    0,
+                    lx1.saturating_sub(lx0).max(0) as u32,
+                    1,
+                );
+                if !line_ink.is_empty() {
+                    extent = extent.union(liuli_core::geometry::Rect::new(
+                        line_ink.x, 0, line_ink.w, 1,
+                    ));
+                }
+                *max_content_w = (*max_content_w).max(extent.w);
                 let y_top = i64::from(ln) * line_step;
                 let visible = style.vis_y.is_none_or(|(vy0, vy1)| {
                     y_top - overhang_pad < i64::from(vy1)
@@ -1350,7 +1365,8 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
                     cur_line = Some((ln, lx0.min(g_start), lx1.max(g_end)));
                 }
                 prev => {
-                    flush_line(prev, &mut max_content_w, on_event);
+                    flush_line(prev, &mut max_content_w, line_ink, on_event);
+                    line_ink = liuli_core::geometry::Rect::ZERO;
                     cur_line = Some((sg.line, g_start, g_end));
                 }
             }
@@ -1408,6 +1424,7 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
                 .saturating_sub(i32::from(by));
             let grect = liuli_core::geometry::Rect::new(gx, gy, u32::from(gw), u32::from(gh));
             ink = ink.union(grect);
+            line_ink = line_ink.union(grect);
             on_event(liuli_text::ProviderLayoutEvent::Glyph(
                 liuli_text::PositionedGlyphMetrics {
                     x: gx,
@@ -1430,7 +1447,7 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
                 },
             ));
         }
-        flush_line(cur_line, &mut max_content_w, on_event);
+        flush_line(cur_line, &mut max_content_w, line_ink, on_event);
 
         let total_h = (i64::from(line_count) * line_step).max(0) as u32;
         Some(Ok(liuli_core::layout::TextMeasureOut {
@@ -1443,6 +1460,9 @@ impl liuli_text::FontProvider for ShapedFontSet<'_> {
 }
 
 impl liuli_core::layout::TextMeasurer for ShapedFontSet<'_> {
+    fn shapes_full_runs(&self) -> bool {
+        true
+    }
     fn line_height(&self, font: liuli_core::view::FontId) -> u32 {
         liuli_text::FontProvider::line_height(self, font)
     }

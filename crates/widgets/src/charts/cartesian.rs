@@ -382,12 +382,13 @@ impl<'a> CartesianChart<'a> {
                 }
                 let mut buf = [0; 8];
                 let label = format_fixed_decimal(&mut buf, value, 0, "", "");
-                canvas.text(
+                canvas.aligned_text_ellipsis(
                     Rect::new(0, ly, plot.x as u32 - 4, geo.line_height),
                     label,
                     props.fg,
                     FontId::Small12,
                     TextAlign::End,
+                    EllipsisMode::None,
                 )?;
                 last_bottom = ly + geo.line_height as i32;
             }
@@ -395,8 +396,9 @@ impl<'a> CartesianChart<'a> {
         Ok(())
     }
 
-    /// Category labels occupy exactly their matching data slots; narrow labels
-    /// ellipsize rather than crossing into a neighbour or the fixed Y axis.
+    /// Keep the first and last fully visible categories. Intermediate labels use
+    /// the sample centers and only appear when their full measured width fits
+    /// between neighbours. Endpoints share the row if both cannot fit in full.
     pub fn paint_x_axis(
         &self,
         geo: ChartGeometry,
@@ -407,27 +409,78 @@ impl<'a> CartesianChart<'a> {
         if y + i64::from(geo.line_height) > i64::from(canvas.size().height) {
             return Ok(());
         }
-        for i in geo.visible_samples() {
-            let Some(label) = self.axis.x_labels.get(i) else {
-                break;
-            };
-            let slot = geo.sample_slot(i).unwrap();
-            let visible = slot.intersect(geo.plot);
-            // Draw only whole cells at the viewport edges: partial glyphs must
-            // never appear to the left of the plot or overlap the last label.
-            if visible.w != slot.w || slot.w < 2 {
-                continue;
-            }
-            canvas.text_ellipsis(
-                Rect::new(slot.x, y as i32, slot.w, geo.line_height),
-                label,
+        let mut visible = geo.visible_samples().filter_map(|i| {
+            let label = *self.axis.x_labels.get(i)?;
+            let slot = geo.sample_slot(i)?;
+            (slot.w > 0 && slot.intersect(geo.plot).w == slot.w && !label.is_empty())
+                .then_some((slot, label))
+        });
+        let Some(first) = visible.next() else {
+            return Ok(());
+        };
+        let last = visible.next_back();
+        let label_rect = |canvas: &WidgetCanvas<'_>, (slot, label): (Rect, &str)| {
+            let measured = canvas.measure_line(FontId::Small12, label);
+            // A centered run may paint left of its advance (e.g. J) or beyond
+            // its right edge. Reserve both bearings before checking neighbours.
+            let side = (-i64::from(measured.ink.x))
+                .max(measured.ink.right64() - i64::from(measured.size.width))
+                .max(0) as u32;
+            let width = measured
+                .size
+                .width
+                .saturating_add(side.saturating_mul(2))
+                .min(geo.plot.w);
+            let center = i64::from(ChartGeometry::center(slot));
+            let x = (center - i64::from(width / 2))
+                .clamp(i64::from(geo.plot.x), geo.plot.right64() - i64::from(width));
+            Rect::new(x as i32, y as i32, width, geo.line_height)
+        };
+        let draw = |canvas: &mut WidgetCanvas<'_>, r: Rect, s: &str| {
+            canvas.aligned_text_ellipsis(
+                r,
+                s,
                 props.fg,
                 FontId::Small12,
                 TextAlign::Center,
                 EllipsisMode::End,
-            )?;
+            )
+        };
+        let mut head = label_rect(canvas, first);
+        let Some(last) = last else {
+            return draw(canvas, head, first.1);
+        };
+        let mut tail = label_rect(canvas, last);
+        if head.right64() + 2 > i64::from(tail.x) {
+            let split = i64::from(ChartGeometry::center(first.0))
+                + (i64::from(ChartGeometry::center(last.0))
+                    - i64::from(ChartGeometry::center(first.0)))
+                    / 2;
+            let left = Rect::new(
+                geo.plot.x,
+                y as i32,
+                (split - i64::from(geo.plot.x)) as u32,
+                geo.line_height,
+            );
+            let right = Rect::new(
+                split as i32,
+                y as i32,
+                (geo.plot.right64() - split) as u32,
+                geo.line_height,
+            );
+            head = head.intersect(left);
+            tail = tail.intersect(right);
         }
-        Ok(())
+        draw(canvas, head, first.1)?;
+        let mut edge = head.right64();
+        for item in visible {
+            let r = label_rect(canvas, item);
+            if i64::from(r.x) >= edge + 2 && r.right64() + 2 <= i64::from(tail.x) {
+                draw(canvas, r, item.1)?;
+                edge = r.right64();
+            }
+        }
+        draw(canvas, tail, last.1)
     }
 
     pub fn paint_plot(
@@ -634,24 +687,53 @@ impl<'a> CartesianChart<'a> {
                 .sample_index
                 .and_then(|group| series.values.get(group))
             {
-                let mut buf = [0; 48];
-                let text = format_fixed_decimal(&mut buf, i32::from(*value), 0, "", self.axis.unit);
-                let value_w = canvas
-                    .measure_text(FontId::Small12, text, label_width)
-                    .width
-                    .min(label_width);
-                canvas.text_ellipsis(
-                    Rect::new((right - value_w) as i32, 0, value_w, geo.line_height),
-                    text,
-                    props.fg,
-                    FontId::Small12,
-                    TextAlign::End,
-                    EllipsisMode::End,
-                )?;
-                label_width = label_width.saturating_sub(value_w + 2);
+                // Measure the number and unit separately. Units are borrowed UTF-8
+                // and can outgrow the numeric formatter or an individual legend cell.
+                let mut buf = [0; 8];
+                let text = format_fixed_decimal(&mut buf, i32::from(*value), 0, "", "");
+                let width = |s: &str| canvas.measure_line(FontId::Small12, s).size.width;
+                let value_w = width(text).min(label_width);
+                let spare = label_width - value_w;
+                let name_min = width(series.name).min(spare / 2);
+                let unit_width = width(self.axis.unit);
+                let unit_w = unit_width.min(spare.saturating_sub(name_min + 2));
+                let x = (right - unit_w - value_w) as i32;
+                if unit_w == unit_width && text.len() + self.axis.unit.len() <= 12 {
+                    let mut inline = [0; 12];
+                    let reading =
+                        format_fixed_decimal(&mut inline, i32::from(*value), 0, "", self.axis.unit);
+                    canvas.aligned_text_ellipsis(
+                        Rect::new(x, 0, value_w + unit_w, geo.line_height),
+                        reading,
+                        props.fg,
+                        FontId::Small12,
+                        TextAlign::End,
+                        EllipsisMode::End,
+                    )?;
+                } else {
+                    canvas.aligned_text_ellipsis(
+                        Rect::new(x, 0, value_w, geo.line_height),
+                        text,
+                        props.fg,
+                        FontId::Small12,
+                        TextAlign::Center,
+                        EllipsisMode::End,
+                    )?;
+                    if unit_w > 0 {
+                        canvas.aligned_text_ellipsis(
+                            Rect::new((right - unit_w) as i32, 0, unit_w, geo.line_height),
+                            self.axis.unit,
+                            props.fg,
+                            FontId::Small12,
+                            TextAlign::Start,
+                            EllipsisMode::End,
+                        )?;
+                    }
+                }
+                label_width = spare.saturating_sub(unit_w + 2);
             }
             if label_width > 0 {
-                canvas.text_ellipsis(
+                canvas.aligned_text_ellipsis(
                     Rect::new(left as i32 + 6, 0, label_width, geo.line_height),
                     series.name,
                     props.fg,
@@ -719,6 +801,27 @@ impl ChartNavigation {
             },
             _ => self.cursor,
         }
+    }
+
+    /// Apply a resized viewport or a replacement data set. Keep an existing
+    /// category selection only while that index exists. Drop an in-flight
+    /// gesture whose coordinates belonged to the preceding layout.
+    pub fn reconcile(&mut self, geo: ChartGeometry) -> bool {
+        let before = *self;
+        if self.cursor.sample_index.is_some_and(|i| i >= geo.samples()) {
+            self.cursor.sample_index = None;
+        }
+        if self.press.is_some() {
+            // Consume the pending release even when it lands on a valid slot in
+            // the replacement data; it belonged to the previous layout.
+            self.press = Some(ChartPress {
+                sample: None,
+                panning: false,
+                initial_offset: geo.scroll_x(),
+            });
+        }
+        self.scroll_x = geo.scroll_x();
+        *self != before
     }
 
     /// Select using a signed key or encoder step, and reveal the result.

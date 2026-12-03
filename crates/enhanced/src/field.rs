@@ -8,11 +8,11 @@ use alloc::{string::String, sync::Arc, vec::Vec};
 use liuli_core::{
     bitmap::OwnedBitmap,
     capacity::BuildError,
-    geometry::{Rect, Rgb565},
+    geometry::{Point, Rect, Rgb565},
     input::TextInput,
     paint::WidgetCanvas,
     time::{InstantMs, NextWakeup},
-    view::TextGamma,
+    view::{LayoutDir, TextGamma},
 };
 use liuli_text::a4_pixel;
 use unicode_segmentation::UnicodeSegmentation;
@@ -49,6 +49,7 @@ pub struct TextField<'a> {
     fonts: Vec<ShapingFont<'a>>,
     editor: Editor,
     style: FieldStyle,
+    start_edge: LayoutDir,
     gamma: TextGamma,
     max_bytes: usize,
     image: Arc<OwnedBitmap>,
@@ -88,6 +89,7 @@ impl<'a> TextField<'a> {
             &editor,
             &fonts,
             style,
+            LayoutDir::Ltr,
             &mut cache,
             &mut shaped,
             &mut mask_scratch,
@@ -106,6 +108,7 @@ impl<'a> TextField<'a> {
             fonts,
             editor,
             style,
+            start_edge: LayoutDir::Ltr,
             gamma,
             max_bytes,
             image,
@@ -208,9 +211,18 @@ impl<'a> TextField<'a> {
     }
 
     pub fn set_size(&mut self, width: u16, height: u16) -> Result<bool, FieldError> {
-        let w = width.max(1);
-        let h = height.max(1);
-        if self.style.width == w && self.style.height == h {
+        self.set_viewport(width.max(1), height.max(1), self.start_edge)
+    }
+
+    /// Align a fitting line to the leading physical edge of its surrounding layout.
+    /// The Unicode bidirectional algorithm still determines the order within the line.
+    /// Longer lines scroll to keep the visual caret visible in either direction.
+    pub fn set_start_edge(&mut self, direction: LayoutDir) -> Result<bool, FieldError> {
+        self.set_viewport(self.style.width, self.style.height, direction)
+    }
+
+    fn set_viewport(&mut self, w: u16, h: u16, direction: LayoutDir) -> Result<bool, FieldError> {
+        if self.style.width == w && self.style.height == h && self.start_edge == direction {
             return Ok(false);
         }
         let next_style = FieldStyle {
@@ -222,12 +234,14 @@ impl<'a> TextField<'a> {
             &self.editor,
             &self.fonts,
             next_style,
+            direction,
             &mut self.cache,
             &mut self.shaped,
             &mut self.mask_scratch,
         )?;
         self.commit_scratch(next_style, self.gamma)?;
         self.style = next_style;
+        self.start_edge = direction;
         self.caret_x = caret_x;
         self.scroll = scroll;
         self.revision = self.revision.wrapping_add(1);
@@ -320,6 +334,7 @@ impl<'a> TextField<'a> {
             &next,
             &self.fonts,
             self.style,
+            self.start_edge,
             &mut self.cache,
             &mut self.shaped,
             &mut self.mask_scratch,
@@ -346,8 +361,24 @@ impl<'a> TextField<'a> {
         foreground: Rgb565,
         show_caret: bool,
     ) -> Result<(), BuildError> {
+        self.paint_at(canvas, Point::new(0, 0), foreground, show_caret)
+    }
+
+    /// Draw the shaped field and caret at the same padded origin used for hit testing.
+    pub fn paint_at(
+        &self,
+        canvas: &mut WidgetCanvas<'_>,
+        origin: Point,
+        foreground: Rgb565,
+        show_caret: bool,
+    ) -> Result<(), BuildError> {
         canvas.surface(
-            Rect::new(0, 0, self.style.width.into(), self.style.height.into()),
+            Rect::new(
+                origin.x,
+                origin.y,
+                self.style.width.into(),
+                self.style.height.into(),
+            ),
             self.image.clone(),
             0,
             15,
@@ -356,7 +387,10 @@ impl<'a> TextField<'a> {
             let max_x = i32::from(self.style.width).saturating_sub(1).max(0);
             let col = (self.caret_x - self.scroll).clamp(0, max_x);
             let ch = u32::from(self.style.height);
-            canvas.fill(Rect::new(col, 0, 1, ch), foreground)?;
+            canvas.fill(
+                Rect::new(origin.x.saturating_add(col), origin.y, 1, ch),
+                foreground,
+            )?;
         }
         Ok(())
     }
@@ -386,6 +420,7 @@ impl<'a> TextField<'a> {
             &next,
             &self.fonts,
             self.style,
+            self.start_edge,
             &mut self.cache,
             &mut self.shaped,
             &mut self.mask_scratch,
@@ -524,6 +559,7 @@ fn render_mask_scratch(
     editor: &Editor,
     fonts: &[ShapingFont<'_>],
     style: FieldStyle,
+    direction: LayoutDir,
     cache: &mut GlyphCache,
     shaped_cache: &mut Option<ShapedLine>,
     mask: &mut Vec<u8>,
@@ -586,7 +622,16 @@ fn render_mask_scratch(
                 .min_by_key(|&&(offset, _)| offset)
         })
         .map_or(0, |&(_, x)| x);
-    let scroll = (caret - (w as i32 - 2)).max(0);
+    // A signed viewport origin maps glyphs, underline and caret to local pixels.
+    // Hit-testing applies the inverse. Reserve the same trailing pixel for the caret
+    // on short aligned text and when scrolling a longer line.
+    let last_visible = (w as i32 - 2).max(0);
+    let line_end = shaped.carets.last().map_or(0, |&(_, x)| x);
+    let scroll = if direction == LayoutDir::Rtl && line_end <= last_visible {
+        line_end - last_visible
+    } else {
+        (caret - last_visible).max(0)
+    };
     let byte_len = (w * h).div_ceil(2);
     let mut next_mask = alloc::vec![0u8; byte_len];
     let baseline = (i32::from(style.height) + i32::from(style.px)) / 2 - 2;

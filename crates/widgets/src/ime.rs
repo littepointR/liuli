@@ -2031,7 +2031,7 @@ fn blend_muted(fg: Rgb565, bg: Rgb565) -> Rgb565 {
 }
 
 /// Height for the candidate bar and four key rows using the actual Small12 face.
-pub fn soft_keyboard_min_height(fonts: &impl FontProvider) -> u16 {
+pub fn soft_keyboard_min_height(fonts: &dyn liuli::core::layout::TextMeasurer) -> u16 {
     keyboard_full_height(fonts.line_height(FontId::Small12).max(1))
 }
 
@@ -2054,7 +2054,7 @@ pub fn soft_keyboard_measured(
     key: Key,
     state: &ImeState,
     max_height: u16,
-    fonts: &impl FontProvider,
+    fonts: &dyn liuli::core::layout::TextMeasurer,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let line = fonts

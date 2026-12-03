@@ -10,6 +10,15 @@ pub struct DateField {
     committed: CalendarDate,
     calendar: CalendarState,
     open: bool,
+    period_key: Option<Key>,
+    period: Period,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Period {
+    Days,
+    Years(u16),
+    Months(u16),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,7 +43,55 @@ impl DateField {
             committed: calendar.selected,
             calendar,
             open: false,
+            period_key: None,
+            period: Period::Days,
         }
+    }
+
+    /// Enable direct year and month selection. Reserve 16 consecutive keys starting at `key`.
+    pub const fn with_period_picker(mut self, key: Key) -> Self {
+        self.period_key = Some(key);
+        self
+    }
+
+    fn bounds(&self) -> (CalendarDate, CalendarDate) {
+        (
+            self.calendar.min.unwrap_or(CalendarDate::new(1900, 1, 1)),
+            self.calendar.max.unwrap_or(CalendarDate::new(2199, 12, 31)),
+        )
+    }
+
+    // Each page lists at most twelve years, followed by the valid months in that year.
+    fn period_action(&mut self, key: Key, action: UiAction) -> bool {
+        let id = action.key.0.wrapping_sub(key.0);
+        if id > 15 || action.kind != ActionKind::Activate {
+            return false;
+        }
+        let (min, max) = self.bounds();
+        if min > max {
+            return false;
+        }
+        let first = |year: u16| min.year + (year.clamp(min.year, max.year) - min.year) / 12 * 12;
+        self.period = match (self.period, id) {
+            (Period::Days, 0) => Period::Years(first(self.calendar.view_year)),
+            (Period::Years(start), 1) => Period::Years(start.saturating_sub(12).max(min.year)),
+            (Period::Years(start), 2) => Period::Years((start + 12).min(first(max.year))),
+            (Period::Years(start), 3..=14) if start + id as u16 - 3 <= max.year => {
+                Period::Months(start + id as u16 - 3)
+            }
+            (Period::Months(year), 3..=14) => {
+                let month = (id - 2) as u8;
+                if (year, month) < (min.year, min.month) || (year, month) > (max.year, max.month) {
+                    return false;
+                }
+                let day =
+                    CalendarDate::new(year, month, self.calendar.selected.day).clamped(min, max);
+                self.calendar.select_date(day);
+                Period::Days
+            }
+            _ => return false,
+        };
+        true
     }
 
     pub const fn value(&self) -> CalendarDate {
@@ -57,14 +114,25 @@ impl DateField {
                 return DateFieldEvent::Unhandled;
             }
             self.calendar.select_date(self.committed);
+            self.period = Period::Days;
             self.open = true;
             return DateFieldEvent::Updated;
+        }
+        if let Some(key) = self.period_key {
+            if self.period_action(key, action) {
+                return DateFieldEvent::Updated;
+            }
+            if action.kind == ActionKind::Dismiss && action.key.0.wrapping_sub(key.0) < 16 {
+                self.open = false;
+                return DateFieldEvent::Cancelled;
+            }
         }
         match (id, action.kind) {
             (1..=8, ActionKind::Dismiss) | (7, ActionKind::Activate) => {
                 self.open = false;
                 DateFieldEvent::Cancelled
             }
+            _ if self.period != Period::Days => DateFieldEvent::Unhandled,
             (8, ActionKind::Activate) => {
                 self.open = false;
                 self.committed = self.calendar.selected;
@@ -80,7 +148,10 @@ impl DateField {
     }
 
     pub fn on_pointer(&mut self, key: Key, ev: PointerEvent) -> bool {
-        self.open && key == self.calendar_key() && self.calendar.on_pointer(ev.size, ev)
+        self.open
+            && self.period == Period::Days
+            && key == self.calendar_key()
+            && self.calendar.on_pointer(ev.size, ev)
     }
 
     pub fn field(&self, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
@@ -90,6 +161,79 @@ impl DateField {
             date.year, date.month, date.day
         ))?;
         ui.button(self.key, label, IconKind::None, ButtonVariant::Secondary)
+    }
+
+    fn choose_period(
+        &self,
+        ui: &mut ThemedUi<'_, '_, '_>,
+        key: Key,
+        theme: Theme,
+    ) -> Result<(), BuildError> {
+        let (min, max) = self.bounds();
+        ui.wrap(
+            key.sub(15),
+            NodeProps::new()
+                .width(Length::Fill(1))
+                .height(Length::Content),
+            |ui| {
+                let mut button = |id, label| {
+                    ui.raw()
+                        .button(
+                            key.sub(id),
+                            NodeProps {
+                                text: label,
+                                width: Length::Content,
+                                ..theme.button(ButtonVariant::Secondary)
+                            },
+                        )
+                        .map(|_| ())
+                };
+                // Use the same wrap constraints for translated layouts and narrow viewports.
+                let year_page = match self.period {
+                    Period::Years(start) => Some(start),
+                    Period::Months(_) => None,
+                    Period::Days => Some((min.year + 12).min(max.year)), // scene planning samples both arrows
+                };
+                if let Some(start) = year_page {
+                    if start > min.year {
+                        button(1, TextRef::Static("<"))?;
+                    }
+                    if start + 12 <= max.year {
+                        button(2, TextRef::Static(">"))?;
+                    }
+                }
+                for index in 0..12u16 {
+                    let value = if let Some(start) = year_page {
+                        let year = start + index;
+                        if year > max.year {
+                            continue;
+                        }
+                        year
+                    } else {
+                        let Period::Months(year) = self.period else {
+                            unreachable!()
+                        };
+                        let month = (index + 1) as u8;
+                        if (year, month) < (min.year, min.month)
+                            || (year, month) > (max.year, max.month)
+                        {
+                            continue;
+                        }
+                        u16::from(month)
+                    };
+                    let text = ui.raw().text_fmt(format_args!("{value:02}"))?;
+                    ui.raw().button(
+                        key.sub(3 + u32::from(index)),
+                        NodeProps {
+                            text,
+                            width: Length::Content,
+                            ..theme.button(ButtonVariant::Secondary)
+                        },
+                    )?;
+                }
+                Ok(())
+            },
+        )
     }
 
     /// Mount at the scene root so the overlay remains independent of a scrolling field.
@@ -132,14 +276,22 @@ impl DateField {
                         ..NodeProps::new()
                     },
                     |ui| {
-                        calendar(
-                            ui.raw(),
-                            self.calendar_key(),
-                            self.calendar,
-                            Length::Fill(1),
-                            calendar_height as u16,
-                            theme,
-                        )?;
+                        if let Some(key) = self.period_key
+                            && ui
+                                .raw()
+                                .variant(self.period != Period::Days, &[true, false])
+                        {
+                            self.choose_period(ui, key, theme)?;
+                        } else {
+                            calendar(
+                                ui.raw(),
+                                self.calendar_key(),
+                                self.calendar,
+                                Length::Fill(1),
+                                calendar_height as u16,
+                                theme,
+                            )?;
+                        }
                         ui.wrap(
                             self.key.sub(4),
                             NodeProps::new()
@@ -155,6 +307,9 @@ impl DateField {
                                 .into_iter()
                                 .enumerate()
                                 {
+                                    if self.period != Period::Days && idx != 2 {
+                                        continue;
+                                    }
                                     let label = ui.raw().text_dyn(text)?;
                                     ui.raw().button(
                                         self.key.sub(5 + idx as u32),
@@ -166,6 +321,22 @@ impl DateField {
                                             } else {
                                                 ButtonVariant::Secondary
                                             })
+                                        },
+                                    )?;
+                                }
+                                if let Some(key) = self.period_key
+                                    && self.period == Period::Days
+                                {
+                                    let text = ui.raw().text_fmt(format_args!(
+                                        "{:04}-{:02}",
+                                        self.calendar.view_year, self.calendar.view_month
+                                    ))?;
+                                    ui.raw().button(
+                                        key,
+                                        NodeProps {
+                                            text,
+                                            width: Length::Content,
+                                            ..theme.button(ButtonVariant::Secondary)
                                         },
                                     )?;
                                 }

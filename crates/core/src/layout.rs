@@ -134,6 +134,10 @@ impl TextMeasureSpec {
 }
 
 pub trait TextMeasurer {
+    /// Contextual shaping and bidirectional ordering need the complete logical string.
+    fn shapes_full_runs(&self) -> bool {
+        false
+    }
     fn custom_size(
         &self,
         _key: crate::view::Key,
@@ -191,6 +195,9 @@ pub trait TextMeasurer {
 }
 
 impl<T: TextMeasurer + ?Sized> TextMeasurer for &T {
+    fn shapes_full_runs(&self) -> bool {
+        (**self).shapes_full_runs()
+    }
     #[inline]
     fn custom_size(
         &self,
@@ -226,6 +233,16 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for &T {
     #[inline]
     fn measure(&self, text: &str, spec: TextMeasureSpec) -> TextMeasureOut {
         (**self).measure(text, spec)
+    }
+
+    #[inline]
+    fn measure_with_resolved_align(
+        &self,
+        text: &str,
+        spec: TextMeasureSpec,
+        resolved: bool,
+    ) -> TextMeasureOut {
+        (**self).measure_with_resolved_align(text, spec, resolved)
     }
 }
 
