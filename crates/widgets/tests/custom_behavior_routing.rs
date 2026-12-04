@@ -353,3 +353,135 @@ fn properties_defaults_and_text_for_work_across_kinds() {
         assert!(!non_leaf.supports_incremental_paint());
     }
 }
+
+#[test]
+fn custom_widget_receives_incremental_samples_without_rebuilding_tree() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    use liuli::prelude::*;
+
+    struct SampleModel {
+        ring: SampleRing<8>,
+    }
+
+    output_sources! {
+        struct SampleInputs for SampleModel {
+            Ring: [SampleRing<8>] => ring,
+        }
+    }
+
+    fn paint_custom_scope(
+        props: &StoredProps,
+        _state: PaintState,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<PaintOverride, BuildError> {
+        let bounds = canvas.body_silhouette().bounds;
+        canvas.fill(bounds, props.bg().unwrap_or(Rgb565::new(0, 0, 0)))?;
+        let samples = canvas.sparkline_samples(props.series);
+        canvas.polyline(bounds, samples, 0, 100, props.accent)?;
+        Ok(PaintOverride::Handled)
+    }
+
+    static SCOPE_BEHAVIOR: WidgetBehavior = WidgetBehavior::EMPTY.with_paint(paint_custom_scope);
+    static SCOPE_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&SCOPE_BEHAVIOR);
+    static SAMPLE_BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+    const CUSTOM_SAMPLES_MACRO: Output = output!(
+        samples(NodeKind::Custom),
+        [ref ring = SampleInputs::Ring.source()],
+        |dst: &mut [i16]| ring.copy_ordered(dst)
+    );
+    const CUSTOM_SAMPLES_FN: Output =
+        Output::samples_for(NodeKind::Custom, SampleInputs::Ring.source());
+    const _: () = assert!(matches!(CUSTOM_SAMPLES_FN.kind(), NodeKind::Custom));
+
+    struct SampleApp;
+    impl App for SampleApp {
+        type Model = SampleModel;
+        type ViewState = ();
+        type Msg = &'static [i16];
+
+        const OUTPUT_VIEW: Option<OutputView<SampleModel, ()>> = Some(OutputView::tracked(
+            layout_inputs!([], ()),
+            SampleInputs::read,
+            |_, values, out| {
+                SAMPLE_BUILDS.fetch_add(1, Ordering::Relaxed);
+                out.root(
+                    Key(1),
+                    Props::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .bg(Rgb565::new(0, 0, 0)),
+                    |ui| {
+                        ui.output(
+                            Key(2),
+                            NodeProps::new()
+                                .size(Length::Px(40), Length::Px(20))
+                                .bg(Rgb565::new(0, 0, 0))
+                                .accent(Rgb565::new(0, 63, 0))
+                                .geometry(&SCOPE_GEOMETRY),
+                            values,
+                            &CUSTOM_SAMPLES_MACRO,
+                        )
+                    },
+                )
+            },
+        ));
+
+        fn custom_view_sources(_: &SampleModel, _: Key) -> u32 {
+            0
+        }
+
+        fn on_action(_: &SampleModel, _: UiAction) -> Option<Self::Msg> {
+            None
+        }
+
+        fn update(m: &mut SampleModel, samples: &'static [i16], _: InstantMs) -> Change {
+            for &s in samples {
+                m.ring.push(s);
+            }
+            Change::Sources(SampleInputs::Ring.source().mask())
+        }
+    }
+
+    let mut initial = SampleRing::<8>::new();
+    for s in [0i16, 0, 0, 0] {
+        initial.push(s);
+    }
+    let fonts = liuli::text::misc_fixed::MEDIUM_6X10;
+    let mut storage = Box::new(Storage::new());
+    let mut engine = Engine::<SampleApp>::new_in_place(
+        &mut storage,
+        SampleModel { ring: initial },
+        fonts,
+        Rect::new(0, 0, 40, 20),
+        InstantMs(0),
+    )
+    .unwrap();
+    assert_eq!(SAMPLE_BUILDS.load(Ordering::Relaxed), 1);
+    let series = engine
+        .active_tree()
+        .node_by_key(Key(2))
+        .unwrap()
+        .props
+        .series;
+    assert_eq!(
+        engine.active_tree().sparkline_samples(series),
+        &[0, 0, 0, 0]
+    );
+
+    let mut fb = Framebuffer::new(40, 20);
+    let mut scratch = vec![0u16; 40 * 8];
+    engine.present(&mut fb, &mut scratch).unwrap();
+    let green = liuli::core::geometry::rgb565_to_u16(Rgb565::new(0, 63, 0));
+    assert_eq!(fb.pixels[0], 0);
+    assert_eq!(fb.pixels[19 * 40], green);
+
+    // Incremental Change::Sources update must NOT rebuild the tree and must repaint the waveform.
+    engine
+        .try_message(&[100i16; 8] as &[i16], InstantMs(16), false)
+        .unwrap();
+    assert_eq!(SAMPLE_BUILDS.load(Ordering::Relaxed), 1);
+    assert_eq!(engine.active_tree().sparkline_samples(series), &[100; 8]);
+    engine.present(&mut fb, &mut scratch).unwrap();
+    assert_eq!(fb.pixels[0], green);
+    assert_eq!(fb.pixels[19 * 40], 0);
+}

@@ -96,6 +96,19 @@ pub trait Properties {
         Err(BuildError::InvalidKind)
     }
     #[cfg(feature = "output-routing")]
+    fn samples_for(
+        &mut self,
+        key: Key,
+        kind: crate::view::NodeKind,
+        copy: &dyn Fn(&mut [i16]) -> usize,
+    ) -> Result<(), BuildError> {
+        if kind == crate::view::NodeKind::Sparkline {
+            self.samples(key, copy)
+        } else {
+            Err(BuildError::InvalidKind)
+        }
+    }
+    #[cfg(feature = "output-routing")]
     fn widget(
         &mut self,
         _key: Key,

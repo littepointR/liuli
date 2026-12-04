@@ -714,6 +714,12 @@ impl ScenePools {
         }
     }
 
+    /// Borrow the retained sample slice for a mounted `Sparkline` or sample-routed `Custom` node (`props.series`).
+    #[inline]
+    pub fn sparkline_samples(&self, series: u8) -> &[i16] {
+        self.sparklines.slice(series)
+    }
+
     pub(crate) fn remap_bindings_in_place(&mut self, draft_to_cand: &[crate::capacity::RawSlot]) {
         self.part_styles.remap_bindings_in_place(draft_to_cand);
         self.effects.remap_bindings_in_place(draft_to_cand);

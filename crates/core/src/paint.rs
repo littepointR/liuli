@@ -1825,6 +1825,8 @@ pub enum PaintOverride {
 /// Part bounds use the same local coordinates as the canvas. Moving strip
 /// indicators use the strip as their origin, including during retargeting.
 #[cfg(feature = "part-painters")]
+pub use crate::part_style::IconPainter;
+#[cfg(feature = "part-painters")]
 #[derive(Copy, Clone, Debug)]
 pub struct PaintPart {
     pub role: crate::part_style::WidgetPart,
@@ -2891,6 +2893,89 @@ impl<'a> WidgetCanvas<'a> {
                 projection: crate::effects::Projection(0),
                 radius: radius.into(),
             })?;
+        }
+        Ok(())
+    }
+
+    /// Borrow the retained sample slice for a mounted `Sparkline` or sample-routed `Custom` node (`props.series`).
+    #[inline]
+    pub fn sparkline_samples(&self, series: u8) -> &'a [i16] {
+        self.ctx.tree.sparklines.slice(series)
+    }
+
+    /// Draw a connected polyline inside widget-local `rect`, mapping `[min, max]` vertically.
+    ///
+    /// When `samples` borrows this node's retained sparkline slot (`props.series`), emits a
+    /// [`PaintCmd::Sparkline`] so incremental `Output::samples` updates repaint without rebuilding
+    /// commands. Otherwise emits line segments directly.
+    pub fn polyline(
+        &mut self,
+        rect: Rect,
+        samples: &[i16],
+        min: i16,
+        max: i16,
+        color: Rgb565,
+    ) -> Result<(), BuildError> {
+        let g = self.to_global(rect);
+        let clip = self.current_clip();
+        if g.intersect(clip).is_empty() {
+            return Ok(());
+        }
+        let stroke = self.ctx.part.sparkline_width().unwrap_or(1).max(1);
+        if crate::capacity::MAX_SPARKLINES > 0 {
+            let series = self.ctx.node.props.series;
+            if usize::from(series) < crate::capacity::MAX_SPARKLINES {
+                let slot = self.ctx.tree.sparklines.slice(series);
+                if core::ptr::eq(samples.as_ptr(), slot.as_ptr()) && samples.len() == slot.len() {
+                    return self.commands.push(PaintCmd::Sparkline {
+                        rect: g,
+                        clip,
+                        color,
+                        series,
+                        min,
+                        max,
+                        stroke_width: stroke,
+                    });
+                }
+            }
+        }
+        if samples.is_empty() {
+            return Ok(());
+        }
+        let n = samples.len();
+        let point = |idx: usize, sample: i16| -> Point {
+            let w_span = rect.w.saturating_sub(1);
+            let h_span = rect.h.saturating_sub(1);
+            let x = if n <= 1 || w_span == 0 {
+                rect.x.saturating_add((w_span / 2) as i32)
+            } else {
+                let num = (idx.min(n - 1) as u64).saturating_mul(u64::from(w_span));
+                let den = (n - 1) as u64;
+                rect.x.saturating_add((num / den) as i32)
+            };
+            let y = if h_span == 0 {
+                rect.y
+            } else if min >= max {
+                rect.y + (h_span / 2) as i32
+            } else {
+                let h_clamped = h_span.min(u16::MAX as u32);
+                let span = max.abs_diff(min) as u32;
+                let clamped = sample.clamp(min, max);
+                let diff = max.abs_diff(clamped) as u32;
+                let num = diff * h_clamped + span / 2;
+                rect.y + (num / span) as i32
+            };
+            Point::new(x, y)
+        };
+        if n == 1 {
+            let p = point(0, samples[0]);
+            return self.fill(Rect::new(p.x, p.y, 1, 1), color);
+        }
+        let mut prev = point(0, samples[0]);
+        for (i, &val) in samples.iter().enumerate().skip(1) {
+            let next = point(i, val);
+            self.line(prev, next, color, stroke, false)?;
+            prev = next;
         }
         Ok(())
     }
@@ -5287,6 +5372,14 @@ fn paint_content_icon(
         out,
     )? == PaintOverride::Default
     {
+        #[cfg(feature = "part-painters")]
+        if ctx.node.props.icon == IconKind::Custom
+            && let Some(icon_painter) = ctx.part.icon_painter()
+        {
+            let local = Rect::new(0, 0, rect.w, rect.h);
+            let mut canvas = ctx.canvas(rect, clip, out.reborrow());
+            return (icon_painter.0)(local, color, &mut canvas);
+        }
         out.push(PaintCmd::Icon {
             rect,
             clip,

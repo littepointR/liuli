@@ -314,7 +314,19 @@ impl<F: TextMeasurer> Journal<'_, F> {
 impl<F: TextMeasurer> Properties for Journal<'_, F> {
     #[cfg(all(feature = "output-routing", liuli_output_samples))]
     fn samples(&mut self, key: Key, copy: &dyn Fn(&mut [i16]) -> usize) -> Result<(), BuildError> {
-        let Some(slot) = self.slot(key, NodeKind::Sparkline)? else {
+        self.samples_for(key, NodeKind::Sparkline, copy)
+    }
+    #[cfg(all(feature = "output-routing", liuli_output_samples))]
+    fn samples_for(
+        &mut self,
+        key: Key,
+        kind: NodeKind,
+        copy: &dyn Fn(&mut [i16]) -> usize,
+    ) -> Result<(), BuildError> {
+        if !matches!(kind, NodeKind::Sparkline | NodeKind::Custom) {
+            return Err(BuildError::InvalidKind);
+        }
+        let Some(slot) = self.slot(key, kind)? else {
             return Ok(());
         };
         let series = usize::from(self.tree.nodes[slot].props.series);

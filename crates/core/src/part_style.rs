@@ -454,6 +454,23 @@ pub struct PartMetrics {
     pub track_thickness: Option<u8>,
 }
 
+/// Custom icon renderer invoked for [`IconKind::Custom`](crate::view::IconKind::Custom) slots.
+#[cfg(feature = "part-painters")]
+#[derive(Copy, Clone, Debug)]
+pub struct IconPainter(
+    pub fn(Rect, Rgb565, &mut crate::paint::WidgetCanvas<'_>) -> Result<(), BuildError>,
+);
+
+#[cfg(feature = "part-painters")]
+impl PartialEq for IconPainter {
+    fn eq(&self, rhs: &Self) -> bool {
+        (self.0 as usize) == (rhs.0 as usize)
+    }
+}
+
+#[cfg(feature = "part-painters")]
+impl Eq for IconPainter {}
+
 /// Sparse per-part and per-state style overrides stored in static scene tables.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct WidgetPartStyle {
@@ -462,6 +479,8 @@ pub struct WidgetPartStyle {
     pub(crate) animation_tail: bool,
     #[cfg(feature = "part-painters")]
     painter: Option<&'static crate::paint::PartPainter>,
+    #[cfg(feature = "part-painters")]
+    icon_painter: Option<IconPainter>,
     #[cfg(feature = "part-painters")]
     behavior: Option<&'static WidgetBehavior>,
     pub track_color: Rgb565,
@@ -536,6 +555,8 @@ impl WidgetPartStyle {
         animation_tail: false,
         #[cfg(feature = "part-painters")]
         painter: None,
+        #[cfg(feature = "part-painters")]
+        icon_painter: None,
         #[cfg(feature = "part-painters")]
         behavior: None,
         track_color: Rgb565::new(0, 0, 0),
@@ -815,6 +836,19 @@ impl WidgetPartStyle {
 
     #[cfg(feature = "part-painters")]
     #[inline]
+    pub const fn with_icon_painter(mut self, icon_painter: IconPainter) -> Self {
+        self.icon_painter = Some(icon_painter);
+        self
+    }
+
+    #[cfg(feature = "part-painters")]
+    #[inline]
+    pub(crate) const fn icon_painter(&self) -> Option<IconPainter> {
+        self.icon_painter
+    }
+
+    #[cfg(feature = "part-painters")]
+    #[inline]
     pub const fn with_behavior(mut self, behavior: Option<&'static WidgetBehavior>) -> Self {
         self.present |= HAS_BEHAVIOR;
         self.behavior = behavior;
@@ -829,6 +863,10 @@ impl WidgetPartStyle {
 
     pub const fn is_empty(&self) -> bool {
         if self.icon_min_width != 0 {
+            return false;
+        }
+        #[cfg(feature = "part-painters")]
+        if self.icon_painter.is_some() {
             return false;
         }
         #[cfg(feature = "surfaces")]
@@ -1311,8 +1349,16 @@ impl WidgetPartStyle {
         if over.icon_min_width != 0 {
             self.icon_min_width = over.icon_min_width;
         }
-        if p == 0 && morph == 0 {
+        #[cfg(feature = "part-painters")]
+        let has_icon_painter = over.icon_painter.is_some();
+        #[cfg(not(feature = "part-painters"))]
+        let has_icon_painter = false;
+        if p == 0 && morph == 0 && !has_icon_painter {
             return self;
+        }
+        #[cfg(feature = "part-painters")]
+        if let Some(ip) = over.icon_painter {
+            self.icon_painter = Some(ip);
         }
         self.present |= p;
         #[cfg(feature = "surfaces")]

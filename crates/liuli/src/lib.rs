@@ -100,7 +100,7 @@ pub mod prelude {
         PaintState, SceneResources, SliceSceneResources, TextId, WidgetCanvas,
     };
     #[cfg(feature = "part-painters")]
-    pub use liuli_core::paint::{PaintPart, PartPainter};
+    pub use liuli_core::paint::{IconPainter, PaintPart, PartPainter};
     pub use liuli_core::part_style::WidgetBehavior;
     pub use liuli_core::part_style::{
         AnchorPlacement, AnchorSpec, AspectRatio, IconPosition, IndicatorLayout, IndicatorMotion,

@@ -4609,7 +4609,20 @@ struct MountedProperty<'b, 'a> {
 
 #[cfg(feature = "output-routing")]
 impl crate::scene::Properties for MountedProperty<'_, '_> {
-    fn samples(&mut self, _: Key, copy: &dyn Fn(&mut [i16]) -> usize) -> Result<(), BuildError> {
+    fn samples(&mut self, key: Key, copy: &dyn Fn(&mut [i16]) -> usize) -> Result<(), BuildError> {
+        self.samples_for(key, NodeKind::Sparkline, copy)
+    }
+    fn samples_for(
+        &mut self,
+        _: Key,
+        kind: NodeKind,
+        copy: &dyn Fn(&mut [i16]) -> usize,
+    ) -> Result<(), BuildError> {
+        if !matches!(kind, NodeKind::Sparkline | NodeKind::Custom)
+            || self.builder.draft.nodes[self.slot].kind != kind
+        {
+            return Err(BuildError::InvalidKind);
+        }
         self.builder.record_property(self.slot);
         let series = self.builder.pools.sparklines.push_slice(&[])?;
         let entry = &mut self.builder.pools.sparklines.slots[usize::from(series)];

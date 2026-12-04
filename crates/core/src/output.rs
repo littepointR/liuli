@@ -629,6 +629,7 @@ fixed_range_operations! {
     fn text(value: core::fmt::Arguments<'_>);
     fn text_for(kind: NodeKind, value: core::fmt::Arguments<'_>);
     fn samples(copy: &dyn Fn(&mut [i16]) -> usize);
+    fn samples_for(kind: NodeKind, copy: &dyn Fn(&mut [i16]) -> usize);
     fn slider(value: i16);
     fn progress(value: i16);
     fn toggle(checked: bool);
@@ -789,12 +790,34 @@ impl Output {
     }
     /// A retained sample series. Painting references the existing resource slot.
     pub const fn samples<const N: usize>(source: Source<crate::view::SampleRing<N>>) -> Self {
-        Self::single(source, NodeKind::Sparkline, |mask, inputs, key, mut out| {
+        Self::samples_for(NodeKind::Sparkline, source)
+    }
+    /// A retained sample series routed to `kind` (`NodeKind::Sparkline` or `NodeKind::Custom`).
+    pub const fn samples_for<const N: usize>(
+        kind: NodeKind,
+        source: Source<crate::view::SampleRing<N>>,
+    ) -> Self {
+        fn emit<const N: usize, const CUSTOM: bool>(
+            mask: u32,
+            inputs: OutputInputs<'_>,
+            key: Key,
+            mut out: FixedRangeOutput<'_>,
+        ) -> Result<(), BuildError> {
+            let kind = if CUSTOM {
+                NodeKind::Custom
+            } else {
+                NodeKind::Sparkline
+            };
             let samples = inputs.borrow(Source::<crate::view::SampleRing<N>>::new(
                 mask.trailing_zeros() as u8,
             ))?;
-            out.samples(key, &|slot| samples.copy_ordered(slot))
-        })
+            out.samples_for(key, kind, &|slot| samples.copy_ordered(slot))
+        }
+        match kind {
+            NodeKind::Sparkline => Self::single(source, kind, emit::<N, false>),
+            NodeKind::Custom => Self::single(source, kind, emit::<N, true>),
+            _ => panic!("samples_for requires NodeKind::Sparkline or NodeKind::Custom"),
+        }
     }
     pub const fn slider(source: Source<i16>) -> Self {
         Self::single(source, NodeKind::Slider, |mask, inputs, key, mut out| {
@@ -921,7 +944,7 @@ impl Output {
         matches!(self.leaf().style().role, Role::Property)
             && matches!(
                 self.leaf().style().kind,
-                NodeKind::Label | NodeKind::Sparkline
+                NodeKind::Label | NodeKind::Sparkline | NodeKind::Custom
             )
     }
 
@@ -976,6 +999,10 @@ macro_rules! output {
         $crate::output!(@bind node_text, $kind, __inputs, [], [], [$($inputs)*,], [$($fmt)+])
     };
     (@emit node_text,$kind:expr,$out:ident,$key:ident,$($args:tt)+) => { $out.text_for($key,$kind,format_args!($($args)+)) };
+    (samples($kind:expr), [$($inputs:tt)*], $($expr:tt)+) => {
+        $crate::output!(@bind samples_for, $kind, __inputs, [], [], [$($inputs)*,], [$($expr)+])
+    };
+    (@emit samples_for,$kind:expr,$out:ident,$key:ident,$copy:expr) => { $out.samples_for($key, $kind, &$copy) };
     (reading($kind:expr), [$($inputs:tt)*], $v:expr, $($fmt:tt)+) => {
         $crate::output!(widget($kind), [$($inputs)*], $crate::output::LeafUpdate::new().value($v).text(format_args!($($fmt)+)))
     };

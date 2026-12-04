@@ -1364,7 +1364,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                                     .is_empty()
                         })
                 });
-                if (custom(slot, n) && !program.uses_behavior())
+                if (custom(slot, n)
+                    && !program.uses_behavior()
+                    && !(program.repaint_uses_no_span()
+                        && matches!(n.kind, NodeKind::Sparkline | NodeKind::Custom)))
                     || (liuli_core::capacity::MAX_ANIMATIONS != 0
                         && tree.motion_nodes.get(slot)
                         && !n.has_value_motion())

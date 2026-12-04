@@ -759,7 +759,7 @@ fn reconcile_prepare<M: TextMeasurer>(
             }
         }
 
-        let sparkline_changed = node.kind == NodeKind::Sparkline
+        let sparkline_changed = matches!(node.kind, NodeKind::Sparkline | NodeKind::Custom)
             && active.sparklines.slice(op.series) != candidate.sparklines.slice(np.series);
 
         let timing_changed = old.motion_ms != node.motion_ms

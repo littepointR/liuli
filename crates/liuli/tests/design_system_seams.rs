@@ -1974,3 +1974,130 @@ fn modal_with_isolating_layer_dims_pixels_outside_modal_bounds() {
         "modal fullscreen scrim must dim pixels outside isolating modal layer"
     );
 }
+
+#[test]
+fn custom_icon_painter_renders_inside_button_slot_alongside_builtin_icons() {
+    fn paint_custom_diamond(
+        bounds: Rect,
+        color: Rgb565,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        let inset = bounds.inset(2, 2, 2, 2);
+        canvas.fill(inset, color)
+    }
+
+    struct IconApp;
+    impl App for IconApp {
+        type Model = ();
+        type ViewState = ();
+        type Msg = ();
+
+        fn view(_: &()) -> impl Scene {
+            let custom_parts = WidgetPartStyle::new()
+                .with_icon_size(14)
+                .with_icon_gap(4)
+                .with_icon_color(Rgb565::new(0, 63, 0))
+                .with_icon_painter(IconPainter(paint_custom_diamond));
+            layout(
+                Key(1),
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(Rgb565::new(0, 0, 0)),
+                move |ui| {
+                    ui.column(
+                        Key(2),
+                        Props::new()
+                            .size(Length::Fill(1), Length::Fill(1))
+                            .padding(EdgeInsets::all(4))
+                            .gap(4),
+                        move |col| {
+                            col.button(
+                                Key(3),
+                                Props::new()
+                                    .size(Length::Px(100), Length::Px(28))
+                                    .bg(Rgb565::new(2, 4, 6))
+                                    .fg(Rgb565::new(31, 63, 31))
+                                    .icon(IconKind::Custom)
+                                    .with_parts(custom_parts)
+                                    .text(TextRef::Static("Go")),
+                            )?;
+                            col.button(
+                                Key(4),
+                                Props::new()
+                                    .size(Length::Px(100), Length::Px(28))
+                                    .bg(Rgb565::new(2, 4, 6))
+                                    .fg(Rgb565::new(31, 63, 31))
+                                    .icon(IconKind::Plus)
+                                    .with_parts(
+                                        WidgetPartStyle::new()
+                                            .with_icon_color(Rgb565::new(31, 0, 0)),
+                                    )
+                                    .text(TextRef::Static("Add")),
+                            )
+                        },
+                    )
+                },
+            )
+        }
+
+        fn update(_: &mut (), _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+
+        fn on_action(_: &(), _: UiAction) -> Option<()> {
+            None
+        }
+    }
+
+    let font = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+    let mut storage = Storage::new();
+    let mut engine = Engine::<IconApp>::new_in_place(
+        &mut storage,
+        (),
+        font,
+        Rect::new(0, 0, 120, 80),
+        InstantMs(0),
+    )
+    .unwrap();
+    let mut target = VecTarget::new(120, 80);
+    let mut scratch = vec![0u16; 120 * 16];
+    engine.present_sync(&mut target, &mut scratch).unwrap();
+
+    let b_custom = engine
+        .active_tree()
+        .node_by_key(Key(3))
+        .unwrap()
+        .layout_rect;
+    let green = liuli::core::geometry::rgb565_to_u16(Rgb565::new(0, 63, 0));
+    let mut green_pixels = 0usize;
+    for y in b_custom.y..b_custom.y + b_custom.h as i32 {
+        for x in b_custom.x..b_custom.x + b_custom.w as i32 {
+            if target.fb[y as usize * 120 + x as usize] == green {
+                green_pixels += 1;
+            }
+        }
+    }
+    assert_eq!(
+        green_pixels, 100,
+        "14x14 icon inset by 2px must render 10x10 = 100 custom icon pixels"
+    );
+
+    let b_plus = engine
+        .active_tree()
+        .node_by_key(Key(4))
+        .unwrap()
+        .layout_rect;
+    let red = liuli::core::geometry::rgb565_to_u16(Rgb565::new(31, 0, 0));
+    let mut red_pixels = 0usize;
+    for y in b_plus.y..b_plus.y + b_plus.h as i32 {
+        for x in b_plus.x..b_plus.x + b_plus.w as i32 {
+            if target.fb[y as usize * 120 + x as usize] == red {
+                red_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        red_pixels > 0,
+        "built-in IconKind::Plus button must continue rendering normally"
+    );
+}

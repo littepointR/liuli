@@ -257,6 +257,7 @@ fn main() {
     const KIND_SLIDER: u32 = 8;
     const KIND_PROGRESS_BAR: u32 = 10;
     const KIND_SPARKLINE: u32 = 11;
+    const KIND_CUSTOM: u32 = 12;
     const KIND_TAB: u32 = 18;
     writeln!(
         output,
@@ -267,6 +268,7 @@ fn main() {
             assert!(crate::view::NodeKind::Slider as u32 == {KIND_SLIDER});\n\
             assert!(crate::view::NodeKind::ProgressBar as u32 == {KIND_PROGRESS_BAR});\n\
             assert!(crate::view::NodeKind::Sparkline as u32 == {KIND_SPARKLINE});\n\
+            assert!(crate::view::NodeKind::Custom as u32 == {KIND_CUSTOM});\n\
             assert!(crate::view::NodeKind::Tab as u32 == {KIND_TAB});\n\
         }};"
     )
@@ -286,16 +288,11 @@ fn main() {
     let behavior = routes && widget_kinds != 0 || value_painter;
     let text = output_kinds & ((1 << KIND_LABEL) | (1 << KIND_BUTTON) | (1 << KIND_TAB)) != 0;
     let control = progress || toggle;
+    let samples = output_kinds & ((1 << KIND_SPARKLINE) | (1 << KIND_CUSTOM)) != 0;
     for (name, enabled) in [
         (
             "OUTPUT_ROUTES",
-            routes
-                && (text
-                    || slider
-                    || control
-                    || palette
-                    || behavior
-                    || output_kinds & (1 << KIND_SPARKLINE) != 0),
+            routes && (text || slider || control || palette || behavior || samples),
         ),
         ("FIXED_ROUTES", route_modes & 1 != 0),
         ("DYNAMIC_ROUTES", route_modes & 2 != 0),
@@ -309,10 +306,7 @@ fn main() {
             "OUTPUT_ANIMATION_TAIL",
             routes && widget_kinds != 0 && animation_tail && animations != 0,
         ),
-        (
-            "OUTPUT_SAMPLES",
-            routes && output_kinds & (1 << KIND_SPARKLINE) != 0,
-        ),
+        ("OUTPUT_SAMPLES", routes && samples),
         ("OUTPUT_CONTROL", routes && control),
         (
             "OUTPUT_TOGGLE_MOTION",
