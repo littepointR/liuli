@@ -77,9 +77,12 @@ impl International {
         }
     }
     pub fn resize(&mut self, size: Size) -> bool {
+        let pad_x = (TextField::DEFAULT_PAD_X.max(0) as u32).saturating_mul(2);
         self.name
             .set_size(
-                size.width.saturating_sub(16).clamp(1, u32::from(u16::MAX)) as u16,
+                size.width
+                    .saturating_sub(pad_x)
+                    .clamp(1, u32::from(u16::MAX)) as u16,
                 size.height.saturating_sub(4).clamp(1, u32::from(u16::MAX)) as u16,
             )
             .unwrap_or(false)
@@ -100,8 +103,12 @@ impl International {
             },
             p.border_width,
         )?;
-        self.name
-            .paint_at(c, Point::new(8, 2), p.fg, editing || c.has_input_focus())
+        self.name.paint_at(
+            c,
+            Point::new(TextField::DEFAULT_PAD_X, 2),
+            p.fg,
+            editing || c.has_input_focus(),
+        )
     }
 
     /// Preserve the public fixed-buffer representation used for inspection and SDK consumers.

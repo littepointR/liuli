@@ -517,20 +517,7 @@ fn contents(
 }
 
 pub(super) fn paint_image(m: &Model, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    let size = c.size();
-    let width = size.width.min(size.height * 240 / 136) * m.scale as u32 / 100;
-    let height = width * 136 / 240;
-    c.bitmap(
-        Rect::new(
-            ((size.width - width) / 2) as i32,
-            ((size.height - height) / 2) as i32,
-            width,
-            height,
-        ),
-        &studio::CASSETTE,
-        m.angle,
-        m.alpha as u8,
-    )
+    studio::paint_cassette(m, c, false)
 }
 
 #[cfg(feature = "enhanced")]

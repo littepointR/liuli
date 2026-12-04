@@ -519,16 +519,19 @@ pub fn paint(
     match key.0 {
         732 => {
             let s = canvas.size();
-            let w = s.width.min(s.height * 240 / 136) * model.gfx_scale as u32 / 100;
-            let h = w * 136 / 240;
-            canvas.bitmap(
+            let bmp = &crate::studio::CASSETTE;
+            let scale = model.gfx_scale.clamp(1, 200) as u32;
+            let w = (s.width.min(u32::from(bmp.width())) * scale / 100).max(1);
+            let h = (s.height.min(u32::from(bmp.height())) * scale / 100).max(1);
+            canvas.bitmap_fit(
                 Rect::new(
                     (s.width as i32 - w as i32) / 2 + model.gfx_pan.x,
                     (s.height as i32 - h as i32) / 2 + model.gfx_pan.y,
                     w,
                     h,
                 ),
-                &crate::studio::CASSETTE,
+                bmp,
+                liuli::core::bitmap::ImageFit::Contain,
                 model.gfx_angle,
                 15,
             )

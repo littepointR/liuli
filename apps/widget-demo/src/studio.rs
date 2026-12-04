@@ -71,23 +71,34 @@ pub(super) fn link(
     ui.button(page.route_key(), label, IconKind::None, v)
 }
 
-pub(super) fn paint_tape(m: &Model, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+pub(super) fn paint_cassette(
+    m: &Model,
+    c: &mut WidgetCanvas<'_>,
+    fill_bg: bool,
+) -> Result<(), BuildError> {
     let size = c.size();
-    let base = size.width.min(size.height * 240 / 136);
-    let width = (base * m.scale as u32 / 100).max(1);
-    let height = (width * 136 / 240).max(1);
-    c.fill(Rect::new(0, 0, size.width, size.height), rgb8(69, 120, 115))?;
-    c.bitmap(
+    if fill_bg {
+        c.fill(Rect::new(0, 0, size.width, size.height), rgb8(69, 120, 115))?;
+    }
+    let scale = m.scale.clamp(1, 100) as u32;
+    let w = (size.width.min(u32::from(CASSETTE.width())) * scale / 100).max(1);
+    let h = (size.height.min(u32::from(CASSETTE.height())) * scale / 100).max(1);
+    c.bitmap_fit(
         Rect::new(
-            ((size.width - width) / 2) as i32,
-            ((size.height - height) / 2) as i32,
-            width,
-            height,
+            ((size.width - w) / 2) as i32,
+            ((size.height - h) / 2) as i32,
+            w,
+            h,
         ),
         &CASSETTE,
+        liuli::core::bitmap::ImageFit::Contain,
         m.angle,
         m.alpha as u8,
     )
+}
+
+pub(super) fn paint_tape(m: &Model, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
+    paint_cassette(m, c, true)
 }
 pub(super) const ARTWORK: Output = output!(
     widget(NodeKind::Custom),

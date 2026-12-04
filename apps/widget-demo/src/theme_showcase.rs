@@ -406,25 +406,25 @@ impl ThemeShowcaseApp {
 
                         // Layer 1 (Modeless): bottom Snackbar banner.
                         if st.optional(snapshot.snackbar_open) {
-                            let sb_w = vw.saturating_sub(24).max(120);
-                            let sb_h = liuli_widgets::font_min_line_height(snapshot.font)
-                                .saturating_add(10)
-                                .max(36);
-                            let sb_y = (vh as i32 - 50 - i32::from(sb_h)).max(60) as i16;
                             st.overlay(
                                 KEY_SNACKBAR_OVERLAY,
                                 OverlayPolicy::Modeless,
-                                NodeProps {
-                                    width: Length::Px(sb_w),
-                                    height: Length::Px(u32::from(sb_h)),
-                                    ..NodeProps::new()
-                                },
+                                NodeProps::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Fill(1))
+                                    .stack_align(StackAlign::BottomCenter)
+                                    .padding(EdgeInsets {
+                                        top: 0,
+                                        right: 12,
+                                        bottom: 50,
+                                        left: 12,
+                                    }),
                                 |ov| {
                                     ov.row(
                                         KEY_SNACKBAR_BOX,
                                         NodeProps {
                                             width: Length::Fill(1),
-                                            height: Length::Fill(1),
+                                            height: Length::Content,
                                             padding: EdgeInsets::symmetric(10, 4),
                                             gap: 6,
                                             radius: 4,
@@ -439,6 +439,7 @@ impl ThemeShowcaseApp {
                                                 Key(87),
                                                 Props::new()
                                                     .width(Length::Fill(1))
+                                                    .height(Length::Content)
                                                     .text(TextRef::Static("Action saved"))
                                                     .fg(rgb8(255, 255, 255))
                                                     .font(snapshot.font),
@@ -447,9 +448,11 @@ impl ThemeShowcaseApp {
                                                 KEY_SNACKBAR_CLOSE,
                                                 Props::new()
                                                     .width(Length::Px(48))
-                                                    .height(Length::Px(u32::from(
-                                                        sb_h.saturating_sub(8).max(26),
-                                                    )))
+                                                    .height(Length::Content)
+                                                    .padding(EdgeInsets::symmetric(
+                                                        4,
+                                                        theme.density.pad_y,
+                                                    ))
                                                     .text(TextRef::Static("OK"))
                                                     .fg(if theme.is_monochrome() {
                                                         rgb8(255, 255, 255)
@@ -464,7 +467,6 @@ impl ThemeShowcaseApp {
                                     )
                                 },
                             )?;
-                            st.set_offset(KEY_SNACKBAR_OVERLAY, 12, sb_y)?;
                         }
 
                         // Layer 2 (Modeless): MD1 / MD2 Floating Action Button with snackbar dodge.
@@ -473,27 +475,25 @@ impl ThemeShowcaseApp {
                                 && snapshot.page == ShowcasePage::Overview;
                         if st.optional(show_fab) {
                             let is_md2 = snapshot.system == DesignSystem::Md2;
-                            let fab_x = if is_md2 {
-                                ((vw as i32 - 56) / 2).max(8) as i16
-                            } else if st.is_rtl() {
-                                16
-                            } else {
-                                (vw as i32 - 72).max(8) as i16
-                            };
-                            let base_y = if is_md2 {
-                                (vh as i32 - 66).max(60)
-                            } else {
-                                (vh as i32 - 104).max(60)
-                            };
-                            let dodge = if snapshot.snackbar_open { 44 } else { 0 };
-                            let fab_y = (base_y - dodge).max(40) as i16;
-
+                            let bottom = if is_md2 { 10 } else { 48 }
+                                + if snapshot.snackbar_open { 44 } else { 0 };
                             st.overlay(
                                 KEY_FAB_OVERLAY,
                                 OverlayPolicy::Modeless,
                                 NodeProps {
-                                    width: Length::Px(56),
-                                    height: Length::Px(56),
+                                    width: Length::Fill(1),
+                                    height: Length::Fill(1),
+                                    stack_align: if is_md2 {
+                                        StackAlign::BottomCenter
+                                    } else {
+                                        StackAlign::BottomEnd
+                                    },
+                                    padding: EdgeInsets {
+                                        top: 0,
+                                        right: if is_md2 { 0 } else { 16 },
+                                        bottom,
+                                        left: if is_md2 { 0 } else { 16 },
+                                    },
                                     ..NodeProps::new()
                                 },
                                 |ov| {
@@ -508,7 +508,6 @@ impl ThemeShowcaseApp {
                                     ov.style_parts(KEY_FAB, md1::raised_button_parts())
                                 },
                             )?;
-                            st.set_offset(KEY_FAB_OVERLAY, fab_x, fab_y)?;
                         }
 
                         // Layer 3 (Modal LightDismiss): bottom/center sheet card.
@@ -737,20 +736,17 @@ fn build_header(
         _ => theme.text,
     };
     let mono_mode = model.system == DesignSystem::Mono;
-    let wide_btn_h = if wide {
-        26u16.max(liuli_widgets::font_min_line_height(model.font).saturating_add(6))
-    } else if mono_mode {
-        22
+    let btn_h = if wide {
+        theme.control().height
     } else {
-        26
+        Length::Px(if mono_mode { 22 } else { 26 })
     };
-    let hdr_h = wide_btn_h.saturating_add(if mono_mode { 6 } else { 8 });
     let btn_ink = theme.interaction.ink_color.unwrap_or(theme.text);
     shell.row(
         KEY_HEADER,
         NodeProps {
             width: Length::Fill(1),
-            height: Length::Px(u32::from(hdr_h)),
+            height: Length::Content,
             padding: EdgeInsets::symmetric(4, if mono_mode { 2 } else { 3 }),
             gap: if wide { 6 } else { 2 },
             bg: Some(hdr_bg),
@@ -772,7 +768,7 @@ fn build_header(
                     NodeKind::Button,
                     NodeProps {
                         width: bw,
-                        height: Length::Px(u32::from(wide_btn_h)),
+                        height: btn_h,
                         padding: EdgeInsets::symmetric(if wide { 6 } else { 2 }, 2),
                         radius: theme.shape.radius_sm,
                         bg: Some(if sel { theme.accent } else { theme.surface_alt }),
@@ -811,7 +807,7 @@ fn build_header(
                 NodeKind::Button,
                 NodeProps {
                     width: Length::Px(if wide { 56 } else { 24 }),
-                    height: Length::Px(u32::from(wide_btn_h)),
+                    height: btn_h,
                     padding: EdgeInsets::symmetric(if wide { 6 } else { 2 }, 2),
                     radius: theme.shape.radius_sm,
                     bg: Some(theme.surface),
@@ -847,15 +843,13 @@ fn build_sub_bar(
     shell: &mut Children<'_, '_>,
     model: &ShowcaseModel,
     theme: Theme,
-    vw: u16,
+    _vw: u16,
 ) -> Result<(), BuildError> {
-    let tab_h = 28u16.max(liuli_widgets::font_min_line_height(model.font).saturating_add(6));
-    let sub_h = tab_h.saturating_add(4);
     shell.row(
         KEY_SUB_BAR,
         NodeProps {
             width: Length::Fill(1),
-            height: Length::Px(u32::from(sub_h)),
+            height: Length::Content,
             padding: EdgeInsets::symmetric(6, 2),
             gap: 6,
             bg: Some(theme.surface),
@@ -863,16 +857,11 @@ fn build_sub_bar(
             ..NodeProps::new()
         },
         |row| {
-            let tab_w = vw.saturating_sub(if model.system == DesignSystem::Md3 {
-                72
-            } else {
-                12
-            });
             row.row(
                 Key(19),
                 NodeProps {
-                    width: Length::Px(u32::from(tab_w.max(120))),
-                    height: Length::Px(u32::from(tab_h)),
+                    width: Length::Fill(1),
+                    height: Length::Content,
                     ..NodeProps::new()
                 },
                 |wrap| {
@@ -899,7 +888,7 @@ fn build_sub_bar(
                     KEY_SEED_BTN,
                     Props::new()
                         .width(Length::Px(56))
-                        .height(Length::Px(u32::from(tab_h)))
+                        .height(theme.control().height)
                         .radius(12)
                         .fg(seed_fg)
                         .font(model.font)
@@ -985,7 +974,7 @@ fn build_side_rail(
 ) -> Result<(), BuildError> {
     let rail_is_acrylic =
         model.system == DesignSystem::Fluent && SurfaceStyle::has_layers_support();
-    let min_item_h = liuli_widgets::font_min_line_height(model.font).saturating_add(6);
+    let item_h = theme.control().height;
     let rail_bg = match model.system {
         DesignSystem::Md3 => {
             md3::Md3Scheme::from_seed(model.md3_seed(), model.variant).surface_container
@@ -1016,9 +1005,7 @@ fn build_side_rail(
                     NodeKind::Button,
                     NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(u32::from(
-                            if is_mono { 28 } else { 34 }.max(min_item_h),
-                        )),
+                        height: item_h,
                         padding: EdgeInsets::symmetric(10, if is_mono { 2 } else { 4 }),
                         radius: theme.shape.radius_md,
                         bg: if is_mono {
@@ -1119,11 +1106,10 @@ fn build_overview_page(
                     } else {
                         WidgetPartStyle::ZERO
                     };
-                    let min_btn_h =
-                        liuli_widgets::font_min_line_height(model.font).saturating_add(6);
+                    let btn_h = theme.control().height;
                     let mut p_props = NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(u32::from(if is_mono { 28 } else { 38 }.max(min_btn_h))),
+                        height: btn_h,
                         radius: theme.shape.radius_md,
                         smooth_corners: theme.shape.smooth_corners,
                         bg: Some(theme.accent),
@@ -1158,7 +1144,7 @@ fn build_overview_page(
 
                     let mut s_props = NodeProps {
                         width: Length::Fill(1),
-                        height: Length::Px(u32::from(if is_mono { 28 } else { 38 }.max(min_btn_h))),
+                        height: btn_h,
                         radius: if model.system == DesignSystem::Md3 {
                             12
                         } else {
@@ -1255,8 +1241,6 @@ fn build_overview_page(
         DesignSystem::Md3 => {}
     }
 
-    let ctrl_btn_h =
-        u32::from(34u16.max(liuli_widgets::font_min_line_height(model.font).saturating_add(10)));
     sc.row(
         KEY_CTRL_ROW,
         NodeProps {
@@ -1270,7 +1254,6 @@ fn build_overview_page(
                 theme
                     .secondary_button()
                     .width(Length::Fill(1))
-                    .height(Length::Px(ctrl_btn_h))
                     .text(TextRef::Static("Open Sheet")),
             )?;
             row.button(
@@ -1278,7 +1261,6 @@ fn build_overview_page(
                 theme
                     .secondary_button()
                     .width(Length::Fill(1))
-                    .height(Length::Px(ctrl_btn_h))
                     .text(TextRef::Static("Swipe Detail")),
             )?;
             row.button(
@@ -1286,7 +1268,6 @@ fn build_overview_page(
                 theme
                     .secondary_button()
                     .width(Length::Fill(1))
-                    .height(Length::Px(ctrl_btn_h))
                     .text(TextRef::Static("Snack")),
             )
         },
@@ -1331,10 +1312,7 @@ fn build_forms_page(
         |row| {
             let mut toggle = theme.toggle(false);
             if model.system != DesignSystem::Mono {
-                let min_tgl_h = liuli_widgets::font_min_line_height(model.font).saturating_add(6);
-                toggle = toggle
-                    .width(Length::Px(56))
-                    .height(Length::Px(u32::from(30u16.max(min_tgl_h))));
+                toggle = toggle.width(Length::Px(u32::from(theme.density.toggle_width)));
             }
             let output = if toggle.parts.has_painter() {
                 &PAINTED_TOGGLE
@@ -1342,17 +1320,9 @@ fn build_forms_page(
                 &TOGGLE
             };
             row.output(KEY_TOGGLE, toggle, values, output)?;
-            let min_chip_h = liuli_widgets::font_min_line_height(model.font).saturating_add(6);
             let chip_props = NodeProps {
                 width: Length::Fill(1),
-                height: Length::Px(u32::from(
-                    if model.system == DesignSystem::Mono {
-                        24
-                    } else {
-                        32
-                    }
-                    .max(min_chip_h),
-                )),
+                height: theme.control().height,
                 radius: if model.system == DesignSystem::Md3 {
                     10
                 } else {
@@ -1409,7 +1379,6 @@ fn build_detail_page(
             KEY_DETAIL_EXIT_BACK_BTN,
         )
     };
-    let min_h = liuli_widgets::font_min_line_height(model.font).saturating_add(10);
     let container_props = NodeProps {
         width: Length::Fill(1),
         height: Length::Fill(1),
@@ -1430,7 +1399,7 @@ fn build_detail_page(
             inner_key,
             Props::new()
                 .width(Length::Px(148))
-                .height(Length::Px(u32::from(38u16.max(min_h))))
+                .height(theme.control().height)
                 .radius(theme.shape.radius_md)
                 .smooth_corners(theme.shape.smooth_corners)
                 .fg(theme.on_accent)
@@ -1446,7 +1415,6 @@ fn build_detail_page(
             theme
                 .secondary_button()
                 .width(Length::Px(120))
-                .height(Length::Px(u32::from(34u16.max(min_h))))
                 .text(TextRef::Static("Back Overview"))
                 .enabled(interactive)
                 .focusable(interactive)
@@ -1479,14 +1447,11 @@ fn build_bottom_bar(
     } else {
         theme.text_muted
     };
-    let bar_h = liuli_widgets::font_min_line_height(model.font)
-        .saturating_add(10)
-        .max(40);
     shell.row(
         KEY_BOTTOM_BAR,
         NodeProps {
             width: Length::Fill(1),
-            height: Length::Px(u32::from(bar_h)),
+            height: Length::Px(u32::from(theme.density.control_height.max(40))),
             padding: EdgeInsets::symmetric(10, 4),
             bg: Some(bar_bg),
             align_cross: Align::Center,

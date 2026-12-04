@@ -211,10 +211,7 @@ impl Model {
         #[cfg(feature = "international")]
         if let Some(state) = &mut self.international {
             if key == PROFILE_NAME {
-                if ev.phase != PointerPhase::Down {
-                    return false;
-                }
-                let changed = state.name.place_caret_at_x(ev.local.x - 8);
+                let changed = state.name.on_pointer(ev);
                 state.sync(&mut self.name.editor);
                 return changed;
             }

@@ -2,9 +2,8 @@ use super::{DemoTheme, ShowcaseModel, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
     ButtonVariant, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, GaugeSpec, RichTextOptions,
-    TextSpan, Theme, ThresholdBand, gauge, paint_bar_chart, paint_donut_chart,
-    paint_rich_text_with, paint_status_grid, paint_telemetry_chart, paint_waveform, rgb8,
-    rich_text_with_input, spinner,
+    TextSpan, Theme, ThresholdBand, format_fixed_decimal, gauge, paint_bar_chart,
+    paint_donut_chart, paint_status_grid, paint_waveform, rgb8, rich_text_with_input, spinner,
 };
 
 fn build_overview_spans<'a>(
@@ -49,28 +48,6 @@ fn build_overview_spans<'a>(
         .with_underline(true)
         .with_link(1),
     ]
-}
-
-pub fn rich_text_link(model: &mut ShowcaseModel, ev: PointerEvent) -> Option<u16> {
-    let theme = model.theme();
-    let mut buf = super::StackBuf::<24>::new();
-    let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}%", model.load));
-    let mut tbuf = super::StackBuf::<24>::new();
-    let _ = core::fmt::Write::write_fmt(&mut tbuf, format_args!("{}C", model.temp));
-    let spans = build_overview_spans(
-        model.is_zh(),
-        model.viewport.width,
-        buf.as_str(),
-        tbuf.as_str(),
-        theme.on_accent,
-        theme.text,
-        theme.accent,
-    );
-    let opts = RichTextOptions::DEFAULT.with_max_lines(2, true);
-    let fonts = FontSet::new(model.body_font, super::SHOWCASE_SMALL_FONT);
-    model
-        .overview_link_press
-        .on_pointer(Some(&fonts), &spans, model.body_font(), opts, ev)
 }
 
 pub(super) const CURSOR: Output = output!(
@@ -370,21 +347,23 @@ pub fn paint(
     let mono = theme.is_monochrome();
     match key.0 {
         103 => {
-            let mut buf = super::StackBuf::<24>::new();
-            let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}%", model.load));
-            let mut tbuf = super::StackBuf::<24>::new();
-            let _ = core::fmt::Write::write_fmt(&mut tbuf, format_args!("{}C", model.temp));
+            let mut buf = [0u8; 24];
+            let load_str = format_fixed_decimal(&mut buf, i32::from(model.load), 0, "", "%");
+            let mut tbuf = [0u8; 24];
+            let temp_str = format_fixed_decimal(&mut tbuf, i32::from(model.temp), 0, "", "C");
             let spans = build_overview_spans(
                 zh,
                 model.viewport.width,
-                buf.as_str(),
-                tbuf.as_str(),
+                load_str,
+                temp_str,
                 theme.on_accent,
                 props.fg,
                 props.accent,
             );
             let opts = RichTextOptions::DEFAULT.with_max_lines(2, true);
-            paint_rich_text_with(&spans, opts, props, canvas)
+            model
+                .overview_rich_text
+                .paint_with(&spans, opts, props, canvas)
         }
         120 => {
             let s0 = ChartSeries {
@@ -401,7 +380,7 @@ pub fn paint(
                 .with_range(0, 100)
                 .with_x_labels(&["1", "4", "8"]);
             axis.y_ticks = 2;
-            paint_telemetry_chart(
+            model.overview_telemetry.paint_with_cursor(
                 &[s0, s1],
                 axis,
                 Some(
@@ -437,8 +416,8 @@ pub fn paint(
                 paint_bar_chart(&[s0, s1], 0, 100, props, canvas)
             }
             1 => {
-                let mut buf = super::StackBuf::<16>::new();
-                let _ = core::fmt::Write::write_fmt(&mut buf, format_args!("{}%", model.load));
+                let mut buf = [0u8; 16];
+                let load_str = format_fixed_decimal(&mut buf, i32::from(model.load), 0, "", "%");
                 let idle = (100 - model.load).max(10) as u16;
                 let slices = [
                     DonutSlice {
@@ -457,7 +436,7 @@ pub fn paint(
                         color: model.adapt_color(theme, rgb8(64, 214, 164)),
                     },
                 ];
-                paint_donut_chart(&slices, 58, buf.as_str(), props, canvas)
+                paint_donut_chart(&slices, 58, load_str, props, canvas)
             }
             2 => paint_waveform(&model.waveform, -100, 100, true, props, canvas),
             _ => paint_status_grid(

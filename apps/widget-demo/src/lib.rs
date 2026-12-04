@@ -210,13 +210,6 @@ impl Model {
         let field = {
             let mut f = pages::text_field(studio::palette(Theme::DARK));
             let _ = f.set_gamma(TextGamma::Perceptual);
-            let fw = if size.width >= 540 {
-                (size.width / 2).saturating_sub(28)
-            } else {
-                size.width.saturating_sub(24)
-            }
-            .clamp(120, 1600) as u16;
-            let _ = f.set_size(fw, 44);
             f
         };
         Self {
@@ -342,16 +335,8 @@ impl App for Catalog {
             changed = true;
         }
         #[cfg(feature = "enhanced")]
-        {
-            let fw = if next_landscape {
-                (r.w / 2).saturating_sub(28)
-            } else {
-                r.w.saturating_sub(24)
-            }
-            .clamp(120, 1600) as u16;
-            if m.field.style().width != fw && m.field.set_size(fw, 44) == Ok(true) {
-                changed = true;
-            }
+        if m.field.sync_layout(layout, Key(80)).unwrap_or(false) {
+            changed = true;
         }
         changed
     }
