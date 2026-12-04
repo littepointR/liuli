@@ -44,6 +44,7 @@ pub mod theme;
 pub mod tokens;
 pub mod transition;
 pub mod ui;
+mod wheel;
 
 use liuli::prelude::*;
 
@@ -118,7 +119,7 @@ pub use qrcode::{QrCode, QrEcc, paint_qr_code, qr_code};
 #[cfg(feature = "interactive-overlays")]
 pub use scroll_ext::{
     CollapsingHeader, HeightCache, OverscrollGlow, PullToRefresh, paint_overscroll_glow,
-    variable_virtual_list,
+    variable_virtual_list, variable_virtual_list_fill,
 };
 pub use style::{ButtonVariant, Compositor, Elevation, Material, ResolvedSurface, SurfaceSpec};
 pub use theme::{Style, Theme, ThemePreset, font_min_line_height};

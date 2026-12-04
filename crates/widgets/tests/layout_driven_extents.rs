@@ -13,10 +13,14 @@ fn app_fonts() -> FontSet<'static> {
     )
 }
 use liuli_widgets::{
-    BottomSheet, CalendarState, Control, DatePickerState, DialogKeys, DialogSpec,
-    DurationPickerState, MultiLineState, NavigationDrawer, OverlayPresence, PaintDispatch,
-    SpringCursor, SwipeDismiss, Theme, TimePickerState, dialog, dialog_with_presence, toast,
+    BottomSheet, ButtonVariant, CalendarState, Control, DatePickerState, DialogKeys, DialogSpec,
+    DurationPickerState, HeightCache, MultiLineState, NavigationDrawer, OverlayPresence,
+    PaintDispatch, RangeSliderState, RollerState, SpringCursor, SwipeDismiss, Theme,
+    TimePickerState, VirtualListState, calendar, color_temp_slider, date_picker, dialog,
+    dialog_with_presence, duration_picker, duration_picker_sized, range_slider, roller,
+    time_picker, toast, variable_virtual_list_fill,
 };
+use std::num::NonZeroU16;
 
 const KEY_ROOT: Key = Key(1);
 const KEY_LIST: Key = Key(2);
@@ -1140,4 +1144,333 @@ fn virtual_list_fill_adapts_window_to_parent_height_and_scrolls_smoothly() {
     assert_eq!(app_180.engine().model().list.offset, 180);
     let rows_after_wheel = materialized_rows(&app_180);
     assert_eq!(rows_after_wheel, vec![4, 5, 6, 7, 8, 9, 10]);
+}
+
+fn synthetic_lf4(ascent: i16, descent: u16) -> Vec<u8> {
+    let entries = [(' ', 8u16), ('0', 10), ('□', 10)];
+    let count = entries.len() as u16;
+    let fallback_idx = 2u16;
+    let table_offset = 24u32;
+    let bitmap_offset = 24u32 + u32::from(count) * 20;
+    let mut table = Vec::new();
+    let mut bitmaps = Vec::new();
+    for &(ch, adv) in &entries {
+        let off = bitmaps.len() as u32;
+        bitmaps.push(0xFF);
+        table.extend_from_slice(&(ch as u32).to_le_bytes());
+        table.extend_from_slice(&adv.to_le_bytes());
+        table.extend_from_slice(&0i16.to_le_bytes());
+        table.extend_from_slice(&ascent.to_le_bytes());
+        table.extend_from_slice(&1u16.to_le_bytes());
+        table.extend_from_slice(&1u16.to_le_bytes());
+        table.extend_from_slice(&0u16.to_le_bytes());
+        table.extend_from_slice(&off.to_le_bytes());
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(b"LLF4");
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&ascent.to_le_bytes());
+    out.extend_from_slice(&descent.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&fallback_idx.to_le_bytes());
+    out.extend_from_slice(&table_offset.to_le_bytes());
+    out.extend_from_slice(&bitmap_offset.to_le_bytes());
+    out.extend_from_slice(&table);
+    out.extend_from_slice(&bitmaps);
+    out
+}
+
+struct SelfMeasureApp;
+
+impl App for SelfMeasureApp {
+    type Model = FontId;
+    type ViewState = ();
+    type Msg = ();
+
+    const ADAPTIVE_LAYOUT: bool = true;
+
+    fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+        None
+    }
+
+    fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
+        Change::Unchanged
+    }
+
+    fn view(font: &Self::Model) -> impl Scene {
+        let theme = Theme::LIGHT.with_font(*font).with_control_height(0);
+        layout(
+            Key(500),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
+            move |ui| {
+                ui.column(
+                    Key(509),
+                    Props::new().size(Length::Fill(1), Length::Content).gap(4),
+                    move |col| {
+                        calendar(
+                            col,
+                            Key(501),
+                            CalendarState::default(),
+                            Length::Fill(1),
+                            0,
+                            theme,
+                        )?;
+                        date_picker(
+                            col,
+                            Key(502),
+                            DatePickerState::default(),
+                            Length::Fill(1),
+                            0,
+                            theme,
+                        )?;
+                        time_picker(
+                            col,
+                            Key(503),
+                            TimePickerState::default(),
+                            Length::Fill(1),
+                            0,
+                            theme,
+                        )?;
+                        duration_picker(
+                            col,
+                            Key(504),
+                            DurationPickerState::default(),
+                            Length::Fill(1),
+                            theme,
+                        )?;
+                        duration_picker_sized(
+                            col,
+                            Key(505),
+                            DurationPickerState::default(),
+                            Length::Fill(1),
+                            0,
+                            theme,
+                        )?;
+                        roller(
+                            col,
+                            Key(506),
+                            Length::Fill(1),
+                            0,
+                            RollerState::new(&["A", "B", "C"], 1, true),
+                            theme,
+                        )?;
+                        range_slider(
+                            col,
+                            Key(507),
+                            RangeSliderState::default(),
+                            Length::Fill(1),
+                            theme,
+                        )?;
+                        color_temp_slider(col, Key(508), 4000, 2700, 6500, theme)?;
+                        Ok(())
+                    },
+                )
+            },
+        )
+    }
+}
+
+fn measure_controls_for(font: FontId) -> [u32; 8] {
+    let display_bytes = synthetic_lf4(28, 6);
+    let fonts = app_fonts().with_slot(
+        FontId::Display28,
+        Lf4Font::from_bytes(&display_bytes).expect("display28"),
+    );
+    let mut storage = Box::new(Storage::new());
+    let session = AppSession::<SelfMeasureApp>::with_profile(
+        &mut storage,
+        font,
+        fonts,
+        Size::new(320, 1200),
+        InstantMs(0),
+        InputProfile::HYBRID,
+        true,
+    )
+    .expect("session");
+    let tree = session.engine().active_tree();
+    [501u32, 502, 503, 504, 505, 506, 507, 508]
+        .map(|id| tree.node_by_key(Key(id)).expect("node").layout_rect.h)
+}
+
+#[test]
+fn self_measured_controls_scale_across_small12_and_display28() {
+    let small = measure_controls_for(FontId::Small12);
+    let display = measure_controls_for(FontId::Display28);
+    let names = [
+        "calendar",
+        "date_picker",
+        "time_picker",
+        "duration_picker",
+        "duration_picker_sized",
+        "roller",
+        "range_slider",
+        "color_temp_slider",
+    ];
+    for i in 0..small.len() {
+        assert!(
+            small[i] > 0,
+            "{} must self-measure to non-zero height at Small12, got {}",
+            names[i],
+            small[i]
+        );
+        assert!(
+            display[i] > small[i],
+            "{} must scale up from Small12 ({}) to Display28 ({})",
+            names[i],
+            small[i],
+            display[i]
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+struct VarVModel {
+    parent_h: u32,
+    list: VirtualListState,
+    heights: HeightCache<24>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum VarVMsg {
+    Scroll(i32),
+    SetParentHeight(u32),
+}
+
+struct VarVApp;
+
+impl App for VarVApp {
+    type Model = VarVModel;
+    type ViewState = ();
+    type Msg = VarVMsg;
+
+    const ADAPTIVE_LAYOUT: bool = true;
+
+    fn resolve_layout(m: &mut Self::Model, layout: &mut LayoutContext<'_>) -> bool {
+        m.list.sync_layout(layout, Key(601))
+    }
+
+    fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+        None
+    }
+
+    fn on_scroll(_: &Self::Model, key: Key, offset: i32) -> Option<Self::Msg> {
+        (key == Key(601)).then_some(VarVMsg::Scroll(offset))
+    }
+
+    fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+        match msg {
+            VarVMsg::Scroll(off) => {
+                if m.list.on_scroll(off) {
+                    Change::View
+                } else {
+                    Change::Unchanged
+                }
+            }
+            VarVMsg::SetParentHeight(h) => {
+                m.parent_h = h;
+                Change::View
+            }
+        }
+    }
+
+    fn view(m: &Self::Model) -> impl Scene {
+        let parent_h = m.parent_h;
+        let list_state = m.list;
+        let heights = m.heights;
+        layout(
+            Key(600),
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Theme::LIGHT.background),
+            move |ui| {
+                ui.column(
+                    Key(604),
+                    Props::new().size(Length::Fill(1), Length::Px(parent_h)),
+                    move |col| {
+                        variable_virtual_list_fill(
+                            col,
+                            [Key(601), Key(602), Key(603)],
+                            24,
+                            &heights,
+                            &list_state,
+                            ScrollPolicy::FREE,
+                            |row_ui, idx, h| {
+                                let props = Theme::LIGHT
+                                    .button(ButtonVariant::Ghost)
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(u32::from(h)))
+                                    .text(TextRef::Static("Row"));
+                                row_ui.button(Key(610 + idx), props)
+                            },
+                        )
+                    },
+                )
+            },
+        )
+    }
+}
+
+fn var_materialized_rows(session: &AppSession<'_, '_, VarVApp>) -> Vec<u32> {
+    (0..24u32)
+        .filter(|i| {
+            session
+                .engine()
+                .active_tree()
+                .node_by_key(Key(610 + *i))
+                .is_some()
+        })
+        .collect()
+}
+
+#[test]
+fn variable_virtual_list_fill_adapts_window_to_parent_height() {
+    let mut heights = HeightCache::<24>::new(NonZeroU16::new(32).unwrap());
+    for i in 0..24u32 {
+        heights.set_height(i as usize, 24 + ((i % 4) as u16) * 12);
+    }
+    let mut storage = Box::new(Storage::new());
+    let mut app = AppSession::<VarVApp>::with_profile(
+        &mut storage,
+        VarVModel {
+            parent_h: 120,
+            list: VirtualListState::new(),
+            heights,
+        },
+        app_fonts(),
+        Size::new(320, 480),
+        InstantMs(0),
+        InputProfile::HYBRID,
+        true,
+    )
+    .expect("session");
+    assert_eq!(app.engine().model().list.viewport_height(), 120);
+    let rows_120 = var_materialized_rows(&app);
+    assert!(!rows_120.is_empty() && rows_120.len() <= 6);
+
+    app.message(InstantMs(16), VarVMsg::SetParentHeight(360), true)
+        .unwrap();
+    assert_eq!(app.engine().model().list.viewport_height(), 360);
+    let rows_360 = var_materialized_rows(&app);
+    assert!(rows_360.len() > rows_120.len());
+
+    let rect = app
+        .engine()
+        .active_tree()
+        .node_by_key(Key(601))
+        .unwrap()
+        .visible_rect;
+    let mid = Point::new(rect.x + rect.w as i32 / 2, rect.y + rect.h as i32 / 2);
+    app.step(
+        InstantMs(32),
+        Some(RawInput::PointerWheel {
+            pos: mid,
+            delta: Point::new(0, 200),
+        }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(app.engine().model().list.offset, 200);
+    let rows_scrolled = var_materialized_rows(&app);
+    assert!(rows_scrolled[0] > 0);
 }

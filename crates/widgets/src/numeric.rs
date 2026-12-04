@@ -1,3 +1,4 @@
+use liuli::core::layout::{TextMeasurer, intrinsic_text_height};
 use liuli::prelude::*;
 
 use crate::Theme;
@@ -1693,23 +1694,12 @@ impl RangeSliderState {
         if size.width <= 12 || self.min >= self.max {
             return false;
         }
-        let pad = 8i32;
-        let track_w = (size.width as i32 - pad * 2).max(1);
-        let (min, max, step, rtl) = (self.min, self.max, self.step, self.rtl || event.rtl);
-        let span = (i32::from(max) - i32::from(min)) as u32;
-        let track_wu = track_w as u32;
-        let val_from_x = |lx: i32| -> i16 {
-            liuli::core::input::map_linear_x_value(lx, size.width, pad as u32, min, max, step, rtl)
-        };
-        let x_of = |v: i16| -> i32 {
-            let rel = (i32::from(v.clamp(min, max)) - i32::from(min)) as u32;
-            let px = ((rel * track_wu.min(u16::MAX as u32)) / span) as i32;
-            if rtl { pad + track_w - px } else { pad + px }
-        };
-
+        let rtl = self.rtl || event.rtl;
+        let parts = RangeSliderParts::from_state(self);
         let select_and_move = |this: &mut Self, lx: i32| -> bool {
-            let x_lo = x_of(this.low);
-            let x_hi = x_of(this.high);
+            let parts = RangeSliderParts::from_state(this);
+            let x_lo = parts.x_of(size, rtl, this.low);
+            let x_hi = parts.x_of(size, rtl, this.high);
             let d_lo = (lx - x_lo).abs();
             let d_hi = (lx - x_hi).abs();
             this.active_thumb = if d_lo == d_hi {
@@ -1719,7 +1709,7 @@ impl RangeSliderState {
             } else {
                 1
             };
-            let v = val_from_x(lx);
+            let v = parts.value_from_x(size, rtl, lx);
             let _ = if this.active_thumb == 0 {
                 this.set_low(v)
             } else {
@@ -1735,7 +1725,7 @@ impl RangeSliderState {
                 select_and_move(self, event.local.x)
             }
             PointerPhase::Move => {
-                let v = val_from_x(event.local.x);
+                let v = parts.value_from_x(size, rtl, event.local.x);
                 if self.low == self.high {
                     if v < self.low {
                         self.active_thumb = 0;
@@ -1765,6 +1755,127 @@ impl RangeSliderState {
     }
 }
 
+/// Shared [`WidgetParts`] geometry for [`RangeSliderState`] hit-testing and [`paint_range_slider`].
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+struct RangeSliderParts {
+    min: i16,
+    max: i16,
+    step: i16,
+    low: i16,
+    high: i16,
+    pad_x: u16,
+}
+
+impl RangeSliderParts {
+    const TRACK: PartId = PartId(0);
+    const SELECTED: PartId = PartId(1);
+    const LOW_THUMB: PartId = PartId(2);
+    const HIGH_THUMB: PartId = PartId(3);
+    const DEFAULT_PAD_X: u16 = 8;
+
+    #[inline]
+    const fn from_state(state: &RangeSliderState) -> Self {
+        Self {
+            min: state.min,
+            max: state.max,
+            step: state.step,
+            low: state.low,
+            high: state.high,
+            pad_x: Self::DEFAULT_PAD_X,
+        }
+    }
+
+    #[inline]
+    fn track_w(&self, width: u32) -> i32 {
+        (width as i32 - i32::from(self.pad_x) * 2).max(1)
+    }
+
+    #[inline]
+    fn x_of(&self, size: Size, rtl: bool, v: i16) -> i32 {
+        let pad = i32::from(self.pad_x);
+        let track_w = self.track_w(size.width);
+        let span = (i32::from(self.max) - i32::from(self.min)).max(1) as u32;
+        let rel = (i32::from(v.clamp(self.min, self.max)) - i32::from(self.min)) as u32;
+        let px = ((rel * (track_w as u32).min(u16::MAX as u32)) / span) as i32;
+        if rtl { pad + track_w - px } else { pad + px }
+    }
+
+    #[inline]
+    fn value_from_x(&self, size: Size, rtl: bool, lx: i32) -> i16 {
+        liuli::core::input::map_linear_x_value(
+            lx,
+            size.width,
+            u32::from(self.pad_x),
+            self.min,
+            self.max,
+            self.step,
+            rtl,
+        )
+    }
+
+    #[inline]
+    fn thumb_radius(height: u32) -> u16 {
+        ((height / 2).saturating_sub(2)).clamp(4, 8) as u16
+    }
+}
+
+impl WidgetParts for RangeSliderParts {
+    fn resolve_parts(&self, size: Size, rtl: bool, out: &mut PartSlots<'_>) {
+        let pad = i32::from(self.pad_x);
+        let track_w = self.track_w(size.width) as u32;
+        let track_h = (size.height / 5).clamp(4, 8);
+        let cy = (size.height / 2) as i32;
+        let ty = cy - (track_h / 2) as i32;
+        let _ = out.push(Self::TRACK, Rect::new(pad, ty, track_w, track_h));
+
+        let lx = self.x_of(size, rtl, self.low);
+        let hx = self.x_of(size, rtl, self.high);
+        let (sel_x, sel_w) = if rtl {
+            let rx = hx.min(lx);
+            (rx, ((lx - hx).max(0) as u32).max(2))
+        } else {
+            let rx = hx.max(lx);
+            (lx, ((rx - lx) as u32).max(2))
+        };
+        let _ = out.push(Self::SELECTED, Rect::new(sel_x, ty, sel_w, track_h));
+
+        let thumb_r = i32::from(Self::thumb_radius(size.height));
+        let thumb_d = (thumb_r * 2) as u32;
+        let _ = out.push(
+            Self::LOW_THUMB,
+            Rect::new(lx - thumb_r, cy - thumb_r, thumb_d, thumb_d),
+        );
+        let _ = out.push(
+            Self::HIGH_THUMB,
+            Rect::new(hx - thumb_r, cy - thumb_r, thumb_d, thumb_d),
+        );
+    }
+}
+
+#[cfg(feature = "widget-behaviors")]
+fn measure_slider_row(
+    _props: &StoredProps,
+    _metrics: PartMetrics,
+    font: FontId,
+    avail: Size,
+    measurer: &dyn TextMeasurer,
+) -> Size {
+    let h = intrinsic_text_height(measurer, font, 1, 6);
+    Size::new(avail.width, h)
+}
+
+#[cfg(feature = "widget-behaviors")]
+static RANGE_SLIDER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: Some(measure_slider_row),
+    layout: None,
+    paint: None,
+    on_pointer: None,
+};
+
+#[cfg(feature = "widget-behaviors")]
+static RANGE_SLIDER_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&RANGE_SLIDER_BEHAVIOR);
+
 #[track_caller]
 pub fn range_slider(
     ui: &mut Children<'_, '_>,
@@ -1774,24 +1885,33 @@ pub fn range_slider(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme
-        .control_height()
-        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
+    let ctrl_h = theme.control_height();
+    let h = ctrl_h.max(crate::font_min_line_height(theme.font()).saturating_add(4));
+    let h_len = if ctrl_h == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(h))
+    };
     let mut node_props = NodeProps {
         focus_color: theme.focus,
         focus_ring: FocusRingStyle::OFF,
         monochrome: Some(theme.is_monochrome()),
         ..NodeProps::new()
             .width(width)
-            .height(Length::Px(u32::from(h)))
+            .height(h_len)
             .bg(theme.surface_alt)
             .fg(theme.knob_or_text())
             .border(theme.border, theme.shape.border_width.max(1))
             .accent(theme.accent)
+            .font(theme.font())
             .input(InputSpec::SCRUB_X.with_segments(2))
             .active_segment(Some(state.active_segment()))
             .mirror_rtl_actions(!state.rtl)
     };
+    #[cfg(feature = "widget-behaviors")]
+    {
+        node_props = node_props.geometry(&RANGE_SLIDER_GEOMETRY);
+    }
     if state.rtl {
         node_props = node_props.dir(LayoutDir::Rtl);
     }
@@ -1814,42 +1934,36 @@ pub fn paint_range_slider(
         return Ok(());
     }
     let rtl = state.rtl || props.is_rtl();
-    let pad = 8i32;
-    let track_w = (sz.width as i32 - pad * 2).max(1);
-    let track_h = (sz.height / 5).clamp(4, 8);
-    let cy = (sz.height / 2) as i32;
-    let ty = cy - (track_h / 2) as i32;
+    let parts = RangeSliderParts::from_state(&state);
+    let part_map = PartMap::<4>::resolve(&parts, sz, rtl);
+    let track_r = part_map.rect(RangeSliderParts::TRACK).unwrap_or(Rect::ZERO);
+    let sel_r = part_map
+        .rect(RangeSliderParts::SELECTED)
+        .unwrap_or(Rect::ZERO);
+    let lo_r = part_map
+        .rect(RangeSliderParts::LOW_THUMB)
+        .unwrap_or(Rect::ZERO);
+    let hi_r = part_map
+        .rect(RangeSliderParts::HIGH_THUMB)
+        .unwrap_or(Rect::ZERO);
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
     let mono = canvas.is_monochrome();
 
     canvas.rounded_rect(
-        Rect::new(pad, ty, track_w as u32, track_h),
+        track_r,
         bg,
-        (track_h / 2) as u8,
+        (track_r.h / 2) as u8,
         Some(props.border_color().unwrap_or(props.fg)),
         1,
     )?;
+    canvas.fill(sel_r, props.accent)?;
 
-    let span = (i32::from(state.max) - i32::from(state.min)).max(1) as u32;
-    let x_of = |v: i16| -> i32 {
-        let rel = (i32::from(v.clamp(state.min, state.max)) - i32::from(state.min)) as u32;
-        let px = ((rel * (track_w.max(0) as u32).min(u16::MAX as u32)) / span) as i32;
-        if rtl { pad + track_w - px } else { pad + px }
-    };
-    let lx = x_of(state.low);
-    let hx = x_of(state.high);
-    let (sel_x, sel_w) = if rtl {
-        let rx = hx.min(lx);
-        (rx, ((lx - hx).max(0) as u32).max(2))
-    } else {
-        let rx = hx.max(lx);
-        (lx, ((rx - lx) as u32).max(2))
-    };
-    canvas.fill(Rect::new(sel_x, ty, sel_w, track_h), props.accent)?;
-
-    let thumb_r = ((sz.height / 2).saturating_sub(2)).clamp(4, 8) as u16;
+    let cy = (sz.height / 2) as i32;
+    let lx = lo_r.x + (lo_r.w as i32) / 2;
+    let hx = hi_r.x + (hi_r.w as i32) / 2;
+    let thumb_r = RangeSliderParts::thumb_radius(sz.height);
     let order = if state.active_thumb == 0 {
         [(1u8, hx), (0u8, lx)]
     } else {
@@ -1944,7 +2058,7 @@ fn color_temp_slider_on_pointer_behavior(
 
 #[cfg(feature = "widget-behaviors")]
 static COLOR_TEMP_SLIDER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
-    measure: None,
+    measure: Some(measure_slider_row),
     layout: None,
     paint: Some(paint_color_temp_slider_behavior),
     on_pointer: Some(color_temp_slider_on_pointer_behavior),
@@ -1965,9 +2079,13 @@ pub fn color_temp_slider(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let h = theme
-        .control_height()
-        .max(crate::font_min_line_height(theme.font()).saturating_add(4));
+    let ctrl_h = theme.control_height();
+    let h = ctrl_h.max(crate::font_min_line_height(theme.font()).saturating_add(4));
+    let h_len = if ctrl_h == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(h))
+    };
     ui.custom(
         key,
         NodeProps {
@@ -1978,7 +2096,7 @@ pub fn color_temp_slider(
             monochrome: Some(theme.is_monochrome()),
             ..NodeProps::new()
                 .width(Length::Fill(1))
-                .height(Length::Px(u32::from(h)))
+                .height(h_len)
                 .bg(theme.surface_alt)
                 .fg(theme.text)
                 .border(theme.border, theme.shape.border_width.max(1))

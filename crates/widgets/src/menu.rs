@@ -729,6 +729,15 @@ const fn window_bound(viewport: u16, row: u16) -> usize {
     (viewport as usize + row as usize - 1).div_ceil(row as usize) + 2
 }
 
+fn virtual_window_rows(count: usize, viewport: u16, row: u16) -> usize {
+    let rh = u32::from(row.max(1));
+    let worst_offset = (2 * rh - 1).min(i32::MAX as u32) as i32;
+    let c = (count as u64).min(u64::from(i32::MAX as u32 / rh)) as u32;
+    compute_virtual_range(c, rh, worst_offset, u32::from(viewport), 1)
+        .map_or(count, |r| (r.end - r.first) as usize)
+        .max(1)
+}
+
 const fn menu_demand(items: usize, height: u16, row: u16, depth: usize) -> FullDemand {
     let visible = window_bound(height, row);
     let rows = if visible < items { visible } else { items };
@@ -830,7 +839,7 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
         } else {
             H
         };
-        let rows = N.min(window_bound(height, R)).max(1);
+        let rows = N.min(virtual_window_rows(N, height, R)).max(1);
         let bytes = menu_text_bytes(
             self.menu.items,
             rows,
@@ -860,11 +869,11 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                 if items.len() > N {
                     return Err(panes.business_limit(menu.key));
                 }
-                let mounted_bound = window_bound(H, R);
+                let mounted_bound = virtual_window_rows(items.len().max(N), H, R);
                 let viewport = menu.body_height(state, d).min(screen_h);
                 if viewport > H
                     && items.len() > mounted_bound
-                    && window_bound(viewport, state.row) > mounted_bound
+                    && virtual_window_rows(items.len(), viewport, state.row) > mounted_bound
                 {
                     return Err(panes.business_limit(menu.key));
                 }

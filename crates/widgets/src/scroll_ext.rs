@@ -769,22 +769,21 @@ impl<const N: usize> HeightCache<N> {
     }
 }
 
-/// Variable-height virtualized scroll list backed by [`HeightCache`].
-/// Materializes visible rows plus one overscan row on each side between leading and trailing spacers.
 #[allow(clippy::too_many_arguments)]
-pub fn variable_virtual_list<const N: usize>(
+fn variable_virtual_window<const N: usize>(
     ui: &mut Children<'_, '_>,
     keys: [Key; 3],
+    height: Length,
     count: u32,
     cache: &HeightCache<N>,
     offset: i32,
-    viewport: u16,
+    viewport_px: u32,
     policy: ScrollPolicy,
     mut row: impl FnMut(&mut Children<'_, '_>, u32, u16) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let total_count = count as usize;
     let total_h = cache.total_height(total_count);
-    let max_scroll = total_h.saturating_sub(u32::from(viewport));
+    let max_scroll = total_h.saturating_sub(viewport_px);
     let y = (offset.max(0) as u32).min(max_scroll);
     let (vis_start, _) = if total_count == 0 {
         (0, 0)
@@ -793,7 +792,7 @@ pub fn variable_virtual_list<const N: usize>(
     };
     let first = vis_start.saturating_sub(1);
     let first_y = cache.offset_of(first);
-    let view_bottom = y.saturating_add(u32::from(viewport));
+    let view_bottom = y.saturating_add(viewport_px);
     let mut end = vis_start;
     let mut cur_y = cache.offset_of(end);
     while end < total_count && cur_y < view_bottom {
@@ -808,7 +807,7 @@ pub fn variable_virtual_list<const N: usize>(
     let mut list_props = NodeProps {
         scroll: Some(policy),
         width: Length::Fill(1),
-        height: Length::Px(u32::from(viewport)),
+        height,
         align_cross: Align::Stretch,
         ..NodeProps::new()
     }
@@ -826,4 +825,65 @@ pub fn variable_virtual_list<const N: usize>(
         }
         list.label(keys[2], spacer(after_h))
     })
+}
+
+/// Variable-height virtualized scroll list backed by [`HeightCache`].
+/// Materializes visible rows plus one overscan row on each side between leading and trailing spacers.
+#[allow(clippy::too_many_arguments)]
+pub fn variable_virtual_list<const N: usize>(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    cache: &HeightCache<N>,
+    offset: i32,
+    viewport: u16,
+    policy: ScrollPolicy,
+    row: impl FnMut(&mut Children<'_, '_>, u32, u16) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    variable_virtual_window(
+        ui,
+        keys,
+        Length::Px(u32::from(viewport)),
+        count,
+        cache,
+        offset,
+        u32::from(viewport),
+        policy,
+        row,
+    )
+}
+
+/// Layout-driven variable-height virtualized scroll list that fills its parent
+/// (`Length::Fill(1)`) and sizes its materialized row window from `state.viewport_height`
+/// (populated via [`VirtualListState::sync_layout`](crate::VirtualListState::sync_layout) in `App::resolve_layout`).
+#[allow(clippy::too_many_arguments)]
+pub fn variable_virtual_list_fill<const N: usize>(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    cache: &HeightCache<N>,
+    state: &crate::VirtualListState,
+    policy: ScrollPolicy,
+    row: impl FnMut(&mut Children<'_, '_>, u32, u16) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let dh = u32::from(cache.default_height().max(1));
+    let fallback_vp = dh.saturating_mul(4).min(u32::from(u16::MAX));
+    let current_vp = if state.viewport_height == 0 {
+        fallback_vp
+    } else {
+        u32::from(state.viewport_height)
+    };
+    let viewport = ui.for_capacity(current_vp, current_vp.max(dh.saturating_mul(8)));
+    let offset = ui.for_capacity(state.offset, (2 * dh - 1) as i32);
+    variable_virtual_window(
+        ui,
+        keys,
+        Length::Fill(1),
+        count,
+        cache,
+        offset,
+        viewport,
+        policy,
+        row,
+    )
 }

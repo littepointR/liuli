@@ -1,7 +1,10 @@
-use liuli::core::layout::{TextMeasureOut, TextMeasurer};
+use liuli::core::layout::{TextMeasureOut, TextMeasurer, intrinsic_text_height};
 use liuli::prelude::*;
 
 use crate::Theme;
+use crate::wheel::{WheelParts, fling_sample_dy, wheel_fade_color, wheel_pos_parts};
+
+const ROLLER_PARTS: WheelParts = WheelParts::equal(1, 0, 12);
 
 struct FontFallbackMeasurer(FontId);
 
@@ -851,7 +854,7 @@ impl<'a> RollerState<'a> {
             return false;
         }
         self.sync_virtual_to_selected();
-        let row_h = (size.height / 3).max(12).min(size.height) as i32;
+        let row_h = ROLLER_PARTS.row_h(size) as i32;
         let dy_i16 = event
             .delta
             .y
@@ -921,24 +924,14 @@ impl<'a> RollerState<'a> {
                     let delta_milli = (-event.delta.y * 1000) / row_h;
                     let cur_milli =
                         self.clamp_milli(self.drag_anchor_milli.saturating_add(delta_milli));
-                    let final_dy = dy_i16.saturating_sub(self.last_dy);
-                    let sample_dy = if final_dy != 0 {
-                        i32::from(final_dy)
-                    } else {
-                        i32::from(self.last_step_dy)
-                    };
-                    let fling_min = ((row_h * 3) / 4).max(12);
-                    let fling_dy = if sample_dy.abs() >= fling_min {
-                        sample_dy
-                    } else {
-                        0
-                    };
+                    let fling_dy =
+                        fling_sample_dy(event.delta.y, self.last_dy, self.last_step_dy, row_h);
                     let fling_milli = ((-fling_dy * 1600) / row_h).clamp(-4000, 4000);
                     let projected = cur_milli.saturating_add(fling_milli);
                     let (target_step, target_sel) = self.nearest_step_and_sel(projected);
                     self.virtual_step = target_step;
                     self.selected = target_sel;
-                    self.synced_selected = target_sel.min(u16::MAX as usize) as u16;
+                    self.synced_selected = sel_to_u16(target_sel);
                     self.has_virtual = true;
                     self.drag_milli = target_step.saturating_mul(1000);
                     self.last_step_dy = 0;
@@ -947,11 +940,9 @@ impl<'a> RollerState<'a> {
                 } else {
                     self.last_step_dy = 0;
                     if size.height >= 36 {
-                        let mid_y = ((size.height.saturating_sub(row_h as u32)) / 2) as i32;
-                        if event.local.y < mid_y {
-                            self.step(-1)
-                        } else if event.local.y >= mid_y + row_h {
-                            self.step(1)
+                        let step_delta = ROLLER_PARTS.tap_step_roller(size, event.local.y);
+                        if step_delta != 0 {
+                            self.step(step_delta)
                         } else {
                             false
                         }
@@ -984,6 +975,38 @@ impl<'a> RollerState<'a> {
     }
 }
 
+#[inline]
+const fn sel_to_u16(sel: usize) -> u16 {
+    if sel > u16::MAX as usize {
+        u16::MAX
+    } else {
+        sel as u16
+    }
+}
+
+#[cfg(feature = "widget-behaviors")]
+fn measure_roller(
+    _props: &StoredProps,
+    _metrics: PartMetrics,
+    font: FontId,
+    avail: Size,
+    measurer: &dyn TextMeasurer,
+) -> Size {
+    let h = intrinsic_text_height(measurer, font, 3, 12);
+    Size::new(avail.width, h)
+}
+
+#[cfg(feature = "widget-behaviors")]
+static ROLLER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: Some(measure_roller),
+    layout: None,
+    paint: None,
+    on_pointer: None,
+};
+
+#[cfg(feature = "widget-behaviors")]
+static ROLLER_GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&ROLLER_BEHAVIOR);
+
 /// Declare an interactive wheel picker backed by `NodeKind::Custom`.
 #[track_caller]
 pub fn roller(
@@ -999,28 +1022,33 @@ pub fn roller(
     let cur = state.selected.min(max_idx.max(0) as usize) as i16;
     let cur_str = state.options.get(cur as usize).copied().unwrap_or("");
     let text = ui.text_dyn(cur_str)?;
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(height)))
-                .bg(theme.surface)
-                .fg(theme.text)
-                .accent(theme.accent)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .radius(theme.shape.radius_md)
-                .font(theme.font())
-                .text(text)
-                .range(0, max_idx, 1)
-                .value(cur)
-                .input(InputSpec::WHEEL_Y)
-                .state_motion(theme.motion.state(MotionState::Value, None))
-        },
-    )?;
+    let h_len = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(height))
+    };
+    let props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: theme.interaction.focus,
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(width)
+            .height(h_len)
+            .bg(theme.surface)
+            .fg(theme.text)
+            .accent(theme.accent)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .radius(theme.shape.radius_md)
+            .font(theme.font())
+            .text(text)
+            .range(0, max_idx, 1)
+            .value(cur)
+            .input(InputSpec::WHEEL_Y)
+            .state_motion(theme.motion.state(MotionState::Value, None))
+    };
+    #[cfg(feature = "widget-behaviors")]
+    let props = props.geometry(&ROLLER_GEOMETRY);
+    ui.custom(key, props)?;
     ui.set_custom_rev(key, state.revision())?;
     #[cfg(feature = "widget-behaviors")]
     {
@@ -1040,8 +1068,13 @@ pub fn paint_roller(
     let options = state.options;
     let sz = canvas.size();
     let lh = canvas.line_height(props.font()).max(8);
-    let row_h = (sz.height / 3).max(lh + 2).min(sz.height);
-    let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
+    let parts = WheelParts::equal(1, 0, (lh + 2).min(u32::from(u16::MAX)) as u16);
+    let part_map = PartMap::<6>::resolve(&parts, sz, false);
+    let band_center = part_map
+        .rect(WheelParts::BAND_CENTER)
+        .unwrap_or_else(|| Rect::new(0, 0, sz.width, sz.height));
+    let row_h = band_center.h.max(1);
+    let mid_y = band_center.y;
     let bg = props
         .bg()
         .unwrap_or_else(|| liuli::core::color::invert_rgb565(props.fg));
@@ -1093,14 +1126,8 @@ pub fn paint_roller(
     } else {
         fallback_milli
     };
-    let nearest = if pos_milli >= 0 {
-        (pos_milli + 500) / 1000
-    } else {
-        (pos_milli - 500) / 1000
-    };
-    let frac_milli = pos_milli - nearest * 1000;
     let row_hi = row_h.min(u16::MAX as u32) as i32;
-    let shift_px = (frac_milli * row_hi) / 1000;
+    let (nearest, shift_px, range) = wheel_pos_parts(pos_milli, row_hi);
     let center_slot = nearest as isize;
     let center_fg = crate::canvas_ext::contrast_text_on(props.accent, props.fg, bg);
     let dim = if is_mono {
@@ -1120,28 +1147,15 @@ pub fn paint_roller(
     if clipped {
         canvas.push_clip(inner_clip);
     }
-    let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
     let mut res = Ok(());
     for slot_off in range {
-        let offset_px = slot_off as i32 * row_hi - shift_px;
+        let offset_px = slot_off * row_hi - shift_px;
         let row_y = mid_y + offset_px;
         if row_y + row_hi <= 0 || row_y >= sz.height as i32 {
             continue;
         }
-        let col = if is_mono {
-            props.fg
-        } else {
-            let dist = offset_px.abs();
-            if dist == 0 {
-                center_fg
-            } else if dist >= row_hi {
-                dim
-            } else {
-                let w = (((row_hi - dist) * 255) / row_hi.max(1)) as u8;
-                mix_rgb565(dim, center_fg, w)
-            }
-        };
-        let target = center_slot + slot_off;
+        let col = wheel_fade_color(is_mono, props.fg, center_fg, dim, offset_px, row_hi);
+        let target = center_slot + slot_off as isize;
         let idx = if state.wrap {
             Some(target.rem_euclid(count as isize) as usize)
         } else if (0..count as isize).contains(&target) {

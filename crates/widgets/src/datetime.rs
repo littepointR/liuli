@@ -1,8 +1,69 @@
+use liuli::core::layout::{TextMeasurer, intrinsic_text_height};
 use liuli::prelude::*;
 
 use crate::Theme;
 use crate::canvas_ext::contrast_text_on;
 use crate::numeric::{push_bytes, push_u32_dec};
+use crate::wheel::{
+    ColWheel, WheelParts, handle_multi_wheel_pointer, is_roller_picker, wheel_fade_color,
+    wheel_pos_parts,
+};
+
+const DATE_WHEEL_PARTS: WheelParts = WheelParts::weighted3([40, 30, 30], [20, 16, 16], 16);
+const DURATION_WHEEL_PARTS: WheelParts = WheelParts::equal(3, 14, 16);
+
+#[inline]
+const fn time_wheel_parts(fc: u8) -> WheelParts {
+    WheelParts::equal(fc, 14, 16)
+}
+
+#[cfg(feature = "widget-behaviors")]
+fn measure_wheel_picker(
+    _props: &StoredProps,
+    _metrics: PartMetrics,
+    font: FontId,
+    avail: Size,
+    measurer: &dyn TextMeasurer,
+) -> Size {
+    let h = intrinsic_text_height(measurer, font, 3, 12);
+    Size::new(avail.width, h)
+}
+
+#[cfg(feature = "widget-behaviors")]
+static WHEEL_PICKER_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: Some(measure_wheel_picker),
+    layout: None,
+    paint: None,
+    on_pointer: None,
+};
+
+#[cfg(feature = "widget-behaviors")]
+static WHEEL_PICKER_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&WHEEL_PICKER_BEHAVIOR);
+
+#[cfg(feature = "widget-behaviors")]
+fn measure_calendar(
+    _props: &StoredProps,
+    _metrics: PartMetrics,
+    font: FontId,
+    avail: Size,
+    measurer: &dyn TextMeasurer,
+) -> Size {
+    let h = intrinsic_text_height(measurer, font, 7, 12);
+    Size::new(avail.width, h)
+}
+
+#[cfg(feature = "widget-behaviors")]
+static CALENDAR_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: Some(measure_calendar),
+    layout: None,
+    paint: None,
+    on_pointer: None,
+};
+
+#[cfg(feature = "widget-behaviors")]
+static CALENDAR_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&CALENDAR_BEHAVIOR);
 
 /// Pure `const` Gregorian calendar date (`1900..=2199`, validated month & leap-year day).
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
@@ -195,128 +256,6 @@ impl TimeOfDay {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
-struct ColWheel {
-    sub_milli: i16,
-    step_accum: i32,
-    last_dy: i16,
-    last_step_dy: i16,
-    dragging: bool,
-}
-
-impl ColWheel {
-    const ZERO: Self = Self {
-        sub_milli: 0,
-        step_accum: 0,
-        last_dy: 0,
-        last_step_dy: 0,
-        dragging: false,
-    };
-
-    fn reset(&mut self) {
-        *self = Self::ZERO;
-    }
-
-    fn begin(&mut self, dy: i32) {
-        let d = dy.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-        self.sub_milli = 0;
-        self.step_accum = 0;
-        self.last_dy = d;
-        self.last_step_dy = 0;
-        self.dragging = false;
-    }
-
-    fn update_drag(
-        &mut self,
-        dy: i32,
-        drag_threshold_px: u16,
-        row_h: i32,
-        mut step_fn: impl FnMut(i32) -> bool,
-    ) -> bool {
-        let d = dy.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-        let step_dy = d.saturating_sub(self.last_dy);
-        if step_dy != 0 {
-            self.last_step_dy = step_dy;
-        }
-        self.last_dy = d;
-        if !self.dragging && dy.abs() < i32::from(drag_threshold_px.max(1)) {
-            return false;
-        }
-        let was_dragging = self.dragging;
-        self.dragging = true;
-        let prev_sub = self.sub_milli;
-        let total_milli = (-dy * 1000) / row_h.max(8);
-        let mut rem = total_milli - self.step_accum.saturating_mul(1000);
-        let mut stepped = false;
-        while rem >= 500 {
-            if step_fn(1) {
-                self.step_accum = self.step_accum.saturating_add(1);
-                rem -= 1000;
-                stepped = true;
-            } else {
-                rem = rem.min(350);
-                break;
-            }
-        }
-        while rem <= -500 {
-            if step_fn(-1) {
-                self.step_accum = self.step_accum.saturating_sub(1);
-                rem += 1000;
-                stepped = true;
-            } else {
-                rem = rem.max(-350);
-                break;
-            }
-        }
-        self.sub_milli = rem.clamp(-499, 499) as i16;
-        !was_dragging || stepped || self.sub_milli != prev_sub
-    }
-
-    fn finish_drag(&mut self, dy: i32, row_h: i32, mut step_fn: impl FnMut(i32) -> bool) -> bool {
-        let d = dy.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-        let final_dy = d.saturating_sub(self.last_dy);
-        let sample_dy = if final_dy != 0 {
-            i32::from(final_dy)
-        } else {
-            i32::from(self.last_step_dy)
-        };
-        let fling_min = ((row_h * 3) / 4).max(12);
-        let fling_dy = if sample_dy.abs() >= fling_min {
-            sample_dy
-        } else {
-            0
-        };
-        let fling_milli = ((-fling_dy * 1500) / row_h.max(8)).clamp(-4000, 4000);
-        let projected = i32::from(self.sub_milli).saturating_add(fling_milli);
-        let extra_steps = if projected >= 0 {
-            (projected + 500) / 1000
-        } else {
-            (projected - 500) / 1000
-        };
-        if extra_steps > 0 {
-            for _ in 0..extra_steps {
-                if !step_fn(1) {
-                    break;
-                }
-            }
-        } else if extra_steps < 0 {
-            for _ in 0..(-extra_steps) {
-                if !step_fn(-1) {
-                    break;
-                }
-            }
-        }
-        let had_offset = self.dragging || self.sub_milli != 0 || extra_steps != 0;
-        self.reset();
-        had_offset
-    }
-}
-
-#[inline]
-const fn is_roller_picker(size: Size, min_w: u32) -> bool {
-    size.height >= 54 && size.width >= min_w
-}
-
 /// Interactive multi-column/inline date picker state (`Year`, `Month`, `Day`).
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub struct DatePickerState {
@@ -382,24 +321,7 @@ impl DatePickerState {
     }
 
     pub fn step_field(&mut self, delta: i32) -> bool {
-        let raw = match self.active_field {
-            0 => {
-                let ny = (i32::from(self.date.year) + delta)
-                    .clamp(i32::from(self.min.year), i32::from(self.max.year))
-                    as u16;
-                CalendarDate::new(ny, self.date.month, self.date.day)
-            }
-            1 => {
-                let nm = (i32::from(self.date.month) - 1 + delta).rem_euclid(12) + 1;
-                CalendarDate::new(self.date.year, nm as u8, self.date.day)
-            }
-            _ => {
-                let dim = CalendarDate::days_in_month(self.date.year, self.date.month) as i32;
-                let nd = (i32::from(self.date.day) - 1 + delta).rem_euclid(dim) + 1;
-                CalendarDate::new(self.date.year, self.date.month, nd as u8)
-            }
-        };
-        let clamped = raw.clamped(self.min, self.max);
+        let clamped = Self::compute_step(self.date, self.min, self.max, self.active_field, delta);
         if clamped != self.date {
             self.date = clamped;
             self.rev = self.rev.wrapping_add(1).max(1);
@@ -407,6 +329,33 @@ impl DatePickerState {
         } else {
             false
         }
+    }
+
+    fn compute_step(
+        date: CalendarDate,
+        min: CalendarDate,
+        max: CalendarDate,
+        field: u8,
+        delta: i32,
+    ) -> CalendarDate {
+        let raw = match field {
+            0 => {
+                let ny = (i32::from(date.year) + delta)
+                    .clamp(i32::from(min.year), i32::from(max.year))
+                    as u16;
+                CalendarDate::new(ny, date.month, date.day)
+            }
+            1 => {
+                let nm = (i32::from(date.month) - 1 + delta).rem_euclid(12) + 1;
+                CalendarDate::new(date.year, nm as u8, date.day)
+            }
+            _ => {
+                let dim = CalendarDate::days_in_month(date.year, date.month) as i32;
+                let nd = (i32::from(date.day) - 1 + delta).rem_euclid(dim) + 1;
+                CalendarDate::new(date.year, date.month, nd as u8)
+            }
+        };
+        raw.clamped(min, max)
     }
 
     pub fn on_action(&mut self, action: UiAction) -> bool {
@@ -427,130 +376,32 @@ impl DatePickerState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
-        if size.width == 0 || size.height == 0 {
-            return false;
+        let (min, max) = (self.min, self.max);
+        let mut date = self.date;
+        let changed = handle_multi_wheel_pointer(
+            DATE_WHEEL_PARTS,
+            120,
+            size,
+            event,
+            &mut self.active_field,
+            &mut self.pointer_active,
+            &mut self.wheels,
+            &mut self.rev,
+            |col, delta| {
+                let next = Self::compute_step(date, min, max, col, delta);
+                if next != date {
+                    date = next;
+                    true
+                } else {
+                    false
+                }
+            },
+        );
+        if date != self.date {
+            self.date = date;
+            self.rev = self.rev.wrapping_add(1).max(1);
         }
-        let roller_mode = is_roller_picker(size, 120);
-        let row_h = (size.height / 3).max(16) as i32;
-        let col_at = |x: i32| -> u8 {
-            let ux = x.max(0) as u32;
-            if ux < size.width * 40 / 100 {
-                0
-            } else if ux < size.width * 70 / 100 {
-                1
-            } else {
-                2
-            }
-        };
-
-        if roller_mode {
-            match event.phase {
-                PointerPhase::Down => {
-                    self.pointer_active = true;
-                    let col = col_at(event.local.x - event.delta.x);
-                    let mut changed = self.select_field(col);
-                    let idx = usize::from(col);
-                    self.wheels[idx].begin(event.delta.y);
-                    if event.drag_exceeded_y() {
-                        let mut w = self.wheels[idx];
-                        changed |=
-                            w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
-                                self.step_field(d)
-                            });
-                        self.wheels[idx] = w;
-                        if changed {
-                            self.rev = self.rev.wrapping_add(1).max(1);
-                        }
-                    }
-                    return changed;
-                }
-                PointerPhase::Move => {
-                    if !self.pointer_active {
-                        self.pointer_active = true;
-                        let col = col_at(event.local.x - event.delta.x);
-                        let _ = self.select_field(col);
-                        self.wheels[usize::from(col)].begin(0);
-                    }
-                    let idx = usize::from(self.active_field.min(2));
-                    let mut w = self.wheels[idx];
-                    let changed =
-                        w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
-                            self.step_field(d)
-                        });
-                    self.wheels[idx] = w;
-                    if changed {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed;
-                }
-                PointerPhase::Up => {
-                    let idx = usize::from(self.active_field.min(2));
-                    let was_dragging = self.wheels[idx].dragging;
-                    self.pointer_active = false;
-                    if was_dragging || event.drag_exceeded_y() {
-                        let mut w = self.wheels[idx];
-                        let changed = w.finish_drag(event.delta.y, row_h, |d| self.step_field(d));
-                        self.wheels[idx] = w;
-                        if changed {
-                            self.rev = self.rev.wrapping_add(1).max(1);
-                        }
-                        return changed;
-                    }
-                    self.wheels[idx].reset();
-                    let col = col_at(event.local.x);
-                    let mut changed = self.select_field(col);
-                    let mid_y = ((size.height.saturating_sub(row_h as u32)) / 2) as i32;
-                    if event.local.y < mid_y {
-                        changed |= self.step_field(-1);
-                    } else if event.local.y >= mid_y + row_h {
-                        changed |= self.step_field(1);
-                    }
-                    return changed;
-                }
-                PointerPhase::Cancel => {
-                    self.pointer_active = false;
-                    let mut changed = false;
-                    for w in &mut self.wheels {
-                        if w.dragging || w.sub_milli != 0 {
-                            w.reset();
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed;
-                }
-            }
-        }
-
-        match event.phase {
-            PointerPhase::Cancel => {
-                self.pointer_active = false;
-                return false;
-            }
-            PointerPhase::Move => return false,
-            PointerPhase::Up => {
-                if self.pointer_active {
-                    self.pointer_active = false;
-                    return false;
-                }
-            }
-            PointerPhase::Down => {
-                self.pointer_active = true;
-            }
-        }
-        let col = col_at(event.local.x);
-        let changed = self.select_field(col);
-        if !changed {
-            if event.local.y < (size.height as i32) / 2 {
-                self.step_field(1)
-            } else {
-                self.step_field(-1)
-            }
-        } else {
-            true
-        }
+        changed
     }
 
     /// The three retained wheel animation channels, in declaration order.
@@ -598,35 +449,40 @@ pub fn date_picker(
             .control_height()
             .min(crate::font_min_line_height(theme.font()).saturating_add(4)),
     );
-    let cap = if h >= 54 {
+    let cap = if height == 0 || h >= 54 {
         PointerCaptureMode::LockY
     } else {
         PointerCaptureMode::LockX
     };
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(h)))
-                .bg(theme.surface)
-                .fg(theme.text)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .accent(theme.accent)
-                .radius(theme.shape.radius_md)
-                .font(theme.font())
-                .input(
-                    InputSpec::WHEEL_Y
-                        .with_pointer_capture(cap)
-                        .with_segments(3),
-                )
-                .active_segment(Some(state.active_field.min(2)))
-                .state_motion(theme.motion.state(MotionState::Value, None))
-        },
-    )?;
+    let h_len = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(h))
+    };
+    let props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: theme.interaction.focus,
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(width)
+            .height(h_len)
+            .bg(theme.surface)
+            .fg(theme.text)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .accent(theme.accent)
+            .radius(theme.shape.radius_md)
+            .font(theme.font())
+            .input(
+                InputSpec::WHEEL_Y
+                    .with_pointer_capture(cap)
+                    .with_segments(3),
+            )
+            .active_segment(Some(state.active_field.min(2)))
+            .state_motion(theme.motion.state(MotionState::Value, None))
+    };
+    #[cfg(feature = "widget-behaviors")]
+    let props = props.geometry(&WHEEL_PICKER_GEOMETRY);
+    ui.custom(key, props)?;
     ui.set_custom_rev(key, state.revision())?;
     #[cfg(feature = "widget-behaviors")]
     for ch in 0..3u8 {
@@ -685,20 +541,16 @@ pub fn paint_date_picker(
         if paint_state.editing { 2 } else { 1 },
     )?;
 
-    let y_w = (sz.width * 40 / 100).max(20);
-    let m_w = (sz.width * 30 / 100).max(16);
-    let d_w = sz.width.saturating_sub(y_w + m_w).max(16);
-    let cols = [
-        (0i32, y_w, 0u8),
-        (y_w as i32, m_w, 1u8),
-        ((y_w + m_w) as i32, d_w, 2u8),
-    ];
+    let part_map = PartMap::<6>::resolve(&DATE_WHEEL_PARTS, sz, false);
 
     if is_roller_picker(sz, 120) {
         let is_mono = canvas.is_monochrome();
-        let row_h = (sz.height / 3).max(16);
+        let band_center = part_map.rect(WheelParts::BAND_CENTER).unwrap_or_else(|| {
+            Rect::new(0, ((sz.height.saturating_sub(16)) / 2) as i32, sz.width, 16)
+        });
+        let row_h = band_center.h.max(1);
         let row_hi = row_h as i32;
-        let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
+        let mid_y = band_center.y;
         let bar_rect = Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h);
         if !is_mono {
             canvas.rounded_rect(bar_rect, props.accent, 4, None, 0)?;
@@ -720,7 +572,9 @@ pub fn paint_date_picker(
         let clipped = !inner_clip.is_empty() && canvas.push_clip(inner_clip);
         let mut res = Ok(());
 
-        for (cx, cw, fid) in cols {
+        for fid in 0..3u8 {
+            let col_r = part_map.rect(WheelParts::col(fid)).unwrap_or(Rect::ZERO);
+            let (cx, cw) = (col_r.x, col_r.w);
             if cx > 0 {
                 let _ = canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border);
             }
@@ -737,14 +591,7 @@ pub fn paint_date_picker(
             } else {
                 fallback
             };
-            let nearest = if pos_milli >= 0 {
-                (pos_milli + 500) / 1000
-            } else {
-                (pos_milli - 500) / 1000
-            };
-            let frac_milli = pos_milli - nearest * 1000;
-            let shift_px = (frac_milli * row_hi) / 1000;
-            let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
+            let (nearest, shift_px, range) = wheel_pos_parts(pos_milli, row_hi);
 
             for row_off in range {
                 let offset_px = row_off * row_hi - shift_px;
@@ -752,19 +599,8 @@ pub fn paint_date_picker(
                 if ry + (lh as i32) <= 0 || ry >= sz.height as i32 {
                     continue;
                 }
-                let col_txt = if is_mono {
-                    props.fg
-                } else {
-                    let dist = offset_px.abs();
-                    if dist == 0 {
-                        center_fg
-                    } else if dist >= row_hi {
-                        dim
-                    } else {
-                        let w = (((row_hi - dist) * 255) / row_hi.max(1)) as u8;
-                        mix_rgb565(dim, center_fg, w)
-                    }
-                };
+                let col_txt =
+                    wheel_fade_color(is_mono, props.fg, center_fg, dim, offset_px, row_hi);
                 let target_step = nearest + row_off;
                 let mut tmp = [0u8; 4];
                 let txt_opt = match fid {
@@ -821,7 +657,9 @@ pub fn paint_date_picker(
         let mono = canvas.is_monochrome();
         let edge_pad = i32::from((props.radius / 3).max(2));
         let pill_r = props.radius.saturating_sub(2).clamp(2, 6);
-        for (cx, cw, fid) in cols {
+        for fid in 0..3u8 {
+            let col_r = part_map.rect(WheelParts::col(fid)).unwrap_or(Rect::ZERO);
+            let (cx, cw) = (col_r.x, col_r.w);
             let active = (paint_state.focused || paint_state.editing) && state.active_field == fid;
             let fg = if active {
                 let pl = if fid == 0 { edge_pad } else { 2 };
@@ -1175,13 +1013,18 @@ pub fn calendar(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
+    let h_len = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(height.max(52)))
+    };
     let mut node_props = NodeProps {
         focus_color: theme.focus,
         focus_ring: theme.interaction.focus,
         monochrome: Some(theme.is_monochrome()),
         ..NodeProps::new()
             .width(width)
-            .height(Length::Px(u32::from(height.max(52))))
+            .height(h_len)
             .bg(theme.surface)
             .fg(theme.text)
             .border(theme.border, theme.shape.border_width.max(1))
@@ -1191,6 +1034,10 @@ pub fn calendar(
             .input(InputSpec::SCRUB_X.with_editable(true).with_nav_2d(true))
             .mirror_rtl_actions(!state.rtl)
     };
+    #[cfg(feature = "widget-behaviors")]
+    {
+        node_props = node_props.geometry(&CALENDAR_GEOMETRY);
+    }
     if state.rtl {
         node_props = node_props.dir(LayoutDir::Rtl);
     }
@@ -1539,40 +1386,52 @@ impl TimePickerState {
     }
 
     pub fn step_field(&mut self, delta: i32) -> bool {
-        let next = match self.active_field {
-            0 => TimeOfDay::new(
-                (i32::from(self.time.hour) + delta).rem_euclid(24) as u8,
-                self.time.minute,
-                self.time.second,
-            ),
-            1 => TimeOfDay::new(
-                self.time.hour,
-                (i32::from(self.time.minute) + delta).rem_euclid(60) as u8,
-                self.time.second,
-            ),
-            _ if !self.use_24h && !self.show_seconds => {
-                if delta.rem_euclid(2) != 0 {
-                    TimeOfDay::new(
-                        (self.time.hour + 12) % 24,
-                        self.time.minute,
-                        self.time.second,
-                    )
-                } else {
-                    self.time
-                }
-            }
-            _ => TimeOfDay::new(
-                self.time.hour,
-                self.time.minute,
-                (i32::from(self.time.second) + delta).rem_euclid(60) as u8,
-            ),
-        };
+        let next = Self::compute_step(
+            self.time,
+            self.use_24h,
+            self.show_seconds,
+            self.active_field,
+            delta,
+        );
         if next != self.time {
             self.time = next;
             self.rev = self.rev.wrapping_add(1).max(1);
             true
         } else {
             false
+        }
+    }
+
+    fn compute_step(
+        time: TimeOfDay,
+        use_24h: bool,
+        show_seconds: bool,
+        field: u8,
+        delta: i32,
+    ) -> TimeOfDay {
+        match field {
+            0 => TimeOfDay::new(
+                (i32::from(time.hour) + delta).rem_euclid(24) as u8,
+                time.minute,
+                time.second,
+            ),
+            1 => TimeOfDay::new(
+                time.hour,
+                (i32::from(time.minute) + delta).rem_euclid(60) as u8,
+                time.second,
+            ),
+            _ if !use_24h && !show_seconds => {
+                if delta.rem_euclid(2) != 0 {
+                    TimeOfDay::new((time.hour + 12) % 24, time.minute, time.second)
+                } else {
+                    time
+                }
+            }
+            _ => TimeOfDay::new(
+                time.hour,
+                time.minute,
+                (i32::from(time.second) + delta).rem_euclid(60) as u8,
+            ),
         }
     }
 
@@ -1604,135 +1463,33 @@ impl TimePickerState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
-        if size.width == 0 || size.height == 0 {
-            return false;
-        }
-        let fc = usize::from(self.field_count());
-        let col_at =
-            |x: i32| -> u8 { ((x.max(0) as usize * fc) / (size.width as usize)).min(fc - 1) as u8 };
-        let roller_mode = is_roller_picker(size, 100);
-        let row_h = (size.height / 3).max(16) as i32;
-
-        if roller_mode {
-            match event.phase {
-                PointerPhase::Down => {
-                    self.pointer_active = true;
-                    let col = col_at(event.local.x - event.delta.x);
-                    let mut changed = col != self.active_field;
-                    self.active_field = col;
-                    let idx = usize::from(col.min(2));
-                    self.wheels[idx].begin(event.delta.y);
-                    if event.drag_exceeded_y() {
-                        let mut w = self.wheels[idx];
-                        changed |=
-                            w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
-                                self.step_field(d)
-                            });
-                        self.wheels[idx] = w;
-                    }
-                    if changed {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed;
+        let parts = time_wheel_parts(self.field_count());
+        let (use_24h, show_seconds) = (self.use_24h, self.show_seconds);
+        let mut time = self.time;
+        let changed = handle_multi_wheel_pointer(
+            parts,
+            100,
+            size,
+            event,
+            &mut self.active_field,
+            &mut self.pointer_active,
+            &mut self.wheels,
+            &mut self.rev,
+            |col, delta| {
+                let next = Self::compute_step(time, use_24h, show_seconds, col, delta);
+                if next != time {
+                    time = next;
+                    true
+                } else {
+                    false
                 }
-                PointerPhase::Move => {
-                    if !self.pointer_active {
-                        self.pointer_active = true;
-                        let col = col_at(event.local.x - event.delta.x);
-                        self.active_field = col;
-                        self.wheels[usize::from(col.min(2))].begin(0);
-                    }
-                    let idx = usize::from(self.active_field.min(2));
-                    let mut w = self.wheels[idx];
-                    let changed =
-                        w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
-                            self.step_field(d)
-                        });
-                    self.wheels[idx] = w;
-                    if changed {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed;
-                }
-                PointerPhase::Up => {
-                    let idx = usize::from(self.active_field.min(2));
-                    let was_dragging = self.wheels[idx].dragging;
-                    self.pointer_active = false;
-                    if was_dragging || event.drag_exceeded_y() {
-                        let mut w = self.wheels[idx];
-                        let changed = w.finish_drag(event.delta.y, row_h, |d| self.step_field(d));
-                        self.wheels[idx] = w;
-                        if changed {
-                            self.rev = self.rev.wrapping_add(1).max(1);
-                        }
-                        return changed;
-                    }
-                    self.wheels[idx].reset();
-                    let col = col_at(event.local.x);
-                    let changed_col = col != self.active_field;
-                    self.active_field = col;
-                    let mid_y = ((size.height.saturating_sub(row_h as u32)) / 2) as i32;
-                    let stepped = if event.local.y < mid_y {
-                        self.step_field(-1)
-                    } else if event.local.y >= mid_y + row_h {
-                        self.step_field(1)
-                    } else {
-                        false
-                    };
-                    if changed_col && !stepped {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed_col || stepped;
-                }
-                PointerPhase::Cancel => {
-                    self.pointer_active = false;
-                    let mut changed = false;
-                    for w in &mut self.wheels {
-                        if w.dragging || w.sub_milli != 0 {
-                            w.reset();
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed;
-                }
-            }
-        }
-
-        match event.phase {
-            PointerPhase::Cancel => {
-                self.pointer_active = false;
-                return false;
-            }
-            PointerPhase::Move => return false,
-            PointerPhase::Up => {
-                if self.pointer_active {
-                    self.pointer_active = false;
-                    return false;
-                }
-            }
-            PointerPhase::Down => {
-                self.pointer_active = true;
-            }
-        }
-        let col = col_at(event.local.x);
-        let changed_col = col != self.active_field;
-        self.active_field = col;
-        let stepped = if !changed_col {
-            if event.local.y < (size.height as i32) / 2 {
-                self.step_field(1)
-            } else {
-                self.step_field(-1)
-            }
-        } else {
-            false
-        };
-        if changed_col && !stepped {
+            },
+        );
+        if time != self.time {
+            self.time = time;
             self.rev = self.rev.wrapping_add(1).max(1);
         }
-        changed_col || stepped
+        changed
     }
 
     /// The three retained wheel animation channels, in declaration order.
@@ -1782,36 +1539,41 @@ pub fn time_picker(
             .control_height()
             .min(crate::font_min_line_height(theme.font()).saturating_add(4)),
     );
-    let cap = if h >= 54 {
+    let cap = if height == 0 || h >= 54 {
         PointerCaptureMode::LockY
     } else {
         PointerCaptureMode::LockX
     };
+    let h_len = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(h))
+    };
     let fc = state.field_count();
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(h)))
-                .bg(theme.surface)
-                .fg(theme.text)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .accent(theme.accent)
-                .radius(theme.shape.radius_md)
-                .font(theme.font())
-                .input(
-                    InputSpec::WHEEL_Y
-                        .with_pointer_capture(cap)
-                        .with_segments(fc),
-                )
-                .active_segment(Some(state.active_field.min(fc.saturating_sub(1))))
-                .state_motion(theme.motion.state(MotionState::Value, None))
-        },
-    )?;
+    let props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: theme.interaction.focus,
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(width)
+            .height(h_len)
+            .bg(theme.surface)
+            .fg(theme.text)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .accent(theme.accent)
+            .radius(theme.shape.radius_md)
+            .font(theme.font())
+            .input(
+                InputSpec::WHEEL_Y
+                    .with_pointer_capture(cap)
+                    .with_segments(fc),
+            )
+            .active_segment(Some(state.active_field.min(fc.saturating_sub(1))))
+            .state_motion(theme.motion.state(MotionState::Value, None))
+    };
+    #[cfg(feature = "widget-behaviors")]
+    let props = props.geometry(&WHEEL_PICKER_GEOMETRY);
+    ui.custom(key, props)?;
     ui.set_custom_rev(key, state.revision())?;
     #[cfg(feature = "widget-behaviors")]
     for ch in 0..fc {
@@ -1866,8 +1628,10 @@ pub fn paint_time_picker(
         if paint_state.editing { 2 } else { 1 },
     )?;
 
-    let fc = u32::from(state.field_count());
-    let cw = (sz.width / fc).max(14);
+    let fc_u8 = state.field_count();
+    let fc = u32::from(fc_u8);
+    let parts = time_wheel_parts(fc_u8);
+    let part_map = PartMap::<6>::resolve(&parts, sz, false);
     let lh = canvas
         .line_height(props.font())
         .min(sz.height.saturating_sub(2));
@@ -1875,9 +1639,12 @@ pub fn paint_time_picker(
 
     if is_roller_picker(sz, 100) {
         let is_mono = canvas.is_monochrome();
-        let row_h = (sz.height / 3).max(16);
+        let band_center = part_map.rect(WheelParts::BAND_CENTER).unwrap_or_else(|| {
+            Rect::new(0, ((sz.height.saturating_sub(16)) / 2) as i32, sz.width, 16)
+        });
+        let row_h = band_center.h.max(1);
         let row_hi = row_h as i32;
-        let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
+        let mid_y = band_center.y;
         let bar_rect = Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h);
         if !is_mono {
             canvas.rounded_rect(bar_rect, props.accent, 4, None, 0)?;
@@ -1899,7 +1666,10 @@ pub fn paint_time_picker(
         let mut res = Ok(());
 
         for f in 0..fc {
-            let cx = (f * cw) as i32;
+            let col_r = part_map
+                .rect(WheelParts::col(f as u8))
+                .unwrap_or(Rect::ZERO);
+            let (cx, cw) = (col_r.x, col_r.w);
             if f > 0 {
                 let _ = canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border);
             }
@@ -1917,14 +1687,7 @@ pub fn paint_time_picker(
             } else {
                 fallback
             };
-            let nearest = if pos_milli >= 0 {
-                (pos_milli + 500) / 1000
-            } else {
-                (pos_milli - 500) / 1000
-            };
-            let frac_milli = pos_milli - nearest * 1000;
-            let shift_px = (frac_milli * row_hi) / 1000;
-            let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
+            let (nearest, shift_px, range) = wheel_pos_parts(pos_milli, row_hi);
 
             for ro in range {
                 let offset_px = ro * row_hi - shift_px;
@@ -1932,19 +1695,7 @@ pub fn paint_time_picker(
                 if ry + (lh as i32) <= 0 || ry >= sz.height as i32 {
                     continue;
                 }
-                let col = if is_mono {
-                    props.fg
-                } else {
-                    let dist = offset_px.abs();
-                    if dist == 0 {
-                        center_fg
-                    } else if dist >= row_hi {
-                        dim
-                    } else {
-                        let w = (((row_hi - dist) * 255) / row_hi.max(1)) as u8;
-                        mix_rgb565(dim, center_fg, w)
-                    }
-                };
+                let col = wheel_fade_color(is_mono, props.fg, center_fg, dim, offset_px, row_hi);
                 let step_val = nearest + ro;
                 let mut tmp = [0u8; 4];
                 let txt = time_step_str(state, f as u8, step_val, &mut tmp);
@@ -1974,7 +1725,10 @@ pub fn paint_time_picker(
         let edge_pad = i32::from((props.radius / 3).max(2));
         let pill_r = props.radius.saturating_sub(2).clamp(2, 6);
         for f in 0..fc {
-            let cx = (f * cw) as i32;
+            let col_r = part_map
+                .rect(WheelParts::col(f as u8))
+                .unwrap_or(Rect::ZERO);
+            let (cx, cw) = (col_r.x, col_r.w);
             let active =
                 (paint_state.focused || paint_state.editing) && state.active_field == (f as u8);
             let fg = if active {
@@ -2106,13 +1860,12 @@ impl DurationPickerState {
     }
 
     pub fn step(&mut self, delta: i32) -> bool {
-        let unit = match self.active_field {
-            0 => 3600i64,
-            1 => 60i64,
-            _ => 1i64,
-        };
-        let next = (i64::from(self.total_seconds) + i64::from(delta) * unit)
-            .clamp(0, i64::from(self.max_seconds)) as u32;
+        let next = Self::compute_step(
+            self.total_seconds,
+            self.max_seconds,
+            self.active_field,
+            delta,
+        );
         if next != self.total_seconds {
             self.total_seconds = next;
             self.rev = self.rev.wrapping_add(1).max(1);
@@ -2120,6 +1873,15 @@ impl DurationPickerState {
         } else {
             false
         }
+    }
+
+    fn compute_step(total_seconds: u32, max_seconds: u32, field: u8, delta: i32) -> u32 {
+        let unit = match field {
+            0 => 3600i64,
+            1 => 60i64,
+            _ => 1i64,
+        };
+        (i64::from(total_seconds) + i64::from(delta) * unit).clamp(0, i64::from(max_seconds)) as u32
     }
 
     pub fn on_action(&mut self, action: UiAction) -> bool {
@@ -2160,134 +1922,32 @@ impl DurationPickerState {
 
     /// Select `HH`/`MM`/`SS` column on touch down, drag vertically in roller mode, or step in upper/lower bands.
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
-        if size.width == 0 || size.height == 0 {
-            return false;
-        }
-        let col_at =
-            |x: i32| -> u8 { ((x.max(0) as usize * 3) / (size.width as usize)).min(2) as u8 };
-        let roller_mode = is_roller_picker(size, 100);
-        let row_h = (size.height / 3).max(16) as i32;
-
-        if roller_mode {
-            match event.phase {
-                PointerPhase::Down => {
-                    self.pointer_active = true;
-                    let col = col_at(event.local.x - event.delta.x);
-                    let mut changed = col != self.active_field;
-                    self.active_field = col;
-                    let idx = usize::from(col);
-                    self.wheels[idx].begin(event.delta.y);
-                    if event.drag_exceeded_y() {
-                        let mut w = self.wheels[idx];
-                        changed |=
-                            w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
-                                self.step(d)
-                            });
-                        self.wheels[idx] = w;
-                    }
-                    if changed {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed;
+        let max_seconds = self.max_seconds;
+        let mut total = self.total_seconds;
+        let changed = handle_multi_wheel_pointer(
+            DURATION_WHEEL_PARTS,
+            100,
+            size,
+            event,
+            &mut self.active_field,
+            &mut self.pointer_active,
+            &mut self.wheels,
+            &mut self.rev,
+            |col, delta| {
+                let next = Self::compute_step(total, max_seconds, col, delta);
+                if next != total {
+                    total = next;
+                    true
+                } else {
+                    false
                 }
-                PointerPhase::Move => {
-                    if !self.pointer_active {
-                        self.pointer_active = true;
-                        let col = col_at(event.local.x - event.delta.x);
-                        self.active_field = col;
-                        self.wheels[usize::from(col)].begin(0);
-                    }
-                    let idx = usize::from(self.active_field.min(2));
-                    let mut w = self.wheels[idx];
-                    let changed =
-                        w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
-                            self.step(d)
-                        });
-                    self.wheels[idx] = w;
-                    if changed {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed;
-                }
-                PointerPhase::Up => {
-                    let idx = usize::from(self.active_field.min(2));
-                    let was_dragging = self.wheels[idx].dragging;
-                    self.pointer_active = false;
-                    if was_dragging || event.drag_exceeded_y() {
-                        let mut w = self.wheels[idx];
-                        let changed = w.finish_drag(event.delta.y, row_h, |d| self.step(d));
-                        self.wheels[idx] = w;
-                        if changed {
-                            self.rev = self.rev.wrapping_add(1).max(1);
-                        }
-                        return changed;
-                    }
-                    self.wheels[idx].reset();
-                    let col = col_at(event.local.x);
-                    let changed_col = col != self.active_field;
-                    self.active_field = col;
-                    let mid_y = ((size.height.saturating_sub(row_h as u32)) / 2) as i32;
-                    let stepped = if event.local.y < mid_y {
-                        self.step(-1)
-                    } else if event.local.y >= mid_y + row_h {
-                        self.step(1)
-                    } else {
-                        false
-                    };
-                    if changed_col && !stepped {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed_col || stepped;
-                }
-                PointerPhase::Cancel => {
-                    self.pointer_active = false;
-                    let mut changed = false;
-                    for w in &mut self.wheels {
-                        if w.dragging || w.sub_milli != 0 {
-                            w.reset();
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        self.rev = self.rev.wrapping_add(1).max(1);
-                    }
-                    return changed;
-                }
-            }
-        }
-
-        match event.phase {
-            PointerPhase::Cancel => {
-                self.pointer_active = false;
-                return false;
-            }
-            PointerPhase::Move => return false,
-            PointerPhase::Up => {
-                if self.pointer_active {
-                    self.pointer_active = false;
-                    return false;
-                }
-            }
-            PointerPhase::Down => {
-                self.pointer_active = true;
-            }
-        }
-        let col = col_at(event.local.x);
-        let changed_col = col != self.active_field;
-        self.active_field = col;
-        let stepped = if !changed_col {
-            if event.local.y < (size.height as i32) / 2 {
-                self.step(1)
-            } else {
-                self.step(-1)
-            }
-        } else {
-            false
-        };
-        if changed_col && !stepped {
+            },
+        );
+        if total != self.total_seconds {
+            self.total_seconds = total;
             self.rev = self.rev.wrapping_add(1).max(1);
         }
-        changed_col || stepped
+        changed
     }
 
     /// The three retained wheel animation channels, in declaration order.
@@ -2342,35 +2002,40 @@ pub fn duration_picker_sized(
             .control_height()
             .min(crate::font_min_line_height(theme.font()).saturating_add(4)),
     );
-    let cap = if h >= 54 {
+    let cap = if height == 0 || h >= 54 {
         PointerCaptureMode::LockY
     } else {
         PointerCaptureMode::LockX
     };
-    ui.custom(
-        key,
-        NodeProps {
-            focus_color: theme.focus,
-            focus_ring: theme.interaction.focus,
-            monochrome: Some(theme.is_monochrome()),
-            ..NodeProps::new()
-                .width(width)
-                .height(Length::Px(u32::from(h)))
-                .bg(theme.surface)
-                .fg(theme.text)
-                .border(theme.border, theme.shape.border_width.max(1))
-                .accent(theme.accent)
-                .radius(theme.shape.radius_md)
-                .font(theme.font())
-                .input(
-                    InputSpec::WHEEL_Y
-                        .with_pointer_capture(cap)
-                        .with_segments(3),
-                )
-                .active_segment(Some(state.active_field.min(2)))
-                .state_motion(theme.motion.state(MotionState::Value, None))
-        },
-    )?;
+    let h_len = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(h))
+    };
+    let props = NodeProps {
+        focus_color: theme.focus,
+        focus_ring: theme.interaction.focus,
+        monochrome: Some(theme.is_monochrome()),
+        ..NodeProps::new()
+            .width(width)
+            .height(h_len)
+            .bg(theme.surface)
+            .fg(theme.text)
+            .border(theme.border, theme.shape.border_width.max(1))
+            .accent(theme.accent)
+            .radius(theme.shape.radius_md)
+            .font(theme.font())
+            .input(
+                InputSpec::WHEEL_Y
+                    .with_pointer_capture(cap)
+                    .with_segments(3),
+            )
+            .active_segment(Some(state.active_field.min(2)))
+            .state_motion(theme.motion.state(MotionState::Value, None))
+    };
+    #[cfg(feature = "widget-behaviors")]
+    let props = props.geometry(&WHEEL_PICKER_GEOMETRY);
+    ui.custom(key, props)?;
     ui.set_custom_rev(key, state.revision())?;
     #[cfg(feature = "widget-behaviors")]
     for ch in 0..3u8 {
@@ -2433,7 +2098,7 @@ pub fn paint_duration_picker(
     let max_hours = (state.max_seconds / 3600).min(99) as i32;
     let max_total_mins = (state.max_seconds / 60).min(5_999) as i32;
     let max_total_secs = state.max_seconds.min(359_999) as i32;
-    let cw = (sz.width / 3).max(14);
+    let part_map = PartMap::<6>::resolve(&DURATION_WHEEL_PARTS, sz, false);
     let lh = canvas
         .line_height(props.font())
         .min(sz.height.saturating_sub(2));
@@ -2441,9 +2106,12 @@ pub fn paint_duration_picker(
 
     if is_roller_picker(sz, 100) {
         let is_mono = canvas.is_monochrome();
-        let row_h = (sz.height / 3).max(16);
+        let band_center = part_map.rect(WheelParts::BAND_CENTER).unwrap_or_else(|| {
+            Rect::new(0, ((sz.height.saturating_sub(16)) / 2) as i32, sz.width, 16)
+        });
+        let row_h = band_center.h.max(1);
         let row_hi = row_h as i32;
-        let mid_y = ((sz.height.saturating_sub(row_h)) / 2) as i32;
+        let mid_y = band_center.y;
         let bar_rect = Rect::new(2, mid_y, sz.width.saturating_sub(4), row_h);
         if !is_mono {
             canvas.rounded_rect(bar_rect, props.accent, 4, None, 0)?;
@@ -2465,7 +2133,10 @@ pub fn paint_duration_picker(
         let mut res = Ok(());
 
         for f in 0..3u32 {
-            let cx = (f * cw) as i32;
+            let col_r = part_map
+                .rect(WheelParts::col(f as u8))
+                .unwrap_or(Rect::ZERO);
+            let (cx, cw) = (col_r.x, col_r.w);
             if f > 0 {
                 let _ = canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border);
             }
@@ -2483,14 +2154,7 @@ pub fn paint_duration_picker(
             } else {
                 fallback
             };
-            let nearest = if pos_milli >= 0 {
-                (pos_milli + 500) / 1000
-            } else {
-                (pos_milli - 500) / 1000
-            };
-            let frac_milli = pos_milli - nearest * 1000;
-            let shift_px = (frac_milli * row_hi) / 1000;
-            let range = if shift_px != 0 { -2..=2 } else { -1..=1 };
+            let (nearest, shift_px, range) = wheel_pos_parts(pos_milli, row_hi);
 
             for ro in range {
                 let offset_px = ro * row_hi - shift_px;
@@ -2498,19 +2162,7 @@ pub fn paint_duration_picker(
                 if ry + (lh as i32) <= 0 || ry >= sz.height as i32 {
                     continue;
                 }
-                let col = if is_mono {
-                    props.fg
-                } else {
-                    let dist = offset_px.abs();
-                    if dist == 0 {
-                        center_fg
-                    } else if dist >= row_hi {
-                        dim
-                    } else {
-                        let w = (((row_hi - dist) * 255) / row_hi.max(1)) as u8;
-                        mix_rgb565(dim, center_fg, w)
-                    }
-                };
+                let col = wheel_fade_color(is_mono, props.fg, center_fg, dim, offset_px, row_hi);
                 let step_val = nearest + ro;
                 let val_opt = match f {
                     0 => (0..=max_hours)
@@ -2552,7 +2204,10 @@ pub fn paint_duration_picker(
         let edge_pad = i32::from((props.radius / 3).max(2));
         let pill_r = props.radius.saturating_sub(2).clamp(2, 6);
         for f in 0..3u32 {
-            let cx = (f * cw) as i32;
+            let col_r = part_map
+                .rect(WheelParts::col(f as u8))
+                .unwrap_or(Rect::ZERO);
+            let (cx, cw) = (col_r.x, col_r.w);
             let active =
                 (paint_state.focused || paint_state.editing) && state.active_field == (f as u8);
             let fg = if active {
