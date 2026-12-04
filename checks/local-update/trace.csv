@@ -1,0 +1,27 @@
+case,events
+initial,
+temperature,T231
+temperature,T232
+same,T232
+burst,T233 T234 T235
+roundtrip,T237 T235
+idle,
+width,T999
+width,T1000
+unit,U1
+temperature,T1001
+unit,U0
+page_settings,P1
+brightness,B65
+brightness,B70
+quantized,B71
+burst,B75 B80 B85
+roundtrip,B95 B85
+brightness,B0
+brightness,B100
+idle,
+page_dashboard,P0
+temperature,T236
+wrap,W1
+temperature,T238
+wrap,W0

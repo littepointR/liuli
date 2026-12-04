@@ -1,0 +1,422 @@
+16 Cargo publication archives verified against sdk-archives.csv
+273 packaged Rust sources and original manifests matched the frozen workspace byte for byte
+60 per-input IME retention records matched ime-pointer.csv in time order
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+
+SDK and template
+
+SDK: /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk
+     Locking 14 packages to highest Rust 1.100.1 compatible versions
+liuli-capacity-v1 5 3 2
+liuli-aux-v1 MAX_PROPERTY_BINDINGS=2 MAX_OUTPUT_SOURCES=1 USED_OUTPUT_SOURCES=1 USED_OUTPUT_KINDS=257 USED_PALETTE_KINDS=0 USED_BEHAVIOR_KINDS=0 USED_WIDGET_KINDS=0 OUTPUT_PALETTE=0
+liuli capacity: 5 nodes, 3 levels, 2 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=257, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling az v1.2.1
+   Compiling autocfg v1.5.1
+   Compiling byteorder v1.5.0
+   Compiling liuli-core v1.0.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling liuli-sim v1.0.0
+   Compiling device-ui v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/device-ui)
+    Finished `release` profile [optimized] target(s) in 1m 31s
+     Running unittests examples/preview.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/build/release/build/device-ui/58e74e01d1d4b5f9/out/preview-58e74e01d1d4b5f9)
+
+running 1 test
+test tests::brightness_drag_updates_both_outputs_without_rebuilding ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+liuli capacity: 5 nodes, 3 levels, 2 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=257, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling device-ui v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/device-ui)
+    Finished `release` profile [optimized] target(s) in 14.49s
+     Running `build/release/examples/preview --headless`
+frame 2
+liuli capacity: 5 nodes, 3 levels, 2 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=257, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling az v1.2.1
+   Compiling byteorder v1.5.0
+   Compiling liuli-core v1.0.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling device-ui v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/device-ui)
+    Finished `release` profile [optimized] target(s) in 58.60s
+     Locking 13 packages to highest Rust 1.100.1 compatible versions
+   Compiling liuli-core v1.0.0
+   Compiling liuli v1.0.0
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling product-controls v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/capacity-consumer/controls)
+   Compiling liuli-widgets v1.0.0
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 1m 09s
+     Running tests/complex_outputs.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/build/release/build/planned-product/f6912ffd2149d286/out/complex_outputs-f6912ffd2149d286)
+
+running 4 tests
+test one_compound_painter_uses_candidate_text_and_rolls_back_all_outputs_on_failure ... ok
+test custom_model_readers_invalidate_intrinsic_size_and_pixels ... ok
+test independent_text_and_color_on_one_label_compose_in_either_order ... ok
+test only_mounted_consumers_run_and_every_frame_matches_full_construction ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/projection_keys.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/build/release/build/planned-product/53637d14218d3495/out/projection_keys-53637d14218d3495)
+
+running 2 tests
+test edits_publish_only_projections_of_the_written_member ... ok
+test every_public_write_evaluates_only_changed_projections_of_the_same_object ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/property_scene.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/build/release/build/planned-product/bda9906b7d4dfdbc/out/property_scene-bda9906b7d4dfdbc)
+
+running 4 tests
+test captured_pointer_move_updates_bound_slider_without_rebuilding_layout ... ok
+test routed::routed_drag_and_failed_batch_preserve_published_values_until_retry ... ok
+test routed::mounts_only_visible_dependencies_and_evaluates_each_changed_output_once ... ok
+test ordinary_events_patch_multiple_controls_and_retry_only_the_view ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Web consumers
+
+liuli capacity: 32 nodes, 5 levels, 26 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=256, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=4096, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling az v1.2.1
+   Compiling autocfg v1.5.1
+   Compiling byteorder v1.5.0
+   Compiling liuli-core v1.0.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling liuli-web v1.0.0
+   Compiling liuli-sim v1.0.0
+   Compiling liuli-alarms v1.0.0
+   Compiling web-alarms v0.1.0 (/private/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-dzc7n_a5/consumer)
+    Finished `release` profile [optimized] target(s) in 1m 36s
+     Running `/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-dzc7n_a5/build/release/examples/reference /var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-dzc7n_a5/site/events.trace /var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-dzc7n_a5/site/frames.rgba`
+liuli capacity: 32 nodes, 5 levels, 26 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=256, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=4096, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling az v1.2.1
+   Compiling liuli-core v1.0.0
+   Compiling byteorder v1.5.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling liuli-web v1.0.0
+   Compiling liuli-alarms v1.0.0
+   Compiling web-alarms v0.1.0 (/private/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-dzc7n_a5/consumer)
+    Finished `release` profile [optimized] target(s) in 55.95s
+liuli capacity: 5 nodes, 3 levels, 0 text slots (aux: MAX_PROPERTY_BINDINGS=0, MAX_OUTPUT_SOURCES=0, USED_OUTPUT_SOURCES=0, USED_OUTPUT_KINDS=0, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling liuli-core v1.0.0
+   Compiling byteorder v1.5.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling az v1.2.1
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-web v1.0.0
+   Compiling web-editor v0.1.0 (/private/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-dzc7n_a5/editor)
+    Finished `release` profile [optimized] target(s) in 34.72s
+liuli capacity: 3 nodes, 3 levels, 1 text slots (aux: MAX_PROPERTY_BINDINGS=0, MAX_OUTPUT_SOURCES=0, USED_OUTPUT_SOURCES=0, USED_OUTPUT_KINDS=0, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling liuli-core v1.0.0
+   Compiling liuli v1.0.0
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-web v1.0.0
+   Compiling web-owner v0.1.0 (/private/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-dzc7n_a5/owner)
+    Finished `release` profile [optimized] target(s) in 19.03s
+30 complete Canvas frames matched the desktop engine; independent mounts, UTF-8 edits, IME focus and pointer ordering, fault handling and disposal passed
+
+Native widgets release
+
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+    Finished `release` profile [optimized] target(s) in 10.15s
+     Running unittests examples/catalog.rs (target/release/build/liuli-widgets/e18e93618e1975d3/out/catalog-e18e93618e1975d3)
+
+running 1 test
+test tests::dragging_the_numeric_control_reuses_the_page_and_matches_full_pixels ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests examples/ime_demo.rs (target/release/build/liuli-widgets/7accf6bb933364b9/out/ime_demo-7accf6bb933364b9)
+
+running 2 tests
+test tests::replacing_a_preedit_preserves_pixels_without_repainting_the_keyboard ... ok
+IME pointer replay: 60 samples, 16 retained-tree swaps
+test tests::sixty_recorded_pointer_events_match_the_full_editor_and_keyboard ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+Native widgets debug
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running unittests examples/catalog.rs (target/debug/build/liuli-widgets/424a932780dafcab/out/catalog-424a932780dafcab)
+
+running 1 test
+test tests::dragging_the_numeric_control_reuses_the_page_and_matches_full_pixels ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.72s
+
+     Running unittests examples/ime_demo.rs (target/debug/build/liuli-widgets/a6752fafff58eb03/out/ime_demo-a6752fafff58eb03)
+
+running 2 tests
+test tests::replacing_a_preedit_preserves_pixels_without_repainting_the_keyboard ... ok
+test tests::sixty_recorded_pointer_events_match_the_full_editor_and_keyboard ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.87s
+
+Independent packaged IME per-input retention
+
+     Locking 14 packages to highest Rust 1.100.1 compatible versions
+   Compiling az v1.2.1
+   Compiling autocfg v1.5.1
+   Compiling byteorder v1.5.0
+   Compiling liuli-core v1.0.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling embedded-graphics-core v0.4.1
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling liuli-sim v1.0.0
+   Compiling sdk-ime-replay v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-nwovj0xk/ime-replay)
+    Finished `release` profile [optimized] target(s) in 1m 22s
+     Running unittests examples/ime_demo.rs (target/demo-migration-sdk/sdk-nwovj0xk/ime-build/release/build/sdk-ime-replay/baf946f5bcdd1375/out/ime_demo-baf946f5bcdd1375)
+
+running 1 test
+sample,16,false
+sample,32,false
+sample,48,true
+sample,64,true
+sample,80,true
+sample,96,false
+sample,112,true
+sample,128,true
+sample,144,true
+sample,160,true
+sample,176,true
+sample,192,false
+sample,208,true
+sample,224,false
+sample,240,true
+sample,256,true
+sample,272,true
+sample,288,true
+sample,304,true
+sample,320,true
+sample,336,true
+sample,352,true
+sample,368,true
+sample,384,true
+sample,400,true
+sample,416,false
+sample,432,true
+sample,448,false
+sample,464,true
+sample,480,true
+sample,496,true
+sample,512,true
+sample,528,true
+sample,544,false
+sample,560,true
+sample,576,false
+sample,592,true
+sample,608,false
+sample,624,true
+sample,640,true
+sample,656,true
+sample,672,true
+sample,688,true
+sample,704,false
+sample,720,true
+sample,736,false
+sample,752,true
+sample,768,true
+sample,784,true
+sample,800,true
+sample,816,true
+sample,832,false
+sample,848,true
+sample,864,false
+sample,880,true
+sample,896,false
+sample,912,true
+sample,928,false
+sample,944,true
+sample,960,true
+IME pointer replay: 60 samples, 16 retained-tree swaps
+test tests::sixty_recorded_pointer_events_match_the_full_editor_and_keyboard ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 4.30s
+
+Enhanced Alarms editor
+
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-enhanced v1.0.0 (/Users/suyue/work/liuli/crates/enhanced)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+   Compiling liuli-alarms v1.0.0 (/Users/suyue/work/liuli/apps/alarms)
+    Finished `release` profile [optimized] target(s) in 9.86s
+     Running unittests examples/editor.rs (target/demo-migration-edit/release/build/liuli-alarms/172bd2e9dddeeb0f/out/editor-172bd2e9dddeeb0f)
+
+running 1 test
+test tests::changing_preedit_reuses_the_field_and_matches_a_fresh_paint ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+Native Alarms preview
+
+liuli capacity: 32 nodes, 5 levels, 26 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=256, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=4096, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+   Compiling liuli-alarms v1.0.0 (/Users/suyue/work/liuli/apps/alarms)
+    Finished `release` profile [optimized] target(s) in 1m 09s
+     Running `target/demo-migration-preview/release/examples/preview /Users/suyue/work/liuli/apps/alarms/assets/body.lf4 --replay /Users/suyue/work/liuli/apps/alarms/tests/fixtures/touch-workflow.trace`
+16 input frames match the rebuilt alarm view
+
+Alarms diagnostics
+
+liuli capacity: 12 nodes, 3 levels, 10 text slots (aux: MAX_PROPERTY_BINDINGS=0, MAX_OUTPUT_SOURCES=0, USED_OUTPUT_SOURCES=0, USED_OUTPUT_KINDS=0, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_PALETTE=0)
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+   Compiling liuli-alarms v1.0.0 (/Users/suyue/work/liuli/apps/alarms)
+    Finished `release` profile [optimized] target(s) in 1m 21s
+     Running `target/demo-migration-alarm/release/examples/diagnostics`
+point=Point { x: 8, y: 8 } intended=11 actual=12 clip=Rect { x: 0, y: 0, w: 96, h: 48 }
+frame=2 time_ms=1 trigger=message Redraw
+changed_pixels=0 transferred_pixels=4608 bytes=9216 bands=6 measured_nodes=0
+nodes=4 commands=1 text_bytes=0 peak_nodes=4 peak_commands=1 peak_text_bytes=0
+focus=Some(Key(11)) capture=None damage=[Rect { x: 0, y: 0, w: 96, h: 48 }]
+invalidated=[Rect { x: 0, y: 0, w: 96, h: 48 }] planned_windows=[Rect { x: 0, y: 0, w: 96, h: 48 }] estimated_pixel_cost=4608
+layer_cache_cold_size_unready_no_overlap_changed_partial_full=[0, 0, 0, 0, 0, 0, 0]
+raster_output_pixels=4608 copied_pixels=0 raster_visits_flat_text_path_composite_gradient_shadow=[3072, 0, 0, 0, 0, 0] raster_us_flat_text_path_composite_gradient_shadow=[2, 0, 0, 0, 0, 0] submitted_bands=[Rect { x: 0, y: 0, w: 96, h: 8 }, Rect { x: 0, y: 8, w: 96, h: 8 }, Rect { x: 0, y: 16, w: 96, h: 8 }, Rect { x: 0, y: 24, w: 96, h: 8 }, Rect { x: 0, y: 32, w: 96, h: 8 }, Rect { x: 0, y: 40, w: 96, h: 8 }]
+layer_pixel_bytes=0 reused_groups=0 retained_layer_pixels=0
+inline_font_requests=0 requested_bitmap_bytes=0 cross_band=0 external_read_bytes=0
+message: Build(ItemLimit), view=Some((7, Some(Key(100)), ItemLimit))
+
+Shaped text
+
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling embedded-graphics-core v0.4.1
+warning: unreachable pattern
+  --> crates/core/src/view.rs:25:36
+   |
+25 |             (Self::Unchanged, x) | (x, Self::Unchanged) => x,
+   |                                    ^^^^^^^^^^^^^^^^^^^^ no value can reach this
+   |
+note: multiple earlier patterns match some of the same values
+  --> crates/core/src/view.rs:25:36
+   |
+24 |             (Self::View, _) | (_, Self::View) => Self::View,
+   |             --------------- matches some of the same values
+25 |             (Self::Unchanged, x) | (x, Self::Unchanged) => x,
+   |             --------------------   ^^^^^^^^^^^^^^^^^^^^ collectively making this unreachable
+   |             |
+   |             matches some of the same values
+   = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-enhanced v1.0.0 (/Users/suyue/work/liuli/crates/enhanced)
+warning: `liuli-core` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1m 00s
+     Running tests/text.rs (target/demo-migration-edit/release/build/liuli-enhanced/6be0551db5805365/out/text-6be0551db5805365)
+
+running 18 tests
+test ime_cancel_and_commit_respect_graphemes ... ok
+test paint_shaped_glyph_ids_at_a_baseline ... ok
+test glyph_cache_accounts_for_entry_metadata_overhead ... ok
+test glyph_cache_lru_matches_uncached_and_bounds_memory ... ok
+test field_hit_uses_the_whole_advance_of_a_multi_cluster_grapheme ... ok
+test capped_empty_paragraph_renders_the_ellipsis_at_its_source_boundary ... ok
+test rtl_and_indic_clusters_use_fallback_fonts ... ok
+test round2_enhanced_bidi_wrap_single_line_word_and_descender_min_safe ... ok
+test shaped_font_set_uncacheable_fallback_trailing_nl_spacing_rtl_start_and_field_scroll ... ok
+test delayed_blink_keeps_phase_visibility_and_the_next_deadline ... ok
+test shaped_provider_aligns_start_and_end_to_each_paragraph ... ok
+test visual_rtl_caret_moves_as_graphemes_and_preserves_joined_marks ... ok
+test text_field_preedit_underline_gamma_and_cache_reuse ... ok
+test paragraph_mixed_script_continuity_rtl_align_and_ellipsis_clusters ... ok
+test visual_hit_keeps_affinity_and_preedit_marks_underline_the_joined_cluster ... ok
+test wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters ... ok
+test right_start_edge_shares_glyph_preedit_and_pointer_coordinates ... ok
+test preedit_taps_follow_the_displayed_graphemes_through_cancellation ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+Host session
+
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-settings v1.0.0 (/Users/suyue/work/liuli/apps/settings)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+    Finished `release` profile [optimized] target(s) in 1m 42s
+     Running unittests src/lib.rs (target/release/build/liuli-sim/992659dd2977faf0/out/liuli_sim-992659dd2977faf0)
+
+running 14 tests
+test image::tests::png_rgba8_filters_and_pam_roundtrip ... ok
+test window::tests::unclamped_drag_release_right_click_noop_and_space_hold ... ok
+test window::tests::window_trace_formats_nav_text_and_pointer_for_replay ... ok
+test trace::tests::trace_roundtrip_handles_all_ops_and_bare_compose ... ok
+test window_os::imp::tests::keycode_pua_and_precise_scroll_accumulator ... ok
+test window::tests::capture_loss_cancels_only_an_unreleased_pointer ... ok
+test window::tests::key_repeat_filtering_focus_lost_ime_and_paste_translation ... ok
+test window::tests::native_ime_keeps_its_editor_across_timer_page_changes_and_replay ... ok
+test window::tests::retina_dpi_hud_text_uses_full_client_stride_without_scanline_skew ... ok
+test trace::tests::recorded_profiles_restore_initial_and_runtime_timing ... ok
+test image::tests::png_known_vector_and_multiblock_roundtrip ... ok
+test window_os::imp::tests::autorelease_pool_and_srgb_cgimage_succeed ... ok
+test window_os::imp::tests::objc_classes_and_ivar_roundtrip_work ... ok
+test window_os::imp::tests::cocoa_text_callbacks_preserve_a_composition_across_empty_preedit ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+

@@ -1,0 +1,1166 @@
+   Compiling az v1.2.1
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling byteorder v1.5.0
+   Compiling autocfg v1.5.1
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libm v0.2.16
+   Compiling serde_core v1.0.229
+   Compiling once_cell v1.21.4
+   Compiling smallvec v1.16.6
+   Compiling bitflags v2.13.2
+   Compiling unicode-segmentation v1.13.3
+   Compiling unicode-bidi v0.3.18
+   Compiling num-traits v0.2.19
+   Compiling winnow v1.0.5
+   Compiling serde v1.0.229
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling toml_writer v1.1.3+spec-1.1.0
+   Compiling winnow v0.7.15
+   Compiling embedded-graphics-core v0.4.1
+   Compiling core_maths v0.1.1
+   Compiling ab_glyph_rasterizer v0.1.10
+   Compiling syn v3.0.10
+   Compiling ttf-parser v0.25.1
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics v0.8.2
+   Compiling serde_spanned v1.1.2
+   Compiling toml_datetime v0.7.5+spec-1.1.0
+   Compiling toml v0.9.12+spec-1.1.0
+   Compiling bytemuck_derive v1.12.1
+   Compiling serde_derive v1.0.229
+   Compiling bytemuck v1.25.2
+   Compiling font-types v0.12.7
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling read-fonts v0.41.0
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-fontpack v1.0.0 (/Users/suyue/work/liuli/tools/fontpack)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-web v1.0.0 (/Users/suyue/work/liuli/host/web)
+   Compiling liuli-settings v1.0.0 (/Users/suyue/work/liuli/apps/settings)
+   Compiling liuli-themes v1.0.0 (/Users/suyue/work/liuli/crates/themes)
+   Compiling liuli-menu-demo v1.0.0 (/Users/suyue/work/liuli/apps/menu-demo)
+   Compiling liuli-lvgl-widgets v1.0.0 (/Users/suyue/work/liuli/apps/lvgl-widgets)
+   Compiling liuli-alarms v1.0.0 (/Users/suyue/work/liuli/apps/alarms)
+   Compiling liuli-mono-demo v1.0.0 (/Users/suyue/work/liuli/apps/mono-demo)
+   Compiling liuli-widget-demo v1.0.0 (/Users/suyue/work/liuli/apps/widget-demo)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+   Compiling harfrust v0.12.0
+   Compiling liuli-enhanced v1.0.0 (/Users/suyue/work/liuli/crates/enhanced)
+    Finished `test` profile [unoptimized] target(s) in 34.86s
+     Running unittests src/lib.rs (target/debug/build/liuli/62e69dbc92ab3ef2/out/liuli-62e69dbc92ab3ef2)
+
+running 7 tests
+test engine::tests::failed_profile_repaint_preserves_the_current_profile_and_can_retry ... ok
+test engine::tests::try_dispatch_fast_path_rolls_back_state_on_reemit_failure ... ok
+test engine::tests::start_custom_anim_rolls_back_anim_and_damage_on_command_failure ... ok
+test engine::tests::try_advance_rolls_back_anim_and_damage_on_reemit_failure ... ok
+test engine::tests::resize_restores_previous_screen_and_allows_retry_on_build_error ... ok
+test engine::tests::reload_fonts_remeasures_content_label_and_rolls_back_on_error ... ok
+test engine::tests::invalidate_fonts_persists_across_build_error_and_reload_rollback ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/capacity.rs (target/debug/build/liuli/e5e6f0cc016465c6/out/capacity-e5e6f0cc016465c6)
+
+running 4 tests
+test static_ram_sizes_fit_128_kib_budget ... ok
+test command_list_overflow_returns_err ... ok
+test generation_exhausted_returns_err_without_wraparound ... ok
+test capacity_profile_scales_max_nodes_beyond_64 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/custom_widgets.rs (target/debug/build/liuli/4571933b68522840/out/custom_widgets-4571933b68522840)
+
+running 5 tests
+test stack_9grid_wrap_and_custom_container_layout_and_hit_test ... ok
+test l2_paint_override_keeps_slider_interaction_and_receives_toggle_animation ... ok
+test overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze ... ok
+test l3_custom_widget_arbitration_adjust_longpress_rev_and_anim ... ok
+test part_styles_and_visual_states_customize_parts_and_dirty_incrementally ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/design_system_seams.rs (target/debug/build/liuli/0513f0f377e9fd5f/out/design_system_seams-0513f0f377e9fd5f)
+
+running 6 tests
+test overlay_layers_anchors_z_index_and_focus_stack ... ok
+test baseline_aspect_sticky_hero_presence_nested_scroll_and_spring ... ok
+test surfaces_radii_dual_shadows_lift_reveal_and_bitmap_crop ... ok
+test modal_with_isolating_layer_dims_pixels_outside_modal_bounds ... ok
+test part_painters_behavior_hover_channels_hit_slop_overflow_and_ink_origin ... ok
+test six_new_engine_seams_radial_morph_proximity_edge_pan_and_scaled_layer ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/editor_viewport.rs (target/debug/build/liuli/2108e97b20e3a702/out/editor_viewport-2108e97b20e3a702)
+
+running 1 test
+test viewport_shrink_reveals_editor_once_and_focus_exit_is_delivered_once ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/enhanced_integration.rs (target/debug/build/liuli/180c190c94b56363/out/enhanced_integration-180c190c94b56363)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/focus_scopes_and_wheel.rs (target/debug/build/liuli/7a6d3ec620930456/out/focus_scopes_and_wheel-7a6d3ec620930456)
+
+running 6 tests
+test generic_focus_groups_collapse_all_directions_and_apply_wrap_activation_policies ... ok
+test nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel ... ok
+test pointer_wheel_scrolls_nested_viewports_without_ring_or_focus_steal ... ok
+test ranged_custom_set_value_auto_edit_guard_and_button_behavior_override ... ok
+test round2_core_seams_bitfields_portals_hold_and_wheel_work ... ok
+test scrolled_panel_directional_exit_and_cycle_respect_content_space ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/grid_tracks.rs (target/debug/build/liuli/d5e9fdcc612b1e6d/out/grid_tracks-d5e9fdcc612b1e6d)
+
+running 4 tests
+test container_width::embedded_instrument_panel_switches_at_its_inner_width_and_keeps_focused_identity ... ok
+test invalid_templates_and_excess_children_leave_previous_frame_usable ... ok
+test spanning_form_mirrors_and_scroll_hits_the_reported_cell ... ok
+test wrapped_product_height_updates_from_assigned_width_in_a_narrow_container ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/i18n.rs (target/debug/build/liuli/d4f12400649864b5/out/i18n-d4f12400649864b5)
+
+running 1 test
+test locale_resolution_fallback_plurals_and_template_rendering ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/input_profiles.rs (target/debug/build/liuli/719998989ee679e3/out/input_profiles-719998989ee679e3)
+
+running 3 tests
+test custom_input_profile_drag_threshold_and_repeat_cadence_take_effect ... ok
+test encoder_profile_auto_edits_single_slider_modal_and_ignores_pointer ... ok
+test touch_only_profile_skips_focus_ring_preserves_text_target_and_modal_back ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/layout_rtl_and_transforms.rs (target/debug/build/liuli/31a13f4c15eddccb/out/layout_rtl_and_transforms-31a13f4c15eddccb)
+
+running 6 tests
+test unbounded_clip_escapes_ordinary_column_and_focus_outline_clamps_per_edge ... ok
+test custom_container_in_scroll_y_preserves_child_offset_across_scroll_steps ... ok
+test rtl_scroll_x_wheel_and_tab_bar_reveal_work_across_clip_and_tools ... ok
+test scroll_policy_bounce_overscrolls_and_rebounds_to_rest ... ok
+test inherited_rtl_mirrors_containers_controls_insets_and_cldr_plurals ... ok
+test layer_test::scaled_layer_hit_test_local_delta_and_circular_mask_rejection ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/pointer_handoff.rs (target/debug/build/liuli/1c3c03a533c6729f/out/pointer_handoff-1c3c03a533c6729f)
+
+running 5 tests
+test recognized_swipe_and_hold_cancel_behavior_before_delivering_action ... ok
+test capture_replacement_uses_the_removed_behavior_after_successful_commit ... ok
+test parent_starts_after_child_behavior_releases_even_if_frame_needs_retry ... ok
+test repaint_failure_keeps_the_handoff_already_delivered_to_the_model ... ok
+test same_key_and_role_keep_only_the_original_pointer_handler ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/render_and_text_invariants.rs (target/debug/build/liuli/fdb35080c8384030/out/render_and_text_invariants-fdb35080c8384030)
+
+running 13 tests
+test alpha_band_invert_sets_opaque_alpha ... ok
+test dma_begin_frame_draining_preserves_midflight_damage ... ok
+test gray8_neutral_rgb666_white_and_luma_weights ... ok
+test mono_text_ink_clear_and_invert ... ok
+test mask_group_row_direct_never_leaks_wider_child_horizontally ... ok
+test rotated_sink_subtiles_narrow_scratch_and_byte_window_prechecks ... ok
+test mask_group_gamma_matches_across_band_heights ... ok
+test nested_group_backdrop_captures_root_bg_and_clamps_blur_radius ... ok
+test combining_mark_ignores_letter_spacing_and_start_ellipsis_keeps_diacritic ... ok
+test bit_matrix_clamps_beyond_168_bits_without_panicking ... ok
+test scroll_copy_allows_inline_text_and_respects_bayer_phase ... ok
+test ssd1306_as_sink_preserves_page_siblings_via_y_align ... ok
+test streaming_font_error_is_uncacheable_and_rle_open_avoids_random_bitmap_reads ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/scroll_delivery.rs (target/debug/build/liuli/782e1c69b5b79124/out/scroll_delivery-782e1c69b5b79124)
+
+running 8 tests
+test raw_trace_receipts_distinguish_preflight_rollback_and_delivered_input ... ok
+test new_input_uses_the_offset_already_published_during_a_failed_frame ... ok
+test commands_and_kinetic_steps_deliver_only_new_offsets_during_frame_retries ... ok
+test scrolling_starts_with_the_previous_recipient_released ... ok
+test nested_touch_and_wheel_retain_the_offsets_and_phases_already_delivered ... ok
+test ordinary_scroll_finishes_at_its_observed_offset_while_the_frame_is_pending ... ok
+test persistent_frame_failure_still_allows_an_active_scroll_to_end ... ok
+test pending_scroll_frame_releases_only_existing_contacts_before_the_new_rows_are_interactive ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/scroll_physics.rs (target/debug/build/liuli/48bfa79e7ba119e9/out/scroll_physics-48bfa79e7ba119e9)
+
+running 2 tests
+test snap_approaches_the_same_anchor_at_different_frame_rates ... ok
+test snap_respects_resize_drag_and_explicit_position ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/streaming_fonts.rs (target/debug/build/liuli/ef5d900ef2dece4a/out/streaming_fonts-ef5d900ef2dece4a)
+
+running 3 tests
+test engine_unified_present_works_for_xip_and_streaming_with_loop_helpers ... ok
+test engine_reload_fonts_remeasures_and_redraws ... ok
+test engine_streaming_matches_xip_and_recovers_from_io_fault ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/transactions.rs (target/debug/build/liuli/d62ff2bf04c31b0a/out/transactions-d62ff2bf04c31b0a)
+
+running 11 tests
+test custom_animation_accepts_overdue_absolute_deadlines ... ok
+test disabled_key_input_and_stale_keyup_leave_pointer_holds_intact ... ok
+test engine_dma_frame_lock_and_metrics_prevent_bypass ... ok
+test text_owner_distinguishes_reused_keys_across_pages_and_modals ... ok
+test paint_only_clock_updates_custom_pixels_without_rebuilding_and_recovers_after_failure ... ok
+test nested_focus_notifies_each_viewport_and_restores_the_declared_key ... ok
+test try_dispatch_message_and_advance_surface_busy_time_and_build_errors ... ok
+test failed_page_switch_preserves_old_page_memory_focus_and_repeat ... ok
+test profile_switch_publishes_focus_pixels_and_releases_an_attached_pointer ... ok
+test long_press_repeat_timing_bounding_and_cancellation ... ok
+test failed_transactions_keep_active_frame_and_recover ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-alarms/2fb4d6d30bb7cc81/out/liuli_alarms-2fb4d6d30bb7cc81)
+
+running 1 test
+test tests::threshold_drag_patches_both_controls_and_preserves_the_recorded_screen ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.00s
+
+     Running tests/resources.rs (target/debug/build/liuli-alarms/aa8c8d82b0adb66f/out/resources-aa8c8d82b0adb66f)
+
+running 3 tests
+test distinguishes_format_io_and_truncated_reads ... ok
+test seekable_reads_match_lf4_and_reuse_cached_bitmaps ... ok
+test font_io_failure_preserves_damage_for_retry ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/transform.rs (target/debug/build/liuli-alarms/1928dfea83737ffc/out/transform-1928dfea83737ffc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/workflow.rs (target/debug/build/liuli-alarms/d4c3eb8316fa3b57/out/workflow-d4c3eb8316fa3b57)
+
+running 8 tests
+test focus_loss_cancels_a_held_key_and_a_held_row_before_their_deadlines_run ... ok
+test resized_alarm_list_mounts_and_opens_the_same_rows_as_a_fresh_list ... ok
+test brake_touch_on_moving_virtual_list_never_fires_false_long_press ... ok
+test virtual_list_tracks_inertia_and_stops_on_touch_hold_reverse_and_cancel ... ok
+test touch_workflow_edits_only_the_selected_record_and_restores_the_list ... ok
+test board_trace_opens_the_held_record_before_the_finger_lifts ... ok
+test bounded_scroll_edit_and_return ... ok
+test rotary_navigation_crosses_materialized_window ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.26s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-core/a0cd5a56d9f1f785/out/liuli_core-a0cd5a56d9f1f785)
+
+running 74 tests
+test animation::tests::presence_cancel_and_zero_timing_settle_phase ... ok
+test animation::tests::delayed_reversed_pairs_skip_cycles_and_deliver_the_last_frame_once ... ok
+test animation::tests::reversing_presence_at_an_unsampled_time_preserves_position ... ok
+test animation::tests::parallel_tracks_share_time_and_invalid_key_order_is_rejected ... ok
+test animation::tests::moving_spring_target_integrates_before_each_retarget ... ok
+test animation::tests::curves_retain_their_id_and_custom_beziers_invert_time ... ok
+test bitmap::tests::sampling_uses_pixel_centres_and_clips_after_rotation ... ok
+test bitmap::tests::v2_chroma_key_planar_a4_rle_and_bilinear_work ... ok
+test bitmap::tests::v2_mask_a4_and_indexed_formats_decode_correctly ... ok
+test color::tests::hex_parsing_handles_short_full_and_invalid_strings ... ok
+test color::tests::hsv_and_hsl_conversions_cover_primaries_grays_and_roundtrips ... ok
+test color::tests::pixel_format_tone_and_contrast_helpers_match_specs ... ok
+test color::tests::rgb565_rgb888_and_bgr_roundtrip ... ok
+test component::tests::custom_container_rejects_first_visible_child_above_its_budget ... ok
+test damage::tests::submission_can_trade_a_gap_for_one_less_window ... ok
+test dither::tests::bayer_halftone_and_rgb565_midpoint_distribute_evenly ... ok
+test component::tests::output_plan_unions_sources_across_pages_and_bounds_inactive_rows ... ok
+test dither::tests::bayer_lookup_handles_negative_coords_and_exact_endpoints ... ok
+test effects::tests::layer_project_subrect_and_projection_point_map_transforms ... ok
+test geometry::tests::rotation_roundtrips_points_and_rects ... ok
+test input::tests::rotary_detent_accumulates_pulses_clears_backlash_and_inverts_direction ... ok
+test input::tests::tracker_emits_up_before_down_moves_dedups_and_cancels ... ok
+test input::tests::tracker_maps_rotated_touch_coordinates ... ok
+test bitmap::tests::clipped_scaled_rows_match_individual_texel_centres ... ok
+test input::tests::tracker_preserves_remaining_state_on_mid_poll_error ... ok
+test input::touch_queue_wraparound_and_overflow_do_not_release_a_partial_gesture ... ok
+test input::tests::single_button_debounces_edges_classifies_thresholds_and_supports_custom_config ... ok
+test layers::tests::packed_a4_roundtrips_even_and_odd_nibbles ... ok
+test layers::tests::repainting_exposed_edges_preserves_the_neighbouring_alpha_nibble ... ok
+test input::tests::input_spec_packs_into_stored_props_with_zero_size_bloat ... ok
+test paint::palette::tests::a_part_painters_foreground_is_in_the_same_transaction_as_its_body ... ok
+test paint::palette::tests::multiple_output_programs_share_the_leaf_body ... ok
+test paint::palette::tests::progress_uses_the_painters_rounding_radius_clip_and_direction ... ok
+test paint::palette::tests::repaint_only_the_bound_body_preserves_the_complete_reference_stream ... ok
+test paint::palette::tests::animated_overlay_splice_preserves_the_clipped_sibling_and_rejects_partial_frames ... ok
+test paint::palette::tests::settled_toggle_matches_reference_with_or_without_motion_capacity ... ok
+test layers::tests::reuse_backdrop_survives_own_shadow_and_text_change_and_checks_tint ... ok
+test path::tests::sample_floors_negatives_and_fill_clips_outside_wide_rect ... ok
+test path::tests::sample_matches_reference_inside_and_outside_range ... ok
+test tests::builder_rejects_errors_atomically ... ok
+test tests::builder_latches_first_error_and_validates_kinds_roots_and_ranges ... ok
+test tests::clock_backwards_and_animation_reverse ... ok
+test tests::easing_linear_and_cubic_endpoints_midpoint_875_reverse_and_pool_full ... ok
+test tests::damage_merge_rules_5_4_and_corner ... ok
+test tests::geometry_extreme_no_wrap ... ok
+test tests::layout_extra_constraints_and_margins_affect_box_and_neighbors ... ok
+test tests::grid_arranges_columns_and_row_heights_with_remainder_distribution ... ok
+test tests::justify_variants_distribute_children_along_row ... ok
+test tests::light_dismiss_panel_interior_absorbs_click_while_scrim_dismisses ... ok
+test tests::layout_fill_remainder_and_scroll_drag_capture ... ok
+test tests::nested_scroll_routes_drag_and_focus_to_the_required_axes ... ok
+test tests::progress_bar_values_clamping_degenerate_and_zero_measure_update ... ok
+test tests::reconcile_preserves_id_reuses_deleted_slots_and_skips_same_width_text ... ok
+test tests::scroll_physics_inertia_bounce_and_snap_settle_cleanly ... ok
+test tests::scroll_physics_non_bounce_clamps_without_rebound ... ok
+test tests::full_pool_64_replacement_succeeds ... ok
+test tests::scroll_x_validates_fill_scrolls_horizontally_and_renders_scrollbar ... ok
+test tests::slider_full_i16_range_and_degenerate_range_safe ... ok
+test tests::set_offset_applies_to_all_containers_and_overwrites_zero ... ok
+test tests::slider_touch_style_and_rotary_share_stops ... ok
+test tests::spatial_nav_2d_moves_and_wraps_along_axes ... ok
+test tests::sparkline_capacity_ring_order_and_offscreen_zero_damage ... ok
+test tests::standalone_lock_y_handle_distinguishes_tap_from_drag ... ok
+test tests::stale_node_id_capture_is_invalidated_on_recycle_and_modal ... ok
+test tests::zero_storage_sentinels_and_slot_link_bounds ... ok
+test tests::tab_press_uses_indicator_pill_bounds_and_radius ... ok
+test time::monotonic_clock32_tests::handles_32bit_wraparound_subms_remainder_and_zero_hz ... ok
+test time::tween_tests::retarget_and_cancel_take_effect_at_event_time ... ok
+test trace::tests::composition_press_roundtrips_both_orders_and_rejects_invalid_arguments ... ok
+test trace::tests::no_std_codec_roundtrips_all_inputs_meta_resize_and_profiles ... ok
+test effects::tests::projected_column_at_norm_matches_at_bit_for_bit ... ok
+test tests::small_geometry_toggle_slider_and_scrolly_never_panic ... ok
+test effects::tests::projection_column_32bit_matches_i64_reference ... ok
+test path::tests::coverage_span_and_row_is_opaque_match_scalar_coverage ... ok
+
+test result: ok. 74 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-enhanced/493d26380246c9a0/out/liuli_enhanced-493d26380246c9a0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/gestures.rs (target/debug/build/liuli-enhanced/abee3a9201e01f31/out/gestures-abee3a9201e01f31)
+
+running 3 tests
+test two_contacts_rotate_scale_and_cancel_without_a_leftover_tap ... ok
+test single_finger_tap_passes_and_five_contacts_drain_without_eviction ... ok
+test draining_swallows_new_contact_until_all_release_and_respects_slop_and_min_baseline ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/text.rs (target/debug/build/liuli-enhanced/db318f375012d991/out/text-db318f375012d991)
+
+running 18 tests
+test glyph_cache_accounts_for_entry_metadata_overhead ... ok
+test ime_cancel_and_commit_respect_graphemes ... ok
+test paint_shaped_glyph_ids_at_a_baseline ... ok
+test glyph_cache_lru_matches_uncached_and_bounds_memory ... ok
+test field_hit_uses_the_whole_advance_of_a_multi_cluster_grapheme ... ok
+test delayed_blink_keeps_phase_visibility_and_the_next_deadline ... ok
+test capped_empty_paragraph_renders_the_ellipsis_at_its_source_boundary ... ok
+test rtl_and_indic_clusters_use_fallback_fonts ... ok
+test shaped_provider_aligns_start_and_end_to_each_paragraph ... ok
+test shaped_font_set_uncacheable_fallback_trailing_nl_spacing_rtl_start_and_field_scroll ... ok
+test paragraph_mixed_script_continuity_rtl_align_and_ellipsis_clusters ... ok
+test round2_enhanced_bidi_wrap_single_line_word_and_descender_min_safe ... ok
+test visual_rtl_caret_moves_as_graphemes_and_preserves_joined_marks ... ok
+test text_field_preedit_underline_gamma_and_cache_reuse ... ok
+test visual_hit_keeps_affinity_and_preedit_marks_underline_the_joined_cluster ... ok
+test wrapped_bidi_rtl_visual_left_ellipsis_and_indic_clusters ... ok
+test right_start_edge_shares_glyph_preedit_and_pointer_coordinates ... ok
+test preedit_taps_follow_the_displayed_graphemes_through_cancellation ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+
+     Running unittests src/main.rs (target/debug/build/liuli-fontpack/379330eec219e4bf/out/liuli_fontpack-379330eec219e4bf)
+
+running 5 tests
+test tests::pbm_dimension_overflow_is_rejected_without_allocation ... ok
+test project::tests::inspect_bytes_rejects_truncated_lf4_without_panicking ... ok
+test tests::lf4_verify_checks_length_odd_nibble_and_cjk_range ... ok
+test project::tests::rle_encoder_roundtrips_edge_patterns ... ok
+test project::tests::pack_v2_multiformat_rle_compact_phases_hint_darken_and_dedup ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-lvgl-widgets/6cf34ccabf19ee45/out/liuli_lvgl_widgets-6cf34ccabf19ee45)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/analytics_capacity.rs (target/debug/build/liuli-lvgl-widgets/dfbd2815450e3097/out/analytics_capacity-dfbd2815450e3097)
+
+running 1 test
+test desktop_analytics_full_pan_and_palette_fit_the_stock_command_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+     Running tests/international.rs (target/debug/build/liuli-lvgl-widgets/546911418ba910a8/out/international-546911418ba910a8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pages.rs (target/debug/build/liuli-lvgl-widgets/7beffb474acdef3c/out/pages-7beffb474acdef3c)
+
+running 2 tests
+test automatic_demo_scrolls_changes_tabs_and_yields_to_a_user_tab_press ... ok
+test raw_profile_analytics_shop_across_viewports ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.33s
+
+     Running tests/profile_edit.rs (target/debug/build/liuli-lvgl-widgets/2f6d330c72d54c45/out/profile_edit-2f6d330c72d54c45)
+
+running 7 tests
+test micro_profile_exposes_letter_keys_and_the_field_at_the_same_time ... ok
+test short_profile_renders_all_five_key_rows_without_clipping_glyphs ... ok
+test touch_keyboard_preserves_the_platform_editor_until_done ... ok
+test physical_navigation_moves_text_ownership_and_rotary_operates_the_date_dialog ... ok
+test composition_switches_fields_and_back_releases_keyboard_on_a_short_screen ... ok
+test profile_uses_primary_latin_and_a_stable_missing_character_glyph ... ok
+test chinese_name_pixels_match_the_licensed_face_for_each_known_character ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.18s
+
+     Running tests/readout_gestures.rs (target/debug/build/liuli-lvgl-widgets/3bb401e2f2e6dff5/out/readout_gestures-3bb401e2f2e6dff5)
+
+running 3 tests
+test profile_experience_bubble_tracks_touch_leaving_the_card_and_disappears_on_cancel ... ok
+test profile_skill_switch_replays_the_same_frames_as_full_reconciliation ... ok
+test live_chart_and_rotated_speed_needle_match_across_render_band_heights ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.58s
+
+     Running tests/shop_rows.rs (target/debug/build/liuli-lvgl-widgets/b462938755e17380/out/shop_rows-b462938755e17380)
+
+running 2 tests
+test narrow_shelf_in_wide_window_moves_price_below_description ... ok
+test raw_shop_visits_shelf_before_and_after_a_catalogue_reorder ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
+
+     Running tests/thermostat.rs (target/debug/build/liuli-lvgl-widgets/1eb62fe1446995de/out/thermostat-1eb62fe1446995de)
+
+running 2 tests
+test rotation_keeps_alpha_mask_coverage_and_transparent_margin ... ok
+test off_centre_temperature_pointer_stays_on_its_source_texel_and_clears_old_tip ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-menu-demo/e27e94b5d9f83da2/out/liuli_menu_demo-e27e94b5d9f83da2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-mono-demo/850337a829c2f4a9/out/liuli_mono_demo-850337a829c2f4a9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mono_showcase.rs (target/debug/build/liuli-mono-demo/f0a8e201f39dbbc9/out/mono_showcase-f0a8e201f39dbbc9)
+
+running 6 tests
+test oled_month_scroll_keeps_the_second_day_readable_and_selectable ... ok
+test mono_demo_tab_bar_keeps_visible_tabs_stationary_and_peeks_next_tab ... ok
+test mono_demo_encoder_and_keypad_edit_segmented_controls_without_helper_buttons ... ok
+test routed_control_drag_matches_full_reconciliation_at_every_sample ... ok
+test mono_demo_all_pages_widgets_b1_press_and_ssd1306_verify ... ok
+test mono_demo_adapts_cleanly_to_wider_viewport_240x160 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.82s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-render/00e9521fe26b7643/out/liuli_render-00e9521fe26b7643)
+
+running 26 tests
+test effects::tests::fast_dividers_match_exact_integer_division ... ok
+test effects::tests::fast_blend_a4_matches_reference ... ok
+test accel::policy_tests::bulk_operation_eligibility_and_cost_are_independent ... ok
+test effects::tests::backdrop_rows_respect_clips_and_nonuniform_paint ... ok
+test effects::tests::fast_falloff_matches_reference_division ... ok
+test effects::tests::filter_backdrop_clamps_oversized_radius_without_panic ... ok
+test pixel::tests::rgb565_and_argb8888_surface_pixels_roundtrip_and_blend ... ok
+test pixel::tests::typed_band_target_blit_blend_over_and_row_encode ... ok
+test effects::layers::uniform_mask_spans_preserve_color_and_packed_destination_alpha ... ok
+test effects::layers::glass_span_matches_scalar_for_clipped_odd_and_even_alpha_runs ... ok
+test raster::no_eg_parity_tests::sparkline_and_all_non_triangle_icons_match_eg_reference ... ok
+test raster::no_eg_parity_tests::sparkline_large_counts_and_mask_group_band_equivalence ... ok
+test raster::no_eg_parity_tests::corner_inset_matches_eg_circle ... ok
+test raster::no_eg_parity_tests::clipped_line_matches_eg_across_octants_and_widths ... ok
+test raster::rounded_row_tests::straight_inside_strokes_match_rectangles_even_when_the_border_fills_the_width ... ok
+test raster::no_eg_parity_tests::icon_circle_matches_eg_fill_and_stroke_1px ... ok
+test raster::rounded_row_tests::translucent_corner_rows_preserve_pixels_and_coverage_outside_the_clip ... ok
+test tests::draw_accel_invokes_blend_a4_mask_row_and_converts_rows ... ok
+test tests::rotated_display_sink_tiles_and_orients_pixels ... ok
+test tests::stored_bitmap_streams_mask_a4_indexed4_and_indexed8 ... ok
+test tests::stored_bitmap_streams_v1_v2_chroma_a4_and_rle_into_band ... ok
+test tests::gradient_rect_and_draw_accel_render_correctly ... ok
+test raster::wide_glyph_tests::wide_streamed_rows_match_raw_with_clip_and_phase ... ok
+test raster::rounded_row_tests::clipped_rows_match_styled_pixels_and_layer_alpha ... ok
+test effects::tests::rounded_box_and_precomputed_blend_match_reference ... ok
+test effects::tests::blur_recip_and_inplace_blur_match_reference ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+     Running tests/band_equivalence.rs (target/debug/build/liuli-render/e1c7e9704780a2f4/out/band_equivalence-e1c7e9704780a2f4)
+
+running 10 tests
+test adjacent_fills_match_single_row_raster_across_clips_gaps_and_overlaps ... ok
+test gradient_area_matches_clipped_columns_for_both_slopes_and_partial_bands ... ok
+test alpha_mask_and_indexed_bitmaps_match_reference_across_band_heights ... ok
+test inline_text_matches_reference_across_band_heights ... ok
+test render_band_multibpp_rle_lcd_gamma_decor_matches_reference ... ok
+test dithered_gradients_match_reference_across_band_heights ... ok
+test vector_line_circle_arc_match_reference_across_band_heights ... ok
+test sparkline_dual_font_align_and_all_icons_band_equivalent ... ok
+test streaming_font_and_hybrid_font_set_match_xip_pixel_exact_across_band_heights ... ok
+test band_heights_1_3_8_17_240_produce_identical_pixels_including_chinese_text ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/dma_protocol.rs (target/debug/build/liuli-render/80dbb10f95861bed/out/dma_protocol-80dbb10f95861bed)
+
+running 5 tests
+test coordinator_ignores_mismatched_triple_and_faults_on_wrong_band_slot ... ok
+test dma_coordinator_wire_order_encodes_in_place_before_seal ... ok
+test te_sync_missing_duplicate_timeout_and_recovery ... ok
+test dma_ping_pong_cache_order_recovery_guard_and_te_fault_free_paths ... ok
+test te_gate_ready_survives_busy_retry_and_aborted_in_flight_reports_pending ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/draw_target.rs (target/debug/build/liuli-render/be02a4b59d4b24d2/out/draw_target-be02a4b59d4b24d2)
+
+running 6 tests
+test encode_rgb565_vectors_empty_odd_short_and_sentinel ... ok
+test band_target_left_clip_stride_short_long_empty_and_sentinels ... ok
+test encode_rgb565_row_supports_all_pixel_formats_and_byte_window_sink_modes ... ok
+test present_sync_honors_draw_iter_only_non_zero_origin_and_flush_failure ... ok
+test display_sink_byte_window_and_eg_adapter_work_uniformly_without_losing_compat ... ok
+test spi_window_target_chunks_stride_flush_idle_and_error_recovery ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/drivers.rs (target/debug/build/liuli-render/67e9ec093cd5429a/out/drivers-67e9ec093cd5429a)
+
+running 5 tests
+test touch_decoders_and_xpt2046_calibration_decode_accurately ... ok
+test panel_drivers_init_rotate_set_window_and_stream_pixels ... ok
+test paged_mono_chunks_narrow_page_buf_and_touch_decoders_filter_bad_packets ... ok
+test monochrome_oled_cog_and_epd_drivers_emit_valid_sequences_and_dirty_spans ... ok
+test round2_rotated_paged_mono_ssd1680_and_vector_invariants ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/scroll_copy.rs (target/debug/build/liuli-render/a76255635cffdda1/out/scroll_copy-a76255635cffdda1)
+
+running 4 tests
+test candidate_cost_uses_the_windows_that_will_actually_be_flushed ... ok
+test framebuffer_compares_both_complete_plans_before_touching_pixels ... ok
+test smaller_blended_viewport_wins_over_a_larger_opaque_scroll ... ok
+test accumulated_scroll_uses_last_presented_frame_and_recovers_after_partial_failure ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-settings/3b75e32275dc5c8b/out/liuli_settings-3b75e32275dc5c8b)
+
+running 1 test
+test tests::all_settings_ui_strings_present_without_fallback ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/terminal.rs (target/debug/build/liuli-settings/92fdd823bb326132/out/terminal-92fdd823bb326132)
+
+running 1 test
+test terminal_three_pages_memory_restore_toast_and_diagnostics_loop_free ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-sim/7e6cb66553b60249/out/liuli_sim-7e6cb66553b60249)
+
+running 14 tests
+test window::tests::window_trace_formats_nav_text_and_pointer_for_replay ... ok
+test window::tests::unclamped_drag_release_right_click_noop_and_space_hold ... ok
+test image::tests::png_rgba8_filters_and_pam_roundtrip ... ok
+test trace::tests::trace_roundtrip_handles_all_ops_and_bare_compose ... ok
+test window::tests::key_repeat_filtering_focus_lost_ime_and_paste_translation ... ok
+test window_os::imp::tests::keycode_pua_and_precise_scroll_accumulator ... ok
+test window::tests::capture_loss_cancels_only_an_unreleased_pointer ... ok
+test window_os::imp::tests::autorelease_pool_and_srgb_cgimage_succeed ... ok
+test window_os::imp::tests::objc_classes_and_ivar_roundtrip_work ... ok
+test window::tests::native_ime_keeps_its_editor_across_timer_page_changes_and_replay ... ok
+test window_os::imp::tests::cocoa_text_callbacks_preserve_a_composition_across_empty_preedit ... ok
+test trace::tests::recorded_profiles_restore_initial_and_runtime_timing ... ok
+test image::tests::png_known_vector_and_multiblock_roundtrip ... ok
+test window::tests::retina_dpi_hud_text_uses_full_client_stride_without_scanline_skew ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/bin/liuli-image.rs (target/debug/build/liuli-sim/6c5b7c9b4838f812/out/liuli_image-6c5b7c9b4838f812)
+
+running 3 tests
+test tests::dithered_opaque_pixels_never_collide_with_chroma_key ... ok
+test tests::encodes_v1_and_v2_rle_with_chroma_key_roundtrip ... ok
+test tests::encodes_png_alpha4_mask_indexed4_indexed8_and_dither_roundtrips ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (target/debug/build/liuli-sim/1b8afab842bcf973/out/liuli_sim-1b8afab842bcf973)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/allocation.rs (target/debug/build/liuli-sim/4687837f83f0b12a/out/allocation-4687837f83f0b12a)
+
+running 2 tests
+test runtime_loop_performs_zero_heap_allocations ... ok
+test terminal_three_page_full_lifecycle_performs_zero_heap_allocations ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/golden.rs (target/debug/build/liuli-sim/f262e9d54c8dbf4e/out/golden-f262e9d54c8dbf4e)
+
+running 2 tests
+test settings_replay_matches_five_golden_ppms_and_png_roundtrip ... ok
+test terminal_replay_matches_seven_golden_ppms_and_png_roundtrip ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/incremental.rs (target/debug/build/liuli-sim/b7a21024c15ef40d/out/incremental-b7a21024c15ef40d)
+
+running 4 tests
+test wave3_widgets_dual_fonts_icons_and_offscreen_sparkline_match_reference ... ok
+test terminal_dashboard_single_sample_damage_is_bounded_and_matches_reference ... ok
+test incremental_damage_transfers_and_1000_step_fuzz_match_reference ... ok
+test terminal_three_fixed_seeds_2048_step_fuzz_with_dma_and_repeats_match_reference ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.07s
+
+     Running tests/preview.rs (target/debug/build/liuli-sim/737a5e7314f4a954/out/preview-737a5e7314f4a954)
+
+running 11 tests
+test clock_controller_accumulates_sub_millisecond_samples ... ok
+test file_watcher_detects_modifications ... ok
+test preview_server_supports_legacy_settings_scenario ... ok
+test preview_server_exposes_profile_and_watch_apis ... ok
+test preview_composition_press_preserves_its_editor_and_trace_order ... ok
+test preview_inspect_respects_modeless_overlay_z_order_projection_and_idle_tick_trace ... ok
+test preview_records_delivered_text_through_paint_failure_and_replays_the_frame ... ok
+test preview_server_serves_terminal_by_default_clock_overlays_and_ring ... ok
+test composition_press_routes_after_a_single_timer_sample_and_replays_the_pixels ... ok
+test preview_composition_cannot_cross_pages_or_scopes_that_reuse_an_editor_key ... ok
+test preview_finishes_the_original_composition_across_failed_pointer_transitions ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
+
+     Running tests/replay.rs (target/debug/build/liuli-sim/5441833c87a01918/out/replay-5441833c87a01918)
+
+running 10 tests
+test reference_builds_the_property_scene_for_every_record ... ok
+test replay_reports_line_numbers_on_invalid_scripts ... ok
+test replay_background_fixture_passes ... ok
+test replay_idle_fixture_passes ... ok
+test closing_a_modal_keeps_the_latest_touch_indication ... ok
+test replay_rejects_unsafe_duplicate_and_late_scenario_directives ... ok
+test replay_modal_fixture_passes ... ok
+test replay_settings_fixture_passes_and_captures_all_five_shots ... ok
+test replay_drag_fixture_passes ... ok
+test replay_terminal_fixture_passes_and_captures_all_seven_shots ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+
+     Running tests/settings_outputs.rs (target/debug/build/liuli-sim/d8c7de89d82426d0/out/settings_outputs-d8c7de89d82426d0)
+
+running 1 test
+test terminal_load_and_sound_follow_real_taps_and_match_a_full_scene_on_both_widths ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/window.rs (target/debug/build/liuli-sim/2312c2d0045882a3/out/window-2312c2d0045882a3)
+
+running 7 tests
+test b1_emulator_debounce_and_hold_thresholds ... ok
+test viewport_layout_scaling_and_hit_testing ... ok
+test display_filters_and_compositor_overlays ... ok
+test window_framebuffer_display_sink_matches_memory_screen ... ok
+test hidpi_viewport_layout_and_band_overlays ... ok
+test trace_roundtrip_replays_nav_directions_and_activate ... ok
+test trace_roundtrip_replays_metadata_wheel_and_resize ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-text/12991dd2f685468b/out/liuli_text-12991dd2f685468b)
+
+running 3 tests
+test cache::tests::kern_cache_separates_case_pairs ... ok
+test coverage::tests::fast_u16_and_porter_duff_source_over ... ok
+test coverage::tests::gamma_and_a8_lcd_and_rle_streaming_exact ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/font_contract.rs (target/debug/build/liuli-text/47d6f61f2d1d2182/out/font_contract-47d6f61f2d1d2182)
+
+running 10 tests
+test odd_width_nibbles_and_a4_blend_exact ... ok
+test lf4_validation_rejects_corrupt_inputs ... ok
+test band_culling_preserves_the_full_lf4_metric_range ... ok
+test no_wrap_omits_only_the_line_whose_ellipsis_does_not_fit ... ok
+test round2_letter_spacing_combining_marks_vertical_ellipsis_and_overhang ... ok
+test layout_wrap_newlines_negative_bearing_ellipsis_and_fallback ... ok
+test band_culling_keeps_streamed_and_fallback_ink_on_the_primary_baseline ... ok
+test lf4_v2_multibpp_rle_kerning_subpixel_word_wrap_and_storage ... ok
+test text_align_center_end_crlf_negative_bearing_ellipsis_overwide_and_font_set ... ok
+test ellipsis_modes_wrap_none_trimming_and_ascii_dot_fallback ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/streaming_cache.rs (target/debug/build/liuli-text/d5ce8b762d4451a2/out/streaming_cache-d5ce8b762d4451a2)
+
+running 3 tests
+test l2_pool_cache_lru_eviction_and_compaction_preserve_live_bytes ... ok
+test hybrid_font_set_keeps_hot_xip_zero_io_and_streams_cold_fallback ... ok
+test streaming_font_l0_l1_l2_rle_decode_once_and_sd_vs_nor_modes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-themes/17c9cec3eececfea/out/liuli_themes-17c9cec3eececfea)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/phase5_themes.rs (target/debug/build/liuli-themes/574f579c180eacae/out/phase5_themes-574f579c180eacae)
+
+running 9 tests
+test md1_dual_ambient_shadows_and_ios_smooth_corners ... ok
+test r2_themes_regressions_toggle_override_md3_emerald_dark_knob_and_showcase ... ok
+test r1_all_six_design_systems_scrim_toggle_contrast_ios_tab_and_rules_contracts ... ok
+test r5_md3_contrast_floors_and_tonal_hierarchy_across_seeds ... ok
+test all_six_design_systems_define_parts_tokens_and_motion_gates ... ok
+test r4_ticked_slider_honors_md3_dark_parts_and_badge_button_contrasts ... ok
+test fluent_drops_bevel_on_ghost_and_requires_nav_item_class_for_pill ... ok
+test md1_and_md2_text_boxes_paint_clean_without_fake_label_bars_or_double_borders ... ok
+test swipe_back_rtl_and_bottom_sheet_backdrop_scale ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+     Running tests/themes_showcase.rs (target/debug/build/liuli-themes/510c68a8694c6149/out/themes_showcase-510c68a8694c6149)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-web/d8c06c36bb8b5b6a/out/liuli_web-d8c06c36bb8b5b6a)
+
+running 1 test
+test runtime::tests::runtime_handles_hold_wheel_resize_and_ime_state ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-widget-demo/d183c8f6af522392/out/liuli_widget_demo-d183c8f6af522392)
+
+running 1 test
+test showcase::themes::stage_actions_rebuild_only_when_the_current_skin_displays_the_state ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/composition.rs (target/debug/build/liuli-widget-demo/ac8e2596ce5e7d12/out/composition-ac8e2596ce5e7d12)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/design_system_replay.rs (target/debug/build/liuli-widget-demo/4890eeea4e2ba15f/out/design_system_replay-4890eeea4e2ba15f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/effects.rs (target/debug/build/liuli-widget-demo/839a6e2409051bbd/out/effects-839a6e2409051bbd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/frame_profile.rs (target/debug/build/liuli-widget-demo/93bdfc601c6bba4b/out/frame_profile-93bdfc601c6bba4b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/geometry.rs (target/debug/build/liuli-widget-demo/e157d31768bec71a/out/geometry-e157d31768bec71a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/layer_allocations.rs (target/debug/build/liuli-widget-demo/8e02aeef6575261b/out/layer_allocations-8e02aeef6575261b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/overflow_replay.rs (target/debug/build/liuli-widget-demo/f5c9d2eb120ada64/out/overflow_replay-f5c9d2eb120ada64)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/showcase.rs (target/debug/build/liuli-widget-demo/825d2f540e170e1b/out/showcase-825d2f540e170e1b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/liuli-widgets/60dde07b4e91909c/out/liuli_widgets-60dde07b4e91909c)
+
+running 20 tests
+test tests::all_preset_color_schemes_meet_readability_contrast ... ok
+test tests::arc_knob_pointer_mapping_handles_angles_deadzone_and_steps ... ok
+test tests::granular_effects_capabilities_toggle_and_clamp_independently ... ok
+test tests::legacy_theme_with_and_field_defaults_remain_compatible ... ok
+test tests::component_parts_propagate_via_themed_ui_without_wasting_default_slots ... ok
+test tests::compositor_and_variant_buttons_honor_individual_gates ... ok
+test tests::ascii_ime_dict_skips_cjk_tabs_and_types_ascii ... ok
+test overlays::tests::apply_modal_backdrop_scale_tolerates_surfaces_without_layers ... ok
+test tests::spinner_sweep_is_continuous_and_fade_alpha_never_blanks ... ok
+test tests::static_pinyin_dict_query_with_prefix_handles_multibyte_utf8_safely ... ok
+test tests::text_box_taps_follow_scrolled_preedit_and_password_glyphs ... ok
+test transition::tests::custom_curve_and_mapping_share_the_clock_and_freeze_at_event_time ... ok
+test transition::tests::theme_roles_resolve_local_curves_and_finish_in_the_correct_direction ... ok
+test tests::confirm_dialog_with_presence_animates_exit_and_unblocks_background_while_closing ... ok
+test transition::tests::transition_frame_apply_succeeds_across_presets_with_and_without_layers ... ok
+test tests::mature_widgets_builders_states_and_canvas_render_into_band ... ok
+test tests::arc_knob_ticked_slider_and_badge_button_render_and_interact ... ok
+test tests::animated_series_and_value_widgets_interpolate_smoothly ... ok
+test tests::ime_fixed_editor_pinyin_t9_and_soft_keyboard_e2e ... ok
+test tests::ime_dict_covers_all_mandarin_syllables_two_letter_prefixes_and_continuous_input ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+     Running tests/appointment_date.rs (target/debug/build/liuli-widgets/20b902fb70562589/out/appointment_date-20b902fb70562589)
+
+running 4 tests
+test a_browsed_year_supplies_the_calendar_day_for_the_next_adjustment ... ok
+test short_screen_reveals_focused_confirmation_for_touch ... ok
+test rotary_leap_day_is_committed_once_and_cancel_restores_focus_and_value ... ok
+test direct_year_and_month_selection_obeys_bounds_and_commits_only_after_confirmation ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+
+     Running tests/cartesian_chart.rs (target/debug/build/liuli-widgets/4f04c702419511a0/out/cartesian_chart-4f04c702419511a0)
+
+running 5 tests
+test replacing_samples_clamps_scroll_and_does_not_commit_the_previous_contact ... ok
+test slot_boundaries_extremes_and_stacked_endpoints_share_the_scale ... ok
+test sensor_trend_fades_continuously_across_the_sample_join_and_render_bands ... ok
+test long_months_borrow_free_space_and_a_long_unit_survives_without_a_fixed_string_limit ... ok
+test energy_monitor_scrolls_without_selecting_and_reads_the_group_at_the_rendered_bars ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/compact_keyboard.rs (target/debug/build/liuli-widgets/f14c628cffe9e10b/out/compact_keyboard-f14c628cffe9e10b)
+
+running 1 test
+test terminal_preserves_typed_line_and_all_five_rows_on_a_128_by_64_display ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/design_system_widgets.rs (target/debug/build/liuli-widgets/08d712b802c61250/out/design_system_widgets-08d712b802c61250)
+
+running 5 tests
+test pull_to_refresh_and_overscroll_glow_trigger_and_decay ... ok
+test tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_leak ... ok
+test presence_dropdown_bottom_sheet_and_drawer_animate_close_without_blocking ... ok
+test sheet_drawer_swipe_and_pull_support_midflight_grab_child_drag_arbitration_and_cancel ... ok
+test responsive_viewports_fonts_and_design_system_widgets_render_cleanly ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/expanded_widgets.rs (target/debug/build/liuli-widgets/5291a5949786f8d9/out/expanded_widgets-5291a5949786f8d9)
+
+running 15 tests
+test numeric_controls_share_range_endpoints_and_editable_places_across_inputs ... ok
+test empty_drawer_obeys_dismiss_policy ... ok
+test rich_text_wraps_and_truncates_logical_lines ... ok
+test rich_text_measure_and_hit_test_contracts ... ok
+test scroll_container_arbitrates_vertical_drag_vs_tap_and_horizontal_drag ... ok
+test u545_spring_cursor_stretches_reverses_squeezes_and_settles ... ok
+test r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts ... ok
+test numeric_and_datetime_contracts_pointer_arbitration_and_micro_128x64 ... ok
+test rich_text_ellipsis_matches_visible_bounds_and_link_hits ... ok
+test coincident_range_slider_paints_active_thumb_last ... ok
+test roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion ... ok
+test mono_compact_theme_xor_tabs_button_squeeze_toggle_stretch_and_ssd1306 ... ok
+test charts_hmi_and_iso_qr_v1_through_v4_render_cleanly_in_color_and_mono ... ok
+test r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand ... ok
+test same_composite_controls_operate_across_touch_encoder_keypad_and_single_button ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
+
+     Running tests/layout_driven_extents.rs (target/debug/build/liuli-widgets/3c13da9030ea701f/out/layout_driven_extents-3c13da9030ea701f)
+
+running 3 tests
+test tab_bar_preserves_offset_for_visible_tabs_and_peeks_neighbors_at_edges ... ok
+test micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test ... ok
+test swipe_dismiss_clears_wide_and_narrow_viewports_and_collapses_siblings_with_zero_jump ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+
+     Running tests/menu.rs (target/debug/build/liuli-widgets/82ce20a353162a5d/out/menu-82ce20a353162a5d)
+
+running 6 tests
+test a_depth_limit_keeps_the_current_level_usable ... ok
+test modal_and_empty_branch_return_to_their_own_trigger ... ok
+test reorder_and_remove_use_item_identity ... ok
+test bottom_of_a_nested_list_keeps_its_offset_while_its_child_is_open ... ok
+test virtual_rows_follow_encoder_and_restore_after_back ... ok
+test same_navigation_uses_the_allocated_container ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+
+     Running tests/menu_flow.rs (target/debug/build/liuli-widgets/eacf11b484bd9bb6/out/menu_flow-eacf11b484bd9bb6)
+
+running 2 tests
+test dirty_span_encloses_every_changed_column_on_page_boundaries ... ok
+test narrow_menu_can_reverse_an_unfinished_page_and_restore_stable_focus ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/mono_ux_regressions.rs (target/debug/build/liuli-widgets/5522e2ee6926dd51/out/mono_ux_regressions-5522e2ee6926dd51)
+
+running 8 tests
+test dropdown_roller_checkbox_radio_and_table_inherit_theme_focus_tokens ... ok
+test checkbox_and_monopage_text_are_vertically_centered ... ok
+test direct_flow_reads_only_changed_fields_until_a_label_changes_width ... ok
+test compact_calendar_draws_whole_digits_in_their_touch_cells ... ok
+test roller_corner_and_focus_border_symmetry_across_oled_and_st7565 ... ok
+test micro_calendar_and_confirm_dialog_stay_within_128x64 ... ok
+test mono_circles_and_dials_match_bit_for_bit_across_oled_and_st7565 ... ok
+test mono_flush_controls_visibly_indicate_focus_on_oled_and_st7565 ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/password_preedit.rs (target/debug/build/liuli-widgets/5931f6d1458bdfb5/out/password_preedit-5931f6d1458bdfb5)
+
+running 1 test
+test password_preedit_uses_the_same_display_and_hit_widths ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/phase4a_contracts.rs (target/debug/build/liuli-widgets/c61533c1d9a27ab9/out/phase4a_contracts-c61533c1d9a27ab9)
+
+running 5 tests
+test fenwick_height_cache_matches_brute_force_reference ... ok
+test control_wrapper_dispatches_text_input_to_multiline ... ok
+test menu_controller_syncs_selected_without_layout_committed_and_pushes_pops ... ok
+test tabs_policy_controls_on_confirm_no_wrap_and_panel_traps ... ok
+test dialog_overlay_slot_toast_and_15_option_dropdown_on_128x64 ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/phase4b_interactions.rs (target/debug/build/liuli-widgets/fe8f440c8a17b48e/out/phase4b_interactions-fe8f440c8a17b48e)
+
+running 6 tests
+test roller_multiline_and_exact_cell_hit_testing ... ok
+test marquee_charts_qr_formrow_wizard_and_collapsing_header ... ok
+test r2_themed_ui_proximity_hover_and_wizard_steps_keypad_actions ... ok
+test ime_controller_nav_rotary_labels_and_measured_textbox ... ok
+test swipe_dismiss_direction_rtl_and_reveal_actions ... ok
+test bottom_sheet_permille_modeless_and_drawer_end_policies ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running tests/rich_text_direction.rs (target/debug/build/liuli-widgets/182ffa20c123ab40/out/rich_text_direction-182ffa20c123ab40)
+
+running 1 test
+test painted_link_and_blank_space_follow_explicit_and_inherited_direction ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/rich_text_links.rs (target/debug/build/liuli-widgets/8210dc246c2ec159/out/rich_text_links-8210dc246c2ec159)
+
+running 7 tests
+test splitting_a_span_preserves_word_breaks_around_spaces_and_punctuation ... ok
+test crossing_the_link_edge_below_threshold_still_allows_the_parent_to_scroll ... ok
+test word_wrap_and_logical_newlines_match_painted_and_tappable_links ... ok
+test changing_pointer_roles_ends_the_contact_before_it_can_activate_the_new_role ... ok
+test rich_text_uses_the_declared_input_role ... ok
+test tap_cancels_when_a_scroll_pan_swipe_or_hold_takes_control ... ok
+test link_press_follows_the_input_profile_and_current_layout ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/selected_table.rs (target/debug/build/liuli-widgets/02bbbec5c1b6a2ba/out/selected_table-02bbbec5c1b6a2ba)
+
+running 4 tests
+test explicit_pressed_and_disabled_fills_take_precedence_over_selected_fill ... ok
+test custom_container_foreground_spanning_cells_keeps_the_full_path ... ok
+test three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press ... ok
+test independent_eight_row_tables_survive_cross_field_batches_and_theme_remount ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/silhouette_consistency.rs (target/debug/build/liuli-widgets/866a59b49c4e8294/out/silhouette_consistency-866a59b49c4e8294)
+
+running 2 tests
+test toggle_capsule_segmented_seams_bottom_sheet_and_multicell_focus_match_silhouettes ... ok
+test ink_ripple_hover_and_press_clip_strictly_to_all_button_silhouettes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/slider_readout.rs (target/debug/build/liuli-widgets/4158492baa427251/out/slider_readout-4158492baa427251)
+
+running 3 tests
+test bound_readout::formatted_label_accepts_its_own_field_type_without_a_slider ... ok
+test amplifier_thumb_and_reading_follow_touch_in_both_directions_and_keyboard_edits ... ok
+test bound_readout::one_field_declaration_matches_immediate_value_and_pixels_at_mount_and_each_gesture ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/text_overflow_regressions.rs (target/debug/build/liuli-widgets/f01c6c6a21410a5b/out/text_overflow_regressions-f01c6c6a21410a5b)
+
+running 3 tests
+test chart_scrubbing_keeps_stock_geometry_and_reserves_space_for_large_captions ... ok
+test mono_menu_preserves_right_value_and_retained_menu_uses_middle_ellipsis ... ok
+test marquee_focus_sleep_wakeup_and_narrow_widget_overflows ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+   Doc-tests liuli
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_alarms
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_core
+
+running 1 test
+test crates/core/src/view.rs - view::Children (line 3029) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 4 tests
+test crates/core/src/output.rs - output::output_pages (line 350) - compile fail ... ok
+test crates/core/src/output.rs - output::output_pages (line 338) - compile fail ... ok
+test crates/core/src/view.rs - view::Children (line 3045) - compile fail ... ok
+test crates/core/src/view.rs - view::Children (line 3057) - compile fail ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+all doctests ran in 0.54s; merged doctests compilation took 0.15s
+   Doc-tests liuli_enhanced
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_lvgl_widgets
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_menu_demo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_mono_demo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_render
+
+running 3 tests
+test crates/render/src/dma.rs - dma::DmaSink (line 395) ... ok
+test crates/render/src/dma.rs - dma::FreeBand (line 176) ... ok
+test crates/render/src/dma.rs - dma::ReadyBand (line 250) ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+running 3 tests
+test crates/render/src/dma.rs - dma::DmaSink (line 422) - compile fail ... ok
+test crates/render/src/dma.rs - dma::FreeBand (line 188) - compile fail ... ok
+test crates/render/src/dma.rs - dma::ReadyBand (line 261) - compile fail ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+all doctests ran in 0.98s; merged doctests compilation took 0.14s
+   Doc-tests liuli_settings
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_sim
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_text
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_themes
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_web
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_widget_demo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests liuli_widgets
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

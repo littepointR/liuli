@@ -1,0 +1,8 @@
+liuli-trace 1
+# meta size=320x480 profile=hybrid
+# Initial ShowcaseModel uses ShowcasePage::Forms and DesignSystem::Md1.
+16 kind=down&v=1&x=98&y=130
+32 kind=move&v=1&x=160&y=130
+48 kind=move&v=1&x=252&y=130
+64 kind=up&v=1&x=252&y=130
+350 tick

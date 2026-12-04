@@ -1,0 +1,61 @@
+liuli capacity: 32 nodes, 5 levels, 26 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=256, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=4096, USED_WIDGET_KINDS=0, OUTPUT_SELECTORS=0, OUTPUT_ANIMATION_TAIL=0, OUTPUT_PALETTE=0)
+   Compiling az v1.2.1
+   Compiling autocfg v1.5.1
+   Compiling byteorder v1.5.0
+   Compiling liuli-core v1.0.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling liuli-web v1.0.0
+   Compiling liuli-sim v1.0.0
+   Compiling liuli-alarms v1.0.0
+   Compiling web-alarms v0.1.0 (/private/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-ssyccr9f/consumer)
+    Finished `release` profile [optimized] target(s) in 37.13s
+     Running `/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-ssyccr9f/build/release/examples/reference /var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-ssyccr9f/site/events.trace /var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-ssyccr9f/site/frames.rgba`
+liuli capacity: 32 nodes, 5 levels, 26 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=256, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=4096, USED_WIDGET_KINDS=0, OUTPUT_SELECTORS=0, OUTPUT_ANIMATION_TAIL=0, OUTPUT_PALETTE=0)
+   Compiling az v1.2.1
+   Compiling liuli-core v1.0.0
+   Compiling byteorder v1.5.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling liuli-web v1.0.0
+   Compiling liuli-alarms v1.0.0
+   Compiling web-alarms v0.1.0 (/private/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-ssyccr9f/consumer)
+    Finished `release` profile [optimized] target(s) in 17.39s
+liuli capacity: 5 nodes, 3 levels, 0 text slots (aux: MAX_PROPERTY_BINDINGS=0, MAX_OUTPUT_SOURCES=0, USED_OUTPUT_SOURCES=0, USED_OUTPUT_KINDS=0, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_SELECTORS=0, OUTPUT_ANIMATION_TAIL=0, OUTPUT_PALETTE=0)
+   Compiling byteorder v1.5.0
+   Compiling liuli-core v1.0.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling az v1.2.1
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-web v1.0.0
+   Compiling web-editor v0.1.0 (/private/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-ssyccr9f/editor)
+    Finished `release` profile [optimized] target(s) in 15.14s
+liuli capacity: 3 nodes, 3 levels, 1 text slots (aux: MAX_PROPERTY_BINDINGS=0, MAX_OUTPUT_SOURCES=0, USED_OUTPUT_SOURCES=0, USED_OUTPUT_KINDS=0, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_SELECTORS=0, OUTPUT_ANIMATION_TAIL=0, OUTPUT_PALETTE=0)
+   Compiling liuli-core v1.0.0
+   Compiling liuli v1.0.0
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-web v1.0.0
+   Compiling web-owner v0.1.0 (/private/var/folders/3s/k70_8ln96xscw5wc14m3kff80000gn/T/liuli-web-ssyccr9f/owner)
+    Finished `release` profile [optimized] target(s) in 14.18s
+30 complete Canvas frames matched the desktop engine; independent mounts, UTF-8 edits, IME focus and pointer ordering, fault handling and disposal passed

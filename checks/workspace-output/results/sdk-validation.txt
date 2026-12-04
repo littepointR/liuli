@@ -1,0 +1,23 @@
+SDK 发布归档核验
+
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo package --workspace --no-verify --allow-dirty --locked --offline
+
+16 个 .crate 的 SHA-256 均与同目录 archive-sha256.tsv 一致。逐文件核对覆盖 257 份 Rust 源码、16 份 Cargo.toml.orig 和 103 份资源或其他文件，字节均与工作区一致。其中包括 crates/widgets/examples/catalog.rs、widget-demo 的容量规划样例、Catalog、Showcase、组件回放测试，以及 themes 的 Showcase 源码和测试。
+
+消费者和模板均使用独立 CARGO_HOME，registry 下载缓存为空。Cargo 在离线模式下从本地 vendor 读取上述 16 个包和 39 个第三方包。cargo metadata 显示消费者及其所有依赖均解析至独立 SDK 目录。验收使用此归档摘要专属的新编译目录和 release 配置。
+
+独立消费者在每种配置下执行 complex_outputs 的 3 项测试和 property_scene 的 4 项测试。
+
+MAX_ANIMATIONS  liuli/layers  命令缓冲  通过
+8               off           单        7/7
+8               on            双        7/7
+0               off           单        7/7
+0               on            双        7/7
+
+用例涵盖自绘模型读者影响测量与像素、同一标签独立更新文字和色彩、已挂载订阅者调用次数、同帧多次写入、滑块捕获及提交失败后重试。
+
+device-ui 模板使用 SDK 自带的 build-ui.py 运行容量规划，使用 --locked --offline 完成宿主 release 编译、无窗口预览和 thumbv7em-none-eabihf 库的 release 交叉编译。预览输出 frame 2。规划器原始输出如下。
+
+liuli-aux-v1 MAX_PROPERTY_BINDINGS=2 MAX_OUTPUT_SOURCES=1 USED_OUTPUT_SOURCES=1 USED_OUTPUT_KINDS=257 USED_PALETTE_KINDS=0 USED_BEHAVIOR_KINDS=0 OUTPUT_PALETTE=0

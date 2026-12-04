@@ -1,0 +1,16 @@
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+    Finished `release` profile [optimized] target(s) in 13.23s
+     Running unittests examples/ime_demo.rs (target/release/build/liuli-widgets/7accf6bb933364b9/out/ime_demo-7accf6bb933364b9)
+
+running 2 tests
+test tests::replacing_a_preedit_preserves_pixels_without_repainting_the_keyboard ... ok
+IME pointer replay: 60 samples, 16 retained-tree swaps
+test tests::sixty_recorded_pointer_events_match_the_full_editor_and_keyboard ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+

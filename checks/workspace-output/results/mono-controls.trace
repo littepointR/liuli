@@ -1,0 +1,7 @@
+liuli-trace 1
+# meta size=320x240 profile=hybrid
+20 kind=down&v=1&x=123&y=66
+36 kind=move&v=1&x=178&y=66
+52 kind=move&v=1&x=260&y=66
+68 kind=up&v=1&x=260&y=66
+350 tick

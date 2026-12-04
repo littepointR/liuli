@@ -1,0 +1,151 @@
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-enhanced v1.0.0 (/Users/suyue/work/liuli/crates/enhanced)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+   Compiling liuli-themes v1.0.0 (/Users/suyue/work/liuli/crates/themes)
+   Compiling liuli-menu-demo v1.0.0 (/Users/suyue/work/liuli/apps/menu-demo)
+   Compiling liuli-widget-demo v1.0.0 (/Users/suyue/work/liuli/apps/widget-demo)
+    Finished `release` profile [optimized] target(s) in 1m 03s
+     Running unittests src/lib.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/5e6f559259097e88/out/liuli_widget_demo-5e6f559259097e88)
+
+running 9 tests
+test showcase::themes::stage_actions_rebuild_only_when_the_current_skin_displays_the_state ... ok
+test output_tests::controls_dial_and_slider_publish_one_level_to_four_readers ... ok
+test output_tests::overview_spinner_and_telemetry_use_their_own_deadlines ... ok
+test output_tests::catalog_artwork_updates_both_bitmaps_and_the_scale_readout ... ok
+test output_tests::structured_range_preserves_thumb_and_model_painted_pixels ... ok
+test output_tests::showcase_kelvin_drag_matches_full_painted_custom_leaf ... ok
+test output_tests::both_showcase_radio_leaves_follow_a_single_selection ... ok
+test output_tests::showcase_control_taps_match_full_render_and_skip_page_construction ... ok
+test output_tests::catalog_mixer_drag_matches_full_render_and_skips_page_construction ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src/main.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/5001c47d5f731e45/out/liuli_widget_demo-5001c47d5f731e45)
+
+running 1 test
+test tests::dark_and_light_modern_themes_pass_all_pages_and_focus_outlines ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.29s
+
+     Running tests/composition.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/ed70ae82a6ecf962/out/composition-ed70ae82a6ecf962)
+
+running 10 tests
+test basic_profile_reports_content_shadow_as_unsupported ... ok
+test open_paths_close_for_fill_and_preserve_their_stroke ... ok
+test shadow_survives_an_offscreen_caster_then_clears_when_it_moves_away ... ok
+test content_shadow_follows_runtime_path_alpha_including_its_hole ... ok
+test bitmap_mask_composites_overlapping_paths_once_at_every_band_height ... ok
+test masked_subtree_shares_its_outline_with_hits_and_cleans_up_its_old_shadow ... ok
+test graphics_drag_reuses_card_pixels_and_keeps_footer_damage_separate ... ok
+test graphics_card_scrolls_through_the_viewport_with_per_frame_pixel_checks ... ok
+test portrait_mask_scroll_matches_with_and_without_pixel_cache ... ok
+test framebuffer_scroll_chooses_by_backend_cost_and_matches_full_render_on_every_event ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+     Running tests/design_system_replay.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/a06a881955e50c22/out/design_system_replay-a06a881955e50c22)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/effects.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/7c017bc99e11f659/out/effects-7c017bc99e11f659)
+
+running 7 tests
+test exhausted_layer_budget_retains_the_committed_frame_and_identifies_the_card ... ok
+test moving_and_removing_shadow_restores_pixels_outside_the_hit_rectangle ... ok
+test changing_focus_geometry_repaints_the_old_and_new_outline ... ok
+test glass_tint_only_and_press_depth_off_and_rounded_focus_match_reference ... ok
+test rounded_glass_and_outline_button_have_no_square_or_black_corners ... ok
+test depth_page_granular_theme_and_effect_controls_verify_pixel_exact ... ok
+test h743_scrolls_glass_card_out_and_back_without_changing_its_pixels ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.97s
+
+     Running tests/frame_profile.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/e6804ca0a3a7c54f/out/frame_profile-e6804ca0a3a7c54f)
+
+running 1 test
+test graphics_drag_reports_path_gradient_and_shadow_visits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+
+     Running tests/geometry.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/5494c501c2f9b8c5/out/geometry-5494c501c2f9b8c5)
+
+running 6 tests
+test widget_shapes_do_not_use_effect_slots ... ok
+test compound_control_resolves_its_part_after_layout_and_handles_an_empty_part ... ok
+test third_party_focus_uses_device_pixel_offsets_and_independent_hit_policy ... ok
+test demo_dial_replay ... ok
+test startup_focus_follows_input_and_keeps_the_selected_tab_indicator ... ok
+test holes_and_concave_edges_keep_the_ring_gap_and_clear_on_focus_change ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/layer_allocations.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/75b86179798a55f7/out/layer_allocations-75b86179798a55f7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/overflow_replay.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/053ad144d6ae499e/out/overflow_replay-053ad144d6ae499e)
+
+running 2 tests
+test overview_chart_legend_and_axis_labels_keep_all_glyph_pixels_in_both_locales ... ok
+test narrow_portrait_and_locale_switch_overflow_replay ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running tests/showcase.rs (target/scoped-showcase-desktop/release/build/liuli-widget-demo/fbd44b577f2c74a6/out/showcase-fbd44b577f2c74a6)
+
+running 36 tests
+test all_locale_entries_and_showcase_strings_fit_in_both_fonts ... ok
+test gallery_button_focus_follows_the_button_corners ... ok
+test controls_variants_disabled_dial_slider_editor_and_selection_widgets ... ok
+test graphics_wheel_waits_for_the_layer_to_fit_before_moving_hit_targets ... ok
+test demo_swipe_left_delete_exits_full_viewport_and_collapses_smoothly_across_resolutions ... ok
+test bottom_sheet_and_nav_drawer_support_anytime_interruption_full_panel_drag_and_edge_pull ... ok
+test full_demo_animations_interpolate_smoothly_and_respond_to_global_tuning ... ok
+test menu_gallery_opens_branches_applies_a_preset_and_returns ... ok
+test inputs_ime_pinyin_complex_scripts_dropdown_roller_and_multiline ... ok
+test mono_1bit_profiles_u545_animations_compact_layout_and_menu_slide_replay ... ok
+test shaped_keyboard_field_paints_the_caret_at_the_tapped_bidi_boundary ... ok
+test expanded_inputs_charts_hmi_qr_and_display_profiles_replay_cleanly ... ok
+test shaped_preedit_tap_inserts_at_the_visible_boundary ... ok
+test overview_idle_animates_automatically_and_other_tabs_sleep ... ok
+test tabs::custom_component_uses_resolved_metrics_for_layout_and_pixels ... ok
+test tabs::intrinsic_tracks_wrap_at_the_measured_pixel_and_clip_tools_and_text ... ok
+test tabs::one_tab_keeps_fixed_bounds_and_offset_across_layout_policies ... ok
+test tabs::one_touch_trace_selects_the_same_page_under_three_decorations ... ok
+test tabs::overflowing_tab_bar_coasts_without_selecting_a_page ... ok
+test tabs::returning_to_a_panel_restores_child_focus_and_encoder_cancel_keeps_selection ... ok
+test tabs::scroll_does_not_select_and_touch_keyboard_and_encoder_mount_one_page ... ok
+test strip_continues_after_a_fast_finger_release_in_mid_content ... ok
+test tabs::sliding_marker_retargets_across_the_middle_tab_and_reduced_motion_snaps ... ok
+test tabs::theme_styles_share_capacity_across_widgets_and_local_overrides_are_isolated ... ok
+test all_floating_overlays_animate_on_both_open_and_close ... ok
+test showcase_roller_and_datetime_gesture_drag_replay_switches_and_animates ... ok
+test tabs::selecting_rightward_tab_in_demo_peeks_next_tab_and_keeps_scrolled_tabs_stationary ... ok
+test shaped_field_visual_arrows_move_in_screen_order_across_embedded_numbers ... ok
+test adaptive_layout_adapts_automatically_across_diverse_resolutions ... ok
+test views_virtual_list_coord_scroll_and_table_interact_cleanly ... ok
+test graphics_projection_transitions_motion_and_trace_replays ... ok
+test tabs_press_rounded_and_bottom_sheet_never_locks_navigation ... ok
+test full_matrix_fits_stock_capacity_matches_reference_and_fits_labels ... ok
+test themes_modals_reveal_and_ink_ripple ... ok
+test demo_hover_and_ripple_silhouettes_match_rounded_pill_cut_and_fluent_buttons has been running for over 60 seconds
+test layout_strip_drag_and_arrow_share_bounds_and_pixels has been running for over 60 seconds
+test layout_strip_drag_and_arrow_share_bounds_and_pixels ... ok
+test demo_hover_and_ripple_silhouettes_match_rounded_pill_cut_and_fluent_buttons ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 84.59s
+
+   Doc-tests liuli_widget_demo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

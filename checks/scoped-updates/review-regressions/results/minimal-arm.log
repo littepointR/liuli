@@ -1,0 +1,31 @@
+   Compiling az v1.2.1
+   Compiling autocfg v1.5.1
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+    Checking byteorder v1.5.0
+    Checking micromath v2.1.0
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling num-traits v0.2.19
+    Checking embedded-graphics-core v0.4.1
+    Checking float-cmp v0.9.0
+    Checking embedded-graphics v0.8.2
+warning: unreachable pattern
+  --> crates/core/src/view.rs:25:36
+   |
+25 |             (Self::Unchanged, x) | (x, Self::Unchanged) => x,
+   |                                    ^^^^^^^^^^^^^^^^^^^^ no value can reach this
+   |
+note: multiple earlier patterns match some of the same values
+  --> crates/core/src/view.rs:25:36
+   |
+24 |             (Self::View, _) | (_, Self::View) => Self::View,
+   |             --------------- matches some of the same values
+25 |             (Self::Unchanged, x) | (x, Self::Unchanged) => x,
+   |             --------------------   ^^^^^^^^^^^^^^^^^^^^ collectively making this unreachable
+   |             |
+   |             matches some of the same values
+   = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: `liuli-core` (lib) generated 1 warning
+    Checking liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+    Checking liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.12s

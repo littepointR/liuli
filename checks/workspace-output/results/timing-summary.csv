@@ -1,0 +1,781 @@
+board,scale,frame,case,events,metric,samples,p50,p95,worst
+u545,0,0,initial,,build_us,30,0.9938,0.9938,0.9938
+u545,0,0,initial,,total_us,30,15275.1187,15275.3062,15275.3312
+u545,0,0,initial,,transport_wait_us,30,13454.3813,13454.525,13454.5438
+u545,0,0,initial,,swap_us,30,0.0,0.0,0.0
+u545,0,0,initial,,stop_irq_us,30,13441.5719,13441.6313,13441.675
+u545,0,1,temperature,T231,build_us,30,125.325,125.5187,125.5375
+u545,0,1,temperature,T231,total_us,30,1033.1188,1033.1937,1033.1937
+u545,0,1,temperature,T231,transport_wait_us,30,332.7937,332.8938,332.9187
+u545,0,1,temperature,T231,swap_us,30,0.0,0.0,0.0
+u545,0,1,temperature,T231,stop_irq_us,30,329.4719,329.5188,329.525
+u545,0,2,temperature,T232,build_us,30,124.7375,124.95,125.0125
+u545,0,2,temperature,T232,total_us,30,1025.5938,1025.725,1025.7313
+u545,0,2,temperature,T232,transport_wait_us,30,320.425,320.6187,320.6438
+u545,0,2,temperature,T232,swap_us,30,0.0,0.0,0.0
+u545,0,2,temperature,T232,stop_irq_us,30,317.0781,317.1375,317.25
+u545,0,3,same,T232,build_us,30,1.8625,1.8625,1.8625
+u545,0,3,same,T232,total_us,30,2.4,2.4,2.4
+u545,0,3,same,T232,transport_wait_us,30,0.0,0.0,0.0
+u545,0,3,same,T232,swap_us,30,0.0,0.0,0.0
+u545,0,3,same,T232,stop_irq_us,30,0.0,0.0,0.0
+u545,0,4,burst,T233 T234 T235,build_us,30,125.0062,125.1937,125.225
+u545,0,4,burst,T233 T234 T235,total_us,30,1041.2188,1041.3063,1041.3625
+u545,0,4,burst,T233 T234 T235,transport_wait_us,30,332.8062,332.9125,332.9187
+u545,0,4,burst,T233 T234 T235,swap_us,30,0.0,0.0,0.0
+u545,0,4,burst,T233 T234 T235,stop_irq_us,30,329.4844,329.525,329.525
+u545,0,5,roundtrip,T237 T235,build_us,30,6.8625,6.8625,7.0125
+u545,0,5,roundtrip,T237 T235,total_us,30,7.4,7.55,7.5875
+u545,0,5,roundtrip,T237 T235,transport_wait_us,30,0.0,0.0,0.0
+u545,0,5,roundtrip,T237 T235,swap_us,30,0.0,0.0,0.0
+u545,0,5,roundtrip,T237 T235,stop_irq_us,30,0.0,0.0,0.0
+u545,0,6,idle,,build_us,30,1.0125,1.0125,1.0125
+u545,0,6,idle,,total_us,30,1.3313,1.3313,1.3313
+u545,0,6,idle,,transport_wait_us,30,0.0,0.0,0.0
+u545,0,6,idle,,swap_us,30,0.0,0.0,0.0
+u545,0,6,idle,,stop_irq_us,30,0.0,0.0,0.0
+u545,0,7,width,T999,build_us,30,122.3375,122.55,122.5563
+u545,0,7,width,T999,total_us,30,1433.2062,1433.4562,1433.5312
+u545,0,7,width,T999,transport_wait_us,30,716.425,716.5562,716.5688
+u545,0,7,width,T999,swap_us,30,0.0,0.0,0.0
+u545,0,7,width,T999,stop_irq_us,30,713.0906,713.15,713.15
+u545,0,8,width,T1000,build_us,30,915.7125,915.775,915.8125
+u545,0,8,width,T1000,total_us,30,2753.4313,2753.6937,2753.7438
+u545,0,8,width,T1000,transport_wait_us,30,1186.675,1186.7562,1186.7625
+u545,0,8,width,T1000,swap_us,30,0.0,0.0,0.0
+u545,0,8,width,T1000,stop_irq_us,30,1183.325,1183.3563,1183.3688
+u545,0,9,unit,U1,build_us,30,1184.5969,1184.8438,1184.8937
+u545,0,9,unit,U1,total_us,30,10478.4875,10478.8062,10478.8563
+u545,0,9,unit,U1,transport_wait_us,30,6862.6313,6862.8313,6862.9062
+u545,0,9,unit,U1,swap_us,30,0.0,0.0,0.0
+u545,0,9,unit,U1,stop_irq_us,30,6854.5437,6854.6,6854.6313
+u545,0,10,temperature,T1001,build_us,30,985.9125,986.0,986.0125
+u545,0,10,temperature,T1001,total_us,30,3054.125,3054.3375,3055.5
+u545,0,10,temperature,T1001,transport_wait_us,30,332.8219,332.9062,334.15
+u545,0,10,temperature,T1001,swap_us,30,0.0,0.0,0.0
+u545,0,10,temperature,T1001,stop_irq_us,30,329.4594,329.4937,330.825
+u545,0,11,unit,U0,build_us,30,1120.1375,1120.2125,1120.275
+u545,0,11,unit,U0,total_us,30,9458.9,9459.2062,9460.0688
+u545,0,11,unit,U0,transport_wait_us,30,6862.6187,6862.7875,6863.5562
+u545,0,11,unit,U0,swap_us,30,0.0,0.0,0.0
+u545,0,11,unit,U0,stop_irq_us,30,6854.5375,6854.625,6855.5625
+u545,0,12,page_settings,P1,build_us,30,1105.4562,1105.5625,1105.6688
+u545,0,12,page_settings,P1,total_us,30,6969.6,6969.8125,6969.8375
+u545,0,12,page_settings,P1,transport_wait_us,30,4798.7625,4798.8875,4798.8938
+u545,0,12,page_settings,P1,swap_us,30,0.0,0.0,0.0
+u545,0,12,page_settings,P1,stop_irq_us,30,4793.8562,4793.9125,4793.9187
+u545,0,13,brightness,B65,build_us,30,102.3063,102.4625,102.5312
+u545,0,13,brightness,B65,total_us,30,2729.8875,2730.0188,2730.05
+u545,0,13,brightness,B65,transport_wait_us,30,1953.875,1954.0062,1954.0375
+u545,0,13,brightness,B65,swap_us,30,0.0,0.0,0.0
+u545,0,13,brightness,B65,stop_irq_us,30,1950.5563,1950.5875,1950.5938
+u545,0,14,brightness,B70,build_us,30,102.2438,102.4062,102.4313
+u545,0,14,brightness,B70,total_us,30,2932.9,2932.9625,2933.0
+u545,0,14,brightness,B70,transport_wait_us,30,2164.3031,2164.35,2164.3625
+u545,0,14,brightness,B70,swap_us,30,0.0,0.0,0.0
+u545,0,14,brightness,B70,stop_irq_us,30,2160.9656,2161.0188,2161.0188
+u545,0,15,quantized,B71,build_us,30,2.7125,2.7125,2.7125
+u545,0,15,quantized,B71,total_us,30,3.25,3.25,3.25
+u545,0,15,quantized,B71,transport_wait_us,30,0.0,0.0,0.0
+u545,0,15,quantized,B71,swap_us,30,0.0,0.0,0.0
+u545,0,15,quantized,B71,stop_irq_us,30,0.0,0.0,0.0
+u545,0,16,burst,B75 B80 B85,build_us,30,102.4,102.4,102.5875
+u545,0,16,burst,B75 B80 B85,total_us,30,3125.075,3125.3313,3125.425
+u545,0,16,burst,B75 B80 B85,transport_wait_us,30,2349.9375,2350.0125,2350.0125
+u545,0,16,burst,B75 B80 B85,swap_us,30,0.0,0.0,0.0
+u545,0,16,burst,B75 B80 B85,stop_irq_us,30,2346.5969,2346.6312,2346.6438
+u545,0,17,roundtrip,B95 B85,build_us,30,8.025,8.025,8.025
+u545,0,17,roundtrip,B95 B85,total_us,30,8.5625,8.5625,8.5625
+u545,0,17,roundtrip,B95 B85,transport_wait_us,30,0.0,0.0,0.0
+u545,0,17,roundtrip,B95 B85,swap_us,30,0.0,0.0,0.0
+u545,0,17,roundtrip,B95 B85,stop_irq_us,30,0.0,0.0,0.0
+u545,0,18,brightness,B0,build_us,30,962.3375,962.4188,962.4438
+u545,0,18,brightness,B0,total_us,30,3969.425,3970.475,3970.4875
+u545,0,18,brightness,B0,transport_wait_us,30,2349.9219,2351.1312,2351.1312
+u545,0,18,brightness,B0,swap_us,30,0.0,0.0,0.0
+u545,0,18,brightness,B0,stop_irq_us,30,2346.6062,2347.7562,2347.7812
+u545,0,19,brightness,B100,build_us,30,965.075,965.1812,965.1875
+u545,0,19,brightness,B100,total_us,30,4269.55,4269.7375,4269.8125
+u545,0,19,brightness,B100,transport_wait_us,30,2585.0031,2585.125,2585.1625
+u545,0,19,brightness,B100,swap_us,30,0.0,0.0,0.0
+u545,0,19,brightness,B100,stop_irq_us,30,2581.7125,2581.7625,2581.7625
+u545,0,20,idle,,build_us,30,1.3125,1.3125,1.3125
+u545,0,20,idle,,total_us,30,1.875,1.875,1.875
+u545,0,20,idle,,transport_wait_us,30,0.0,0.0,0.0
+u545,0,20,idle,,swap_us,30,0.0,0.0,0.0
+u545,0,20,idle,,stop_irq_us,30,0.0,0.0,0.0
+u545,0,21,page_dashboard,P0,build_us,30,1124.6375,1124.7188,1124.8375
+u545,0,21,page_dashboard,P0,total_us,30,7451.6531,7451.9688,7452.25
+u545,0,21,page_dashboard,P0,transport_wait_us,30,5046.2563,5046.425,5046.825
+u545,0,21,page_dashboard,P0,swap_us,30,0.0,0.0,0.0
+u545,0,21,page_dashboard,P0,stop_irq_us,30,5041.3687,5041.425,5041.9
+u545,0,22,temperature,T236,build_us,30,907.2375,907.3375,907.3438
+u545,0,22,temperature,T236,total_us,30,2709.6188,2709.9062,2709.9375
+u545,0,22,temperature,T236,transport_wait_us,30,1211.4344,1211.5563,1211.5687
+u545,0,22,temperature,T236,swap_us,30,0.0,0.0,0.0
+u545,0,22,temperature,T236,stop_irq_us,30,1208.0938,1208.1375,1208.15
+u545,0,23,wrap,W1,build_us,30,1097.2781,1097.45,1097.5187
+u545,0,23,wrap,W1,total_us,30,10013.1812,10013.3625,10013.3625
+u545,0,23,wrap,W1,transport_wait_us,30,7033.0344,7033.1375,7033.2688
+u545,0,23,wrap,W1,swap_us,30,0.0,0.0,0.0
+u545,0,23,wrap,W1,stop_irq_us,30,7021.8438,7021.9,7021.9438
+u545,0,24,temperature,T238,build_us,30,898.8563,898.9562,898.9688
+u545,0,24,temperature,T238,total_us,30,2110.025,2110.2125,2110.2688
+u545,0,24,temperature,T238,transport_wait_us,30,332.7531,332.8687,332.8938
+u545,0,24,temperature,T238,swap_us,30,0.0,0.0,0.0
+u545,0,24,temperature,T238,stop_irq_us,30,329.4844,329.5,329.5125
+u545,0,25,wrap,W0,build_us,30,1109.7687,1109.9938,1109.9938
+u545,0,25,wrap,W0,total_us,30,9791.1125,9791.4188,9791.425
+u545,0,25,wrap,W0,transport_wait_us,30,7032.9844,7033.2875,7033.3062
+u545,0,25,wrap,W0,swap_us,30,0.0,0.0,0.0
+u545,0,25,wrap,W0,stop_irq_us,30,7021.8313,7021.925,7021.95
+u545,1,0,initial,,build_us,30,0.9938,0.9938,0.9938
+u545,1,0,initial,,total_us,30,15714.0656,15714.2687,15714.3125
+u545,1,0,initial,,transport_wait_us,30,13454.4156,13454.5438,13454.6
+u545,1,0,initial,,swap_us,30,0.0,0.0,0.0
+u545,1,0,initial,,stop_irq_us,30,13441.5625,13441.6125,13441.7313
+u545,1,1,temperature,T231,build_us,30,125.325,125.325,125.5438
+u545,1,1,temperature,T231,total_us,30,1109.4,1109.5062,1109.525
+u545,1,1,temperature,T231,transport_wait_us,30,332.7969,332.9062,332.9125
+u545,1,1,temperature,T231,swap_us,30,0.0,0.0,0.0
+u545,1,1,temperature,T231,stop_irq_us,30,329.4781,329.5125,329.5188
+u545,1,2,temperature,T232,build_us,30,124.7375,125.0187,125.05
+u545,1,2,temperature,T232,total_us,30,1101.9125,1102.1562,1102.2188
+u545,1,2,temperature,T232,transport_wait_us,30,320.4187,320.5375,320.5625
+u545,1,2,temperature,T232,swap_us,30,0.0,0.0,0.0
+u545,1,2,temperature,T232,stop_irq_us,30,317.075,317.1438,317.1438
+u545,1,3,same,T232,build_us,30,1.8625,1.8625,1.8625
+u545,1,3,same,T232,total_us,30,2.4,2.4,2.4
+u545,1,3,same,T232,transport_wait_us,30,0.0,0.0,0.0
+u545,1,3,same,T232,swap_us,30,0.0,0.0,0.0
+u545,1,3,same,T232,stop_irq_us,30,0.0,0.0,0.0
+u545,1,4,burst,T233 T234 T235,build_us,30,125.0062,125.1688,125.225
+u545,1,4,burst,T233 T234 T235,total_us,30,1117.5563,1117.6312,1117.6813
+u545,1,4,burst,T233 T234 T235,transport_wait_us,30,332.7969,332.8938,332.9125
+u545,1,4,burst,T233 T234 T235,swap_us,30,0.0,0.0,0.0
+u545,1,4,burst,T233 T234 T235,stop_irq_us,30,329.475,329.5125,329.5125
+u545,1,5,roundtrip,T237 T235,build_us,30,6.8625,6.8625,6.8625
+u545,1,5,roundtrip,T237 T235,total_us,30,7.4,7.4,7.4
+u545,1,5,roundtrip,T237 T235,transport_wait_us,30,0.0,0.0,0.0
+u545,1,5,roundtrip,T237 T235,swap_us,30,0.0,0.0,0.0
+u545,1,5,roundtrip,T237 T235,stop_irq_us,30,0.0,0.0,0.0
+u545,1,6,idle,,build_us,30,1.0125,1.0125,1.0125
+u545,1,6,idle,,total_us,30,1.3313,1.3313,1.3313
+u545,1,6,idle,,transport_wait_us,30,0.0,0.0,0.0
+u545,1,6,idle,,swap_us,30,0.0,0.0,0.0
+u545,1,6,idle,,stop_irq_us,30,0.0,0.0,0.0
+u545,1,7,width,T999,build_us,30,122.3375,122.55,122.65
+u545,1,7,width,T999,total_us,30,1509.5875,1509.775,1509.7812
+u545,1,7,width,T999,transport_wait_us,30,716.4125,716.4937,716.5625
+u545,1,7,width,T999,swap_us,30,0.0,0.0,0.0
+u545,1,7,width,T999,stop_irq_us,30,713.075,713.1437,713.15
+u545,1,8,width,T1000,build_us,30,2963.8625,2963.9375,2963.9625
+u545,1,8,width,T1000,total_us,30,4878.0156,4878.1938,4878.3687
+u545,1,8,width,T1000,transport_wait_us,30,1186.6531,1186.7687,1186.8688
+u545,1,8,width,T1000,swap_us,30,0.0,0.0,0.0
+u545,1,8,width,T1000,stop_irq_us,30,1183.3281,1183.375,1183.3812
+u545,1,9,unit,U1,build_us,30,4033.1,4033.1813,4033.1813
+u545,1,9,unit,U1,total_us,30,13964.9062,13965.1187,13965.1187
+u545,1,9,unit,U1,transport_wait_us,30,7209.1031,7209.2937,7209.3
+u545,1,9,unit,U1,swap_us,30,0.0,0.0,0.0
+u545,1,9,unit,U1,stop_irq_us,30,7201.025,7201.0875,7201.0875
+u545,1,10,temperature,T1001,build_us,30,3038.7375,3038.9563,3038.9688
+u545,1,10,temperature,T1001,total_us,30,5195.6,5195.8125,5195.8687
+u545,1,10,temperature,T1001,transport_wait_us,30,332.8125,332.8562,332.8562
+u545,1,10,temperature,T1001,swap_us,30,0.0,0.0,0.0
+u545,1,10,temperature,T1001,stop_irq_us,30,329.4656,329.4937,329.4937
+u545,1,11,unit,U0,build_us,30,3968.6281,3968.7,3968.7063
+u545,1,11,unit,U0,total_us,30,13107.9031,13108.2687,13108.3312
+u545,1,11,unit,U0,transport_wait_us,30,7209.0594,7209.3375,7209.5063
+u545,1,11,unit,U0,swap_us,30,0.0,0.0,0.0
+u545,1,11,unit,U0,stop_irq_us,30,7201.0344,7201.1438,7201.475
+u545,1,12,page_settings,P1,build_us,30,3986.225,3986.2625,3986.275
+u545,1,12,page_settings,P1,total_us,30,10074.4313,10074.725,10074.8062
+u545,1,12,page_settings,P1,transport_wait_us,30,4798.7594,4798.9,4798.975
+u545,1,12,page_settings,P1,swap_us,30,0.0,0.0,0.0
+u545,1,12,page_settings,P1,stop_irq_us,30,4793.8625,4793.925,4793.925
+u545,1,13,brightness,B65,build_us,30,102.3063,102.45,102.5
+u545,1,13,brightness,B65,total_us,30,2754.6687,2754.9938,2755.2125
+u545,1,13,brightness,B65,transport_wait_us,30,1953.8875,1953.9875,1954.45
+u545,1,13,brightness,B65,swap_us,30,0.0,0.0,0.0
+u545,1,13,brightness,B65,stop_irq_us,30,1950.5687,1950.6125,1951.1813
+u545,1,14,brightness,B70,build_us,30,102.2438,102.4,102.4
+u545,1,14,brightness,B70,total_us,30,2957.6438,2957.7125,2957.7125
+u545,1,14,brightness,B70,transport_wait_us,30,2164.3063,2164.35,2164.3625
+u545,1,14,brightness,B70,swap_us,30,0.0,0.0,0.0
+u545,1,14,brightness,B70,stop_irq_us,30,2160.9812,2161.025,2161.025
+u545,1,15,quantized,B71,build_us,30,2.7125,2.7125,2.8687
+u545,1,15,quantized,B71,total_us,30,3.25,3.25,3.4062
+u545,1,15,quantized,B71,transport_wait_us,30,0.0,0.0,0.0
+u545,1,15,quantized,B71,swap_us,30,0.0,0.0,0.0
+u545,1,15,quantized,B71,stop_irq_us,30,0.0,0.0,0.0
+u545,1,16,burst,B75 B80 B85,build_us,30,102.4,102.5563,102.5938
+u545,1,16,burst,B75 B80 B85,total_us,30,3149.8219,3150.1,3150.2
+u545,1,16,burst,B75 B80 B85,transport_wait_us,30,2349.9219,2350.0375,2350.0875
+u545,1,16,burst,B75 B80 B85,swap_us,30,0.0,0.0,0.0
+u545,1,16,burst,B75 B80 B85,stop_irq_us,30,2346.6062,2346.6438,2346.6438
+u545,1,17,roundtrip,B95 B85,build_us,30,8.025,8.025,8.1438
+u545,1,17,roundtrip,B95 B85,total_us,30,8.5625,8.5625,8.6813
+u545,1,17,roundtrip,B95 B85,transport_wait_us,30,0.0,0.0,0.0
+u545,1,17,roundtrip,B95 B85,swap_us,30,0.0,0.0,0.0
+u545,1,17,roundtrip,B95 B85,stop_irq_us,30,0.0,0.0,0.0
+u545,1,18,brightness,B0,build_us,30,3128.8,3128.975,3129.0
+u545,1,18,brightness,B0,total_us,30,6160.6187,6161.5125,6161.925
+u545,1,18,brightness,B0,transport_wait_us,30,2349.9375,2350.6062,2351.4125
+u545,1,18,brightness,B0,swap_us,30,0.0,0.0,0.0
+u545,1,18,brightness,B0,stop_irq_us,30,2346.6031,2347.375,2348.0437
+u545,1,19,brightness,B100,build_us,30,3131.4938,3131.725,3131.75
+u545,1,19,brightness,B100,total_us,30,6460.7469,6460.9125,6460.9875
+u545,1,19,brightness,B100,transport_wait_us,30,2584.9875,2585.1188,2585.1438
+u545,1,19,brightness,B100,swap_us,30,0.0,0.0,0.0
+u545,1,19,brightness,B100,stop_irq_us,30,2581.7,2581.7562,2581.7562
+u545,1,20,idle,,build_us,30,1.3125,1.3125,1.3125
+u545,1,20,idle,,total_us,30,1.875,1.875,1.875
+u545,1,20,idle,,transport_wait_us,30,0.0,0.0,0.0
+u545,1,20,idle,,swap_us,30,0.0,0.0,0.0
+u545,1,20,idle,,stop_irq_us,30,0.0,0.0,0.0
+u545,1,21,page_dashboard,P0,build_us,30,3895.9187,3896.025,3896.025
+u545,1,21,page_dashboard,P0,total_us,30,10595.6375,10595.7875,10595.8875
+u545,1,21,page_dashboard,P0,transport_wait_us,30,5046.2625,5046.3813,5046.4
+u545,1,21,page_dashboard,P0,swap_us,30,0.0,0.0,0.0
+u545,1,21,page_dashboard,P0,stop_irq_us,30,5041.3687,5041.4438,5041.4875
+u545,1,22,temperature,T236,build_us,30,2960.0813,2960.175,2960.175
+u545,1,22,temperature,T236,total_us,30,4838.7844,4839.0375,4839.0625
+u545,1,22,temperature,T236,transport_wait_us,30,1211.4437,1211.5625,1211.5687
+u545,1,22,temperature,T236,swap_us,30,0.0,0.0,0.0
+u545,1,22,temperature,T236,stop_irq_us,30,1208.1063,1208.15,1208.2313
+u545,1,23,wrap,W1,build_us,30,3945.7656,3945.8375,3945.8812
+u545,1,23,wrap,W1,total_us,30,13511.6562,13512.0875,13512.1437
+u545,1,23,wrap,W1,transport_wait_us,30,7379.4906,7379.9125,7379.9187
+u545,1,23,wrap,W1,swap_us,30,0.0,0.0,0.0
+u545,1,23,wrap,W1,stop_irq_us,30,7368.3469,7368.4125,7368.55
+u545,1,24,temperature,T238,build_us,30,2951.7156,2951.7812,2951.7812
+u545,1,24,temperature,T238,total_us,30,4261.725,4262.0125,4262.0813
+u545,1,24,temperature,T238,transport_wait_us,30,332.7844,332.8875,332.8938
+u545,1,24,temperature,T238,swap_us,30,0.0,0.0,0.0
+u545,1,24,temperature,T238,stop_irq_us,30,329.4875,329.5,329.5188
+u545,1,25,wrap,W0,build_us,30,3958.3063,3958.3875,3958.4062
+u545,1,25,wrap,W0,total_us,30,13417.4531,13417.925,13418.1125
+u545,1,25,wrap,W0,transport_wait_us,30,7379.5,7379.825,7380.1687
+u545,1,25,wrap,W0,swap_us,30,0.0,0.0,0.0
+u545,1,25,wrap,W0,stop_irq_us,30,7368.3313,7368.4062,7369.1187
+u545,2,0,initial,,build_us,30,1.4375,1.4375,1.4375
+u545,2,0,initial,,total_us,30,17278.2188,17278.6562,17278.9562
+u545,2,0,initial,,transport_wait_us,30,13454.3688,13454.8062,13455.0688
+u545,2,0,initial,,swap_us,30,0.0,0.0,0.0
+u545,2,0,initial,,stop_irq_us,30,13441.5688,13442.1063,13442.15
+u545,2,1,temperature,T231,build_us,30,121.4437,121.4437,121.4437
+u545,2,1,temperature,T231,total_us,30,767.5438,767.575,767.6125
+u545,2,1,temperature,T231,transport_wait_us,30,0.0,0.0,0.0
+u545,2,1,temperature,T231,swap_us,30,0.0,0.0,0.0
+u545,2,1,temperature,T231,stop_irq_us,30,0.0,0.0,0.0
+u545,2,2,temperature,T232,build_us,30,120.975,121.1625,121.175
+u545,2,2,temperature,T232,total_us,30,767.0,767.0375,767.0688
+u545,2,2,temperature,T232,transport_wait_us,30,0.0,0.0,0.0
+u545,2,2,temperature,T232,swap_us,30,0.0,0.0,0.0
+u545,2,2,temperature,T232,stop_irq_us,30,0.0,0.0,0.0
+u545,2,3,same,T232,build_us,30,2.8188,2.8188,2.8188
+u545,2,3,same,T232,total_us,30,3.3563,3.3563,3.3563
+u545,2,3,same,T232,transport_wait_us,30,0.0,0.0,0.0
+u545,2,3,same,T232,swap_us,30,0.0,0.0,0.0
+u545,2,3,same,T232,stop_irq_us,30,0.0,0.0,0.0
+u545,2,4,burst,T233 T234 T235,build_us,30,121.0438,121.2375,121.2562
+u545,2,4,burst,T233 T234 T235,total_us,30,767.2219,767.2563,767.2563
+u545,2,4,burst,T233 T234 T235,transport_wait_us,30,0.0,0.0,0.0
+u545,2,4,burst,T233 T234 T235,swap_us,30,0.0,0.0,0.0
+u545,2,4,burst,T233 T234 T235,stop_irq_us,30,0.0,0.0,0.0
+u545,2,5,roundtrip,T237 T235,build_us,30,7.8688,7.8688,8.0625
+u545,2,5,roundtrip,T237 T235,total_us,30,8.4062,8.4062,8.6
+u545,2,5,roundtrip,T237 T235,transport_wait_us,30,0.0,0.0,0.0
+u545,2,5,roundtrip,T237 T235,swap_us,30,0.0,0.0,0.0
+u545,2,5,roundtrip,T237 T235,stop_irq_us,30,0.0,0.0,0.0
+u545,2,6,idle,,build_us,30,1.5188,1.5188,1.5188
+u545,2,6,idle,,total_us,30,1.8375,1.8375,1.8375
+u545,2,6,idle,,transport_wait_us,30,0.0,0.0,0.0
+u545,2,6,idle,,swap_us,30,0.0,0.0,0.0
+u545,2,6,idle,,stop_irq_us,30,0.0,0.0,0.0
+u545,2,7,width,T999,build_us,30,118.7375,118.9313,118.9625
+u545,2,7,width,T999,total_us,30,1058.8312,1058.9062,1058.9188
+u545,2,7,width,T999,transport_wait_us,30,284.6875,284.7437,284.75
+u545,2,7,width,T999,swap_us,30,0.0,0.0,0.0
+u545,2,7,width,T999,stop_irq_us,30,282.95,282.975,282.975
+u545,2,8,width,T1000,build_us,30,1479.0938,1479.2562,1479.2625
+u545,2,8,width,T1000,total_us,30,2687.9781,2689.0437,2689.1562
+u545,2,8,width,T1000,transport_wait_us,30,605.0469,606.2,606.2812
+u545,2,8,width,T1000,swap_us,30,0.0,0.0,0.0
+u545,2,8,width,T1000,stop_irq_us,30,601.7,602.875,602.9562
+u545,2,9,unit,U1,build_us,30,1880.5062,1880.625,1880.6312
+u545,2,9,unit,U1,total_us,30,3805.8531,3806.4688,3806.825
+u545,2,9,unit,U1,transport_wait_us,30,677.8844,678.6437,678.9312
+u545,2,9,unit,U1,swap_us,30,0.0,0.0,0.0
+u545,2,9,unit,U1,stop_irq_us,30,672.975,673.7125,673.9937
+u545,2,10,temperature,T1001,build_us,30,1603.7812,1603.9875,1603.9938
+u545,2,10,temperature,T1001,total_us,30,2985.4625,2985.5875,2985.675
+u545,2,10,temperature,T1001,transport_wait_us,30,136.1281,136.2125,136.25
+u545,2,10,temperature,T1001,swap_us,30,0.0,0.0,0.0
+u545,2,10,temperature,T1001,stop_irq_us,30,134.4313,134.475,134.475
+u545,2,11,unit,U0,build_us,30,1759.2781,1759.4562,1759.4562
+u545,2,11,unit,U0,total_us,30,3152.3812,3153.2937,3153.4437
+u545,2,11,unit,U0,transport_wait_us,30,677.875,678.6313,678.9188
+u545,2,11,unit,U0,swap_us,30,0.0,0.0,0.0
+u545,2,11,unit,U0,stop_irq_us,30,672.9906,673.75,674.1125
+u545,2,12,page_settings,P1,build_us,30,2105.1875,2105.375,2105.4563
+u545,2,12,page_settings,P1,total_us,30,16714.4875,16714.9625,16715.1937
+u545,2,12,page_settings,P1,transport_wait_us,30,11276.2563,11276.85,11276.9
+u545,2,12,page_settings,P1,swap_us,30,0.0,0.0,0.0
+u545,2,12,page_settings,P1,stop_irq_us,30,11263.475,11264.1625,11264.2375
+u545,2,13,brightness,B65,build_us,30,102.9625,103.125,103.2625
+u545,2,13,brightness,B65,total_us,30,1402.8719,1403.0375,1403.6125
+u545,2,13,brightness,B65,transport_wait_us,30,332.8188,332.9125,333.5688
+u545,2,13,brightness,B65,swap_us,30,0.0,0.0,0.0
+u545,2,13,brightness,B65,stop_irq_us,30,329.4469,329.4937,330.15
+u545,2,14,brightness,B70,build_us,30,102.8812,103.0438,103.0938
+u545,2,14,brightness,B70,total_us,30,1546.4375,1546.5625,1547.0
+u545,2,14,brightness,B70,transport_wait_us,30,481.275,481.3188,481.875
+u545,2,14,brightness,B70,swap_us,30,0.0,0.0,0.0
+u545,2,14,brightness,B70,stop_irq_us,30,477.9625,478.0,478.6062
+u545,2,15,quantized,B71,build_us,30,3.6063,3.6063,3.6063
+u545,2,15,quantized,B71,total_us,30,4.1437,4.1437,4.1437
+u545,2,15,quantized,B71,transport_wait_us,30,0.0,0.0,0.0
+u545,2,15,quantized,B71,swap_us,30,0.0,0.0,0.0
+u545,2,15,quantized,B71,stop_irq_us,30,0.0,0.0,0.0
+u545,2,16,burst,B75 B80 B85,build_us,30,103.0625,103.2938,103.3625
+u545,2,16,burst,B75 B80 B85,total_us,30,1553.4688,1553.5938,1553.9688
+u545,2,16,burst,B75 B80 B85,transport_wait_us,30,481.2906,481.3375,481.7437
+u545,2,16,burst,B75 B80 B85,swap_us,30,0.0,0.0,0.0
+u545,2,16,burst,B75 B80 B85,stop_irq_us,30,477.975,478.0063,478.4937
+u545,2,17,roundtrip,B95 B85,build_us,30,8.9688,8.9688,9.1625
+u545,2,17,roundtrip,B95 B85,total_us,30,9.5062,9.5062,9.7
+u545,2,17,roundtrip,B95 B85,transport_wait_us,30,0.0,0.0,0.0
+u545,2,17,roundtrip,B95 B85,swap_us,30,0.0,0.0,0.0
+u545,2,17,roundtrip,B95 B85,stop_irq_us,30,0.0,0.0,0.0
+u545,2,18,brightness,B0,build_us,30,1583.0094,1583.1188,1583.125
+u545,2,18,brightness,B0,total_us,30,4889.0875,4889.6938,4889.775
+u545,2,18,brightness,B0,transport_wait_us,30,2334.6875,2335.2688,2335.4625
+u545,2,18,brightness,B0,swap_us,30,0.0,0.0,0.0
+u545,2,18,brightness,B0,stop_irq_us,30,2328.225,2328.825,2329.1188
+u545,2,19,brightness,B100,build_us,30,1585.7375,1585.8063,1585.825
+u545,2,19,brightness,B100,total_us,30,5042.8906,5043.0188,5043.0562
+u545,2,19,brightness,B100,transport_wait_us,30,2458.4125,2458.5062,2458.5062
+u545,2,19,brightness,B100,swap_us,30,0.0,0.0,0.0
+u545,2,19,brightness,B100,stop_irq_us,30,2452.0437,2452.0813,2452.0875
+u545,2,20,idle,,build_us,30,2.2062,2.2062,2.2062
+u545,2,20,idle,,total_us,30,2.7687,2.7687,2.7687
+u545,2,20,idle,,transport_wait_us,30,0.0,0.0,0.0
+u545,2,20,idle,,swap_us,30,0.0,0.0,0.0
+u545,2,20,idle,,stop_irq_us,30,0.0,0.0,0.0
+u545,2,21,page_dashboard,P0,build_us,30,2215.9438,2216.1625,2216.2625
+u545,2,21,page_dashboard,P0,total_us,30,17322.0219,17322.3812,17322.5563
+u545,2,21,page_dashboard,P0,transport_wait_us,30,11276.1812,11276.525,11276.5688
+u545,2,21,page_dashboard,P0,swap_us,30,0.0,0.0,0.0
+u545,2,21,page_dashboard,P0,stop_irq_us,30,11263.4688,11263.575,11263.5875
+u545,2,22,temperature,T236,build_us,30,1498.2812,1498.3937,1498.425
+u545,2,22,temperature,T236,total_us,30,2751.775,2752.0375,2752.7375
+u545,2,22,temperature,T236,transport_wait_us,30,605.025,605.0938,605.9
+u545,2,22,temperature,T236,swap_us,30,0.0,0.0,0.0
+u545,2,22,temperature,T236,stop_irq_us,30,601.7062,601.7437,602.5
+u545,2,23,wrap,W1,build_us,30,1779.4156,1779.5875,1779.6063
+u545,2,23,wrap,W1,total_us,30,3132.6125,3132.9125,3133.6
+u545,2,23,wrap,W1,transport_wait_us,30,431.8156,431.875,432.9812
+u545,2,23,wrap,W1,swap_us,30,0.0,0.0,0.0
+u545,2,23,wrap,W1,stop_irq_us,30,428.4719,428.5,429.6562
+u545,2,24,temperature,T238,build_us,30,1500.8313,1500.9813,1501.075
+u545,2,24,temperature,T238,total_us,30,2424.3375,2424.5563,2425.65
+u545,2,24,temperature,T238,transport_wait_us,30,148.5188,148.6125,149.7125
+u545,2,24,temperature,T238,swap_us,30,0.0,0.0,0.0
+u545,2,24,temperature,T238,stop_irq_us,30,146.8187,146.85,148.0188
+u545,2,25,wrap,W0,build_us,30,1776.6312,1776.7812,1776.7938
+u545,2,25,wrap,W0,total_us,30,2964.2688,2964.4563,2964.5188
+u545,2,25,wrap,W0,transport_wait_us,30,419.4312,419.4937,419.6187
+u545,2,25,wrap,W0,swap_us,30,0.0,0.0,0.0
+u545,2,25,wrap,W0,stop_irq_us,30,416.1062,416.1313,416.1375
+h743,0,0,initial,,build_us,30,0.415,0.42,0.42
+h743,0,0,initial,,total_us,30,23809.4925,29803.305,29933.9
+h743,0,0,initial,,transport_wait_us,30,7830.3425,8778.39,8779.0775
+h743,0,0,initial,,swap_us,30,12629.945,17596.0775,17712.3175
+h743,0,0,initial,,stop_irq_us,30,0.0,0.0,0.0
+h743,0,1,temperature,T231,build_us,30,44.3175,44.81,44.895
+h743,0,1,temperature,T231,total_us,30,35570.7775,35570.975,35571.04
+h743,0,1,temperature,T231,transport_wait_us,30,23328.5963,23340.435,23342.8775
+h743,0,1,temperature,T231,swap_us,30,11168.89,11178.6075,11178.7525
+h743,0,1,temperature,T231,stop_irq_us,30,0.0,0.0,0.0
+h743,0,2,temperature,T232,build_us,30,42.7325,43.4,43.525
+h743,0,2,temperature,T232,total_us,30,17784.07,17784.34,17784.45
+h743,0,2,temperature,T232,transport_wait_us,30,0.0,0.0,0.0
+h743,0,2,temperature,T232,swap_us,30,17566.0675,17569.0525,17570.1575
+h743,0,2,temperature,T232,stop_irq_us,30,0.0,0.0,0.0
+h743,0,3,same,T232,build_us,30,0.985,1.08,1.08
+h743,0,3,same,T232,total_us,30,1.225,1.335,1.335
+h743,0,3,same,T232,transport_wait_us,30,0.0,0.0,0.0
+h743,0,3,same,T232,swap_us,30,0.0,0.0,0.0
+h743,0,3,same,T232,stop_irq_us,30,0.0,0.0,0.0
+h743,0,4,burst,T233 T234 T235,build_us,30,42.325,43.125,43.155
+h743,0,4,burst,T233 T234 T235,total_us,30,17781.11,17781.2875,17781.3275
+h743,0,4,burst,T233 T234 T235,transport_wait_us,30,0.0,0.0,0.0
+h743,0,4,burst,T233 T234 T235,swap_us,30,17569.1675,17571.6775,17571.6775
+h743,0,4,burst,T233 T234 T235,stop_irq_us,30,0.0,0.0,0.0
+h743,0,5,roundtrip,T237 T235,build_us,30,2.7375,2.885,2.915
+h743,0,5,roundtrip,T237 T235,total_us,30,2.9838,3.1325,3.1425
+h743,0,5,roundtrip,T237 T235,transport_wait_us,30,0.0,0.0,0.0
+h743,0,5,roundtrip,T237 T235,swap_us,30,0.0,0.0,0.0
+h743,0,5,roundtrip,T237 T235,stop_irq_us,30,0.0,0.0,0.0
+h743,0,6,idle,,build_us,30,0.29,0.325,0.3275
+h743,0,6,idle,,total_us,30,0.4025,0.4375,0.44
+h743,0,6,idle,,transport_wait_us,30,0.0,0.0,0.0
+h743,0,6,idle,,swap_us,30,0.0,0.0,0.0
+h743,0,6,idle,,stop_irq_us,30,0.0,0.0,0.0
+h743,0,7,width,T999,build_us,30,41.4475,41.7775,41.9975
+h743,0,7,width,T999,total_us,30,17776.9575,17777.2575,17777.2775
+h743,0,7,width,T999,transport_wait_us,30,0.0,0.0,0.0
+h743,0,7,width,T999,swap_us,30,17566.9725,17570.3275,17573.4075
+h743,0,7,width,T999,stop_irq_us,30,0.0,0.0,0.0
+h743,0,8,width,T1000,build_us,30,281.96,283.0025,283.0325
+h743,0,8,width,T1000,total_us,30,17784.455,17784.66,17784.695
+h743,0,8,width,T1000,transport_wait_us,30,0.0,0.0,0.0
+h743,0,8,width,T1000,swap_us,30,17307.0325,17311.5875,17312.5325
+h743,0,8,width,T1000,stop_irq_us,30,0.0,0.0,0.0
+h743,0,9,unit,U1,build_us,30,354.1675,355.7475,356.6025
+h743,0,9,unit,U1,total_us,30,17783.6775,17783.88,17783.89
+h743,0,9,unit,U1,transport_wait_us,30,353.3537,353.59,353.5975
+h743,0,9,unit,U1,swap_us,30,16333.58,16335.2725,16337.1075
+h743,0,9,unit,U1,stop_irq_us,30,0.0,0.0,0.0
+h743,0,10,temperature,T1001,build_us,30,299.315,300.9925,301.2575
+h743,0,10,temperature,T1001,total_us,30,17783.555,17783.725,17783.8
+h743,0,10,temperature,T1001,transport_wait_us,30,1072.7725,1073.29,1073.66
+h743,0,10,temperature,T1001,swap_us,30,15814.3825,15818.8675,15818.9675
+h743,0,10,temperature,T1001,stop_irq_us,30,0.0,0.0,0.0
+h743,0,11,unit,U0,build_us,30,337.3875,338.9525,339.0075
+h743,0,11,unit,U0,total_us,30,17783.51,17783.745,17783.93
+h743,0,11,unit,U0,transport_wait_us,30,353.44,353.735,353.745
+h743,0,11,unit,U0,swap_us,30,16616.8325,16619.5475,16619.9225
+h743,0,11,unit,U0,stop_irq_us,30,0.0,0.0,0.0
+h743,0,12,page_settings,P1,build_us,30,340.395,342.0575,342.3725
+h743,0,12,page_settings,P1,total_us,30,17783.7,17783.84,17783.855
+h743,0,12,page_settings,P1,transport_wait_us,30,610.9112,611.1575,611.1975
+h743,0,12,page_settings,P1,swap_us,30,16445.74,16448.1325,16449.5225
+h743,0,12,page_settings,P1,stop_irq_us,30,0.0,0.0,0.0
+h743,0,13,brightness,B65,build_us,30,39.8075,40.445,40.595
+h743,0,13,brightness,B65,total_us,30,17782.9925,17783.255,17783.44
+h743,0,13,brightness,B65,transport_wait_us,30,419.12,419.99,420.1375
+h743,0,13,brightness,B65,swap_us,30,16995.095,16997.5775,16998.0725
+h743,0,13,brightness,B65,stop_irq_us,30,0.0,0.0,0.0
+h743,0,14,brightness,B70,build_us,30,38.815,39.335,39.525
+h743,0,14,brightness,B70,total_us,30,17783.4112,17783.69,17783.885
+h743,0,14,brightness,B70,transport_wait_us,30,161.6837,162.005,162.0875
+h743,0,14,brightness,B70,swap_us,30,17277.555,17279.2125,17279.2275
+h743,0,14,brightness,B70,stop_irq_us,30,0.0,0.0,0.0
+h743,0,15,quantized,B71,build_us,30,1.6013,1.69,1.71
+h743,0,15,quantized,B71,total_us,30,1.8175,1.9,1.94
+h743,0,15,quantized,B71,transport_wait_us,30,0.0,0.0,0.0
+h743,0,15,quantized,B71,swap_us,30,0.0,0.0,0.0
+h743,0,15,quantized,B71,stop_irq_us,30,0.0,0.0,0.0
+h743,0,16,burst,B75 B80 B85,build_us,30,38.425,38.82,38.97
+h743,0,16,burst,B75 B80 B85,total_us,30,17779.715,17780.155,17780.185
+h743,0,16,burst,B75 B80 B85,transport_wait_us,30,161.755,162.0325,162.27
+h743,0,16,burst,B75 B80 B85,swap_us,30,17270.9225,17272.5275,17273.4175
+h743,0,16,burst,B75 B80 B85,stop_irq_us,30,0.0,0.0,0.0
+h743,0,17,roundtrip,B95 B85,build_us,30,3.48,3.635,3.645
+h743,0,17,roundtrip,B95 B85,total_us,30,3.69,3.845,3.855
+h743,0,17,roundtrip,B95 B85,transport_wait_us,30,0.0,0.0,0.0
+h743,0,17,roundtrip,B95 B85,swap_us,30,0.0,0.0,0.0
+h743,0,17,roundtrip,B95 B85,stop_irq_us,30,0.0,0.0,0.0
+h743,0,18,brightness,B0,build_us,30,299.6637,300.8225,301.2925
+h743,0,18,brightness,B0,total_us,30,17777.7862,17778.065,17778.1175
+h743,0,18,brightness,B0,transport_wait_us,30,161.8212,162.055,162.26
+h743,0,18,brightness,B0,swap_us,30,17034.0825,17036.8475,17037.6575
+h743,0,18,brightness,B0,stop_irq_us,30,0.0,0.0,0.0
+h743,0,19,brightness,B100,build_us,30,300.285,301.5375,301.6825
+h743,0,19,brightness,B100,total_us,30,17783.07,17783.275,17783.33
+h743,0,19,brightness,B100,transport_wait_us,30,161.8775,162.0275,162.0525
+h743,0,19,brightness,B100,swap_us,30,16996.5625,16998.6275,16999.5475
+h743,0,19,brightness,B100,stop_irq_us,30,0.0,0.0,0.0
+h743,0,20,idle,,build_us,30,0.865,0.915,0.945
+h743,0,20,idle,,total_us,30,1.115,1.21,1.24
+h743,0,20,idle,,transport_wait_us,30,0.0,0.0,0.0
+h743,0,20,idle,,swap_us,30,0.0,0.0,0.0
+h743,0,20,idle,,stop_irq_us,30,0.0,0.0,0.0
+h743,0,21,page_dashboard,P0,build_us,30,348.515,349.7575,350.5075
+h743,0,21,page_dashboard,P0,total_us,30,17780.0,17780.2,17780.2825
+h743,0,21,page_dashboard,P0,transport_wait_us,30,239.0375,239.2175,239.2225
+h743,0,21,page_dashboard,P0,swap_us,30,16800.0575,16802.1075,16802.5975
+h743,0,21,page_dashboard,P0,stop_irq_us,30,0.0,0.0,0.0
+h743,0,22,temperature,T236,build_us,30,278.7575,279.9075,280.1075
+h743,0,22,temperature,T236,total_us,30,17783.9,17784.0,17784.07
+h743,0,22,temperature,T236,transport_wait_us,30,739.4862,739.7375,739.7825
+h743,0,22,temperature,T236,swap_us,30,16528.6625,16531.2575,16531.7325
+h743,0,22,temperature,T236,stop_irq_us,30,0.0,0.0,0.0
+h743,0,23,wrap,W1,build_us,30,331.0175,331.7975,333.1025
+h743,0,23,wrap,W1,total_us,30,17783.61,17783.845,17783.855
+h743,0,23,wrap,W1,transport_wait_us,30,498.8863,499.2425,499.2925
+h743,0,23,wrap,W1,swap_us,30,16308.9125,16311.9675,16313.0225
+h743,0,23,wrap,W1,stop_irq_us,30,0.0,0.0,0.0
+h743,0,24,temperature,T238,build_us,30,276.6825,278.0375,278.1775
+h743,0,24,temperature,T238,total_us,30,17783.63,17783.865,17783.87
+h743,0,24,temperature,T238,transport_wait_us,30,1721.8425,1726.6625,1726.9125
+h743,0,24,temperature,T238,swap_us,30,15327.995,15329.6775,15329.9425
+h743,0,24,temperature,T238,stop_irq_us,30,0.0,0.0,0.0
+h743,0,25,wrap,W0,build_us,30,333.16,334.6725,335.0175
+h743,0,25,wrap,W0,total_us,30,17783.6675,17783.81,17783.95
+h743,0,25,wrap,W0,transport_wait_us,30,498.9375,499.215,499.255
+h743,0,25,wrap,W0,swap_us,30,16394.78,16396.5925,16396.8275
+h743,0,25,wrap,W0,stop_irq_us,30,0.0,0.0,0.0
+h743,1,0,initial,,build_us,30,0.415,0.42,0.42
+h743,1,0,initial,,total_us,30,19407.8125,29234.965,29378.28
+h743,1,0,initial,,transport_wait_us,30,8281.65,8696.9025,8703.08
+h743,1,0,initial,,swap_us,30,7532.835,16766.9325,16882.4225
+h743,1,0,initial,,stop_irq_us,30,0.0,0.0,0.0
+h743,1,1,temperature,T231,build_us,30,44.8,45.15,45.56
+h743,1,1,temperature,T231,total_us,30,35568.605,35568.82,35568.915
+h743,1,1,temperature,T231,transport_wait_us,30,23357.3838,23366.9525,23367.1125
+h743,1,1,temperature,T231,swap_us,30,11078.37,11104.3925,11105.7725
+h743,1,1,temperature,T231,stop_irq_us,30,0.0,0.0,0.0
+h743,1,2,temperature,T232,build_us,30,42.9975,43.78,43.89
+h743,1,2,temperature,T232,total_us,30,17782.4525,17782.65,17782.715
+h743,1,2,temperature,T232,transport_wait_us,30,0.0,0.0,0.0
+h743,1,2,temperature,T232,swap_us,30,17513.585,17515.7925,17515.8125
+h743,1,2,temperature,T232,stop_irq_us,30,0.0,0.0,0.0
+h743,1,3,same,T232,build_us,30,0.9775,1.095,1.14
+h743,1,3,same,T232,total_us,30,1.225,1.35,1.37
+h743,1,3,same,T232,transport_wait_us,30,0.0,0.0,0.0
+h743,1,3,same,T232,swap_us,30,0.0,0.0,0.0
+h743,1,3,same,T232,stop_irq_us,30,0.0,0.0,0.0
+h743,1,4,burst,T233 T234 T235,build_us,30,42.6762,43.325,43.5275
+h743,1,4,burst,T233 T234 T235,total_us,30,17778.375,17778.5625,17778.58
+h743,1,4,burst,T233 T234 T235,transport_wait_us,30,0.0,0.0,0.0
+h743,1,4,burst,T233 T234 T235,swap_us,30,17513.595,17517.7175,17517.7825
+h743,1,4,burst,T233 T234 T235,stop_irq_us,30,0.0,0.0,0.0
+h743,1,5,roundtrip,T237 T235,build_us,30,2.76,2.925,2.935
+h743,1,5,roundtrip,T237 T235,total_us,30,3.015,3.1825,3.19
+h743,1,5,roundtrip,T237 T235,transport_wait_us,30,0.0,0.0,0.0
+h743,1,5,roundtrip,T237 T235,swap_us,30,0.0,0.0,0.0
+h743,1,5,roundtrip,T237 T235,stop_irq_us,30,0.0,0.0,0.0
+h743,1,6,idle,,build_us,30,0.2575,0.2925,0.3125
+h743,1,6,idle,,total_us,30,0.3575,0.4,0.4125
+h743,1,6,idle,,transport_wait_us,30,0.0,0.0,0.0
+h743,1,6,idle,,swap_us,30,0.0,0.0,0.0
+h743,1,6,idle,,stop_irq_us,30,0.0,0.0,0.0
+h743,1,7,width,T999,build_us,30,41.55,42.0475,42.0575
+h743,1,7,width,T999,total_us,30,17773.0425,17773.4125,17773.4275
+h743,1,7,width,T999,transport_wait_us,30,0.0,0.0,0.0
+h743,1,7,width,T999,swap_us,30,17509.5925,17512.7275,17513.9425
+h743,1,7,width,T999,stop_irq_us,30,0.0,0.0,0.0
+h743,1,8,width,T1000,build_us,30,1864.3675,1865.4625,1866.7375
+h743,1,8,width,T1000,total_us,30,17782.9775,17783.19,17783.21
+h743,1,8,width,T1000,transport_wait_us,30,0.0,0.0,0.0
+h743,1,8,width,T1000,swap_us,30,15652.12,15656.6475,15657.1525
+h743,1,8,width,T1000,stop_irq_us,30,0.0,0.0,0.0
+h743,1,9,unit,U1,build_us,30,2480.695,2483.3625,2483.4875
+h743,1,9,unit,U1,total_us,30,17781.965,17782.165,17782.175
+h743,1,9,unit,U1,transport_wait_us,30,609.5175,611.7875,612.9875
+h743,1,9,unit,U1,swap_us,30,13711.0375,13714.5425,13714.6025
+h743,1,9,unit,U1,stop_irq_us,30,0.0,0.0,0.0
+h743,1,10,temperature,T1001,build_us,30,1896.065,1898.1925,1898.5575
+h743,1,10,temperature,T1001,total_us,30,17781.365,17781.575,17781.61
+h743,1,10,temperature,T1001,transport_wait_us,30,1671.1888,1673.945,1678.8725
+h743,1,10,temperature,T1001,swap_us,30,13524.5625,13529.8125,13535.5325
+h743,1,10,temperature,T1001,stop_irq_us,30,0.0,0.0,0.0
+h743,1,11,unit,U0,build_us,30,2459.9025,2461.8075,2464.2875
+h743,1,11,unit,U0,total_us,30,17781.7625,17782.01,17782.015
+h743,1,11,unit,U0,transport_wait_us,30,613.5375,617.0525,622.875
+h743,1,11,unit,U0,swap_us,30,13876.54,13881.0125,13881.9025
+h743,1,11,unit,U0,stop_irq_us,30,0.0,0.0,0.0
+h743,1,12,page_settings,P1,build_us,30,2638.66,2640.2825,2640.5225
+h743,1,12,page_settings,P1,total_us,30,17781.3275,17781.59,17781.59
+h743,1,12,page_settings,P1,transport_wait_us,30,986.6637,989.455,989.7675
+h743,1,12,page_settings,P1,swap_us,30,13586.38,13588.5875,13588.8125
+h743,1,12,page_settings,P1,stop_irq_us,30,0.0,0.0,0.0
+h743,1,13,brightness,B65,build_us,30,39.9575,40.61,40.655
+h743,1,13,brightness,B65,total_us,30,17781.1075,17781.305,17781.34
+h743,1,13,brightness,B65,transport_wait_us,30,419.0512,419.6425,419.7225
+h743,1,13,brightness,B65,swap_us,30,16975.67,16979.0925,16979.2525
+h743,1,13,brightness,B65,stop_irq_us,30,0.0,0.0,0.0
+h743,1,14,brightness,B70,build_us,30,38.9875,39.545,39.81
+h743,1,14,brightness,B70,total_us,30,17781.82,17782.04,17782.145
+h743,1,14,brightness,B70,transport_wait_us,30,161.7987,161.99,162.14
+h743,1,14,brightness,B70,swap_us,30,17258.14,17259.9375,17260.9075
+h743,1,14,brightness,B70,stop_irq_us,30,0.0,0.0,0.0
+h743,1,15,quantized,B71,build_us,30,1.6462,1.72,1.7425
+h743,1,15,quantized,B71,total_us,30,1.8475,1.945,1.9525
+h743,1,15,quantized,B71,transport_wait_us,30,0.0,0.0,0.0
+h743,1,15,quantized,B71,swap_us,30,0.0,0.0,0.0
+h743,1,15,quantized,B71,stop_irq_us,30,0.0,0.0,0.0
+h743,1,16,burst,B75 B80 B85,build_us,30,38.6725,39.005,39.085
+h743,1,16,burst,B75 B80 B85,total_us,30,17776.845,17777.05,17777.08
+h743,1,16,burst,B75 B80 B85,transport_wait_us,30,161.795,162.0575,162.1625
+h743,1,16,burst,B75 B80 B85,swap_us,30,17249.715,17251.5125,17251.5175
+h743,1,16,burst,B75 B80 B85,stop_irq_us,30,0.0,0.0,0.0
+h743,1,17,roundtrip,B95 B85,build_us,30,3.545,3.71,3.75
+h743,1,17,roundtrip,B95 B85,total_us,30,3.7675,3.92,3.98
+h743,1,17,roundtrip,B95 B85,transport_wait_us,30,0.0,0.0,0.0
+h743,1,17,roundtrip,B95 B85,swap_us,30,0.0,0.0,0.0
+h743,1,17,roundtrip,B95 B85,stop_irq_us,30,0.0,0.0,0.0
+h743,1,18,brightness,B0,build_us,30,2095.77,2097.8375,2098.3575
+h743,1,18,brightness,B0,total_us,30,17774.9125,17775.2575,17775.2925
+h743,1,18,brightness,B0,transport_wait_us,30,279.1162,281.1475,282.1925
+h743,1,18,brightness,B0,swap_us,30,15088.56,15089.1725,15089.3075
+h743,1,18,brightness,B0,stop_irq_us,30,0.0,0.0,0.0
+h743,1,19,brightness,B100,build_us,30,2094.065,2096.3025,2096.4925
+h743,1,19,brightness,B100,total_us,30,17781.2025,17781.505,17781.545
+h743,1,19,brightness,B100,transport_wait_us,30,278.9463,281.0225,281.8475
+h743,1,19,brightness,B100,swap_us,30,15055.915,15056.6175,15056.8275
+h743,1,19,brightness,B100,stop_irq_us,30,0.0,0.0,0.0
+h743,1,20,idle,,build_us,30,0.87,0.945,0.945
+h743,1,20,idle,,total_us,30,1.1575,1.24,1.24
+h743,1,20,idle,,transport_wait_us,30,0.0,0.0,0.0
+h743,1,20,idle,,swap_us,30,0.0,0.0,0.0
+h743,1,20,idle,,stop_irq_us,30,0.0,0.0,0.0
+h743,1,21,page_dashboard,P0,build_us,30,2452.0938,2453.9325,2455.01
+h743,1,21,page_dashboard,P0,total_us,30,17776.7225,17776.97,17776.995
+h743,1,21,page_dashboard,P0,transport_wait_us,30,414.6888,415.7125,415.9275
+h743,1,21,page_dashboard,P0,swap_us,30,14223.455,14229.0575,14229.4075
+h743,1,21,page_dashboard,P0,stop_irq_us,30,0.0,0.0,0.0
+h743,1,22,temperature,T236,build_us,30,1875.66,1876.9825,1877.3475
+h743,1,22,temperature,T236,total_us,30,17781.4,17781.65,17781.8
+h743,1,22,temperature,T236,transport_wait_us,30,1148.6725,1153.5575,1155.9925
+h743,1,22,temperature,T236,swap_us,30,14449.3675,14452.0825,14452.6275
+h743,1,22,temperature,T236,stop_irq_us,30,0.0,0.0,0.0
+h743,1,23,wrap,W1,build_us,30,2457.9625,2459.9575,2460.2175
+h743,1,23,wrap,W1,total_us,30,17781.9275,17782.245,17782.285
+h743,1,23,wrap,W1,transport_wait_us,30,856.1375,858.9775,859.2975
+h743,1,23,wrap,W1,swap_us,30,13581.3,13581.6875,13581.7825
+h743,1,23,wrap,W1,stop_irq_us,30,0.0,0.0,0.0
+h743,1,24,temperature,T238,build_us,30,1873.3175,1875.4825,1875.7475
+h743,1,24,temperature,T238,total_us,30,17781.315,17781.635,17781.76
+h743,1,24,temperature,T238,transport_wait_us,30,2469.19,2479.1725,2479.5025
+h743,1,24,temperature,T238,swap_us,30,12882.34,12902.8475,12902.8725
+h743,1,24,temperature,T238,stop_irq_us,30,0.0,0.0,0.0
+h743,1,25,wrap,W0,build_us,30,2457.145,2458.9125,2459.5925
+h743,1,25,wrap,W0,total_us,30,17781.9375,17782.105,17782.13
+h743,1,25,wrap,W0,transport_wait_us,30,859.2475,861.5025,863.8425
+h743,1,25,wrap,W0,swap_us,30,13564.9675,13566.1975,13566.2075
+h743,1,25,wrap,W0,stop_irq_us,30,0.0,0.0,0.0
+h743,2,0,initial,,build_us,30,0.425,0.425,0.425
+h743,2,0,initial,,total_us,30,24225.2825,31861.975,32177.545
+h743,2,0,initial,,transport_wait_us,30,8084.895,8672.0725,8695.5375
+h743,2,0,initial,,swap_us,30,10351.4525,17290.2225,17557.8475
+h743,2,0,initial,,stop_irq_us,30,0.0,0.0,0.0
+h743,2,1,temperature,T231,build_us,30,45.28,45.925,46.015
+h743,2,1,temperature,T231,total_us,30,35569.265,35569.41,35569.435
+h743,2,1,temperature,T231,transport_wait_us,30,23111.7063,23117.73,23118.4425
+h743,2,1,temperature,T231,swap_us,30,11298.535,11309.5225,11316.5325
+h743,2,1,temperature,T231,stop_irq_us,30,0.0,0.0,0.0
+h743,2,2,temperature,T232,build_us,30,43.34,43.895,44.22
+h743,2,2,temperature,T232,total_us,30,17783.6225,17783.775,17783.845
+h743,2,2,temperature,T232,transport_wait_us,30,79.2575,79.4525,79.46
+h743,2,2,temperature,T232,swap_us,30,17395.6525,17397.8775,17399.5125
+h743,2,2,temperature,T232,stop_irq_us,30,0.0,0.0,0.0
+h743,2,3,same,T232,build_us,30,1.03,1.085,1.085
+h743,2,3,same,T232,total_us,30,1.27,1.34,1.36
+h743,2,3,same,T232,transport_wait_us,30,0.0,0.0,0.0
+h743,2,3,same,T232,swap_us,30,0.0,0.0,0.0
+h743,2,3,same,T232,stop_irq_us,30,0.0,0.0,0.0
+h743,2,4,burst,T233 T234 T235,build_us,30,42.8538,43.4625,43.78
+h743,2,4,burst,T233 T234 T235,total_us,30,17780.5238,17780.7925,17780.85
+h743,2,4,burst,T233 T234 T235,transport_wait_us,30,79.335,79.455,79.4625
+h743,2,4,burst,T233 T234 T235,swap_us,30,17392.7175,17395.7875,17396.6925
+h743,2,4,burst,T233 T234 T235,stop_irq_us,30,0.0,0.0,0.0
+h743,2,5,roundtrip,T237 T235,build_us,30,2.82,2.935,3.065
+h743,2,5,roundtrip,T237 T235,total_us,30,3.0762,3.1875,3.3225
+h743,2,5,roundtrip,T237 T235,transport_wait_us,30,0.0,0.0,0.0
+h743,2,5,roundtrip,T237 T235,swap_us,30,0.0,0.0,0.0
+h743,2,5,roundtrip,T237 T235,stop_irq_us,30,0.0,0.0,0.0
+h743,2,6,idle,,build_us,30,0.2975,0.3325,0.335
+h743,2,6,idle,,total_us,30,0.41,0.445,0.4475
+h743,2,6,idle,,transport_wait_us,30,0.0,0.0,0.0
+h743,2,6,idle,,swap_us,30,0.0,0.0,0.0
+h743,2,6,idle,,stop_irq_us,30,0.0,0.0,0.0
+h743,2,7,width,T999,build_us,30,41.95,42.5925,42.7975
+h743,2,7,width,T999,total_us,30,17776.025,17776.2025,17776.2025
+h743,2,7,width,T999,transport_wait_us,30,79.24,79.465,79.635
+h743,2,7,width,T999,swap_us,30,17385.5075,17387.4375,17389.1775
+h743,2,7,width,T999,stop_irq_us,30,0.0,0.0,0.0
+h743,2,8,width,T1000,build_us,30,578.19,579.6925,580.0625
+h743,2,8,width,T1000,total_us,30,17784.0275,17784.28,17784.28
+h743,2,8,width,T1000,transport_wait_us,30,79.2275,79.5825,79.6075
+h743,2,8,width,T1000,swap_us,30,16835.45,16839.4075,16840.0975
+h743,2,8,width,T1000,stop_irq_us,30,0.0,0.0,0.0
+h743,2,9,unit,U1,build_us,30,682.2375,684.0375,684.7575
+h743,2,9,unit,U1,total_us,30,17783.2275,17783.46,17783.48
+h743,2,9,unit,U1,transport_wait_us,30,79.2525,79.45,79.455
+h743,2,9,unit,U1,swap_us,30,16529.9,16533.1125,16534.2775
+h743,2,9,unit,U1,stop_irq_us,30,0.0,0.0,0.0
+h743,2,10,temperature,T1001,build_us,30,63.1375,63.705,63.83
+h743,2,10,temperature,T1001,total_us,30,17783.065,17783.245,17783.265
+h743,2,10,temperature,T1001,transport_wait_us,30,79.24,79.625,79.65
+h743,2,10,temperature,T1001,swap_us,30,17160.91,17163.7125,17163.9675
+h743,2,10,temperature,T1001,stop_irq_us,30,0.0,0.0,0.0
+h743,2,11,unit,U0,build_us,30,666.5238,668.9175,669.485
+h743,2,11,unit,U0,total_us,30,17783.8275,17784.08,17784.15
+h743,2,11,unit,U0,transport_wait_us,30,79.2362,79.46,79.625
+h743,2,11,unit,U0,swap_us,30,16750.355,16753.4725,16753.6425
+h743,2,11,unit,U0,stop_irq_us,30,0.0,0.0,0.0
+h743,2,12,page_settings,P1,build_us,30,920.8225,923.7625,923.9575
+h743,2,12,page_settings,P1,total_us,30,17783.34,17783.545,17783.595
+h743,2,12,page_settings,P1,transport_wait_us,30,8425.8062,8429.45,8429.7875
+h743,2,12,page_settings,P1,swap_us,30,2291.7825,2324.6075,2324.8675
+h743,2,12,page_settings,P1,stop_irq_us,30,0.0,0.0,0.0
+h743,2,13,brightness,B65,build_us,30,40.2975,40.735,40.775
+h743,2,13,brightness,B65,total_us,30,35569.18,35569.335,35569.355
+h743,2,13,brightness,B65,transport_wait_us,30,23324.045,23329.365,23330.6
+h743,2,13,brightness,B65,swap_us,30,10976.62,10980.1775,10980.5275
+h743,2,13,brightness,B65,stop_irq_us,30,0.0,0.0,0.0
+h743,2,14,brightness,B70,build_us,30,38.485,39.405,39.44
+h743,2,14,brightness,B70,total_us,30,17783.1575,17783.355,17783.51
+h743,2,14,brightness,B70,transport_wait_us,30,0.0,0.0,0.0
+h743,2,14,brightness,B70,swap_us,30,17410.2325,17414.0425,17414.2125
+h743,2,14,brightness,B70,stop_irq_us,30,0.0,0.0,0.0
+h743,2,15,quantized,B71,build_us,30,1.5025,1.625,1.655
+h743,2,15,quantized,B71,total_us,30,1.7375,1.855,1.885
+h743,2,15,quantized,B71,transport_wait_us,30,0.0,0.0,0.0
+h743,2,15,quantized,B71,swap_us,30,0.0,0.0,0.0
+h743,2,15,quantized,B71,stop_irq_us,30,0.0,0.0,0.0
+h743,2,16,burst,B75 B80 B85,build_us,30,37.9363,38.585,38.855
+h743,2,16,burst,B75 B80 B85,total_us,30,17779.2087,17779.5375,17779.5425
+h743,2,16,burst,B75 B80 B85,transport_wait_us,30,0.0,0.0,0.0
+h743,2,16,burst,B75 B80 B85,swap_us,30,17414.7625,17417.8475,17418.1325
+h743,2,16,burst,B75 B80 B85,stop_irq_us,30,0.0,0.0,0.0
+h743,2,17,roundtrip,B95 B85,build_us,30,3.4737,3.64,3.72
+h743,2,17,roundtrip,B95 B85,total_us,30,3.6837,3.85,3.93
+h743,2,17,roundtrip,B95 B85,transport_wait_us,30,0.0,0.0,0.0
+h743,2,17,roundtrip,B95 B85,swap_us,30,0.0,0.0,0.0
+h743,2,17,roundtrip,B95 B85,stop_irq_us,30,0.0,0.0,0.0
+h743,2,18,brightness,B0,build_us,30,645.7725,647.7125,650.1175
+h743,2,18,brightness,B0,total_us,30,17777.2575,17777.5225,17777.6475
+h743,2,18,brightness,B0,transport_wait_us,30,0.0,0.0,0.0
+h743,2,18,brightness,B0,swap_us,30,16812.0275,16817.1275,16818.5325
+h743,2,18,brightness,B0,stop_irq_us,30,0.0,0.0,0.0
+h743,2,19,brightness,B100,build_us,30,646.3475,648.8775,648.9325
+h743,2,19,brightness,B100,total_us,30,17782.8925,17783.11,17783.18
+h743,2,19,brightness,B100,transport_wait_us,30,0.0,0.0,0.0
+h743,2,19,brightness,B100,swap_us,30,16788.475,16792.6425,16793.5625
+h743,2,19,brightness,B100,stop_irq_us,30,0.0,0.0,0.0
+h743,2,20,idle,,build_us,30,0.87,0.875,0.9
+h743,2,20,idle,,total_us,30,1.1275,1.17,1.195
+h743,2,20,idle,,transport_wait_us,30,0.0,0.0,0.0
+h743,2,20,idle,,swap_us,30,0.0,0.0,0.0
+h743,2,20,idle,,stop_irq_us,30,0.0,0.0,0.0
+h743,2,21,page_dashboard,P0,build_us,30,879.8363,882.715,882.885
+h743,2,21,page_dashboard,P0,total_us,30,17779.4087,17779.7225,17779.735
+h743,2,21,page_dashboard,P0,transport_wait_us,30,8465.4188,8482.405,8490.125
+h743,2,21,page_dashboard,P0,swap_us,30,2489.1325,2489.4975,2489.6475
+h743,2,21,page_dashboard,P0,stop_irq_us,30,0.0,0.0,0.0
+h743,2,22,temperature,T236,build_us,30,579.2475,580.2975,581.2575
+h743,2,22,temperature,T236,total_us,30,35569.295,35569.425,35569.455
+h743,2,22,temperature,T236,transport_wait_us,30,23414.1263,23420.755,23427.38
+h743,2,22,temperature,T236,swap_us,30,10453.4925,10473.0725,10475.7925
+h743,2,22,temperature,T236,stop_irq_us,30,0.0,0.0,0.0
+h743,2,23,wrap,W1,build_us,30,664.8775,666.1475,666.9025
+h743,2,23,wrap,W1,total_us,30,17783.345,17783.62,17783.665
+h743,2,23,wrap,W1,transport_wait_us,30,79.2325,79.5025,79.5825
+h743,2,23,wrap,W1,swap_us,30,16561.1175,16564.3825,16565.1125
+h743,2,23,wrap,W1,stop_irq_us,30,0.0,0.0,0.0
+h743,2,24,temperature,T238,build_us,30,574.75,577.7475,577.9575
+h743,2,24,temperature,T238,total_us,30,17782.9875,17783.38,17783.45
+h743,2,24,temperature,T238,transport_wait_us,30,276.405,276.7675,276.8125
+h743,2,24,temperature,T238,swap_us,30,16658.3325,16660.6525,16661.0825
+h743,2,24,temperature,T238,stop_irq_us,30,0.0,0.0,0.0
+h743,2,25,wrap,W0,build_us,30,662.9425,664.5325,664.9125
+h743,2,25,wrap,W0,total_us,30,17783.4975,17783.705,17783.71
+h743,2,25,wrap,W0,transport_wait_us,30,79.3063,79.485,79.4925
+h743,2,25,wrap,W0,swap_us,30,16593.4525,16596.4325,16596.6925
+h743,2,25,wrap,W0,stop_irq_us,30,0.0,0.0,0.0

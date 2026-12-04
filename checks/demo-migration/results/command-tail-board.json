@@ -1,0 +1,9 @@
+{
+  "clock_hz": 160000000,
+  "stack_peak_bytes": {
+    "old": 15820,
+    "new": 15844
+  },
+  "flash_restored_bytes": 524288,
+  "flash_restored_sha256": "def8eea14dc9e42cb89206f89631d0fde6ef975bff6574f7bda5bc0d24b79050"
+}

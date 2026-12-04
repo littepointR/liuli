@@ -1,0 +1,11 @@
+ANIM Some(InstantMs(112)) [Key(110)]
+ANIM Some(InstantMs(144)) [Key(110), Key(107), Key(117)]
+ANIM Some(InstantMs(176)) [Key(110), Key(107), Key(117)]
+CMDCOUNT key Key(110): 2 != 3
+BEHAVIOR 389
+ANIM fallback 3456 Key(110)
+ANIM Some(InstantMs(208)) [Key(110), Key(107), Key(117)]
+ANIM Some(InstantMs(240)) [Key(110), Key(107), Key(117)]
+ANIM Some(InstantMs(272)) [Key(107), Key(117)]
+ANIM Some(InstantMs(304)) [Key(107), Key(117)]
+ANIM Some(InstantMs(336)) [Key(107), Key(117)]

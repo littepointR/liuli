@@ -1,0 +1,20 @@
+[workspace]
+[package]
+name = "local-update"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[dependencies]
+liuli = { path="../../crates/liuli", default-features=false, features=["sparse-repair"] }
+liuli-settings = {path="../../apps/settings"}
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m-rt = { version="0.7.5", features=["device","paint-stack"] }
+[features]
+st-hal=[]
+diagnostics=[]
+frame-profile=["diagnostics"]
+[profile.release]
+opt-level=3
+codegen-units=1
+lto=true
+panic="abort"

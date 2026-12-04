@@ -1,0 +1,5 @@
+board,variant,features,nodes,node_mask,bindings,sources,source_mask,kind_mask,palette_mask,palette,behavior_mask,widget_mask,behavior_stage_symbols,flash_span,.text,.rodata,.data,nonzero_data_bytes,.bss,elf_sha256,flash_sha256
+u545,off,,2,3,0,0,0,0,0,0,0,0,0,86492,77300,9172,0,0,2624,9ea873b1998561f7bd8c817b59acffb7ad12796fb803327cf8b577e0cd5210e4,fcae973c2e78ae087536cac3570435ae629b42beae3c004bcd06f18672131061
+h743,off,,2,3,0,0,0,0,0,0,0,0,0,86100,76904,9172,0,0,2624,b2b11c2053177bc788fb62045dcd5ecb311451b0687fb99968657d254a912a87,95c37ea98ae3db35c47659221770faf7a2f5482439126ab92e46ffd41f49ff49
+u545,on,liuli/output-routing,2,3,0,0,0,0,0,0,0,0,0,86492,77296,9172,0,0,2624,a945b5decfe23c4c4ccd260da5955b6ec2274f92a68996ce5d81abf868f8d91f,3d023d57985ca48349ce27997f9ab7e608d1c2080b5c35a8dadd62f0d2affb35
+h743,on,liuli/output-routing,2,3,0,0,0,0,0,0,0,0,0,86092,76900,9172,0,0,2624,ef30d2d8e096bf4e7991db2dea1b2be61763137573bfc8f6cadc2b3fbe7bbdcc,dbc4954839454842f7d1e3e2e019848e90bdfbb10107ef4029d44da174318a74

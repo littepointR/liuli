@@ -1,0 +1,271 @@
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+    Packaged 41 files, 1.5MiB (288.5KiB compressed)
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+    Packaged 17 files, 221.4KiB (48.1KiB compressed)
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-enhanced v1.0.0 (/Users/suyue/work/liuli/crates/enhanced)
+    Packaged 14 files, 163.6KiB (41.9KiB compressed)
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+    Packaged 26 files, 559.8KiB (113.6KiB compressed)
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+    Packaged 26 files, 688.3KiB (124.0KiB compressed)
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+    Packaged 66 files, 2.0MiB (539.7KiB compressed)
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-settings v1.0.0 (/Users/suyue/work/liuli/apps/settings)
+    Packaged 21 files, 128.1KiB (36.6KiB compressed)
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+    Packaged 44 files, 3.3MiB (206.4KiB compressed)
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-alarms v1.0.0 (/Users/suyue/work/liuli/apps/alarms)
+    Packaged 22 files, 170.2KiB (58.3KiB compressed)
+warning: manifest has no description, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-fontpack v1.0.0 (/Users/suyue/work/liuli/tools/fontpack)
+    Packaged 15 files, 237.4KiB (59.5KiB compressed)
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-lvgl-widgets v1.0.0 (/Users/suyue/work/liuli/apps/lvgl-widgets)
+    Packaged 34 files, 734.0KiB (397.5KiB compressed)
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-menu-demo v1.0.0 (/Users/suyue/work/liuli/apps/menu-demo)
+    Packaged 5 files, 8.7KiB (3.4KiB compressed)
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-themes v1.0.0 (/Users/suyue/work/liuli/crates/themes)
+    Packaged 14 files, 194.8KiB (36.1KiB compressed)
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-mono-demo v1.0.0 (/Users/suyue/work/liuli/apps/mono-demo)
+    Packaged 10 files, 158.0KiB (32.5KiB compressed)
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-web v1.0.0 (/Users/suyue/work/liuli/host/web)
+    Packaged 7 files, 46.1KiB (13.8KiB compressed)
+warning: manifest has no documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging liuli-widget-demo v1.0.0 (/Users/suyue/work/liuli/apps/widget-demo)
+    Packaged 65 files, 886.5KiB (217.3KiB compressed)
+   Vendoring ab_glyph_rasterizer v0.1.10 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ab_glyph_rasterizer-0.1.10) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/ab_glyph_rasterizer-0.1.10
+   Vendoring autocfg v1.5.1 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/autocfg-1.5.1) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/autocfg-1.5.1
+   Vendoring az v1.2.1 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/az-1.2.1) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/az-1.2.1
+   Vendoring bitflags v2.13.2 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bitflags-2.13.2) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/bitflags-2.13.2
+   Vendoring bytemuck v1.25.2 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck-1.25.2) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/bytemuck-1.25.2
+   Vendoring bytemuck_derive v1.12.1 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytemuck_derive-1.12.1) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/bytemuck_derive-1.12.1
+   Vendoring byteorder v1.5.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/byteorder-1.5.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/byteorder-1.5.0
+   Vendoring core_maths v0.1.1 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/core_maths-0.1.1) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/core_maths-0.1.1
+   Vendoring embedded-graphics v0.8.2 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/embedded-graphics-0.8.2) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/embedded-graphics-0.8.2
+   Vendoring embedded-graphics-core v0.4.1 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/embedded-graphics-core-0.4.1) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/embedded-graphics-core-0.4.1
+   Vendoring equivalent v1.0.3 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/equivalent-1.0.3) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/equivalent-1.0.3
+   Vendoring float-cmp v0.9.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/float-cmp-0.9.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/float-cmp-0.9.0
+   Vendoring font-types v0.12.7 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/font-types-0.12.7) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/font-types-0.12.7
+   Vendoring harfrust v0.12.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/harfrust-0.12.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/harfrust-0.12.0
+   Vendoring hashbrown v0.17.1 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hashbrown-0.17.1) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/hashbrown-0.17.1
+   Vendoring indexmap v2.14.2 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/indexmap-2.14.2) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/indexmap-2.14.2
+   Vendoring libm v0.2.16 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libm-0.2.16) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/libm-0.2.16
+   Vendoring micromath v2.1.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/micromath-2.1.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/micromath-2.1.0
+   Vendoring num-traits v0.2.19 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-traits-0.2.19) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/num-traits-0.2.19
+   Vendoring once_cell v1.21.4 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/once_cell-1.21.4) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/once_cell-1.21.4
+   Vendoring proc-macro2 v1.0.107 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/proc-macro2-1.0.107) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/proc-macro2-1.0.107
+   Vendoring quote v1.0.47 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/quote-1.0.47) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/quote-1.0.47
+   Vendoring read-fonts v0.41.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/read-fonts-0.41.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/read-fonts-0.41.0
+   Vendoring serde v1.0.229 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/serde-1.0.229
+   Vendoring serde_core v1.0.229 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_core-1.0.229) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/serde_core-1.0.229
+   Vendoring serde_derive v1.0.229 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_derive-1.0.229) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/serde_derive-1.0.229
+   Vendoring serde_spanned v1.1.2 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.2) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/serde_spanned-1.1.2
+   Vendoring smallvec v1.16.6 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.6) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/smallvec-1.16.6
+   Vendoring syn v3.0.10 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/syn-3.0.10) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/syn-3.0.10
+   Vendoring toml v0.9.12+spec-1.1.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/toml-0.9.12+spec-1.1.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/toml-0.9.12+spec-1.1.0
+   Vendoring toml_datetime v0.7.5+spec-1.1.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/toml_datetime-0.7.5+spec-1.1.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/toml_datetime-0.7.5+spec-1.1.0
+   Vendoring toml_parser v1.1.5+spec-1.1.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/toml_parser-1.1.5+spec-1.1.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/toml_parser-1.1.5+spec-1.1.0
+   Vendoring toml_writer v1.1.3+spec-1.1.0 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/toml_writer-1.1.3+spec-1.1.0) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/toml_writer-1.1.3+spec-1.1.0
+   Vendoring ttf-parser v0.25.1 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/ttf-parser-0.25.1) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/ttf-parser-0.25.1
+   Vendoring unicode-bidi v0.3.18 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicode-bidi-0.3.18) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/unicode-bidi-0.3.18
+   Vendoring unicode-ident v1.0.27 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicode-ident-1.0.27) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/unicode-ident-1.0.27
+   Vendoring unicode-segmentation v1.13.3 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/unicode-segmentation-1.13.3) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/unicode-segmentation-1.13.3
+   Vendoring winnow v0.7.15 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/winnow-0.7.15) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/winnow-0.7.15
+   Vendoring winnow v1.0.5 (/Users/suyue/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/winnow-1.0.5) to /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor/winnow-1.0.5
+To use vendored sources, add this to your .cargo/config.toml for this project:
+
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/vendor"
+SDK: /Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_
+     Locking 14 packages to highest Rust 1.100.1 compatible versions
+liuli-capacity-v1 5 3 2
+liuli-aux-v1 MAX_PROPERTY_BINDINGS=2 MAX_OUTPUT_SOURCES=1 USED_OUTPUT_SOURCES=1 USED_OUTPUT_KINDS=257 USED_PALETTE_KINDS=0 USED_BEHAVIOR_KINDS=0 USED_WIDGET_KINDS=0 OUTPUT_SELECTORS=0 OUTPUT_ANIMATION_TAIL=0 OUTPUT_PALETTE=0
+liuli capacity: 5 nodes, 3 levels, 2 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=257, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_SELECTORS=0, OUTPUT_ANIMATION_TAIL=0, OUTPUT_PALETTE=0)
+   Compiling az v1.2.1
+   Compiling autocfg v1.5.1
+   Compiling byteorder v1.5.0
+   Compiling liuli-core v1.0.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling liuli-sim v1.0.0
+   Compiling device-ui v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/device-ui)
+    Finished `release` profile [optimized] target(s) in 40.89s
+     Running unittests examples/preview.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/device-ui/bf2da5e556876ac7/out/preview-bf2da5e556876ac7)
+
+running 1 test
+test tests::brightness_drag_updates_both_outputs_without_rebuilding ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+liuli capacity: 5 nodes, 3 levels, 2 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=257, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_SELECTORS=0, OUTPUT_ANIMATION_TAIL=0, OUTPUT_PALETTE=0)
+   Compiling device-ui v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/device-ui)
+    Finished `release` profile [optimized] target(s) in 6.10s
+     Running `build/release/examples/preview --headless`
+frame 2
+liuli capacity: 5 nodes, 3 levels, 2 text slots (aux: MAX_PROPERTY_BINDINGS=2, MAX_OUTPUT_SOURCES=1, USED_OUTPUT_SOURCES=1, USED_OUTPUT_KINDS=257, USED_PALETTE_KINDS=0, USED_BEHAVIOR_KINDS=0, USED_WIDGET_KINDS=0, OUTPUT_SELECTORS=0, OUTPUT_ANIMATION_TAIL=0, OUTPUT_PALETTE=0)
+   Compiling az v1.2.1
+   Compiling liuli-core v1.0.0
+   Compiling byteorder v1.5.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0
+   Compiling num-traits v0.2.19
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics-core v0.4.1
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling device-ui v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/device-ui)
+    Finished `release` profile [optimized] target(s) in 31.02s
+     Locking 13 packages to highest Rust 1.100.1 compatible versions
+   Compiling liuli-core v1.0.0
+   Compiling liuli v1.0.0
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling product-controls v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/capacity-consumer/controls)
+   Compiling liuli-widgets v1.0.0
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 1m 00s
+     Running unittests src/lib.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/planned-product/96a5228d9591ef60/out/planned_product-96a5228d9591ef60)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/planned-product/7518d3e8b8c9d89b/out/planned_product-7518d3e8b8c9d89b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/complex_outputs.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/planned-product/fd7bb651352aa25a/out/complex_outputs-fd7bb651352aa25a)
+
+running 6 tests
+test one_compound_painter_uses_candidate_text_and_rolls_back_all_outputs_on_failure ... ok
+test cancelling_highlight_restores_the_declared_palette_and_pixels ... ok
+test narrow_tab_bar_moves_the_parent_indicator_and_reveals_the_selected_tab ... ok
+test independent_text_and_color_on_one_label_compose_in_either_order ... ok
+test custom_model_readers_invalidate_intrinsic_size_and_pixels ... ok
+test only_mounted_consumers_run_and_every_frame_matches_full_construction ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/page_sources.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/planned-product/b06b2a7c171667c7/out/page_sources-b06b2a7c171667c7)
+
+running 4 tests
+test shared_groups_compose_in_either_order_and_own_their_projections ... ok
+test cross_page_alias_is_rejected_even_for_identical_types_and_slots ... ok
+test switching_to_a_page_with_its_existing_value_mounts_it_once ... ok
+test inactive_page_write_is_remembered_without_waking_the_mounted_alias ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/projection_keys.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/planned-product/0c3ffb593be510f6/out/projection_keys-0c3ffb593be510f6)
+
+running 2 tests
+test edits_publish_only_projections_of_the_written_member ... ok
+test every_public_write_evaluates_only_changed_projections_of_the_same_object ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/property_scene.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/planned-product/61c3bfb2472f4f97/out/property_scene-61c3bfb2472f4f97)
+
+running 5 tests
+test captured_pointer_move_updates_bound_slider_without_rebuilding_layout ... ok
+test ordinary_events_patch_multiple_controls_and_retry_only_the_view ... ok
+test out_of_range_slider_mount_and_update_have_identical_encoder_behavior ... ok
+test routed::mounts_only_visible_dependencies_and_evaluates_each_changed_output_once ... ok
+test routed::routed_drag_and_failed_batch_preserve_published_values_until_retry ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/widget_bindings.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/planned-product/9b8f1a8b4a7e7fff/out/widget_bindings-9b8f1a8b4a7e7fff)
+
+running 1 test
+test regular_and_formatted_bindings_keep_page_identity_when_slots_coincide ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Locking 14 packages to highest Rust 1.100.1 compatible versions
+   Compiling liuli-core v1.0.0
+   Compiling liuli v1.0.0
+   Compiling liuli-text v1.0.0
+   Compiling liuli-render v1.0.0
+   Compiling liuli-widgets v1.0.0
+   Compiling liuli-sim v1.0.0
+   Compiling widget-public-regressions v0.0.0 (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/widget-regressions)
+    Finished `release` profile [optimized] target(s) in 51.50s
+     Running tests/selected_table.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/widget-public-regressions/fd3ca04009cacb8c/out/selected_table-fd3ca04009cacb8c)
+
+running 4 tests
+test explicit_pressed_and_disabled_fills_take_precedence_over_selected_fill ... ok
+test custom_container_foreground_spanning_cells_keeps_the_full_path ... ok
+test three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press ... ok
+test independent_eight_row_tables_survive_cross_field_batches_and_theme_remount ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/slider_readout.rs (/Users/suyue/work/liuli/target/demo-migration-sdk/sdk-cfcqlt3_/build/release/build/widget-public-regressions/9c8ebbb5bd7f7e1e/out/slider_readout-9c8ebbb5bd7f7e1e)
+
+running 3 tests
+test bound_readout::formatted_label_accepts_its_own_field_type_without_a_slider ... ok
+test amplifier_thumb_and_reading_follow_touch_in_both_directions_and_keyboard_edits ... ok
+test bound_readout::one_field_declaration_matches_immediate_value_and_pixels_at_mount_and_each_gesture ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

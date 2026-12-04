@@ -1,0 +1,14 @@
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+    Finished `release` profile [optimized] target(s) in 4.57s
+     Running tests/selected_table.rs (target/release/build/liuli-widgets/f1993412939b89e9/out/selected_table-f1993412939b89e9)
+
+running 4 tests
+test explicit_pressed_and_disabled_fills_take_precedence_over_selected_fill ... ok
+test custom_container_foreground_spanning_cells_keeps_the_full_path ... ok
+test three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press ... ok
+test independent_eight_row_tables_survive_cross_field_batches_and_theme_remount ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

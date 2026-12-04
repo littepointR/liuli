@@ -1,0 +1,228 @@
+
+ref-red
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-settings v1.0.0 (/Users/suyue/work/liuli/apps/settings)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+    Finished `release` profile [optimized] target(s) in 11.51s
+     Running tests/replay.rs (target/release/build/liuli-sim/e86381521cf78da9/out/replay-e86381521cf78da9)
+
+running 1 test
+test reference_builds_the_property_scene_for_every_record ... FAILED
+
+failures:
+
+---- reference_builds_the_property_scene_for_every_record stdout ----
+
+thread 'reference_builds_the_property_scene_for_every_record' (16544326) panicked at host/sim/tests/replay.rs:157:21:
+assertion `left == right` failed
+  left: [1, 1]
+ right: [1, 3]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reference_builds_the_property_scene_for_every_record
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p liuli-sim --test replay`
+
+ref-green
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-settings v1.0.0 (/Users/suyue/work/liuli/apps/settings)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+    Finished `release` profile [optimized] target(s) in 4.68s
+     Running tests/replay.rs (target/release/build/liuli-sim/e86381521cf78da9/out/replay-e86381521cf78da9)
+
+running 1 test
+test reference_builds_the_property_scene_for_every_record ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+
+
+highlight-red
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 2.45s
+     Running tests/complex_outputs.rs (checks/capacity-consumer/target/release/build/planned-product/54fc5a11d6e39cda/out/complex_outputs-54fc5a11d6e39cda)
+
+running 1 test
+test cancelling_highlight_restores_the_declared_palette_and_pixels ... FAILED
+
+failures:
+
+---- cancelling_highlight_restores_the_declared_palette_and_pixels stdout ----
+
+thread 'cancelling_highlight_restores_the_declared_palette_and_pixels' (16548159) panicked at tests/complex_outputs.rs:804:5:
+assertion `left == right` failed
+  left: Some(Rgb565(r: 31, g: 0, b: 0))
+ right: Some(Rgb565(r: 0, g: 0, b: 31))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    cancelling_highlight_restores_the_declared_palette_and_pixels
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test complex_outputs`
+
+highlight-green
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling product-controls v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer/controls)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 6.28s
+     Running tests/complex_outputs.rs (checks/capacity-consumer/target/release/build/planned-product/54fc5a11d6e39cda/out/complex_outputs-54fc5a11d6e39cda)
+
+running 1 test
+test cancelling_highlight_restores_the_declared_palette_and_pixels ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+
+tab-red
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 2.58s
+     Running tests/complex_outputs.rs (checks/capacity-consumer/target/release/build/planned-product/54fc5a11d6e39cda/out/complex_outputs-54fc5a11d6e39cda)
+
+running 1 test
+test narrow_tab_bar_moves_the_parent_indicator_and_reveals_the_selected_tab ... FAILED
+
+failures:
+
+---- narrow_tab_bar_moves_the_parent_indicator_and_reveals_the_selected_tab stdout ----
+
+thread 'narrow_tab_bar_moves_the_parent_indicator_and_reveals_the_selected_tab' (16551625) panicked at tests/complex_outputs.rs:870:9:
+assertion `left == right` failed
+  left: 0
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    narrow_tab_bar_moves_the_parent_indicator_and_reveals_the_selected_tab
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test complex_outputs`
+
+tab-green
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling product-controls v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer/controls)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 6.40s
+     Running tests/complex_outputs.rs (checks/capacity-consumer/target/release/build/planned-product/54fc5a11d6e39cda/out/complex_outputs-54fc5a11d6e39cda)
+
+running 1 test
+test narrow_tab_bar_moves_the_parent_indicator_and_reveals_the_selected_tab ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+
+slider-red
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 1.36s
+     Running tests/property_scene.rs (checks/capacity-consumer/target/release/build/planned-product/82f39ee30ccb167f/out/property_scene-82f39ee30ccb167f)
+
+running 1 test
+test out_of_range_slider_mount_and_update_have_identical_encoder_behavior ... FAILED
+
+failures:
+
+---- out_of_range_slider_mount_and_update_have_identical_encoder_behavior stdout ----
+
+thread 'out_of_range_slider_mount_and_update_have_identical_encoder_behavior' (16554707) panicked at tests/property_scene.rs:502:13:
+assertion `left == right` failed
+  left: 120
+ right: 100
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    out_of_range_slider_mount_and_update_have_identical_encoder_behavior
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test property_scene`
+
+consumers
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling product-controls v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer/controls)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 8.06s
+     Running unittests src/lib.rs (checks/capacity-consumer/target/release/build/planned-product/3b69abd82cb11419/out/planned_product-3b69abd82cb11419)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (checks/capacity-consumer/target/release/build/planned-product/9406868ad5c57541/out/planned_product-9406868ad5c57541)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/complex_outputs.rs (checks/capacity-consumer/target/release/build/planned-product/54fc5a11d6e39cda/out/complex_outputs-54fc5a11d6e39cda)
+
+running 6 tests
+test cancelling_highlight_restores_the_declared_palette_and_pixels ... ok
+test one_compound_painter_uses_candidate_text_and_rolls_back_all_outputs_on_failure ... ok
+test custom_model_readers_invalidate_intrinsic_size_and_pixels ... ok
+test narrow_tab_bar_moves_the_parent_indicator_and_reveals_the_selected_tab ... ok
+test independent_text_and_color_on_one_label_compose_in_either_order ... ok
+test only_mounted_consumers_run_and_every_frame_matches_full_construction ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/page_sources.rs (checks/capacity-consumer/target/release/build/planned-product/5b460789a001f2fa/out/page_sources-5b460789a001f2fa)
+
+running 4 tests
+test shared_groups_compose_in_either_order_and_own_their_projections ... ok
+test cross_page_alias_is_rejected_even_for_identical_types_and_slots ... ok
+test switching_to_a_page_with_its_existing_value_mounts_it_once ... ok
+test inactive_page_write_is_remembered_without_waking_the_mounted_alias ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/projection_keys.rs (checks/capacity-consumer/target/release/build/planned-product/3d4d5994fc693dad/out/projection_keys-3d4d5994fc693dad)
+
+running 2 tests
+test edits_publish_only_projections_of_the_written_member ... ok
+test every_public_write_evaluates_only_changed_projections_of_the_same_object ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/property_scene.rs (checks/capacity-consumer/target/release/build/planned-product/82f39ee30ccb167f/out/property_scene-82f39ee30ccb167f)
+
+running 5 tests
+test routed::routed_drag_and_failed_batch_preserve_published_values_until_retry ... ok
+test captured_pointer_move_updates_bound_slider_without_rebuilding_layout ... ok
+test routed::mounts_only_visible_dependencies_and_evaluates_each_changed_output_once ... ok
+test ordinary_events_patch_multiple_controls_and_retry_only_the_view ... ok
+test out_of_range_slider_mount_and_update_have_identical_encoder_behavior ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/widget_bindings.rs (checks/capacity-consumer/target/release/build/planned-product/3c6f65c2b73f8f39/out/widget_bindings-3c6f65c2b73f8f39)
+
+running 1 test
+test regular_and_formatted_bindings_keep_page_identity_when_slots_coincide ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

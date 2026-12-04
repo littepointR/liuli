@@ -1,0 +1,15 @@
+[workspace]
+[package]
+name = "demo-app-replay"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+liuli = { path = "../../../crates/liuli", features = ["host-testing", "design-system", "layers", "replay-reference"] }
+liuli-lvgl-widgets = { path = "../../../apps/lvgl-widgets" }
+liuli-mono-demo = { path = "../../../apps/mono-demo" }
+liuli-settings = { path = "../../../apps/settings" }
+liuli-sim = { path = "../../../host/sim", default-features = false }
+liuli-themes = { path = "../../../crates/themes" }
+liuli-widget-demo = { path = "../../../apps/widget-demo" }

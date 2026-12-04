@@ -1,0 +1,87 @@
+trace,max_animations,time_ms,input,team_player_checked,page_builds,reference_page_builds,app_paints,reference_app_paints,commands,screen_fnv64,reference_screen_fnv64,commands_equal
+qemu,8,0,shot profile,1,0,0,0,0,22,6e6faf410fadc00b,6e6faf410fadc00b,true
+qemu,8,20,kind=wheel&x=145&y=197&dx=0&dy=360,1,0,0,2,2,25,7d2a596093769d09,7d2a596093769d09,true
+qemu,8,52,kind=down&v=1&x=140&y=157,1,0,0,2,2,25,7d2a596093769d09,7d2a596093769d09,true
+qemu,8,84,kind=up&v=1&x=140&y=157,1,1,1,6,6,79,5a6b2e6a14786507,5a6b2e6a14786507,true
+qemu,8,124,shot birthday,1,0,0,4,4,79,5a6b2e6a14786507,5a6b2e6a14786507,true
+qemu,8,148,kind=back,1,1,1,6,6,25,7d2a596093769d09,7d2a596093769d09,true
+qemu,8,196,kind=down&v=1&x=130&y=16,1,0,0,4,4,26,b9628965ad319398,b9628965ad319398,true
+qemu,8,228,kind=up&v=1&x=130&y=16,,1,1,4,4,58,7b32a7dca4f5680a,7b32a7dca4f5680a,true
+qemu,8,300,shot analytics,,1,1,4,4,59,31daad74ba86b44a,31daad74ba86b44a,true
+qemu,8,332,kind=down&v=1&x=245&y=125,,1,1,4,4,62,d6cff93000211e6b,d6cff93000211e6b,true
+qemu,8,364,kind=move&v=1&x=185&y=125,,1,1,4,4,58,672451c4c1b311e4,672451c4c1b311e4,true
+qemu,8,396,kind=up&v=1&x=165&y=125,,1,1,4,4,58,3675224099134f69,3675224099134f69,true
+qemu,8,428,kind=down&v=1&x=160&y=125,,2,2,4,4,61,8bca1dd67af2f074,8bca1dd67af2f074,true
+qemu,8,460,kind=up&v=1&x=160&y=125,,1,1,2,2,61,8bca1dd67af2f074,8bca1dd67af2f074,true
+qemu,8,500,shot revenue,,1,1,2,2,61,8bca1dd67af2f074,8bca1dd67af2f074,true
+qemu,8,532,kind=wheel&x=155&y=192&dx=0&dy=1000,,0,0,2,2,48,b28ca67b5011f2e2,b28ca67b5011f2e2,true
+qemu,8,600,shot speed,,1,1,2,2,48,b4e2e0848b0c2224,b4e2e0848b0c2224,true
+qemu,8,632,kind=down&v=1&x=211&y=16,,0,0,2,2,49,0ca18923f00123aa,0ca18923f00123aa,true
+qemu,8,664,kind=up&v=1&x=211&y=16,,1,1,2,2,29,3e957cc1bf782857,3e957cc1bf782857,true
+qemu,8,720,shot shop,,0,0,2,2,30,3d10f855dbbbabf8,3d10f855dbbbabf8,true
+qemu,8,752,kind=down&v=1&x=42&y=16,,0,0,4,4,31,bf307abd96691423,bf307abd96691423,true
+qemu,8,784,kind=up&v=1&x=42&y=16,1,1,1,4,4,23,cf910afef642bc26,cf910afef642bc26,true
+qemu,8,816,kind=next,1,0,0,4,4,24,eb9a7e8e94cfe0b8,eb9a7e8e94cfe0b8,true
+qemu,8,848,kind=next,1,0,0,4,4,26,bff175dc90f2037b,bff175dc90f2037b,true
+qemu,8,880,kind=down&v=1&x=290&y=222,1,1,1,6,6,94,bb3963cec8c3858e,bb3963cec8c3858e,true
+qemu,8,912,kind=up&v=1&x=290&y=222,1,0,0,8,8,93,53d37199b0343715,53d37199b0343715,true
+qemu,8,944,shot keyboard,1,0,0,4,4,93,5e59e3db58e65f39,5e59e3db58e65f39,true
+qemu,8,976,kind=down&v=1&x=155&y=228,1,1,1,4,4,93,c98043d2cc2e2f69,c98043d2cc2e2f69,true
+qemu,8,1008,kind=up&v=1&x=155&y=228,1,1,1,4,4,93,8729b5db78b36a99,8729b5db78b36a99,true
+qemu,8,1040,text compose 6e69,1,1,1,4,4,94,87613d2966d4669c,87613d2966d4669c,true
+qemu,8,1072,shot preedit,1,0,0,0,0,94,87613d2966d4669c,87613d2966d4669c,true
+qemu,8,1104,text commit e4bda0,1,1,1,4,4,93,dd3d678999caecf0,dd3d678999caecf0,true
+qemu,8,1136,kind=down&v=1&x=291&y=228,1,1,1,4,4,93,092589dad2e5a990,092589dad2e5a990,true
+qemu,8,1168,kind=up&v=1&x=291&y=228,1,1,1,4,4,24,aca02dc6c3844c10,aca02dc6c3844c10,true
+qemu,8,1200,shot name-committed,1,0,0,0,0,24,aca02dc6c3844c10,aca02dc6c3844c10,true
+skills,8,20,kind=down&v=1&x=268&y=716,1,0,0,6,6,50,7b97af4532e335eb,7b97af4532e335eb,true
+skills,8,50,kind=up&v=1&x=268&y=716,0,1,1,6,6,50,7b97af4532e335eb,7b97af4532e335eb,true
+skills,8,120,tick,0,0,0,6,6,50,57669cb80961eaab,57669cb80961eaab,true
+skills,8,240,tick,0,0,0,6,6,50,6ea91f501621991b,6ea91f501621991b,true
+skills,8,260,kind=activate,1,1,1,6,6,51,48e4c06fefc94773,48e4c06fefc94773,true
+skills,8,500,tick,1,0,0,6,6,51,eb259333d7017c03,eb259333d7017c03,true
+skills,8,520,kind=activate,0,1,1,6,6,51,eb259333d7017c03,eb259333d7017c03,true
+skills,8,760,tick,0,0,0,6,6,51,48e4c06fefc94773,48e4c06fefc94773,true
+qemu,0,0,shot profile,1,0,0,0,0,22,6e6faf410fadc00b,6e6faf410fadc00b,true
+qemu,0,20,kind=wheel&x=145&y=197&dx=0&dy=360,1,0,0,2,2,25,7d2a596093769d09,7d2a596093769d09,true
+qemu,0,52,kind=down&v=1&x=140&y=157,1,0,0,2,2,25,538265ac8ef040ef,538265ac8ef040ef,true
+qemu,0,84,kind=up&v=1&x=140&y=157,1,1,1,4,4,79,5a6b2e6a14786507,5a6b2e6a14786507,true
+qemu,0,124,shot birthday,1,0,0,0,0,79,5a6b2e6a14786507,5a6b2e6a14786507,true
+qemu,0,148,kind=back,1,1,1,2,2,25,7d2a596093769d09,7d2a596093769d09,true
+qemu,0,196,kind=down&v=1&x=130&y=16,1,0,0,2,2,26,b9628965ad319398,b9628965ad319398,true
+qemu,0,228,kind=up&v=1&x=130&y=16,,1,1,2,2,58,8a7dddd1f5a86f89,8a7dddd1f5a86f89,true
+qemu,0,300,shot analytics,,1,1,2,2,58,8a7dddd1f5a86f89,8a7dddd1f5a86f89,true
+qemu,0,332,kind=down&v=1&x=245&y=125,,1,1,2,2,61,9480f5815cc1d7bc,9480f5815cc1d7bc,true
+qemu,0,364,kind=move&v=1&x=185&y=125,,1,1,2,2,58,f3997f0e12576ce8,f3997f0e12576ce8,true
+qemu,0,396,kind=up&v=1&x=165&y=125,,1,1,2,2,58,3675224099134f69,3675224099134f69,true
+qemu,0,428,kind=down&v=1&x=160&y=125,,2,2,4,4,61,8bca1dd67af2f074,8bca1dd67af2f074,true
+qemu,0,460,kind=up&v=1&x=160&y=125,,1,1,2,2,61,8bca1dd67af2f074,8bca1dd67af2f074,true
+qemu,0,500,shot revenue,,1,1,2,2,61,8bca1dd67af2f074,8bca1dd67af2f074,true
+qemu,0,532,kind=wheel&x=155&y=192&dx=0&dy=1000,,0,0,2,2,48,b28ca67b5011f2e2,b28ca67b5011f2e2,true
+qemu,0,600,shot speed,,1,1,2,2,48,b4e2e0848b0c2224,b4e2e0848b0c2224,true
+qemu,0,632,kind=down&v=1&x=211&y=16,,0,0,2,2,49,0ca18923f00123aa,0ca18923f00123aa,true
+qemu,0,664,kind=up&v=1&x=211&y=16,,1,1,2,2,29,ae93eef8ea6cddab,ae93eef8ea6cddab,true
+qemu,0,720,shot shop,,0,0,0,0,29,ae93eef8ea6cddab,ae93eef8ea6cddab,true
+qemu,0,752,kind=down&v=1&x=42&y=16,,0,0,2,2,30,db13b05047d2a4bb,db13b05047d2a4bb,true
+qemu,0,784,kind=up&v=1&x=42&y=16,1,1,1,2,2,22,6e6faf410fadc00b,6e6faf410fadc00b,true
+qemu,0,816,kind=next,1,0,0,2,2,23,0b3061c3d115e313,0b3061c3d115e313,true
+qemu,0,848,kind=next,1,0,0,2,2,25,7bde44415a44b8d0,7bde44415a44b8d0,true
+qemu,0,880,kind=down&v=1&x=290&y=222,1,1,1,4,4,93,5e59e3db58e65f39,5e59e3db58e65f39,true
+qemu,0,912,kind=up&v=1&x=290&y=222,1,0,0,4,4,93,5e59e3db58e65f39,5e59e3db58e65f39,true
+qemu,0,944,shot keyboard,1,0,0,0,0,93,5e59e3db58e65f39,5e59e3db58e65f39,true
+qemu,0,976,kind=down&v=1&x=155&y=228,1,1,1,4,4,93,c98043d2cc2e2f69,c98043d2cc2e2f69,true
+qemu,0,1008,kind=up&v=1&x=155&y=228,1,1,1,4,4,93,8729b5db78b36a99,8729b5db78b36a99,true
+qemu,0,1040,text compose 6e69,1,1,1,4,4,94,87613d2966d4669c,87613d2966d4669c,true
+qemu,0,1072,shot preedit,1,0,0,0,0,94,87613d2966d4669c,87613d2966d4669c,true
+qemu,0,1104,text commit e4bda0,1,1,1,4,4,93,dd3d678999caecf0,dd3d678999caecf0,true
+qemu,0,1136,kind=down&v=1&x=291&y=228,1,1,1,4,4,93,092589dad2e5a990,092589dad2e5a990,true
+qemu,0,1168,kind=up&v=1&x=291&y=228,1,1,1,4,4,24,aca02dc6c3844c10,aca02dc6c3844c10,true
+qemu,0,1200,shot name-committed,1,0,0,0,0,24,aca02dc6c3844c10,aca02dc6c3844c10,true
+skills,0,20,kind=down&v=1&x=268&y=716,1,0,0,6,6,50,7b97af4532e335eb,7b97af4532e335eb,true
+skills,0,50,kind=up&v=1&x=268&y=716,0,1,1,6,6,50,6ea91f501621991b,6ea91f501621991b,true
+skills,0,120,tick,0,0,0,0,0,50,6ea91f501621991b,6ea91f501621991b,true
+skills,0,240,tick,0,0,0,0,0,50,6ea91f501621991b,6ea91f501621991b,true
+skills,0,260,kind=activate,1,1,1,6,6,51,eb259333d7017c03,eb259333d7017c03,true
+skills,0,500,tick,1,0,0,0,0,51,eb259333d7017c03,eb259333d7017c03,true
+skills,0,520,kind=activate,0,0,1,0,6,51,48e4c06fefc94773,48e4c06fefc94773,true
+skills,0,760,tick,0,0,0,0,0,51,48e4c06fefc94773,48e4c06fefc94773,true

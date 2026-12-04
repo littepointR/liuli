@@ -1,0 +1,7 @@
+# output = Rust evaluator(inputs) [when condition] [repeat scale]
+readout = text::temperature(temp, unit, wrap) when !settings
+percent = text::percent(brightness) when settings
+level = slider::slider(brightness) when settings
+count = text::number(history_len)
+selected_record = text::record(selected, threshold) when modal
+rows = text::number(row_value) when modal repeat scale

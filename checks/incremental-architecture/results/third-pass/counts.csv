@@ -1,0 +1,496 @@
+scale,mode,case,events,group_visits,slot_checks,evaluations,writes,output_fnv64
+10,scan,initial,,0,0,0,0,89e283211f02d3f8
+10,scan,temperature,T231,0,15,1,1,dbc7fea68511d265
+10,scan,temperature,T232,0,15,1,1,aa67b23be22fd826
+10,scan,same,T232,0,0,0,0,aa67b23be22fd826
+10,scan,burst,T233 T234 T235,0,15,1,1,4bd7fb0a14899b49
+10,scan,roundtrip,T237 T235,0,0,0,0,4bd7fb0a14899b49
+10,scan,idle,,0,0,0,0,4bd7fb0a14899b49
+10,scan,width,T999,0,15,1,1,757895222a1c89b2
+10,scan,width,T1000,0,15,1,1,8204fd1a407d6b55
+10,scan,unit,U1,0,15,1,1,1ee86ab51c290339
+10,scan,temperature,T1001,0,15,1,1,7cdb163a3fb0f118
+10,scan,unit,U0,0,15,1,1,7a4e8379a460d028
+10,scan,page_settings,P1,0,15,2,3,f19820ba750b8119
+10,scan,brightness,B65,0,15,2,2,aded7fdd037cf67b
+10,scan,brightness,B70,0,15,2,2,1d4c9e672bba18e0
+10,scan,quantized,B71,0,0,0,0,1d4c9e672bba18e0
+10,scan,burst,B75 B80 B85,0,15,2,2,78540ffbb088a9a5
+10,scan,roundtrip,B95 B85,0,0,0,0,78540ffbb088a9a5
+10,scan,brightness,B0,0,15,2,2,7e878b277c2759eb
+10,scan,brightness,B100,0,15,2,2,a1f1b1b795b5f794
+10,scan,idle,,0,0,0,0,a1f1b1b795b5f794
+10,scan,page_dashboard,P0,0,15,1,3,7a4e8379a460d028
+10,scan,temperature,T236,0,15,1,1,066880b1a2b65cca
+10,scan,wrap,W1,0,15,1,1,60703b1fefd85590
+10,scan,temperature,T238,0,15,1,1,c3f2659905adf42a
+10,scan,wrap,W0,0,15,1,1,8ae00e0ff9528830
+10,scan,hidden_rows,R7,0,15,0,0,8ae00e0ff9528830
+10,scan,open_and_edit,M1 I12 H75 R8,0,15,11,11,f5667212bee0f1ae
+10,scan,diamond,I13 H70 H75,0,15,1,1,34f39780d3dd4907
+10,scan,close_and_edit,H50 M0 R9,0,15,0,11,8ae00e0ff9528830
+10,scan,closed_rows_again,R10,0,15,0,0,8ae00e0ff9528830
+10,scan,visible_count,N32,0,15,1,1,4d0bd589e7ae55ac
+10,scan,net_zero,N30 N32,0,0,0,0,4d0bd589e7ae55ac
+10,index,initial,,0,0,0,0,89e283211f02d3f8
+10,index,temperature,T231,0,1,1,1,dbc7fea68511d265
+10,index,temperature,T232,0,1,1,1,aa67b23be22fd826
+10,index,same,T232,0,0,0,0,aa67b23be22fd826
+10,index,burst,T233 T234 T235,0,1,1,1,4bd7fb0a14899b49
+10,index,roundtrip,T237 T235,0,0,0,0,4bd7fb0a14899b49
+10,index,idle,,0,0,0,0,4bd7fb0a14899b49
+10,index,width,T999,0,1,1,1,757895222a1c89b2
+10,index,width,T1000,0,1,1,1,8204fd1a407d6b55
+10,index,unit,U1,0,1,1,1,1ee86ab51c290339
+10,index,temperature,T1001,0,1,1,1,7cdb163a3fb0f118
+10,index,unit,U0,0,1,1,1,7a4e8379a460d028
+10,index,page_settings,P1,0,3,2,3,f19820ba750b8119
+10,index,brightness,B65,0,2,2,2,aded7fdd037cf67b
+10,index,brightness,B70,0,2,2,2,1d4c9e672bba18e0
+10,index,quantized,B71,0,0,0,0,1d4c9e672bba18e0
+10,index,burst,B75 B80 B85,0,2,2,2,78540ffbb088a9a5
+10,index,roundtrip,B95 B85,0,0,0,0,78540ffbb088a9a5
+10,index,brightness,B0,0,2,2,2,7e878b277c2759eb
+10,index,brightness,B100,0,2,2,2,a1f1b1b795b5f794
+10,index,idle,,0,0,0,0,a1f1b1b795b5f794
+10,index,page_dashboard,P0,0,3,1,3,7a4e8379a460d028
+10,index,temperature,T236,0,1,1,1,066880b1a2b65cca
+10,index,wrap,W1,0,1,1,1,60703b1fefd85590
+10,index,temperature,T238,0,1,1,1,c3f2659905adf42a
+10,index,wrap,W0,0,1,1,1,8ae00e0ff9528830
+10,index,hidden_rows,R7,0,10,0,0,8ae00e0ff9528830
+10,index,open_and_edit,M1 I12 H75 R8,0,23,11,11,f5667212bee0f1ae
+10,index,diamond,I13 H70 H75,0,1,1,1,34f39780d3dd4907
+10,index,close_and_edit,H50 M0 R9,0,22,0,11,8ae00e0ff9528830
+10,index,closed_rows_again,R10,0,10,0,0,8ae00e0ff9528830
+10,index,visible_count,N32,0,1,1,1,4d0bd589e7ae55ac
+10,index,net_zero,N30 N32,0,0,0,0,4d0bd589e7ae55ac
+10,group,initial,,0,0,0,0,89e283211f02d3f8
+10,group,temperature,T231,1,1,1,1,dbc7fea68511d265
+10,group,temperature,T232,1,1,1,1,aa67b23be22fd826
+10,group,same,T232,0,0,0,0,aa67b23be22fd826
+10,group,burst,T233 T234 T235,1,1,1,1,4bd7fb0a14899b49
+10,group,roundtrip,T237 T235,0,0,0,0,4bd7fb0a14899b49
+10,group,idle,,0,0,0,0,4bd7fb0a14899b49
+10,group,width,T999,1,1,1,1,757895222a1c89b2
+10,group,width,T1000,1,1,1,1,8204fd1a407d6b55
+10,group,unit,U1,1,1,1,1,1ee86ab51c290339
+10,group,temperature,T1001,1,1,1,1,7cdb163a3fb0f118
+10,group,unit,U0,1,1,1,1,7a4e8379a460d028
+10,group,page_settings,P1,3,3,2,3,f19820ba750b8119
+10,group,brightness,B65,2,2,2,2,aded7fdd037cf67b
+10,group,brightness,B70,2,2,2,2,1d4c9e672bba18e0
+10,group,quantized,B71,0,0,0,0,1d4c9e672bba18e0
+10,group,burst,B75 B80 B85,2,2,2,2,78540ffbb088a9a5
+10,group,roundtrip,B95 B85,0,0,0,0,78540ffbb088a9a5
+10,group,brightness,B0,2,2,2,2,7e878b277c2759eb
+10,group,brightness,B100,2,2,2,2,a1f1b1b795b5f794
+10,group,idle,,0,0,0,0,a1f1b1b795b5f794
+10,group,page_dashboard,P0,3,3,1,3,7a4e8379a460d028
+10,group,temperature,T236,1,1,1,1,066880b1a2b65cca
+10,group,wrap,W1,1,1,1,1,60703b1fefd85590
+10,group,temperature,T238,1,1,1,1,c3f2659905adf42a
+10,group,wrap,W0,1,1,1,1,8ae00e0ff9528830
+10,group,hidden_rows,R7,1,0,0,0,8ae00e0ff9528830
+10,group,open_and_edit,M1 I12 H75 R8,5,11,11,11,f5667212bee0f1ae
+10,group,diamond,I13 H70 H75,1,1,1,1,34f39780d3dd4907
+10,group,close_and_edit,H50 M0 R9,4,11,0,11,8ae00e0ff9528830
+10,group,closed_rows_again,R10,1,0,0,0,8ae00e0ff9528830
+10,group,visible_count,N32,1,1,1,1,4d0bd589e7ae55ac
+10,group,net_zero,N30 N32,0,0,0,0,4d0bd589e7ae55ac
+10,shared,initial,,0,0,0,0,89e283211f02d3f8
+10,shared,temperature,T231,1,1,1,1,dbc7fea68511d265
+10,shared,temperature,T232,1,1,1,1,aa67b23be22fd826
+10,shared,same,T232,0,0,0,0,aa67b23be22fd826
+10,shared,burst,T233 T234 T235,1,1,1,1,4bd7fb0a14899b49
+10,shared,roundtrip,T237 T235,0,0,0,0,4bd7fb0a14899b49
+10,shared,idle,,0,0,0,0,4bd7fb0a14899b49
+10,shared,width,T999,1,1,1,1,757895222a1c89b2
+10,shared,width,T1000,1,1,1,1,8204fd1a407d6b55
+10,shared,unit,U1,1,1,1,1,1ee86ab51c290339
+10,shared,temperature,T1001,1,1,1,1,7cdb163a3fb0f118
+10,shared,unit,U0,1,1,1,1,7a4e8379a460d028
+10,shared,page_settings,P1,3,3,2,3,f19820ba750b8119
+10,shared,brightness,B65,2,2,2,2,aded7fdd037cf67b
+10,shared,brightness,B70,2,2,2,2,1d4c9e672bba18e0
+10,shared,quantized,B71,0,0,0,0,1d4c9e672bba18e0
+10,shared,burst,B75 B80 B85,2,2,2,2,78540ffbb088a9a5
+10,shared,roundtrip,B95 B85,0,0,0,0,78540ffbb088a9a5
+10,shared,brightness,B0,2,2,2,2,7e878b277c2759eb
+10,shared,brightness,B100,2,2,2,2,a1f1b1b795b5f794
+10,shared,idle,,0,0,0,0,a1f1b1b795b5f794
+10,shared,page_dashboard,P0,3,3,1,3,7a4e8379a460d028
+10,shared,temperature,T236,1,1,1,1,066880b1a2b65cca
+10,shared,wrap,W1,1,1,1,1,60703b1fefd85590
+10,shared,temperature,T238,1,1,1,1,c3f2659905adf42a
+10,shared,wrap,W0,1,1,1,1,8ae00e0ff9528830
+10,shared,hidden_rows,R7,1,0,0,0,8ae00e0ff9528830
+10,shared,open_and_edit,M1 I12 H75 R8,5,11,11,11,f5667212bee0f1ae
+10,shared,diamond,I13 H70 H75,1,1,1,1,34f39780d3dd4907
+10,shared,close_and_edit,H50 M0 R9,4,11,0,11,8ae00e0ff9528830
+10,shared,closed_rows_again,R10,1,0,0,0,8ae00e0ff9528830
+10,shared,visible_count,N32,1,1,1,1,4d0bd589e7ae55ac
+10,shared,net_zero,N30 N32,0,0,0,0,4d0bd589e7ae55ac
+10,worker,initial,,0,0,0,0,89e283211f02d3f8
+10,worker,temperature,T231,1,1,1,1,dbc7fea68511d265
+10,worker,temperature,T232,1,1,1,1,aa67b23be22fd826
+10,worker,same,T232,0,0,0,0,aa67b23be22fd826
+10,worker,burst,T233 T234 T235,1,1,1,1,4bd7fb0a14899b49
+10,worker,roundtrip,T237 T235,0,0,0,0,4bd7fb0a14899b49
+10,worker,idle,,0,0,0,0,4bd7fb0a14899b49
+10,worker,width,T999,1,1,1,1,757895222a1c89b2
+10,worker,width,T1000,1,1,1,1,8204fd1a407d6b55
+10,worker,unit,U1,1,1,1,1,1ee86ab51c290339
+10,worker,temperature,T1001,1,1,1,1,7cdb163a3fb0f118
+10,worker,unit,U0,1,1,1,1,7a4e8379a460d028
+10,worker,page_settings,P1,3,3,2,3,f19820ba750b8119
+10,worker,brightness,B65,2,2,2,2,aded7fdd037cf67b
+10,worker,brightness,B70,2,2,2,2,1d4c9e672bba18e0
+10,worker,quantized,B71,0,0,0,0,1d4c9e672bba18e0
+10,worker,burst,B75 B80 B85,2,2,2,2,78540ffbb088a9a5
+10,worker,roundtrip,B95 B85,0,0,0,0,78540ffbb088a9a5
+10,worker,brightness,B0,2,2,2,2,7e878b277c2759eb
+10,worker,brightness,B100,2,2,2,2,a1f1b1b795b5f794
+10,worker,idle,,0,0,0,0,a1f1b1b795b5f794
+10,worker,page_dashboard,P0,3,3,1,3,7a4e8379a460d028
+10,worker,temperature,T236,1,1,1,1,066880b1a2b65cca
+10,worker,wrap,W1,1,1,1,1,60703b1fefd85590
+10,worker,temperature,T238,1,1,1,1,c3f2659905adf42a
+10,worker,wrap,W0,1,1,1,1,8ae00e0ff9528830
+10,worker,hidden_rows,R7,1,0,0,0,8ae00e0ff9528830
+10,worker,open_and_edit,M1 I12 H75 R8,5,11,11,11,f5667212bee0f1ae
+10,worker,diamond,I13 H70 H75,1,1,1,1,34f39780d3dd4907
+10,worker,close_and_edit,H50 M0 R9,4,11,0,11,8ae00e0ff9528830
+10,worker,closed_rows_again,R10,1,0,0,0,8ae00e0ff9528830
+10,worker,visible_count,N32,1,1,1,1,4d0bd589e7ae55ac
+10,worker,net_zero,N30 N32,0,0,0,0,4d0bd589e7ae55ac
+40,scan,initial,,0,0,0,0,7a95907a112b0738
+40,scan,temperature,T231,0,45,1,1,5ef5d2cea5f6a75d
+40,scan,temperature,T232,0,45,1,1,025e112b91060cb6
+40,scan,same,T232,0,0,0,0,025e112b91060cb6
+40,scan,burst,T233 T234 T235,0,45,1,1,e545251c6938eba1
+40,scan,roundtrip,T237 T235,0,0,0,0,e545251c6938eba1
+40,scan,idle,,0,0,0,0,e545251c6938eba1
+40,scan,width,T999,0,45,1,1,379a53413bda2562
+40,scan,width,T1000,0,45,1,1,7d47f722321ebecd
+40,scan,unit,U1,0,45,1,1,bfb148f49d32ba11
+40,scan,temperature,T1001,0,45,1,1,0e28869103e20f58
+40,scan,unit,U0,0,45,1,1,0702c9756ffcafe8
+40,scan,page_settings,P1,0,45,2,3,f6e0773880ff54f1
+40,scan,brightness,B65,0,45,2,2,2d9660759655c683
+40,scan,brightness,B70,0,45,2,2,ed246ad5c8bf3de0
+40,scan,quantized,B71,0,0,0,0,ed246ad5c8bf3de0
+40,scan,burst,B75 B80 B85,0,45,2,2,ab16b0a190cd8c9d
+40,scan,roundtrip,B95 B85,0,0,0,0,ab16b0a190cd8c9d
+40,scan,brightness,B0,0,45,2,2,ed175b80d5716473
+40,scan,brightness,B100,0,45,2,2,fee061e973069b74
+40,scan,idle,,0,0,0,0,fee061e973069b74
+40,scan,page_dashboard,P0,0,45,1,3,0702c9756ffcafe8
+40,scan,temperature,T236,0,45,1,1,e544694d33b546ba
+40,scan,wrap,W1,0,45,1,1,6cfee8e4cc51f310
+40,scan,temperature,T238,0,45,1,1,4e76b633f7e59f1a
+40,scan,wrap,W0,0,45,1,1,0c6edc15e8f554b0
+40,scan,hidden_rows,R7,0,45,0,0,0c6edc15e8f554b0
+40,scan,open_and_edit,M1 I12 H75 R8,0,45,41,41,db3564b31be6a325
+40,scan,diamond,I13 H70 H75,0,45,1,1,2b60cbee055bfdac
+40,scan,close_and_edit,H50 M0 R9,0,45,0,41,0c6edc15e8f554b0
+40,scan,closed_rows_again,R10,0,45,0,0,0c6edc15e8f554b0
+40,scan,visible_count,N32,0,45,1,1,07d9eb765629cfcc
+40,scan,net_zero,N30 N32,0,0,0,0,07d9eb765629cfcc
+40,index,initial,,0,0,0,0,7a95907a112b0738
+40,index,temperature,T231,0,1,1,1,5ef5d2cea5f6a75d
+40,index,temperature,T232,0,1,1,1,025e112b91060cb6
+40,index,same,T232,0,0,0,0,025e112b91060cb6
+40,index,burst,T233 T234 T235,0,1,1,1,e545251c6938eba1
+40,index,roundtrip,T237 T235,0,0,0,0,e545251c6938eba1
+40,index,idle,,0,0,0,0,e545251c6938eba1
+40,index,width,T999,0,1,1,1,379a53413bda2562
+40,index,width,T1000,0,1,1,1,7d47f722321ebecd
+40,index,unit,U1,0,1,1,1,bfb148f49d32ba11
+40,index,temperature,T1001,0,1,1,1,0e28869103e20f58
+40,index,unit,U0,0,1,1,1,0702c9756ffcafe8
+40,index,page_settings,P1,0,3,2,3,f6e0773880ff54f1
+40,index,brightness,B65,0,2,2,2,2d9660759655c683
+40,index,brightness,B70,0,2,2,2,ed246ad5c8bf3de0
+40,index,quantized,B71,0,0,0,0,ed246ad5c8bf3de0
+40,index,burst,B75 B80 B85,0,2,2,2,ab16b0a190cd8c9d
+40,index,roundtrip,B95 B85,0,0,0,0,ab16b0a190cd8c9d
+40,index,brightness,B0,0,2,2,2,ed175b80d5716473
+40,index,brightness,B100,0,2,2,2,fee061e973069b74
+40,index,idle,,0,0,0,0,fee061e973069b74
+40,index,page_dashboard,P0,0,3,1,3,0702c9756ffcafe8
+40,index,temperature,T236,0,1,1,1,e544694d33b546ba
+40,index,wrap,W1,0,1,1,1,6cfee8e4cc51f310
+40,index,temperature,T238,0,1,1,1,4e76b633f7e59f1a
+40,index,wrap,W0,0,1,1,1,0c6edc15e8f554b0
+40,index,hidden_rows,R7,0,40,0,0,0c6edc15e8f554b0
+40,index,open_and_edit,M1 I12 H75 R8,0,83,41,41,db3564b31be6a325
+40,index,diamond,I13 H70 H75,0,1,1,1,2b60cbee055bfdac
+40,index,close_and_edit,H50 M0 R9,0,82,0,41,0c6edc15e8f554b0
+40,index,closed_rows_again,R10,0,40,0,0,0c6edc15e8f554b0
+40,index,visible_count,N32,0,1,1,1,07d9eb765629cfcc
+40,index,net_zero,N30 N32,0,0,0,0,07d9eb765629cfcc
+40,group,initial,,0,0,0,0,7a95907a112b0738
+40,group,temperature,T231,1,1,1,1,5ef5d2cea5f6a75d
+40,group,temperature,T232,1,1,1,1,025e112b91060cb6
+40,group,same,T232,0,0,0,0,025e112b91060cb6
+40,group,burst,T233 T234 T235,1,1,1,1,e545251c6938eba1
+40,group,roundtrip,T237 T235,0,0,0,0,e545251c6938eba1
+40,group,idle,,0,0,0,0,e545251c6938eba1
+40,group,width,T999,1,1,1,1,379a53413bda2562
+40,group,width,T1000,1,1,1,1,7d47f722321ebecd
+40,group,unit,U1,1,1,1,1,bfb148f49d32ba11
+40,group,temperature,T1001,1,1,1,1,0e28869103e20f58
+40,group,unit,U0,1,1,1,1,0702c9756ffcafe8
+40,group,page_settings,P1,3,3,2,3,f6e0773880ff54f1
+40,group,brightness,B65,2,2,2,2,2d9660759655c683
+40,group,brightness,B70,2,2,2,2,ed246ad5c8bf3de0
+40,group,quantized,B71,0,0,0,0,ed246ad5c8bf3de0
+40,group,burst,B75 B80 B85,2,2,2,2,ab16b0a190cd8c9d
+40,group,roundtrip,B95 B85,0,0,0,0,ab16b0a190cd8c9d
+40,group,brightness,B0,2,2,2,2,ed175b80d5716473
+40,group,brightness,B100,2,2,2,2,fee061e973069b74
+40,group,idle,,0,0,0,0,fee061e973069b74
+40,group,page_dashboard,P0,3,3,1,3,0702c9756ffcafe8
+40,group,temperature,T236,1,1,1,1,e544694d33b546ba
+40,group,wrap,W1,1,1,1,1,6cfee8e4cc51f310
+40,group,temperature,T238,1,1,1,1,4e76b633f7e59f1a
+40,group,wrap,W0,1,1,1,1,0c6edc15e8f554b0
+40,group,hidden_rows,R7,1,0,0,0,0c6edc15e8f554b0
+40,group,open_and_edit,M1 I12 H75 R8,5,41,41,41,db3564b31be6a325
+40,group,diamond,I13 H70 H75,1,1,1,1,2b60cbee055bfdac
+40,group,close_and_edit,H50 M0 R9,4,41,0,41,0c6edc15e8f554b0
+40,group,closed_rows_again,R10,1,0,0,0,0c6edc15e8f554b0
+40,group,visible_count,N32,1,1,1,1,07d9eb765629cfcc
+40,group,net_zero,N30 N32,0,0,0,0,07d9eb765629cfcc
+40,shared,initial,,0,0,0,0,7a95907a112b0738
+40,shared,temperature,T231,1,1,1,1,5ef5d2cea5f6a75d
+40,shared,temperature,T232,1,1,1,1,025e112b91060cb6
+40,shared,same,T232,0,0,0,0,025e112b91060cb6
+40,shared,burst,T233 T234 T235,1,1,1,1,e545251c6938eba1
+40,shared,roundtrip,T237 T235,0,0,0,0,e545251c6938eba1
+40,shared,idle,,0,0,0,0,e545251c6938eba1
+40,shared,width,T999,1,1,1,1,379a53413bda2562
+40,shared,width,T1000,1,1,1,1,7d47f722321ebecd
+40,shared,unit,U1,1,1,1,1,bfb148f49d32ba11
+40,shared,temperature,T1001,1,1,1,1,0e28869103e20f58
+40,shared,unit,U0,1,1,1,1,0702c9756ffcafe8
+40,shared,page_settings,P1,3,3,2,3,f6e0773880ff54f1
+40,shared,brightness,B65,2,2,2,2,2d9660759655c683
+40,shared,brightness,B70,2,2,2,2,ed246ad5c8bf3de0
+40,shared,quantized,B71,0,0,0,0,ed246ad5c8bf3de0
+40,shared,burst,B75 B80 B85,2,2,2,2,ab16b0a190cd8c9d
+40,shared,roundtrip,B95 B85,0,0,0,0,ab16b0a190cd8c9d
+40,shared,brightness,B0,2,2,2,2,ed175b80d5716473
+40,shared,brightness,B100,2,2,2,2,fee061e973069b74
+40,shared,idle,,0,0,0,0,fee061e973069b74
+40,shared,page_dashboard,P0,3,3,1,3,0702c9756ffcafe8
+40,shared,temperature,T236,1,1,1,1,e544694d33b546ba
+40,shared,wrap,W1,1,1,1,1,6cfee8e4cc51f310
+40,shared,temperature,T238,1,1,1,1,4e76b633f7e59f1a
+40,shared,wrap,W0,1,1,1,1,0c6edc15e8f554b0
+40,shared,hidden_rows,R7,1,0,0,0,0c6edc15e8f554b0
+40,shared,open_and_edit,M1 I12 H75 R8,5,41,41,41,db3564b31be6a325
+40,shared,diamond,I13 H70 H75,1,1,1,1,2b60cbee055bfdac
+40,shared,close_and_edit,H50 M0 R9,4,41,0,41,0c6edc15e8f554b0
+40,shared,closed_rows_again,R10,1,0,0,0,0c6edc15e8f554b0
+40,shared,visible_count,N32,1,1,1,1,07d9eb765629cfcc
+40,shared,net_zero,N30 N32,0,0,0,0,07d9eb765629cfcc
+40,worker,initial,,0,0,0,0,7a95907a112b0738
+40,worker,temperature,T231,1,1,1,1,5ef5d2cea5f6a75d
+40,worker,temperature,T232,1,1,1,1,025e112b91060cb6
+40,worker,same,T232,0,0,0,0,025e112b91060cb6
+40,worker,burst,T233 T234 T235,1,1,1,1,e545251c6938eba1
+40,worker,roundtrip,T237 T235,0,0,0,0,e545251c6938eba1
+40,worker,idle,,0,0,0,0,e545251c6938eba1
+40,worker,width,T999,1,1,1,1,379a53413bda2562
+40,worker,width,T1000,1,1,1,1,7d47f722321ebecd
+40,worker,unit,U1,1,1,1,1,bfb148f49d32ba11
+40,worker,temperature,T1001,1,1,1,1,0e28869103e20f58
+40,worker,unit,U0,1,1,1,1,0702c9756ffcafe8
+40,worker,page_settings,P1,3,3,2,3,f6e0773880ff54f1
+40,worker,brightness,B65,2,2,2,2,2d9660759655c683
+40,worker,brightness,B70,2,2,2,2,ed246ad5c8bf3de0
+40,worker,quantized,B71,0,0,0,0,ed246ad5c8bf3de0
+40,worker,burst,B75 B80 B85,2,2,2,2,ab16b0a190cd8c9d
+40,worker,roundtrip,B95 B85,0,0,0,0,ab16b0a190cd8c9d
+40,worker,brightness,B0,2,2,2,2,ed175b80d5716473
+40,worker,brightness,B100,2,2,2,2,fee061e973069b74
+40,worker,idle,,0,0,0,0,fee061e973069b74
+40,worker,page_dashboard,P0,3,3,1,3,0702c9756ffcafe8
+40,worker,temperature,T236,1,1,1,1,e544694d33b546ba
+40,worker,wrap,W1,1,1,1,1,6cfee8e4cc51f310
+40,worker,temperature,T238,1,1,1,1,4e76b633f7e59f1a
+40,worker,wrap,W0,1,1,1,1,0c6edc15e8f554b0
+40,worker,hidden_rows,R7,1,0,0,0,0c6edc15e8f554b0
+40,worker,open_and_edit,M1 I12 H75 R8,5,41,41,41,db3564b31be6a325
+40,worker,diamond,I13 H70 H75,1,1,1,1,2b60cbee055bfdac
+40,worker,close_and_edit,H50 M0 R9,4,41,0,41,0c6edc15e8f554b0
+40,worker,closed_rows_again,R10,1,0,0,0,0c6edc15e8f554b0
+40,worker,visible_count,N32,1,1,1,1,07d9eb765629cfcc
+40,worker,net_zero,N30 N32,0,0,0,0,07d9eb765629cfcc
+100,scan,initial,,0,0,0,0,84f2a14b1688c7b8
+100,scan,temperature,T231,0,105,1,1,0475a99f0feea10d
+100,scan,temperature,T232,0,105,1,1,15395f153e144a56
+100,scan,same,T232,0,0,0,0,15395f153e144a56
+100,scan,burst,T233 T234 T235,0,105,1,1,bfe9ae69befad711
+100,scan,roundtrip,T237 T235,0,0,0,0,bfe9ae69befad711
+100,scan,idle,,0,0,0,0,bfe9ae69befad711
+100,scan,width,T999,0,105,1,1,5cd624fe407cca42
+100,scan,width,T1000,0,105,1,1,22fcdc578513297d
+100,scan,unit,U1,0,105,1,1,4b4c21abfc142681
+100,scan,temperature,T1001,0,105,1,1,c2e6acc89251fdd8
+100,scan,unit,U0,0,105,1,1,c8c975594eb8ad68
+100,scan,page_settings,P1,0,105,2,3,ac1a02de88a4e361
+100,scan,brightness,B65,0,105,2,2,39e0e281933d3ed3
+100,scan,brightness,B70,0,105,2,2,2ae5c1426ee9afe0
+100,scan,quantized,B71,0,0,0,0,2ae5c1426ee9afe0
+100,scan,burst,B75 B80 B85,0,105,2,2,0d38a0f93360124d
+100,scan,roundtrip,B95 B85,0,0,0,0,0d38a0f93360124d
+100,scan,brightness,B0,0,105,2,2,e09453b2c0f8a5c3
+100,scan,brightness,B100,0,105,2,2,4dfbab4b14bba234
+100,scan,idle,,0,0,0,0,4dfbab4b14bba234
+100,scan,page_dashboard,P0,0,105,1,3,c8c975594eb8ad68
+100,scan,temperature,T236,0,105,1,1,5280b39bc179ba1a
+100,scan,wrap,W1,0,105,1,1,6005e37a77269a10
+100,scan,temperature,T238,0,105,1,1,c3cfae47da0c9c7a
+100,scan,wrap,W0,0,105,1,1,23f8d02bc28ad1b0
+100,scan,hidden_rows,R7,0,105,0,0,23f8d02bc28ad1b0
+100,scan,open_and_edit,M1 I12 H75 R8,0,105,101,101,ed79afa3e66678d7
+100,scan,diamond,I13 H70 H75,0,105,1,1,f7864826b187b652
+100,scan,close_and_edit,H50 M0 R9,0,105,0,101,23f8d02bc28ad1b0
+100,scan,closed_rows_again,R10,0,105,0,0,23f8d02bc28ad1b0
+100,scan,visible_count,N32,0,105,1,1,d2a2e6af8bf7f50c
+100,scan,net_zero,N30 N32,0,0,0,0,d2a2e6af8bf7f50c
+100,index,initial,,0,0,0,0,84f2a14b1688c7b8
+100,index,temperature,T231,0,1,1,1,0475a99f0feea10d
+100,index,temperature,T232,0,1,1,1,15395f153e144a56
+100,index,same,T232,0,0,0,0,15395f153e144a56
+100,index,burst,T233 T234 T235,0,1,1,1,bfe9ae69befad711
+100,index,roundtrip,T237 T235,0,0,0,0,bfe9ae69befad711
+100,index,idle,,0,0,0,0,bfe9ae69befad711
+100,index,width,T999,0,1,1,1,5cd624fe407cca42
+100,index,width,T1000,0,1,1,1,22fcdc578513297d
+100,index,unit,U1,0,1,1,1,4b4c21abfc142681
+100,index,temperature,T1001,0,1,1,1,c2e6acc89251fdd8
+100,index,unit,U0,0,1,1,1,c8c975594eb8ad68
+100,index,page_settings,P1,0,3,2,3,ac1a02de88a4e361
+100,index,brightness,B65,0,2,2,2,39e0e281933d3ed3
+100,index,brightness,B70,0,2,2,2,2ae5c1426ee9afe0
+100,index,quantized,B71,0,0,0,0,2ae5c1426ee9afe0
+100,index,burst,B75 B80 B85,0,2,2,2,0d38a0f93360124d
+100,index,roundtrip,B95 B85,0,0,0,0,0d38a0f93360124d
+100,index,brightness,B0,0,2,2,2,e09453b2c0f8a5c3
+100,index,brightness,B100,0,2,2,2,4dfbab4b14bba234
+100,index,idle,,0,0,0,0,4dfbab4b14bba234
+100,index,page_dashboard,P0,0,3,1,3,c8c975594eb8ad68
+100,index,temperature,T236,0,1,1,1,5280b39bc179ba1a
+100,index,wrap,W1,0,1,1,1,6005e37a77269a10
+100,index,temperature,T238,0,1,1,1,c3cfae47da0c9c7a
+100,index,wrap,W0,0,1,1,1,23f8d02bc28ad1b0
+100,index,hidden_rows,R7,0,100,0,0,23f8d02bc28ad1b0
+100,index,open_and_edit,M1 I12 H75 R8,0,203,101,101,ed79afa3e66678d7
+100,index,diamond,I13 H70 H75,0,1,1,1,f7864826b187b652
+100,index,close_and_edit,H50 M0 R9,0,202,0,101,23f8d02bc28ad1b0
+100,index,closed_rows_again,R10,0,100,0,0,23f8d02bc28ad1b0
+100,index,visible_count,N32,0,1,1,1,d2a2e6af8bf7f50c
+100,index,net_zero,N30 N32,0,0,0,0,d2a2e6af8bf7f50c
+100,group,initial,,0,0,0,0,84f2a14b1688c7b8
+100,group,temperature,T231,1,1,1,1,0475a99f0feea10d
+100,group,temperature,T232,1,1,1,1,15395f153e144a56
+100,group,same,T232,0,0,0,0,15395f153e144a56
+100,group,burst,T233 T234 T235,1,1,1,1,bfe9ae69befad711
+100,group,roundtrip,T237 T235,0,0,0,0,bfe9ae69befad711
+100,group,idle,,0,0,0,0,bfe9ae69befad711
+100,group,width,T999,1,1,1,1,5cd624fe407cca42
+100,group,width,T1000,1,1,1,1,22fcdc578513297d
+100,group,unit,U1,1,1,1,1,4b4c21abfc142681
+100,group,temperature,T1001,1,1,1,1,c2e6acc89251fdd8
+100,group,unit,U0,1,1,1,1,c8c975594eb8ad68
+100,group,page_settings,P1,3,3,2,3,ac1a02de88a4e361
+100,group,brightness,B65,2,2,2,2,39e0e281933d3ed3
+100,group,brightness,B70,2,2,2,2,2ae5c1426ee9afe0
+100,group,quantized,B71,0,0,0,0,2ae5c1426ee9afe0
+100,group,burst,B75 B80 B85,2,2,2,2,0d38a0f93360124d
+100,group,roundtrip,B95 B85,0,0,0,0,0d38a0f93360124d
+100,group,brightness,B0,2,2,2,2,e09453b2c0f8a5c3
+100,group,brightness,B100,2,2,2,2,4dfbab4b14bba234
+100,group,idle,,0,0,0,0,4dfbab4b14bba234
+100,group,page_dashboard,P0,3,3,1,3,c8c975594eb8ad68
+100,group,temperature,T236,1,1,1,1,5280b39bc179ba1a
+100,group,wrap,W1,1,1,1,1,6005e37a77269a10
+100,group,temperature,T238,1,1,1,1,c3cfae47da0c9c7a
+100,group,wrap,W0,1,1,1,1,23f8d02bc28ad1b0
+100,group,hidden_rows,R7,1,0,0,0,23f8d02bc28ad1b0
+100,group,open_and_edit,M1 I12 H75 R8,5,101,101,101,ed79afa3e66678d7
+100,group,diamond,I13 H70 H75,1,1,1,1,f7864826b187b652
+100,group,close_and_edit,H50 M0 R9,4,101,0,101,23f8d02bc28ad1b0
+100,group,closed_rows_again,R10,1,0,0,0,23f8d02bc28ad1b0
+100,group,visible_count,N32,1,1,1,1,d2a2e6af8bf7f50c
+100,group,net_zero,N30 N32,0,0,0,0,d2a2e6af8bf7f50c
+100,shared,initial,,0,0,0,0,84f2a14b1688c7b8
+100,shared,temperature,T231,1,1,1,1,0475a99f0feea10d
+100,shared,temperature,T232,1,1,1,1,15395f153e144a56
+100,shared,same,T232,0,0,0,0,15395f153e144a56
+100,shared,burst,T233 T234 T235,1,1,1,1,bfe9ae69befad711
+100,shared,roundtrip,T237 T235,0,0,0,0,bfe9ae69befad711
+100,shared,idle,,0,0,0,0,bfe9ae69befad711
+100,shared,width,T999,1,1,1,1,5cd624fe407cca42
+100,shared,width,T1000,1,1,1,1,22fcdc578513297d
+100,shared,unit,U1,1,1,1,1,4b4c21abfc142681
+100,shared,temperature,T1001,1,1,1,1,c2e6acc89251fdd8
+100,shared,unit,U0,1,1,1,1,c8c975594eb8ad68
+100,shared,page_settings,P1,3,3,2,3,ac1a02de88a4e361
+100,shared,brightness,B65,2,2,2,2,39e0e281933d3ed3
+100,shared,brightness,B70,2,2,2,2,2ae5c1426ee9afe0
+100,shared,quantized,B71,0,0,0,0,2ae5c1426ee9afe0
+100,shared,burst,B75 B80 B85,2,2,2,2,0d38a0f93360124d
+100,shared,roundtrip,B95 B85,0,0,0,0,0d38a0f93360124d
+100,shared,brightness,B0,2,2,2,2,e09453b2c0f8a5c3
+100,shared,brightness,B100,2,2,2,2,4dfbab4b14bba234
+100,shared,idle,,0,0,0,0,4dfbab4b14bba234
+100,shared,page_dashboard,P0,3,3,1,3,c8c975594eb8ad68
+100,shared,temperature,T236,1,1,1,1,5280b39bc179ba1a
+100,shared,wrap,W1,1,1,1,1,6005e37a77269a10
+100,shared,temperature,T238,1,1,1,1,c3cfae47da0c9c7a
+100,shared,wrap,W0,1,1,1,1,23f8d02bc28ad1b0
+100,shared,hidden_rows,R7,1,0,0,0,23f8d02bc28ad1b0
+100,shared,open_and_edit,M1 I12 H75 R8,5,101,101,101,ed79afa3e66678d7
+100,shared,diamond,I13 H70 H75,1,1,1,1,f7864826b187b652
+100,shared,close_and_edit,H50 M0 R9,4,101,0,101,23f8d02bc28ad1b0
+100,shared,closed_rows_again,R10,1,0,0,0,23f8d02bc28ad1b0
+100,shared,visible_count,N32,1,1,1,1,d2a2e6af8bf7f50c
+100,shared,net_zero,N30 N32,0,0,0,0,d2a2e6af8bf7f50c
+100,worker,initial,,0,0,0,0,84f2a14b1688c7b8
+100,worker,temperature,T231,1,1,1,1,0475a99f0feea10d
+100,worker,temperature,T232,1,1,1,1,15395f153e144a56
+100,worker,same,T232,0,0,0,0,15395f153e144a56
+100,worker,burst,T233 T234 T235,1,1,1,1,bfe9ae69befad711
+100,worker,roundtrip,T237 T235,0,0,0,0,bfe9ae69befad711
+100,worker,idle,,0,0,0,0,bfe9ae69befad711
+100,worker,width,T999,1,1,1,1,5cd624fe407cca42
+100,worker,width,T1000,1,1,1,1,22fcdc578513297d
+100,worker,unit,U1,1,1,1,1,4b4c21abfc142681
+100,worker,temperature,T1001,1,1,1,1,c2e6acc89251fdd8
+100,worker,unit,U0,1,1,1,1,c8c975594eb8ad68
+100,worker,page_settings,P1,3,3,2,3,ac1a02de88a4e361
+100,worker,brightness,B65,2,2,2,2,39e0e281933d3ed3
+100,worker,brightness,B70,2,2,2,2,2ae5c1426ee9afe0
+100,worker,quantized,B71,0,0,0,0,2ae5c1426ee9afe0
+100,worker,burst,B75 B80 B85,2,2,2,2,0d38a0f93360124d
+100,worker,roundtrip,B95 B85,0,0,0,0,0d38a0f93360124d
+100,worker,brightness,B0,2,2,2,2,e09453b2c0f8a5c3
+100,worker,brightness,B100,2,2,2,2,4dfbab4b14bba234
+100,worker,idle,,0,0,0,0,4dfbab4b14bba234
+100,worker,page_dashboard,P0,3,3,1,3,c8c975594eb8ad68
+100,worker,temperature,T236,1,1,1,1,5280b39bc179ba1a
+100,worker,wrap,W1,1,1,1,1,6005e37a77269a10
+100,worker,temperature,T238,1,1,1,1,c3cfae47da0c9c7a
+100,worker,wrap,W0,1,1,1,1,23f8d02bc28ad1b0
+100,worker,hidden_rows,R7,1,0,0,0,23f8d02bc28ad1b0
+100,worker,open_and_edit,M1 I12 H75 R8,5,101,101,101,ed79afa3e66678d7
+100,worker,diamond,I13 H70 H75,1,1,1,1,f7864826b187b652
+100,worker,close_and_edit,H50 M0 R9,4,101,0,101,23f8d02bc28ad1b0
+100,worker,closed_rows_again,R10,1,0,0,0,23f8d02bc28ad1b0
+100,worker,visible_count,N32,1,1,1,1,d2a2e6af8bf7f50c
+100,worker,net_zero,N30 N32,0,0,0,0,d2a2e6af8bf7f50c

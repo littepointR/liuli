@@ -1,0 +1,19 @@
+liuli-trace 1
+# meta size=800x600 profile=hybrid
+# Initial page Catalog Image
+500 tick
+505 kind=down&v=1&x=242&y=325
+510 kind=move&v=1&x=306&y=325
+515 kind=up&v=1&x=306&y=325
+1015 tick
+1020 kind=down&v=1&x=242&y=325
+1025 kind=move&v=1&x=298&y=325
+1030 kind=up&v=1&x=298&y=325
+1530 tick
+1535 kind=down&v=1&x=242&y=325
+1540 kind=move&v=1&x=291&y=325
+1545 kind=up&v=1&x=291&y=325
+2045 tick
+2050 kind=down&v=1&x=242&y=325
+2055 kind=move&v=1&x=286&y=325
+2060 kind=up&v=1&x=286&y=325

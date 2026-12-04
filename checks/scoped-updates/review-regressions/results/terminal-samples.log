@@ -1,0 +1,19 @@
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+   Compiling liuli-themes v1.0.0 (/Users/suyue/work/liuli/crates/themes)
+   Compiling liuli-lvgl-widgets v1.0.0 (/Users/suyue/work/liuli/apps/lvgl-widgets)
+   Compiling liuli-settings v1.0.0 (/Users/suyue/work/liuli/apps/settings)
+   Compiling liuli-mono-demo v1.0.0 (/Users/suyue/work/liuli/apps/mono-demo)
+   Compiling demo-app-replay v0.0.0 (/Users/suyue/work/liuli/checks/demo-migration/app-replay)
+    Finished `release` profile [optimized] target(s) in 34.99s
+     Running tests/terminal_samples.rs (checks/demo-migration/app-replay/target/release/build/demo-app-replay/473be49246a8e767/out/terminal_samples-473be49246a8e767)
+
+running 1 test
+test terminal_timer_matches_a_fresh_dashboard_through_ring_wrap_and_pause ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

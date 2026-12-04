@@ -1,0 +1,19 @@
+liuli-trace 1
+# meta size=800x600 profile=hybrid
+# Initial page: Showcase Inputs Structured
+500 tick
+505 kind=down&v=1&x=597&y=260
+510 kind=move&v=1&x=652&y=260
+515 kind=up&v=1&x=652&y=260
+1015 tick
+1020 kind=down&v=1&x=597&y=260
+1025 kind=move&v=1&x=645&y=260
+1030 kind=up&v=1&x=645&y=260
+1530 tick
+1535 kind=down&v=1&x=597&y=260
+1540 kind=move&v=1&x=640&y=260
+1545 kind=up&v=1&x=640&y=260
+2045 tick
+2050 kind=down&v=1&x=597&y=260
+2055 kind=move&v=1&x=636&y=260
+2060 kind=up&v=1&x=636&y=260

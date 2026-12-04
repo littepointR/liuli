@@ -1,0 +1,6 @@
+{
+  "elf_sha256": "1d205de67a80c684703fc57ca6995748dd42bdcf666597e0ca30f60ced3f8add",
+  "flash_span": 186504,
+  "static_ram": 32388,
+  "stack_peak": 8060
+}

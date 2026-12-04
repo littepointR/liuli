@@ -1,0 +1,31 @@
+liuli-trace 1
+# meta size=800x480 profile=hybrid
+# Initial page Showcase Controls
+500 tick
+505 kind=down&v=1&x=692&y=285
+510 kind=up&v=1&x=692&y=285
+750 tick
+755 kind=activate
+995 tick
+1000 kind=activate
+1500 tick
+1505 kind=down&v=1&x=692&y=285
+1510 kind=up&v=1&x=692&y=285
+1750 tick
+1755 kind=activate
+1995 tick
+2000 kind=activate
+2500 tick
+2505 kind=down&v=1&x=692&y=285
+2510 kind=up&v=1&x=692&y=285
+2750 tick
+2755 kind=activate
+2995 tick
+3000 kind=activate
+3500 tick
+3505 kind=down&v=1&x=692&y=285
+3510 kind=up&v=1&x=692&y=285
+3750 tick
+3755 kind=activate
+3995 tick
+4000 kind=activate

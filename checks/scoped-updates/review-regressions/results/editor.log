@@ -1,0 +1,16 @@
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-enhanced v1.0.0 (/Users/suyue/work/liuli/crates/enhanced)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+   Compiling liuli-alarms v1.0.0 (/Users/suyue/work/liuli/apps/alarms)
+    Finished `release` profile [optimized] target(s) in 16.44s
+     Running unittests examples/editor.rs (target/release/build/liuli-alarms/172bd2e9dddeeb0f/out/editor-172bd2e9dddeeb0f)
+
+running 1 test
+test tests::changing_preedit_reuses_the_field_and_matches_a_fresh_paint ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

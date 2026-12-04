@@ -1,0 +1,200 @@
+
+--- liuli-bound-reading-red.log ---
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+error[E0432]: unresolved import `liuli_widgets::bind`
+   --> crates/widgets/tests/slider_readout.rs:148:9
+    |
+148 |     use liuli_widgets::bind;
+    |         ^^^^^^^^^^^^^^^----
+    |                        |
+    |                        no `bind` in the root
+
+error[E0061]: this function takes 7 arguments but 6 arguments were supplied
+   --> crates/widgets/tests/slider_readout.rs:165:21
+    |
+165 |                     slider_readout(&mut ui, GAIN, -20..=20, 2,
+    |                     ^^^^^^^^^^^^^^
+166 |                         bind!(values, Inputs::Gain, "{} dB"), &face())
+    |                                                               ------- argument #6 of type `TextRef` is missing
+    |
+note: function defined here
+   --> crates/widgets/src/slider.rs:11:8
+    |
+ 11 | pub fn slider_readout(
+    |        ^^^^^^^^^^^^^^
+help: provide the argument
+    |
+165 -                     slider_readout(&mut ui, GAIN, -20..=20, 2,
+166 -                         bind!(values, Inputs::Gain, "{} dB"), &face())
+165 +                     slider_readout(&mut ui, GAIN, -20..=20, 2, bind!(values, Inputs::Gain, "{} dB"), /* TextRef */, &face())
+    |
+
+Some errors have detailed explanations: E0061, E0432.
+For more information about an error, try `rustc --explain E0061`.
+error: could not compile `liuli-widgets` (test "slider_readout") due to 2 previous errors
+
+--- liuli-bound-outside-red.log ---
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+    Finished `release` profile [optimized] target(s) in 1.31s
+     Running tests/slider_readout.rs (target/release/build/liuli-widgets/40d5e1240db5513b/out/slider_readout-40d5e1240db5513b)
+
+running 2 tests
+test amplifier_thumb_and_reading_follow_touch_in_both_directions_and_keyboard_edits ... ok
+test bound_readout::one_field_declaration_matches_immediate_value_and_pixels_at_mount_and_each_gesture ... FAILED
+
+failures:
+
+---- bound_readout::one_field_declaration_matches_immediate_value_and_pixels_at_mount_and_each_gesture stdout ----
+
+thread 'bound_readout::one_field_declaration_matches_immediate_value_and_pixels_at_mount_and_each_gesture' (16305931) panicked at crates/widgets/tests/slider_readout.rs:245:21:
+assertion `left == right` failed
+  left: 36
+ right: 20
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    bound_readout::one_field_declaration_matches_immediate_value_and_pixels_at_mount_and_each_gesture
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p liuli-widgets --test slider_readout`
+
+--- liuli-bound-scope-red.log ---
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 2.92s
+     Running tests/widget_bindings.rs (checks/capacity-consumer/target/release/build/planned-product/3c6f65c2b73f8f39/out/widget_bindings-3c6f65c2b73f8f39)
+
+running 1 test
+test regular_and_formatted_bindings_keep_page_identity_when_slots_coincide ... FAILED
+
+failures:
+
+---- regular_and_formatted_bindings_keep_page_identity_when_slots_coincide stdout ----
+
+thread 'regular_and_formatted_bindings_keep_page_identity_when_slots_coincide' (16354918) panicked at tests/widget_bindings.rs:82:9:
+inactive page binding was accepted
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    regular_and_formatted_bindings_keep_page_identity_when_slots_coincide
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test widget_bindings`
+
+--- liuli-bound-controls-tests.log ---
+    Blocking waiting for file lock on build directory
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/host/sim)
+    Finished `release` profile [optimized] target(s) in 12.99s
+     Running tests/selected_table.rs (target/release/build/liuli-widgets/cb82fd3ce16d0531/out/selected_table-cb82fd3ce16d0531)
+
+running 3 tests
+test explicit_pressed_and_disabled_fills_take_precedence_over_selected_fill ... ok
+test three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press ... ok
+test independent_eight_row_tables_survive_cross_field_batches_and_theme_remount ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/slider_readout.rs (target/release/build/liuli-widgets/40d5e1240db5513b/out/slider_readout-40d5e1240db5513b)
+
+running 3 tests
+test bound_readout::formatted_label_accepts_its_own_field_type_without_a_slider ... ok
+test amplifier_thumb_and_reading_follow_touch_in_both_directions_and_keyboard_edits ... ok
+test bound_readout::one_field_declaration_matches_immediate_value_and_pixels_at_mount_and_each_gesture ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+
+--- liuli-bound-scope-green.log ---
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+   Compiling product-controls v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer/controls)
+   Compiling planned-product v0.1.0 (/Users/suyue/work/liuli/checks/capacity-consumer)
+    Finished `release` profile [optimized] target(s) in 7.36s
+     Running tests/widget_bindings.rs (checks/capacity-consumer/target/release/build/planned-product/3c6f65c2b73f8f39/out/widget_bindings-3c6f65c2b73f8f39)
+
+running 1 test
+test regular_and_formatted_bindings_keep_page_identity_when_slots_coincide ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+--- liuli-binding-static.log ---
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+warning: unreachable pattern
+  --> crates/core/src/view.rs:25:36
+   |
+25 |             (Self::Unchanged, x) | (x, Self::Unchanged) => x,
+   |                                    ^^^^^^^^^^^^^^^^^^^^ no value can reach this
+   |
+note: multiple earlier patterns match some of the same values
+  --> crates/core/src/view.rs:25:36
+   |
+24 |             (Self::View, _) | (_, Self::View) => Self::View,
+   |             --------------- matches some of the same values
+25 |             (Self::Unchanged, x) | (x, Self::Unchanged) => x,
+   |             --------------------   ^^^^^^^^^^^^^^^^^^^^ collectively making this unreachable
+   |             |
+   |             matches some of the same values
+   = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: `liuli-core` (lib) generated 1 warning
+    Checking liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+    Checking liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+    Checking liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+    Finished `release` profile [optimized] target(s) in 2.76s
+
+--- liuli-registries.log ---
+     Locking 12 packages to highest Rust 1.100.1 compatible versions
+   Compiling az v1.2.1
+   Compiling autocfg v1.5.1
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/crates/core)
+   Compiling byteorder v1.5.0
+   Compiling micromath v2.1.0
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/crates/liuli)
+   Compiling num-traits v0.2.19
+   Compiling embedded-graphics-core v0.4.1
+   Compiling float-cmp v0.9.0
+   Compiling embedded-graphics v0.8.2
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/crates/render)
+   Compiling same_page_address_probe v0.0.0 (/Users/suyue/work/liuli/target/scoped-adversarial-registries)
+    Finished `release` profile [optimized] target(s) in 3.95s
+     Running `target/scoped-adversarial-build/release/same_page_address_probe`
+left_addr=256;right_addr=256;requested_right=22;displayed=11
+
+--- liuli-registries-rejected.log ---
+    Checking same_page_address_probe v0.0.0 (/Users/suyue/work/liuli/target/scoped-adversarial-registries)
+error[E0119]: conflicting implementations of trait `PageSources` for type `Model`
+ --> src/main.rs:6:1
+  |
+3 | / output_pages! { struct LeftMap for Model { @start 0; match |m| m.active {
+4 | |    true => Left { Value: i16 => left }
+5 | | }}}
+  | |___- first implementation here
+6 | / output_pages! { struct RightMap for Model { @start 0; match |m| m.active {
+7 | |    true => Right { Value: i16 => right }
+8 | | }}}
+  | |___^ conflicting implementation for `Model`
+  |
+  = note: this error originates in the macro `output_pages` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+For more information about this error, try `rustc --explain E0119`.
+error: could not compile `same_page_address_probe` (bin "same_page_address_probe") due to 1 previous error

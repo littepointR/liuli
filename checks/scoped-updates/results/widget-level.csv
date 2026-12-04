@@ -1,0 +1,17 @@
+build,max_animations,key,present_time_ms,raw_inputs,previous_level,current_level,view_calls,commands,screen_fnv64,full_screen_fnv64
+routed,8,710,5,kind=down&v=1&x=428&y=92,35,15,1,87,fb60921e994bb5f4,fb60921e994bb5f4
+routed,8,710,15,kind=move&v=1&x=434&y=72|kind=move&v=1&x=449&y=69,15,55,0,87,487199dc6d0c99a3,487199dc6d0c99a3
+routed,8,710,20,kind=move&v=1&x=459&y=81,55,70,0,87,66480bbf022133b5,66480bbf022133b5
+routed,8,710,25,kind=up&v=1&x=459&y=81,70,70,0,87,66480bbf022133b5,66480bbf022133b5
+routed,8,712,30,kind=down&v=1&x=556&y=74,70,25,1,87,6cc09cd76c492eca,6cc09cd76c492eca
+routed,8,712,40,kind=move&v=1&x=587&y=63|kind=move&v=1&x=662&y=61,25,60,0,87,35bcbde58f04f85a,35bcbde58f04f85a
+routed,8,712,45,kind=move&v=1&x=717&y=68,60,80,0,87,df44ea2ad9e225b7,df44ea2ad9e225b7
+routed,8,712,50,kind=up&v=1&x=717&y=68,80,80,0,87,df44ea2ad9e225b7,df44ea2ad9e225b7
+routed,0,710,5,kind=down&v=1&x=428&y=92,35,15,1,87,9deb2ec3a099dd60,9deb2ec3a099dd60
+routed,0,710,15,kind=move&v=1&x=434&y=72|kind=move&v=1&x=449&y=69,15,55,0,87,34e226994d665b07,34e226994d665b07
+routed,0,710,20,kind=move&v=1&x=459&y=81,55,70,0,87,618dde226f3949b5,618dde226f3949b5
+routed,0,710,25,kind=up&v=1&x=459&y=81,70,70,0,87,618dde226f3949b5,618dde226f3949b5
+routed,0,712,30,kind=down&v=1&x=556&y=74,70,25,1,87,32b6aba000a4497f,32b6aba000a4497f
+routed,0,712,40,kind=move&v=1&x=587&y=63|kind=move&v=1&x=662&y=61,25,60,0,87,e0bedc40ac526d9d,e0bedc40ac526d9d
+routed,0,712,45,kind=move&v=1&x=717&y=68,60,80,0,87,834ac67ad87f1367,834ac67ad87f1367
+routed,0,712,50,kind=up&v=1&x=717&y=68,80,80,0,87,834ac67ad87f1367,834ac67ad87f1367

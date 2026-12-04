@@ -1,0 +1,126 @@
+SEGGER J-Link Commander V9.46 (Compiled May 27 2026 12:24:15)
+DLL version V9.46, compiled May 27 2026 12:23:28
+
+J-Link Commander will now exit on Error
+
+J-Link Command File read successfully.
+Processing script file...
+J-Link>connect
+J-Link connection not established yet but required for command.
+Connecting to J-Link ...O.K.
+Firmware: J-Link V9 compiled May  7 2021 16:26:12
+Hardware version: V9.70
+J-Link uptime (since boot): N/A (Not supported by this model)
+S/N: 63728773
+License(s): RDI,FlashBP,FlashDL,JFlash,GDB
+VTref=3.298V
+Device "STM32H743II" selected.
+
+
+Connecting to target via SWD
+ConfigTargetSettings() start
+ConfigTargetSettings() end - Took 7us
+InitTarget() start
+SWD selected. Executing JTAG -> SWD switching sequence.
+DAP initialized successfully.
+InitTarget() end - Took 8.30ms
+Found SW-DP with ID 0x6BA02477
+DPIDR: 0x6BA02477
+CoreSight SoC-400 or earlier
+Scanning AP map to find all available APs
+AP[3]: Stopped AP scan as end of AP map has been reached
+AP[0]: AHB-AP (IDR: 0x84770001, ADDR: 0x00000000)
+AP[1]: AHB-AP (IDR: 0x84770001, ADDR: 0x01000000)
+AP[2]: APB-AP (IDR: 0x54770002, ADDR: 0x02000000)
+Iterating through AP map to find AHB-AP to use
+AP[0]: Core found
+AP[0]: AHB-AP ROM base: 0xE00FE000
+CPUID register: 0x411FC271. Implementer code: 0x41 (ARM)
+Cache: L1 I/D-cache present
+Found Cortex-M7 r1p1, Little endian.
+FPUnit: 8 code (BP) slots and 0 literal slots
+CoreSight components:
+ROMTbl[0] @ E00FE000
+[0][0]: E00FF000 CID B105100D PID 000BB4C7 ROM Table
+ROMTbl[1] @ E00FF000
+[1][0]: E000E000 CID B105E00D PID 000BB00C SCS-M7
+[1][1]: E0001000 CID B105E00D PID 000BB002 DWT
+[1][2]: E0002000 CID B105E00D PID 000BB00E FPB-M7
+[1][3]: E0000000 CID B105E00D PID 000BB001 ITM
+[0][1]: E0041000 CID B105900D PID 001BB975 ETM-M7
+[0][2]: E0043000 CID B105900D PID 004BB906 CTI
+I-Cache L1: 16 KB, 256 Sets, 32 Bytes/Line, 2-Way
+D-Cache L1: 16 KB, 128 Sets, 32 Bytes/Line, 4-Way
+Memory zones:
+  Zone: "Default" Description: Default access mode
+Cortex-M7 identified.
+J-Link>r
+Reset delay: 0 ms
+Reset type: NORMAL (https://kb.segger.com/J-Link_Reset_Strategies)
+Reset: Halt core after reset via DEMCR.VC_CORERESET.
+Reset: Reset device via AIRCR.SYSRESETREQ.
+J-Link>h
+PC = 080002A0, CycleCnt = 00000000
+R0 = 00000000, R1 = 00000000, R2 = 00000000, R3 = 00000000
+R4 = 00000000, R5 = 00000000, R6 = 00000000, R7 = 00000000
+R8 = 00000000, R9 = 00000000, R10= 00000000, R11= 00000000
+R12= 00000000
+SP(R13)= 20020000, MSP= 20020000, PSP= 00000000, R14(LR) = FFFFFFFF
+XPSR = 01000000: APSR = nzcvq, EPSR = 01000000, IPSR = 000 (NoException)
+CFBP = 00000000, CONTROL = 00, FAULTMASK = 00, BASEPRI = 00, PRIMASK = 00
+
+FPS0 = 00000000, FPS1 = 00000000, FPS2 = 00000000, FPS3 = 00000000
+FPS4 = 00000000, FPS5 = 00000000, FPS6 = 00000000, FPS7 = 00000000
+FPS8 = 00000000, FPS9 = 00000000, FPS10= 00000000, FPS11= 00000000
+FPS12= 00000000, FPS13= 00000000, FPS14= 00000000, FPS15= FFFFFFFF
+FPS16= 00000000, FPS17= 00000000, FPS18= 00000000, FPS19= 00000000
+FPS20= 00000000, FPS21= 00000000, FPS22= 00000000, FPS23= 00000000
+FPS24= 00000000, FPS25= 00000000, FPS26= 00000000, FPS27= 00000000
+FPS28= 00000000, FPS29= 00000000, FPS30= 00000000, FPS31= FFFFFFFF
+FPSCR= 00000000
+J-Link>loadbin /Users/suyue/work/liuli/target/incremental-architecture/probe-h743/kernel.bin,0x24000000
+'loadbin': Performing implicit reset & halt of MCU.
+Reset type: NORMAL (https://kb.segger.com/J-Link_Reset_Strategies)
+Reset: Halt core after reset via DEMCR.VC_CORERESET.
+Reset: Reset device via AIRCR.SYSRESETREQ.
+Downloading file [/Users/suyue/work/liuli/target/incremental-architecture/probe-h743/kernel.bin]...
+O.K.
+J-Link>verifybin /Users/suyue/work/liuli/target/incremental-architecture/probe-h743/kernel.bin,0x24000000
+Loading binary file /Users/suyue/work/liuli/target/incremental-architecture/probe-h743/kernel.bin
+Reading 9340 bytes data from target memory @ 0x24000000.
+Verify successful.
+J-Link>w4 0x240025b4,0
+Writing 00000000 -> 240025B4
+J-Link>SetPC 0x24000000
+J-Link>g
+Memory map 'after startup completion point' is active
+J-Link>sleep 3000
+Sleep(3000)
+J-Link>h
+PC = 240010C8, CycleCnt = 0B7FD358
+R0 = 52545549, R1 = 240045F4, R2 = 240045F0, R3 = 00000001
+R4 = 00D4A185, R5 = 0000000F, R6 = 2400258A, R7 = 240047A8
+R8 = E0001004, R9 = 24004794, R10= 00000000, R11= 240025B4
+R12= 24004760
+SP(R13)= 24004788, MSP= 24004788, PSP= 00000000, R14(LR) = 00000010
+XPSR = 21000000: APSR = nzCvq, EPSR = 01000000, IPSR = 000 (NoException)
+CFBP = 00000001, CONTROL = 00, FAULTMASK = 00, BASEPRI = 00, PRIMASK = 01
+
+FPS0 = 00000000, FPS1 = 00000000, FPS2 = 00000000, FPS3 = 00000000
+FPS4 = 00000000, FPS5 = 00000000, FPS6 = 00000000, FPS7 = 00000000
+FPS8 = 00000000, FPS9 = 00000000, FPS10= 00000000, FPS11= 00000000
+FPS12= 00000000, FPS13= 00000000, FPS14= 00000000, FPS15= FFFFFFFF
+FPS16= 00000000, FPS17= 00000000, FPS18= 00000000, FPS19= 00000000
+FPS20= 00000000, FPS21= 00000000, FPS22= 00000000, FPS23= 00000000
+FPS24= 00000000, FPS25= 00000000, FPS26= 00000000, FPS27= 00000000
+FPS28= 00000000, FPS29= 00000000, FPS30= 00000000, FPS31= FFFFFFFF
+FPSCR= 00000000
+J-Link>savebin /Users/suyue/work/liuli/target/incremental-architecture/probe-h743/10-index.bin,0x240025b4,0x1fc
+Opening binary file for writing... [/Users/suyue/work/liuli/target/incremental-architecture/probe-h743/10-index.bin]
+Reading 508 bytes from addr 0x240025B4 into file...O.K.
+J-Link>exit
+
+Script processing completed.
+
+OnDisconnectTarget() start
+OnDisconnectTarget() end - Took 729us

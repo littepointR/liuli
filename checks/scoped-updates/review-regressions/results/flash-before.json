@@ -1,0 +1,14 @@
+{
+  "u545": {
+    "bytes": 524288,
+    "sha256": "0686959c3d6cdc1bb7a6c39d486808a5bdfc6ebb994b866b0ab57a2af0d969f7",
+    "demo": "u545-mono",
+    "demo_image_sha256": "f01ac140b86794a3c7443afe90b865fd3b01ca9c549eddcf6b2f14dc979683f0"
+  },
+  "h743": {
+    "bytes": 2097152,
+    "sha256": "dcf6d8e0e9ffa144bdb430e45cd54eb8d34338b3b4dbdbb7093537e661dcef5d",
+    "demo": "h743-showcase",
+    "demo_image_sha256": "d6a863f17026ea2d47500385a25567835654b1b6418d5cd193830012b3242683"
+  }
+}

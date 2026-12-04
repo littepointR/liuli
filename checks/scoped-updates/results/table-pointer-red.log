@@ -1,0 +1,24 @@
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/crates/widgets)
+    Finished `release` profile [optimized] target(s) in 3.82s
+     Running tests/selected_table.rs (target/release/build/liuli-widgets/f1993412939b89e9/out/selected_table-f1993412939b89e9)
+
+running 1 test
+test three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press ... FAILED
+
+failures:
+
+---- three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press stdout ----
+
+thread 'three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press' (16365523) panicked at crates/widgets/tests/selected_table.rs:132:13:
+assertion `left == right` failed: full build on row 2, PointerUp { id: PointerId(1), pos: Point { x: 64, y: 64 } }
+  left: 2
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p liuli-widgets --test selected_table`

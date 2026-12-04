@@ -1,0 +1,61 @@
+time_ms,event,old_keyboard_commands,new_keyboard_commands,different_at_common_positions,tree_reused,keyboard_revision,first_rejection
+16,kind=down&v=1&x=217&y=190,79,79,2,false,2,focus/ownership changed
+32,kind=up&v=1&x=217&y=190,79,81,78,false,4,JERR Key(10) Custom Commands
+48,kind=down&v=1&x=233&y=134,81,81,2,true,5,
+64,kind=up&v=1&x=233&y=134,81,81,14,true,7,
+80,kind=down&v=1&x=187&y=162,81,81,2,true,8,
+96,kind=up&v=1&x=187&y=162,81,75,74,false,10,JERR Key(20) Custom Commands
+112,kind=down&v=1&x=37&y=162,75,75,2,true,11,
+128,kind=up&v=1&x=37&y=162,75,75,8,true,13,
+144,kind=down&v=1&x=263&y=134,75,75,2,true,14,
+160,kind=up&v=1&x=263&y=134,75,75,8,true,16,
+176,kind=down&v=1&x=187&y=104,75,75,1,true,17,
+192,kind=up&v=1&x=187&y=104,75,79,74,false,19,JERR Key(10) Custom Commands
+208,kind=down&v=1&x=53&y=134,79,79,2,true,20,
+224,kind=up&v=1&x=53&y=134,79,81,78,false,22,JERR Key(10) Custom Commands
+240,kind=down&v=1&x=263&y=134,81,81,2,true,23,
+256,kind=up&v=1&x=263&y=134,81,81,14,true,25,
+272,kind=down&v=1&x=67&y=162,81,81,2,true,26,
+288,kind=up&v=1&x=67&y=162,81,81,14,true,28,
+304,kind=down&v=1&x=187&y=162,81,81,2,true,29,
+320,kind=up&v=1&x=187&y=162,81,81,14,true,31,
+336,kind=down&v=1&x=233&y=134,81,81,2,true,32,
+352,kind=up&v=1&x=233&y=134,81,81,14,true,34,
+368,kind=down&v=1&x=109&y=104,81,81,1,true,35,
+384,kind=up&v=1&x=109&y=104,81,81,12,true,37,
+400,kind=down&v=1&x=95&y=104,81,81,1,true,38,
+416,kind=up&v=1&x=95&y=104,81,79,78,false,40,JERR Key(10) Custom Commands
+432,kind=down&v=1&x=67&y=162,79,79,2,true,41,
+448,kind=up&v=1&x=67&y=162,79,81,78,false,43,JERR Key(10) Custom Commands
+464,kind=down&v=1&x=187&y=162,81,81,2,true,44,
+480,kind=up&v=1&x=187&y=162,81,81,14,true,46,
+496,kind=down&v=1&x=83&y=134,81,81,2,true,47,
+512,kind=up&v=1&x=83&y=134,81,81,14,true,49,
+528,kind=down&v=1&x=150&y=104,81,81,2,true,50,
+544,kind=up&v=1&x=150&y=104,81,79,78,false,52,JERR Key(10) Custom Commands
+560,kind=down&v=1&x=83&y=104,79,79,4,true,53,
+576,kind=up&v=1&x=83&y=104,79,45,35,false,55,JERR Key(3) Label InvalidRange
+592,kind=down&v=1&x=198&y=190,45,45,2,true,56,
+608,kind=up&v=1&x=198&y=190,45,47,44,false,58,JERR Key(10) Custom Commands
+624,kind=down&v=1&x=198&y=134,47,47,2,true,59,
+640,kind=up&v=1&x=198&y=134,47,47,14,true,61,
+656,kind=down&v=1&x=198&y=162,47,47,2,true,62,
+672,kind=up&v=1&x=198&y=162,47,47,14,true,64,
+688,kind=down&v=1&x=260&y=104,47,47,2,true,65,
+704,kind=up&v=1&x=260&y=104,47,45,44,false,67,JERR Key(10) Custom Commands
+720,kind=down&v=1&x=183&y=104,45,45,4,true,68,
+736,kind=up&v=1&x=183&y=104,45,45,19,false,70,JERR Key(3) Label InvalidRange
+752,kind=down&v=1&x=122&y=134,45,45,2,true,71,
+768,kind=up&v=1&x=122&y=134,45,45,2,true,73,
+784,kind=down&v=1&x=122&y=162,45,45,2,true,74,
+800,kind=up&v=1&x=122&y=162,45,45,2,true,76,
+816,kind=down&v=1&x=33&y=104,45,45,4,true,77,
+832,kind=up&v=1&x=33&y=104,45,79,35,false,79,JERR Key(3) Label InvalidRange
+848,kind=down&v=1&x=133&y=104,79,79,2,true,80,
+864,kind=up&v=1&x=133&y=104,79,79,5,false,82,JERR Key(3) Label InvalidRange
+880,kind=down&v=1&x=30&y=190,79,79,2,true,83,
+896,kind=up&v=1&x=30&y=190,79,79,28,false,85,JERR Key(3) Label InvalidRange
+912,kind=down&v=1&x=127&y=190,79,79,2,true,86,
+928,kind=up&v=1&x=127&y=190,79,79,29,false,88,JERR Key(3) Label InvalidRange
+944,kind=down&v=1&x=285&y=104,79,79,2,true,89,
+960,kind=up&v=1&x=285&y=104,79,79,2,true,90,

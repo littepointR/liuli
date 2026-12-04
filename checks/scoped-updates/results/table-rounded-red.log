@@ -1,0 +1,28 @@
+   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-debug/source/crates/core)
+   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-debug/source/crates/text)
+   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-debug/source/crates/render)
+   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-debug/source/crates/liuli)
+   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-debug/source/host/sim)
+   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-debug/source/crates/widgets)
+    Finished `release` profile [optimized] target(s) in 5.54s
+     Running tests/selected_table.rs (target/release/build/liuli-widgets/f1993412939b89e9/out/selected_table-f1993412939b89e9)
+
+running 1 test
+failure at 301 old=SmoothRoundedRect { border_width: 0, smooth: false, alpha: 15, fill: Some(Rgb565(r: 3, g: 8, b: 5)), border_color: None, radii: [0, 0, 7, 7], rect: Rect { x: 1, y: 55, w: 126, h: 18 }, clip: Rect { x: 1, y: 1, w: 126, h: 72 } } new=SmoothRoundedRect { border_width: 0, smooth: false, alpha: 15, fill: Some(Rgb565(r: 2, g: 36, b: 29)), border_color: None, radii: [0, 0, 7, 7], rect: Rect { x: 1, y: 55, w: 126, h: 18 }, clip: Rect { x: 1, y: 1, w: 126, h: 72 } } bounds=Rect { x: 1, y: 55, w: 126, h: 18 }
+journal key Key(152) kind Row: Commands
+
+thread 'three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press' (16329915) panicked at crates/widgets/tests/selected_table.rs:66:9:
+assertion `left == right` failed: selection Some(2) triggered a full build
+  left: 2
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press ... FAILED
+
+failures:
+
+failures:
+    three_rows_share_one_field_and_keep_the_reference_picture_on_select_clear_and_press
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p liuli-widgets --test selected_table`

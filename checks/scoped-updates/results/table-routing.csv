@@ -1,0 +1,10 @@
+batch,message,candidate_checks,output_calls,output_keys
+0,"(Some(0), None, false, false)",16,2,151|150
+1,"(Some(7), None, false, true)",16,4,151|150|263|262
+2,"(Some(7), Some(7), false, false)",16,2,713|712
+3,"(Some(5), Some(2), false, false)",32,8,231|230|263|262|633|632|713|712
+4,"(Some(5), Some(2), false, true)",0,0,
+5,"(Some(3), Some(4), true, true)",0,0,
+6,"(None, None, true, true)",32,4,199|198|665|664
+7,"(Some(65535), Some(64), true, false)",32,0,
+8,"(Some(0), Some(0), true, true)",32,4,151|150|601|600

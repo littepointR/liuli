@@ -1,0 +1,7 @@
+STM32H74x/75x ID=0x20036450, 2048 KiB internal flash, J-Link S/N 63728773
+scale=0 acknowledged=1 snapshot=36176 bytes
+scale=0 acknowledged=2 runs=1
+scale=1 acknowledged=3 snapshot=64256 bytes
+scale=1 acknowledged=4 runs=1
+scale=2 acknowledged=5 snapshot=438836 bytes
+scale=2 acknowledged=6 runs=1

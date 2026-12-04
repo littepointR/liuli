@@ -1,0 +1,31 @@
+Open On-Chip Debugger 0.12.0+dev-02490-g4e9b167e1 (2026-05-01-19:58)
+Licensed under GNU GPL v2
+For bug reports, read
+	http://openocd.org/doc/doxygen/bugs.html
+adapter speed: 8000 kHz
+Info : STLINK V3J17M10 (API v3) VID:PID 0483:374E
+Info : Target voltage: 3.296808
+Info : clock speed 8000 kHz
+Info : SWD DPIDR 0x0be12477
+Info : [stm32u5x.cpu] Cortex-M33 r0p4 processor detected
+Info : [stm32u5x.cpu] target has 8 breakpoints, 4 watchpoints
+Info : [stm32u5x.cpu] Examination succeed
+Info : [stm32u5x.cpu] gdb port disabled
+Info : Unable to match requested speed 480 kHz, using 200 kHz
+Info : Unable to match requested speed 480 kHz, using 200 kHz
+CPU in Non-Secure state
+[stm32u5x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0xf9000000 pc: 0x08000238 msp: 0x20020000
+Error: Failed to read memory at 0x40015800
+Info : device idcode = 0x10006455 (STM32U535/U545 - Rev A : 0x1000)
+Info : TZEN = 0 : TrustZone disabled by option bytes
+Info : RDP level 0 (0xAA)
+Info : flash size = 512 KiB
+Info : flash mode : dual-bank
+Warn : Adding extra erase range, 0x0802db00 .. 0x0802dfff
+Info : Unable to match requested speed 480 kHz, using 200 kHz
+Info : Unable to match requested speed 480 kHz, using 200 kHz
+OLED_I2C_ADDRESS=0x3c
+[stm32u5x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0x69000000 pc: 0x08001e30 msp: 0x2001f040
+shutdown command invoked

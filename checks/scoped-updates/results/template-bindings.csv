@@ -1,0 +1,5 @@
+target,variant,flash_bytes,static_ram,sha256
+thumbv8m.main-none-eabi,direct,198116,24544,6b5e3cc9ce3a0dc8c7bdb3c634984388e028e9747601f0ec49728d2d87f9e5a6
+thumbv7em-none-eabihf,direct,197716,24544,ab7e537d91a59cb315005167c495c3a900f99275ab263abb23467d7b6faae427
+thumbv8m.main-none-eabi,field,198148,24544,ff5e32e8d74ca97a0d737d13144bfa9f35694146e46da7417a9761fddf14cca2
+thumbv7em-none-eabihf,field,197732,24544,2560f5147ac3047c775746f8f90a8d7fe91535a12cdadb5ba2c143fa218c5fd8

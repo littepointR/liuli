@@ -1,0 +1,27 @@
+trace,max_animations,time_ms,input,slider_value,page_builds,reference_page_builds,app_paints,reference_app_paints,commands,screen_fnv64,reference_screen_fnv64,commands_equal
+qemu,8,0,shot controls,45,0,0,0,0,28,86a38275c4f13c2f,86a38275c4f13c2f,true
+qemu,8,16,kind=down&v=1&x=89&y=8,45,0,0,0,0,29,a6b7e3510886d99f,a6b7e3510886d99f,true
+qemu,8,48,kind=up&v=1&x=89&y=8,,1,1,0,0,13,8af78771d5c70e73,8af78771d5c70e73,true
+qemu,8,448,tick,,1,1,8,8,28,1f287973d43f5c15,1f287973d43f5c15,true
+qemu,8,464,kind=down&v=1&x=29&y=22,,0,0,4,4,29,ecf8c7f984f9a2b5,ecf8c7f984f9a2b5,true
+qemu,8,496,kind=up&v=1&x=29&y=22,,1,1,6,6,37,e2dca5eb8a5e3491,e2dca5eb8a5e3491,true
+qemu,8,528,kind=wheel&x=65&y=54&dx=0&dy=32,,0,0,4,4,47,8c7189edd327b553,8c7189edd327b553,true
+qemu,8,928,shot month,,0,0,2,2,47,8c7189edd327b553,8c7189edd327b553,true
+controls,8,20,kind=down&v=1&x=123&y=66,45,0,0,2,2,60,d93bf47b30872bc2,d93bf47b30872bc2,true
+controls,8,36,kind=move&v=1&x=178&y=66,50,0,1,0,2,60,768d631d7bfc5316,768d631d7bfc5316,true
+controls,8,52,kind=move&v=1&x=260&y=66,81,0,1,0,2,60,d3c0af7d03342a0c,d3c0af7d03342a0c,true
+controls,8,68,kind=up&v=1&x=260&y=66,81,0,0,2,2,60,d3c0af7d03342a0c,d3c0af7d03342a0c,true
+controls,8,350,tick,81,0,0,0,0,60,d3c0af7d03342a0c,d3c0af7d03342a0c,true
+qemu,0,0,shot controls,45,0,0,0,0,28,86a38275c4f13c2f,86a38275c4f13c2f,true
+qemu,0,16,kind=down&v=1&x=89&y=8,45,0,0,0,0,29,a6b7e3510886d99f,a6b7e3510886d99f,true
+qemu,0,48,kind=up&v=1&x=89&y=8,,1,1,0,0,13,37cf853a8074f817,37cf853a8074f817,true
+qemu,0,448,tick,,0,0,0,0,13,37cf853a8074f817,37cf853a8074f817,true
+qemu,0,464,kind=down&v=1&x=29&y=22,,0,0,0,0,13,37cf853a8074f817,37cf853a8074f817,true
+qemu,0,496,kind=up&v=1&x=29&y=22,,0,0,0,0,13,37cf853a8074f817,37cf853a8074f817,true
+qemu,0,528,kind=wheel&x=65&y=54&dx=0&dy=32,,0,0,0,0,13,37cf853a8074f817,37cf853a8074f817,true
+qemu,0,928,shot month,,0,0,0,0,13,37cf853a8074f817,37cf853a8074f817,true
+controls,0,20,kind=down&v=1&x=123&y=66,45,0,0,2,2,60,d93bf47b30872bc2,d93bf47b30872bc2,true
+controls,0,36,kind=move&v=1&x=178&y=66,50,0,1,0,2,60,768d631d7bfc5316,768d631d7bfc5316,true
+controls,0,52,kind=move&v=1&x=260&y=66,81,0,1,0,2,60,d3c0af7d03342a0c,d3c0af7d03342a0c,true
+controls,0,68,kind=up&v=1&x=260&y=66,81,0,0,2,2,60,d3c0af7d03342a0c,d3c0af7d03342a0c,true
+controls,0,350,tick,81,0,0,0,0,60,d3c0af7d03342a0c,d3c0af7d03342a0c,true
