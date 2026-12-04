@@ -1,5 +1,6 @@
 """Build the Waveshare firmware using an exported ESP-IDF environment and the esp Rust toolchain."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,7 +9,20 @@ import sys
 BOARD = Path(__file__).resolve().parent
 TARGET = "xtensa-esp32s3-none-elf"
 PLANNER = BOARD.parents[1] / "tools/build-ui.py"
-CAPACITY_APP = BOARD.parents[1] / "apps/alarms/Cargo.toml"
+
+
+def resolve_package_manifest(board_manifest, package_names, features=(), offline=False):
+    cmd = ["cargo", "metadata", "--format-version=1", "--manifest-path", str(board_manifest)]
+    if offline:
+        cmd.append("--offline")
+    if features:
+        cmd.extend(["--features", ",".join(features)])
+    meta = json.loads(subprocess.check_output(cmd, text=True))
+    by_name = {pkg["name"]: Path(pkg["manifest_path"]) for pkg in meta["packages"]}
+    for name in package_names:
+        if name in by_name:
+            return by_name[name]
+    raise RuntimeError(f"none of {package_names} found in cargo metadata")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -91,15 +105,17 @@ def main():
         env["LIULI_REPLAY_TRACE"] = str(args.replay_trace.resolve(strict=True))
     env.setdefault('LIULI_METRICS', '1' if diagnostics else '0')
     env.setdefault('LIULI_DMA', '0')
-    app = CAPACITY_APP
+    rust_manifest = BOARD / "rust/Cargo.toml"
     planner_args = []
     if args.lvgl_widgets:
-        app = BOARD.parents[1] / "apps/lvgl-widgets/Cargo.toml"
-    if args.profile == "widget-demo":
-        app = BOARD.parents[1] / "apps/widget-demo/Cargo.toml"
+        app = resolve_package_manifest(rust_manifest, ("liuli-lvgl-widgets",), ("lvgl-widgets",), offline=args.offline)
+    elif args.profile == "widget-demo":
+        app = resolve_package_manifest(rust_manifest, ("liuli-widget-demo",), ("widget-demo",), offline=args.offline)
         view = "studio" if args.effects_benchmark else "showcase"
         planner_args = ["--app-features", "enhanced", "--plan-arg", view,
                         "--plan-arg", "240", "--plan-arg", "536"]
+    else:
+        app = resolve_package_manifest(rust_manifest, ("liuli-alarms", "device-ui"), offline=args.offline)
     plan = subprocess.check_output([sys.executable, str(PLANNER), "--app", str(app),
                                     "--plan-only", "--plan-aux", *planner_args,
                                     *(["--offline"] if args.offline else [])], text=True)

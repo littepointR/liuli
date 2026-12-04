@@ -493,7 +493,7 @@ fn run() {
             replay::<Catalog>(
                 trace,
                 size,
-                Model::for_size(size),
+                Model::new(size),
                 studio_fonts(Lf4Font::from_bytes(FONT).unwrap()).unwrap(),
                 false,
             );
@@ -534,9 +534,15 @@ fn run() {
         }
         #[cfg(feature = "alarms")]
         "alarms" => {
-            use liuli_alarms::{AlarmApp, BODY_FONT, LIST_VIEWPORT, Model};
+            use liuli_alarms::{AlarmApp, BODY_FONT, Model};
             let fonts = FontSet::single(BODY_FONT);
-            replay::<AlarmApp<LIST_VIEWPORT>>(trace, PORTRAIT, Model::new(536), fonts, false);
+            replay::<AlarmApp<{ liuli_alarms::viewport_for(PORTRAIT.height as u16) }>>(
+                trace,
+                PORTRAIT,
+                Model::new(PORTRAIT.height as u16),
+                fonts,
+                false,
+            );
         }
         _ => panic!("firmware does not contain this demo"),
     }

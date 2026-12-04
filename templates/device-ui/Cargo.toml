@@ -4,11 +4,12 @@ version="0.1.0"
 edition="2024"
 
 [dependencies]
-liuli={version="=1.0.0",features=["output-routing"]}
-liuli-widgets={version="=1.0.0",features=["output-routing"]}
+liuli={version="=1.0.0", path="../../crates/liuli", features=["output-routing"]}
+liuli-widgets={version="=1.0.0", path="../../crates/widgets", features=["output-routing"]}
 
 [dev-dependencies]
-liuli-sim={version="=1.0.0",default-features=false, features = ["replay-reference"] }
+liuli={version="=1.0.0", path="../../crates/liuli", features=["host-testing"]}
+liuli-sim={version="=1.0.0", path="../../host/sim", default-features=false, features = ["replay-reference"] }
 
 [workspace]
 

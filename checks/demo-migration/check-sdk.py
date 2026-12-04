@@ -61,7 +61,11 @@ def prepare():
     product = next(vendor.glob("liuli-alarms-*"))
     shutil.copytree(product, stage / "liuli-alarms")
     shutil.copytree(ROOT / "templates/device-ui", stage / "device-ui", ignore=shutil.ignore_patterns("target", "Cargo.lock"))
-    shutil.copytree(product / "assets", stage / "device-ui/assets")
+    app_manifest = stage / "device-ui/Cargo.toml"
+    app_manifest.write_text(
+        re.sub(r'\s*path\s*=\s*"\.\./\.\./(?:crates|host)/[^"]+",?', "", app_manifest.read_text())
+    )
+    shutil.copytree(product / "assets", stage / "device-ui/assets", dirs_exist_ok=True)
     shutil.copytree(ROOT / "checks/web-host/consumer", stage / "web-alarms", ignore=shutil.ignore_patterns("target", "Cargo.lock"))
     consumer = stage / "capacity-consumer"
     shutil.copytree(ROOT / "checks/capacity-consumer", consumer, ignore=shutil.ignore_patterns("target", "Cargo.lock"))

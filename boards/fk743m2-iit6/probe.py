@@ -210,12 +210,21 @@ def showcase_trace(commander, uid, trace, reference, page, label, observe=None, 
         link.close()
 
 
-def demo_replays():
-    root = Path(__file__).resolve().parents[2]
-    demo = root / "apps/widget-demo"
-    if not demo.is_dir():
-        demo = root / "liuli-widget-demo"
-    return demo / "replays"
+def demo_replays(replays_dir=None):
+    if replays_dir is not None:
+        return Path(replays_dir)
+    import json
+    import subprocess
+    board_manifest = Path(__file__).resolve().parent / "Cargo.toml"
+    meta = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--format-version=1", "--offline", "--manifest-path", str(board_manifest)],
+        text=True,
+    ))
+    for pkg in meta["packages"]:
+        if pkg["name"] == "liuli-widget-demo":
+            rel = pkg.get("metadata", {}).get("liuli", {}).get("replays-dir", "replays")
+            return Path(pkg["manifest_path"]).parent / rel
+    raise RuntimeError("liuli-widget-demo not found in cargo metadata")
 
 
 def startup_focus(commander, uid, demo):

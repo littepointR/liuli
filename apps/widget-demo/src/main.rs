@@ -677,7 +677,7 @@ mod tests {
         let mut dark_storage = Storage::new();
         let mut dark_app = AppSession::<Catalog>::new(
             &mut dark_storage,
-            Model::new(536),
+            Model::new(Size::new(240, 536)),
             fonts,
             Size::new(240, 536),
             InstantMs(0),
@@ -690,7 +690,7 @@ mod tests {
         let mut light_storage = Storage::new();
         let mut light_app = AppSession::<Catalog>::new(
             &mut light_storage,
-            Model::new(536),
+            Model::new(Size::new(240, 536)),
             fonts,
             Size::new(240, 536),
             InstantMs(0),

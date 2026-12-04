@@ -238,7 +238,7 @@ fn exhausted_layer_budget_retains_the_committed_frame_and_identifies_the_card() 
     let mut storage = Storage::new();
     let mut e = Engine::<Catalog>::new_in_place_with_fonts(
         &mut storage,
-        Model::new(536),
+        Model::new(Size::new(240, 536)),
         fonts(),
         Rect::new(0, 0, 240, 536),
         InstantMs(0),
@@ -474,7 +474,7 @@ fn depth_page_granular_theme_and_effect_controls_verify_pixel_exact() {
     let mut storage = Storage::new();
     let mut app = AppSession::<Catalog>::new(
         &mut storage,
-        Model::new(536),
+        Model::new(Size::new(240, 536)),
         fonts(),
         Size::new(240, 536),
         InstantMs(0),

@@ -1,7 +1,7 @@
 use liuli::prelude::*;
-use liuli_alarms::{AlarmApp, LIST_VIEWPORT, Model};
+use liuli_alarms::{AlarmApp, Model};
 
-pub type App = AlarmApp<LIST_VIEWPORT>;
+pub type App = AlarmApp<{ liuli_alarms::viewport_for(536) }>;
 
 pub fn font() -> Lf4Font<'static> {
     liuli_alarms::BODY_FONT

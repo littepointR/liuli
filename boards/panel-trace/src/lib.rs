@@ -3,7 +3,12 @@
 use liuli_core::geometry::Size;
 use liuli_core::input::{InputProfile, RawInput};
 use liuli_core::trace::{self, CoreTraceOp, TraceMeta};
-use std::{fmt::Write, path::Path};
+use std::{
+    env,
+    fmt::Write,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 pub struct Panel {
     pub size: Size,
@@ -84,6 +89,229 @@ pub fn compile(source: &str, panel: &Panel) -> Result<String, String> {
     }
     result.push_str("] }");
     Ok(result)
+}
+
+/// Resolve the package directory for `package_name` via `cargo metadata`.
+pub fn resolve_package_dir(manifest_dir: &Path, package_name: &str, features: &[&str]) -> PathBuf {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut cmd = Command::new(cargo);
+    cmd.current_dir(manifest_dir)
+        .args(["metadata", "--format-version=1", "--offline"]);
+    if !features.is_empty() {
+        cmd.arg("--features").arg(features.join(","));
+    }
+    let output = cmd.output().expect("run cargo metadata");
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = String::from_utf8(output.stdout).expect("cargo metadata stdout must be UTF-8");
+    let manifest_path = find_package_manifest_path(&json, package_name)
+        .unwrap_or_else(|| panic!("package {package_name} not found in cargo metadata"));
+    Path::new(&manifest_path)
+        .parent()
+        .expect("package manifest_path must have a parent directory")
+        .to_path_buf()
+}
+
+fn find_package_manifest_path(json: &str, package_name: &str) -> Option<String> {
+    let mut parser = JsonScanner::new(json);
+    parser.skip_ws();
+    parser.expect_byte(b'{')?;
+    loop {
+        parser.skip_ws();
+        if parser.eat_byte(b'}') {
+            return None;
+        }
+        let key = parser.parse_string()?;
+        parser.skip_ws();
+        parser.expect_byte(b':')?;
+        parser.skip_ws();
+        if key == "packages" {
+            parser.expect_byte(b'[')?;
+            loop {
+                parser.skip_ws();
+                if parser.eat_byte(b']') {
+                    break;
+                }
+                if let Some(path) = parser.scan_package_object(package_name) {
+                    return Some(path);
+                }
+                parser.skip_ws();
+                if !parser.eat_byte(b',') {
+                    parser.expect_byte(b']')?;
+                    break;
+                }
+            }
+        } else {
+            parser.skip_value()?;
+        }
+        parser.skip_ws();
+        if !parser.eat_byte(b',') {
+            break;
+        }
+    }
+    None
+}
+
+struct JsonScanner<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonScanner<'a> {
+    fn new(input: &'a str) -> Self {
+        Self {
+            bytes: input.as_bytes(),
+            pos: 0,
+        }
+    }
+    fn skip_ws(&mut self) {
+        while matches!(self.bytes.get(self.pos), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.pos += 1;
+        }
+    }
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+    fn eat_byte(&mut self, b: u8) -> bool {
+        if self.peek() == Some(b) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+    fn expect_byte(&mut self, b: u8) -> Option<()> {
+        self.eat_byte(b).then_some(())
+    }
+    fn parse_string(&mut self) -> Option<String> {
+        self.expect_byte(b'"')?;
+        let mut out = String::new();
+        while let Some(&b) = self.bytes.get(self.pos) {
+            self.pos += 1;
+            match b {
+                b'"' => return Some(out),
+                b'\\' => {
+                    let esc = *self.bytes.get(self.pos)?;
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\x08'),
+                        b'f' => out.push('\x0c'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex = std::str::from_utf8(self.bytes.get(self.pos..self.pos + 4)?)
+                                .ok()?;
+                            let code = u32::from_str_radix(hex, 16).ok()?;
+                            self.pos += 4;
+                            if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+                _ if b < 0x80 => out.push(b as char),
+                _ => {
+                    let start = self.pos - 1;
+                    while self
+                        .bytes
+                        .get(self.pos)
+                        .is_some_and(|&c| (c & 0b1100_0000) == 0b1000_0000)
+                    {
+                        self.pos += 1;
+                    }
+                    let s = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+                    out.push_str(s);
+                }
+            }
+        }
+        None
+    }
+    fn skip_value(&mut self) -> Option<()> {
+        self.skip_ws();
+        match self.peek()? {
+            b'"' => {
+                self.parse_string()?;
+            }
+            b'{' => {
+                self.pos += 1;
+                loop {
+                    self.skip_ws();
+                    if self.eat_byte(b'}') {
+                        break;
+                    }
+                    self.parse_string()?;
+                    self.skip_ws();
+                    self.expect_byte(b':')?;
+                    self.skip_value()?;
+                    self.skip_ws();
+                    if !self.eat_byte(b',') {
+                        self.expect_byte(b'}')?;
+                        break;
+                    }
+                }
+            }
+            b'[' => {
+                self.pos += 1;
+                loop {
+                    self.skip_ws();
+                    if self.eat_byte(b']') {
+                        break;
+                    }
+                    self.skip_value()?;
+                    self.skip_ws();
+                    if !self.eat_byte(b',') {
+                        self.expect_byte(b']')?;
+                        break;
+                    }
+                }
+            }
+            _ => {
+                while let Some(b) = self.peek() {
+                    if matches!(b, b',' | b'}' | b']' | b' ' | b'\t' | b'\n' | b'\r') {
+                        break;
+                    }
+                    self.pos += 1;
+                }
+            }
+        }
+        Some(())
+    }
+    fn scan_package_object(&mut self, target: &str) -> Option<String> {
+        self.expect_byte(b'{')?;
+        let mut name: Option<String> = None;
+        let mut manifest_path: Option<String> = None;
+        loop {
+            self.skip_ws();
+            if self.eat_byte(b'}') {
+                break;
+            }
+            let key = self.parse_string()?;
+            self.skip_ws();
+            self.expect_byte(b':')?;
+            self.skip_ws();
+            match key.as_str() {
+                "name" => name = self.parse_string(),
+                "manifest_path" => manifest_path = self.parse_string(),
+                _ => self.skip_value()?,
+            }
+            self.skip_ws();
+            if !self.eat_byte(b',') {
+                self.expect_byte(b'}')?;
+                break;
+            }
+        }
+        (name.as_deref() == Some(target))
+            .then_some(manifest_path)
+            .flatten()
+    }
 }
 
 fn rust_input(input: RawInput, max_pointer_id: u8) -> Result<String, &'static str> {
@@ -216,5 +444,21 @@ mod tests {
         };
         assert!(compile("liuli-trace 1\n1 tick\n", &small_step_limit).is_ok());
         assert!(compile("liuli-trace 1\n1 tick\n2 tick\n", &small_step_limit).is_err());
+    }
+
+    #[test]
+    fn metadata_scanner_resolves_target_package_manifest_path() {
+        let json = r#"{
+            "packages": [
+                {"name": "other", "metadata": {"packages": [{"name": "liuli-widget-demo"}]}, "manifest_path": "/wrong/Cargo.toml"},
+                {"name": "liuli-widget-demo", "version": "1.0.0", "manifest_path": "/repo/apps/widget-demo/Cargo.toml"}
+            ],
+            "version": 1
+        }"#;
+        assert_eq!(
+            find_package_manifest_path(json, "liuli-widget-demo").as_deref(),
+            Some("/repo/apps/widget-demo/Cargo.toml")
+        );
+        assert_eq!(find_package_manifest_path(json, "missing"), None);
     }
 }

@@ -52,7 +52,7 @@ pub enum Setting {
     Level(u8),
     Invert(bool),
 }
-pub type Settings<'a> = Menu<'a, Setting, 4, 536, 12>;
+pub type Settings<'a, const H: u16, const R: u16 = 16> = Menu<'a, Setting, 4, H, R>;
 
 /// Per-product copy is a value binding. Geometry and control roles are shared.
 pub struct Values<'a> {
@@ -111,7 +111,12 @@ impl FlowValues for Values<'_> {
     }
 }
 
-pub fn with_menu<T>(zh: bool, level: u8, inverted: bool, f: impl FnOnce(Settings<'_>) -> T) -> T {
+pub fn with_menu<const H: u16, const R: u16, T>(
+    zh: bool,
+    level: u8,
+    inverted: bool,
+    f: impl FnOnce(Settings<'_, H, R>) -> T,
+) -> T {
     let presets =
         [(25, "25%"), (50, "50%"), (75, "75%"), (100, "100%")].map(|(v, label)| MenuItem {
             checked: level == v,

@@ -17,7 +17,7 @@ mod application {
 mod application {
     pub use liuli_widget_demo::Catalog as BoardApp;
     pub fn model(height: u16) -> liuli_widget_demo::Model {
-        liuli_widget_demo::Model::new(height)
+        liuli_widget_demo::Model::new(liuli::prelude::Size::new(super::WIDTH, height.into()))
     }
 }
 #[cfg(all(

@@ -258,8 +258,12 @@ def package(output, fetch=False, previous=None):
         config.mkdir()
         (config / "config.toml").write_text('[source.crates-io]\nreplace-with="sdk"\n[source.sdk]\ndirectory="vendor"\n')
         app = stage / "device-ui"
-        shutil.copytree(ROOT / "templates/device-ui", app, ignore=shutil.ignore_patterns("target"))
-        shutil.copytree(ROOT / "apps/alarms/assets", app / "assets")
+        shutil.copytree(ROOT / "templates/device-ui", app, ignore=shutil.ignore_patterns("target", "Cargo.lock"))
+        app_manifest = app / "Cargo.toml"
+        app_manifest.write_text(
+            re.sub(r'\s*path\s*=\s*"\.\./\.\./(?:crates|host)/[^"]+",?', "", app_manifest.read_text())
+        )
+        shutil.copytree(ROOT / "apps/alarms/assets", app / "assets", dirs_exist_ok=True)
         shutil.copytree(ROOT / "docs", stage / "docs")
         shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
         shutil.copyfile(ROOT / "templates/sdk/README.md", stage / "README.md")
@@ -286,8 +290,6 @@ def package(output, fetch=False, previous=None):
         fk743 = stage / "boards/fk743m2-iit6"
         shutil.copytree(ROOT / "boards/fk743m2-iit6", fk743,
                         ignore=shutil.ignore_patterns("target", "__pycache__"))
-        fk_tool = fk743 / "build.py"
-        fk_tool.write_text(fk_tool.read_text().replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         bundle_probe_wheels(fk743, fetch)
         fk_manifest = fk743 / "Cargo.toml"
         contents = fk_manifest.read_text()
@@ -297,8 +299,6 @@ def package(output, fetch=False, previous=None):
         (fk743 / "Cargo.lock").unlink()
         board = stage / "boards/waveshare-s3-amoled"
         shutil.copytree(ROOT / "boards/waveshare-s3-amoled", board, ignore=shutil.ignore_patterns("target", "build", "sdkconfig"))
-        board_tool = board / "build.py"
-        board_tool.write_text(board_tool.read_text().replace("apps/alarms/Cargo.toml", "liuli-alarms/Cargo.toml").replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         manifest = board / "rust/Cargo.toml"
         text = manifest.read_text()
         for path in ("../../../crates/core", "../../../crates/liuli", "../../../apps/alarms", "../../../host/sim"):
@@ -313,7 +313,7 @@ def package(output, fetch=False, previous=None):
         starter_board = app / "board"
         shutil.copytree(board, starter_board)
         starter_tool = starter_board / "build.py"
-        starter_tool.write_text(starter_tool.read_text().replace('BOARD.parents[1] / "liuli-alarms/Cargo.toml"', 'BOARD.parent / "Cargo.toml"').replace('("basic", "enhanced", "benchmark", "sleep-benchmark", "widget-demo")','("basic", "enhanced")'))
+        starter_tool.write_text(starter_tool.read_text().replace('("basic", "enhanced", "benchmark", "sleep-benchmark", "widget-demo")','("basic", "enhanced")'))
         starter_manifest = starter_board / "rust/Cargo.toml"
         starter_manifest.write_text(starter_manifest.read_text().replace(f'liuli-alarms={{version="={VERSION}"}}', 'device-ui={path="../.."}'))
         (starter_board / "rust/src/application.rs").write_text(

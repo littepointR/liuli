@@ -69,7 +69,7 @@ fixed_page! {
             READOUT,
             COLUMN,
             Props::<Label>::new()
-                .size(Length::Px(54), Length::Px(22))
+                .size(Length::Content, Length::Content)
                 .max_lines(1)
                 .text(bind!(Input::Brightness, "{:>3}%"))
                 .fixed(),
@@ -78,7 +78,7 @@ fixed_page! {
             BRIGHTNESS,
             COLUMN,
             Props::<Slider>::new()
-                .size(Length::Px(100), Length::Px(22))
+                .size(Length::Content, Length::Content)
                 .range(0, 100, 1)
                 .focusable(true)
                 .value(bind!(Input::Brightness))

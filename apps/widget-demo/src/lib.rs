@@ -137,8 +137,11 @@ fn read_studio(m: &Model, source: Source) -> Option<SourceValue<'_>> {
 }
 
 impl Model {
-    pub fn new(height: u16) -> Self {
-        Self::for_size(Size::new(240, height.into()))
+    pub fn new(size: Size) -> Self {
+        Self::for_size(size)
+    }
+    pub const fn page_index(&self) -> u8 {
+        self.page as u8
     }
     pub fn for_size(size: Size) -> Self {
         let mut samples = SampleRing::default();

@@ -2,7 +2,7 @@
 use liuli_panel_trace as panel_trace;
 use std::env;
 #[cfg(feature = "frame-replay")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(native_widgets)");
@@ -28,7 +28,6 @@ fn main() {
     .unwrap();
     #[cfg(feature = "frame-replay")]
     {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
         println!("cargo:rerun-if-env-changed=LIULI_REPLAY_TRACE");
         let file = env::var_os("LIULI_REPLAY_TRACE")
             .map(PathBuf::from)
@@ -36,10 +35,12 @@ fn main() {
                 if !cfg!(feature = "widget-demo") {
                     return None;
                 }
-                ["apps/widget-demo", "liuli-widget-demo"]
-                    .iter()
-                    .map(|dir| root.join(dir).join("replays/portrait-menu.trace"))
-                    .find(|p| p.is_file())
+                let pkg_dir = panel_trace::resolve_package_dir(
+                    Path::new(env!("CARGO_MANIFEST_DIR")),
+                    "liuli-widget-demo",
+                    &["widget-demo"],
+                );
+                Some(pkg_dir.join("replays/portrait-menu.trace"))
             })
             .expect("LIULI_REPLAY_TRACE or packaged portrait menu fixture");
         let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("menu_steps.rs");

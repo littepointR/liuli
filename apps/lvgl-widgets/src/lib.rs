@@ -70,6 +70,9 @@ pub struct Model {
     visitors_rev: u32,
 }
 impl Model {
+    pub const fn page_index(&self) -> u8 {
+        self.page as u8
+    }
     pub fn new(size: Size) -> Self {
         Self::with_presentation(size, Presentation::default())
     }

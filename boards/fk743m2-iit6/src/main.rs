@@ -288,9 +288,6 @@ async fn event_loop(
             (seq, ack)
         };
         present(&mut ui, &mut screen, band, &mut frames)?;
-        #[cfg(any(not(feature = "showcase"), feature = "lvgl-widgets"))]
-        record!(8, ui.model().page as u32);
-        #[cfg(all(feature = "showcase", not(feature = "lvgl-widgets")))]
         record!(8, u32::from(ui.model().page_index()));
         #[cfg(feature = "diagnostics")]
         if seq != ack {

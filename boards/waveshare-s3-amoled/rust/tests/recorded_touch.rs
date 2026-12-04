@@ -1,5 +1,5 @@
 use liuli::prelude::*;
-use liuli_alarms::{AlarmApp, BODY_FONT, LIST_VIEWPORT, Model, Page};
+use liuli_alarms::{AlarmApp, BODY_FONT, Model, Page};
 use liuli_sim::preview::replay_trace;
 use liuli_sim::session::AppSession;
 
@@ -7,7 +7,7 @@ use liuli_sim::session::AppSession;
 fn board_trace_opens_the_held_record_before_the_finger_lifts() {
     let trace = include_str!("../../traces/s3-long-press.trace");
     let mut storage = Storage::new();
-    let mut app = AppSession::<AlarmApp<LIST_VIEWPORT>>::new(
+    let mut app = AppSession::<AlarmApp<{ liuli_alarms::viewport_for(536) }>>::new(
         &mut storage,
         Model::new(536),
         FontSet::single(BODY_FONT),

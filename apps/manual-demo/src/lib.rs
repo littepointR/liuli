@@ -480,14 +480,14 @@ impl DocModel {
             m.menu_level = 0;
             m.mono_page.set_reduced_motion(true);
             m.step_mono_page(InstantMs(0));
-            with_menu(false, m.menu_level, m.menu_inverse, |menu| {
+            with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
                 m.mono_page
                     .input(menu, RawInput::Nav(NavDir::Next), InstantMs(0));
             });
             m.step_mono_page(InstantMs(0));
             m.mono_page.set_reduced_motion(false);
             m.menu_level = 25;
-            with_menu(false, m.menu_level, m.menu_inverse, |menu| {
+            with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
                 m.mono_page
                     .input(menu, RawInput::Nav(NavDir::Prev), InstantMs(0));
             });
@@ -545,7 +545,7 @@ impl DocModel {
             "LIULI "
         };
         let vals = MenuValues::new(prefix, "Tap >  Hold OK  2s <", self.menu_level);
-        let drew = with_menu(false, self.menu_level, self.menu_inverse, |menu| {
+        let drew = with_menu::<{ u16::MAX }, 16, _>(false, self.menu_level, self.menu_inverse, |menu| {
             if self.mono_published_level == self.menu_level {
                 self.mono_page.draw(&mut self.mono_frame, &vals, menu, now)
             } else {
@@ -574,7 +574,7 @@ impl DocModel {
     }
 
     fn feed_mono_input(&mut self, input: RawInput, now: InstantMs) -> bool {
-        let out = with_menu(false, self.menu_level, self.menu_inverse, |menu| {
+        let out = with_menu::<{ u16::MAX }, 16, _>(false, self.menu_level, self.menu_inverse, |menu| {
             self.mono_page.input(menu, input, now)
         });
         match out {
@@ -870,7 +870,7 @@ impl App for DocApp {
         }
         if matches!(m.scene, SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY) {
             let t = m.effective_menu_theme();
-            return with_menu(false, m.menu_level, m.menu_inverse, |menu| {
+            return with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
                 menu.resolve_layout(&mut m.menu, t, cx)
             });
         }
@@ -1186,7 +1186,7 @@ impl App for DocApp {
                 if matches!(m.scene, SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY)
                     && key.0 >= MENU_KEY.0
                 {
-                    return with_menu(false, m.menu_level, m.menu_inverse, |menu| {
+                    return with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
                         menu.scroll(&mut m.menu, key, offset)
                     });
                 }
@@ -1697,7 +1697,7 @@ impl App for DocApp {
                         };
                     }
                     let t = m.effective_menu_theme();
-                    match with_menu(false, m.menu_level, m.menu_inverse, |menu| {
+                    match with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
                         let mut menu = menu;
                         menu.motion = (!t.motion.reduced).then_some(t.motion.page);
                         menu.handle(&mut m.menu, ev, t, now)
@@ -3640,7 +3640,7 @@ fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErr
     }
     let t = m.effective_menu_theme();
     let vals = MenuValues::new("LIULI ", "Tap >  Hold OK", m.menu_level);
-    with_menu(false, m.menu_level, m.menu_inverse, |menu| {
+    with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
         let mut menu = menu;
         menu.motion = (!t.motion.reduced).then_some(t.motion.page);
         if m.is_micro() {

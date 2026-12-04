@@ -63,9 +63,12 @@ impl AnimatedDemo {
         }
     }
     pub fn input(&mut self, input: RawInput, now: InstantMs) {
-        match with_menu(false, self.level, self.inverted, |m| {
-            self.page.input(m, input, now)
-        }) {
+        match with_menu::<{ super::HEIGHT as u16 }, { MONO_STYLE.row_height }, _>(
+            false,
+            self.level,
+            self.inverted,
+            |m| self.page.input(m, input, now),
+        ) {
             MenuOutcome::Action(Setting::Level(v)) => {
                 self.level = v;
             }
@@ -84,20 +87,25 @@ impl AnimatedDemo {
         let values = |level| Values::new("U545 ", "Tap >  Hold OK  2s <", level);
         let previous = self.published_level;
         self.published_level = self.level;
-        with_menu(false, self.level, self.inverted, |menu| {
-            if previous == self.level {
-                self.page.draw(frame, &values(self.level), menu, now)
-            } else {
-                self.page.draw_updated(
-                    frame,
-                    &values(previous),
-                    &values(self.level),
-                    level_readers(self.page.menu_state()),
-                    menu,
-                    now,
-                )
-            }
-        })
+        with_menu::<{ super::HEIGHT as u16 }, { MONO_STYLE.row_height }, _>(
+            false,
+            self.level,
+            self.inverted,
+            |menu| {
+                if previous == self.level {
+                    self.page.draw(frame, &values(self.level), menu, now)
+                } else {
+                    self.page.draw_updated(
+                        frame,
+                        &values(previous),
+                        &values(self.level),
+                        level_readers(self.page.menu_state()),
+                        menu,
+                        now,
+                    )
+                }
+            },
+        )
     }
 }
 
