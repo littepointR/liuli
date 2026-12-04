@@ -1,0 +1,15 @@
+headless = [
+    { mode = "studio", size = "800x480", screenshots = "fk743m2" },
+    { size = "240x536" },
+    { mode = "showcase", screenshots = "fk743m2" },
+]
+
+replays = [
+    { size = "800x480", trace = "landscape-widgets.trace" },
+    { size = "240x536", trace = "portrait-widgets.trace" },
+    { size = "240x536", trace = "portrait-catalog.trace" },
+    { size = "240x536", trace = "portrait-composition.trace" },
+    { size = "800x480", trace = "landscape-strip-fling.trace" },
+    { size = "800x480", trace = "landscape-composition.trace" },
+    { size = "800x480", trace = "landscape-focus-shapes.trace" },
+]

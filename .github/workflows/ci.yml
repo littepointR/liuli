@@ -27,7 +27,7 @@ jobs:
       - run: python3 checks/qemu/qualify.py
       - run: python3 checks/lvgl-reference/compare.py --offline
       - run: python3 -m venv /tmp/liuli-images && /tmp/liuli-images/bin/pip install Pillow==12.2.0
-      - run: /tmp/liuli-images/bin/python checks/lvgl-reference/pack_images.py --check target/qemu/upstream-host/_deps/upstream-src
+      - run: /tmp/liuli-images/bin/python apps/lvgl-widgets/tools/pack_images.py --check target/qemu/upstream-host/_deps/upstream-src
       - uses: actions/upload-artifact@v4
         with:
           name: qemu-boards-frames

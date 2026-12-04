@@ -40,7 +40,7 @@ def main():
     parser.add_argument("upstream", type=Path)
     parser.add_argument("--check", action="store_true", help="verify all distributed bytes without writing them")
     parser.add_argument("--budget", type=int, default=32 * 1024, metavar="BYTES")
-    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[2] / "apps/lvgl-widgets/assets")
+    parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "assets")
     args = parser.parse_args()
     try:
         images = pack(args.upstream / "demos/widgets/assets")
