@@ -1,3 +1,4 @@
+#[cfg(feature = "widget-behaviors")]
 use liuli::core::layout::{TextMeasurer, intrinsic_text_height};
 use liuli::prelude::*;
 

@@ -1,4 +1,6 @@
-use liuli::core::layout::{TextMeasureOut, TextMeasurer, intrinsic_text_height};
+#[cfg(feature = "widget-behaviors")]
+use liuli::core::layout::intrinsic_text_height;
+use liuli::core::layout::{TextMeasureOut, TextMeasurer};
 use liuli::prelude::*;
 
 use crate::Theme;
