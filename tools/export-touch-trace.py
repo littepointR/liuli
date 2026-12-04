@@ -1,81 +1,57 @@
 """Extract one complete boot's Liuli trace from a serial log or a live port."""
 import argparse
 import gzip
-import os
 from pathlib import Path
-import re
-from tempfile import NamedTemporaryFile
+import shutil
+import subprocess
 import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def find_trace_command(output):
+    exe = shutil.which("liuli-trace")
+    if exe:
+        return [exe, "--out", str(output)]
+    manifest = ROOT / "host/sim/Cargo.toml"
+    if not manifest.is_file():
+        candidates = sorted(ROOT.glob("vendor/liuli-sim-*/Cargo.toml"))
+        if not candidates:
+            raise FileNotFoundError("cannot locate host/sim or vendor/liuli-sim-*/Cargo.toml")
+        manifest = candidates[0]
+    return [
+        "cargo",
+        "run",
+        "--quiet",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        str(manifest),
+        "--bin",
+        "liuli-trace",
+        "--",
+        "--out",
+        str(output),
+    ]
 
 
 def export(lines, output):
-    expected = 0
-    last_ms = 0
-    contacts = 0
-    pattern = re.compile(
-        r"(?:#.*|(\d+) (?:"
-        r"tick|"
-        r"text (?:compose(?: [0-9a-fA-F]*)?|commit [0-9a-fA-F]+|cancel|backspace|left|right)|"
-        r"shot [A-Za-z0-9_-]+|"
-        r"kind=(?:"
-        r"(?:down|move|hover|up)&v=(\d+)&x=-?\d+&y=-?\d+|"
-        r"cancel&v=(\d+)|"
-        r"wheel&x=-?\d+&y=-?\d+(?:&dx=-?\d+)?(?:&dy=-?\d+)?|"
-        r"next|prev|nav_up|nav_down|nav_left|nav_right|activate|back|"
-        r"adjust&v=-?\d+|"
-        r"cancel_all|(?:key_down|key_up|key_cancel)&key=(?:activate|adjust_prev|adjust_next)|"
-        r"focused_pressed&v=[01]|"
-        r"resize&x=\d+&y=\d+|"
-        r"profile&v=\d+)"
-        r"|composition (?:cancel-first|press-first) (?P<composition_id>\d+) "
-        r"(?P<composition_x>-?\d+) (?P<composition_y>-?\d+)"
-        r"))"
-    )
-    with NamedTemporaryFile("w", dir=output.parent, encoding="ascii", newline="\n",
-                            delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
-            for line in lines:
-                # miniterm on Windows may add a second CR before the newline.
-                if not line.startswith(b"LIULI_TRACE "):
-                    continue
-                if not line.endswith(b"\n"):
-                    raise ValueError("truncated trace record")
-                _, seq, body = line.rstrip(b"\r\n").decode("ascii").split(" ", 2)
-                if int(seq) != expected:
-                    raise ValueError(f"missing record or new boot: expected {expected}, got {seq}")
-                if expected == 0:
-                    if body != "liuli-trace 1":
-                        raise ValueError("missing boot header; start capture before reset")
-                else:
-                    match = pattern.fullmatch(body)
-                    if not match:
-                        raise ValueError(f"invalid trace record at {seq}: {body}")
-                    if match[1] is not None:
-                        if int(match[1]) < last_ms:
-                            raise ValueError(f"invalid timestamp at {seq}")
-                        last_ms = int(match[1])
-                        if body.split(" ", 1)[1] != "tick":
-                            pid = match[2] or match[3] or match["composition_id"]
-                            if pid is not None and int(pid) > 255:
-                                raise ValueError(f"invalid pointer id at {seq}")
-                            if match["composition_id"] is not None and any(
-                                not -(1 << 31) <= int(match[field]) < (1 << 31)
-                                for field in ("composition_x", "composition_y")
-                            ):
-                                raise ValueError(f"invalid composition pointer coordinate at {seq}")
-                            contacts += 1
-                stream.write(body + "\n")
-                expected += 1
-            if not contacts:
-                raise ValueError("no input events; capture from boot and interact with the screen")
-            stream.close()
-            os.replace(temporary, output)
-        finally:
-            if not stream.closed:
-                stream.close()
-            temporary.unlink(missing_ok=True)
-    return expected - 1, contacts
+    cmd = find_trace_command(output)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for line in lines:
+            if not line.startswith(b"LIULI_TRACE "):
+                continue
+            proc.stdin.write(line)
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass
+    stdout = proc.stdout.read().decode("utf-8", errors="replace").strip()
+    stderr = proc.stderr.read().decode("utf-8", errors="replace").strip()
+    code = proc.wait()
+    if code != 0:
+        raise ValueError(stderr or stdout or f"liuli-trace failed with exit status {code}")
+    return stdout
 
 
 def serial_lines(port, seconds):
@@ -113,9 +89,9 @@ if __name__ == "__main__":
         if args.log:
             open_log = gzip.open if args.log.suffix == ".gz" else open
             with open_log(args.log, "rb") as lines:
-                count, contacts = export(lines, args.out)
+                summary = export(lines, args.out)
         else:
-            count, contacts = export(serial_lines(args.port, args.seconds), args.out)
+            summary = export(serial_lines(args.port, args.seconds), args.out)
     except (OSError, ValueError, ImportError) as error:
         cli.exit(1, f"{error}\n")
-    print(f"{count} records, {contacts} pointer events -> {args.out}")
+    print(summary)

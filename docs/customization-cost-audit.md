@@ -47,7 +47,7 @@ Thumb Cortex-M4F，`thumbv7em-none-eabihf`，Rust 1.100.0，release，`opt-level
 | 同一分配器加 layers | 239,536 | 67,688 | 5,124 | .bss 含探针自己的 4,096 B 堆和 4 B 游标 |
 | 同一分配器加 enhanced | 248,664 | 67,688 | 5,124 | 未声明图层、复杂文本和双指手势 |
 
-Flash 以有内容的 Flash `PT_LOAD` 物理地址末端计算，包含 .data 的装载副本与段间对齐。探针沿用参考脚本的段布局。为取得所有对照，仅在探针脚本将 Flash 地址空间扩为 512 KiB，并放开 .data 上限。项目正式 Demo 原脚本复核通过，Flash **193,912 B**、静态 RAM **77,672 B**，其中 `LIULI_STORAGE` 为 **67,432 B**。旧版预算文档的历史数字有版本标注，不能当作本轮最小基线。[官方 ELF 审计](../checks/audit-firmware.ps1) · [历史预算](memory-budget.md)
+Flash 以有内容的 Flash `PT_LOAD` 物理地址末端计算，包含 .data 的装载副本与段间对齐。探针沿用参考脚本的段布局。为取得所有对照，仅在探针脚本将 Flash 地址空间扩为 512 KiB，并放开 .data 上限。项目正式 Demo 原脚本复核通过，Flash **193,912 B**、静态 RAM **77,672 B**，其中 `LIULI_STORAGE` 为 **67,432 B**。旧版预算文档的历史数字有版本标注，不能当作本轮最小基线。[官方 ELF 审计](../checks/firmware/audit-firmware.ps1) · [历史预算](memory-budget.md)
 
 ## 重构清单
 
