@@ -1,9 +1,9 @@
+use crate::settings_helpers::{RowDensity, add_row_label, add_toggle, setting_row, toggle_props};
+use crate::terminal::{TerminalLayout, terminal_keys as tk};
+use crate::theme::Theme;
 use crate::view::{PERCENT, SOUND_SWITCH, SOUND_TEXT, TEMPERATURE, brightness_slider};
 use liuli::prelude::*;
 use liuli_widgets::bind;
-
-use crate::terminal::{TerminalLayout, terminal_keys as tk};
-use crate::theme::Theme;
 
 pub fn build_settings(
     model: &TerminalLayout,
@@ -24,6 +24,7 @@ pub fn build_settings(
     scroll_p.accent = t.accent;
 
     ui.scroll_y(tk::SET_SCROLL, scroll_p, |ui| {
+        let density = RowDensity::TERMINAL;
         let value_label = |width| {
             Props::<Label>::new()
                 .size(Length::Px(width), Length::Content)
@@ -34,7 +35,7 @@ pub fn build_settings(
         };
 
         // Row 0: 屏幕亮度 (repeatable - / + + Slider)
-        setting_row(ui, tk::SET_ROW_BRIGHTNESS, t, false, |ui| {
+        setting_row(ui, tk::SET_ROW_BRIGHTNESS, t, density, false, |ui| {
             add_row_label(ui, tk::SET_LBL_BRIGHTNESS, "屏幕亮度", t)?;
             ui.label(
                 tk::SET_VAL_BRIGHTNESS,
@@ -65,17 +66,22 @@ pub fn build_settings(
         })?;
 
         // Row 1: 提示音
-        setting_row(ui, tk::SET_ROW_SOUND, t, true, |ui| {
+        setting_row(ui, tk::SET_ROW_SOUND, t, density, true, |ui| {
             add_row_label(ui, tk::SET_LBL_SOUND, "提示音", t)?;
             ui.label(
                 tk::SET_STATE_SOUND,
                 value_label(44).text(bind!(values => &SOUND_TEXT)),
             )?;
-            ui.output(tk::SET_TOGGLE_SOUND, toggle_props(t), values, &SOUND_SWITCH)
+            ui.output(
+                tk::SET_TOGGLE_SOUND,
+                toggle_props(t, density),
+                values,
+                &SOUND_SWITCH,
+            )
         })?;
 
         // Row 2: 深色主题
-        setting_row(ui, tk::SET_ROW_THEME, t, true, |ui| {
+        setting_row(ui, tk::SET_ROW_THEME, t, density, true, |ui| {
             add_row_label(ui, tk::SET_LBL_THEME, "深色主题", t)?;
             let th_str = if model.settings.dark_theme {
                 "开启"
@@ -83,11 +89,17 @@ pub fn build_settings(
                 "关闭"
             };
             ui.label(tk::SET_STATE_THEME, value_label(44).text(th_str))?;
-            add_cubic_toggle(ui, tk::SET_TOGGLE_THEME, model.settings.dark_theme, t)
+            add_toggle(
+                ui,
+                tk::SET_TOGGLE_THEME,
+                model.settings.dark_theme,
+                t,
+                density,
+            )
         })?;
 
         // Row 3: 实时监测
-        setting_row(ui, tk::SET_ROW_MONITOR, t, true, |ui| {
+        setting_row(ui, tk::SET_ROW_MONITOR, t, density, true, |ui| {
             add_row_label(ui, tk::SET_LBL_MONITOR, "实时监测", t)?;
             ui.label(
                 tk::SET_STATE_MONITOR,
@@ -95,14 +107,14 @@ pub fn build_settings(
             )?;
             ui.output(
                 tk::SET_TOGGLE_MONITOR,
-                toggle_props(t),
+                toggle_props(t, density),
                 values,
                 &crate::view::MONITOR_SWITCH,
             )
         })?;
 
         // Row 4: 设备温度
-        setting_row(ui, tk::SET_ROW_TEMP, t, false, |ui| {
+        setting_row(ui, tk::SET_ROW_TEMP, t, density, false, |ui| {
             add_row_label(ui, tk::SET_LBL_TEMP, "设备温度", t)?;
             ui.label(
                 tk::SET_VAL_TEMP,
@@ -111,7 +123,7 @@ pub fn build_settings(
         })?;
 
         // Row 5: 恢复默认
-        setting_row(ui, tk::SET_ROW_RESET, t, true, |ui| {
+        setting_row(ui, tk::SET_ROW_RESET, t, density, true, |ui| {
             add_row_label(ui, tk::SET_LBL_RESET, "恢复默认", t)?;
             let reset_btn = t
                 .button()
@@ -129,69 +141,4 @@ pub fn build_settings(
             ui.button(tk::SET_BTN_RESET, reset_btn)
         })
     })
-}
-
-fn setting_row<F>(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    t: &Theme,
-    clickable: bool,
-    f: F,
-) -> Result<(), BuildError>
-where
-    F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
-{
-    let mut row_p = NodeProps::new();
-    row_p.width = Length::Fill(1);
-    row_p.height = Length::Px(38);
-    row_p.padding = EdgeInsets::symmetric(8, 5);
-    row_p.gap = 5;
-    row_p.align_cross = Align::Center;
-    row_p.bg = Some(t.surface);
-    row_p.border_color = Some(t.border);
-    row_p.border_width = 1;
-    row_p.radius = 6;
-    row_p.clickable = clickable;
-    ui.row(key, row_p, f)
-}
-
-fn add_row_label(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    text: &'static str,
-    t: &Theme,
-) -> Result<(), BuildError> {
-    let lp = Props::new()
-        .size(Length::Fill(1), Length::Content)
-        .fg(t.text)
-        .text(TextRef::Static(text))
-        .max_lines(1);
-    ui.label(key, lp)
-}
-
-fn add_cubic_toggle(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    checked: bool,
-    t: &Theme,
-) -> Result<(), BuildError> {
-    ui.toggle(
-        key,
-        NodeProps {
-            checked,
-            ..toggle_props(t)
-        },
-    )
-}
-
-fn toggle_props(t: &Theme) -> NodeProps {
-    let mut tp = t.control();
-    tp.width = Length::Px(46);
-    tp.height = Length::Px(24);
-    tp.bg = Some(t.track_off);
-    tp.accent = t.accent;
-    tp.fg = t.knob;
-    tp.focusable = true;
-    tp.anim_easing = Easing::EaseOutCubic;
-    tp
 }

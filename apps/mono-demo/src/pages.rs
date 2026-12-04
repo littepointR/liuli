@@ -21,12 +21,13 @@ use liuli_widgets::{
 };
 
 use crate::{
-    BANNER_BASE, DRAWER_ITEM_BASE, EMPTY_BASE, FORM_BASE, KEY_CLK_CAL, KEY_CLK_DATE, KEY_CLK_DUR,
-    KEY_CLK_HDR, KEY_CLK_MODE, KEY_CLK_REPEAT, KEY_CLK_SEG, KEY_CLK_TIME, KEY_CTL_BADGE_BTN,
-    KEY_CTL_BADGE_LBL, KEY_CTL_BADGE_STACK, KEY_CTL_CURSOR, KEY_CTL_GAUGE, KEY_CTL_INV,
-    KEY_CTL_KNOB, KEY_CTL_OUT, KEY_CTL_PRI, KEY_CTL_PROGRESS, KEY_CTL_ROW1, KEY_CTL_ROW2,
-    KEY_CTL_ROW3, KEY_CTL_ROW4, KEY_CTL_SLIDER, KEY_CTL_SPINNER, KEY_CTL_STATUS_LBL,
-    KEY_CTL_TICKED, KEY_CTL_TOGGLE, KEY_NAV_ACCORDION, KEY_NAV_ACCORDION_LBL, KEY_NAV_DRAWER_BODY,
+    BANNER_BASE, CTL_CURSOR_SLOT_BASE, DRAWER_ITEM_BASE, EMPTY_BASE, FORM_BASE, KEY_CLK_CAL,
+    KEY_CLK_DATE, KEY_CLK_DUR, KEY_CLK_HDR, KEY_CLK_MODE, KEY_CLK_REPEAT, KEY_CLK_SEG,
+    KEY_CLK_TIME, KEY_CTL_BADGE_BTN, KEY_CTL_BADGE_LBL, KEY_CTL_BADGE_STACK, KEY_CTL_CURSOR,
+    KEY_CTL_CURSOR_ROW, KEY_CTL_CURSOR_STACK, KEY_CTL_GAUGE, KEY_CTL_INV, KEY_CTL_KNOB,
+    KEY_CTL_OUT, KEY_CTL_PRI, KEY_CTL_PROGRESS, KEY_CTL_ROW1, KEY_CTL_ROW2, KEY_CTL_ROW3,
+    KEY_CTL_ROW4, KEY_CTL_SLIDER, KEY_CTL_SPINNER, KEY_CTL_STATUS_LBL, KEY_CTL_TICKED,
+    KEY_CTL_TOGGLE, KEY_NAV_ACCORDION, KEY_NAV_ACCORDION_LBL, KEY_NAV_DRAWER_BODY,
     KEY_NAV_DRAWER_OV, KEY_NAV_DRAWER_PANEL, KEY_NAV_DRAWER_WRAP, KEY_NAV_FORM_TOGGLE, KEY_NAV_HDR,
     KEY_NAV_MODE, KEY_NAV_OPEN_DRAWER, KEY_NAV_OPEN_SHEET, KEY_NAV_OPEN_TOAST, KEY_NAV_SHEET_CLOSE,
     KEY_NAV_SHEET_HANDLE, KEY_NAV_SHEET_OV, KEY_NAV_SHEET_PANEL, KEY_NAV_SHEET_VAL,
@@ -412,20 +413,49 @@ fn build_ctl(
             )
         })?;
         col.output(KEY_CTL_PROGRESS, t.progress_bar(0), values, &PROGRESS)?;
-        col.leaf(
-            KEY_CTL_CURSOR,
-            NodeKind::Custom,
+        col.stack(
+            KEY_CTL_CURSOR_STACK,
             NodeProps::new()
-                .size(
-                    Length::Fill(1),
-                    Length::Px(u32::from(t.density.control_height.max(15))),
-                )
-                .fg(t.text)
-                .accent(t.accent)
-                .clickable(true)
-                .focusable(true),
+                .width(Length::Fill(1))
+                .height(Length::Px(u32::from(t.density.control_height.max(15))))
+                .align_cross(Align::Stretch),
+            |st| {
+                st.row(
+                    KEY_CTL_CURSOR_ROW,
+                    NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .padding(EdgeInsets::symmetric(2, 0))
+                        .gap(4)
+                        .align_cross(Align::Center),
+                    |r| {
+                        for (idx, lbl) in ["SYS", "BUS", "DMA"].iter().enumerate() {
+                            r.label(
+                                Key(CTL_CURSOR_SLOT_BASE + idx as u32),
+                                Props::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Content)
+                                    .fg(t.text)
+                                    .font(FontId::Small12)
+                                    .text_align(TextAlign::Center)
+                                    .text(TextRef::Static(lbl)),
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )?;
+                st.leaf(
+                    KEY_CTL_CURSOR,
+                    NodeKind::Custom,
+                    NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .fg(t.text)
+                        .accent(t.accent)
+                        .clickable(true)
+                        .focusable(true),
+                )?;
+                st.bind_output(KEY_CTL_CURSOR, values, &CURSOR)
+            },
         )?;
-        col.bind_output(KEY_CTL_CURSOR, values, &CURSOR)?;
         badge_button(
             col,
             [KEY_CTL_BADGE_STACK, KEY_CTL_BADGE_BTN, KEY_CTL_BADGE_LBL],
@@ -996,7 +1026,7 @@ fn build_nav(
             KEY_NAV_DRAWER_BODY,
         ],
         drawer_items(),
-        m.viewport.width as u16,
+        0,
         t,
         |content| {
             content.row(
@@ -1097,10 +1127,9 @@ fn build_nav(
                 })?;
             }
 
-            m.sheet.view(
+            m.sheet.view_responsive(
                 content,
                 [KEY_NAV_SHEET_OV, KEY_NAV_SHEET_PANEL, KEY_NAV_SHEET_HANDLE],
-                m.viewport.width as u16,
                 t,
                 |panel| {
                     panel.output(KEY_NAV_SHEET_VAL, t.caption(), values, &SHEET_LEVEL)?;
@@ -1155,18 +1184,6 @@ pub fn paint_model(
     match key {
         KEY_CTL_CURSOR => {
             let sz = canvas.size();
-            let col_w = (sz.width / 3).max(20);
-            let lh = canvas.line_height(FontId::Small12).min(sz.height);
-            let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
-            for (i, lbl) in ["SYS", "BUS", "DMA"].iter().enumerate() {
-                canvas.text(
-                    Rect::new(2 + i as i32 * col_w as i32, ty, col_w.saturating_sub(4), lh),
-                    lbl,
-                    props.fg,
-                    FontId::Small12,
-                    TextAlign::Center,
-                )?;
-            }
             m.cursor
                 .paint_invert(1, sz.height.saturating_sub(2), true, 1, canvas)
         }

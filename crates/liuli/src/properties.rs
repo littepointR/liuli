@@ -1207,6 +1207,11 @@ pub(crate) mod routed {
                                     .then(|| draft.widget_field_masks[index]);
                             }
                             j.next = index;
+                            #[cfg(all(feature = "routing-trace", not(target_os = "none")))]
+                            {
+                                extern crate std;
+                                std::eprintln!("EVALUATE {}", key.0);
+                            }
                             program.emit(values, key, j)?;
                             if j.next != index + 1 {
                                 return Err(BuildError::InvalidKind);

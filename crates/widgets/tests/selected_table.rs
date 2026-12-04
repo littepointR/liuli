@@ -340,6 +340,8 @@ fn independent_eight_row_tables_survive_cross_field_batches_and_theme_remount() 
     {
         let before = BUILDS.get();
         let now = InstantMs((i as u64 + 1) * 10);
+        #[cfg(feature = "routing-trace")]
+        eprintln!("BATCH {i} {msg:?}");
         live.message(now, msg, true).unwrap();
         full.message(now, msg, true).unwrap();
         assert_eq!(

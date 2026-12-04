@@ -29,6 +29,7 @@ interactive-overlays = ["widget-behaviors", "liuli/overlays", "liuli/part-painte
 surfaces = ["interactive-overlays", "liuli/surfaces"]
 mono-design-system = ["interactive-overlays", "menu-motion", "mono"]
 design-system = ["mono-design-system", "surfaces"]
+routing-trace = ["liuli/routing-trace"]
 
 [[example]]
 name = "catalog"

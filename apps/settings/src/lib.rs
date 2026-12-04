@@ -10,6 +10,7 @@ pub const PREVIEW_BAND_PIXELS: usize =
 pub mod font;
 pub mod model;
 pub mod pages;
+pub(crate) mod settings_helpers;
 pub mod terminal;
 pub mod theme;
 pub mod view;

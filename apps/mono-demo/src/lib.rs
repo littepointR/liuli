@@ -49,6 +49,9 @@ pub const KEY_CTL_ROW4: Key = Key(115);
 pub const KEY_CTL_SPINNER: Key = Key(116);
 pub const KEY_CTL_GAUGE: Key = Key(117);
 pub const KEY_CTL_STATUS_LBL: Key = Key(118);
+pub const KEY_CTL_CURSOR_STACK: Key = Key(119);
+pub const KEY_CTL_CURSOR_ROW: Key = Key(120);
+pub const CTL_CURSOR_SLOT_BASE: u32 = 121; // 121..=123
 
 // SEL page keys (200..=249)
 pub const KEY_SEL_STACK: Key = Key(200);
@@ -365,7 +368,8 @@ pub struct MonoDemoModel {
     pub badge_hits: u16,
     pub cursor: SpringCursor,
     pub cursor_idx: usize,
-    pub cursor_box_w: u16,
+    cursor_slots: [(i16, u16); 3],
+    cursor_resolved: bool,
     spin_clock: SpinClock,
 
     // SEL state
@@ -430,11 +434,15 @@ impl MonoDemoModel {
         let mut multi = MultiLineState::<64>::new();
         multi.insert_str("SSD1306\n1bpp UI");
         let is_micro = liuli_widgets::ViewportClass::from_size(viewport).is_micro();
-        let init_box_w = viewport
-            .width
-            .saturating_sub(if is_micro { 2 } else { 8 })
-            .clamp(60, 4096) as u16;
-        let init_col_w = (init_box_w / 3).max(20);
+        let theme = liuli_themes::mono::theme_ref(true, !is_micro);
+        let vw = viewport.width.min(u32::from(u16::MAX)) as u16;
+        let est_col_w = (vw / 3).max(20);
+        let fallback_slot_w = est_col_w.saturating_sub(4).max(14);
+        let fallback_slots = [
+            (2, fallback_slot_w),
+            ((2 + est_col_w) as i16, fallback_slot_w),
+            ((2 + est_col_w * 2) as i16, fallback_slot_w),
+        ];
         let mut model = Self {
             viewport,
             variant: ThemeVariant::Dark,
@@ -449,9 +457,10 @@ impl MonoDemoModel {
             knob_val: 50,
             progress_val: 35,
             badge_hits: 1,
-            cursor: SpringCursor::new(2, init_col_w.saturating_sub(4).max(14)),
+            cursor: SpringCursor::new(fallback_slots[0].0, fallback_slots[0].1),
             cursor_idx: 0,
-            cursor_box_w: init_box_w,
+            cursor_slots: fallback_slots,
+            cursor_resolved: false,
             spin_clock: SpinClock::idle(),
 
             checked: true,
@@ -464,11 +473,7 @@ impl MonoDemoModel {
             } else {
                 CollapsingHeader::new(20, 36).with_immediate_expand(true)
             },
-            pull: if is_micro {
-                PullToRefresh::new(14, 24)
-            } else {
-                PullToRefresh::new(22, 40)
-            },
+            pull: PullToRefresh::for_theme(theme),
             glow: OverscrollGlow::new(),
             sel_scroll_y: 0,
             refreshes: 0,
@@ -506,8 +511,9 @@ impl MonoDemoModel {
 
             nav_sub: 0,
             menu: MenuController::new(),
-            sheet: BottomSheet::new([0, 42, 56], OverlayPolicy::LightDismiss),
-            drawer: NavigationDrawer::new(88, 240),
+            sheet: BottomSheet::new([0, 42, 56], OverlayPolicy::LightDismiss)
+                .with_relative_detents([0, 56, 78], 42, 180),
+            drawer: NavigationDrawer::new(NavigationDrawer::responsive_width(vw, theme), 240),
             toast: OverlayPresence::IDLE,
             form_opt: true,
             accordion_open: true,
@@ -529,33 +535,22 @@ impl MonoDemoModel {
 
     #[inline]
     pub fn cursor_slot(&self, idx: usize) -> (i16, u16) {
-        let col_w = (i32::from(self.cursor_box_w) / 3).max(20);
-        let origin = (2 + (idx.min(2) as i32) * col_w) as i16;
-        let pill_w = (col_w - 4).clamp(14, 512) as u16;
-        (origin, pill_w)
+        self.cursor_slots[idx.min(2)]
     }
 
     pub fn sync_viewport(&mut self, viewport: Size) {
         self.viewport = viewport;
-        let is_micro = liuli_widgets::ViewportClass::from_size(viewport).is_micro();
-        let vh = viewport.height.max(48) as i32;
-        let max_cap = (vh - 6).max(38);
-        let (min_mid, min_max) = if is_micro { (42, 54) } else { (60, 88) };
-        let max_h = (vh * 78 / 100).clamp(min_max.min(max_cap), 180.min(max_cap));
-        let mid_h = (vh * 56 / 100).clamp(min_mid.min(max_h), max_h);
-        if !self.sheet.is_visible() {
-            self.sheet = BottomSheet::new([0, mid_h, max_h], OverlayPolicy::LightDismiss);
-            self.sheet.apply_motion(Motion::MONO, InstantMs(0));
-        } else {
-            self.sheet.spring.set_detents([0, mid_h, max_h]);
+        let vh = viewport.height.min(u32::from(u16::MAX)) as u16;
+        let vw = viewport.width.min(u32::from(u16::MAX)) as u16;
+        let theme = self.active_theme();
+        self.sheet.sync_viewport(vh, InstantMs(0));
+        self.drawer
+            .set_drawer_width(NavigationDrawer::responsive_width(vw, theme));
+        if self.pull.pull_px() == 0 && !self.pull.is_refreshing() {
+            let mut pull = PullToRefresh::for_theme(theme);
+            pull.apply_motion(Motion::MONO, InstantMs(0));
+            self.pull = pull;
         }
-        let est_box_w = viewport
-            .width
-            .saturating_sub(if is_micro { 2 } else { 8 })
-            .clamp(60, 4096) as u16;
-        self.cursor_box_w = est_box_w;
-        let (cx, cw) = self.cursor_slot(self.cursor_idx);
-        self.cursor.snap(cx, cw, InstantMs(0));
     }
 
     #[inline]
@@ -1202,9 +1197,21 @@ impl App for MonoDemoApp {
         if let Some(cr) = layout.current_rect(KEY_CTL_CURSOR)
             && !cr.is_empty()
         {
-            let bw = cr.w.clamp(20, 4096) as u16;
-            if bw != m.cursor_box_w {
-                m.cursor_box_w = bw;
+            let mut slots = [(0i16, 0u16); 3];
+            let mut all_present = true;
+            for (i, slot) in slots.iter_mut().enumerate() {
+                if let Some(sr) = layout.current_rect(Key(CTL_CURSOR_SLOT_BASE + i as u32)) {
+                    *slot = (
+                        (sr.x - cr.x).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+                        sr.w.clamp(2, u32::from(u16::MAX)) as u16,
+                    );
+                } else {
+                    all_present = false;
+                }
+            }
+            if all_present && (!m.cursor_resolved || slots != m.cursor_slots) {
+                m.cursor_slots = slots;
+                m.cursor_resolved = true;
                 let (cx, cw) = m.cursor_slot(m.cursor_idx);
                 m.cursor.snap(cx, cw, layout.now);
                 need_rebuild = true;

@@ -1,11 +1,5 @@
-   Compiling liuli-core v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-probe/source/crates/core)
-   Compiling liuli v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-probe/source/crates/liuli)
-   Compiling liuli-text v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-probe/source/crates/text)
-   Compiling liuli-render v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-probe/source/crates/render)
-   Compiling liuli-sim v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-probe/source/host/sim)
-   Compiling liuli-widgets v1.0.0 (/Users/suyue/work/liuli/target/scoped-table-probe/source/crates/widgets)
-    Finished `release` profile [optimized] target(s) in 9.81s
-     Running tests/selected_table.rs (/Users/suyue/work/liuli/target/scoped-table-probe/build/release/build/liuli-widgets/f1993412939b89e9/out/selected_table-f1993412939b89e9)
+    Finished `release` profile [optimized] target(s) in 0.03s
+     Running tests/selected_table.rs (target/scoped-table-probe/build/release/build/liuli-widgets/512a6eb085c2aab1/out/selected_table-512a6eb085c2aab1)
 
 running 1 test
 BATCH 0 (Some(0), None, false, false)

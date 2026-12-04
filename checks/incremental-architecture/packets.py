@@ -6,6 +6,7 @@ from pixels import replay
 from run import BUILD, RESULTS, write_csv
 
 
+# Experimental A/B probe comparing unreserved vs. reserved empty-track slider patches on a temporary copy; production slider behavior is unchanged.
 def reserve_indicator(dst):
     f = dst/"crates/core/src/paint.rs"
     s = f.read_text()

@@ -55,6 +55,23 @@ pub enum Setting {
 }
 pub type Settings<'a, const H: u16, const R: u16 = 16> = Menu<'a, Setting, 4, H, R>;
 
+struct StackWriter<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl core::fmt::Write for StackWriter<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let mut n = s.len().min(self.buf.len().saturating_sub(self.len));
+        while n > 0 && !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
 /// Per-product copy is a value binding. Geometry and control roles are shared.
 pub struct Values<'a> {
     title: [u8; 32],
@@ -64,29 +81,17 @@ pub struct Values<'a> {
 }
 impl<'a> Values<'a> {
     pub fn new(prefix: &str, help: &'a str, level: u8) -> Self {
+        use core::fmt::Write;
         let mut title = [0u8; 32];
-        let digits = [
-            b'0' + level / 100,
-            b'0' + level / 10 % 10,
-            b'0' + level % 10,
-            b'%',
-        ];
-        let suffix = &digits[if level >= 100 {
-            0
-        } else if level >= 10 {
-            1
-        } else {
-            2
-        }..];
-        let mut n = prefix.len().min(title.len() - suffix.len());
-        while !prefix.is_char_boundary(n) {
-            n -= 1;
-        }
-        title[..n].copy_from_slice(&prefix.as_bytes()[..n]);
-        title[n..n + suffix.len()].copy_from_slice(suffix);
+        let mut writer = StackWriter {
+            buf: &mut title,
+            len: 0,
+        };
+        let _ = write!(&mut writer, "{prefix}{level}%");
+        let length = writer.len;
         Self {
             title,
-            length: n + suffix.len(),
+            length,
             help,
             level,
         }
@@ -332,6 +337,25 @@ mod mono {
 
 #[cfg(feature = "mono")]
 pub use mono::{MONO_STYLE, MonoMenuDemo};
+
+#[cfg(test)]
+mod values_tests {
+    use super::{TITLE, Values};
+    use liuli_widgets::flow::FlowValues;
+
+    #[test]
+    fn values_formats_level_and_truncates_utf8_cleanly() {
+        assert_eq!(Values::new("OLED ", "help", 0).text(TITLE), "OLED 0%");
+        assert_eq!(Values::new("OLED ", "help", 25).text(TITLE), "OLED 25%");
+        assert_eq!(Values::new("OLED ", "help", 100).text(TITLE), "OLED 100%");
+
+        let long_zh = "设备亮度设置测试长度超限测试";
+        let v = Values::new(long_zh, "help", 75);
+        let s = v.text(TITLE);
+        assert!(s.len() <= 32);
+        assert!(s.starts_with("设备亮度"));
+    }
+}
 
 #[cfg(all(test, feature = "mono"))]
 mod tests {

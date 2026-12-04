@@ -2,6 +2,7 @@ use liuli::prelude::*;
 
 use crate::model::{SettingsModel, SettingsMsg};
 use crate::pages;
+use crate::settings_helpers::{build_reset_modal, reset_dialog_keys, resolve_reset_modal};
 use crate::theme::{DARK_THEME, LIGHT_THEME, Theme};
 
 pub const SAMPLE_INTERVAL_MS: u64 = 1000;
@@ -194,14 +195,15 @@ pub struct TerminalModel {
     pub displayed_diag: DiagnosticsSnapshot,
 }
 
-const MODAL_DIALOG_KEYS: liuli_widgets::DialogKeys = liuli_widgets::DialogKeys::new([
+const MODAL_DIALOG_KEYS: liuli_widgets::DialogKeys = reset_dialog_keys(
     terminal_keys::MODAL,
     terminal_keys::MODAL_CARD,
     terminal_keys::BTN_CONFIRM,
     terminal_keys::BTN_CANCEL,
-])
-.with_text_keys(terminal_keys::MODAL_TITLE, terminal_keys::MODAL_BODY)
-.with_actions_row(terminal_keys::MODAL_BTNS);
+    terminal_keys::MODAL_TITLE,
+    terminal_keys::MODAL_BODY,
+    terminal_keys::MODAL_BTNS,
+);
 
 impl TerminalModel {
     pub fn new(now: InstantMs) -> Self {
@@ -517,16 +519,12 @@ impl App for TerminalApp {
             (tk::MODAL, ActionKind::Dismiss) => {
                 Some(TerminalMsg::Settings(SettingsMsg::CancelReset))
             }
-            _ if model.settings.reset_modal_open => {
-                MODAL_DIALOG_KEYS.resolve(event).map(|out| match out {
-                    liuli_widgets::DialogOutcome::Confirm => {
-                        TerminalMsg::Settings(SettingsMsg::ConfirmReset)
-                    }
-                    liuli_widgets::DialogOutcome::Cancel => {
-                        TerminalMsg::Settings(SettingsMsg::CancelReset)
-                    }
-                })
-            }
+            _ if model.settings.reset_modal_open => resolve_reset_modal(
+                MODAL_DIALOG_KEYS,
+                event,
+                TerminalMsg::Settings(SettingsMsg::ConfirmReset),
+                TerminalMsg::Settings(SettingsMsg::CancelReset),
+            ),
             (tk::TAB_DASHBOARD, ActionKind::Activate) => {
                 Some(TerminalMsg::SelectPage(PageId::Dashboard))
             }
@@ -661,7 +659,7 @@ fn terminal_layout(
 
             // 5. Optional Confirm Reset Modal
             if ui.optional(model.settings.reset_modal_open) {
-                build_reset_modal(ui, t)?;
+                build_reset_modal(ui, MODAL_DIALOG_KEYS, t)?;
             }
 
             Ok(())
@@ -768,20 +766,6 @@ fn build_toast_overlay(
             liuli_widgets::toast(ui, tk::TOAST_LABEL, TextRef::Static(text), &wt)
         })
     })
-}
-
-#[inline(never)]
-fn build_reset_modal(ui: &mut Children<'_, '_>, t: &Theme) -> Result<(), BuildError> {
-    let wt = t.widget_theme();
-    liuli_widgets::dialog(
-        ui,
-        MODAL_DIALOG_KEYS,
-        liuli_widgets::DialogSpec::confirm("恢复", "取消")
-            .with_title("恢复默认设置？")
-            .with_body("将恢复出厂默认值。")
-            .destructive(true),
-        &wt,
-    )
 }
 
 fn build_tab_btn(

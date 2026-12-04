@@ -3,7 +3,6 @@ import csv
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,32 +10,13 @@ WORK = ROOT / "target/scoped-table-probe"
 RESULTS = Path(__file__).resolve().parent / "results"
 
 
-def replace(path, original, new):
-    text = path.read_text()
-    if text.count(original) != 1:
-        raise RuntimeError(f"unrecognized instrumentation site: {path.name}: {original}")
-    path.write_text(text.replace(original, new))
-
-
 def main():
     WORK.mkdir(parents=True, exist_ok=True)
-    source = WORK / "source"
-    shutil.copytree(ROOT, source, dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns(".git", "target", "results", "__pycache__", ".DS_Store"))
-    widgets = source / "crates/widgets/src/data.rs"
-    replace(widgets, "fn changed(key: Key, old: u64, new: u64) -> bool {",
-            'fn changed(key: Key, old: u64, new: u64) -> bool { extern crate std; std::eprintln!("CANDIDATE {}", key.0);')
-    properties = source / "crates/liuli/src/properties.rs"
-    replace(properties, 'program.emit(values, key, j)?;',
-            'extern crate std; std::eprintln!("EVALUATE {}", key.0); program.emit(values, key, j)?;')
-    regression = source / "crates/widgets/tests/selected_table.rs"
-    replace(regression, "live.message(now, msg, true).unwrap();",
-            'eprintln!("BATCH {i} {msg:?}"); live.message(now, msg, true).unwrap();')
     env = dict(os.environ, CARGO_TARGET_DIR=str(WORK / "build"), LIULI_OUTPUT_SELECTORS="1")
     command = ["cargo", "test", "--offline", "--release", "-p", "liuli-widgets",
-               "--features", "design-system,output-routing", "--test", "selected_table",
+               "--features", "design-system,output-routing,routing-trace", "--test", "selected_table",
                "independent_eight_row_tables", "--", "--nocapture"]
-    run = subprocess.run(command, cwd=source, env=env, stdout=subprocess.PIPE,
+    run = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / "table-probe.log").write_text(run.stdout)

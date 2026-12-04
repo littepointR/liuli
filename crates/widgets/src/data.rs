@@ -114,6 +114,11 @@ impl<const BASE: u32, const COLS: usize, const SOURCE: u16> Programs<BASE, COLS,
         u16::try_from(key.0.checked_sub(first)? / stride).ok()
     }
     fn changed(key: Key, old: u64, new: u64) -> bool {
+        #[cfg(all(feature = "routing-trace", not(target_os = "none")))]
+        {
+            extern crate std;
+            std::eprintln!("CANDIDATE {}", key.0);
+        }
         use liuli::core::output::ScalarKey;
         let row = Self::row(key).key();
         old == row || new == row

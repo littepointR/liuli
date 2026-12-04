@@ -1010,3 +1010,40 @@ fn mono_demo_tab_bar_keeps_visible_tabs_stationary_and_peeks_next_tab() {
         vis_before
     );
 }
+
+#[test]
+fn mono_demo_headless_cycles_all_pages_without_build_failure() {
+    let size = Size::new(128, 64);
+    let mut storage = Storage::new();
+    let mut app = AppSession::<MonoDemoApp>::new(
+        &mut storage,
+        MonoDemoModel::for_size(size),
+        mono_fonts().unwrap(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = InstantMs(0);
+    for &page in &MonoPage::ALL {
+        if app.visible_center(page.tab_key()).is_none() {
+            now = InstantMs(now.0 + 16);
+            app.step(now, Some(RawInput::Back), true).unwrap();
+            for _ in 0..MonoPage::ALL.len() {
+                if app.visible_center(page.tab_key()).is_some() {
+                    break;
+                }
+                now = InstantMs(now.0 + 16);
+                app.step(now, Some(RawInput::Nav(NavDir::Next)), true)
+                    .unwrap();
+            }
+        }
+        assert!(app.node_text(page.tab_key()).is_some());
+        app.tap_key(&mut now, page.tab_key(), true).unwrap();
+        if app.engine().wakeup(now) != NextWakeup::OnEvent {
+            app.settle(&mut now, 20, 40, true).unwrap();
+        }
+        assert_eq!(app.engine().model().page, page);
+        assert!(app.engine().build_failure().is_none());
+    }
+}

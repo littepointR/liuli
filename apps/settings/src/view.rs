@@ -2,6 +2,10 @@ use liuli::prelude::*;
 use liuli_widgets::bind;
 
 use crate::model::{SettingsModel, SettingsMsg};
+use crate::settings_helpers::{
+    RowDensity, add_row_label, add_toggle, build_reset_modal, reset_dialog_keys,
+    resolve_reset_modal, setting_row, toggle_props,
+};
 use crate::theme::{DARK_THEME, LIGHT_THEME, Theme};
 
 pub mod keys {
@@ -56,14 +60,15 @@ pub mod keys {
     pub const BTN_CONFIRM: Key = Key(106);
 }
 
-const MODAL_DIALOG_KEYS: liuli_widgets::DialogKeys = liuli_widgets::DialogKeys::new([
+const MODAL_DIALOG_KEYS: liuli_widgets::DialogKeys = reset_dialog_keys(
     keys::MODAL,
     keys::MODAL_CARD,
     keys::BTN_CONFIRM,
     keys::BTN_CANCEL,
-])
-.with_text_keys(keys::MODAL_TITLE, keys::MODAL_BODY)
-.with_actions_row(keys::MODAL_BTNS);
+    keys::MODAL_TITLE,
+    keys::MODAL_BODY,
+    keys::MODAL_BTNS,
+);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct SettingsLayout {
@@ -185,10 +190,12 @@ impl App for SettingsApp {
 
     fn on_action(model: &Self::Model, event: UiAction) -> Option<Self::Msg> {
         if model.reset_modal_open {
-            return MODAL_DIALOG_KEYS.resolve(event).map(|out| match out {
-                liuli_widgets::DialogOutcome::Confirm => SettingsMsg::ConfirmReset,
-                liuli_widgets::DialogOutcome::Cancel => SettingsMsg::CancelReset,
-            });
+            return resolve_reset_modal(
+                MODAL_DIALOG_KEYS,
+                event,
+                SettingsMsg::ConfirmReset,
+                SettingsMsg::CancelReset,
+            );
         }
         match (event.key, event.kind) {
             (keys::SLIDER_BRIGHTNESS, ActionKind::SetValue(v)) => {
@@ -207,10 +214,12 @@ impl App for SettingsApp {
             (keys::BTN_RESET | keys::ROW_RESET, ActionKind::Activate) => {
                 Some(SettingsMsg::OpenResetModal)
             }
-            _ => MODAL_DIALOG_KEYS.resolve(event).map(|out| match out {
-                liuli_widgets::DialogOutcome::Confirm => SettingsMsg::ConfirmReset,
-                liuli_widgets::DialogOutcome::Cancel => SettingsMsg::CancelReset,
-            }),
+            _ => resolve_reset_modal(
+                MODAL_DIALOG_KEYS,
+                event,
+                SettingsMsg::ConfirmReset,
+                SettingsMsg::CancelReset,
+            ),
         }
     }
 
@@ -293,6 +302,7 @@ fn settings_layout(
                 scroll_p.gap = 4;
                 scroll_p.accent = t.accent;
                 ui.scroll_y(keys::SCROLL, scroll_p, |ui| {
+                    let density = RowDensity::STANDALONE;
                     let value_label = |width| {
                         Props::<Label>::new()
                             .size(Length::Px(width), Length::Content)
@@ -301,7 +311,7 @@ fn settings_layout(
                     };
 
                     // Row 0: 屏幕亮度
-                    setting_row(ui, keys::ROW_BRIGHTNESS, t, false, |ui| {
+                    setting_row(ui, keys::ROW_BRIGHTNESS, t, density, false, |ui| {
                         add_row_label(ui, keys::LBL_BRIGHTNESS, "屏幕亮度", t)?;
                         ui.label(
                             keys::VAL_BRIGHTNESS,
@@ -311,25 +321,30 @@ fn settings_layout(
                     })?;
 
                     // Row 1: 提示音
-                    setting_row(ui, keys::ROW_SOUND, t, true, |ui| {
+                    setting_row(ui, keys::ROW_SOUND, t, density, true, |ui| {
                         add_row_label(ui, keys::LBL_SOUND, "提示音", t)?;
                         ui.label(
                             keys::STATE_SOUND,
                             value_label(44).text(bind!(values => &SOUND_TEXT)),
                         )?;
-                        ui.output(keys::TOGGLE_SOUND, toggle_props(t), values, &SOUND_SWITCH)
+                        ui.output(
+                            keys::TOGGLE_SOUND,
+                            toggle_props(t, density),
+                            values,
+                            &SOUND_SWITCH,
+                        )
                     })?;
 
                     // Row 2: 深色主题
-                    setting_row(ui, keys::ROW_THEME, t, true, |ui| {
+                    setting_row(ui, keys::ROW_THEME, t, density, true, |ui| {
                         add_row_label(ui, keys::LBL_THEME, "深色主题", t)?;
                         let theme_str = if model.dark_theme { "开启" } else { "关闭" };
                         ui.label(keys::STATE_THEME, value_label(44).text(theme_str))?;
-                        add_toggle(ui, keys::TOGGLE_THEME, model.dark_theme, t)
+                        add_toggle(ui, keys::TOGGLE_THEME, model.dark_theme, t, density)
                     })?;
 
                     // Row 3: 实时监测
-                    setting_row(ui, keys::ROW_MONITOR, t, true, |ui| {
+                    setting_row(ui, keys::ROW_MONITOR, t, density, true, |ui| {
                         add_row_label(ui, keys::LBL_MONITOR, "实时监测", t)?;
                         ui.label(
                             keys::STATE_MONITOR,
@@ -337,14 +352,14 @@ fn settings_layout(
                         )?;
                         ui.output(
                             keys::TOGGLE_MONITOR,
-                            toggle_props(t),
+                            toggle_props(t, density),
                             values,
                             &MONITOR_SWITCH,
                         )
                     })?;
 
                     // Row 4: 设备温度 (只读，不可聚焦，固定宽度文本字段)
-                    setting_row(ui, keys::ROW_TEMP, t, false, |ui| {
+                    setting_row(ui, keys::ROW_TEMP, t, density, false, |ui| {
                         add_row_label(ui, keys::LBL_TEMP, "设备温度", t)?;
                         ui.label(
                             keys::VAL_TEMP,
@@ -353,7 +368,7 @@ fn settings_layout(
                     })?;
 
                     // Row 5: 恢复默认
-                    setting_row(ui, keys::ROW_RESET, t, true, |ui| {
+                    setting_row(ui, keys::ROW_RESET, t, density, true, |ui| {
                         add_row_label(ui, keys::LBL_RESET, "恢复默认", t)?;
                         let reset_btn = t
                             .button()
@@ -392,84 +407,11 @@ fn settings_layout(
 
             // 4. Optional Modal
             if ui.optional(model.reset_modal_open) {
-                let wt = t.widget_theme();
-                liuli_widgets::dialog(
-                    ui,
-                    MODAL_DIALOG_KEYS,
-                    liuli_widgets::DialogSpec::confirm("恢复", "取消")
-                        .with_title("恢复默认设置？")
-                        .with_body("将恢复出厂默认值。")
-                        .destructive(true),
-                    &wt,
-                )?;
+                build_reset_modal(ui, MODAL_DIALOG_KEYS, t)?;
             }
 
             Ok(())
         })
     })
     .build(out)
-}
-
-fn setting_row<F>(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    t: &Theme,
-    clickable: bool,
-    f: F,
-) -> Result<(), BuildError>
-where
-    F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
-{
-    let mut row_p = NodeProps::new();
-    row_p.width = Length::Fill(1);
-    row_p.height = Length::Px(40);
-    row_p.padding = EdgeInsets::symmetric(10, 6);
-    row_p.gap = 8;
-    row_p.align_cross = Align::Center;
-    row_p.bg = Some(t.surface);
-    row_p.border_color = Some(t.border);
-    row_p.border_width = 1;
-    row_p.radius = 6;
-    row_p.clickable = clickable;
-    ui.row(key, row_p, f)
-}
-
-fn add_row_label(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    text: &'static str,
-    t: &Theme,
-) -> Result<(), BuildError> {
-    let p = Props::new()
-        .size(Length::Fill(1), Length::Content)
-        .fg(t.text)
-        .text(TextRef::Static(text))
-        .max_lines(1);
-    ui.label(key, p)
-}
-
-fn add_toggle(
-    ui: &mut Children<'_, '_>,
-    key: Key,
-    checked: bool,
-    t: &Theme,
-) -> Result<(), BuildError> {
-    ui.toggle(
-        key,
-        NodeProps {
-            checked,
-            ..toggle_props(t)
-        },
-    )
-}
-
-fn toggle_props(t: &Theme) -> NodeProps {
-    let mut p = t.control();
-    p.width = Length::Px(40);
-    p.height = Length::Px(24);
-    p.bg = Some(t.track_off);
-    p.accent = t.accent;
-    p.fg = t.knob;
-    p.focusable = true;
-    p
 }
