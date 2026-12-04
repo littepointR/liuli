@@ -22,7 +22,8 @@ pub use font::{
 pub use layout::{
     LayoutEvent, LineDecor, PositionedGlyph, PositionedGlyphEx, PositionedGlyphMetrics,
     ProviderLayoutEvent, ProviderLayoutStyle, TextLayoutOptions, TextLayoutStyle,
-    measure_text_provider, visit_layout_events_provider, visit_layout_events_styled,
-    visit_layout_glyphs, visit_layout_glyphs_provider, visit_layout_glyphs_styled,
+    is_cjk_break_after, is_cjk_char, line_align_offset, measure_text_provider, no_line_end,
+    no_line_start, visit_layout_events_provider, visit_layout_events_styled, visit_layout_glyphs,
+    visit_layout_glyphs_provider, visit_layout_glyphs_styled,
 };
 pub use storage::{BlockCache, Cached, ReadAt, ReadError, SparseIndex, StoredFont};

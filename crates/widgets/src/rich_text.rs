@@ -1,5 +1,6 @@
 use liuli::core::layout::{TextMeasureSpec, TextMeasurer};
 use liuli::prelude::*;
+use liuli::text::{is_cjk_break_after, is_cjk_char, line_align_offset, no_line_end, no_line_start};
 
 use crate::Theme;
 use crate::canvas_ext::contrast_text_on;
@@ -225,6 +226,47 @@ pub fn rich_text(
     rich_text_with_input(ui, key, width, height, InputSpec::READ_ONLY, theme)
 }
 
+#[cfg(feature = "widget-behaviors")]
+fn measure_rich_text_behavior(
+    props: &StoredProps,
+    _metrics: PartMetrics,
+    font: FontId,
+    avail: Size,
+    measurer: &dyn TextMeasurer,
+) -> Size {
+    let max_w = avail.width.max(1);
+    match props.text() {
+        TextRef::Static(s) if !s.is_empty() => {
+            let spec = TextMeasureSpec::new(font, max_w)
+                .max_lines(props.max_lines)
+                .wrap(props.wrap());
+            let measured = measurer.measure(s, spec).size;
+            let min_h = intrinsic_text_height(measurer, font, 1, 0);
+            Size::new(measured.width.min(avail.width), measured.height.max(min_h))
+        }
+        _ => {
+            let lines = u32::from(props.max_lines.max(1));
+            let gap = lines
+                .saturating_sub(1)
+                .saturating_mul(u32::from(RichTextOptions::DEFAULT.line_gap));
+            let h = intrinsic_text_height(measurer, font, lines, gap);
+            Size::new(avail.width, h)
+        }
+    }
+}
+
+#[cfg(feature = "widget-behaviors")]
+static RICH_TEXT_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: Some(measure_rich_text_behavior),
+    layout: None,
+    paint: None,
+    on_pointer: None,
+};
+
+#[cfg(feature = "widget-behaviors")]
+static RICH_TEXT_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&RICH_TEXT_BEHAVIOR);
+
 /// Declare rich text with an explicit input role. Use [`InputSpec::TAP`] with
 /// [`RichTextLinkPress`] for links inside a scroll view. A focusable role also lets the application
 /// handle activation from keys or a rotary button.
@@ -243,17 +285,17 @@ pub fn rich_text_with_input(
     } else {
         Length::Px(u32::from(height))
     };
-    ui.custom(
-        key,
-        NodeProps::new()
-            .width(width)
-            .height(h)
-            .input(input)
-            .fg(theme.text)
-            .accent(theme.accent)
-            .font(theme.font())
-            .monochrome(theme.is_monochrome()),
-    )
+    let props = NodeProps::new()
+        .width(width)
+        .height(h)
+        .input(input)
+        .fg(theme.text)
+        .accent(theme.accent)
+        .font(theme.font())
+        .monochrome(theme.is_monochrome());
+    #[cfg(feature = "widget-behaviors")]
+    let props = props.geometry(&RICH_TEXT_GEOMETRY);
+    ui.custom(key, props)
 }
 
 trait RichMetrics {
@@ -374,68 +416,6 @@ impl LinePiece {
     };
 }
 
-#[inline]
-fn is_cjk_char(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x3040..=0x30FF
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xAC00..=0xD7AF
-            | 0xF900..=0xFAFF
-            | 0xFF01..=0xFF60
-    )
-}
-
-#[inline]
-fn no_line_start(ch: char) -> bool {
-    matches!(
-        ch,
-        '，' | '。'
-            | '、'
-            | '！'
-            | '？'
-            | '；'
-            | '：'
-            | '”'
-            | '’'
-            | '）'
-            | '】'
-            | '》'
-            | '」'
-            | '』'
-            | '〉'
-            | ','
-            | '.'
-            | '!'
-            | '?'
-            | ';'
-            | ':'
-            | ')'
-            | ']'
-            | '}'
-    )
-}
-
-#[inline]
-fn no_line_end(ch: char) -> bool {
-    matches!(
-        ch,
-        '（' | '【' | '《' | '「' | '『' | '〈' | '“' | '‘' | '(' | '[' | '{'
-    )
-}
-
-#[inline]
-fn line_align_offset(align: TextAlign, rtl: bool, max_width: u32, line_w: u32) -> i32 {
-    let slack = max_width.saturating_sub(line_w);
-    match align {
-        TextAlign::Center => (slack / 2) as i32,
-        TextAlign::Start if rtl => slack as i32,
-        TextAlign::End if !rtl => slack as i32,
-        _ => 0,
-    }
-}
-
 // Keep the search endpoints on UTF-8 boundaries, including when the first glyph is too wide.
 fn fitting_prefix(text: &str, font: FontId, budget: u32, m: &impl RichMetrics) -> usize {
     let mut lo = 0;
@@ -468,12 +448,7 @@ fn fitting_prefix(text: &str, font: FontId, budget: u32, m: &impl RichMetrics) -
     lo
 }
 
-fn word_boundary(
-    spans: &[TextSpan<'_>],
-    piece: LinePiece,
-    prefix: usize,
-    first_piece: bool,
-) -> Option<usize> {
+fn word_boundary(spans: &[TextSpan<'_>], piece: LinePiece, prefix: usize) -> Option<usize> {
     let span = spans[piece.span_idx];
     let text = &span.text[piece.b_start..];
     for (start, ch) in text[..prefix].char_indices().rev() {
@@ -481,32 +456,23 @@ fn word_boundary(
         if matches!(ch, ' ' | '\t' | '-' | '/') {
             return Some(end);
         }
-        if is_cjk_char(ch) && !no_line_start(ch) {
-            let prev = text[..start].chars().next_back().or_else(|| {
-                if first_piece || span.icon != IconKind::None {
-                    return None;
+        if no_line_end(ch) {
+            continue;
+        }
+        let next = text[end..].chars().next().or_else(|| {
+            spans[piece.span_idx + 1..].iter().find_map(|s| {
+                if s.icon != IconKind::None {
+                    Some(' ')
+                } else {
+                    s.text.chars().next()
                 }
-                spans[..piece.span_idx].iter().rev().find_map(|s| {
-                    s.text
-                        .chars()
-                        .next_back()
-                        .or((s.icon != IconKind::None).then_some(' '))
-                })
-            });
-            let next = text[end..].chars().next().or_else(|| {
-                spans[piece.span_idx + 1..].iter().find_map(|s| {
-                    if s.icon != IconKind::None {
-                        Some(' ')
-                    } else {
-                        s.text.chars().next()
-                    }
-                })
-            });
-            if prev.is_none_or(|c| !no_line_end(c) && !matches!(c, ' ' | '\t'))
-                && next.is_none_or(|c| !no_line_start(c))
-            {
-                return Some(end);
-            }
+            })
+        });
+        if next.is_some_and(no_line_start) {
+            continue;
+        }
+        if is_cjk_char(ch) || is_cjk_break_after(ch) || next.is_some_and(is_cjk_char) {
+            return Some(end);
         }
     }
     None
@@ -689,7 +655,7 @@ impl PieceScanner {
             let fit = fitting_prefix(text, font, available.saturating_sub(pad), m);
             let overflow = fit < text.len() || available < pad;
             let mut end = if fit < text.len() && layout.opts.wrap == WrapMode::Word {
-                word_boundary(spans, piece, fit, self.count == 0).unwrap_or_else(|| {
+                word_boundary(spans, piece, fit).unwrap_or_else(|| {
                     self.needs_previous_break = self.count > 0;
                     fit
                 })
@@ -849,9 +815,7 @@ impl RichLines {
             while let Some(piece) = pieces.next(layout, m) {
                 if piece.is_icon {
                     stop = Some((piece.span_idx, 0));
-                } else if let Some(end) =
-                    word_boundary(layout.spans, piece, piece.b_len, pieces.count == 1)
-                {
+                } else if let Some(end) = word_boundary(layout.spans, piece, piece.b_len) {
                     stop = Some((piece.span_idx, piece.b_start + end));
                 }
             }

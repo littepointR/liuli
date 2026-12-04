@@ -182,7 +182,7 @@ fn clamp_i64_to_i32(v: i64) -> i32 {
 }
 
 #[inline]
-fn is_cjk_char(ch: char) -> bool {
+pub fn is_cjk_char(ch: char) -> bool {
     matches!(
         ch as u32,
         0x3040..=0x30FF
@@ -195,7 +195,7 @@ fn is_cjk_char(ch: char) -> bool {
 }
 
 #[inline]
-fn is_cjk_break_after(ch: char) -> bool {
+pub fn is_cjk_break_after(ch: char) -> bool {
     matches!(
         ch,
         '，' | '。'
@@ -216,7 +216,7 @@ fn is_cjk_break_after(ch: char) -> bool {
 }
 
 #[inline]
-fn no_line_start(ch: char) -> bool {
+pub fn no_line_start(ch: char) -> bool {
     matches!(
         ch,
         '，' | '。'
@@ -246,11 +246,22 @@ fn no_line_start(ch: char) -> bool {
 }
 
 #[inline]
-fn no_line_end(ch: char) -> bool {
+pub fn no_line_end(ch: char) -> bool {
     matches!(
         ch,
         '（' | '【' | '《' | '「' | '『' | '〈' | '“' | '‘' | '(' | '[' | '{'
     )
+}
+
+#[inline]
+pub fn line_align_offset(align: TextAlign, rtl: bool, max_width: u32, line_w: u32) -> i32 {
+    let slack = max_width.saturating_sub(line_w);
+    match align {
+        TextAlign::Center => (slack / 2) as i32,
+        TextAlign::Start if rtl => slack as i32,
+        TextAlign::End if !rtl => slack as i32,
+        _ => 0,
+    }
 }
 
 #[inline]
@@ -1279,9 +1290,12 @@ impl<'t, 'p, P: FontProvider> LineScanner<'t, 'p, P> {
                         last_break = Some((next_after, span_end, line_adv_q2));
                     }
                 } else if !no_line_start(ch)
-                    && (is_cjk_char(ch)
-                        && prev.is_some_and(|p| !no_line_end(p) && p != ' ' && p != '\t')
-                        || prev.is_some_and(|p| is_cjk_char(p) || is_cjk_break_after(p)))
+                    && prev.is_some_and(|p| {
+                        !no_line_end(p)
+                            && ((is_cjk_char(ch) && p != ' ' && p != '\t')
+                                || is_cjk_char(p)
+                                || is_cjk_break_after(p))
+                    })
                 {
                     last_break = Some((saved_idx, span_end, line_adv_q2));
                 }
