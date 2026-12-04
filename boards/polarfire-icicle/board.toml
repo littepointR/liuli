@@ -1,0 +1,37 @@
+simulator = "qemu"
+runner = "application"
+
+[chip]
+model = "Microchip PolarFire SoC Icicle Kit"
+cpu = "Microchip PolarFire SoC U54"
+machine = "microchip-icicle-kit"
+target = "riscv64imac-unknown-none-elf"
+xlen = 64
+hart = 1
+boot_via = "kernel"
+
+[memory]
+# Replay linker windows, in bytes.
+code = 0x80000000
+code_bytes = 4_194_304
+ram = 0x80400000
+ram_bytes = 4_194_304
+
+[screen]
+controller = "Logical framebuffer"
+interface = "semihosting capture"
+formats = ["SSD1306 pages (Mono)", "RGB565 (color)"]
+[screen.modes]
+mono = "128x64"
+widget = "800x480"
+menu = "800x480"
+studio = "800x480"
+settings = "320x240"
+terminal = "320x240"
+alarms = "240x536"
+lvgl = "320x240"
+
+[peripherals]
+devices = ["semihosting", "PDMA"]
+dma = "PDMA"
+dma_base = 0x03000000

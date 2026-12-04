@@ -8,7 +8,7 @@ From the repository root, with Python 3.11+, CMake, Ninja, Cargo, QEMU, the Rust
 python3 checks/lvgl-reference/compare.py
 ```
 
-For offline execution, supply the original LVGL source tarball and use cached Cargo dependencies. Both forms verify the archive against SHA-256 `1c10f77b8e5e7776366d56de5645958f3312b3926b71a2a811d819fc0ad0cbaa`. The comparison also accepts `--upstream <directory>` when the caller has independently verified an unpacked source tree. The report records which verification path was used. [Source pin and build settings](CMakeLists.txt) · [Runtime configuration](lv_conf.h) · [Board toolchain setup](../../boards/qemu-m4/README.md)
+For offline execution, supply the original LVGL source tarball and use cached Cargo dependencies. Both forms verify the archive against SHA-256 `1c10f77b8e5e7776366d56de5645958f3312b3926b71a2a811d819fc0ad0cbaa`. The comparison also accepts `--upstream <directory>` when the caller has independently verified an unpacked source tree. The report records which verification path was used. [Source pin and build settings](CMakeLists.txt) · [Runtime configuration](lv_conf.h) · [Board toolchain setup](../../tools/qemu/README.md)
 
 ```sh
 python3 checks/lvgl-reference/compare.py --offline --archive target/lvgl-reference/upstream.tar.gz

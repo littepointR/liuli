@@ -1,0 +1,7 @@
+liuli-trace 1
+# meta size=480x480 profile=hybrid
+0 shot home
+10 kind=next
+20 kind=activate
+300 shot selected
+300 shot idle

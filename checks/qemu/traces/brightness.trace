@@ -1,0 +1,9 @@
+liuli-trace 1
+# meta size=320x240 profile=hybrid
+0 shot initial
+10 kind=activate
+20 kind=adjust&v=2
+64 shot adjusted
+720 tick
+721 shot settled
+721 shot idle

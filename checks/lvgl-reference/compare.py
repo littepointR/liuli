@@ -11,7 +11,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-BOARD = ROOT / "boards/qemu-m4"
+QEMU_TOOLS = ROOT / "tools/qemu"
 SIZES = ((320, 240), (800, 480), (240, 536))
 VARIANTS = ((240, 536, "ar-large-dark"), (320, 240, "en-long-large"), (800, 480, "zh-large"))
 APPLICATION = next(path for path in (ROOT / "apps/lvgl-widgets", ROOT / "liuli-lvgl-widgets")
@@ -86,8 +86,8 @@ def compare(output):
     assets = {p.name: sha(p) for p in sorted((APPLICATION / "assets").iterdir())
               if p.suffix in (".lf4", ".l565", ".ttf")}
     widgets = next(path for path in (ROOT / "crates/widgets", ROOT / "liuli-widgets")
-                   if (path / "examples/assets/ime_body16.lf4").is_file())
-    assets["ime_body16.lf4"] = sha(widgets / "examples/assets/ime_body16.lf4")
+                   if (path / "fonts/ime/ime_body16.lf4").is_file())
+    assets["ime_body16.lf4"] = sha(widgets / "fonts/ime/ime_body16.lf4")
     source = {"revision": None}
     receipt = ROOT / "sdk-source.json"
     if (ROOT / ".git").exists() and shutil.which("git"):
@@ -138,7 +138,7 @@ def main():
     parser.add_argument("--offline", action="store_true", help="use cached Rust dependencies")
     args = parser.parse_args()
     out = args.out.resolve()
-    reference = [sys.executable, str(BOARD / "run_reference.py"), "--out", str(out / "upstream")]
+    reference = [sys.executable, str(HERE / "run_reference.py"), "--out", str(out / "upstream")]
     if args.upstream:
         reference.extend(["--upstream", str(args.upstream.resolve())])
     if args.archive:
@@ -151,7 +151,7 @@ def main():
         size = f"{w}x{h}"
         native = out / "native" / size
         subprocess.run([*native_command, "--", str(w), str(h), str(native)], cwd=ROOT, check=True)
-        subprocess.run([sys.executable, str(BOARD / "run.py"), *offline, "--demo", "lvgl", "--size", size,
+        subprocess.run([sys.executable, str(QEMU_TOOLS / "run.py"), *offline, "--demo", "lvgl", "--size", size,
                         "--trace", str(native / "input.trace"), "--out", str(out / "board" / size)],
                        cwd=ROOT, check=True)
     for w, h, variant in VARIANTS:

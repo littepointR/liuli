@@ -1,0 +1,35 @@
+simulator = "qemu"
+platform = "mps2-an385"
+runner = "drivers"
+
+[chip]
+model = "Arm MPS2 AN385"
+cpu = "Cortex-M3"
+machine = "mps2-an385"
+target = "thumbv7m-none-eabi"
+part = 0xc23
+boot_via = "kernel"
+
+[memory]
+# Replay linker windows, in bytes.
+code = 0x00000000
+code_bytes = 4_194_304
+ram = 0x20000000
+ram_bytes = 4_194_304
+
+[screen]
+controller = "Driver command capture"
+interface = "DisplayCmdBus"
+[screen.modes]
+St7789 = "135x240"
+Ili9341 = "240x320"
+Ili9488 = "320x480"
+Gc9a01 = "240x240"
+Rm67162 = "240x536"
+Ssd1306 = "128x64"
+Sh1106 = "128x64"
+St7565 = "128x64"
+Ssd1680 = "296x128"
+
+[peripherals]
+devices = ["semihosting", "TraceBus"]

@@ -1,0 +1,6 @@
+liuli-trace 1
+# meta size=96x16 profile=hybrid
+0 shot boot
+16 kind=down&v=1&x=41&y=7
+48 kind=up&v=1&x=41&y=7
+256 shot selected

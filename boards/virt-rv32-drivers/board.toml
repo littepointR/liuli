@@ -1,0 +1,36 @@
+simulator = "qemu"
+platform = "virt-rv32"
+runner = "drivers"
+
+[chip]
+model = "QEMU virt RV32"
+cpu = "RV32 virt"
+machine = "virt"
+target = "riscv32imac-unknown-none-elf"
+xlen = 32
+hart = 0
+boot_via = "kernel"
+
+[memory]
+# Replay linker windows, in bytes.
+code = 0x80000000
+code_bytes = 4_194_304
+ram = 0x80400000
+ram_bytes = 4_194_304
+
+[screen]
+controller = "Driver command capture"
+interface = "DisplayCmdBus"
+[screen.modes]
+St7789 = "135x240"
+Ili9341 = "240x320"
+Ili9488 = "320x480"
+Gc9a01 = "240x240"
+Rm67162 = "240x536"
+Ssd1306 = "128x64"
+Sh1106 = "128x64"
+St7565 = "128x64"
+Ssd1680 = "296x128"
+
+[peripherals]
+devices = ["semihosting", "TraceBus"]

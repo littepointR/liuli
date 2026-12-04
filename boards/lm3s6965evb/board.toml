@@ -1,0 +1,33 @@
+simulator = "qemu"
+runner = "panel"
+
+[chip]
+model = "Stellaris LM3S6965"
+cpu = "cortex-m3"
+machine = "lm3s6965evb"
+boot_via = "kernel"
+
+[memory]
+stack_top = 0x20002000
+code = 0x00000000
+code_bytes = 262_144
+ram = 0x20000000
+ram_bytes = 65_536
+input_address = 0x8000
+
+[screen]
+firmware = "panel.c"
+controller = "SSD0323"
+interface = "SSI/SPI + GPIO D/C"
+backend = "SPI_OLED"
+
+[[screen.cases]]
+name = "gray-spi"
+source = "widget"
+shot = "controls"
+crop = [16, 12, 128, 64]
+bits_per_pixel = 4  # packed grayscale
+
+[peripherals]
+# SSI0 at 0x40008000, PC7 D/C, PD0 selects the OLED instead of the SD card.
+devices = ["SSI0", "GPIO C/D"]

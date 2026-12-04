@@ -1,0 +1,28 @@
+simulator = "qemu"
+runner = "led"
+
+[chip]
+model = "nRF51822 / micro:bit v1"
+cpu = "cortex-m0"
+machine = "microbit"
+
+[memory]
+code = 0x00000000
+code_bytes = 262_144
+ram = 0x20000000
+ram_bytes = 16_384
+
+[screen]
+firmware = "led.c"
+controller = "GPIO matrix"
+interface = "GPIO"
+backend = "microbit"
+size = [5, 5]
+format = "monochrome"
+source = "strip/mono"
+origin = [10, 0]
+shots = ["boot", "selected"]
+
+[peripherals]
+# GPIO P13–P15 select rows and P4–P12 select columns. UART TX uses P24.
+devices = ["TIMER0", "GPIO", "UART"]

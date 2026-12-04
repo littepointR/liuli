@@ -1,0 +1,68 @@
+simulator = "qemu"
+runner = "panel"
+
+[chip]
+model = "Arm RealView PB-A8"
+cpu = "cortex-a8"
+machine = "realview-pb-a8"
+boot_via = "loader"
+
+[memory]
+stack_top = 0x00020000
+code = 0x00010000
+# Firmware executes in RAM.
+ram = 0x00000000
+ram_bytes = 134_217_728
+input_address = 0x400000
+
+[screen]
+firmware = "panel.c"
+controller = "PL111"
+interface = "parallel LCD"
+backend = "LCD"
+
+[[screen.cases]]
+name = "rgb565-landscape"
+source = "widget"
+shot = "controls"
+crop = [0, 0, 800, 480]
+bits_per_pixel = 16  # RGB565
+
+[[screen.cases]]
+name = "xrgb8888-portrait"
+source = "alarms"
+shot = "detail"
+crop = [0, 0, 240, 536]
+bits_per_pixel = 32  # XRGB8888
+
+[[screen.cases]]
+name = "rgb565-compact"
+source = "terminal"
+shot = "dashboard"
+crop = [0, 0, 320, 240]
+bits_per_pixel = 16  # RGB565
+
+[[screen.cases]]
+name = "indexed-lcd"
+source = "lvgl"
+shot = "analytics"
+crop = [0, 0, 320, 240]
+bits_per_pixel = 8  # indexed color
+
+[[screen.cases]]
+name = "square-rgb565"
+source = "sizes/virt-rv32/lvgl"
+shot = "selected"
+crop = [0, 0, 480, 480]
+bits_per_pixel = 16  # RGB565
+
+[[screen.cases]]
+name = "wide-rgb565"
+source = "sizes/mps3-an547/lvgl"
+shot = "selected"
+crop = [0, 0, 1024, 600]
+bits_per_pixel = 16  # RGB565
+
+[peripherals]
+# PL111 at 0x10020000 scans from 0x01000000. PL081 at 0x10030000 copies the framebuffer.
+devices = ["PL081 DMA", "PL111 CLCD"]

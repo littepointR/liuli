@@ -1,0 +1,35 @@
+simulator = "qemu"
+platform = "sifive-u54"
+runner = "flash"
+
+[chip]
+model = "HiFive Unleashed / FU540"
+cpu = "SiFive U54 (FU540)"
+machine = "sifive_u"
+target = "riscv64imac-unknown-none-elf"
+xlen = 64
+hart = 1
+boot_via = "kernel"
+
+[memory]
+# Replay linker windows, in bytes.
+code = 0x80000000
+code_bytes = 4_194_304
+ram = 0x80400000
+ram_bytes = 4_194_304
+
+[screen]
+controller = "Logical framebuffer"
+interface = "semihosting capture"
+formats = ["RGB565"]
+[screen.modes]
+terminal = "320x240"
+
+[peripherals]
+spi_base = 0x10040000  # QSPI0, single-lane settings read
+devices = ["semihosting", "PDMA", "QSPI0 (single-lane SPI)", "ISSI IS25WP256"]
+dma = "PDMA"
+dma_base = 0x03000000
+flash_bytes = 33_554_432
+settings_offset = 0x1000
+jedec_id = "9d7019"

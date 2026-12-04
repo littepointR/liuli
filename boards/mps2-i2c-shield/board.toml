@@ -1,0 +1,32 @@
+simulator = "qemu"
+platform = "mps2-an386"
+runner = "sensor"
+
+[chip]
+model = "Arm MPS2 AN386"
+cpu = "Cortex-M4"
+machine = "mps2-an386"
+target = "thumbv7em-none-eabihf"
+part = 0xc24
+boot_via = "kernel"
+
+[memory]
+# Replay linker windows, in bytes.
+code = 0x00000000
+code_bytes = 4_194_304
+ram = 0x20000000
+ram_bytes = 4_194_304
+
+[screen]
+controller = "Logical framebuffer"
+interface = "semihosting capture"
+formats = ["RGB565"]
+[screen.modes]
+terminal = "320x240"
+
+[peripherals]
+i2c_ports = [0x40029000, 0x4002a000]  # open-drain expansion ports
+devices = ["semihosting", "TMP105", "AT24C EEPROM"]
+sensor_address = 0x48
+eeprom_address = 0x50
+eeprom_bytes = 2048

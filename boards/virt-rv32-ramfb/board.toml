@@ -1,0 +1,29 @@
+simulator = "qemu"
+platform = "virt-rv32"
+runner = "ramfb"
+
+[chip]
+model = "QEMU virt RV32"
+cpu = "RV32 virt"
+machine = "virt"
+target = "riscv32imac-unknown-none-elf"
+xlen = 32
+hart = 0
+boot_via = "kernel"
+
+[memory]
+# Replay linker windows, in bytes.
+code = 0x80000000
+code_bytes = 4_194_304
+ram = 0x80400000
+ram_bytes = 4_194_304
+
+[screen]
+controller = "RAMFB"
+interface = "fw_cfg DMA"
+size = [320, 240]
+format = "RGB888"
+
+[peripherals]
+fw_cfg_base = 0x10100000
+devices = ["semihosting", "fw_cfg", "ramfb"]

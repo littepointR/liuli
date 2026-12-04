@@ -1,0 +1,34 @@
+simulator = "qemu"
+runner = "panel"
+
+[chip]
+model = "Arm virt"
+cpu = "cortex-a15"
+machine = "virt"
+boot_via = "loader"
+
+[memory]
+stack_top = 0x40220000
+code = 0x40200000
+# Firmware executes in RAM.
+ram = 0x40000000
+ram_bytes = 134_217_728
+input_address = 0x40400000
+
+[screen]
+firmware = "panel.c"
+controller = "Virtio GPU 2D"
+interface = "virtio-mmio"
+backend = "GPU"
+
+[[screen.cases]]
+name = "virtio-gpu"
+source = "lvgl"
+shot = "profile"
+crop = [0, 0, 320, 240]
+bits_per_pixel = 32  # B8G8R8X8
+
+[peripherals]
+# The guest probes virtio-mmio slots from 0x0a000000 in 0x200-byte steps.
+devices = ["virtio-mmio", "virtio-gpu-device"]
+qemu_args = ["-global", "virtio-mmio.force-legacy=false", "-device", "virtio-gpu-device"]

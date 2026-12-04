@@ -1,0 +1,34 @@
+simulator = "qemu"
+runner = "application"
+
+[chip]
+model = "Arm MPS2 AN385"
+cpu = "Cortex-M3"
+machine = "mps2-an385"
+target = "thumbv7m-none-eabi"
+part = 0xc23
+boot_via = "kernel"
+
+[memory]
+# Replay linker windows, in bytes.
+code = 0x00000000
+code_bytes = 4_194_304
+ram = 0x20000000
+ram_bytes = 4_194_304
+
+[screen]
+controller = "Logical framebuffer"
+interface = "semihosting capture"
+formats = ["SSD1306 pages (Mono)", "RGB565 (color)"]
+[screen.modes]
+mono = "128x64"
+widget = "800x480"
+menu = "800x480"
+studio = "800x480"
+settings = "320x240"
+terminal = "320x240"
+alarms = "240x536"
+lvgl = "320x240"
+
+[peripherals]
+devices = ["semihosting"]

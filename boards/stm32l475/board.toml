@@ -1,0 +1,27 @@
+simulator = "qemu"
+runner = "application"
+
+[chip]
+model = "B-L475E-IOT01A / STM32L475"
+cpu = "STM32L475 Cortex-M4F"
+machine = "b-l475e-iot01a"
+target = "thumbv7em-none-eabihf"
+part = 0xc24
+boot_via = "kernel"
+
+[memory]
+# Replay linker windows, in bytes.
+code = 0x08000000
+code_bytes = 1_048_576
+ram = 0x20000000
+ram_bytes = 98_304
+
+[screen]
+controller = "Logical framebuffer"
+interface = "semihosting capture"
+formats = ["SSD1306 pages"]
+[screen.modes]
+mono = "128x64"
+
+[peripherals]
+devices = ["semihosting"]

@@ -1,0 +1,40 @@
+simulator = "qemu"
+runner = "panel"
+
+[chip]
+model = "Stellaris LM3S811"
+cpu = "cortex-m3"
+machine = "lm3s811evb"
+boot_via = "kernel"
+
+[memory]
+stack_top = 0x20002000
+code = 0x00000000
+code_bytes = 65_536
+ram = 0x20000000
+ram_bytes = 8_192
+input_address = 0x8000
+
+[screen]
+firmware = "panel.c"
+controller = "SSD0303"
+interface = "I2C"
+backend = "I2C_OLED"
+
+[[screen.cases]]
+name = "mono-i2c"
+source = "strip/mono"
+shot = "boot"
+crop = [0, 0, 96, 16]
+bits_per_pixel = 1  # monochrome
+
+[[screen.cases]]
+name = "mono-i2c-selected"
+source = "strip/mono"
+shot = "selected"
+crop = [0, 0, 96, 16]
+bits_per_pixel = 1  # monochrome
+
+[peripherals]
+# I2C0 at 0x40020000, slave 0x3d, first visible column 36.
+devices = ["I2C0"]

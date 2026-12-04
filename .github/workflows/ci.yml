@@ -6,27 +6,33 @@ on:
   pull_request:
 
 jobs:
-  qemu-cortex-m4:
+  qemu-boards:
+    name: QEMU boards and display replay
     runs-on: ubuntu-latest
+    container: debian:trixie
     steps:
+      - name: Install board emulators and build tools
+        run: |
+          echo 'deb http://deb.debian.org/debian trixie-backports main' > /etc/apt/sources.list.d/backports.list
+          apt-get update
+          apt-get install --no-install-recommends -y -t trixie-backports qemu-system-arm qemu-system-riscv qemu-system-gui
+          apt-get install --no-install-recommends -y ca-certificates curl git build-essential cmake ninja-build python3 python3-venv seabios gcc-arm-none-eabi libnewlib-dev libnewlib-arm-none-eabi
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: thumbv7em-none-eabihf
+          targets: thumbv7m-none-eabi, thumbv7em-none-eabihf, thumbv8m.main-none-eabi, riscv32imac-unknown-none-elf, riscv64imac-unknown-none-elf
           components: rustfmt
-      - run: sudo apt-get update && sudo apt-get install --no-install-recommends -y qemu-system-arm gcc-arm-none-eabi libnewlib-dev libnewlib-arm-none-eabi ninja-build
       - run: cargo fetch --locked
-      - run: cargo fmt --manifest-path boards/qemu-m4/Cargo.toml -- --check
-      - run: python3 boards/qemu-m4/run.py
-      - run: python3 boards/qemu-m4/run.py --offline --demo lvgl --check-live
+      - run: cargo fmt --manifest-path checks/qemu/Cargo.toml -- --check
+      - run: python3 checks/qemu/qualify.py
       - run: python3 checks/lvgl-reference/compare.py --offline
-      - run: python3 -m pip install Pillow==12.2.0
-      - run: python3 checks/lvgl-reference/pack_images.py --check target/qemu-m4/upstream-host/_deps/upstream-src
+      - run: python3 -m venv /tmp/liuli-images && /tmp/liuli-images/bin/pip install Pillow==12.2.0
+      - run: /tmp/liuli-images/bin/python checks/lvgl-reference/pack_images.py --check target/qemu/upstream-host/_deps/upstream-src
       - uses: actions/upload-artifact@v4
         with:
-          name: qemu-cortex-m4-frames
+          name: qemu-boards-frames
           path: |
-            target/qemu-m4/frames
+            target/qemu-matrix
             target/lvgl-semantic
 
   windows-workspace:
@@ -46,16 +52,16 @@ jobs:
       - run: cargo test -p liuli-widgets --features flow-motion --test menu_flow --locked
       - run: cargo test --workspace --release --locked
       - run: cargo test -p liuli-core --features layer-pool --lib layer_memory --locked
-      - run: cargo test -p liuli-widget-demo --features desktop,enhanced,layer-pool --test showcase --test composition --test effects --test frame_profile --test layer_allocations --release --locked
+      - run: cargo test -p liuli-widget-demo --features desktop,enhanced,layer-pool --test showcase --test theme_showcase --test composition --test effects --test frame_profile --test layer_allocations --release --locked
       - run: cargo test -p liuli-render --features scroll-copy --test scroll_copy --locked
       - run: cargo test -p liuli-core --doc --locked
       - run: cargo test -p liuli-render --doc --locked
-      - run: cargo test -p liuli --test capacity --locked -- --nocapture
-      - run: cargo test -p liuli-sim --test allocation --release --locked -- --test-threads=1
+      - run: cargo run --manifest-path checks/firmware/Cargo.toml --example storage_budget --locked
+      - run: cargo test -p liuli-settings-sim --test allocation --release --locked -- --test-threads=1
       - run: cargo run -p liuli-fontpack --locked -- verify
-      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware host/sim/Cargo.toml --action run --locked -- --example headless
-      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware host/sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay host/sim/tests/fixtures/settings.events --out target/liuli-v01 --format png
-      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware host/sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay host/sim/tests/fixtures/terminal.events --out target/liuli-v02 --format png
+      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware apps/settings-sim/Cargo.toml --action run --locked -- --example headless
+      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware apps/settings-sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay apps/settings-sim/tests/fixtures/settings.events --out target/liuli-v01 --format png
+      - run: python tools/build-ui.py --app apps/settings/Cargo.toml --firmware apps/settings-sim/Cargo.toml --action run --locked -- --bin liuli-sim -- replay apps/settings-sim/tests/fixtures/terminal.events --out target/liuli-v02 --format png
       - run: cargo tree -p liuli-settings -e features --locked
 
   bare-metal-thumbv7em:
@@ -103,6 +109,8 @@ jobs:
       - run: python checks/cost-probe/measure.py --grid --offline
       - run: cargo fetch --locked --manifest-path boards/nucleo-u545re-q/Cargo.toml
       - run: python checks/cost-probe/menu.py
+      - run: cargo test --locked --release --manifest-path boards/nucleo-u545re-q/Cargo.toml --workspace --lib
+      - run: node boards/nucleo-u545re-q/tests/browser-b1.mjs
       - name: Generate U545 single-button OLED checkpoints
         run: cargo run --locked --release --manifest-path boards/nucleo-u545re-q/Cargo.toml --features showcase --example showcase_reference -- target/widgets-u545
       - shell: pwsh
@@ -160,6 +168,7 @@ jobs:
       - run: cargo fetch --locked --manifest-path boards/nucleo-u545re-q/Cargo.toml
       - run: cargo test --workspace --all-features --release --locked
       - run: cargo run -p liuli-fontpack --locked -- verify --project apps/alarms/assets/fonts.toml
+      - run: python checks/test-sdk-markdown.py
       - run: python checks/package-sdk.py --fetch-toolchain-inputs
       - if: runner.os == 'Linux'
         run: rustup target add wasm32-unknown-unknown
