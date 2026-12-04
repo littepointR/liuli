@@ -422,7 +422,7 @@ impl<'a> OutputValues<'a> {
         Self(read, 0)
     }
 }
-#[doc(hidden)]
+/// Borrowed source reader scoped to a single output evaluation.
 #[derive(Clone, Copy)]
 pub struct OutputInputs<'a>(OutputValues<'a>, u8);
 impl<'a> OutputInputs<'a> {
@@ -601,7 +601,6 @@ impl LeafFields {
 
 /// Formats a label with a restricted text sink. Its implementation can borrow
 /// model fields but cannot write a range through the sink.
-#[doc(hidden)]
 pub trait LabelFormatter {
     fn format(
         inputs: OutputInputs<'_>,
@@ -612,7 +611,6 @@ pub trait LabelFormatter {
 type Emitter = fn(u32, OutputInputs<'_>, Key, &mut dyn Properties) -> Result<(), BuildError>;
 /// The operations available to emitters whose range is fixed at compile time.
 /// The underlying sink stays private because a composite widget update can change bounds.
-#[doc(hidden)]
 pub struct FixedRangeOutput<'a>(&'a mut dyn Properties);
 
 macro_rules! fixed_range_operations {
@@ -693,7 +691,7 @@ enum Program {
     },
 }
 impl Output {
-    #[doc(hidden)]
+    /// Declare a custom-emitter [`Output`] for `kind` driven by the source bitmask `sources`.
     pub const fn new(kind: NodeKind, sources: u32, emit: Emitter) -> Self {
         let style = LeafMetadata {
             kind,
@@ -705,6 +703,7 @@ impl Output {
             emission: Emission::Raw(style, emit),
         }))
     }
+    /// Declare a range-preserving [`Output`] for `kind` driven by the source bitmask `sources`.
     /// The callback has no operation that changes a retained range.
     ///
     /// ```compile_fail,E0599
@@ -713,7 +712,6 @@ impl Output {
     ///     out.widget(key, NodeKind::Slider, LeafUpdate::new().range(1, 5))
     /// });
     /// ```
-    #[doc(hidden)]
     pub const fn fixed_range(kind: NodeKind, sources: u32, emit: FixedEmitter) -> Self {
         Self::fixed_range_in_page(kind, sources, 0, emit)
     }
@@ -744,7 +742,6 @@ impl Output {
     }
     /// A bare formatted output keeps label semantics. Typed properties resolve
     /// and retain just the appropriate emitter when the page is declared or built.
-    #[doc(hidden)]
     pub const fn formatted_binding<F: LabelFormatter, const ADDRESS: u16>() -> Self {
         let targets = &const {
             [
@@ -768,7 +765,7 @@ impl Output {
             emission: Emission::TextTargets(*label.style(), targets),
         }))
     }
-    #[doc(hidden)]
+    /// Resolve a multi-target output (such as a formatted binding) to the emitter for `kind`.
     pub const fn for_control(&'static self, kind: NodeKind) -> &'static Self {
         if let Program::Leaf(LeafProgram {
             emission: Emission::TextTargets(_, outputs),
@@ -854,7 +851,7 @@ impl Output {
     pub const fn as_behavior(self) -> Self {
         self.with_role(Role::Behavior)
     }
-    #[doc(hidden)]
+    /// Mark this output as a full widget update emitter via [`Properties::widget`].
     pub const fn as_widget(self) -> Self {
         self.with_role(Role::Widget)
     }

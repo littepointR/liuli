@@ -98,12 +98,20 @@ impl Style<'_, Button> {
     }
 }
 
-impl NodeProps {
-    /// Copy the button appearance from a low-level theme preset.
+impl<W: Control> Style<'_, W> {
+    /// Copy appearance properties from a low-level theme preset into this typed control [`Style`].
     /// Content, input policy, bindings and layout position belong to the declaration.
-    #[doc(hidden)]
     #[inline]
-    pub fn apply_button_appearance(&self, target: &mut Style<'_, Button>) {
+    pub fn apply_appearance(&mut self, preset: &NodeProps) {
+        preset.apply_appearance(self);
+    }
+}
+
+impl NodeProps {
+    /// Copy appearance properties from a low-level theme preset into a typed control [`Style`].
+    /// Content, input policy, bindings and layout position belong to the declaration.
+    #[inline]
+    pub fn apply_appearance<W: Control>(&self, target: &mut Style<'_, W>) {
         macro_rules! copy_fields {
             ($($field:ident),+ $(,)?) => { $(target.props.$field = self.$field;)+ };
         }

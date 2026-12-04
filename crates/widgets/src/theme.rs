@@ -1124,7 +1124,7 @@ impl Theme {
             preset.fg = self.text_muted;
             preset.press_feedback = PressFeedback::None;
         }
-        preset.apply_button_appearance(target);
+        preset.apply_appearance(target);
     }
 
     #[track_caller]

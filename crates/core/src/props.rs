@@ -83,7 +83,7 @@ pub struct Label;
 #[derive(Copy, Clone)]
 pub struct Slider;
 
-#[doc(hidden)]
+/// Typed native leaf control descriptor used by [`Props`] and [`Style`].
 pub trait Control {
     const KIND: NodeKind;
     type Value: Copy;
@@ -103,17 +103,17 @@ impl Control for Button {
         props.text = text;
     }
 }
-#[doc(hidden)]
+/// Marker trait for native controls whose primary value is [`TextRef`].
 pub trait TextControl: Control<Value = TextRef> {}
 impl TextControl for Label {}
 impl TextControl for Button {}
 
-#[doc(hidden)]
+/// Marker trait for native controls that participate in focus and input routing.
 pub trait FocusControl: Control {}
 impl FocusControl for Button {}
 impl FocusControl for Slider {}
 
-#[doc(hidden)]
+/// Marker trait for native container nodes ([`Root`], [`Column`]).
 pub trait Container: Widget {}
 impl Container for Root {}
 impl Container for Column {}
@@ -128,7 +128,6 @@ impl Control for Slider {
 }
 
 /// Node kind used to select native construction defaults.
-#[doc(hidden)]
 pub trait Widget {
     const NODE_KIND: NodeKind;
 }
@@ -409,7 +408,6 @@ impl<W: FocusControl, V: Copy, C: Copy> Props<W, V, C> {
 }
 
 /// Mount the typed properties accepted by a native control.
-#[doc(hidden)]
 pub trait LeafProps<W> {
     fn mount(self, ui: &mut Children<'_, '_>, key: Key) -> Result<(), BuildError>;
 }
@@ -434,14 +432,13 @@ impl<'a, T> PropertyInput<'a, T> for NamedBinding<'a> {
 }
 
 /// A constant or borrowed property accepted by a control builder.
-#[doc(hidden)]
 #[cfg(feature = "output-routing")]
 pub enum Input<'a, T> {
     Default,
     Constant(T),
     Bound(BindingInput<'a>),
 }
-#[doc(hidden)]
+/// Converts a literal value or bound output into an [`Input`] for a control builder.
 #[cfg(feature = "output-routing")]
 pub trait PropertyInput<'a, T> {
     fn input(self) -> Input<'a, T>;
@@ -548,7 +545,6 @@ impl<'a, C: PropertyInput<'a, Palette>> ColorInput<'a> for Colors<C> {
 }
 
 /// Static color field adapters select the painter's node kind without storing a reader.
-#[doc(hidden)]
 #[cfg(feature = "output-routing")]
 #[derive(Copy, Clone)]
 pub struct ForegroundPrograms {
