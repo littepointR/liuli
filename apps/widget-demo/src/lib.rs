@@ -16,6 +16,64 @@ mod tape;
 pub mod theme_showcase;
 pub const FONT: &[u8] = include_bytes!("../assets/body.lf4");
 
+pub const fn transition_name(kind: liuli_widgets::TransitionKind) -> &'static str {
+    match kind {
+        liuli_widgets::TransitionKind::SlideLeft => "Slide left",
+        liuli_widgets::TransitionKind::SlideRight => "Slide right",
+        liuli_widgets::TransitionKind::SlideUp => "Slide up",
+        liuli_widgets::TransitionKind::SlideDown => "Slide down",
+        liuli_widgets::TransitionKind::Fade => "Fade",
+        liuli_widgets::TransitionKind::FloatUp => "Float up",
+        liuli_widgets::TransitionKind::FloatDown => "Float down",
+        liuli_widgets::TransitionKind::FloatLeft => "Float left",
+        liuli_widgets::TransitionKind::FloatRight => "Float right",
+        liuli_widgets::TransitionKind::ZoomIn => "Zoom in",
+        liuli_widgets::TransitionKind::ZoomOut => "Zoom out",
+        liuli_widgets::TransitionKind::Pop => "Pop",
+        liuli_widgets::TransitionKind::Pulse => "Pulse",
+        liuli_widgets::TransitionKind::Shake => "Shake",
+        liuli_widgets::TransitionKind::Bounce => "Bounce",
+        liuli_widgets::TransitionKind::Flip => "Flip",
+    }
+}
+
+pub const fn theme_preset_name(preset: ThemePreset) -> &'static str {
+    match preset {
+        ThemePreset::Liuli => "Liuli",
+        ThemePreset::Classic => "Classic",
+        ThemePreset::Industrial => "Industrial",
+    }
+}
+
+pub const fn design_system_name(system: liuli_themes::DesignSystem) -> &'static str {
+    match system {
+        liuli_themes::DesignSystem::Md1 => "Material 1",
+        liuli_themes::DesignSystem::Md2 => "Material 2",
+        liuli_themes::DesignSystem::Md3 => "Material 3",
+        liuli_themes::DesignSystem::Ios => "iOS",
+        liuli_themes::DesignSystem::Fluent => "Fluent",
+        liuli_themes::DesignSystem::Mono => "Monochrome",
+    }
+}
+
+pub const fn design_system_short_name(system: liuli_themes::DesignSystem) -> &'static str {
+    match system {
+        liuli_themes::DesignSystem::Md1 => "MD1",
+        liuli_themes::DesignSystem::Md2 => "MD2",
+        liuli_themes::DesignSystem::Md3 => "MD3",
+        liuli_themes::DesignSystem::Ios => "iOS",
+        liuli_themes::DesignSystem::Fluent => "Fluent",
+        liuli_themes::DesignSystem::Mono => "Mono",
+    }
+}
+
+pub const fn theme_variant_name(variant: liuli_themes::ThemeVariant) -> &'static str {
+    match variant {
+        liuli_themes::ThemeVariant::Light => "Light",
+        liuli_themes::ThemeVariant::Dark => "Dark",
+    }
+}
+
 pub fn studio_fonts(body: Lf4Font<'_>) -> Result<FontSet<'_>, liuli::text::FontError> {
     let heading = Lf4Font::from_bytes(include_bytes!("../assets/heading.lf4"))?;
     Ok(FontSet::single(body).with_title(heading))

@@ -1276,7 +1276,7 @@ struct HitButton<'a> {
     secondary: bool,
 }
 
-/// Customizable labels for `SoftKeyboard` functional keys.
+/// Customizable labels for `SoftKeyboard` functional keys and [`InputMode`] indicators.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct SoftKeyLabels<'a> {
     pub done: &'a str,
@@ -1293,6 +1293,11 @@ pub struct SoftKeyLabels<'a> {
     pub shift_active: &'a str,
     pub zh_en: &'a str,
     pub en_zh: &'a str,
+    pub mode_pinyin: &'a str,
+    pub mode_t9: &'a str,
+    pub mode_en: &'a str,
+    pub mode_num: &'a str,
+    pub mode_sym: &'a str,
 }
 
 impl SoftKeyLabels<'static> {
@@ -1311,7 +1316,33 @@ impl SoftKeyLabels<'static> {
         shift_active: "cap",
         zh_en: "Zh/En",
         en_zh: "En/Zh",
+        mode_pinyin: "Pin",
+        mode_t9: "T9",
+        mode_en: "en",
+        mode_num: "123",
+        mode_sym: "Sym",
     };
+}
+
+impl<'a> SoftKeyLabels<'a> {
+    /// Localized display label for `mode`.
+    #[inline]
+    pub const fn mode_label(&self, mode: InputMode) -> &'a str {
+        match mode {
+            InputMode::ZhPinyin => self.mode_pinyin,
+            InputMode::ZhT9 => self.mode_t9,
+            InputMode::EnLower => self.mode_en,
+            InputMode::EnUpper => {
+                if matches!(self.mode_en.as_bytes(), b"en") {
+                    "EN"
+                } else {
+                    self.mode_en
+                }
+            }
+            InputMode::Numeric => self.mode_num,
+            InputMode::Symbols => self.mode_sym,
+        }
+    }
 }
 
 impl Default for SoftKeyLabels<'static> {
@@ -1408,6 +1439,11 @@ impl ImeState {
     #[inline]
     pub const fn mode(&self) -> InputMode {
         self.mode
+    }
+
+    #[inline]
+    pub const fn mode_label(&self) -> &'static str {
+        self.labels.mode_label(self.mode)
     }
 
     #[inline]

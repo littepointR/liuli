@@ -21,6 +21,7 @@ pub struct ChartAxisSpec<'a> {
     pub x_labels: &'a [&'a str],
     pub show_legend: bool,
     pub unit: &'a str,
+    pub caption_font: FontId,
 }
 
 impl Default for ChartAxisSpec<'_> {
@@ -38,7 +39,20 @@ impl<'a> ChartAxisSpec<'a> {
         x_labels: &[],
         show_legend: true,
         unit: "",
+        caption_font: FontId::Small12,
     };
+
+    /// Construct a default axis spec whose [`Self::caption_font`] follows `theme.typography.caption`.
+    #[inline]
+    pub const fn for_theme(theme: &crate::Theme) -> Self {
+        Self::DEFAULT.with_caption_font(theme.typography.caption)
+    }
+
+    #[inline]
+    pub const fn with_caption_font(mut self, font: FontId) -> Self {
+        self.caption_font = font;
+        self
+    }
 
     #[inline]
     pub const fn with_range(mut self, min: i16, max: i16) -> Self {
@@ -217,7 +231,7 @@ impl TelemetryInteraction {
         canvas: &mut WidgetCanvas<'_>,
     ) -> Result<(), BuildError> {
         let sz = canvas.size();
-        let line_height = canvas.line_height(FontId::Small12).max(1);
+        let line_height = canvas.line_height(axis.caption_font).max(1);
         let plot = if sz.width >= 32 && sz.height >= 24 && !series.is_empty() {
             let r = telemetry_plot_rect(sz, &axis, series.len(), line_height);
             if r.w >= 4 && r.h >= 4 { r } else { Rect::ZERO }
@@ -409,7 +423,7 @@ fn draw_chart_axes_and_legend(
                     Rect::new(2, label_y, (plot.x - 4) as u32, line_height),
                     lbl,
                     label_col,
-                    FontId::Small12,
+                    axis.caption_font,
                     TextAlign::End,
                 )?;
             }
@@ -431,7 +445,7 @@ fn draw_chart_axes_and_legend(
             let last_lbl = axis.x_labels[count - 1];
             let last_w = canvas
                 .measure_text_full(
-                    FontId::Small12,
+                    axis.caption_font,
                     last_lbl,
                     max_slot_w,
                     1,
@@ -453,7 +467,7 @@ fn draw_chart_axes_and_legend(
             let cx = sample_x(plot, i, count);
             let lbl_w = canvas
                 .measure_text_full(
-                    FontId::Small12,
+                    axis.caption_font,
                     lbl,
                     u32::MAX / 4,
                     1,
@@ -489,7 +503,7 @@ fn draw_chart_axes_and_legend(
                 Rect::new(lx, ly, lw, line_height),
                 lbl,
                 label_col,
-                FontId::Small12,
+                axis.caption_font,
                 align,
                 EllipsisMode::End,
             )?;
@@ -520,7 +534,7 @@ fn draw_chart_axes_and_legend(
             }
             let name_w = canvas
                 .measure_text_full(
-                    FontId::Small12,
+                    axis.caption_font,
                     s.name,
                     u32::MAX / 4,
                     1,
@@ -537,7 +551,7 @@ fn draw_chart_axes_and_legend(
                 Rect::new(lx + 11, label_y, draw_w, line_height),
                 s.name,
                 fg,
-                FontId::Small12,
+                axis.caption_font,
                 TextAlign::Start,
                 EllipsisMode::End,
             )?;
@@ -569,7 +583,7 @@ pub fn paint_telemetry_chart(
     let mono = canvas.is_monochrome()
         || (series.len() > 1 && series.windows(2).all(|w| w[0].color == w[1].color));
     let (y_min, y_max) = axis.resolve_range(series);
-    let line_height = canvas.line_height(FontId::Small12).max(1);
+    let line_height = canvas.line_height(axis.caption_font).max(1);
     let plot = telemetry_plot_rect(sz, &axis, series.len(), line_height);
     if plot.w < 4 || plot.h < 4 {
         return Ok(());
@@ -685,7 +699,7 @@ pub fn paint_telemetry_chart(
             let rtxt = format_fixed_decimal(&mut rbuf, i32::from(val), 0, "", axis.unit);
             let txt_w = canvas
                 .measure_text_full(
-                    FontId::Small12,
+                    axis.caption_font,
                     rtxt,
                     u32::MAX / 4,
                     1,
@@ -707,7 +721,7 @@ pub fn paint_telemetry_chart(
                 Rect::new(px, pill.y + 1, pw, line_height),
                 rtxt,
                 tfg,
-                FontId::Small12,
+                axis.caption_font,
                 TextAlign::Center,
             )?;
         }
@@ -753,7 +767,7 @@ pub fn paint_area_chart(
     canvas.body_surface(Some(bg), props.border_color(), props.border_width)?;
     let mono = canvas.is_monochrome();
     let (y_min, y_max) = axis.resolve_range(&[series]);
-    let line_height = canvas.line_height(FontId::Small12).max(1);
+    let line_height = canvas.line_height(axis.caption_font).max(1);
     let plot = telemetry_plot_rect(sz, &axis, 1, line_height);
     if plot.w < 4 || plot.h < 4 {
         return Ok(());
@@ -900,6 +914,18 @@ pub fn paint_horizontal_bar_chart(
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
+    paint_horizontal_bar_chart_with_font(items, max_val, unit, FontId::Small12, props, canvas)
+}
+
+/// Paint labeled horizontal comparison bars with an explicit caption font.
+pub fn paint_horizontal_bar_chart_with_font(
+    items: &[HBarItem<'_>],
+    max_val: i16,
+    unit: &str,
+    caption_font: FontId,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
     let sz = canvas.size();
     if items.is_empty() || max_val <= 0 || sz.width < 24 || sz.height < 12 {
         return Ok(());
@@ -936,7 +962,7 @@ pub fn paint_horizontal_bar_chart(
             Rect::new(pad, ry, label_w, row_h),
             item.label,
             props.fg,
-            FontId::Small12,
+            caption_font,
             TextAlign::Start,
             EllipsisMode::End,
         )?;
@@ -969,7 +995,7 @@ pub fn paint_horizontal_bar_chart(
                 Rect::new((sz.width as i32) - pad - (val_w as i32), ry, val_w, row_h),
                 vs,
                 props.fg,
-                FontId::Small12,
+                caption_font,
                 TextAlign::End,
                 EllipsisMode::End,
             )?;
@@ -991,6 +1017,25 @@ pub fn paint_donut_chart(
     slices: &[DonutSlice],
     inner_ratio_pct: u8,
     center_text: &str,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
+    paint_donut_chart_with_font(
+        slices,
+        inner_ratio_pct,
+        center_text,
+        FontId::Small12,
+        props,
+        canvas,
+    )
+}
+
+/// Paint a proportional donut/ring chart with an explicit caption font for labels and center text.
+pub fn paint_donut_chart_with_font(
+    slices: &[DonutSlice],
+    inner_ratio_pct: u8,
+    center_text: &str,
+    caption_font: FontId,
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
@@ -1092,11 +1137,17 @@ pub fn paint_donut_chart(
     }
 
     if !center_text.is_empty() && inner_ratio_pct >= 40 {
+        let lh = canvas.line_height(caption_font).max(16);
         canvas.text(
-            Rect::new(cx - (mid_r as i32), cy - 8, u32::from(mid_r) * 2, 16),
+            Rect::new(
+                cx - (mid_r as i32),
+                cy - (lh as i32) / 2,
+                u32::from(mid_r) * 2,
+                lh,
+            ),
             center_text,
             props.fg,
-            FontId::Small12,
+            caption_font,
             TextAlign::Center,
         )?;
     }
@@ -1104,7 +1155,7 @@ pub fn paint_donut_chart(
     if legend_wide {
         let lx = (min_dim as i32) + 4;
         let lw = sz.width.saturating_sub(lx.max(0) as u32 + 2);
-        let lh = canvas.line_height(FontId::Small12).max(12);
+        let lh = canvas.line_height(caption_font).max(12);
         let mut ly = 2i32;
         for (idx, s) in slices.iter().enumerate() {
             if s.value == 0 || s.label.is_empty() {
@@ -1136,7 +1187,7 @@ pub fn paint_donut_chart(
                     Rect::new(tx, ly, tw, lh),
                     s.label,
                     props.fg,
-                    FontId::Small12,
+                    caption_font,
                     TextAlign::Start,
                     EllipsisMode::End,
                 )?;
@@ -1146,7 +1197,7 @@ pub fn paint_donut_chart(
     } else if has_labels && min_dim >= 56 {
         let mut acc2 = 0u32;
         let mut deg0 = -90i16;
-        let lh = canvas.line_height(FontId::Small12).max(12);
+        let lh = canvas.line_height(caption_font).max(12);
         for (idx, s) in slices.iter().enumerate() {
             if s.value == 0 {
                 continue;
@@ -1178,7 +1229,7 @@ pub fn paint_donut_chart(
                     Rect::new(bx, by, bw, lh),
                     s.label,
                     ink,
-                    FontId::Small12,
+                    caption_font,
                     TextAlign::Center,
                     EllipsisMode::End,
                 )?;

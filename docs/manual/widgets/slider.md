@@ -106,5 +106,5 @@ fn paint_model(m: &Model, key: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -
 | `number_editor` / `numeric_control` | 数值微调框及加减步进组合控件 | 接受 `impl WidgetValue<i16>`，支持 `output-routing` 局部更新 |
 | `ticked_slider` / `paint_ticked_slider` | 内置等分刻度的滑块 | 自完备行为自动叠画刻度，`paint_ticked_slider` 也可在自定义覆盖中复用 |
 | `RangeSliderState` / `range_slider` | 双游标区间滑块与状态 | `active_thumb` 为 0 时编辑低端，为 1 时编辑高端，`paint_range_slider` 绘图 |
-| `color_temp_slider` / `paint_color_temp_slider` | 开尔文色温调节条 | 例如传入 `2700..=6500` 区间 |
+| `color_temp_slider` / `paint_color_temp_slider` / `paint_color_temp_slider_with_caption` | 开尔文色温调节条 | 例如传入 `2700..=6500` 区间；`_with_caption` 可指定读数字号 |
 | `ActionKind::SetValue` / `Adjust` | 滑块绝对赋值与步进动作 | 横向拖拽与编码器增量共用一套协议 |

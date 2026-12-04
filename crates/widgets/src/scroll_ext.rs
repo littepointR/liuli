@@ -191,6 +191,20 @@ impl PullToRefresh {
         }
     }
 
+    /// Construct a pull-to-refresh controller whose trigger threshold and maximum pull derive from `theme.density`.
+    #[inline]
+    pub fn for_theme(theme: &Theme) -> Self {
+        let ch = u16::from(theme.density.control_height);
+        let threshold_px = if ch <= 18 {
+            18
+        } else {
+            ch.saturating_add(u16::from(theme.density.pad_y) * 2)
+                .clamp(24, 56)
+        };
+        let max_pull_px = (threshold_px * 3 / 2).max(threshold_px + 12);
+        Self::new(threshold_px, max_pull_px)
+    }
+
     /// Synchronize snap-back duration and reduced-motion instant settle with `motion`.
     pub fn apply_motion(&mut self, motion: crate::Motion, now: InstantMs) {
         self.settle_ms = motion.duration_ms(200).min(u32::from(u16::MAX)) as u16;
@@ -203,6 +217,16 @@ impl PullToRefresh {
     pub const fn pull_px(&self) -> u16 {
         let px = (self.pull_q8 + 128) >> 8;
         if px <= 0 { 0 } else { px as u16 }
+    }
+
+    #[inline]
+    pub const fn threshold_px(&self) -> u16 {
+        self.threshold_px
+    }
+
+    #[inline]
+    pub const fn max_pull_px(&self) -> u16 {
+        self.max_pull_px
     }
 
     #[inline]

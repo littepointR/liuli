@@ -599,3 +599,124 @@ fn telemetry_interaction_hits_exact_painted_plot_without_rebuilding_axis() {
     .unwrap();
     assert_eq!(s.engine().model().interaction.sample_index(), Some(4));
 }
+
+#[test]
+fn chart_caption_font_and_theme_typography_caption_change_rendered_metrics() {
+    use liuli_widgets::{Theme, paint_telemetry_chart, tokens::Typography};
+
+    struct FontChartApp;
+    struct FontChartModel {
+        caption_font: FontId,
+        interaction: liuli_widgets::TelemetryInteraction,
+    }
+    impl App for FontChartApp {
+        type Model = FontChartModel;
+        type ViewState = ();
+        type Msg = ();
+        fn view(_: &FontChartModel) -> impl Scene {
+            layout(Key(1), Props::new(), |ui| {
+                ui.custom(
+                    Key(2),
+                    NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .fg(rgb8(255, 255, 255))
+                        .bg(rgb8(0, 0, 0))
+                        .accent(rgb8(32, 128, 255)),
+                )
+            })
+        }
+        fn paint_model(
+            m: &FontChartModel,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(2) {
+                let theme = Theme::DARK.with_typography(Typography {
+                    caption: m.caption_font,
+                    ..Typography::STANDARD
+                });
+                let axis = ChartAxisSpec::for_theme(&theme)
+                    .with_range(0, 100)
+                    .with_x_labels(&["A", "B"]);
+                let series = [ChartSeries {
+                    name: "Sig",
+                    color: props.accent,
+                    values: &[20, 60, 40],
+                }];
+                m.interaction.paint(&series, axis, None, props, canvas)?;
+                let _ = paint_telemetry_chart(
+                    &series,
+                    axis,
+                    None,
+                    liuli_widgets::ChartCursor::default(),
+                    props,
+                    canvas,
+                );
+            }
+            Ok(())
+        }
+        fn on_action(_: &FontChartModel, _: UiAction) -> Option<()> {
+            None
+        }
+        fn update(_: &mut FontChartModel, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+
+    let small_lf4 = Lf4Font::from_bytes(include_bytes!("assets/small12.lf4")).unwrap();
+    let body_lf4 = Lf4Font::from_bytes(include_bytes!("assets/settings.lf4")).unwrap();
+    let font_set = FontSet::single(body_lf4).with_slot(FontId::Small12, small_lf4);
+    let size = Size::new(260, 140);
+
+    let mut store_a = Storage::new();
+    let s_small: AppSession<'_, '_, FontChartApp> = AppSession::new(
+        &mut store_a,
+        FontChartModel {
+            caption_font: FontId::Small12,
+            interaction: liuli_widgets::TelemetryInteraction::new(),
+        },
+        font_set.clone(),
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut store_b = Storage::new();
+    let s_large: AppSession<'_, '_, FontChartApp> = AppSession::new(
+        &mut store_b,
+        FontChartModel {
+            caption_font: FontId::Body16,
+            interaction: liuli_widgets::TelemetryInteraction::new(),
+        },
+        font_set,
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+
+    let lh_small = s_small.engine().model().interaction.line_height();
+    let lh_large = s_large.engine().model().interaction.line_height();
+    assert!(
+        lh_large > lh_small,
+        "Body16 caption_font line height ({lh_large}) must exceed Small12 ({lh_small})"
+    );
+    assert_ne!(
+        s_small.engine().model().interaction.plot_rect(),
+        s_large.engine().model().interaction.plot_rect()
+    );
+    assert!(
+        s_large
+            .engine()
+            .active_commands()
+            .as_slice()
+            .iter()
+            .any(|cmd| {
+                matches!(
+                    cmd,
+                    liuli::core::paint::PaintCmd::InlineText { font, .. } if *font == FontId::Body16
+                )
+            })
+    );
+}

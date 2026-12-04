@@ -916,6 +916,17 @@ pub fn paint_pin_input<const N: usize>(
     paint_state: PaintState,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
+    paint_pin_input_with_caption(state, FontId::Small12, props, paint_state, canvas)
+}
+
+/// Paint [`PinInputState`] with an explicit caption font for the touch keypad strip.
+pub fn paint_pin_input_with_caption<const N: usize>(
+    state: &PinInputState<N>,
+    caption_font: FontId,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
     let sz = canvas.size();
     let Some((cell_w, gap)) = pin_cell_layout::<N>(sz.width) else {
         if sz.width >= 8 && sz.height >= 8 {
@@ -1002,7 +1013,7 @@ pub fn paint_pin_input<const N: usize>(
         let strip_h = sz.height.saturating_sub(cell_h + 4);
         let key_gap = if sz.width < 140 { 1u32 } else { 2u32 };
         let key_w = ((sz.width.saturating_sub(key_gap * 10)) / 11).max(6);
-        let key_lh = canvas.line_height(FontId::Small12).min(strip_h);
+        let key_lh = canvas.line_height(caption_font).min(strip_h);
         let key_ty = strip_y + ((strip_h.saturating_sub(key_lh)) / 2) as i32;
         const STRIP_LABELS: [&str; 11] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "<"];
         for (idx, &lbl) in STRIP_LABELS.iter().enumerate() {
@@ -1018,7 +1029,7 @@ pub fn paint_pin_input<const N: usize>(
                 Rect::new(kx, key_ty, key_w, key_lh),
                 lbl,
                 props.fg,
-                FontId::Small12,
+                caption_font,
                 TextAlign::Center,
             )?;
         }
@@ -2117,6 +2128,16 @@ pub fn paint_color_temp_slider(
     paint_state: PaintState,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
+    paint_color_temp_slider_with_caption(FontId::Small12, props, paint_state, canvas)
+}
+
+/// Paint a warm-to-cool Kelvin color-temperature bar with an explicit readout caption font.
+pub fn paint_color_temp_slider_with_caption(
+    caption_font: FontId,
+    props: &StoredProps,
+    paint_state: PaintState,
+    canvas: &mut WidgetCanvas<'_>,
+) -> Result<(), BuildError> {
     let sz = canvas.size();
     let bg = props
         .bg()
@@ -2267,14 +2288,14 @@ pub fn paint_color_temp_slider(
     if readout_w > 0 {
         let mut buf = [0u8; 10];
         let s = format_fixed_decimal(&mut buf, props.value as i32, 0, "", "K");
-        let lh = canvas.line_height(FontId::Small12).min(sz.height);
+        let lh = canvas.line_height(caption_font).min(sz.height);
         let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
         let rx = if rtl { 2 } else { bar_x + bar_w as i32 + 4 };
         canvas.text(
             Rect::new(rx, ty, readout_w, lh),
             s,
             props.fg,
-            FontId::Small12,
+            caption_font,
             if rtl {
                 TextAlign::Start
             } else {

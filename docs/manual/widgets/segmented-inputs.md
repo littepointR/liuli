@@ -68,7 +68,7 @@ fn paint_model(m: &Model, k: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> 
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `PinInputState::<N>` / `pin_input` / `pin_input_sized` / `paint_pin_input` | `4..=8` 位密码与掩码录入 | `PinInputState::<6>::new(true)` 开启脱敏掩码；`pin_input_sized` 显式指定宽度 |
+| `PinInputState::<N>` / `pin_input` / `pin_input_sized` / `paint_pin_input` / `paint_pin_input_with_caption` | `4..=8` 位密码与掩码录入 | `PinInputState::<6>::new(true)` 开启脱敏掩码；`pin_input_sized` 显式指定宽度；`_with_caption` 指定按键区字号 |
 | `Ipv4InputState` / `ipv4_input` / `paint_ipv4_input` | 四组 `0..=255` 网段录入 | 内置 `on_action` 与 `on_pointer` |
 | `HexInputState` / `hex_input` / `paint_hex_input` | `2`/`4`/`8` 位十六进制调试 | 额外提供 `step_active_nibble(delta)` |
 | `App::local_back` / `FontId::Small12` | 局部退格拦截与微屏小字号 | `128 px` 窄屏建议选用 `FontId::Small12` |

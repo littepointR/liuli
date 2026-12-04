@@ -20,15 +20,6 @@ impl ThemePreset {
     pub const ALL: [Self; 3] = [Self::Liuli, Self::Classic, Self::Industrial];
 
     #[inline]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Liuli => "Liuli",
-            Self::Classic => "Classic",
-            Self::Industrial => "Industrial",
-        }
-    }
-
-    #[inline]
     pub const fn next(self) -> Self {
         match self {
             Self::Liuli => Self::Classic,

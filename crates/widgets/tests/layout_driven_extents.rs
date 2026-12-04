@@ -1474,3 +1474,264 @@ fn variable_virtual_list_fill_adapts_window_to_parent_height() {
     let rows_scrolled = var_materialized_rows(&app);
     assert!(rows_scrolled[0] > 0);
 }
+
+#[test]
+fn w5_localisation_responsive_overlays_and_auto_compact_form_rows() {
+    use liuli::core::paint::PaintCmd;
+    use liuli_widgets::{
+        CalendarDate, CalendarLabels, CalendarState, CalendarTitleOrder, DateOrder,
+        DatePickerState, FormRowSpec, ImeState, InputMode, SoftKeyLabels, Theme, form_row,
+        paint_calendar, paint_date_picker,
+    };
+
+    // 1. CalendarLabels + CalendarTitleOrder
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let cal_labels = CalendarLabels::DEFAULT
+        .with_month_names(&MONTHS)
+        .with_title_order(CalendarTitleOrder::MonthYear);
+    let cal = CalendarState::new(CalendarDate::new(2026, 3, 15)).with_labels(cal_labels);
+
+    struct CalApp(CalendarState);
+    impl App for CalApp {
+        type Model = Self;
+        type ViewState = ();
+        type Msg = ();
+        fn view(_: &Self) -> impl Scene {
+            layout(Key(1), Props::new(), |ui| {
+                calendar(
+                    ui,
+                    Key(2),
+                    CalendarState::default(),
+                    Length::Fill(1),
+                    160,
+                    Theme::LIGHT,
+                )
+            })
+        }
+        fn paint_model(
+            m: &Self,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(2) {
+                paint_calendar(m.0, props, canvas.state, canvas)?;
+            }
+            Ok(())
+        }
+        fn on_action(_: &Self, _: UiAction) -> Option<()> {
+            None
+        }
+        fn update(_: &mut Self, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+    let mut store = Box::new(Storage::new());
+    let s = AppSession::<CalApp>::new(
+        &mut store,
+        CalApp(cal),
+        app_fonts(),
+        Size::new(240, 200),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let header_texts: Vec<&str> = s
+        .engine()
+        .active_commands()
+        .as_slice()
+        .iter()
+        .filter_map(|cmd| {
+            if let PaintCmd::InlineText { bytes, len, .. } = cmd {
+                std::str::from_utf8(&bytes[..usize::from(*len)]).ok()
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(
+        header_texts.contains(&"Mar 2026"),
+        "expected localized 'Mar 2026', got {header_texts:?}"
+    );
+
+    // 2. DateOrder (Dmy: col 0=Day, col 1=Month, col 2=Year)
+    let mut dp = DatePickerState::new(CalendarDate::new(2026, 5, 19)).with_order(DateOrder::Dmy);
+    assert_eq!(dp.order(), DateOrder::Dmy);
+    dp.select_field(0);
+    assert!(dp.step_field(1));
+    assert_eq!(dp.date, CalendarDate::new(2026, 5, 20));
+    dp.select_field(2);
+    assert!(dp.step_field(1));
+    assert_eq!(dp.date, CalendarDate::new(2027, 5, 20));
+
+    struct DpApp(DatePickerState);
+    impl App for DpApp {
+        type Model = Self;
+        type ViewState = ();
+        type Msg = ();
+        fn view(m: &Self) -> impl Scene {
+            layout(Key(1), Props::new(), |ui| {
+                date_picker(ui, Key(2), m.0, Length::Fill(1), 120, Theme::LIGHT)
+            })
+        }
+        fn paint_model(
+            m: &Self,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(2) {
+                paint_date_picker(m.0, props, canvas.state, canvas)?;
+            }
+            Ok(())
+        }
+        fn on_action(_: &Self, _: UiAction) -> Option<()> {
+            None
+        }
+        fn update(_: &mut Self, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+    let mut dp_store = Box::new(Storage::new());
+    let dp_s = AppSession::<DpApp>::new(
+        &mut dp_store,
+        DpApp(dp),
+        app_fonts(),
+        Size::new(220, 140),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut year_x = None;
+    let mut day_x = None;
+    for cmd in dp_s.engine().active_commands().as_slice() {
+        if let PaintCmd::InlineText {
+            bytes, len, pos, ..
+        } = cmd
+        {
+            match &bytes[..usize::from(*len)] {
+                b"2027" => year_x = Some(pos.x),
+                b"20" => day_x = Some(pos.x),
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        day_x.unwrap() < year_x.unwrap(),
+        "Dmy must place Day ({day_x:?}) left of Year ({year_x:?})"
+    );
+
+    // 3. SoftKeyLabels mode labels
+    let custom_labels = SoftKeyLabels {
+        mode_pinyin: "拼音",
+        mode_t9: "九键",
+        mode_en: "英",
+        mode_num: "数",
+        mode_sym: "符",
+        ..SoftKeyLabels::DEFAULT
+    };
+    assert_eq!(custom_labels.mode_label(InputMode::ZhPinyin), "拼音");
+    assert_eq!(custom_labels.mode_label(InputMode::EnUpper), "英");
+    let ime = ImeState::new(InputMode::Numeric).with_labels(custom_labels);
+    assert_eq!(ime.mode_label(), "数");
+    assert_eq!(SoftKeyLabels::DEFAULT.mode_label(InputMode::EnUpper), "EN");
+
+    // 4. BottomSheet::with_relative_detents + view_responsive + NavigationDrawer + PullToRefresh
+    let mut sheet = BottomSheet::new([0, 0, 0], OverlayPolicy::Modal).with_relative_detents(
+        [0, 40, 80],
+        90,
+        260,
+    );
+    sheet.open_detent(1, InstantMs(0));
+    sheet.advance(InstantMs(2000));
+    struct SheetApp(BottomSheet<3>);
+    impl App for SheetApp {
+        type Model = Self;
+        type ViewState = ();
+        type Msg = ();
+        fn view(m: &Self) -> impl Scene {
+            layout(Key(1), Props::new(), |ui| {
+                form_row(
+                    ui,
+                    10,
+                    FormRowSpec::new(TextRef::Static("Baud"))
+                        .with_subtitle(TextRef::Static("Serial"))
+                        .auto_compact(),
+                    Theme::LIGHT,
+                    |r| r.label(Key(19), Props::new().text("115200")),
+                )?;
+                m.0.view_responsive(ui, [Key(20), Key(21), Key(22)], Theme::LIGHT, |s| {
+                    s.label(Key(23), Props::new().text("Sheet"))
+                })
+            })
+        }
+        fn on_action(_: &Self, _: UiAction) -> Option<()> {
+            None
+        }
+        fn update(_: &mut Self, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+    }
+    let mut sh_store = Box::new(Storage::new());
+    let sh_narrow = AppSession::<SheetApp>::new(
+        &mut sh_store,
+        SheetApp(sheet),
+        app_fonts(),
+        Size::new(200, 300),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    // 40% of 300 = 120px (within [90, 260]).
+    assert_eq!(
+        sh_narrow
+            .engine()
+            .active_tree()
+            .node_by_key(Key(21))
+            .unwrap()
+            .layout_rect
+            .h,
+        120
+    );
+    // FormRow auto_compact on 200px viewport omits subtitle (Key(15)) and places trailing row at Key(14).
+    assert!(
+        sh_narrow
+            .engine()
+            .active_tree()
+            .node_by_key(Key(15))
+            .is_none()
+    );
+
+    let mut sh_store_wide = Box::new(Storage::new());
+    let sh_wide = AppSession::<SheetApp>::new(
+        &mut sh_store_wide,
+        SheetApp(sheet),
+        app_fonts(),
+        Size::new(400, 300),
+        InstantMs(0),
+        false,
+    )
+    .unwrap();
+    assert!(
+        sh_wide
+            .engine()
+            .active_tree()
+            .node_by_key(Key(15))
+            .is_some()
+    );
+
+    let drawer_narrow = liuli_widgets::NavigationDrawer::for_viewport(240, &Theme::LIGHT);
+    let drawer_wide = liuli_widgets::NavigationDrawer::for_viewport(800, &Theme::LIGHT);
+    assert!(!drawer_narrow.is_wide(240));
+    assert!(drawer_wide.is_wide(800));
+    assert!(drawer_wide.drawer_w > drawer_narrow.drawer_w);
+
+    let ptr_compact = liuli_widgets::PullToRefresh::for_theme(&Theme::DARK);
+    let mut big_theme = Theme::DARK;
+    big_theme.density.control_height = 44;
+    big_theme.density.pad_y = 10;
+    let ptr_big = liuli_widgets::PullToRefresh::for_theme(&big_theme);
+    assert!(ptr_big.threshold_px() > ptr_compact.threshold_px());
+}

@@ -239,9 +239,9 @@ pub fn build(
                                             .fg(model.accent_fg(theme))
                                             .radius(8)
                                             .font(FontId::Body16)
-                                            .text(TextRef::Static(
-                                                TransitionKind::ALL[model.preset_index].name(),
-                                            )),
+                                            .text(TextRef::Static(crate::transition_name(
+                                                TransitionKind::ALL[model.preset_index],
+                                            ))),
                                     )?;
                                     model.preview.frame().apply(st, Key(475))
                                 },

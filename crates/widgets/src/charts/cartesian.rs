@@ -168,7 +168,7 @@ impl<'a> CartesianChart<'a> {
         self
     }
 
-    /// Use the current Small12 font slot's line height, also for hit testing.
+    /// Use the current caption font slot's line height (`axis.caption_font`), also for hit testing.
     pub fn geometry(&self, size: Size, line_height: u32, offset: u32) -> ChartGeometry {
         let w = size.width.min(i32::MAX as u32);
         let h = size.height.min(i32::MAX as u32);
@@ -386,7 +386,7 @@ impl<'a> CartesianChart<'a> {
                     Rect::new(0, ly, plot.x as u32 - 4, geo.line_height),
                     label,
                     props.fg,
-                    FontId::Small12,
+                    self.axis.caption_font,
                     TextAlign::End,
                     EllipsisMode::None,
                 )?;
@@ -419,8 +419,9 @@ impl<'a> CartesianChart<'a> {
             return Ok(());
         };
         let last = visible.next_back();
+        let caption_font = self.axis.caption_font;
         let label_rect = |canvas: &WidgetCanvas<'_>, (slot, label): (Rect, &str)| {
-            let measured = canvas.measure_line(FontId::Small12, label);
+            let measured = canvas.measure_line(caption_font, label);
             // A centered run may paint left of its advance (e.g. J) or beyond
             // its right edge. Reserve both bearings before checking neighbours.
             let side = (-i64::from(measured.ink.x))
@@ -441,7 +442,7 @@ impl<'a> CartesianChart<'a> {
                 r,
                 s,
                 props.fg,
-                FontId::Small12,
+                caption_font,
                 TextAlign::Center,
                 EllipsisMode::End,
             )
@@ -691,7 +692,8 @@ impl<'a> CartesianChart<'a> {
                 // and can outgrow the numeric formatter or an individual legend cell.
                 let mut buf = [0; 8];
                 let text = format_fixed_decimal(&mut buf, i32::from(*value), 0, "", "");
-                let width = |s: &str| canvas.measure_line(FontId::Small12, s).size.width;
+                let caption_font = self.axis.caption_font;
+                let width = |s: &str| canvas.measure_line(caption_font, s).size.width;
                 let value_w = width(text).min(label_width);
                 let spare = label_width - value_w;
                 let name_min = width(series.name).min(spare / 2);
@@ -706,7 +708,7 @@ impl<'a> CartesianChart<'a> {
                         Rect::new(x, 0, value_w + unit_w, geo.line_height),
                         reading,
                         props.fg,
-                        FontId::Small12,
+                        caption_font,
                         TextAlign::End,
                         EllipsisMode::End,
                     )?;
@@ -715,7 +717,7 @@ impl<'a> CartesianChart<'a> {
                         Rect::new(x, 0, value_w, geo.line_height),
                         text,
                         props.fg,
-                        FontId::Small12,
+                        caption_font,
                         TextAlign::Center,
                         EllipsisMode::End,
                     )?;
@@ -724,7 +726,7 @@ impl<'a> CartesianChart<'a> {
                             Rect::new((right - unit_w) as i32, 0, unit_w, geo.line_height),
                             self.axis.unit,
                             props.fg,
-                            FontId::Small12,
+                            caption_font,
                             TextAlign::Start,
                             EllipsisMode::End,
                         )?;
@@ -737,7 +739,7 @@ impl<'a> CartesianChart<'a> {
                     Rect::new(left as i32 + 6, 0, label_width, geo.line_height),
                     series.name,
                     props.fg,
-                    FontId::Small12,
+                    self.axis.caption_font,
                     TextAlign::Start,
                     EllipsisMode::End,
                 )?;

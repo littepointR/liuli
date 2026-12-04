@@ -783,7 +783,11 @@ fn build_header(
                         border_width: if mono_mode { 1 } else { 0 },
                         parts: theme.parts.resolve(liuli_widgets::WidgetClass::BUTTON),
                         font: if wide { model.font } else { FontId::Small12 },
-                        text: TextRef::Static(if wide { sys.name() } else { sys.short_name() }),
+                        text: TextRef::Static(if wide {
+                            crate::design_system_name(sys)
+                        } else {
+                            crate::design_system_short_name(sys)
+                        }),
                         checked: sel,
                         focusable: true,
                         clickable: true,
@@ -796,7 +800,7 @@ fn build_header(
                     Key(14),
                     Props::new()
                         .width(Length::Fill(1))
-                        .text(TextRef::Static(model.system.name()))
+                        .text(TextRef::Static(crate::design_system_name(model.system)))
                         .fg(on_hdr)
                         .font(model.font)
                         .text_align(TextAlign::Center),
@@ -1042,7 +1046,7 @@ fn build_side_rail(
                             WidgetPartStyle::ZERO
                         },
                         font: model.font,
-                        text: TextRef::Static(sys.name()),
+                        text: TextRef::Static(crate::design_system_name(sys)),
                         text_align: TextAlign::Start,
                         checked: sel,
                         focusable: true,
@@ -1098,7 +1102,7 @@ fn build_overview_page(
             card.label(
                 Key(58),
                 Props::new()
-                    .text(TextRef::Static(model.system.name()))
+                    .text(TextRef::Static(crate::design_system_name(model.system)))
                     .fg(theme.text)
                     .font(model.font),
             )?;
@@ -1492,7 +1496,7 @@ fn build_bottom_bar(
             row.label(
                 KEY_BOTTOM_STATUS,
                 Props::new()
-                    .text(TextRef::Static(model.system.name()))
+                    .text(TextRef::Static(crate::design_system_name(model.system)))
                     .fg(label_col)
                     .font(model.font),
             )

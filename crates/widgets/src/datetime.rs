@@ -9,7 +9,23 @@ use crate::wheel::{
     wheel_pos_parts,
 };
 
-const DATE_WHEEL_PARTS: WheelParts = WheelParts::weighted3([40, 30, 30], [20, 16, 16], 16);
+/// Locale column ordering for [`DatePickerState`] and [`paint_date_picker`].
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+pub enum DateOrder {
+    #[default]
+    Ymd,
+    Mdy,
+    Dmy,
+}
+
+#[inline]
+const fn date_wheel_parts(order: DateOrder) -> WheelParts {
+    match order {
+        DateOrder::Ymd => WheelParts::weighted3([40, 30, 30], [20, 16, 16], 16),
+        DateOrder::Mdy | DateOrder::Dmy => WheelParts::weighted3([30, 30, 40], [16, 16, 20], 16),
+    }
+}
+
 const DURATION_WHEEL_PARTS: WheelParts = WheelParts::equal(3, 14, 16);
 
 #[inline]
@@ -256,14 +272,15 @@ impl TimeOfDay {
     }
 }
 
-/// Interactive multi-column/inline date picker state (`Year`, `Month`, `Day`).
+/// Interactive multi-column/inline date picker state.
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub struct DatePickerState {
     pub date: CalendarDate,
     pub min: CalendarDate,
     pub max: CalendarDate,
-    /// `0 = Year`, `1 = Month`, `2 = Day`.
+    /// Visual column index (`0..=2`), mapped to Year/Month/Day via [`DateOrder`].
     pub active_field: u8,
+    order: DateOrder,
     pointer_active: bool,
     wheels: [ColWheel; 3],
     rev: u32,
@@ -283,9 +300,30 @@ impl DatePickerState {
             min: CalendarDate::new(2000, 1, 1),
             max: CalendarDate::new(2099, 12, 31),
             active_field: 0,
+            order: DateOrder::Ymd,
             pointer_active: false,
             wheels: [ColWheel::ZERO; 3],
             rev: 1,
+        }
+    }
+
+    #[inline]
+    pub const fn with_order(mut self, order: DateOrder) -> Self {
+        self.order = order;
+        self
+    }
+
+    #[inline]
+    pub const fn order(&self) -> DateOrder {
+        self.order
+    }
+
+    #[inline]
+    const fn field_at(order: DateOrder, col: u8) -> u8 {
+        match (order, col) {
+            (DateOrder::Ymd, 0) | (DateOrder::Mdy, 2) | (DateOrder::Dmy, 2) => 0,
+            (DateOrder::Ymd, 1) | (DateOrder::Mdy, 0) | (DateOrder::Dmy, 1) => 1,
+            _ => 2,
         }
     }
 
@@ -321,7 +359,13 @@ impl DatePickerState {
     }
 
     pub fn step_field(&mut self, delta: i32) -> bool {
-        let clamped = Self::compute_step(self.date, self.min, self.max, self.active_field, delta);
+        let clamped = Self::compute_step(
+            self.date,
+            self.min,
+            self.max,
+            Self::field_at(self.order, self.active_field),
+            delta,
+        );
         if clamped != self.date {
             self.date = clamped;
             self.rev = self.rev.wrapping_add(1).max(1);
@@ -376,10 +420,10 @@ impl DatePickerState {
     }
 
     pub fn on_pointer(&mut self, size: Size, event: PointerEvent) -> bool {
-        let (min, max) = (self.min, self.max);
+        let (min, max, order) = (self.min, self.max, self.order);
         let mut date = self.date;
         let changed = handle_multi_wheel_pointer(
-            DATE_WHEEL_PARTS,
+            date_wheel_parts(order),
             120,
             size,
             event,
@@ -388,7 +432,7 @@ impl DatePickerState {
             &mut self.wheels,
             &mut self.rev,
             |col, delta| {
-                let next = Self::compute_step(date, min, max, col, delta);
+                let next = Self::compute_step(date, min, max, Self::field_at(order, col), delta);
                 if next != date {
                     date = next;
                     true
@@ -411,7 +455,7 @@ impl DatePickerState {
 
     fn col_target_and_ring(&self, col: usize) -> (i32, u16, bool) {
         let w = self.wheels[col];
-        match col {
+        match Self::field_at(self.order, col as u8) {
             0 => (
                 i32::from(self.date.year) * 1000 + i32::from(w.sub_milli),
                 0,
@@ -519,8 +563,32 @@ pub fn paint_date_picker(
         if sz.width >= 8 && sz.height >= 8 {
             canvas.body_surface(Some(bg), Some(border), 1)?;
             if sz.width >= 20 && sz.height >= 12 {
-                let mut iso = [0u8; 10];
-                let s = state.date.format_iso(&mut iso);
+                let mut buf = [0u8; 10];
+                let mut pos = 0usize;
+                match state.order {
+                    DateOrder::Ymd => {
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.year), 4);
+                        push_bytes(&mut buf, &mut pos, b"-");
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.month), 2);
+                        push_bytes(&mut buf, &mut pos, b"-");
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.day), 2);
+                    }
+                    DateOrder::Mdy => {
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.month), 2);
+                        push_bytes(&mut buf, &mut pos, b"-");
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.day), 2);
+                        push_bytes(&mut buf, &mut pos, b"-");
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.year), 4);
+                    }
+                    DateOrder::Dmy => {
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.day), 2);
+                        push_bytes(&mut buf, &mut pos, b"-");
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.month), 2);
+                        push_bytes(&mut buf, &mut pos, b"-");
+                        push_u32_dec(&mut buf, &mut pos, u32::from(state.date.year), 4);
+                    }
+                }
+                let s = core::str::from_utf8(&buf[..pos]).unwrap_or("");
                 let lh = canvas.line_height(props.font()).min(sz.height);
                 let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
                 canvas.text_ellipsis(
@@ -541,7 +609,8 @@ pub fn paint_date_picker(
         if paint_state.editing { 2 } else { 1 },
     )?;
 
-    let part_map = PartMap::<6>::resolve(&DATE_WHEEL_PARTS, sz, false);
+    let parts = date_wheel_parts(state.order);
+    let part_map = PartMap::<6>::resolve(&parts, sz, false);
 
     if is_roller_picker(sz, 120) {
         let is_mono = canvas.is_monochrome();
@@ -572,22 +641,23 @@ pub fn paint_date_picker(
         let clipped = !inner_clip.is_empty() && canvas.push_clip(inner_clip);
         let mut res = Ok(());
 
-        for fid in 0..3u8 {
-            let col_r = part_map.rect(WheelParts::col(fid)).unwrap_or(Rect::ZERO);
+        for col in 0..3u8 {
+            let semantic = DatePickerState::field_at(state.order, col);
+            let col_r = part_map.rect(WheelParts::col(col)).unwrap_or(Rect::ZERO);
             let (cx, cw) = (col_r.x, col_r.w);
             if cx > 0 {
                 let _ = canvas.fill(Rect::new(cx, 4, 1, sz.height.saturating_sub(8)), border);
             }
-            let active = (paint_state.focused || paint_state.editing) && state.active_field == fid;
+            let active = (paint_state.focused || paint_state.editing) && state.active_field == col;
             if active && !is_mono {
                 let _ = canvas.fill(
                     Rect::new(cx + 3, mid_y + 1, cw.saturating_sub(6), 2),
                     contrast_text_on(props.accent, props.focus_color, bg),
                 );
             }
-            let (fallback, _, _) = state.col_target_and_ring(usize::from(fid));
+            let (fallback, _, _) = state.col_target_and_ring(usize::from(col));
             let pos_milli = if props.has_state_motion() {
-                canvas.custom_anim(fid).unwrap_or(fallback)
+                canvas.custom_anim(col).unwrap_or(fallback)
             } else {
                 fallback
             };
@@ -603,7 +673,7 @@ pub fn paint_date_picker(
                     wheel_fade_color(is_mono, props.fg, center_fg, dim, offset_px, row_hi);
                 let target_step = nearest + row_off;
                 let mut tmp = [0u8; 4];
-                let txt_opt = match fid {
+                let txt_opt = match semantic {
                     0 => {
                         if (i32::from(state.min.year)..=i32::from(state.max.year))
                             .contains(&target_step)
@@ -657,13 +727,14 @@ pub fn paint_date_picker(
         let mono = canvas.is_monochrome();
         let edge_pad = i32::from((props.radius / 3).max(2));
         let pill_r = props.radius.saturating_sub(2).clamp(2, 6);
-        for fid in 0..3u8 {
-            let col_r = part_map.rect(WheelParts::col(fid)).unwrap_or(Rect::ZERO);
+        for col in 0..3u8 {
+            let semantic = DatePickerState::field_at(state.order, col);
+            let col_r = part_map.rect(WheelParts::col(col)).unwrap_or(Rect::ZERO);
             let (cx, cw) = (col_r.x, col_r.w);
-            let active = (paint_state.focused || paint_state.editing) && state.active_field == fid;
+            let active = (paint_state.focused || paint_state.editing) && state.active_field == col;
             let fg = if active {
-                let pl = if fid == 0 { edge_pad } else { 2 };
-                let pr = if fid == 2 { edge_pad } else { 2 };
+                let pl = if col == 0 { edge_pad } else { 2 };
+                let pr = if col == 2 { edge_pad } else { 2 };
                 let fill_r = Rect::new(
                     cx + pl,
                     2,
@@ -679,7 +750,7 @@ pub fn paint_date_picker(
                 props.fg
             };
             let mut tmp = [0u8; 4];
-            let txt = match fid {
+            let txt = match semantic {
                 0 => format_2d(&mut tmp, u32::from(state.date.year), 4),
                 1 => format_2d(&mut tmp, u32::from(state.date.month), 2),
                 _ => format_2d(&mut tmp, u32::from(state.date.day), 2),
@@ -691,7 +762,7 @@ pub fn paint_date_picker(
                 props.font(),
                 TextAlign::Center,
             )?;
-            if fid < 2 {
+            if col < 2 {
                 canvas.fill(
                     Rect::new(cx + cw as i32 - 1, (sz.height / 2) as i32, 3, 1),
                     props.fg,
@@ -789,6 +860,44 @@ impl WidgetParts for CalendarParts {
     }
 }
 
+/// Header title order for [`CalendarLabels`] and [`paint_calendar`].
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+pub enum CalendarTitleOrder {
+    /// Numeric ISO `"YYYY-MM"` (or `"YYYY <Month>"` when `month_names` is supplied).
+    #[default]
+    IsoYearMonth,
+    MonthYear,
+    YearMonth,
+}
+
+/// Customizable month names and header title order for [`CalendarState`].
+#[derive(Clone, Copy, Eq, PartialEq, Debug, Default)]
+pub struct CalendarLabels<'a> {
+    pub month_names: Option<&'a [&'a str; 12]>,
+    pub title_order: CalendarTitleOrder,
+}
+
+impl CalendarLabels<'static> {
+    pub const DEFAULT: Self = Self {
+        month_names: None,
+        title_order: CalendarTitleOrder::IsoYearMonth,
+    };
+}
+
+impl<'a> CalendarLabels<'a> {
+    #[inline]
+    pub const fn with_month_names(mut self, month_names: &'a [&'a str; 12]) -> Self {
+        self.month_names = Some(month_names);
+        self
+    }
+
+    #[inline]
+    pub const fn with_title_order(mut self, title_order: CalendarTitleOrder) -> Self {
+        self.title_order = title_order;
+        self
+    }
+}
+
 /// Interactive month-grid calendar widget state.
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub struct CalendarState {
@@ -800,6 +909,7 @@ pub struct CalendarState {
     pub max: Option<CalendarDate>,
     pub monday_first: bool,
     pub weekday_labels: Option<[&'static str; 7]>,
+    pub labels: CalendarLabels<'static>,
     rtl: bool,
     pointer_active: bool,
     rev: u32,
@@ -823,10 +933,34 @@ impl CalendarState {
             max: None,
             monday_first: true,
             weekday_labels: None,
+            labels: CalendarLabels::DEFAULT,
             rtl: false,
             pointer_active: false,
             rev: 1,
         }
+    }
+
+    #[inline]
+    pub const fn with_labels(mut self, labels: CalendarLabels<'static>) -> Self {
+        self.labels = labels;
+        self
+    }
+
+    #[inline]
+    pub const fn with_month_names(mut self, names: &'static [&'static str; 12]) -> Self {
+        self.labels.month_names = Some(names);
+        self
+    }
+
+    #[inline]
+    pub const fn with_title_order(mut self, order: CalendarTitleOrder) -> Self {
+        self.labels.title_order = order;
+        self
+    }
+
+    #[inline]
+    pub const fn labels(&self) -> CalendarLabels<'static> {
+        self.labels
     }
 
     #[inline]
@@ -1060,7 +1194,40 @@ const COMPACT_CALENDAR_DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b111, 0b001, 0b111], // 9
 ];
 
-/// The text is a formatted day or YYYY-MM, at most seven ASCII characters.
+fn format_calendar_title<'a>(
+    year: u16,
+    month: u8,
+    labels: CalendarLabels<'_>,
+    buf: &'a mut [u8; 40],
+) -> &'a str {
+    let mut pos = 0usize;
+    let m_idx = usize::from(month.clamp(1, 12) - 1);
+    match (labels.title_order, labels.month_names) {
+        (CalendarTitleOrder::IsoYearMonth, None) | (CalendarTitleOrder::YearMonth, None) => {
+            push_u32_dec(buf, &mut pos, u32::from(year), 4);
+            push_bytes(buf, &mut pos, b"-");
+            push_u32_dec(buf, &mut pos, u32::from(month), 2);
+        }
+        (CalendarTitleOrder::MonthYear, None) => {
+            push_u32_dec(buf, &mut pos, u32::from(month), 2);
+            push_bytes(buf, &mut pos, b"-");
+            push_u32_dec(buf, &mut pos, u32::from(year), 4);
+        }
+        (CalendarTitleOrder::IsoYearMonth | CalendarTitleOrder::YearMonth, Some(names)) => {
+            push_u32_dec(buf, &mut pos, u32::from(year), 4);
+            push_bytes(buf, &mut pos, b" ");
+            push_bytes(buf, &mut pos, names[m_idx].as_bytes());
+        }
+        (CalendarTitleOrder::MonthYear, Some(names)) => {
+            push_bytes(buf, &mut pos, names[m_idx].as_bytes());
+            push_bytes(buf, &mut pos, b" ");
+            push_u32_dec(buf, &mut pos, u32::from(year), 4);
+        }
+    }
+    core::str::from_utf8(&buf[..pos]).unwrap_or("")
+}
+
+/// The text is a formatted day or calendar header title.
 fn paint_calendar_number(
     canvas: &mut WidgetCanvas<'_>,
     rect: Rect,
@@ -1081,6 +1248,21 @@ fn paint_calendar_number(
             fg,
             font,
             TextAlign::Center,
+        );
+    }
+    if text.is_empty()
+        || text.len() > 7
+        || !text.bytes().all(|ch| ch.is_ascii_digit() || ch == b'-')
+    {
+        let h = line_height.min(rect.h);
+        let y = rect.y + (rect.h.saturating_sub(h) / 2) as i32;
+        return canvas.text_ellipsis(
+            Rect::new(rect.x, y, rect.w, h),
+            text,
+            fg,
+            font,
+            TextAlign::Center,
+            EllipsisMode::End,
         );
     }
     let cols = text.len() * 4 - 1;
@@ -1132,12 +1314,13 @@ pub fn paint_calendar(
                 1,
             )?;
             if sz.width >= 20 && sz.height >= 12 {
-                let mut ym_buf = [0u8; 8];
-                let mut pos = 0usize;
-                push_u32_dec(&mut ym_buf, &mut pos, u32::from(state.view_year), 4);
-                push_bytes(&mut ym_buf, &mut pos, b"-");
-                push_u32_dec(&mut ym_buf, &mut pos, u32::from(state.view_month), 2);
-                let ym_str = core::str::from_utf8(&ym_buf[..pos]).unwrap_or("2026-01");
+                let mut ym_buf = [0u8; 40];
+                let ym_str = format_calendar_title(
+                    state.view_year,
+                    state.view_month,
+                    state.labels,
+                    &mut ym_buf,
+                );
                 let lh = canvas.line_height(props.font()).min(sz.height);
                 let ty = ((sz.height.saturating_sub(lh)) / 2) as i32;
                 canvas.text_ellipsis(
@@ -1186,15 +1369,11 @@ pub fn paint_calendar(
         props.fg,
     )?;
 
-    let mut ym_buf = [0u8; 8];
-    let mut pos = 0usize;
-    push_u32_dec(&mut ym_buf, &mut pos, u32::from(state.view_year), 4);
-    push_bytes(&mut ym_buf, &mut pos, b"-");
-    push_u32_dec(&mut ym_buf, &mut pos, u32::from(state.view_month), 2);
-    let ym_str = core::str::from_utf8(&ym_buf[..pos]).unwrap_or("2026-01");
+    let mut ym_buf = [0u8; 40];
+    let ym_str =
+        format_calendar_title(state.view_year, state.view_month, state.labels, &mut ym_buf);
     let font = props.font();
     let lh = canvas.line_height(font);
-    let small_lh = canvas.line_height(FontId::Small12);
     paint_calendar_number(
         canvas,
         parts.rect(CalendarParts::HEADER).unwrap_or(Rect::ZERO),
@@ -1228,7 +1407,7 @@ pub fn paint_calendar(
         mix_rgb565(bg, props.fg, 170)
     };
     if weekday_h > 0 {
-        let wty = weekday_rect.y + ((weekday_h.saturating_sub(small_lh)) / 2) as i32;
+        let wty = weekday_rect.y + ((weekday_h.saturating_sub(lh)) / 2) as i32;
         for (c, &lbl) in hdrs.iter().enumerate() {
             let vis_c = if rtl { 6 - c } else { c };
             canvas.text(
@@ -1236,11 +1415,11 @@ pub fn paint_calendar(
                     left_pad + (vis_c as i32) * (cell_w as i32),
                     wty,
                     cell_w,
-                    small_lh.min(weekday_h),
+                    lh.min(weekday_h),
                 ),
                 lbl,
                 mut_col,
-                FontId::Small12,
+                font,
                 TextAlign::Center,
             )?;
         }

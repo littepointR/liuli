@@ -73,7 +73,7 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `DatePickerState` / `date_picker` / `paint_date_picker` | 响应式年月日滚筒或内联选择 | `with_range` 设定起止年界；滚筒态支持分列跟手拖拽与回弹吸附 |
+| `DatePickerState` / `DateOrder` / `date_picker` / `paint_date_picker` | 响应式年月日滚筒或内联选择 | `with_range` 设定起止年界，`with_order` 支持 `Ymd`/`Mdy`/`Dmy` 本地化列序与宽度 |
 | `TimePickerState` / `time_picker` / `paint_time_picker` | `12h` / `24h` 及可选秒位钟表 | 支持分列竖向拖拽、邻行点拨、旋钮 `.on_action` 与 `.on_pointer` |
 | `DurationPickerState` / `duration_picker` / `duration_picker_sized` / `paint_duration_picker` | 计时长度限定选择 | 始终钳位在 `0..=max_seconds`；`duration_picker_sized` 可显式指定滚筒高度 |
 | `WeekdayRepeatState` / `weekday_repeat` / `paint_weekday_repeat` | 星期循环周期位图 | 支持单点切换与横向滑动连选，含 `NONE` / `WEEKDAYS` / `WEEKENDS` / `EVERY_DAY` |

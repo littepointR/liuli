@@ -90,26 +90,6 @@ impl TransitionKind {
         Self::Bounce,
         Self::Flip,
     ];
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::SlideLeft => "Slide left",
-            Self::SlideRight => "Slide right",
-            Self::SlideUp => "Slide up",
-            Self::SlideDown => "Slide down",
-            Self::Fade => "Fade",
-            Self::FloatUp => "Float up",
-            Self::FloatDown => "Float down",
-            Self::FloatLeft => "Float left",
-            Self::FloatRight => "Float right",
-            Self::ZoomIn => "Zoom in",
-            Self::ZoomOut => "Zoom out",
-            Self::Pop => "Pop",
-            Self::Pulse => "Pulse",
-            Self::Shake => "Shake",
-            Self::Bounce => "Bounce",
-            Self::Flip => "Flip",
-        }
-    }
     pub fn frame(self, progress: i16) -> TransitionFrame {
         let p = i32::from(progress);
         let rem = (1000 - p).clamp(-32767, 32767) as i16;

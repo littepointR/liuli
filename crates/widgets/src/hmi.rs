@@ -12,6 +12,7 @@ pub struct FormRowSpec<'a> {
     pub error: Option<TextRef>,
     pub value_text: Option<&'a str>,
     pub compact: bool,
+    pub compact_below_px: Option<u16>,
 }
 
 impl<'a> FormRowSpec<'a> {
@@ -24,6 +25,7 @@ impl<'a> FormRowSpec<'a> {
             error: None,
             value_text: None,
             compact: false,
+            compact_below_px: None,
         }
     }
 
@@ -54,6 +56,20 @@ impl<'a> FormRowSpec<'a> {
     #[inline]
     pub const fn with_compact(mut self, compact: bool) -> Self {
         self.compact = compact;
+        self
+    }
+
+    /// Automatically switch to compact stacked layout when `ui.viewport_size().width` is below `width_px`.
+    #[inline]
+    pub const fn with_compact_below(mut self, width_px: u16) -> Self {
+        self.compact_below_px = Some(width_px);
+        self
+    }
+
+    /// Automatically switch to compact stacked layout on narrow viewports (`< 260 px`).
+    #[inline]
+    pub const fn auto_compact(mut self) -> Self {
+        self.compact_below_px = Some(260);
         self
     }
 }
@@ -88,8 +104,13 @@ pub fn form_row(
         .radius(theme.shape.radius_md)
         .align_cross(Align::Stretch);
 
+    let vp_w = ui.viewport_size().width;
+    let compact = spec.compact
+        || spec
+            .compact_below_px
+            .is_some_and(|bp| vp_w > 0 && vp_w < u32::from(bp));
     ui.container(Key(base_key), NodeKind::Column, root_props, |col| {
-        if spec.compact {
+        if compact {
             col.row(
                 Key(base_key + 1),
                 NodeProps::new()
@@ -955,6 +976,8 @@ pub fn paint_wizard_steps(
             .map_or(0, |r| r.x + (r.w as i32) / 2)
     };
 
+    let caption_font = props.font();
+    let caption_lh = canvas.line_height(caption_font).max(12);
     for i in 0..count {
         let slot_rect = parts
             .rect(WizardStepParts::step(i as u8))
@@ -1016,25 +1039,32 @@ pub fn paint_wizard_steps(
         } else if !compact || !mono {
             let d = [b'1' + (i as u8)];
             let ds = core::str::from_utf8(&d).unwrap_or("1");
+            let num_box = caption_lh.min(u32::from(node_r) * 2);
+            let half = (num_box / 2) as i32;
             canvas.text(
-                Rect::new(cx - 6, cy - 6, 12, 12),
+                Rect::new(cx - half, cy - half, num_box, num_box),
                 ds,
                 inner_fg,
-                FontId::Small12,
+                caption_font,
                 TextAlign::Center,
             )?;
         }
 
         if !compact && sz.height >= 34 {
             canvas.text(
-                Rect::new(slot_rect.x, cy + i32::from(node_r) + 2, slot_rect.w, 14),
+                Rect::new(
+                    slot_rect.x,
+                    cy + i32::from(node_r) + 2,
+                    slot_rect.w,
+                    caption_lh.max(14),
+                ),
                 steps[i],
                 if is_cur || mono {
                     props.fg
                 } else {
                     mix_rgb565(bg, props.fg, 165)
                 },
-                FontId::Small12,
+                caption_font,
                 TextAlign::Center,
             )?;
         }
@@ -1313,7 +1343,7 @@ pub fn softkey_bar<L: Copy + Into<TextRef>>(
                             .fg(fg)
                             .border(theme.border, 1)
                             .radius(theme.shape.radius_sm)
-                            .font(FontId::Small12)
+                            .font(theme.typography.caption)
                             .text_align(TextAlign::Center)
                             .text(lbl.into())
                             .checked(active)

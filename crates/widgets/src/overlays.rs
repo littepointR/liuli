@@ -242,6 +242,7 @@ pub struct BottomSheet<const DETENTS: usize> {
     pub spring: SpringDetents<DETENTS>,
     pub max_width: u16,
     detent_permille: Option<[u16; DETENTS]>,
+    relative_bounds: Option<(u16, u16)>,
     viewport_h: u16,
     backdrop_min_scale_permille: u16,
     drag_start_h: i32,
@@ -267,6 +268,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             spring: SpringDetents::new(detents, 0),
             max_width: 520,
             detent_permille: None,
+            relative_bounds: None,
             viewport_h: 0,
             backdrop_min_scale_permille: 1000,
             drag_start_h: 0,
@@ -289,6 +291,27 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         while i < DETENTS {
             out[i] = ((i64::from(permille[i]) * vh + 500) / 1000) as i32;
             i += 1;
+        }
+        out
+    }
+
+    #[inline]
+    fn compute_detents(
+        permille: [u16; DETENTS],
+        bounds: Option<(u16, u16)>,
+        viewport_height: u16,
+    ) -> [i32; DETENTS] {
+        let mut out = Self::scale_permille_detents(permille, viewport_height);
+        if let Some((min_px, max_px)) = bounds {
+            let lo = i32::from(min_px);
+            let hi = i32::from(max_px.max(min_px));
+            let mut i = 0usize;
+            while i < DETENTS {
+                if permille[i] > 0 {
+                    out[i] = out[i].clamp(lo, hi);
+                }
+                i += 1;
+            }
         }
         out
     }
@@ -372,7 +395,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         }
         self.viewport_h = viewport_height;
         let active = self.spring.active_detent();
-        let detents = Self::scale_permille_detents(permille, viewport_height);
+        let detents = Self::compute_detents(permille, self.relative_bounds, viewport_height);
         self.spring.set_detents(detents);
         if self.reduced {
             self.spring.snap_to(active, now);
@@ -684,6 +707,36 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         )
     }
 
+    /// Responsive wrapper around [`BottomSheet::view`] deriving viewport width from `ui.viewport_size()`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn view_responsive<F>(
+        &self,
+        ui: &mut Children<'_, '_>,
+        keys: [Key; 3], // [overlay_key, panel_key, handle_key]
+        theme: impl core::borrow::Borrow<Theme>,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    {
+        self.view(ui, keys, 0, theme, f)
+    }
+
+    /// Single-base-key responsive wrapper around [`BottomSheet::view_responsive`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn view_responsive_with_base<F>(
+        &self,
+        ui: &mut Children<'_, '_>,
+        base: Key,
+        theme: impl core::borrow::Borrow<Theme>,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
+    {
+        self.view(ui, [base, base.sub(1), base.sub(2)], 0, theme, f)
+    }
+
     /// Mount the sheet inside an overlay whose width adapts to narrow (`240px`) and wide (`800px`) screens.
     #[allow(clippy::too_many_arguments)]
     pub fn view<F>(
@@ -708,25 +761,45 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
         } else {
             vp.width.min(u32::from(u16::MAX)) as u16
         };
+        let eff_vh = vp.height.min(u32::from(u16::MAX)) as u16;
         let vp_h_cap = if vp.height > 12 {
             vp.height.saturating_sub(6).min(u32::from(u16::MAX)) as u16
         } else {
             u16::MAX
         };
-        let raw_h = self.current_height().min(vp_h_cap);
+        let resolved_detents = self
+            .detent_permille
+            .filter(|_| eff_vh > 0 && eff_vh != self.viewport_h)
+            .map(|permille| Self::compute_detents(permille, self.relative_bounds, eff_vh));
+        let raw_h = if let Some(detents) = resolved_detents
+            && !self.dragging
+            && !self.spring.is_settling()
+        {
+            (detents[self.spring.active_detent()].max(0) as u16).min(vp_h_cap)
+        } else {
+            self.current_height().min(vp_h_cap)
+        };
         let micro = theme.density.control_height <= 18 || eff_vw <= 156;
         let pad_floor = u16::from(theme.density.card_pad)
             .saturating_mul(2)
             .saturating_add(if micro { 12 } else { 24 })
             .min(vp_h_cap);
-        let ref_h = self
-            .spring
-            .detents()
-            .get(1)
-            .copied()
-            .filter(|&d| d > 0)
-            .unwrap_or_else(|| self.max_detent().max(1))
-            .min(i32::from(vp_h_cap));
+        let ref_h = if let Some(detents) = resolved_detents {
+            detents
+                .get(1)
+                .copied()
+                .filter(|&d| d > 0)
+                .unwrap_or_else(|| detents.iter().copied().max().unwrap_or(1).max(1))
+                .min(i32::from(vp_h_cap))
+        } else {
+            self.spring
+                .detents()
+                .get(1)
+                .copied()
+                .filter(|&d| d > 0)
+                .unwrap_or_else(|| self.max_detent().max(1))
+                .min(i32::from(vp_h_cap))
+        };
         // Keep a comfortable minimum card height so inner labels/buttons are never crushed while sliding off-screen.
         let min_h = ((ref_h * 3) / 5)
             .clamp(i32::from(pad_floor), ref_h.max(i32::from(pad_floor)))
@@ -836,6 +909,28 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             }
             Ok(())
         })
+    }
+}
+
+impl BottomSheet<3> {
+    /// Configure relative detent percentages (`pct[i]` in `0..=100`) with non-zero detents
+    /// clamped to `[min_px, max_px]`, resolved automatically from `ui.viewport_size().height`.
+    #[inline]
+    pub fn with_relative_detents(mut self, pct: [u8; 3], min_px: u16, max_px: u16) -> Self {
+        let permille = [
+            u16::from(pct[0].min(100)) * 10,
+            u16::from(pct[1].min(100)) * 10,
+            u16::from(pct[2].min(100)) * 10,
+        ];
+        let lo = min_px;
+        let hi = max_px.max(lo);
+        self.detent_permille = Some(permille);
+        self.relative_bounds = Some((lo, hi));
+        if self.viewport_h > 0 {
+            let detents = Self::compute_detents(permille, self.relative_bounds, self.viewport_h);
+            self.spring.set_detents(detents);
+        }
+        self
     }
 }
 
@@ -969,6 +1064,31 @@ impl NavigationDrawer {
             moved: false,
             reduced: false,
         }
+    }
+
+    /// Compute a responsive drawer width for `viewport_width` and `theme.density`.
+    #[inline]
+    pub fn responsive_width(viewport_width: u16, theme: &Theme) -> u16 {
+        let vw = viewport_width.max(64);
+        let scrim_margin = (vw / 5).clamp(16, 48);
+        let max_modal_w = vw.saturating_sub(scrim_margin).max(48);
+        let base = match crate::ViewportClass::from_size(Size::new(u32::from(vw), u32::from(vw))) {
+            crate::ViewportClass::Micro => vw.saturating_sub(24).clamp(72, 112),
+            crate::ViewportClass::Compact => (vw * 3 / 4).clamp(140, 210),
+            crate::ViewportClass::Regular => (vw / 2).clamp(180, 240),
+            crate::ViewportClass::Wide => 240u16
+                .saturating_add(u16::from(theme.density.pad_x) * 2)
+                .min(280),
+        };
+        base.min(max_modal_w).max(48)
+    }
+
+    /// Construct a responsive navigation drawer sized for `viewport_width` and `theme`.
+    #[inline]
+    pub fn for_viewport(viewport_width: u16, theme: &Theme) -> Self {
+        let w = Self::responsive_width(viewport_width, theme);
+        let breakpoint_w = 480u16.max(w.saturating_add(160));
+        Self::new(w, breakpoint_w)
     }
 
     #[inline]

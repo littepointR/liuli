@@ -55,9 +55,10 @@ pub use canvas_ext::{
 pub use charts::{
     CartesianChart, ChartAxisSpec, ChartCursor, ChartGeometry, ChartKind, ChartNavigation,
     ChartReading, DonutSlice, HBarItem, TelemetryInteraction, ThresholdBand, WaveformBuffer,
-    chart_index_from_x, paint_area_chart, paint_donut_chart, paint_horizontal_bar_chart,
-    paint_segmented_arc_gauge, paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart,
-    paint_vu_meter, paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
+    chart_index_from_x, paint_area_chart, paint_donut_chart, paint_donut_chart_with_font,
+    paint_horizontal_bar_chart, paint_horizontal_bar_chart_with_font, paint_segmented_arc_gauge,
+    paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart, paint_vu_meter,
+    paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
 };
 pub use control::{Control, InputDispatch, PaintDispatch, WidgetControl};
 pub use controls::{
@@ -73,10 +74,11 @@ pub use data::{
     paint_rich_text, paint_rich_text_with, paint_spinner, rich_text, rich_text_with_input, spinner,
 };
 pub use datetime::{
-    CalendarDate, CalendarParts, CalendarState, DatePickerState, DurationPickerState, TimeOfDay,
-    TimePickerState, WeekdayRepeat, WeekdayRepeatState, calendar, date_picker, duration_picker,
-    duration_picker_sized, paint_calendar, paint_date_picker, paint_duration_picker,
-    paint_time_picker, paint_weekday_repeat, time_picker, weekday_repeat,
+    CalendarDate, CalendarLabels, CalendarParts, CalendarState, CalendarTitleOrder, DateOrder,
+    DatePickerState, DurationPickerState, TimeOfDay, TimePickerState, WeekdayRepeat,
+    WeekdayRepeatState, calendar, date_picker, duration_picker, duration_picker_sized,
+    paint_calendar, paint_date_picker, paint_duration_picker, paint_time_picker,
+    paint_weekday_repeat, time_picker, weekday_repeat,
 };
 pub use hmi::{
     BannerKind, FormRowSpec, TreeNodeSpec, WizardStepParts, accordion_header, banner,
@@ -103,8 +105,9 @@ pub use marquee::{Marquee, MarqueeMode, marquee_label, paint_marquee_label};
 pub use numeric::{
     HexInputState, Ipv4InputState, PinInputState, RangeSliderState, SpinBoxState,
     color_temp_slider, format_fixed_decimal, hex_input, ipv4_input, paint_color_temp_slider,
-    paint_hex_input, paint_ipv4_input, paint_pin_input, paint_range_slider, paint_spin_box,
-    pin_input, pin_input_sized, range_slider, spin_box,
+    paint_color_temp_slider_with_caption, paint_hex_input, paint_ipv4_input, paint_pin_input,
+    paint_pin_input_with_caption, paint_range_slider, paint_spin_box, pin_input, pin_input_sized,
+    range_slider, spin_box,
 };
 #[cfg(all(feature = "interactive-overlays", feature = "surfaces"))]
 pub use overlays::apply_modal_backdrop_scale;
@@ -935,23 +938,28 @@ fn dialog_panel_layout(ui_vw: u16, theme: &Theme) -> (bool, u32, u16) {
     let micro = theme.density.control_height <= 18 || (ui_vw > 0 && ui_vw <= 156);
     let large_font = font_min_line_height(theme.typography.body) >= 22
         || theme.typography.title == FontId::Display28;
-    let max_dialog_w = if ui_vw > 0 {
-        ui_vw
-            .saturating_sub(if micro { 12 } else { 24 })
-            .max(56.min(ui_vw))
-    } else if micro {
-        112
-    } else if large_font {
-        296
-    } else {
-        204
-    };
+    let margin = if micro { 12 } else { 24 };
     let cap = if micro {
-        112u16
+        if ui_vw > 0 {
+            ui_vw.saturating_sub(margin).min((ui_vw * 7 / 8).max(56))
+        } else {
+            u16::from(theme.density.control_height)
+                .saturating_mul(6)
+                .clamp(84, 112)
+        }
     } else if large_font && ui_vw >= 260 {
         320u16
+    } else if ui_vw > 0 {
+        (ui_vw * 2 / 5).clamp(204, 320)
     } else {
-        204u16
+        u16::from(font_min_line_height(theme.typography.body))
+            .saturating_mul(12)
+            .clamp(180, 296)
+    };
+    let max_dialog_w = if ui_vw > 0 {
+        ui_vw.saturating_sub(margin).max(56.min(ui_vw))
+    } else {
+        cap
     };
     let dialog_w = u32::from(cap.min(max_dialog_w));
     let pad = if micro {

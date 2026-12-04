@@ -40,30 +40,6 @@ impl DesignSystem {
     ];
 
     #[inline]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Md1 => "Material 1",
-            Self::Md2 => "Material 2",
-            Self::Md3 => "Material 3",
-            Self::Ios => "iOS",
-            Self::Fluent => "Fluent",
-            Self::Mono => "Monochrome",
-        }
-    }
-
-    #[inline]
-    pub const fn short_name(self) -> &'static str {
-        match self {
-            Self::Md1 => "MD1",
-            Self::Md2 => "MD2",
-            Self::Md3 => "MD3",
-            Self::Ios => "iOS",
-            Self::Fluent => "Fluent",
-            Self::Mono => "Mono",
-        }
-    }
-
-    #[inline]
     pub const fn next(self) -> Self {
         match self {
             Self::Md1 => Self::Md2,
@@ -108,14 +84,6 @@ impl ThemeVariant {
         match self {
             Self::Light => Self::Dark,
             Self::Dark => Self::Light,
-        }
-    }
-
-    #[inline]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
         }
     }
 }

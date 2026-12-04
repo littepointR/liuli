@@ -191,7 +191,10 @@ pub(super) fn page(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
 
     // Granular Theme & Effect capability controls (below fold inside ScrollY).
     ui.caption(Key(312), TextRef::Static("Sleeve finish"))?;
-    let preset_lbl = ui.text_fmt(format_args!("Preset   /   {}", m.preset.name()))?;
+    let preset_lbl = ui.text_fmt(format_args!(
+        "Preset   /   {}",
+        crate::theme_preset_name(m.preset)
+    ))?;
     ui.button_props(Key(313), t.button(ButtonVariant::Surface).text(preset_lbl))?;
     let shape_lbl = ui.text_fmt(format_args!("Shape   /   {}", m.shape_name()))?;
     ui.button_props(Key(314), t.button(ButtonVariant::Surface).text(shape_lbl))?;
