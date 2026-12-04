@@ -33,17 +33,18 @@ python tools/build-ui.py --app apps/settings/Cargo.toml --plan-only --offline
 
 ```rust
 use liuli::prelude::*;
-use liuli_render::dma::AlignedBand;
+use liuli::render::dma::AlignedBand;
 
 static mut UI_STORAGE: Storage = Storage::ZERO;
 static mut BAND_A: AlignedBand<{ 320 * 8 }> = AlignedBand::zeroed();
 
+let now = clock.sample(read_hw_counter());
 let mut engine = Engine::<'static, 'static, MyApp, FontSet<'static>>::new_in_place_with_fonts(
     unsafe { &mut *core::ptr::addr_of_mut!(UI_STORAGE) },
     MyModel::default(),
     app_fonts(),
     Rect::new(0, 0, 320, 240),
-    clock.now(),
+    now,
 ).expect("scene fits in static capacity");
 ```
 
@@ -52,8 +53,10 @@ let mut engine = Engine::<'static, 'static, MyApp, FontSet<'static>>::new_in_pla
 :::tabs
 @tab 同步低功耗主循环
 ```rust
+use liuli::core::input::TouchSample;
+
 loop {
-    let now = clock.now();
+    let now = clock.sample(read_hw_counter());
     let cutoff = now.0 as u32;
     while let Some((t, sample)) = input_queue.pop_due(cutoff) {
         let time = InstantMs(now.0.saturating_sub(u64::from(cutoff.wrapping_sub(t))));
@@ -64,7 +67,7 @@ loop {
     let _ = engine.tick(now);
     let _ = engine.present(&mut display, &mut BAND_A.0);
 
-    match engine.wakeup(clock.now()) {
+    match engine.wakeup(clock.sample(read_hw_counter())) {
         NextWakeup::Now => {}
         NextWakeup::At(t) => wait_for_interrupt_or_deadline(t),
         NextWakeup::OnEvent => wait_for_interrupt_until_event(),
@@ -73,7 +76,7 @@ loop {
 ```
 @tab 显示输出接口实现
 ```rust
-use liuli_render::DisplaySink;
+use liuli::render::DisplaySink;
 impl DisplaySink for MyDisplay {
     type Error = ();
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), ()> {

@@ -63,9 +63,32 @@ match engine.try_dispatch(input, now, dma.is_active()) {
 ```
 @tab 休眠唤醒与热替换字库
 ```rust
-engine.invalidate_screen();       // 熄屏唤醒或外部修改显存后标记全屏重绘
-let _ = engine.reemit_commands(); // 不重建业务树，仅重放绘制命令
+let _ = engine.invalidate_screen(); // 熄屏唤醒或外部修改显存后标记全屏重绘
+let _ = engine.reemit_commands();   // 不重建业务树，仅重放绘制命令
 let _ = engine.reload_fonts(new_fonts, now);
+```
+@tab 字段路由局部提交 (output-routing)
+```rust
+output_sources! {
+    struct Input for DeviceModel {
+        Brightness: i16 => brightness,
+        Light: bool => light,
+    }
+}
+
+impl App for Device {
+    type Model = DeviceModel;
+    type ViewState = bool;
+    type Msg = Message;
+    const OUTPUT_VIEW: Option<OutputView<Self::Model, Self::ViewState>> = Some(
+        OutputView::tracked(
+            layout_inputs!([light = Input::Light.source()], light),
+            Input::read,
+            controls,
+        ),
+    );
+    // update 中调用 Input::Brightness.set(model, v) 返回 Change::Sources(mask)
+}
 ```
 :::
 
@@ -77,5 +100,7 @@ let _ = engine.reload_fonts(new_fonts, now);
 |---|---|---|
 | `Engine::wakeup(now)` | 返回 `Now` / `At(InstantMs)` / `OnEvent` | 主循环睡眠决策，综合动画、连发与业务截止时间 |
 | `try_model_mut()` / `try_with_model()` | 仅在无活跃 DMA 时开放模型修改 | 主循环事件之外的安全属性变更 |
-| `Storage.clock` / `ClockTracker` | 严格校验单调时间 | 配合 `MonotonicClock32` 处理 32 位硬件定时器回绕 |
-| `ActiveDma` / `timer_pending_after_dma` | DMA 传输占用锁与补偿标记 | 防止高并发帧刷新下出现并发踩踏 |
+| `MonotonicClock32` | 严格校验单调时间与 32 位定时回绕 | 硬件计数器采样的唯一时间基准 |
+| `TransactionError::Busy` / `Engine::poll_dma` | DMA 传输占用退让与双缓冲轮询 | 防止高并发帧刷新下出现并发踩踏 |
+| `App::OUTPUT_VIEW` / `output_sources!` / `output_pages!` / `Change::Sources` | 字段订阅、多页共享槽位与局部属性提交 | 启用 `output-routing` 时跳过无关整页建树与绘制 |
+| `Engine::build_failure()` / `commit_view()` | 查询容量溢出页与控件键并重试提交 | 事务失败保留上一帧后由应用收缩模型重试 |

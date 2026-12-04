@@ -11,10 +11,10 @@
 ## 实测资源占用对比
 
 <div class="info-card">
-  <div class="bar-stat"><div class="bar-top"><span>极简 2 节点裁剪 (Flash / .bss)</span><b>97,192 B / 3,024 B · .data = 0 B</b></div><div class="bar-track"><div class="bar-fill celadon" style="width:49%"></div></div></div>
-  <div class="bar-stat"><div class="bar-top"><span>默认 64 节点全功能 (Flash / .bss)</span><b>148,772 B / 67,976 B · .data = 0 B</b></div><div class="bar-track"><div class="bar-fill amber" style="width:75%"></div></div></div>
-  <div class="bar-stat"><div class="bar-top"><span>图层与混合缓冲 (Flash / .bss)</span><b>182,812 B / 72,348 B · .data = 0 B</b></div><div class="bar-track"><div class="bar-fill amber" style="width:92%"></div></div></div>
-  <div class="bar-stat"><div class="bar-top"><span>复杂排版与多点手势 (Flash / .bss)</span><b>186,732 B / 72,348 B · .data = 0 B</b></div><div class="bar-track"><div class="bar-fill amber" style="width:95%"></div></div></div>
+  <div class="bar-stat"><div class="bar-top"><span>极简 2 节点裁剪 (Flash / .bss)</span><b>98,744 B / 3,024 B · .data = 0 B</b></div><div class="bar-track"><div class="bar-fill celadon" style="width:49%"></div></div></div>
+  <div class="bar-stat"><div class="bar-top"><span>默认 64 节点全功能 (Flash / .bss)</span><b>152,260 B / 67,976 B · .data = 0 B</b></div><div class="bar-track"><div class="bar-fill amber" style="width:75%"></div></div></div>
+  <div class="bar-stat"><div class="bar-top"><span>图层与混合缓冲 (Flash / .bss)</span><b>179,508 B / 72,348 B · .data = 0 B</b></div><div class="bar-track"><div class="bar-fill amber" style="width:92%"></div></div></div>
+  <div class="bar-stat"><div class="bar-top"><span>复杂排版与多点手势 (Flash / .bss)</span><b>183,564 B / 72,348 B · .data = 0 B</b></div><div class="bar-track"><div class="bar-fill amber" style="width:95%"></div></div></div>
 </div>
 
 - 主流微控制器实板测量下，整帧连续操作中位耗时九毫秒，弹窗整帧七十四毫秒（其中总线发送十六毫秒），单指令向量混合加速近八倍。
@@ -35,13 +35,14 @@
 | `BuildError::InvalidRange` | `min > max`、`step <= 0` 或表键区间溢出 | 校对闭区间参数与按键基址步距 |
 | `BuildError::Sparklines` / `Effects` / `PartStyles` / `LayerPixels` / `MotionCurves` / `LayoutExtras` / `PathEdges` | 对应辅助特性池容量预算不足 | 运行 `--plan-aux` 估算并调大 `[env]` 配置 |
 | `BuildError::UnsupportedEffect` | 使用了高级特效但未打开 `layers` / `surfaces` | 核对 `Cargo.toml` 特性列表 |
-| `BuildError::UnmatchedEnd` / `UnclosedContainer` / `NoRoot` / `MultipleRoots` | 树界标未闭合或缺失唯一根节点 | 统一使用 `ui.column/row` 闭包接口构建 |
-| `LayoutError::InvalidScrollFill` | 滚轴方向子元素设置了自适应撑满 `Length::Fill(1)` | 滚动主轴子项尺寸改用固定 `Px` 或自适应 `Content` |
+| `BuildError::UnmatchedEnd` / `UnclosedContainer` / `NoRoot` / `MultipleRoots` / `GenerationExhausted` / `InvalidKind` / `InvalidScrollFill` | 树界标未闭合、无效节点种类或代际耗尽 | 统一使用 `ui.column/row` 闭包接口并规范容器填写 |
+| `BuildError::ViewportRequired` / `FontsRequired` / `TextBudgetRequired` | 容量规划器探测到视口、字体行高或动态文本预算未声明 | 改用 `capacity_full_for` / `capacity_full_with_fonts` 或 `with_text_budget` |
+| `BuildError::Layout(LayoutError)` / `LayoutError::InvalidScrollFill` | 滚轴方向子元素设置了自适应撑满 `Length::Fill(1)` | 滚动主轴子项尺寸改用固定 `Px` 或自适应 `Content` |
 | `LayoutError::UnstableViewport` | 父节点随子项弹性扩张又作为固定测量锚点 | 父容器改为明确 `Fill(1)` 或固定像素值 |
 | `LayoutError::EmptyTree` | 候选树中没有任何可布局节点 | 检查根组件声明路径 |
-| `TransactionError::WentBackwards` | 新传入时间戳倒流小于 `last_now` | 接入 `MonotonicClock32` 处理 32 位定时回绕 |
-| `TransactionError::Busy(ev)` | 后台 DMA 正在占线读取命令区 | 待空闲后重新投递返回给调用方的事件 `ev` |
+| `TransactionError::WentBackwards` / `TimeError` | 新传入时间戳倒流小于 `last_now` | 接入 `MonotonicClock32` 处理 32 位定时回绕 |
+| `TransactionError::Busy(ev)` / `DispatchError` | 后台 DMA 占线读取命令区或分发/事务异常 | 待空闲后重新投递返回给调用方的事件 `ev` |
 | `PresentError::NoDamage` | 画面无像素改变而跳过刷屏 | 属正常省流提示，直接按成功处理 |
-| `PresentError::DmaBusy` / `DmaFaulted` | 异步通道忙碌或总线故障 | 故障时等待外设停止并执行 `recover_from_fault` + `invalidate_screen()` |
+| `PresentError::DmaBusy` / `DmaFaulted` / `Target(E)` | 异步通道忙碌、总线故障或底层 `DisplaySink` 报错 `E` | 故障时等待外设停止并执行 `recover_from_fault` + `invalidate_screen()` |
 | `PresentError::BufferTooSmall` / `ShortGlyph` | 条带缓冲小于 `width * band_h` 或外存字库截断 | 放大 `BandTarget` 尺寸并核对外置闪存 `ReadAt` 实现 |
 | `PresentError::ViewPending` | 首帧或候选树尚未完成构建 | 确认先执行初始化及当轮 `tick` |

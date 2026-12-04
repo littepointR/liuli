@@ -58,6 +58,8 @@ enum Msg {
 let mut ui = ThemedUi::new(root, theme);
 ui.slider_range(Key(10), 0, 100, 5, model.volume)?;
 ui.ticked_slider(Key(13), 0..=100, model.volume, 10, 6)?;
+// 拖动时附带手柄锚定读数气泡（开启 output-routing 时也可传入 bind!(values, field, "{}%")）：
+slider_readout(ui.raw(), Key(14), 0..=100, 1, (model.volume, TextRef::Static("50%")), fonts)?;
 model.temp_band.mount(ui.raw(), Length::Fill(1), theme)?;
 color_temp_slider(ui.raw(), Key(12), model.kelvin, 2700, 6500, theme)?;
 ```
@@ -87,14 +89,10 @@ fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
 ```
 @tab 绘制回调
 ```rust
+// ui.ticked_slider 在默认 widget-behaviors 下已自完备绘制；此处仅绘制自定义 RangeSlider 节点
 fn paint_model(m: &Model, key: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     PaintDispatch::new(key, p, c).control(&m.temp_band)?;
     Ok(())
-}
-
-fn paint_override(_m: &Model, k: Key, _: NodeKind, p: &StoredProps, s: PaintState, c: &mut WidgetCanvas<'_>) -> Result<PaintOverride, BuildError> {
-    if k == Key(13) { return paint_ticked_slider(p, s, 6, c); }
-    Ok(PaintOverride::Default)
 }
 ```
 :::
@@ -103,7 +101,9 @@ fn paint_override(_m: &Model, k: Key, _: NodeKind, p: &StoredProps, s: PaintStat
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `ThemedUi::slider_range` / `slider` | 标准闭区间连续滑块 | 上下限倒置或步长非正时返回 `BuildError::InvalidRange` |
+| `ThemedUi::slider_range` / `slider` | 标准闭区间连续滑块 | 上下限倒置或步长非正时返回 `BuildError::InvalidRange`；`slider` 接受 `impl WidgetValue<i16>` |
+| `slider_readout` / `WidgetValue` / `Binding` / `bind!` | 带浮动读数气泡的滑块与字段绑定契约 | 传入 `(value, text)` 字面元组或 `bind!(values, field, fmt)` |
+| `number_editor` / `numeric_control` | 数值微调框及加减步进组合控件 | 接受 `impl WidgetValue<i16>`，支持 `output-routing` 局部更新 |
 | `ticked_slider` / `paint_ticked_slider` | 内置等分刻度的滑块 | 自完备行为自动叠画刻度，`paint_ticked_slider` 也可在自定义覆盖中复用 |
 | `RangeSliderState` / `range_slider` | 双游标区间滑块与状态 | `active_thumb` 为 0 时编辑低端，为 1 时编辑高端，`paint_range_slider` 绘图 |
 | `color_temp_slider` / `paint_color_temp_slider` | 开尔文色温调节条 | 例如传入 `2700..=6500` 区间 |

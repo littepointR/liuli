@@ -61,6 +61,6 @@ impl App for ScopeApp {
 | 类型与配置 | 含义 | 适用说明 |
 |---|---|---|
 | `TransitionKind` (16 种) / `TransitionRole` / `PageTransition` | Slide / Float / Zoom / Pop / Bounce / Shake / Flip 转场 | 页面切换与视图挂载 |
-| `SpringPhysics` / `SpringDetents` / `AnimatedSeries` | 阻尼弹簧、吸附挡位与多曲线平滑数值过渡 | 滚动滑行、抽屉与仪表 |
+| `SpringConfig` / `SpringDetents` / `SpringCursor` / `AnimatedSeries` | 阻尼弹簧配置、吸附挡位、双缘游标与多曲线平滑数值过渡 | 滚动滑行、抽屉、单色反白条与仪表 |
 | `OverlayPresence` | 管理弹窗打开/退场动画周期及半透明遮罩透明度 | 避免退场过程挡住下一次点击 |
 | `LIULI_MAX_ANIMATIONS=0` / `motion.reduced` | 全局编译裁剪掉动效状态机或运行时瞬切无动效 | 极低功耗 E-Ink 或极致尺寸 |

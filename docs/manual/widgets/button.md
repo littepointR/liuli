@@ -65,13 +65,15 @@ let parts = ComponentParts::DEFAULT.with_button(
 );
 ui.with_parts(parts, |u| {
     let props = with_ink_ripple(
-        u.theme().button(ButtonVariant::Danger)
-            .text(TextRef::Static("急停"))
-            .icon(IconKind::Warning),
+        NodeProps {
+            text: TextRef::Static("急停"),
+            icon: IconKind::Warning,
+            ..u.theme().button(ButtonVariant::Danger).into()
+        },
         u.theme().colors.accent,
         220,
     );
-    u.raw().button(Key(13), props)
+    u.raw().leaf(Key(13), NodeKind::Button, props)
 })?;
 ```
 :::
@@ -83,6 +85,6 @@ ui.with_parts(parts, |u| {
 | `ThemedUi::button` | 渲染标准语义按钮 | `(key, text, icon, ButtonVariant)` |
 | `ThemedUi::button_enabled` | 受控启用或禁用按钮 | 禁用后自动跳过键盘与编码器焦点 |
 | `ThemedUi::elevated_button` | 带抬升表面与投影的按钮 | `(key, text, icon, ButtonVariant, Elevation)` |
-| `button_props` | 构造扩展按钮属性模板 | 可叠加角标、图标与局部配色 |
+| `ThemedUi::button_props` | 挂载已设置主题或绑定的按钮 | `(key, props)` 返回 `Result<(), BuildError>` |
 | `badge_button` | 带计数角标的复合按钮 | 需传入 3 个互不冲突的连续 `Key` |
 | `ComponentParts::with_button` | 覆写按压底色、圆角与波纹 | 搭配 `WidgetPartStyle` 与 `with_ink_ripple` |

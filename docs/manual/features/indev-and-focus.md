@@ -81,3 +81,4 @@ fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
 | `SingleButton` / `SingleButtonConfig` / `RotaryDetent` | `30 / 600 / 2000 ms` | 零堆 `#![no_std]` 单按键消抖三段分类器与正交编码器脉冲分频器 |
 | `PointerCaptureMode` (`None`/`LockX`/`LockY`/`Free`) | `None` | 控制触控滑动竞争仲裁，`EdgeMask` 支持边缘侧滑返回 |
 | `Engine::new_in_place_with_profile` / `set_input_profile` | `HYBRID` | 初始化或运行时热切换板级输入档案（如蓝牙键盘/外接旋钮热插拔） |
+| `App::on_focus_lost` / `App::text_target_for_focus` | 默认无操作 / 返回当前焦点键 | 失焦清理临时编辑或预编辑状态；软键盘持焦点时可将输入法归属保持在原文本框 |

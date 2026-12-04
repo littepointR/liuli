@@ -7,7 +7,7 @@
 :::playground hero-showcase
 
 :::cards
-@item 97 KiB 极简闪存 | 最小裁剪
+@item 99 KB 极简闪存 | 最小裁剪
 关闭阴影与矢量扩展并将节点精简至两个后，微控制器最小固件镜像不足百千字节，静态内存低至三千字节。
 @item 零数据段启动 | 原地就绪
 引擎静态存储区全量全零静置于未初始化内存段，上电无需从闪存搬运初始化副本。
@@ -63,6 +63,6 @@
 
 ## 实证与专项归档
 
-- 规范与审计：[架构与裁剪要求](../architecture.md) · [可定制性链接探针审计](../customization-cost-audit.md) · [硬件验收实录](../qualification.md)
-- 专项工具规范：[容量推导指南](../capacity.md) · [LF4 字体格式](../font-format.md) · [Trace 回放规范](../replay-format.md) · [Figma 离线协同](../figma-workflow.md)
-- 参考开发板：[FK743M2-IIT6 (STM32H743)](../fk743m2-iit6.md) · [Waveshare ESP32-S3](../waveshare-s3.md) · [NUCLEO-U545RE-Q (1bpp OLED)](../nucleo-u545re-q.md)
+- 规范与审计：[架构与裁剪要求](../architecture.md) · [框架契约](../framework-contract.md) · [可定制性链接探针审计](../customization-cost-audit.md) · [硬件验收实录](../qualification.md)
+- 专项工具规范：[容量推导指南](../capacity.md) · [图层内存与块池](../layer-memory.md) · [LF4 字体格式](../font-format.md) · [Trace 回放规范](../replay-format.md) · [Figma 离线协同](../figma-workflow.md)
+- 参考开发板与仿真：[FK743M2-IIT6 (STM32H743)](../fk743m2-iit6.md) · [Waveshare ESP32-S3](../waveshare-s3.md) · [NUCLEO-U545RE-Q (1bpp OLED)](../nucleo-u545re-q.md) · [QEMU 29 板矩阵](../../tools/qemu/README.md)

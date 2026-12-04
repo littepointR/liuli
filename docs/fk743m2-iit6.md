@@ -4,7 +4,7 @@
 
 ## 从 SDK 构建和写入
 
-安装 Python 3.11 或更新版本、支持 ARM 目标的 LLVM Clang、Rust 的 `thumbv7em-none-eabihf` 标准库和 SEGGER J-Link Commander。`FK743_CLANG` 可指定 Clang 的绝对路径。SDK 已包含固定版本的 STM32CubeH7、CMSIS 源码和 Embassy crates。以下命令从解压的 SDK 根目录或源码根目录运行。输出目录保留 ELF 和可直接写入的二进制。发布包的 `boards/fk743m2-iit6/firmware/` 还提供四个预构建镜像、RAM 写入器和 `SHA256SUMS`。
+安装 Python 3.11 或更新版本、支持 ARM 目标的 LLVM Clang、Rust 的 `thumbv7em-none-eabihf` 标准库和 SEGGER J-Link Commander。`FK743_CLANG` 可指定 Clang 的绝对路径。SDK 已包含固定版本的 STM32CubeH7、CMSIS 源码和 Embassy crates。以下命令从解压的 SDK 根目录或源码根目录运行。输出目录保留 ELF 和可直接写入的二进制。发布包的 `boards/fk743m2-iit6/firmware/` 还提供五个预构建镜像（`st-hal-basic.bin`、`st-hal-enhanced.bin`、`embassy-basic.bin`、`embassy-enhanced.bin` 与 `lvgl-widgets-basic.bin`）、RAM 写入器和 `SHA256SUMS`。
 
 ~~~sh
 rustup target add thumbv7em-none-eabihf
@@ -14,7 +14,7 @@ python boards/fk743m2-iit6/jlink.py
 python boards/fk743m2-iit6/jlink.py --flash target/fk743-st-enhanced/widget-demo.bin
 ~~~
 
-默认固件进入功能展台。桌面可生成回放参考图，J-Link 可注入同一组触摸并核对实板扫描缓冲区。[功能展台指南](widget-demo.md) 要运行下文的 Spool 录音台全屏检查点与磁带套滚动轨迹，请在构建对应固件时传入 `--studio`。
+默认固件进入功能展台。桌面可生成回放参考图，J-Link 可注入同一组触摸并核对实板扫描缓冲区。[功能展台指南](widget-demo.md) 要运行下文的 Spool 录音台全屏检查点与磁带套滚动轨迹，请在构建对应固件时传入 `--studio`。传入 `--lvgl-widgets` 可构建 `lvgl-widgets.bin`/`.elf` 对比固件，并通过 `--band-height 1..32` 指定渲染条带高度。
 
 `--profile basic` 用相同入口构建零堆固件。默认后端 `st-hal` 由 HAL 配置 RCC、PWR、FMC、SDRAM、LTDC 和 MPU；LL 负责 GPIO 快速读写，SysTick 提供 HAL 超时。选 `embassy` 时，`embassy-stm32` 配置时钟，TIM5 提供单调时间，UI 在 Embassy 线程执行器上运行，按输入或 UI 截止时间唤醒。两个后端共用 STM32Cube 显示、SDRAM 和触控引脚驱动，以及同一套应用与调试接口。PI11 和 PI8 分属不同的硬件 I²C 复用组合，因此 GT911 使用开漏 GPIO 实现 I²C。[STM32CubeH7 HAL](https://github.com/STMicroelectronics/stm32h7xx-hal-driver) · [Embassy STM32H743II](https://docs.embassy.dev/embassy-stm32/0.6.0/stm32h743ii/)
 
@@ -39,7 +39,7 @@ python boards/fk743m2-iit6/jlink.py --ram-writer --speed 12000 --flash target/fk
 | 面板 | HSYNC / HBP / HFP 为 1 / 80 / 200，VSYNC / VBP / VFP 为 1 / 40 / 22，背光 PH6 |
 | RGB565 扫描缓冲区 | SDRAM `0xC0000000` 和 `0xC00C0000`，每块 768,000 字节 |
 | UI | 内部 AXI SRAM 存放 Engine 和 800 × 32 像素条带，调用栈位于 DTCM |
-| 基础档 | 六个顶层页签，控件页含五组交互样例。UI 零堆，使用外部 SDRAM 作为显示内存 |
+| 基础档 | 六个顶层页签（仪表、色盘、控件、布局、输入、图形）。UI 零堆，使用外部 SDRAM 作为显示内存 |
 | 增强档 | 同一套页签，增加复杂文字、双触点变换、透明图层和毛玻璃。UI 优先从静态对象之后的空闲 AXI SRAM 分配，空间不足时使用 SDRAM 的后 30 MiB。每份命令列表的图层预算为 1 MiB |
 | Goodix 触摸 | PI11 SCL、PI8 SDA、PG3 INT、PH4 RESET。探测 0x5D、0x14，读取产品 ID 和分辨率，按触点 ID 生成事件 |
 
@@ -53,17 +53,17 @@ LTDC 在垂直消隐时换到新帧，SDRAM 的 MPU 属性为普通、Write-Back
 
 ~~~sh
 tools/bin/liuli-widget-demo --studio --size 800x480 --headless
-tools/bin/liuli-widget-demo --studio --size 800x480 --panel-frames target/fk743-frames
+cargo run --manifest-path boards/fk743m2-iit6/Cargo.toml --locked --offline --release --example panel-frames -- target/fk743-frames
 python boards/fk743m2-iit6/build.py --offline --backend st-hal --profile enhanced --studio --diagnostics --out target/fk743-studio-enhanced
 python boards/fk743m2-iit6/jlink.py --flash target/fk743-studio-enhanced/widget-demo.bin --compare target/fk743-frames
 ~~~
 
-Spool 增强档共 31 个检查点，覆盖三个主区、上下级页面切换，以及返回录音台。比较工具通过 SWD 写入原始按下、松开及逻辑坐标，等待固件确认提交，核对页面，再对当前 LTDC 扫描缓冲区的 768,000 字节做逐字节比对。固件在收到快照命令时将当前扫描像素按游程无损编码到预留 SDRAM，主机还原完整帧并逐字节比较。`--probe-api` 使用 SEGGER 动态库轮询每次提交的确认序号，分块重复读回一份稳定的快照，适合诊断间歇性 SWD 传输错误。`--raw-scanout` 可直接导出未压缩像素。物理触摸坐标和面板实际出画可另行观察。SDK 默认桌面程序启用了增强特性，基础档的参考帧须用仅启用 `desktop` 的 Widget Demo 生成。
+Spool 增强档共 31 个检查点，覆盖三个主区、上下级页面切换，以及返回录音台。比较工具通过 SWD 写入原始按下、松开及逻辑坐标，等待固件确认提交，核对页面，再对当前 LTDC 扫描缓冲区的 768,000 字节做逐字节比对。固件在收到快照命令时将当前扫描像素按游程无损编码到预留 SDRAM，主机还原完整帧并逐字节比较。`--probe-api` 使用 SEGGER 动态库轮询每次提交的确认序号，分块重复读回一份稳定的快照，适合诊断间歇性 SWD 传输错误。`--raw-scanout` 可直接导出未压缩像素。物理触摸坐标和面板实际出画可另行观察。板包的宿主示例 `panel-frames` 按固件档位生成参考帧。默认采用增强档，基础档使用 `--no-default-features`。
 
 基础档使用同一组操作。构建固件时，`--studio` 选择 Spool，`--diagnostics` 启用回放所需的 SWD 邮箱。两个后端可共用同一档位的桌面参考帧。
 
 ~~~sh
-python tools/build-ui.py --locked --offline --app liuli-widget-demo/Cargo.toml --app-features desktop --action run -- --release --bin liuli-widget-demo -- --studio --size 800x480 --panel-frames target/fk743-frames-basic
+cargo run --manifest-path boards/fk743m2-iit6/Cargo.toml --locked --offline --release --no-default-features --example panel-frames -- target/fk743-frames-basic
 python boards/fk743m2-iit6/build.py --offline --backend embassy --profile basic --studio --diagnostics --out target/fk743-studio-basic
 python boards/fk743m2-iit6/jlink.py --speed 12000 --ram-writer --probe-api --flash target/fk743-studio-basic/widget-demo.bin --compare target/fk743-frames-basic
 ~~~
@@ -78,11 +78,11 @@ python boards/fk743m2-iit6/jlink.py --speed 12000 --ram-writer --probe-api --fla
 
 ~~~sh
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action build --locked --offline -- --bin liuli-widget-demo --release
-target/release/liuli-widget-demo --studio --size 800x480 --replay apps/widget-demo/tests/fixtures/h743-depth-scroll.trace
-python boards/fk743m2-iit6/jlink.py --speed 12000 --depth-scroll apps/widget-demo/tests/fixtures/h743-depth-scroll.trace target/release/liuli-widget-demo
+target/release/liuli-widget-demo --studio --size 800x480 --replay apps/widget-demo/replays/landscape-depth-scroll.trace
+python boards/fk743m2-iit6/jlink.py --speed 12000 --depth-scroll apps/widget-demo/replays/landscape-depth-scroll.trace target/release/liuli-widget-demo
 ~~~
 
-Windows 把桌面程序路径写为 `target/release/liuli-widget-demo.exe`。在含本次修复的离线 SDK 中，使用 `liuli-widget-demo/tests/fixtures/h743-depth-scroll.trace` 和 `tools/bin/` 下的桌面程序，板上运行同一构建的增强版 Widget Demo。工具在卡片接近顶部与完全隐藏时分别取中位数，两组相差超过 18 ms（约一个面板刷新周期）、检测到 LTDC 欠载或传输错误、扫描像素不匹配时均会报错。
+Windows 把桌面程序路径写为 `target/release/liuli-widget-demo.exe`。在含本次修复的离线 SDK 中，使用 `liuli-widget-demo/replays/landscape-depth-scroll.trace` 和 `tools/bin/` 下的桌面程序，板上运行使用 `--studio` 构建的增强版 Widget Demo（Spool 录音台）。工具在卡片接近顶部与完全隐藏时分别取中位数，两组相差超过 18 ms（约一个面板刷新周期）、检测到 LTDC 欠载或传输错误、扫描像素不匹配时均会报错。
 
 ## 生产与调试配置
 

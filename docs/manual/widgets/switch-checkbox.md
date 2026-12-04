@@ -58,8 +58,10 @@ fn on_action(_m: &Model, ev: UiAction) -> Option<Msg> {
     }
 }
 ```
-@tab 绘制回调
+@tab 绘制回调（关闭 widget-behaviors 时）
 ```rust
+// 默认开启 widget-behaviors 时 checkbox / radio 已自完备绘制；
+// 若通过 default-features = false 关闭默认特性，则在 paint_model 中显式回调：
 fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     let state = canvas.state;
     match key {
@@ -76,6 +78,6 @@ fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCan
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `ThemedUi::toggle_row` / `toggle` | 声明整行或独立滑动开关 | 响应 `ActionKind::Toggle` 与 `Activate` |
-| `checkbox` / `ThemedUi::checkbox` | 声明带文本的复选框 | 需在 `paint_model` 调用 `paint_checkbox` |
+| `checkbox` / `ThemedUi::checkbox` | 声明带文本的复选框 | 默认 `widget-behaviors` 自动绘制；无该特性时在 `paint_model` 调用 `paint_checkbox` |
 | `radio` / `paint_radio` | 声明并绘制互斥单选圆钮 | 多选一互斥逻辑由应用层状态保证 |
 | `selector` | 声明一组垂直互斥选择按钮 | `(ui, key, items, selected_key, theme)` |

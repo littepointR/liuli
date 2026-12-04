@@ -16,6 +16,8 @@
 硬件轮询仅上报道当前接触点集，借助接触点追踪器可在任意帧前后自动推出抬起、移动与按下严格次序，且仅当事件安全投递进队列后才推进内部状态：
 
 ```rust
+use liuli::core::input::{TouchQueue, TouchSample};
+
 let mut tracker = TouchTracker::<5>::new();
 let _ = tracker.try_update(&points[..count], |raw_ev| {
     queue.push(now_u32, TouchSample::Input(raw_ev));

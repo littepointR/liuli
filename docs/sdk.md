@@ -7,7 +7,80 @@ python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --
 python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --example preview
 ~~~
 
-浏览器打开终端打印的本机地址。第一条命令会用模板应用构建两帧，对照完整重绘。第二条命令会提供交互预览。在 device-ui/src/lib.rs 实现 App，Model 保存业务数据，update 返回 Change::View 时框架重建视图。桌面和设备使用相同的键、布局和逻辑坐标。在 api/liuli/index.html 和 api/liuli_widgets/index.html 查看 API。
+第二条命令默认打开原生桌面模拟窗口（传入 `--web` 时启动浏览器预览并打印本机地址）。第一条命令会用模板应用构建两帧，对照完整重绘。第二条命令会提供交互预览。模板在 `device-ui/src/lib.rs` 实现 `App`。模板启用 `output-routing`。亮度事件通过 `Input::Brightness.set(model, v)` 修改状态。百分比标签和滑块通过 `liuli_widgets::bind!` 在视图中声明对 `Input::Brightness` 的依赖。主题决定布局。引擎只对已挂载且输入改变的输出求值，文字度量、命令数量或布局变化时自动重建。普通 `scene` 和 `layout` 的调用方使用 `type ViewState = ();`。桌面和设备使用相同的键、布局和逻辑坐标。在 api/liuli/index.html 和 api/liuli_widgets/index.html 查看 API。
+
+## 按模型字段更新控件
+
+应用在模型上声明可订阅的字段。普通整数、布尔值、字符和实现 `ScalarKey` 的类型可以比较一帧前后的精确值。业务结构可以通过方括号声明并按引用读取。以下片段取自独立消费者，`Bay` 是应用自己的房间记录。
+
+~~~rust
+output_sources! {
+    struct Fields for Panel {
+        Packets: u32 => packets,
+        Load: i16 => load,
+        Armed: bool => armed,
+        Room: [Bay] => room,
+        Details: bool => details,
+    }
+}
+const ROOM_TEXT: Output =
+    text_output!([ref room = Fields::Room.source()], "{} {}", room.wing, room.number);
+const LOAD_METER: Output = Output::progress(Fields::Load.source());
+const ARM_SWITCH: Output = Output::toggle(Fields::Armed.source());
+~~~
+
+在页面的 `Children` 中调用 `ui.output(ROOM, props, values, &ROOM_TEXT)?` 挂载输出。事件处理函数用 `Fields::Room.set(model, room)` 写入新记录并返回变更。同一事件写多个字段时用 `Change::merge` 汇合。引擎对每个已挂载的受影响输出求值一次。多个字段变化后恢复到原标量值时可以跳过求值。借用的业务对象绑定会重新计算其输出，事务比较实际结果再决定是否写入。
+
+如果同一个对象有多个独立读者，可以为每个读者声明精确投影。例如 `Keyboard: [ImeState] => ime @ ImeState::revision` 供键面使用，`Mode: [ImeState] => ime @ |s| s.mode() as u8` 供标题使用。通过任一投影的 `set` 或 `edit` 修改 `ime` 都会检查这个成员的所有已挂载投影。版本或枚举值保持相同时，相应输出跳过求值。版本需要覆盖该读者的每一次可见变化。一个事件同时修改多个模型成员时，还可以返回 `Change::Sources(Fields::MASK)`。[输入法示例](../crates/widgets/examples/ime_demo.rs) · [独立消费者回归](../checks/capacity-consumer/tests/projection_keys.rs)
+
+结构依赖也可以声明。给 `OutputView::tracked` 传入 `layout_inputs!([details = Fields::Details.source()], details)`、`Fields::read` 和布局函数。修改房间记录时，框架可以直接跳过结构投影。语言、主题、单位和字号应列入读取它们的输出或结构声明。组合页面可用 `layout settings = SETTINGS_LAYOUT` 复用子页面的结构输入。已有 `OutputView::new` 接受可以读取整个模型的函数，引擎会在提交时比较其结果。
+
+标签文字、滑块和进度条数值、静态开关状态、标签和按钮配色有局部提交实现。同一标签的文字和颜色可分别声明，通过 `ui.outputs(key, props, values, &[&TEXT, &COLORS])` 挂载。输出先写入事务，文字容量、换行、度量或命令结构变化时按当前业务模型重建。带动画开关在切换时通过完整提交启动动画。
+
+`tools/build-ui.py` 根据可达声明规划源索引、绑定池与适配器。当前一组源可寻址 32 个字段，设备只为实际输出用到的编号分配源缓存。规划可用 `--plan-only --plan-aux` 查看。完整的设备应用在 `device-ui/src/lib.rs`，同节点多属性、独立逐像素参考及失败重试示例在 `capacity-consumer/tests/complex_outputs.rs`。
+
+已有的组合控件可以在所属容器中通过 `ui.bind_output(key, values, &OUTPUT)?` 绑定刚建好的叶节点。组件组合 API 提供对应的 `bind_component!`。例如 Alarms 编辑页声明一个模型字段，同时驱动库里的仪表和数值编辑器。拖动时业务事件只写入一次阈值。
+
+~~~rust
+output_sources! {
+    struct Inputs for Model { Draft: i16 => draft }
+}
+const METER_VALUE: Output =
+    output!(value(NodeKind::Custom), [v = Inputs::Draft.source()], v);
+const EDIT_VALUE: Output = Output::slider(Inputs::Draft.source());
+~~~
+
+仪表可以沿用其 `WidgetBehavior::paint`，主题也可以提供 `WidgetPart::Main` 和 `Foreground` 绘制。引擎在原来的命令范围内重放受影响叶节点，验证命令的数量、类型、边界及资源要求，再一次性发布这一帧。单次局部重放最多允许 `EDIT_LIMIT` 条变化命令（启用 `output!(widget(...))` 即 `liuli_output_widget` 时为 16 条，其余为 7 条），单个叶节点的最大命令跨度随 `MAX_NODES` 缩放（`<= 64` 节点时上限 511 条，`<= 128` 时为 255 条，4,096 节点时为 7 条）。超出任一预算会完整构建。换行、几何变化、依赖背景的效果以及需要启动的动画也可以触发完整提交。[Alarms 的声明及事件处理](../apps/alarms/src/lib.rs) · [Mono 的主题控件](../apps/mono-demo/src/pages.rs)
+
+### 多页槽位复用与按行过滤
+
+多页应用可用 `output_pages!` 在模型上列出跨页共享字段（`@shared`）、独立预留槽（`@reserve`）、页内结构输入（`@layout`）以及各互斥分支自己的 `output_sources!` 组，配合 `OutputView::pages` 实现页面切换与槽位复用。所有页共同复用 32 个逻辑源编号上限，页面切换时即使新页字段恰好保持原值，引擎也会重新挂载该页。[框架契约](framework-contract.md) · [多页局部更新验收](../checks/scoped-updates/README.md) · [独立消费者测试](../checks/capacity-consumer/tests/page_sources.rs)
+
+对于多行表格或重复控件，可通过 `Output::when_key_changes(source, filter_fn)` 只重算受选中变化影响的旧行与新行；`liuli_widgets::SelectableTable`（`selectable_table!`）封装了这一按行过滤绑定。
+
+大型页面可用 `OutputView::model` 借用业务模型完成挂载。应用返回字段变更时，当前页面里每个读取该字段的声明都要绑定，包含单位、语言或同一值的第二处读数。切页、未绑定读者、同时改变控件结构等情况返回 `Change::View`。直接读取模型的自绘、测量或布局回调可用 `App::custom_view_sources(model, key)` 声明字段依赖，默认依赖所有字段。在启用输出视图的页面，依赖发生变化时引擎会重新测量并损伤旧、新区域。动态键盘、编辑器和其他会改变绘制结构的控件可以沿用完整提交。[库外消费者的尺寸与像素回归](../checks/capacity-consumer/tests/complex_outputs.rs)
+
+### 固定页面的编译期声明
+
+控件集合和顺序固定时，可以用 `fixed_page!` 声明整页。在 `PageNode::leaf` 中使用 `Props::<Label>::new().text(bind!(Input::Brightness, "{:>3}%")).fixed()`，在滑块中使用 `.value(bind!(Input::Brightness))`。宏从同一份声明导出节点数和父子位置，只为有绑定的控件生成绑定记录，只为非默认范围生成范围记录，并在编译时检查重复的键。模板把页面传给 `OutputView::fixed`。主题回调通过 `PageStyle` 取得当前控件的样式接口，完整构建时运行。拖动时引擎直接求值与亮度关联的输出。由业务数据决定列表长度、插入或删除节点的页面使用 `OutputView::tracked` 或 `OutputView::pages`。[完整设备应用](../templates/device-ui/src/lib.rs) · [属性和容量规划](capacity.md)
+
+### 同一个控件有多个输出
+
+Profile 页的滑块和浮动读数共用一条声明。控件提供外观和交互，应用把同一个字段传给滑块位置和读数。
+
+```rust
+liuli_widgets::slider_readout(
+    ui, Key(67), 0..=100, 1,
+    liuli_widgets::bind!(values, ProfileInputs::Experience, "{}%"),
+    m.measurer(),
+)?;
+```
+
+控件决定几何、节点种类和局部绘制方式。直接提交固定读数时，原来的两个位置参数现在写成一个二元组 `(value, text)`。绑定从同一字段产生滑块数值和读数，初次挂载和随后的提交共用该声明。独立标签可以在 `Props::<Label>::new().text(bind!(values, Input::Brightness, "{:>3}%"))` 中绑定文字，开关行直接接受 `bind!(values, Input::Light)`。事件处理调用 `ProfileInputs::Experience.set(model, v)`。这些绑定通过 `liuli-widgets/output-routing` 启用。[Profile 应用](../apps/lvgl-widgets/src/pages.rs) · [独立 SDK 模板](../templates/device-ui/src/lib.rs)
+
+通用声明 `output!(widget(kind), [依赖], LeafUpdate::new()...)` 可以同时设置数值、范围、选中态、编辑段、文字、颜色和版本号。模型自绘通过原有的 `paint_model` 读取本次模型，画布的 `node_text_str()` 读取本次提交的候选文字。换行、布局、命令种类或数量改变，或事务空间不足时，引擎丢弃候选写入，使用同一份最新模型完整构建。已交付的业务事件只执行一次。历史曲线可直接绑定 `Output::samples`，采样内容写入已挂载的资源槽。[独立消费者的失败与重试回归](../checks/capacity-consumer/tests/complex_outputs.rs) · [监测曲线](../apps/settings/src/pages/dashboard.rs)
+
+组合输出在每帧提供相同的字段时可以局部提交。条件分支增加或撤销某个字段时，引擎重建声明，因而取消高亮会恢复原配色，撤销文字覆盖会恢复原文字。改变栏内页签的选中态会同时协调父栏的指示条和滚动位置。滑块在挂载和后续更新时均使用声明的范围限幅。
 
 ## 无人值守的 UI 回归
 
@@ -18,7 +91,7 @@ python tools/check-ui.py
 python tools/check-ui.py --screenshots shots
 ~~~
 
-三平台打包 CI 会在空 Cargo 缓存下运行第一条命令。它直接驱动应用的输入、命中测试和单调时钟，比较增量渲染与完整重绘，同时检查十页控件、焦点框的四条边、告警编辑后返回的位置、输入法组合与故障恢复。失败会以非零状态退出，并输出失败的场景或断言。第二条命令还会保存控件画面。整个过程使用随包夹具，可以在没有浏览器、串口或开发板的构建机上执行。
+三平台打包 CI 会在空 Cargo 缓存下运行第一条命令。它直接驱动应用的输入、命中测试和单调时钟，比较增量渲染与完整重绘，同时覆盖 Widget Demo（240×536 与 800×480 及 7 条展台轨迹）、`liuli-sim` 变换测试、十页控件、焦点框四条边、告警与 S3 实板长按轨迹、输入法组合和故障诊断。失败会以非零状态退出，并输出失败的场景或断言。第二条命令还会保存控件画面。整个过程使用随包夹具，可以在没有浏览器、串口或开发板的构建机上执行。
 
 为应用添加回归时，可以直接编写逻辑坐标和时间戳。例如下面的夹具在同一位置按住 900 ms。中间的 `tick` 在手指静止时推进时钟，供引擎触发长按。将轨迹交给 `replay_trace`，用应用模型断言目标条目、打开的页面或焦点，并启用逐帧像素对照。随包的 `liuli-alarms/tests/workflow.rs` 展示了如何在抬手前断言页面变化。
 
@@ -37,12 +110,12 @@ liuli-trace 1
 
 ## 控件与主题
 
-从 SDK 运行 `tools/bin/liuli-widget-demo`（Windows 使用 .exe）可打开琉璃功能展台，切换仪表、表单、图表、布局和动效页面。传入 `--studio` 可以进入便携录音台。桌面与参考板共用应用源码。[控件清单和运行方法](widget-demo.md)
+从 SDK 运行 `tools/bin/liuli-widget-demo`（Windows 使用 .exe）默认打开原生桌面模拟窗口（加 `--web` 启动网页预览），可操作琉璃功能展台，切换仪表、色盘、控件、布局、输入和图形页面。传入 `--studio` 可以进入便携录音台。桌面与参考板共用应用源码。[控件清单和运行方法](widget-demo.md)
 
 用下面的命令启动控件目录，切换 Controls / Meter，操作选择器、数值编辑器和确认框。控件目录可独立从供应的控件包构建。
 
 ~~~
-python tools/build-ui.py --offline --app liuli-widgets/Cargo.toml --action run --plan-example catalog -- --example catalog -- device-ui/assets/body.lf4
+python tools/build-ui.py --offline --app liuli-widgets/Cargo.toml --action run --app-features output-routing --plan-example catalog -- --example catalog -- device-ui/assets/body.lf4
 python tools/build-ui.py --offline --app liuli-alarms/Cargo.toml --action run -- --example preview -- liuli-alarms/assets/body.lf4
 cargo test --offline --manifest-path liuli-alarms/Cargo.toml --release
 ~~~
@@ -59,8 +132,6 @@ cargo test --offline --manifest-path liuli-alarms/Cargo.toml --release
 组件本地状态可放在模型的 KeyedState<T, N> 中，按页面和稳定控件键查找。超容量返回 StateCapacity，保留旧条目。由组件在退出页面或删除数据后调用 retain 释放对应条目。
 
 复合组件可以是接收 Children、键和主题的普通 Rust 函数。liuli-widgets 中的 paint_meter、dialog 和 virtual_list 是可运行范例。为复合组件的每个子节点提供稳定键。将决定自绘内容的值保存在 NodeProps 中，框架依据提交前后的属性差异决定损伤区域。
-
-### 动画
 
 ### 页签与内容页
 
@@ -114,15 +185,15 @@ const MENU: Menu<'static, Command, 2> = Menu::new(Key(10000), SETTINGS, "Back");
 
 `MenuPresentation` 可选 `Auto`、`SinglePane` 或 `SplitPane`，`pane_width` 可覆盖自动模式的最小栏宽。双栏展示上一级和当前层，可以直接点上一级的同级分支。根层只有一栏。
 
-`Menu<Command, ITEMS, HEIGHT, MIN_ROW>` 的容量参数分别表示每层条目业务上限、规划用最大视口高度和最小行高。后两项默认 536 和 16 像素。规划器根据可见行和两侧预取行推导节点数。菜单键及各条目派生的键须与同场景的其他控件错开。使用 `item_key(id)` 可在检查器中定位真实行按钮。
+`Menu<Command, ITEMS, HEIGHT, MIN_ROW>` 的容量参数分别表示每层条目业务上限、规划用最大视口高度和最小行高。默认 HEIGHT 覆盖 u16 能表示的视口，MIN_ROW 为 16 像素。使用 `capacity_full_for` 传入产品视口后，规划器按实际高度、声明的 HEIGHT 上限和可见行两侧的预取行推导节点与文字池容量。菜单从模型中遍历各层，按可同时挂载的窗口计算标题、值、分隔符和返回文案的 UTF-8 字节。产品会在运行时下载新菜单，或初始视图只有一个空的可选菜单时，可以为该组件声明同时挂载的文本总预算，例如 `with_text_budget::<2048, _>(menu.component(&state, theme))`。宿主检查规划时提供的数据，运行时在提交帧前检查实际窗口的字节数。菜单键及各条目派生的键须与同场景的其他控件错开。使用 `item_key(id)` 可在检查器中定位真实行按钮。
 
-完整的公开接口消费者见 SDK 控件包中的 `tests/menu.rs`。Widget Demo 的「控件 → 选单」提供两份 `liuli-trace 1` 夹具，分别为 `tests/fixtures/portrait-menu.trace` 和 `h743-menu.trace`。
+完整的公开接口消费者见 SDK 控件包中的 `tests/menu.rs`。Widget Demo 的「布局 → 选单」提供两份 `liuli-trace 1` 夹具，分别为 `replays/portrait-menu.trace` 和 `replays/landscape-menu.trace`。
 
 #### 跨屏菜单页面
 
 `liuli-menu-demo` 在 `src/lib.rs` 导出同一棵 `Menu` 和一份 `FlowLayout`。布局按父节点在前的顺序声明稳定键、行、列、标题、进度条、菜单和说明文字。`FlowValues` 按键提供文字、百分比和语义高度。彩屏通过 `PAGE.mount` 使用保留树、自动分栏、命中测试及主题；启用 `flow-elevation` 后根据绑定和主题绘制阴影。菜单的页面转场由 `menu-motion` 和主题共同控制。
 
-单色页式屏幕可组合 `mono` 和 `flow-motion`。`MonoPage` 持有一份有界几何表和一个单栏菜单，按键与旋钮经 `Menu::input` 使用同一套业务导航。页状态中的几何容量取 `PAGE.node_count()`，进度动效轨道数取 `PAGE.meters()`，产品只指定菜单允许打开的最大层数。`needs_frame()` 表示当前有失效内容或未完成的运动。外部数据变化时调用 `invalidate_values()`，下次绘制将按文本和可用空间重新排版。[参考板及占用测量](nucleo-u545re-q.md)
+单色页式屏幕可组合 `mono` 和 `flow-motion`。`MonoPage` 持有一份有界几何表，按键与旋钮经 `Menu::input` 驱动各菜单的独立导航状态。页状态中的几何容量取 `PAGE.node_count()`，进度动效轨道数取 `PAGE.meters()`。末尾的 MENUS 泛型是菜单槽上限，默认为一，可用 `PAGE.menus()` 按声明预留。纯状态页可把菜单层数和槽数都设为零，用 `draw_content` 绘制。多菜单页按声明顺序传给 `draw_menus`，局部更新时将变更菜单的键传给 `draw_menus_updated`。`needs_frame()` 表示当前有失效内容或未完成的运动。外部数据变化时调用 `invalidate_values()`，下次绘制将按文本和可用空间重新排版。[参考板及占用测量](nucleo-u545re-q.md)
 
 ### 控件布局与部件样式
 
@@ -154,7 +225,7 @@ let theme = Theme::DARK.map_parts(|p| p.with_rules(RULES));
 
 **第三方控件。** 控件包可以定义 `const METER: WidgetClass = WidgetClass("vendor.meter");`。声明自绘节点时使用 `NodeProps::new().with_parts(theme.parts.resolve(METER))`。在 `App::measure_custom` 中通过第 5 个参数 `metrics: PartMetrics` 读取固有尺寸（默认实现可忽略 `_metrics`），在 `paint_custom` 中通过 `canvas.parts()`、`foreground()`、`background()` 和 `selection_indicator(control, content)` 读取相同样式和状态。颜色和指示器几何变动只需重绘，参与自绘测量的部件尺寸变动会触发重新测量。
 
-每个场景最多保存 12 份不同的非空部件样式，相同样式由多个节点共用。容量耗尽通过 `BuildError::PartStyles` 报告。诊断代码通过 `RetainedTree::part_style(key)` 读取合并结果，替代直接访问底层 `part_styles.get(slot)`。使用桌面检查器点选页签，也能查看指示器几何、颜色、过渡和分隔线厚度。
+每个场景默认最多保存 12 份不同的非空部件样式（可通过 `LIULI_MAX_PART_STYLES` 配置 `0..=254`），相同样式由多个节点共用。容量耗尽通过 `BuildError::PartStyles` 报告。诊断代码通过 `RetainedTree::part_style(key)` 读取合并结果，替代直接访问底层 `part_styles.get(slot)`。使用桌面检查器点选页签，也能查看指示器几何、颜色、过渡和分隔线厚度。
 
 ### 控件状态动画与主题
 
@@ -221,7 +292,7 @@ m.card.frame().apply(ui, Key(42))?;
 
 在父容器的构建闭包中先声明控件，再用同一个稳定键调用 `decorate`（或直接使用 `ThemedUi::surface_column` / `card`）。基础档和增强档都可以使用 `theme.elevation(Elevation::Raised)`。也可直接传入 `Shadow` 与 `PressDepth`（如 `PressDepth::OFF` 或 `PressDepth::custom(ms, scale, easing)`）独立控制阴影偏移、模糊宽度、0 到 15 的透明度和按压收缩曲线。阴影服从父级裁剪，保留原来的布局、点击区域和绘制顺序。
 
-增强配置下，`Layer` 支持 `backdrop_radius`（0 到 8）、`tint_color` 与 `tint_alpha`（0 到 15，为透明毛玻璃提供可读的磨砂透色层）、组 `opacity` 与 `Projection` 3D 透视。下例用 `ThemedUi` 与 `SurfaceSpec` 让玻璃卡片随能力配置自适应，完整交互调参见 Widget Demo 的 `src/depth.rs`。
+增强配置下，`Layer` 支持 `backdrop_radius`（0 到 24）、`tint_color` 与 `tint_alpha`（0 到 15，为透明毛玻璃提供可读的磨砂透色层）、组 `opacity` 与 `Projection` 3D 透视。下例用 `ThemedUi` 与 `SurfaceSpec` 让玻璃卡片随能力配置自适应，完整交互调参见 Widget Demo 的 `src/depth.rs`。
 
 ```rust
 use liuli::prelude::*;
@@ -241,7 +312,7 @@ fn card(ui: &mut Children<'_, '_>, theme: Theme) -> Result<(), BuildError> {
 
 Projection 用 256 个单位表示一整圈，围绕卡片的竖直中心轴投影到布局框中。64 和 192 正好侧对屏幕，此时卡片的画面和触摸区域均为空。背面按物理翻转镜像显示。Demo 在越过侧面时切换背面内容和朝向，保持文字可读。引擎用同一逆映射进行绘制、点选和点击命中。用 Tween 更新角度或整组透明度即可制作转场。
 
-每棵树可装饰八个稳定键。基础档按全局像素坐标直接绘制阴影。增强档先在局部矩形里绘制整棵子树，再合成一次。透明区域保留背景，文字和按钮重叠处具有一致的组透明度。毛玻璃使用半径 0 到 8 的可分离盒式滤波，从先前绘制的背景读取包含边缘邻域的像素。移动或移除表面时会更新旧、新覆盖区域。受裁剪的表面在自身可见区域内采样，并受父级裁剪约束。
+每棵树默认可装饰 8 个稳定键（可通过 `LIULI_MAX_EFFECTS` 配置）。基础档按全局像素坐标直接绘制阴影。增强档先在局部矩形里绘制整棵子树，再合成一次。透明区域保留背景，文字和按钮重叠处具有一致的组透明度。毛玻璃使用半径 0 到 24 的可分离盒式滤波，从先前绘制的背景读取包含边缘邻域的像素。移动或移除表面时会更新旧、新覆盖区域。受裁剪的表面在自身可见区域内采样，并受父级裁剪约束。
 
 增强档默认给每份命令列表 512 KiB 像素预算，两份命令列表用于事务提交。单个图层每个可见像素占 2.5 字节（RGB565 色彩与 2 像素共 1 字节的打包 A4 透明度），启用毛玻璃时还需为含采样边缘的背景区域预留每像素 2 字节（原地盒式模糊与预烘焙透色遮罩，无额外 scratch 缓冲）。可通过 `Engine::set_layer_budget(bytes)` 调整单份预算。超出预算会返回 `BuildError::LayerPixels`，从 `build_failure` 可取得控件键。上一帧继续有效，修正后可通过 `commit_view` 重试。检查器的帧报告列出活动列表的 `layer_pixel_bytes` 和本帧跨帧复用的子树数量 `reused_groups`。
 
@@ -314,21 +385,21 @@ tools/bin/liuli-fontpack verify --project device-ui/assets/fonts.toml
 tools/bin/liuli-image logo.ppm device-ui/assets/logo.l565
 ~~~
 
-图片工具接收二进制 RGB8 PPM（P6）。在应用里用 Bitmap::from_asset(include_bytes!("../assets/logo.l565")) 建立静态图片，在 paint_custom 里向 canvas.bitmap 传入目标矩形、旋转角和 0 到 15 的透明度。一个整圈是 256 个角度单位。样例使用的字体子集随附 OFL 许可证；替换字体时保留新字体的再分发许可。
+图片工具接收 PNG、PAM 和二进制 RGB8 PPM（P6）输入，支持 `--v2`、`--rle`、`--alpha4`、`--mask-a4`、`--indexed4`、`--indexed8`、`--dither` 与 `--chroma-key`。在应用里用 Bitmap::from_asset(include_bytes!("../assets/logo.l565")) 建立静态图片，在 paint_custom 里向 canvas.bitmap 传入目标矩形、旋转角和 0 到 15 的透明度（开启 `bitmap-pivot` 时可用 `BitmapView::around_pivot` 绕轴心旋转）。一个整圈是 256 个角度单位。样例使用的字体子集随附 OFL 许可证；替换字体时保留新字体的再分发许可。
 
-基础档可用 Lf4Font::from_bytes 和 FontSet::single 直接读取 LF4 v1。增强参考板把索引映射到地址空间，传给 Engine::present_with_font 的 FontProvider 仅在字形与条带相交时读取位图。StoredFont、ReadAt、Cached 分离索引验证、按偏移读、缓存预算和调用方提供的字形缓冲区。未找到的字符、格式错误和底层读取错误分别返回。两种字体槽使用不同资源时，读取实现需按 FontId 分派。
+基础档可用 Lf4Font::from_bytes 和 FontSet::single 直接读取 LF4 v1 与 v2 字库。增强参考板把索引映射到地址空间，传给 Engine::present_with_font 的 FontProvider 仅在字形与条带相交时读取位图。StoredFont、ReadAt、Cached 分离索引验证、按偏移读、缓存预算和调用方提供的字形缓冲区。未找到的字符、格式错误和底层读取错误分别返回。多种字体槽使用不同资源时，读取实现需按 FontId 分派。
 
 ## 增强档文本框
 
 用下面的命令打开单行编辑器。输入控件取得框架焦点后，预览器会显示“输入到当前文本框”。在此处使用系统输入法、粘贴文本或用左右方向键和退格键编辑。用 --headless 可重放组合更新、提交和取消，逐帧检查增量绘制与全屏参考图像。
 
 ~~~
-python tools/build-ui.py --offline --app liuli-alarms/Cargo.toml --action run --plan-example editor --app-features enhanced -- --example editor -- boards/waveshare-s3-amoled/bench-fonts/Arabic.ttf boards/waveshare-s3-amoled/bench-fonts/Devanagari.ttf
+python tools/build-ui.py --offline --app liuli-alarms/Cargo.toml --action run --plan-example editor --app-features enhanced -- --example editor -- liuli-alarms/examples/fonts/Arabic.ttf liuli-alarms/examples/fonts/Devanagari.ttf
 ~~~
 
-示例把 TextField 放在模型中，用 accepts_text 和 on_text 接收焦点路由的 TextInput。预编辑与已提交字符串分开保存，按字素进行删除，按视觉顺序移动光标。paint_model 提交不可变的 RGB565 文本图，保留到该帧被替换。单行控件在创建时指定最大 UTF-8 字节数，容量或栅格化失败时保留上次成功的文字和图像。
+示例把 TextField 放在模型中，用 accepts_text 和 update_text 接收焦点路由的 TextInput。预编辑与已提交字符串分开保存，按字素进行删除，按视觉顺序移动光标。paint_model 提交不可变的 RGB565 文本图，保留到该帧被替换。单行控件在创建时指定最大 UTF-8 字节数，容量或栅格化失败时保留上次成功的文字和图像。
 
-若文本控件需要直接把借用的输入写入模型，可实现 `App::update_text`。M1–M6 演示的表单页将提交、移动光标和退格交给 `MultiLineState::apply_text`，省去了消息中的字符串副本。
+若文本控件需要直接把借用的输入写入模型，可实现 `App::update_text`。Widget Demo 的「输入 → 滚轮编辑」页将提交、移动光标和退格交给 `MultiLineState::apply_text`，省去了消息中的字符串副本。
 
 ## 录制、排查与回归
 
@@ -351,7 +422,7 @@ python tools/build-ui.py --offline --app liuli-alarms/Cargo.toml --action run --
 
 ## 从 v0.2 迁移与恢复
 
-两个原有应用、LF4 v1 和旧 .events 回放保留原入口。新应用使用 AppSession::<YourApp>::new 设置模型、FontSet 和显示尺寸。设备使用 Engine::new_in_place_with_fonts，在单调毫秒时钟下依次调用 tick（或 try_advance）、handle_input（或 try_dispatch）和 present。
+两个原有应用、LF4 v1/v2、L565 v1/v2 和旧 .events 回放均保留原入口。新应用使用 AppSession::<YourApp>::new 设置模型、FontSet 和显示尺寸。设备使用 Engine::new_in_place_with_fonts，在单调毫秒时钟下依次调用 tick（或 try_advance）、handle_input（或 try_dispatch）和 present。
 
 ## 硬件移植（统一接口）
 
@@ -409,23 +480,25 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 需要按钮控制时，通过 `App::scroll_controller` 按容器键返回一个模型中的 `ScrollPhysics`。按钮可调用 `scroll_by_stop(1, now, true)` 前往下一项，或用 `scroll_to(offset, now, true)` 前往指定内容坐标。引擎提供测量边界、输入、动画时钟和唤醒调度。旧应用可移除这个控制器在 `App::animations` 或应用定时器中的重复注册。
 
 ### 3. 扩展控件、表单、图表与转场
-`liuli_widgets` 新增高阶组件，全部保持 `#![no_std]` 与有界内存：
-- **表单输入**（`inputs`）：`checkbox` / `paint_checkbox`、`radio` / `paint_radio`、`dropdown`（`DropdownState`）、`roller`（`RollerState`）与多行文本编辑器 `multi_line_editor` / `paint_multi_line_editor`（`MultiLineState`）。
-- **数据展示**（`data`）：`data_table`（`TableColumn` 表头与斑马纹行选择）、`gauge` / `paint_gauge`（`GaugeSpec`）、`spinner` / `paint_spinner`、`rich_text` / `paint_rich_text`（多段彩色样式 `TextSpan`）、柱状图 `paint_bar_chart` 与多折线图 `paint_multi_line_chart`（`ChartSeries`）。
-- **页面转场**使用 `PageTransition` 和 `TransitionFrame`。预设、组合与自定义用法见本页“动画”。
+`liuli_widgets` 提供高阶组件，全部保持 `#![no_std]` 与有界内存：
+- **表单与数值日时**（`inputs`、`numeric`、`datetime`、`date_field`）：`checkbox` / `paint_checkbox`、`radio` / `paint_radio`、`dropdown`（`DropdownState`）、`roller`（`RollerState`）、多行文本编辑器 `multi_line_editor` / `paint_multi_line_editor`（`MultiLineState`）、`SpinBox`、`PinInput`、`Ipv4Input`、`HexInput`、`RangeSlider`、`color_temp_slider`、`slider_readout`、`DatePicker`、`Calendar`、`TimePicker`、`DurationPicker`、`WeekdayRepeat` 与 `date_field::DateField`。
+- **数据展示与仪表**（`data`、`charts`、`radial`）：`data_table`、`SelectableTable`（`output-routing`）、`gauge` / `paint_gauge`（`GaugeSpec`）、`spinner`、`radial::{RadialScale, DialFace}`、`rich_text` / `paint_rich_text`（`TextSpan`）、`Marquee`、`QrCode`、`CartesianChart` 以及 `paint_area_chart` / `paint_bar_chart` / `paint_stacked_bar_chart` / `paint_horizontal_bar_chart` / `paint_multi_line_chart` / `paint_donut_chart` / `paint_waveform` / `paint_status_grid` / `paint_telemetry_chart`（`ChartSeries`）。
+- **HMI 与弹层**（`hmi`、`overlays`）：`form_row`、`accordion_header`、`tree_row`、`wizard_steps`、`banner`、`empty_state`、`softkey_bar`、`BottomSheet`、`NavigationDrawer` 与 `anchored_popover`。
+- **页面转场**使用 `PageTransition` 和 `TransitionFrame`。预设、组合与自定义用法见本页“控件状态动画与主题”与“模型持有的动画”。
 
-### 4. L565 v2 压缩纹理、渐变、旋转与硬件 2D 加速
-- **位图打包 v2**：`liuli-image` 支持 `--v2`、`--rle`（行索引行程压缩）与 `--chroma-key <hex>`（透明色键）；对应渲染标志 `L565_FLAG_CHROMA_KEY`、`L565_FLAG_ALPHA4`、`L565_FLAG_RLE`。
-- **流式解码与特效**：`StoredBitmap` 直接从 `ReadAt` 流式解包并逐条带绘制，无需整图驻留 RAM；`WidgetCanvas::gradient_rect`（`GRADIENT_HORIZONTAL` / `GRADIENT_VERTICAL` / `GRADIENT_DIAGONAL`）绘制平滑渐变矩形。
+### 4. L565 v1/v2 压缩纹理、渐变、旋转与硬件 2D 加速
+- **位图打包 v1/v2**：`liuli-image` 支持 `--v2`、`--rle`（行索引行程压缩）、`--alpha4`、`--mask-a4`、`--indexed4`、`--indexed8`、`--dither` 与 `--chroma-key <hex>`；对应渲染标志 `L565_FLAG_CHROMA_KEY`、`L565_FLAG_ALPHA4`、`L565_FLAG_RLE`、`L565_FLAG_MASK_A4`、`L565_FLAG_INDEXED4`、`L565_FLAG_INDEXED8`。
+- **流式解码与特效**：`StoredBitmap` 直接从 `ReadAt` 流式解包并逐条带绘制，无需整图驻留 RAM；`WidgetCanvas::gradient_rect`（`GRADIENT_HORIZONTAL` / `GRADIENT_VERTICAL` / `GRADIENT_DIAGONAL`）绘制平滑渐变矩形；`bitmap-pivot` 提供 `BitmapView::around_pivot` 零拷贝轴心旋转。
 - **硬件屏幕旋转与 2D 加速**：`RotatedDisplaySink<S, MAX_PIXELS>` 按 `Rotation::{Deg0, Deg90, Deg180, Deg270}` 零堆分块旋转输出；`DrawAccel`（`SoftAccel` 为纯软件默认实现）结合 `render_band_with_accel` 可接入 MCU 2D 填充/混叠外设（如 DMA2D）。
 
 ### 5. 零堆多语言国际化（i18n）
-- 运行时核心：`LocaleTable::new(code, entries)`、`TextKey(u16)`、`LocaleId(u8)`、`LocaleTable::resolve`（自动回退到默认语言）、`format_template`（支持 `{0}` 位置参数及 `{{`/`}}` 转义）以及 `plural_en` / `plural_cjk`。
+- 运行时核心：`LocaleTable::new(code, entries)`、`TextKey(u16)`、`LocaleId(u8)`、`LocaleTable::resolve`（自动回退到默认语言）、`TemplateDisplay`、`format_template`（支持 `{0}` 位置参数及 `{{`/`}}` 转义）、`locale_layout_dir` 以及 `plural_en` / `plural_cjk` / `plural_fr` / `plural_ar` / `plural_slavic` / `plural_for_locale`。
 - 离线编译检查：`python tools/liuli-i18n.py --input locales/ --output src/i18n_gen.rs --check` 校验各语言键完整性与占位符一致性，生成零堆只读 Rust 常量与静态表。
 
 ### 6. 开箱即用显示与触摸驱动（`liuli_render::drivers`）
-实现薄适配器 `DisplayCmdBus` 与 `PanelConfig` 后即可直接使用内置 MIPI-DCS 面板驱动（均实现 `ByteWindowBus`，可直接配合 `ByteWindowSink` 使用）：
-- **面板驱动**：`St7789`、`Ili9341`、`Gc9a01`、`Rm67162`。
+实现薄适配器 `DisplayCmdBus` 与 `PanelConfig` 后即可直接使用内置面板驱动（彩色驱动均实现 `ByteWindowBus`，单色与墨水屏提供行页刷屏或 `PagedMonoSink` 适配）：
+- **彩色 MIPI-DCS 面板驱动**：`St7789`、`Ili9341`、`Ili9488`、`Gc9a01`、`Rm67162`。
+- **单色与电子纸驱动**：`Ssd1306`、`Sh1106`、`St7565`、`Ssd1680`（含 `EpdRefreshMode`）。
 - **触摸解码与校准**：`Gt911Decoder`、`Ft3168Decoder`、`Cst816Decoder` 与电阻屏固定点仿射校准器 `Xpt2046Calibrator`，可直接把原始寄存器数据喂给 `TouchTracker`。
 
 ### 7. 模拟器性能分析、热刷新与 Figma 工作流
@@ -439,20 +512,20 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 - **离屏图层变换与背景材质**：`layers` 特性支持 `Layer::{with_scale_permille, with_saturation_q3, with_noise, with_blend_mode}`、`LayerBlend::{Normal, PlusLighter, Multiply}`，以及 `Children::animate_layer_transform`（缩放到 250‰..=2000‰ 并联动命中反投影与高斯背景模糊最高 `r=24`）。
 - **Part 定制与交互扩展**：`WidgetPart::{Background, Foreground}`、`WidgetBehavior`（`measure` / `layout` / `paint` / `on_pointer`）、`WidgetCanvas::{measure_text, ascent, line_height, line_text}`、`RawInput::PointerHover` / `VisualState::HOVERED`、`Children::set_proximity_hover` + `WidgetCanvas::hover_origin()` 邻近悬停感知、`Children::set_edge_pan(key, EdgeMask, width_px)` 边缘拖拽抢占、`StateMotionMask` 多通道并发状态动效、`Children::set_hit_slop` / `set_paint_overflow` 与抬手保留 `PaintState::press_origin`。
 - **高级布局与物理联动**：`Align::Baseline`、`AspectRatio`（`set_aspect_ratio`）、`ScrollY` 粘性吸顶（`set_sticky`）、`HeroTransition` + `LayoutContext::{previous_rect, current_rect}`、`Presence` / `presence(...)`、`SpringDetents` 与 `App::NESTED_SCROLL`（`on_pre_scroll` / `on_overscroll` / `on_scroll_update`）。
-- **设计系统控件扩展与解耦主题包**：`liuli_widgets::{ink, scroll_ext, overlays, physics}` 提供基础语义控件；独立的可选下游包 `crates/themes` 完全通过公开接口实现 **MD1、MD2、MD3（Material You）、iOS、Fluent** 五套设计系统与交互式 `ThemeShowcaseApp`，关闭时对引擎默认构建零影响。
+- **设计系统控件扩展与解耦主题包**：`liuli_widgets::{ink, scroll_ext, overlays, physics}` 提供基础语义控件；可选包 `liuli-themes` 通过公开接口实现 MD1、MD2、MD3（Material You）、iOS、Fluent 和单色六套主题。交互示例使用 `liuli_widget_demo::theme_showcase::ThemeShowcaseApp`。可通过 `cargo test --release -p liuli-widget-demo --features desktop,enhanced --test theme_showcase` 在仓库回放指针、按键和旋钮。
 
 ## 版本与兼容性
 
 1.0.0 沿用 RC1 已冻结的应用、组件与资源接口。应用、控件、模拟器、资源工具和参考板使用同一个 SDK 版本。升级时先保留原 LF4 和应用回放，再在新 SDK 的供应目录中构建并核对它们。安装包自带 liuli-sim 命令，可在空目录内重放两个 v0.2 应用。打包验收会把 12 幅输出和原始 PPM 逐字节比较。
 
 ~~~
-tools/bin/liuli-sim replay vendor/liuli-sim-1.0.0/tests/fixtures/settings.events --out shots/settings --format ppm
-tools/bin/liuli-sim replay vendor/liuli-sim-1.0.0/tests/fixtures/terminal.events --out shots/terminal --format ppm
+tools/bin/liuli-sim replay vendor/liuli-settings-sim-1.0.0/tests/fixtures/settings.events --out shots/settings --format ppm
+tools/bin/liuli-sim replay vendor/liuli-settings-sim-1.0.0/tests/fixtures/terminal.events --out shots/terminal --format ppm
 ~~~
 
 | 接口或数据 | 1.0 兼容约定 |
 |---|---|
 | 应用 SDK 与正式控件 API | 1.x 中保持已有公开调用和事务行为。破坏已有调用的变更随新主版本发布，并给出迁移示例。 |
-| 字体与图片 | LF4 v1、L565 v1 按各自文件头选取解码器。格式变更引入新的版本头。保留旧字库与像素对照。 |
+| 字体与图片 | LF4 v1/v2、L565 v1/v2 按各自文件头选取解码器。格式变更引入新的版本头。保留旧字库与像素对照。 |
 | 操作回放 | 旧 .events 使用原入口。新预览事件在首行声明 liuli-trace 1，时间单位为毫秒。未知版本会返回错误。 |
 | 平台后端 | 基础档保持有界存储和零堆。增强特性单独启用。每个支持平台用相同的逻辑坐标与裁剪规则验证。 |

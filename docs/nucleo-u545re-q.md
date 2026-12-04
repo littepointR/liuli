@@ -32,7 +32,7 @@ llvm-objcopy -O ihex boards/nucleo-u545re-q/target/thumbv8m.main-none-eabi/relea
 STM32_Programmer_CLI -c port=SWD sn=SERIAL mode=UR reset=HWrst -d oled.hex -v -rst
 ```
 
-三块板通过 `apps/menu-demo` 共享一份行、列、标题、进度条、菜单和说明文字声明，以及同一棵 `Menu`。U545 使用 `liuli-widgets/mono` 把这份声明直接绘制到单色页缓冲；默认的 `motion` 板级特性启用焦点、滚动、切页、按压及进度动效。`--no-default-features` 会裁掉动效状态和周期绘制调度。运行时的 `set_reduced_motion` 则可在有动效的版本中立即收束运动。H743 和 S3 将同一声明挂入保留树，获得触摸命中、主题样式和自适应单双栏。
+三块板通过 `apps/menu-demo` 共享一份行、列、标题、进度条、菜单和说明文字声明，以及同一棵 `Menu`。板级包将单色页缓冲与 SSD1306 I²C 驱动拆分为独立成员 crate `panel/`（`liuli-u545-panel`，供 `checks/qemu` 回放固件复用），并在 `Cargo.toml` 的 `[package.metadata.b1]` 中声明单键去抖与长短按阈值（同时导出给 `b1.mjs` 浏览器单键适配器，可通过 `node boards/nucleo-u545re-q/tests/browser-b1.mjs` 验证）。U545 使用 `liuli-widgets/mono` 把这份声明直接绘制到单色页缓冲；默认的 `motion` 板级特性启用焦点、滚动、切页、按压及进度动效。`--no-default-features` 会裁掉动效状态和周期绘制调度。运行时的 `set_reduced_motion` 则可在有动效的版本中立即收束运动。H743 和 S3 将同一声明挂入保留树，获得触摸命中、主题样式和自适应单双栏。
 
 本固件直接绘制到两个 1,024 字节的单色页缓冲。每个字节表示同一列的 8 个像素。ST LL 驱动通过 `I2C1` 的 `RELOAD` + `TCR` 三阶段零拷贝中断直接从帧缓冲推送变化列区间（先发页/列命令，再发 `0x40` 控制字节，最后零拷贝连续发出变化列数据直至 `AUTOEND STOP`），不再额外拷贝 129 字节发送暂存区。全部传输收到 STOP 后再发布已提交帧。传输期间可以继续采样 B1，下一帧按当前时间绘制。连接恢复后强制完整发送一次。链接器将 `--bin oled` 整个镜像限制在 32 KiB Flash，并将静态区和栈共同放入 6 KiB SRAM。
 
@@ -41,7 +41,7 @@ STM32_Programmer_CLI -c port=SWD sn=SERIAL mode=UR reset=HWrst -d oled.hex -v -r
 诊断固件提供真实时钟 B1 脉冲、可单步推进的回放时钟、传输确认和耗时直方图。日常固件从板载 B1 采样。
 
 ```sh
-cargo test --manifest-path boards/nucleo-u545re-q/Cargo.toml --lib --locked --offline
+cargo test --manifest-path boards/nucleo-u545re-q/Cargo.toml --workspace --lib --locked --offline
 cargo run --manifest-path boards/nucleo-u545re-q/Cargo.toml --locked --offline --example reference --release -- target/u545-reference
 cargo build --manifest-path boards/nucleo-u545re-q/Cargo.toml --locked --offline --release --target thumbv8m.main-none-eabi --bin oled --features diagnostics
 llvm-objcopy -O ihex boards/nucleo-u545re-q/target/thumbv8m.main-none-eabi/release/oled oled-diagnostics.hex
@@ -127,7 +127,9 @@ STM32_Programmer_CLI -c port=SWD sn=SERIAL mode=UR reset=HWrst -d target/u545-pr
 python boards/nucleo-u545re-q/verify_showcase.py --serial SERIAL --elf boards/nucleo-u545re-q/target/production/thumbv8m.main-none-eabi/release/mono-showcase --reference target/u545-showcase-reference --production
 ```
 
-### 实板复测记录 · 2026-11-30（经特性拆包、`Storage` 紧凑化与 160 MHz + 1 MHz FM+ 优化后）
+### 历史复测记录 · 2026-11-30（经特性拆包、`Storage` 紧凑化与 160 MHz + 1 MHz FM+ 优化后）
+
+> 当前启用 `output_pages!` 字段路由局部更新后的 `mono-demo` 规划为 `58` 节点、`10` 级深度、`33` 文本槽、`10` 绑定、`10` 源，链接产物 Flash 为 `465,668 B`、静态 RAM 为 `55,784 B`（详见[最新局部更新回归与双板实测](../checks/scoped-updates/review-regressions/README.md)）。以下保留 2026-11-30 特性拆包基线记录：
 
 通过特性包 `mono-design-system`（解耦彩色 `surfaces` / `layers`）、单色/微屏能力裁剪（关闭 `MASKS`/`SHADOWS`/`PATHS`/`POINTER`/`DMA`/`METRICS` + `AsciiImeDict` 默认英文输入，中文拼音词库经 `pinyin` 按需启用）、`CmdSink` 预检单命令缓冲与 `tools/build-ui.py` `liuli-aux-v1` 自动紧缩边界（`57` 节点、`10` 级深度、`33` 文本槽、`218` 命令、`192 B` 文本、`10` 部件样式、`7` 布局扩展、`4` 特效、`1` 曲线、`3` 模态），加上 `Engine` 静态 `.bss` 构造与 `128×8` 条带暂存区，同一块 `NUCLEO-U545RE-Q` + `I2C1 0x3C` SSD1306 上实测结果对比如下：
 

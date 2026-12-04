@@ -47,7 +47,8 @@ ui.raw().custom(
 fn on_pointer(m: &Model, k: Key, ev: PointerEvent) -> Option<Msg> {
     if k == Key(410) && matches!(ev.phase, PointerPhase::Down | PointerPhase::Move) {
         let axis = ChartAxisSpec::DEFAULT.with_range(0, 100).with_x_labels(&["-30s", "现在"]).with_unit("°C");
-        let plot = telemetry_plot_rect(ev.size, &axis, 1);
+        let line_height = m.fonts.small12().line_height();
+        let plot = telemetry_plot_rect(ev.size, &axis, 1, line_height);
         if let Some(idx) = chart_index_from_x(plot, m.samples.len(), ev.local.x) {
             return Some(Msg::Cursor(idx));
         }
@@ -80,6 +81,9 @@ paint_donut_chart(&slices, 56, "78%", props, canvas)?;
 | `paint_area_chart` / `paint_multi_line_chart` | 单序列面积与极简多线走势 | 单色启用 `StrokeDash`、`SeriesMarker` 与 `FillPattern` |
 | `paint_bar_chart` / `paint_stacked_bar_chart` | 分组竖柱与堆叠柱状图 | 支持固定量程或总值归一 |
 | `paint_horizontal_bar_chart` / `paint_donut_chart` | 横向排行条 (`HBarItem`) 与环形图 (`DonutSlice`) | 中心文字可标注总占比或关键读数 |
-| `AnimatedSeries` / `telemetry_plot_rect` / `chart_index_from_x` | 系列平滑插值、绘图区内框推导与触控索引反算 | 无堆运行 |
+| `AnimatedSeries` / `chart_index_from_x` | 系列平滑插值与触控索引反算 | 无堆运行 |
+| `telemetry_plot_rect` / `telemetry_plot_rect_with_line_height` | 按绘制使用的字幕行高计算命中区域 | 传入已绑定的 `Small12` 字体的实际行高 |
+| `CartesianChart` / `ChartKind` / `ChartGeometry` | 从系列和视口计算折线或柱形图的绘制与命中几何 | 排版和命中共用同一份几何数据 |
+| `ChartNavigation` / `ChartReading` | 指针拖动、逐项导航与选中位置的读数 | 读数提供系列、样本与屏幕锚点 |
 
 ![线检与遥测折线实拍](../../hardware/widget-data.png)

@@ -38,7 +38,7 @@ model.sheet.view(ui.raw(), [Key(700), Key(701), Key(702)], viewport.width as u16
     ThemedUi::new(panel, theme).title(Key(703), TextRef::Static("高级参数面板"))
 })?;
 
-anchored_popover(ui.raw(), Key(720), AnchorSpec::below(Key(10), 4), 220, theme, |p| ...)?;
+anchored_popover(ui.raw(), Key(720), AnchorSpec::new(Key(10), AnchorPlacement::BottomStart), 220, theme, |p| ...)?;
 // 自定义关闭策略：anchored_popover_with_policy(..., OverlayPolicy::Modal, ...)
 if let Some(txt) = model.toast.current() {
     ui.raw().overlay(
@@ -64,9 +64,9 @@ fn animations(m: &mut Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
     bind(Key(730), &mut m.toast);
 }
 
-let ch = m.sheet.handle_action(Key(700), Key(702), ev, now);
-let ch2 = m.sheet.handle_pointer(ev, now); // 当 key == Key(702)
-if let Some(outcome) = DLG_KEYS.resolve(ev) {
+let ch = m.sheet.handle_action(Key(700), Key(702), action, now);
+let ch2 = m.sheet.handle_pointer(pointer_ev, now); // 当 key == Key(702)
+if let Some(outcome) = DLG_KEYS.resolve(action) {
     // DialogOutcome::Confirm / DialogOutcome::Cancel
 }
 ```
@@ -87,6 +87,22 @@ if let Some(modal) = model.overlay_slot.rendered() {
 // 另提供：dialog / dialog_component / NavigationDrawer / SwipeDismiss
 ```
 :::
+
+### 分栏内的导航抽屉
+
+全屏导航可以给 `NavigationDrawer::view` 的宽度参数传 `0`。放在侧窗或分栏时，传入抽屉最外层节点（`keys[0]`）获得的宽度。该节点填满分配的空间，因此侧窗伸缩时，宽度可以跨过断点，而整个屏幕的尺寸保持相同。将这段观察逻辑放在 `App` 实现中，并在 `view` 中把 `m.drawer_width` 传给抽屉。
+
+```rust
+const ADAPTIVE_LAYOUT: bool = true;
+
+fn resolve_layout(m: &mut Model, cx: &mut LayoutContext<'_>) -> bool {
+    let Some(rect) = cx.current_rect(DRAWER_ROOT) else { return false };
+    let width = rect.w.clamp(1, u32::from(u16::MAX)) as u16;
+    let changed = m.drawer_width != width;
+    m.drawer_width = width;
+    changed
+}
+```
 
 ## 接口速查
 

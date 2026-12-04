@@ -55,7 +55,7 @@ let props = with_ink_ripple(
     theme.accent,
     220,
 );
-ui.raw().button(Key(5), props)?;
+ui.raw().leaf(Key(5), NodeKind::Button, props)?;
 ```
 :::
 

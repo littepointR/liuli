@@ -12,7 +12,7 @@ ST HAL + LL 增强固件大小为 1,072,848 字节，Flash CRC32 为 `1223725d`�
 原始触摸可从干净启动的桌面应用重放。[录制到重新载入的固定轨迹](spool-record.trace)
 
 ~~~sh
-tools/bin/liuli-widget-demo --size 800x480 --replay docs/hardware/spool-record.trace --scanout loaded.rgb565
+tools/bin/liuli-widget-demo --studio --size 800x480 --replay docs/hardware/spool-record.trace --scanout loaded.rgb565
 ~~~
 
 ## ESP32-S3，240 × 536

@@ -55,7 +55,7 @@ python boards/fk743m2-iit6/build.py --offline --profile enhanced --backend st-ha
 python boards/waveshare-s3-amoled/build.py --offline --profile widget-demo --layer-memory contiguous --accel software
 ```
 
-两块板共用 `--layer-memory default|contiguous|blocks` 和 `--accel software|auto|required`。H743 的块池分别为 1536 和 512 KiB，S3 为 768 和 256 KiB。H743 按大块 RGB565 条带上传选择 CPU 或 DMA2D，判定包含源区可达性与 DMA 状态，优先模式在传输故障后可整块覆写。强制模式对不满足前置条件的大上传返回错误。LTDC 扫描、后台缓冲修复和显示驱动初始化各自执行其原有协议。
+两块板共用 `--layer-memory default|contiguous|blocks`（默认均为 `default`）、`--layer-block-bytes <n>`（默认均为 `16384`，即 16 KiB；S3 若使用 4 KiB 块需显式传入 `--layer-memory blocks --layer-block-bytes 4096`）和 `--accel software|auto|required`。H743 的块池分别为 1536 和 512 KiB，S3 为 768 和 256 KiB。H743 按大块 RGB565 条带上传选择 CPU 或 DMA2D，判定包含源区可达性与 DMA 状态，优先模式在传输故障后可整块覆写。强制模式对不满足前置条件的大上传返回错误。LTDC 扫描、后台缓冲修复和显示驱动初始化各自执行其原有协议。
 
 S3 的可选内核处理同一前景色和 A4 透明度的行混合。可用时，8 个 RGB565 像素为一个 SIMD 块，头尾不足或不对齐的像素由标量完成。软件固件在构建时移除平台混合回调和 Xtensa 混合目标文件。强制模式在初始化时核验未对齐输入与尾部输出，核验成功后安装内核。每像素前景色或覆盖率不同的合成仍使用对应的软件算子。QSPI/DMA 发送、混合内核调用和屏幕显示延迟是三个独立指标。
 

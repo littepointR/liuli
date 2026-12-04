@@ -45,13 +45,13 @@ ui.spinner(Key(402), 28, now)?;
 // 让加载指示器旋转时跳过 Flexbox 重布局，并开启指针值平滑随动：
 fn animation_paints_only(k: Key) -> bool { k == Key(402) }
 ```
-@tab 绘制回调
+@tab 绘制回调（关闭 widget-behaviors 时）
 ```rust
+// 默认开启 widget-behaviors 时 gauge 与 spinner 已自完备绘制；
+// paint_segmented_arc_gauge 等独立定制仪表或关闭默认特性时在 paint_model 回调：
 fn paint_model(_m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     match k {
-        Key(400) => paint_gauge(spec, props, canvas),
         Key(405) => paint_segmented_arc_gauge(8, 12, 7, 10, "PWR", props, canvas),
-        Key(402) => paint_spinner(now, props, canvas),
         _ => Ok(()),
     }
 }
@@ -63,7 +63,8 @@ fn paint_model(_m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanva
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `GaugeSpec` / `gauge` / `paint_gauge` | `270°` 定点 `sin_cos_q12` 指针仪表 | `min`/`max`/`value`/`ticks`/`diameter`/`label` |
-| `meter` / `meter_component` | 自完备极简数值条/指示表 | `range` 与 `value`，自动响应单色继承；含声明式组件封装 |
+| `meter` / `meter_component` / `paint_meter` | 自完备极简数值条/指示表与绘制函数 | `range` 与 `value`，自动响应单色继承；含声明式组件封装 |
+| `radial::{RadialScale, DialFace}` | 可配置角度扫角、主次刻度与指针的圆形仪表基础几何 | 用于定制刻度密度、多弧轨或位图指针仪表 |
 | `paint_segmented_arc_gauge` | 分段告警阈值弧形仪表 | 设定 `warn_from`、`danger_from` 与标签文字，自动读取 `canvas.is_monochrome()` |
-| `ThemedUi::progress_bar` / `progress_bar` / `progress_bar_styled` | `0..=100` 百分比进度条 | 可注入自定义前后景配色 |
+| `ThemedUi::progress_bar` / `progress_bar` / `ThemedUi::progress_bar_styled` | `0..=100` 百分比进度条 | `progress_bar_styled` 接收 `WidgetPartStyle` 定制局部外观 |
 | `ThemedUi::spinner` / `spinner` / `paint_spinner` | 毫秒时间驱动加载圈 | 建议注册 `App::animation_paints_only` 配 `state_motion(MotionState::Value)` |

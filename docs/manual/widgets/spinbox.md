@@ -47,15 +47,16 @@ voltage.mount(ui.raw(), Length::Fill(1), theme)?;
 ```
 @tab 事件响应
 ```rust
-fn on_action(m: &mut Model, ev: UiAction) -> bool {
-    InputDispatch::action(ev)
-        .control(&mut m.voltage)
-        .handled()
+fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
+    m.voltage.contains_key(ev.key).then_some(Msg::Voltage(InputDispatch::action(ev)))
 }
-fn on_pointer(m: &mut Model, k: Key, ev: PointerEvent) -> bool {
-    InputDispatch::pointer(k, ev)
-        .control(&mut m.voltage)
-        .handled()
+fn on_pointer(m: &Model, k: Key, ev: PointerEvent) -> Option<Msg> {
+    m.voltage.contains_key(k).then_some(Msg::Voltage(InputDispatch::pointer(k, ev)))
+}
+fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
+    match msg {
+        Msg::Voltage(input) => input.control(&mut m.voltage).finish(),
+    }
 }
 ```
 @tab 绘制回调

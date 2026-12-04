@@ -19,6 +19,8 @@
 滚筒中心行突出显示，相邻上下条目逐步弱化；动效开启后按滚动进度连续插值，单色屏自动切换为线框居中高亮条。
 :::
 
+下拉按钮按实际分配的宽度显示箭头。按钮窄于 136 像素时，选择值占用整个文字区。分栏扩宽后箭头重新出现。
+
 ## 交互方式
 
 :::cards
@@ -51,8 +53,8 @@ fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
 }
 
 fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
-    // 统一浮层下拉：
-    // let (ch, picked) = m.dd.on_action(ev, Key(51), Key(52), 1000, 3);
+    // 统一浮层下拉（传入 [trigger, overlay] = Key(50), Key(51)）：
+    // let (ch, picked) = m.dd.on_action(ev, Key(50), Key(51), 1000, 3);
     // Roller 同时支持 m.roller.on_pointer(ev.size, ev) 竖向跟手拖拽与 m.roller.handle_action(ev.kind) 步进
     Some(Msg::Dispatch(ev))
 }

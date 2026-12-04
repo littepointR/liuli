@@ -15,7 +15,7 @@
 
 命令从解压后的 SDK 根目录或源码仓库根目录运行。SDK 已附带 `tools/bin/liuli-widget-demo`（Windows 使用 `.exe`），可直接启动彩屏预览。
 
-运行命令将直接弹出零外部依赖的原生桌面模拟窗口（Windows / Linux / macOS 全平台支持 HiDPI/Retina 像素对齐、系统原生输入法预编辑与剪贴板粘贴；若系统无图形显示会话则自动回退到本地热预览网页服务）。支持 `--filter` 切换 `rgb`/`oled`/`oled-cyan`/`oled-amber`/`lcd`/`eink` 光学滤镜、`--scale` 指定整数倍率、`--web` 显式启动网页预览；窗口内可用方向键 / `Space` / 鼠标 / 滚轮操作，文本框聚焦时支持 `Ctrl+V` / `Cmd+V` 粘贴，`F1` 显隐状态栏、`F2` 轮换屏幕滤镜、`F3` 切换脏矩形与传输条带叠加、`F4` 焦点悬停框、`F5` 暂停时钟、`F6` 或鼠标右键 / HUD `[B1]` 模拟单键按压内缩与短中长按、`F8` 导出 `.trace` 回放轨迹、`F9` 暂停单步、`F10` 倍速时钟、`F12` 截屏：
+运行命令将直接弹出零外部依赖的原生桌面模拟窗口（Windows / Linux / macOS 全平台支持 HiDPI/Retina 像素对齐、系统原生输入法预编辑与剪贴板粘贴；若系统无图形显示会话则自动回退到本地热预览网页服务）。支持 `--filter` 切换 `rgb`/`oled`/`oled-cyan`/`oled-amber`/`lcd`/`eink` 光学滤镜、`--scale` 指定整数倍率、`--web` 显式启动网页预览；窗口内可用方向键 / `Space` / 鼠标 / 滚轮操作，文本框聚焦时支持 `Ctrl+V` / `Cmd+V` 粘贴，`F1` 显隐状态栏、`F2` 轮换屏幕滤镜、`F3` 切换脏矩形与传输条带叠加、`F4` 焦点悬停框、`F5` 暂停时钟、`F6` 或 HUD `[Key]` 模拟单键按压内缩与短中长按、`F8` 导出 `.trace` 回放轨迹、`F9` 暂停单步、`F10` 倍速时钟、`F12` 截屏：
 
 :::tabs
 @tab 常规桌面预览
@@ -66,7 +66,7 @@ python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features deskto
 ```rust
 // 应用 crate 依赖 host/web（liuli-web）：
 pub fn create(storage: &mut Storage, screen: Rect) -> Result<Engine<'_, 'static, MyApp>, BuildError> {
-    Engine::new_in_place(storage, MyModel::default(), my_fonts(), screen, InstantMs(0))
+    Engine::new_in_place_with_fonts(storage, MyModel::default(), my_fonts(), screen, InstantMs(0))
 }
 liuli_web::export_app!(create);
 ```
@@ -101,6 +101,7 @@ const K_RESET: Key = Key(12);
 pub struct MyApp;
 impl App for MyApp {
     type Model = MyModel;
+    type ViewState = ();
     type Msg = MyMsg;
 
     fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
@@ -119,14 +120,14 @@ impl App for MyApp {
         let (val, auto) = (m.brightness, m.auto);
         liuli::scene::layout(
             K_ROOT,
-            NodeProps::new().size(Length::Fill(1), Length::Fill(1)).padding(EdgeInsets::all(12)).gap(8).bg(Theme::DARK.background),
-            move |root| {
-                let mut ui = ThemedUi::new(root, Theme::DARK);
+            Props::new().size(Length::Fill(1), Length::Fill(1)).padding(EdgeInsets::all(12)).bg(Theme::DARK.background),
+            move |root| root.column(Key(3), Props::new().gap(8), |column| {
+                let mut ui = ThemedUi::new(column, Theme::DARK);
                 ui.title(Key(2), TextRef::Static("亮度设置"))?;
                 ui.slider(K_SLIDER, val)?;
                 ui.toggle_row(Key(20), Key(200), K_TOGGLE, TextRef::Static("自动调节"), auto)?;
                 ui.button(K_RESET, TextRef::Static("重置"), IconKind::Reset, ButtonVariant::Secondary)
-            },
+            }),
         )
     }
 

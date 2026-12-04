@@ -19,7 +19,7 @@ python tools/liuli-figma.py tokens --input design/tokens.json --output src/token
 - 两个令牌转换成同一 Rust 常量名，或与保留常量 `GENERATED_SCHEME` 重名时，生成器会报告冲突并保留已有文件。
 - 颜色映射为 `rgb8(r, g, b)` / RGB565 常量，同时对含前背景配对的令牌自动校验 WCAG AA 对比度。
 
-### 2. 编译 Figma JSON 为 `ViewBuilder` / `NodeProps` 代码 (`compile`)
+### 2. 编译 Figma JSON 为 `Scene` / `Children` 代码 (`compile`)
 
 ```sh
 python tools/liuli-figma.py compile --input design/screen.json --output src/screen_view.rs --frame MainScreen --fn-name build_main
@@ -34,7 +34,7 @@ python tools/liuli-figma.py compile --input design/screen.json --output src/scre
 - `layoutMode: "HORIZONTAL"` + `layoutWrap: "WRAP"` -> `ui.wrap(...)`；无 wrap -> `ui.row(...)`。
 - `layoutMode: "VERTICAL"` -> `ui.column(...)`。
 - `layoutMode: "NONE"`（含子节点）-> `ui.stack(...)`。
-- `TEXT` 节点 -> `ui.label(Key(...), NodeProps::new().fg(...).font(...).text_align(...).text(TextRef::Static(...)))`。
+- `TEXT` 节点 -> `ui.label(Key(...), Props::new().fg(...).font(...).text_align(...).text(TextRef::Static(...)))`。
 - Auto-Layout `primaryAxisAlignItems` (`CENTER` / `MAX` / `SPACE_BETWEEN`) -> `Justify::{Center, End, SpaceBetween}`；`counterAxisAlignItems` (`CENTER` / `MAX` / `STRETCH`) -> `Align::{Center, End, Stretch}`。
 - `itemSpacing` -> `.gap(...)`，`padding*` -> `.padding(EdgeInsets { .. })`，填充/描边/圆角 -> `.bg(...)` / `.border(...)` / `.radius(...)`。
 
@@ -46,7 +46,7 @@ python tools/liuli-figma.py compile --input design/screen.json --output src/scre
 python tools/liuli-figma.py lint --input design/screen.json --frame MainScreen --profile default --min-touch 32 --strict --json
 ```
 
-- `--profile {default,128,256}`：选择容量档案进行节点数与嵌套深度预算审查。
+- `--profile {default,128,256}`：选择内置 linter 审查预设（节点数与嵌套深度预算审查；实际固件静态容量上限通过 `tools/build-ui.py` 与 `LIULI_*` 环境变量按应用推导，最高支持 4,096 节点）。
 - `--min-touch <px>`：默认 `32`，检查交互热区尺寸下限。
 - `--strict`：把预算警告升级为阻塞检查项。
 - `--json`：输出机器可读的 JSON 检查报告（适合 CI）。

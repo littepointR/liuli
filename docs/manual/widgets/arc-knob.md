@@ -46,6 +46,8 @@ arc_knob(
 ```
 @tab 事件响应
 ```rust
+// 默认开启 widget-behaviors 时，arc_knob 自动解算触摸角度并派发 SetValue；
+// 关闭默认特性时可通过 on_pointer + arc_knob_from_pointer 手动换算。
 fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
     match (ev.key, ev.kind) {
         (Key(40), ActionKind::SetValue(v)) => Some(Msg::SetGain(v)),
@@ -53,15 +55,10 @@ fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
         _ => None,
     }
 }
-fn on_pointer(_m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
-    if key == Key(40) && matches!(ev.phase, PointerPhase::Down | PointerPhase::Move) {
-        return Some(Msg::SetGain(arc_knob_from_pointer(ev, 0, 100, 5)));
-    }
-    None
-}
 ```
-@tab 绘制回调
+@tab 绘制回调（关闭 widget-behaviors 时）
 ```rust
+// 默认 widget-behaviors 已自动绘制；仅关闭默认特性时在 paint_model 回调：
 fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     if key == Key(40) {
         return paint_arc_knob(props, canvas.state, canvas);
@@ -77,4 +74,5 @@ fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCan
 |---|---|---|
 | `arc_knob` | 声明弧形旋钮自定义节点 | `(ui, key, diameter, range, value, step, label, theme)` |
 | `arc_knob_from_pointer` | 指针位置转量化数值 | `(ev, min, max, step)` -> 对齐步长的 `i16` |
-| `paint_arc_knob` | 绘制弧轨、刻度与中心读数 | 需在 `App::paint_model` 中回调 |
+| `paint_arc_knob` | 绘制弧轨、刻度与中心读数 | 默认 `widget-behaviors` 自动绘制；关闭时需在 `App::paint_model` 中回调 |
+| `radial::{RadialScale, DialFace}` | 自定义角刻度、主次刻度线与指针几何 | 适用于自绘仪表盘与旋转指针控件 |

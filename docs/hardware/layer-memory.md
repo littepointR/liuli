@@ -13,7 +13,7 @@
 | 16 KiB 块 | 强制 DMA2D | 64.5 ms | 99 ms | 163,840 B | 16,400 B |
 | 4 KiB 块 | 自动，实测命中 DMA2D | 67 ms | 98 ms | 147,456 B | 33,968 B |
 
-16 KiB 固定块使用纯软件上传时超过这条轨迹的 100 ms P95 目标。相同块大小下，DMA2D 使 P95 降低 29 ms。两种块大小都预留 2 MiB 像素池。改用 4 KiB 块少借出 16,384 B，池管理结构多占 17,568 B。日常镜像选用 16 KiB 块和自动加速。
+16 KiB 固定块使用纯软件上传时超过这条轨迹的 100 ms P95 目标。相同块大小下，DMA2D 使 P95 降低 29 ms。两种块大小都预留 2 MiB 像素池。改用 4 KiB 块少借出 16,384 B，池管理结构多占 17,568 B。实验选用 16 KiB 块和自动加速（`build.py` 默认 `--layer-memory default --layer-block-bytes 16384`）。
 
 ## ESP32-S3 · 图形拖动与弹层混合
 
@@ -26,7 +26,7 @@
 | 4 KiB 块 | 强制 SIMD | 167,936 B | 22,256 B | 116.010 ms | 115.167 ms |
 | 16 KiB 块 | 强制 SIMD | 196,608 B | 13,268 B | — | — |
 
-图形拖动的混合逐像素改变前景或覆盖率，SIMD 块计数为零。弹层有大块统一覆盖色，强制 SIMD 的两个弹层帧各处理 15,544 个八像素块，软件镜像的计数均为零。在这两个采样点，同为 4 KiB 存储的更新加提交耗时分别缩短约 15.5% 和 15.8%。两种块大小都预留 1 MiB 像素池，日常镜像选用 4 KiB 块和自动加速。
+图形拖动的混合逐像素改变前景或覆盖率，SIMD 块计数为零。弹层有大块统一覆盖色，强制 SIMD 的两个弹层帧各处理 15,544 个八像素块，软件镜像的计数均为零。在这两个采样点，同为 4 KiB 存储的更新加提交耗时分别缩短约 15.5% 和 15.8%。两种块大小都预留 1 MiB 像素池，4 KiB 块实验配置需显式传入 `--layer-memory blocks --layer-block-bytes 4096`（`build.py` 默认 `--layer-memory default --layer-block-bytes 16384`）。
 
 在相同 4 KiB 块配置下另行构建日常固件，并以 Xtensa 工具链检查最终 ELF。软件镜像为 1,781,600 B，自动加速镜像为 1,782,752 B。后者含有 `board_blend` 和 `liuli_blend_blocks`，两者在软件镜像中均被剔除。这次编译的镜像差额为 1,152 B。
 
@@ -40,18 +40,18 @@ U545 带动效的 OLED 菜单完整固件为 24,348 B Flash、2,204 B 静态 RAM
 
 ## 复测
 
-以下命令从仓库根目录执行。离线 SDK 已在 `tools/bin` 提供桌面程序，其夹具位于 `liuli-widget-demo/tests/fixtures`。先准备 Rust 工具链和各板的 BSP。H743 的探针路径和序列号取当前设备值，S3 的 `board.log` 为板级串口录制文件。可选的 `# meta` 应声明本板尺寸（H743 为 `800x480`，S3 为 `240x536`）与回放配置 `hybrid`，也可使用等价的配置位数值。生成器按桌面回放的格式读取元数据，在构建时报告不匹配。两块板的夹具接受非递减的毫秒时间戳、原始输入和时钟步进，`shot` 保留检查点时间。若轨迹包含宿主文本编辑、切换输入配置、改变窗口大小或直接设置焦点按压状态，生成器会报告对应时间并退出。
+以下命令从仓库根目录执行。离线 SDK 已在 `tools/bin` 提供桌面程序，其夹具位于 `liuli-widget-demo/replays`。先准备 Rust 工具链和各板的 BSP。H743 的探针路径和序列号取当前设备值，S3 的 `board.log` 为板级串口录制文件。可选的 `# meta` 应声明本板尺寸（H743 为 `800x480`，S3 为 `240x536`）与回放配置 `hybrid`，也可使用等价的配置位数值。生成器按桌面回放的格式读取元数据，在构建时报告不匹配。两块板的夹具接受非递减的毫秒时间戳、原始输入和时钟步进，`shot` 保留检查点时间。若轨迹包含宿主文本编辑、切换输入配置、改变窗口大小或直接设置焦点按压状态，生成器会报告对应时间并退出。
 
 ```powershell
 $cargoDemo = "target/release/liuli-widget-demo.exe"
-$trace = "apps/widget-demo/tests/fixtures/h743-input-burst.trace"
+$trace = "boards/fk743m2-iit6/traces/h743-input-burst.trace"
 python tools/build-ui.py --offline --locked --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --plan-arg showcase --plan-arg 800 --plan-arg 480 -- --bin liuli-widget-demo --release
 & $cargoDemo --showcase --size 800x480 --replay $trace --scanout target/h743-reference.rgb565
 python boards/fk743m2-iit6/build.py --offline --profile enhanced --backend st-hal --layer-memory blocks --layer-block-bytes 16384 --accel required --replay-trace $trace --out target/h743-replay
 python boards/fk743m2-iit6/jlink.py --jlink $jlink --serial $serial --speed 4000 --ram-writer --flash target/h743-replay/widget-demo.bin
 python boards/fk743m2-iit6/frame-bench.py --jlink $jlink --serial $serial --speed 4000 --trace $trace --reference target/h743-reference.rgb565 --batch --capture-budget-ms 4 --move-p95-budget-ms 100 --runs 3 --require-upload dma --out target/h743-frames.csv
 
-$trace = "apps/widget-demo/tests/fixtures/portrait-layer-blend.trace"
+$trace = "apps/widget-demo/replays/portrait-layer-blend.trace"
 python boards/waveshare-s3-amoled/build.py --offline --profile widget-demo --layer-memory blocks --layer-block-bytes 4096 --accel required --replay-trace $trace --replay-check-pixels --out target/s3-replay
 python boards/waveshare-s3-amoled/verify-menu.py --demo $cargoDemo --trace $trace --log board.log --check-moves --require-blend simd
 python checks/cost-probe/menu.py

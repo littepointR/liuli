@@ -77,4 +77,5 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas
 | `TimePickerState` / `time_picker` / `paint_time_picker` | `12h` / `24h` 及可选秒位钟表 | 支持分列竖向拖拽、邻行点拨、旋钮 `.on_action` 与 `.on_pointer` |
 | `DurationPickerState` / `duration_picker` / `duration_picker_sized` / `paint_duration_picker` | 计时长度限定选择 | 始终钳位在 `0..=max_seconds`；`duration_picker_sized` 可显式指定滚筒高度 |
 | `WeekdayRepeatState` / `weekday_repeat` / `paint_weekday_repeat` | 星期循环周期位图 | 支持单点切换与横向滑动连选，含 `NONE` / `WEEKDAYS` / `WEEKENDS` / `EVERY_DAY` |
+| `date_field::{DateField, DateFieldEvent, DateFieldLabels}` | 带草稿/提交弹窗与年月快选器的可编辑日期字段 | 需为字段及其弹出日历预留连续键区（含可选 `with_period_picker` 年月切换） |
 | `CalendarDate` / `TimeOfDay` / `WeekdayRepeat` | 纯整数历法与时间基础类型 | `is_leap_year` / `days_in_month` / `add_months` / `format_iso` / `total_seconds` |

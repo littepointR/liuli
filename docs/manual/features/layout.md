@@ -13,8 +13,8 @@
 ## 工作原理
 
 :::cards
-@item 五类无浮点容器原语 | 排列规则
-支持竖排、横排、自动折行、等分网格与层叠定位，全流程采用 32 位定点数计算宽高与留白，无需软件浮点开销。
+@item 五类无浮点容器与轨道网格 | 排列规则
+支持竖排、横排、自动折行、等分网格、轨道网格与层叠定位，全流程采用 32 位定点数计算宽高与留白，无需软件浮点开销；轨道网格还支持跨行跨列与按容器宽度切换断点。
 @item 视口感知与圆形安全边界 | 响应式适配
 引擎按分辨率自动划分为微屏、紧凑、常规与宽屏四档，并在圆形屏幕中自动依据行坐标计算弦长安全内缩，防止边角文字被表壳裁切。
 :::
@@ -57,7 +57,24 @@ let pad_x = ViewportClass::polar_safe_inset_x(240, row_y, 28, 6);
 
 // 锚定浮层自动按屏幕边界执行 flip / clamp
 ui.overlay(K_POP, OverlayPolicy::LightDismiss, props, |ov| ...)?;
-ui.set_anchor(K_POP, AnchorSpec::below(K_TRIGGER, 4))?;
+ui.set_anchor(K_POP, AnchorSpec::new(K_TRIGGER, AnchorPlacement::BottomStart))?;
+```
+@tab 轨道网格与响应式断点
+```rust
+// 需启用 Cargo 特性: liuli = { features = ["responsive-grid"] }
+const WIDE_COLS: &[GridTrack] = &[GridTrack::Px(96), GridTrack::Fr(1), GridTrack::Content];
+const WIDE_ROWS: &[GridTrack] = &[GridTrack::Content, GridTrack::Content];
+const NARROW_COLS: &[GridTrack] = &[GridTrack::Fr(1)];
+const NARROW_ROWS: &[GridTrack] = &[GridTrack::Content, GridTrack::Content, GridTrack::Content];
+const BREAKPOINTS: &[GridBreakpoint] = &[
+    GridBreakpoint::new(0, GridTemplate::new(NARROW_COLS, NARROW_ROWS)),
+    GridBreakpoint::new(480, GridTemplate::new(WIDE_COLS, WIDE_ROWS)),
+];
+
+ui.responsive_grid(K_GRID, BREAKPOINTS, NodeProps::new().width(Length::Fill(1)).gap(8), |g| {
+    g.cell(GridCell::new(0, 0).row_span(2), |c| c.custom(K_AVATAR, NodeProps::new()))?;
+    g.cell(GridCell::new(1, 0).col_span(2), |c| c.label(K_NAME, Props::new()))
+})?;
 ```
 :::
 
@@ -68,4 +85,5 @@ ui.set_anchor(K_POP, AnchorSpec::below(K_TRIGGER, 4))?;
 | `ViewportClass` (`Micro` / `Compact` / `Regular` / `Wide`) | 根据屏宽划分四档密度与排布层级 | `128x64` 自动归为 `Micro` |
 | `ViewportClass::polar_safe_inset_x` | 计算圆形表面每行安全水平边距 | 传入表盘直径、当前行坐标与行高 |
 | `ADAPTIVE_LAYOUT` / `resolve_layout` | 支持按实际布局宽度重调结构 | 被观测容器严禁使用 `Length::Content`，防 `UnstableViewport` 震荡 |
+| `grid_tracks` / `responsive_grid` / `GridTrack` / `GridCell` / `GridBreakpoint` | 支持 `Px`/`Content`/`Fr` 轨道、跨行列与容器宽断点切换 | 分别由 `grid-tracks` 与 `responsive-grid` 特性门控（轨道上限 `MAX_GRID_TRACKS`） |
 | `ui.custom_container` / `MAX_CUSTOM_CHILDREN` | 自定义子控件排布输出 | 单个自定义容器默认最多容纳 `16` 个子项 |

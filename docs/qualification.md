@@ -1,10 +1,12 @@
 # 琉璃 1.0.0 验收记录
 
+> **后续实板与全仓验收入口**：下文第 1–3 节保留 2026-11-24 ESP32-S3 交付及 `1.0.0-rc.1` / `0.3.0-dev.1` 历史基线。后续跨板、QEMU 与局部更新验收见：[FK743M2-IIT6 实板报告](hardware/fk743-widget-demo.md)、[NUCLEO-U545RE-Q 说明](nucleo-u545re-q.md)、[QEMU 29 板矩阵](../tools/qemu/README.md)、[LVGL Widgets 验收](hardware/widgets-qualification.md) 与 [最新局部更新回归与双板实测](../checks/scoped-updates/review-regressions/README.md)。当前 CI 工作流（[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）运行 **14** 项作业（包含三平台 SDK、29 板 `qemu-boards` 与 8 个 S3 配置）。
+
 2026-11-24 在 Windows 本机连接 Waveshare ESP32-S3-Touch-AMOLED-1.91，USB 303A:1001。ESP32-S3 rev 0.2，16 MiB Flash、8 MiB PSRAM、240 MHz、40 MHz QSPI。实板操作者已确认竖屏告警列表出画、点开和返回。双指按压时串口记录 FT3168 同时上报 2 个触点。
 
-## 1.0.0 交付复测
+## 1.0.0 交付复测（2026-11-24 ESP32-S3 基线）
 
-从离线 SDK 构建模板、基础告警、增强告警、基准、触摸录制和 Widget Demo 六个镜像，并逐个写入同一块参考板。固件源码对应 `87a0648`，桌面三平台、Cortex-M 和六个 S3 配置在该提交共通过 11 项 CI。交付时板上运行 Widget Demo。固件包内的 manifest.json 提供六个镜像的字节数、完整 SHA-256 和应用分区写入地址。[CI 记录](https://github.com/littepointR/liuli/actions/runs/45351753270) · [Widget Demo 启动](hardware/v1-widget-demo.log)
+从离线 SDK 构建模板、基础告警、增强告警、基准、触摸录制和 Widget Demo 六个镜像，并逐个写入同一块参考板。当时固件源码对应 `87a0648`，桌面三平台、Cortex-M 和六个 S3 配置在该提交共通过 11 项 CI。交付时板上运行 Widget Demo。固件包内的 manifest.json 提供六个镜像的字节数、完整 SHA-256 和应用分区写入地址。[CI 记录](https://github.com/littepointR/liuli/actions/runs/45351753270) · [Widget Demo 启动](hardware/v1-widget-demo.log)
 
 | 基准场景 | 样本 | 提交 P50 / P95（ms） | QSPI P50 / P95（ms） |
 |---|---:|---:|---:|
@@ -98,14 +100,14 @@ RGB565 混合内核覆盖所有 16 档透明度、未对齐起点和尾部长度
 
 2026-11-24 的三平台 CI 在 Windows、Ubuntu 与 macOS 上分别运行增强配置测试、从项目源字体验证 LF4 并创建原生离线 SDK。该次检验的 8 项作业均通过，包含 Cortex-M 审计和 S3 的基础、增强与基准构建。[CI 记录](https://github.com/littepointR/liuli/actions/runs/45342980681)
 
-## 候选版支持矩阵与测量范围
+## 1.0.0 支持矩阵与测量范围
 
 | 平台或功能 | 验证方式 |
 |---|---|
-| Windows x64、Linux x86_64、macOS arm64 | 原生 SDK 离线构建模板、控件目录、千条告警产品和增强编辑器。固定源字体与 LF4 逐字节比对，原版设置和终端应用的 12 幅截图逐字节比对。 [候选版三平台作业](https://github.com/littepointR/liuli/actions/runs/45347366524) |
+| Windows x64、Linux x86_64、macOS arm64 | 原生 SDK 离线构建模板、控件目录、千条告警产品和增强编辑器。固定源字体与 LF4 逐字节比对，原版设置和终端应用的 12 幅截图逐字节比对。 [三平台交付作业](https://github.com/littepointR/liuli/actions/runs/45347366524) |
 | S3 基础档与增强档 | 同一告警业务在两档完成实板首帧；基础档 UI 静态 RAM 低于 128 KiB。增强档覆盖 PSRAM 字库、软件与 SIMD 输出、轻睡重绘和日常触摸。独立模板的实板首帧记录来自开发版。 |
 | Cortex-M4F | 裸机构建、ELF 段和最坏静态调用链审计，保留零分配、DMA 失败重试和容量回归。 |
 | 输入 | 实板验证单指产品流程，FT3168 双指同时上报在开发版有原始记录。带触点 ID 的平移、缩放、旋转、捕获取消通过回放。Windows Chromium 组合更新、取消、提交与退格按屏幕像素核对，可用随包编辑器重放。 [浏览器操作轨迹](hardware/rc1-browser-ime.trace) |
 | 开发工具 | diagnostics 示例可重现覆盖层误命中、零变色像素的整屏重绘和有控件键的容量溢出。工具报告、恢复断言及运行方式见[独立 SDK 教程](sdk.md)。 |
 
-首帧、手势与重绘报告均以固件提交或总线完成为测量终点。显示端物理出光时间尚无光学测量。现有连续交互数据覆盖上表的固定轨迹与人工操作，未进行过夜长稳测试；桌面输入法证据覆盖浏览器组合协议和回放，未逐一手测三个系统的每个输入法。CI 的构建与归档状态按提交查看。[当前候选版 PR 检查](https://github.com/littepointR/liuli/pull/1/checks)
+首帧、手势与重绘报告均以固件提交或总线完成为测量终点。显示端物理出光时间尚无光学测量。现有连续交互数据覆盖上表的固定轨迹与人工操作，未进行过夜长稳测试；桌面输入法证据覆盖浏览器组合协议和回放，未逐一手测三个系统的每个输入法。CI 的构建与归档状态按提交查看（当前工作流包含 14 项作业，见 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)）。

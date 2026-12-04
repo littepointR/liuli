@@ -1,56 +1,46 @@
 # Widget Demo 功能展台
 
-运行 SDK 中的 `tools/bin/liuli-widget-demo`，打开终端打印的预览地址。六个页面共用库里的 Tabs。横屏和竖屏使用同一份页面声明，标题和语言、主题操作按文字测量。空间紧张时，页签栏移到下一行，页签最多换成两行，仍放不下即可横滚。顶部页签用跟随标签宽度的下划线标明活动页，切页时下划线平移。控件样例页使用带圆角的填充选中态和淡变。两处都通过主题配置库里的 Tabs。
+运行 SDK 中的 `tools/bin/liuli-widget-demo`（Windows 使用 `.exe`）默认打开原生桌面模拟窗口（传入 `--web` 可启动浏览器预览并打印本机地址）。六个页面共用库里的 Tabs。横屏和竖屏使用同一份页面声明，标题和语言、主题操作按文字测量。空间紧张时，页签栏移到下一行，页签最多换成两行，仍放不下即可横滚。顶部页签用跟随标签宽度的下划线标明活动页，切页时下划线平移。控件样例页使用带圆角的填充选中态和淡变。两处都通过主题配置库里的 Tabs。
 
 | 页面 | 可以动手验证的功能 |
 |---|---|
-| Overview | 调整负载，观察温度仪表、渐变、加载动画和富文本。竖屏向上滑动可看到后续示例。 |
-| Forms | 点击复选框、单选项和滚轮，编辑多行文字，从下拉选择器切换驱动。竖屏可纵向滚动。 |
-| Charts | 追加或暂停采样，观察柱状图和折线图。竖屏向上滑到数据表，再左右拖动查看全部四列，点行即可选中。 |
-| Layout | 比较六种主轴对齐方式、点选八个网格项，用手指或箭头横滚卡片。竖屏继续向上滑动可到转场预览。 |
-| Motion | 在 Standard、Snappy、Reduced 之间切换，对照内置开关与自绘表头。比较主题时长与局部 480 ms 覆盖，重播 16 种转场，拖动滑块观察进度条。 |
-| Widgets | 在第二组顶部 Tabs 中选择调节、列表、图形、输入或按钮。 |
+| Overview（仪表） | 调整负载与采样模式，观察温度仪表、趋势折线与柱形图、渐变卡片和实时计数。竖屏向上滑动可看到后续示例。 |
+| Themes（色盘） | 切换 Liuli / MD1 / MD2 / MD3 / iOS / Fluent 六套设计系统、明暗极性、色板与模态/Toast 弹层效果。 |
+| Controls（控件） | 操作六种按钮变体、徽标确认与提示条，拖动弧形旋钮、有刻度滑块和数值编辑器，点选复选框、单选项、分段选择器以及 27 种内置图标。 |
+| Views（布局） | 在第二组顶部子页签中切换 `List & Cards`（滑动列表与横滚卡片）、`Menu`（共享多级选单）、`Coordinated`（千条动态列表与吸顶协同滚动）和 `Table & Flex`（数据表与弹性排布）。 |
+| Inputs（输入） | 在三个子页签中验证 `Keyboard`（屏幕软键盘与拼音/T9、阿拉伯文/天城文）、`Pickers`（滚轮、下拉框与多行文本编辑器）和 `Structured`（定点小数、PIN/IPv4/Hex 与日期时间选择）。 |
+| Graphics（图形） | 旋转 RGB565 图片、切换 2.5D 玻璃/实心翻转卡片与贝塞尔心形遮罩，对比 Standard / Snappy / Reduced 动效预设，切换 16 种页面转场并点 Replay 重播。 |
 
-竖屏回归轨迹 `portrait-catalog.trace` 从首页开始，向上滑到转场按钮，在表单中打开诊断日志并插入新行，拖动表格查看最后一列并选择最后一行，最后在布局页调整对齐并切换动画预设。
-
-### 控件页
-
-| 分组 | 可以动手验证的功能 |
-|---|---|
-| 调节 | 拖动弧形旋钮、有刻度的滑块或数值编辑器，观察同一数值和趋势线。用选择器切换预设，点带数值徽标的按钮打开确认框，确认后显示定时提示条。 |
-| 列表 | 拖动 1,000 条有稳定标识的记录，点一条查看编号。可在模拟器检查器中观察条目随视口创建。 |
-| 图形 | 旋转 RGB565 图片，调节缩放和透明度。向上滑动可看到圆角悬浮卡片，里面有三次贝塞尔心形与描边，渐隐覆盖图案和说明文字。增强档支持双触点平移、捏合、旋转，以及投影和毛玻璃合成；基础档可使用单指控制并查看抬升表面。 |
-| 输入 | 在可定位光标的输入框中使用屏幕键盘或宿主文本输入。键盘支持英文、数字、符号、拼音和 T9。演示词典包含“中文、琉璃、输入、动效、图表”。增强档还能切换阿拉伯文、天城文和混排塑形样本。 |
-| 按钮 | 操作六种按钮变体，比较禁用态，点选全部 11 种内置图标。缩小视口时按钮与图标会换行。 |
+竖屏回归轨迹 `portrait-catalog.trace` 从首页开始，点击顶部菜单、在竖屏视图中向上滑扫、操作控件与切页，逐帧核对增量渲染与全屏参考输出。
 
 从源码运行横屏、竖屏和固定轨迹回放：
 
 ~~~sh
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --size 240x536
-python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --replay apps/widget-demo/tests/fixtures/h743-style.trace --scanout target/theme.rgb565
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --replay apps/widget-demo/replays/landscape-style.trace --scanout target/theme.rgb565
 ~~~
 
-动效页的竖屏轨迹为 `portrait-motion.trace`。控件页的横竖屏轨迹分别为 `h743-widgets.trace` 和 `portrait-widgets.trace`，覆盖顶部切页、预设确认、列表滚动、图形操作、按钮与软键盘输入。从解压的 SDK 运行时，把命令中的程序换成 `tools/bin/liuli-widget-demo`，轨迹路径从 `liuli-widget-demo/tests/fixtures/` 开始。H743 可通过 J-Link 注入同一条横屏轨迹，并与桌面输出比对。
+动效页的竖屏轨迹为 `portrait-motion.trace`。控件页的横竖屏轨迹分别为 `landscape-widgets.trace` 和 `portrait-widgets.trace`，覆盖顶部切页、预设确认、列表滚动、图形操作、按钮与软键盘输入。从解压的 SDK 运行时，把命令中的程序换成 `tools/bin/liuli-widget-demo`，轨迹路径从 `liuli-widget-demo/replays/` 开始。H743 可通过 J-Link 注入同一条横屏轨迹，并与桌面输出比对。
 
 ~~~sh
-python boards/fk743m2-iit6/jlink.py --speed 12000 --themed-motion apps/widget-demo/tests/fixtures/h743-style.trace target/theme.rgb565
-python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --replay apps/widget-demo/tests/fixtures/h743-widgets.trace --scanout target/widgets.rgb565
-python boards/fk743m2-iit6/jlink.py --speed 12000 --widget-samples apps/widget-demo/tests/fixtures/h743-widgets.trace target/widgets.rgb565
+python boards/fk743m2-iit6/jlink.py --speed 12000 --themed-motion apps/widget-demo/replays/landscape-style.trace target/theme.rgb565
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --replay apps/widget-demo/replays/landscape-widgets.trace --scanout target/widgets.rgb565
+python boards/fk743m2-iit6/jlink.py --speed 12000 --widget-samples apps/widget-demo/replays/landscape-widgets.trace target/widgets.rgb565
 ~~~
 
-布局页的 `h743-strip-fling.trace` 在横滚区中段松手。下面的实板回放自动注入触摸，从 LTDC 帧缓冲采样松手后的卡片边缘，并将停止后的内容区与桌面逐像素比较。
+布局页的 `landscape-strip-fling.trace` 在横滚区中段松手。下面的实板回放自动注入触摸，从 LTDC 帧缓冲采样松手后的卡片边缘，并将停止后的内容区与桌面逐像素比较。
 
 ~~~sh
-python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --replay apps/widget-demo/tests/fixtures/h743-strip-fling.trace --scanout target/fling.rgb565
-python boards/fk743m2-iit6/jlink.py --speed 12000 --strip-fling apps/widget-demo/tests/fixtures/h743-strip-fling.trace target/fling.rgb565
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --replay apps/widget-demo/replays/landscape-strip-fling.trace --scanout target/fling.rgb565
+python boards/fk743m2-iit6/jlink.py --speed 12000 --strip-fling apps/widget-demo/replays/landscape-strip-fling.trace target/fling.rgb565
 ~~~
 
-图形页的 `h743-composition.trace` 从首页进入展台，滑动图形页，使渐隐卡片完整进入视口。桌面回放逐帧核对增量输出和整屏参考渲染。H743 使用同一轨迹，比对停止后的页签和内容区域。
+图形页的 `landscape-composition.trace` 从首页进入展台，滑动图形页，使渐隐卡片完整进入视口。桌面回放逐帧核对增量输出和整屏参考渲染。H743 使用同一轨迹，比对停止后的页签和内容区域。
 
 ~~~sh
-python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --size 800x480 --replay apps/widget-demo/tests/fixtures/h743-composition.trace --scanout target/h743-composition.rgb565
-python boards/fk743m2-iit6/jlink.py --speed 12000 --widget-samples apps/widget-demo/tests/fixtures/h743-composition.trace target/h743-composition.rgb565
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --size 800x480 --replay apps/widget-demo/replays/landscape-composition.trace --scanout target/h743-composition.rgb565
+python boards/fk743m2-iit6/jlink.py --speed 12000 --widget-samples apps/widget-demo/replays/landscape-composition.trace target/h743-composition.rgb565
 ~~~
 
 滚动时，增强渲染器按图层的局部坐标比较前后帧。检查器的 `retained_layer_pixels` 包含部分可见图层复用的像素。完整平移可直接合成，露出新区域时只补画缺少的部分。图层内渐变的 RGB565 抖动相位随图形移动。需要读取背景的效果独立校验背景，内容无法确认相同时重新绘制。单纯的蒙版在缓存预算不足时使用有界条带内的分块合成。
@@ -60,9 +50,11 @@ python boards/fk743m2-iit6/jlink.py --speed 12000 --widget-samples apps/widget-d
 S3 可在诊断固件中自动运行竖屏轨迹。在已导出的 ESP-IDF 环境中构建并按板卡指南烧录，保存 115200 波特率串口输出，再用对应的桌面增强版比较停止帧。
 
 ~~~sh
-python boards/waveshare-s3-amoled/build.py --profile widget-demo --replay-trace apps/widget-demo/tests/fixtures/portrait-composition.trace --out target/s3-scroll
-python boards/waveshare-s3-amoled/verify-menu.py --demo target/release/liuli-widget-demo.exe --trace apps/widget-demo/tests/fixtures/portrait-composition.trace --log target/s3-scroll.log
+python boards/waveshare-s3-amoled/build.py --profile widget-demo --replay-trace apps/widget-demo/replays/portrait-composition.trace --out target/s3-scroll
+python boards/waveshare-s3-amoled/verify-menu.py --demo target/release/liuli-widget-demo.exe --trace apps/widget-demo/replays/portrait-composition.trace --log target/s3-scroll.log
 ~~~
+
+（Linux 与 macOS 去掉桌面可执行文件名的 `.exe` 后缀，下同。）
 
 2026-11-29，Waveshare ESP32-S3-Touch-AMOLED-1.91 在同一设备上对照旧版 `e7895d7` 与本次实现。每版重启运行三轮，每轮六次移动，每次提交 80,520 像素。下表每列取 18 帧的中位数。更新与提交总耗时的 P95 分别为 464.1 和 234.5 ms。
 
@@ -86,7 +78,7 @@ python boards/waveshare-s3-amoled/verify-menu.py --demo target/release/liuli-wid
 H743 增强固件使用 DMA2D 从已提交的前缓冲读取，写入后台缓冲，等待搬移完成后绘制暴露区域和有变化的内容。部分被搬移的像素会被后续绘制覆盖。在桌面生成参考画面时，使用与板端相同版本的 800×480 Showcase 容量配置，以便连同显示容量的页脚一起对照。`--framebuffer-copy` 模拟低成本内存复制。通过 `AppSession::enable_framebuffer_copy_with_cost` 可传入目标板的窗口与搬移成本，回放同一输入。
 
 ~~~sh
-python tools/build-ui.py --offline --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --plan-arg showcase --plan-arg 800 --plan-arg 480 --action run -- --bin liuli-widget-demo --release -- --showcase --size 800x480 --framebuffer-copy --replay apps/widget-demo/tests/fixtures/h743-composition.trace
+python tools/build-ui.py --offline --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --plan-arg showcase --plan-arg 800 --plan-arg 480 --action run -- --bin liuli-widget-demo --release -- --showcase --size 800x480 --framebuffer-copy --replay apps/widget-demo/replays/landscape-composition.trace
 ~~~
 
 2026-11-29 在 FK743M2-IIT6 上先采集按重绘面积选择搬移的基线。用同一个 ST HAL+LL 增强诊断镜像（CRC32 `8fef855a`）开关滚动搬移，交替各跑五遍，每遍从复位开始。下表为每个输入位置的中位数，时间由板上周期计数器测得。提交包括搬移、绘制、条带写入和 LTDC 换帧。表中时间戳取自输入夹具，实际处理时刻另见原始数据。
@@ -127,19 +119,19 @@ S3 保留流式传输。对恒定或按行淡出的遮罩，恒等变换下的�
 像素验证固件可单独启用 `--replay-check-pixels`。它在调试内存中保存成功提交的增量条带，每次移动和显式时钟检查点均计算整屏校验和。该模式的耗时包括保存条带的成本，对比时应在两份固件上使用相同选项。竖屏轨迹的六个移动帧和停止帧均与桌面 RGB565 输出相符。
 
 ~~~sh
-python boards/waveshare-s3-amoled/build.py --profile widget-demo --replay-trace apps/widget-demo/tests/fixtures/portrait-composition.trace --replay-check-pixels --out target/s3-pixels
-python boards/waveshare-s3-amoled/verify-menu.py --check-moves --demo target/release/liuli-widget-demo.exe --trace apps/widget-demo/tests/fixtures/portrait-composition.trace --log target/s3-pixels.log
+python boards/waveshare-s3-amoled/build.py --profile widget-demo --replay-trace apps/widget-demo/replays/portrait-composition.trace --replay-check-pixels --out target/s3-pixels
+python boards/waveshare-s3-amoled/verify-menu.py --check-moves --demo target/release/liuli-widget-demo.exe --trace apps/widget-demo/replays/portrait-composition.trace --log target/s3-pixels.log
 ~~~
 
 U545 的日常 OLED 配置关闭滚动搬移与分段计时。此次在 NUCLEO-U545RE-Q 上通过 SWD 自动驱动 PC13，12 个停稳画面各有 8,192 个像素与参考值一致。完整 Flash 加载跨度为 24,348 B，静态 RAM 为 2,204 B，实测栈高水位为 2,896 B，两项合计 5,100 B。
 
 2026-11-28，FK743M2-IIT6 使用 ST HAL+LL 增强固件完成上述卡片轨迹，LTDC 帧缓冲前 430 行的 344,000 个 RGB565 像素与桌面一致。底部 50 行包含随板上时钟变化的统计信息。固件 CRC32 为 `e0383927`，桌面整帧参考文件的 SHA-256 为 `e2eb9f73c8f560ac17d5a021e8010c4aff06fb093d4a7df375c71ce2d4b6c377`。
 
-调节页的 `h743-focus-shapes.trace` 用触摸打开控件页，再用前进和后退导航在旋钮、滑块间切换。结束时焦点回到旋钮，手柄位置和页签选择保留。模拟器逐帧验证重绘，H743 通过 SWD 向相同的输入入口注入导航，读取 LTDC 帧缓冲比对页签及内容区。
+调节页的 `landscape-focus-shapes.trace` 用触摸打开控件页，再用前进和后退导航在旋钮、滑块间切换。结束时焦点回到旋钮，手柄位置和页签选择保留。模拟器逐帧验证重绘，H743 通过 SWD 向相同的输入入口注入导航，读取 LTDC 帧缓冲比对页签及内容区。
 
 ~~~sh
-python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run --locked --offline -- --bin liuli-widget-demo --release -- --size 800x480 --replay apps/widget-demo/tests/fixtures/h743-focus-shapes.trace --scanout target/h743-focus-shapes.rgb565
-python boards/fk743m2-iit6/jlink.py --speed 12000 --widget-samples apps/widget-demo/tests/fixtures/h743-focus-shapes.trace target/h743-focus-shapes.rgb565
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run --locked --offline -- --bin liuli-widget-demo --release -- --size 800x480 --replay apps/widget-demo/replays/landscape-focus-shapes.trace --scanout target/h743-focus-shapes.rgb565
+python boards/fk743m2-iit6/jlink.py --speed 12000 --widget-samples apps/widget-demo/replays/landscape-focus-shapes.trace target/h743-focus-shapes.rgb565
 ~~~
 
 2026-11-28，FK743M2-IIT6 的 ST HAL+LL 增强固件 `f41f7e8a`（CRC32）完成这条轨迹。LTDC 前 430 行共 344,000 个 RGB565 像素与桌面一致，底部 50 行为实时统计区。桌面整帧参考的 SHA-256 为 `9856c140c66fd01c5660b8594901016fac09bacc9575d0fa4aa62a50757b942c`。
@@ -159,7 +151,7 @@ Spool 用一盘磁带串起整套控件。打开 **Tapes** 选一条素材，录
 
 <img src="hardware/widget-deck-wide.png" width="640" alt="Spool 横屏录音台，左侧为磁带和时间轴，右侧为播放和波形控制">
 
-在解压的 SDK 里运行 `tools/bin/liuli-widget-demo --studio`，Windows 使用同名 `.exe`。打开终端打印的网址。默认使用 240 × 536 的单列界面，`--size 800x480` 切换横屏双栏。**Day / Night** 切换配色，**Back** 回到上一级。预览器支持原始指针、导航键和 Shift + 点选检查器。
+在解压的 SDK 里运行 `tools/bin/liuli-widget-demo --studio`（Windows 使用同名 `.exe`），默认打开原生桌面模拟窗口（传入 `--web` 启动浏览器预览并打印本机地址）。默认使用 240 × 536 的单列界面，`--size 800x480` 切换横屏双栏。**Day / Night** 切换配色，**Back** 回到上一级。预览器支持原始指针、导航键和 Shift + 点选检查器。
 
 ## 录一条新素材
 
@@ -223,7 +215,7 @@ python boards/waveshare-s3-amoled/build.py --profile widget-demo --effects-bench
 
 ## H743 动画展台
 
-进入「网格布局」，用底部左右箭头切换 16 种动效，点 Replay 重播。桌面可运行同一个 800×480 应用：
+进入「图形 (Graphics)」，用底部左右箭头切换 16 种动效，点 Replay 重播。桌面可运行同一个 800×480 应用：
 
 ```sh
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --showcase
@@ -232,20 +224,20 @@ python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features deskto
 以下命令用原始触摸和固定时钟回放切页、切到 Flip 和重播，并导出桌面 RGB565 参考帧。H743 上装入增强档 `--showcase` 固件后，第二条命令通过 J-Link 注入触摸并核对 LTDC 帧缓冲。指定多个探头时用 `--serial` 选择目标。
 
 ```sh
-python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --showcase --replay apps/widget-demo/tests/fixtures/h743-motion.trace --scanout target/motion-flip.rgb565
+python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action run -- --bin liuli-widget-demo --release -- --showcase --replay apps/widget-demo/replays/landscape-motion.trace --scanout target/motion-flip.rgb565
 python boards/fk743m2-iit6/jlink.py --speed 12000 --motion-gallery target/motion-flip.rgb565
 ```
 
 ## 三块屏幕上的同一份菜单
 
-彩屏在「控件 → 选单」展示共享页面，U545 上电即进入该页。标题和进度条共用一行，菜单占余下高度，底部说明跟随字体测量。彩屏主题给进度条设置高度样式，进入子级时播放 260 ms 的上浮转场。窄屏显示一级，宽屏可以同时操作父、子两栏。单色后端在同一组控件上使用焦点、滚动、按压和进度弹簧。[声明与后端选择](sdk.md#跨屏菜单页面) · [OLED 实板数据](nucleo-u545re-q.md)
+彩屏在「布局 → 选单」展示共享页面，U545 上电即进入该页。标题和进度条共用一行，菜单占余下高度，底部说明跟随字体测量。彩屏主题给进度条设置高度样式，进入子级时播放 260 ms 的上浮转场。窄屏显示一级，宽屏可以同时操作父、子两栏。单色后端在同一组控件上使用焦点、滚动、按压和进度弹簧。[声明与后端选择](sdk.md#跨屏菜单页面) · [OLED 实板数据](nucleo-u545re-q.md)
 
 S3 的自动回放固件在启动时将随包的竖屏输入轨迹送入引擎。每个检查点等待整屏 RGB565 提交完成，输出 FNV-1a 摘要。用相同版本和增强配置生成桌面可执行文件，再将串口记录与桌面对照。日常固件的构建命令省略 `--menu-replay`。
 
 ```sh
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --action build --locked --offline -- --bin liuli-widget-demo --release
 python boards/waveshare-s3-amoled/build.py --profile widget-demo --menu-replay --offline
-python boards/waveshare-s3-amoled/verify-menu.py --log s3-serial.log --demo target/release/liuli-widget-demo --trace apps/widget-demo/tests/fixtures/portrait-menu.trace
+python boards/waveshare-s3-amoled/verify-menu.py --log s3-serial.log --demo target/release/liuli-widget-demo --trace apps/widget-demo/replays/portrait-menu.trace
 ```
 
 2026-11-28 在 240×536 S3 上得到 8 组与桌面一致的整屏摘要。进入子菜单后，1,280 ms 的转场中间帧为 `6eb6e8f4`，1,732 ms 的停稳帧为 `05333521`。选择 75% 并返回根级后为 `8fc69f83`。记录验证到显示总线提交。
@@ -254,12 +246,12 @@ H743 的页脚显示实时采样值和编译时节点上限。横屏轨迹在首
 
 ```sh
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features desktop,enhanced --plan-arg showcase --plan-arg 800 --plan-arg 480 --action build --locked --offline -- --bin liuli-widget-demo --release
-target/release/liuli-widget-demo --showcase --size 800x480 --replay apps/widget-demo/tests/fixtures/h743-menu.trace --scanout target/h743-menu.rgb565
+target/release/liuli-widget-demo --showcase --size 800x480 --replay apps/widget-demo/replays/landscape-menu.trace --scanout target/h743-menu.rgb565
 python boards/fk743m2-iit6/build.py --backend st-hal --profile enhanced --diagnostics --offline --out target/menu-h743
 python boards/fk743m2-iit6/jlink.py --ram-writer --diagnostics --speed 1000 --flash target/menu-h743/widget-demo.bin
-python boards/fk743m2-iit6/jlink.py --speed 100 --widget-samples apps/widget-demo/tests/fixtures/h743-menu.trace target/h743-menu.rgb565 --full-scanout
+python boards/fk743m2-iit6/jlink.py --speed 100 --widget-samples apps/widget-demo/replays/landscape-menu.trace target/h743-menu.rgb565 --full-scanout
 ```
 
 2026-11-29 在 FK743M2-IIT6 上验证了 HAL+LL 增强诊断固件。Flash 全镜像 1,246,804 B，CRC32 为 `9d080f23`。启动时识别到 GT911。自动输入进入子菜单、选择 75% 并返回根级后，实板显存与桌面参考的 768,000 字节全部一致，SHA-256 为 `5b689866e28d5549eee368e813e5632ce78059c4ea0e7b0551b82477a666d57f`。
 
-64 节点展台的描边、位图采样、图层淡出、双缓冲修复和输入延迟实测见[图形拖动与输入延迟](hardware/frame-pipeline.md)。
+65 节点展台的描边、位图采样、图层淡出、双缓冲修复和输入延迟实测见[图形拖动与输入延迟](hardware/frame-pipeline.md)。

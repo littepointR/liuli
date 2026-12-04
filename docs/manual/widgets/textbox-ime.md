@@ -73,11 +73,15 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `Engine::text_owner()` / `TextOwner` | 给异步宿主识别输入框 | 组字开始时保存完整返回值，后续更新、确认与取消只交给同一接收者。重新挂载的输入框或模态根即使复用原键，也有新的身份。 |
+| `App::on_focus_lost` / `App::text_target_for_focus` | 焦点移出清理与软键盘焦点归属映射 | 软键盘持焦点时可将输入法归属保持在原文本框，失焦时清理临时编辑状态 |
+| `liuli_widgets::ime::ZH_BODY16` (`ime-zh-font`) | 内置 16 px 常用简体中文输入法字库回退面 | 204 KiB 只读 LF4 子集，配合 `FontSet::with_fallback` 在主字体缺字时显示中文 |
 | `FixedTextEditor` / `MultiLineState` | 定长单行与多行栈缓冲编辑器 | `apply_ime` / `apply_nav` / `on_pointer_measured` / `preedit_range` / `with_password` |
+| `PasswordPreedit` | 控制密码框组字时的显示方式 | `Visible` 显示未提交文本，`Masked` 对组字也使用掩码 |
 | `ImeController` / `ImeState` / `InputMode` / `ImeEvent` / `SoftKeyLabels` | 输入控制器、软键盘状态与可定制功能键标签 | 模式：`ZhPinyin`/`ZhT9`/`EnLower`/`EnUpper`/`Numeric`/`Symbols`；`ImeController` 同步取消 preedit |
 | `StaticPinyinDict` / `DEFAULT_PINYIN_DICT` / `ImeDict` | 内置静态词典与定制词表特性 | 不引用即零 `.rodata` 占用 |
 | `text_box_with_focus` / `text_box_on_pointer` / `text_box_on_pointer_measured` / `paint_text_box` | 单行焦点框、真实点击定位与绘制 | 点击定位支持字体或 `TextMeasurer` 对齐中英混排 |
 | `soft_keyboard` / `soft_keyboard_on_pointer` / `soft_keyboard_on_nav` / `soft_keyboard_on_action` / `paint_soft_keyboard` | 软键盘布局、触摸/二维方向导航/编码器旋钮分发与绘制 | `App::accepts_text` / `App::update_text` / `App::local_back` 协同 |
+| `soft_keyboard_min_height` / `soft_keyboard_measured` | 用实际 `Small12` 字体计算完整键盘高度，并按可用高度布局 | 空间不足时键盘分页，触摸、按键和旋钮都可翻页 |
 | `multi_line_editor` / `paint_multi_line_editor` | 多行编辑声明与绘制 | `(ui, key, width, height, state, theme)` |
 
 ![多语种混排与光标编辑实拍](../../hardware/widget-text.png)

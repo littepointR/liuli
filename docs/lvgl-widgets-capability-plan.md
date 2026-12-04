@@ -12,7 +12,7 @@
 | M3 图表 | [独立趋势／能耗图](../crates/widgets/tests/cartesian_chart.rs)和[整页回放](../apps/lvgl-widgets/tests/readout_gestures.rs)覆盖滚动中更新数据、固定轴、端点刻度避让、长单位及不同字体的字形外伸。 | 折线、分组读数和命中共用几何。800×480 的 Analytics 和调色条在签收场景使用 170/256 条绘制命令。 |
 | M4 仪表与素材 | [温控仪表消费者](../apps/lvgl-widgets/tests/thermostat.rs)和[整页不同带高回放](../apps/lvgl-widgets/tests/readout_gestures.rs)检查偏轴图片、旋转与旧针擦除。[素材工具](../checks/lvgl-reference/pack_images.py)验证资源字节及预算。 | 三件原版美术转换后占 30,126 字节，预算为 32,768。1、3、8、17 行渲染带下分别核对同一画面。 |
 | M5 集成与发布 | [布局／字形矩阵](../apps/lvgl-widgets/tests/international.rs)、[页面操作](../apps/lvgl-widgets/tests/pages.rs)和[SDK 打包验收](../checks/package-sdk.py)分别从应用与公开消费者入口运行。 | 默认字体保留无堆路径。可选国际化配置支持长英文、中文、混排阿拉伯文、大字号与明暗主题。旧版 SDK 的模板源码和 manifest 可在新版离线 vendor 中重新构建。 |
-| M6 目标板 | [QEMU Cortex-M4](../boards/qemu-m4/README.md)运行八个入口。H743、S3 的固件运行同一个三页应用，支持按实际屏幕尺寸编译原始轨迹。U545 的 B1 轨迹覆盖双位日期、选中、跨月和退出。[交付与板测步骤](hardware/widgets-qualification.md) | 主机与模拟器可报告像素与状态，固件可报告静态资源。本轮无实体板，面板读回、总线时间、欠载、栈高水位和冷暖性能留待接板采集。 |
+| M6 目标板 | [QEMU 29 板矩阵](../tools/qemu/README.md)运行八个入口及外设/驱动验证。H743、S3 的固件运行同一个三页应用，支持按实际屏幕尺寸编译原始轨迹。U545 的 B1 轨迹覆盖双位日期、选中、跨月和退出。[交付与板测步骤](hardware/widgets-qualification.md) | 主机与模拟器可报告像素与状态，固件可报告静态资源。本轮无实体板，面板读回、总线时间、欠载、栈高水位和冷暖性能留待接板采集。 |
 
 下文“已有／待补”记录评估起点和设计依据。本轮结果见上表及[板级验收记录](hardware/widgets-qualification.md)。
 
@@ -120,14 +120,14 @@ Grid 的公开契约要说明轨道容量上限、越界跨度和空间不足时
 | ESP32-S3，240×536 彩屏 | 已有软件注入、含 QSPI 的提交计时和整屏校验。历史中文列表、编辑或菜单的 P95 只作为对应原轨迹的参考。[资格记录](qualification.md) · [S3 回放](waveshare-s3.md) | 竖屏重排、软键盘挤占、金额换行、图例收缩、图表滚动及调色。相同板卡、频率、缓存与资源采集模型／布局、CPU 栅格、DMA 等待／QSPI、提交总时长和传输字节，区分冷启动与预热。 |
 | U545，128×64 SSD1306 | 已有单键 B1 轨迹和 I²C 提交后 8,192 像素比较。精简单色菜单和完整 mono-showcase 各有独立容量数字。[板端说明](nucleo-u545re-q.md) · [验收脚本](../boards/nucleo-u545re-q/verify_showcase.py) | 保留可读的日期、系列标识和关键数值，允许分页切换。验证滚到月底、双位数、反显、单键选中和退出。采集整屏、I²C 错误和传输字节、静态 RAM 和实测栈高水位。三页彩色同屏布局不作为此板验收项。 |
 
-各板一起交付提交与固件哈希、板卡和后端、尺寸、工具链、构建特性、字体与图片摘要、随机种子、原始轨迹和重复次数。资源报告分别记录 Flash 镜像／段大小、静态 RAM、任务栈预留与高水位、堆／PSRAM 峰值、图层和条带。性能报告分别记录输入入队、提交、总线、帧间隔。实际触碰到出光的延迟需要独立光学测量。基线的 11 项 CI 覆盖工作区、桌面 SDK 和固件构建，本轮增加 Cortex-M4 的来宾回放与图像比对，实体板的报告应另附。[CI 定义](../.github/workflows/ci.yml) · [容量计划](capacity.md) · [板级成本门禁](../checks/cost-probe/measure.py) · [栈门禁](../checks/audit-stack.ps1)
+各板一起交付提交与固件哈希、板卡和后端、尺寸、工具链、构建特性、字体与图片摘要、随机种子、原始轨迹和重复次数。资源报告分别记录 Flash 镜像／段大小、静态 RAM、任务栈预留与高水位、堆／PSRAM 峰值、图层和条带。性能报告分别记录输入入队、提交、总线、帧间隔。实际触碰到出光的延迟需要独立光学测量。基线的 11 项 CI 已扩展为 14 项作业，覆盖工作区、桌面 SDK、29 板 QEMU 矩阵及 ARM/ESP32-S3 固件构建，实体板的报告应另附。[CI 定义](../.github/workflows/ci.yml) · [容量计划](capacity.md) · [板级成本门禁](../checks/cost-probe/measure.py) · [栈门禁](../checks/audit-stack.ps1)
 
 ### 执行入口与交付件
 
 现有基线可在仓库根目录运行以下命令。SDK 打包、浏览器本地服务和实板工具使用仓库各自文档里的依赖及参数。后续实现需要给新独立消费者补上它自己的构建与回放入口。[现有 SDK 构建流程](sdk.md) · [独立浏览器消费者](../checks/web-host/check.py)
 
 ```sh
-cargo test --locked -p liuli-widgets --test mono_ux_regressions --test expanded_widgets --test text_overflow_regressions
+cargo test --locked -p liuli-widgets --all-features --test mono_ux_regressions --test expanded_widgets --test text_overflow_regressions
 cargo test --locked -p liuli-mono-demo --test mono_showcase
 cargo test --locked -p liuli-widget-demo --features desktop,enhanced --test overflow_replay
 python3 tools/build-ui.py --locked --offline --plan-only --plan-aux --app apps/widget-demo/Cargo.toml --plan-arg showcase --plan-arg 800 --plan-arg 480

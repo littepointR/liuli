@@ -20,7 +20,7 @@
 :::tabs
 @tab 同步接口直连
 ```rust
-use liuli_render::DisplaySink;
+use liuli::render::DisplaySink;
 impl DisplaySink for MyLcd {
     type Error = ();
     fn flush_rect(&mut self, rect: Rect, pixels: &[u16]) -> Result<(), ()> {
@@ -32,7 +32,7 @@ impl DisplaySink for MyLcd {
 @tab 字节流与软件旋转
 ```rust
 let mut chunk = [0u8; 320 * 8 * 2];
-let mut sink = ByteWindowSink::new(&mut my_byte_bus, screen_rect, ByteOrder::BigEndian, &mut chunk)?;
+let mut sink = ByteWindowSink::new(my_byte_bus, screen_rect, ByteOrder::BigEndian, &mut chunk)?;
 let mut rot = RotatedDisplaySink::<_, { 320 * 8 }>::new(&mut sink, Size::new(240, 320), Rotation::Deg90);
 let mut eg = EgDisplaySink(my_eg_display);
 ```
@@ -43,7 +43,7 @@ let mut eg = EgDisplaySink(my_eg_display);
 将两条八行条带缓冲交由协调器调度。外设发送当前缓冲时，处理器可以计算下一条带。带有数据缓存的板卡应按缓存行对齐缓冲区，并在发送前清理对应的缓存行。下例使用 32 字节对齐的 `AlignedBand`。
 
 ```rust
-use liuli_render::dma::{AlignedBand, DmaCoordinator};
+use liuli::render::dma::{AlignedBand, DmaCoordinator};
 
 // 启动时由板级代码提供两块缓冲区的独占借用。
 fn display_dma<'a>(

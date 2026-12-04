@@ -1,12 +1,14 @@
 # 琉璃可定制性与按需裁剪审计
 
-2026-11-28，代码基线 `0f91c2f`。依据工作区新订的[架构要求](architecture.md#customization-and-pay-for-use-requirements)，检查公开接入、编译特性、最终链接段、常驻结构和空闲工作。范围包括六个运行库、参考板主循环和现有资源审计。以下项目都是对现有能力的重构建议。
+2026-11-28，代码基线 `0f91c2f`。依据工作区新订的[架构要求](architecture.md#customization-and-pay-for-use-requirements)，检查公开接入、编译特性、最终链接段、常驻结构和空闲工作。范围包括七个运行库（`core`、`text`、`render`、`liuli`、`widgets`、`themes`、`enhanced`）、参考板主循环和现有资源审计。以下项目都是对现有能力的重构建议。
 
 ## 重构后的复核入口
 
 下文保留历史基线。新组件接口、配置与迁移方法见[容量推导与按需裁剪](capacity.md)。从仓库根目录运行 `python checks/cost-probe/measure.py`，结果写入 `target/cost-qualification/sections.json`。五个 Thumb 链接探针均检查 .data 为零。独立 SDK 还执行外部控件和动态产品回归。
 
-完成全部应用迁移后，保持同一探针预算复测，以下五档的 Flash 装载跨度各增加 16 B，五档 `.data` 均为零。使用自动容量的 Cortex-M 终端固件实测 Flash 195,792 B、静态 RAM 65,520 B，静态栈调用链上界 5,744 B。[各产品推导结果](capacity.md)
+完成全部应用迁移后，保持同一探针预算复测，以下五档的 Flash 装载跨度各增加 16 B（两节点为 `98,744 B`，默认 `152,260 B`，图层 `179,508 B`，增强 `183,564 B`），五档 `.data` 均为零。使用自动容量的 Cortex-M 终端固件实测 Flash 195,792 B、静态 RAM 65,520 B，静态栈调用链上界 5,744 B。[各产品推导结果](capacity.md)
+
+在后续引入 `output-routing` 与作用域页面更新后，使用零绑定、零源槽的极简静态标签消费者复测（见[静态标签对照](../checks/workspace-output/results/static-label.csv)与[多页局部更新验收](../checks/scoped-updates/README.md)）：开启 `output-routing` 相对关闭该特性在 H743（`85,932 B` Flash）和 U545（`86,348 B` Flash）上 **`.bss` 保持 `2,624 B`（0 B 增量）、`.data = 0 B`、Flash 零增长**。
 
 ### 同一单标签消费者重构后实测
 

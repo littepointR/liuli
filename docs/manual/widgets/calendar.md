@@ -71,3 +71,4 @@ fn paint_model(m: &Model, k: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> 
 |---|---|---|
 | `CalendarState::new` | 初始化日历状态与视口月份 | `.with_today` 标记今日，`.with_bounds` 限制起止日界 |
 | `calendar` / `paint_calendar` | 声明日历容器与网格重绘 | 使用 `CalendarDate` 零浮点推算当月周序 |
+| `date_field::{DateField, DateFieldEvent, DateFieldLabels}` | 带草稿态、年月快选器与确认/取消弹窗的日历编辑器 | 适合表单中的生日或预约日期字段，取消时不改写已提交日期 |

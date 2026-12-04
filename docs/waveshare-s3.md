@@ -4,7 +4,7 @@
 
 ## 构建
 
-RC1 使用 ESP-IDF 5.5.2、其 Python 环境及带 rust-src 的 Xtensa Rust 1.97.0.0。确认 ESP-IDF 环境使用 Python 3.11 或更新版本，以运行容量规划脚本。在已导出环境的 ESP-IDF 终端，从项目根目录运行以下命令。
+1.0.0 使用 ESP-IDF 5.5.2、其 Python 环境及带 rust-src 的 Xtensa Rust 1.97.0.0。确认 ESP-IDF 环境使用 Python 3.11 或更新版本，以运行容量规划脚本。在已导出环境的 ESP-IDF 终端，从项目根目录运行以下命令。
 
 ~~~
 python boards/waveshare-s3-amoled/build.py --profile basic
@@ -13,7 +13,7 @@ python boards/waveshare-s3-amoled/build.py --profile benchmark
 python boards/waveshare-s3-amoled/build.py --profile widget-demo
 ~~~
 
-可用 --out 为各档指定独立目录，--rust-only 只构建 Xtensa 静态库。脚本用 ESP Rust 分支编译 MCU，并显式允许已实测的分支低于桌面 workspace 的 rust-version。驱动和 ESP-IDF 负责 QSPI/DMA 完成。当前提交路径同步等待每次传输。基本配置在内部 RAM 持有两块 240 × 8 RGB565 缓冲区，增强配置另用 PSRAM 存放字体缓存。基准配置额外包含复杂文字测试字体和固定的输入序列。
+可用 `--out` 为各档指定独立目录，`--rust-only` 只构建 Xtensa 静态库。脚本用 ESP Rust 分支编译 MCU，并显式允许已实测的分支低于桌面 workspace 的 rust-version。显示输出通过异步 ping-pong QSPI DMA（`spi_device_queue_trans` 与下一条带的 CPU 光栅化流水线重叠，在 `board_pixels` 复用槽位前等待上一条带，并在 `board_flush` 收尾）完成；内部 RAM 持有三块 `240 × BAND_HEIGHT` `u16` 缓冲区（1 块 `SCRATCH` + 2 块 `WIRE`，`BAND_HEIGHT` 默认 8，可通过 `--band-height 1..32` 配置），增强配置另用 PSRAM 存放字体缓存。基准配置额外包含复杂文字测试字体和固定的输入序列。`build.py` 还支持 `--lvgl-widgets`、`--menu-replay`、`--replay-trace`、`--replay-check-pixels` 与 `--effects-benchmark`。
 
 ## 接入自有应用
 
@@ -23,7 +23,7 @@ python boards/waveshare-s3-amoled/build.py --profile widget-demo
 python device-ui/board/build.py --offline --profile basic --out target/starter
 ~~~
 
-板级循环位于 rust/src/lib.rs，绑定应用的代码位于 rust/src/application.rs。将 rust/Cargo.toml 的应用依赖指向 SDK 内的 device-ui 或新的应用 crate，再从 application.rs 导出 BoardApp 并实现 model(height)。模板的 BoardApp 是 device_ui::Device，初始模型是 false。自有应用使用 basic 或 enhanced 构建，benchmark 绑定官方告警样例的消息。SDK 的 app 和 BSP 都应以 SDK 根目录的供应源解析依赖。
+板级循环位于 rust/src/lib.rs，绑定应用的代码位于 rust/src/application.rs。将 rust/Cargo.toml 的应用依赖指向 SDK 内的 device-ui 或新的应用 crate，再从 application.rs 导出 BoardApp 并实现 model(height)。模板的 BoardApp 是 device_ui::Device，初始模型是 `device_ui::DeviceModel::default()`。自有应用使用 basic 或 enhanced 构建，benchmark 绑定官方告警样例的消息。SDK 的 app 和 BSP 都应以 SDK 根目录的供应源解析依赖。
 
 ## 分区与恢复
 
@@ -61,14 +61,16 @@ python tools/export-touch-trace.py --log serial.log --out touch.trace
 python tools/build-ui.py --offline --app liuli-alarms/Cargo.toml --action run -- --example preview -- liuli-alarms/assets/body.lf4 --replay touch.trace
 ~~~
 
-随包的 `liuli-alarms/tests/fixtures/touch-workflow.trace` 全程通过原始指针坐标操作列表、详情、编辑器和模态框。运行 `cargo test --offline --manifest-path liuli-alarms/Cargo.toml --test workflow` 可断言第 12 条记录从 50 变为 75，返回后恢复偏移 320 和焦点，下一条记录仍为 50。
+随包的 `liuli-alarms/replays/touch-workflow.trace` 全程通过原始指针坐标操作列表、详情、编辑器和模态框。运行 `cargo test --offline --manifest-path liuli-alarms/Cargo.toml --test workflow` 可断言第 12 条记录从 50 变为 75，返回后恢复偏移 320 和焦点，下一条记录仍为 50。
 
 固件包中的 input-trace.bin 使用增强告警配置。下面两条命令直接从实板串口封包重建回放并在桌面运行。原固件录制时两次上滑累计偏移 415 px，触点 0 在 (92, 389) 停住 900 ms。启用抬手惯性的引擎回放相同输入时，含滑行的偏移为 438 px，仍在收到 up 前打开第 25 条告警。
 
 ~~~sh
-python tools/export-touch-trace.py --log liuli-alarms/tests/fixtures/s3-long-press.serial.gz --out hardware.trace
+python tools/export-touch-trace.py --log boards/waveshare-s3-amoled/traces/s3-long-press.serial.gz --out hardware.trace
 python tools/build-ui.py --offline --app liuli-alarms/Cargo.toml --action run -- --example preview -- liuli-alarms/assets/body.lf4 --replay hardware.trace
 ~~~
+
+在源码仓库或 SDK 根目录运行 `python boards/waveshare-s3-amoled/verify-recorded-touch.py`，可自动比对导出轨迹、回放画面，并断言抬手前打开的告警编号。
 
 ## 生成固件分发包
 
@@ -80,7 +82,7 @@ python package-firmware.py --sdk . --basic target/basic/idf --enhanced target/en
 
 ## 输入唤醒与生产配置
 
-基础和增强告警固件、独立模板固件在构建前读取应用声明并设置目标容量。Widget Demo 沿用兼容容量档。普通运行默认每 10 ms 轮询 FT3168，可用 `--touch-poll-ms` 设置间隔。已接出 FT3168 INT 的板型可以用 `--touch-irq GPIO` 指定引脚。空闲时 FreeRTOS 等待边沿或 UI 截止时间，活动触点和 I/O 失败使用有限间隔复读。输入录制保留时钟推进。
+基础和增强告警固件、Widget Demo（按 240×536 视口调用 `tools/build-ui.py` 推导容量）以及独立模板固件在构建前读取应用声明并设置目标容量。普通运行默认每 10 ms 轮询 FT3168，可用 `--touch-poll-ms` 设置间隔。已接出 FT3168 INT 的板型可以用 `--touch-irq GPIO` 指定引脚。空闲时 FreeRTOS 等待边沿或 UI 截止时间，活动触点和 I/O 失败使用有限间隔复读。输入录制保留时钟推进。
 
 `--diagnostics` 开启帧、字体及传输计时。基准配置自动启用。普通镜像默认裁掉引擎指标与异步 DMA 会话。QSPI 仍由板包使用 DMA 传输。
 

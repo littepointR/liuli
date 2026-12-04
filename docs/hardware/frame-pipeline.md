@@ -64,7 +64,7 @@ H743 用 DMA2D 把位于 AXI SRAM 的大条带写入备用缓冲。每次换帧�
 在仓库根目录可执行以下 PowerShell 命令。`$demo` 使用通过 `tools/build-ui.py` 按 800×480 Showcase 容量构建的桌面可执行文件，`$probe` 和 `$serial` 分别为 SEGGER Commander 路径及探针序列号。
 
 ```powershell
-$trace = 'apps/widget-demo/tests/fixtures/h743-input-burst.trace'
+$trace = 'boards/fk743m2-iit6/traces/h743-input-burst.trace'
 $out = 'target/fk743-replay'
 python boards/fk743m2-iit6/build.py --profile enhanced --backend st-hal --replay-trace $trace --out $out
 & $demo --showcase --size 800x480 --replay $trace --scanout "$out/reference.rgb565"

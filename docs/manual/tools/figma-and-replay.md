@@ -56,7 +56,7 @@ python tools/liuli-figma.py diff --expected ref.png --actual sim.png --rgb565-qu
 
 ```powershell
 # 1. 从串口抓包抽取出确定性事件流
-python tools/export-touch-trace.py --log apps/alarms/tests/fixtures/s3-long-press.serial.gz --out target/board.trace
+python tools/export-touch-trace.py --log boards/waveshare-s3-amoled/traces/s3-long-press.serial.gz --out target/board.trace
 
 # 2. 跑通桌面所有维度/多字号/实板轨迹的像素级回归
 python tools/check-ui.py --screenshots target/ui-shots

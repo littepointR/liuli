@@ -1,10 +1,12 @@
-# Memory & Transfer Budget Verification (`v0.2.0`)
+# Memory & Transfer Budget Verification (`v0.2.0` Baseline)
+
+> **1.0.0 Note**: The sections below preserve the `v0.2.0` fixed-64-node baseline. In `1.0.0`, buffer capacities are planned per application via `tools/build-ui.py` (see [Capacity Derivation](capacity.md)), and `Storage` allocates a single `CommandList` by default (`CMD_BUFFERS = 1`, or `2` when `layers` is enabled).
 
 All core runtime structures live in fixed-capacity buffers with zero heap allocation (`#![no_std]`, zero `alloc` dependency) and zero-initialized `.bss` storage on bare-metal targets.
 
 ## 1. Host `size_of` Breakdown (`x86_64-pc-windows-msvc`)
 
-Measured directly by `cargo test -p liuli --test capacity --locked -- --nocapture`:
+Measured directly by `cargo run --manifest-path checks/firmware/Cargo.toml --example storage_budget --locked`:
 
 | Item | Size (bytes) | Notes |
 |---|---|---|
@@ -24,7 +26,7 @@ Notes:
 
 ## 2. Bare-Metal ELF Section & Stack Audit (`thumbv7em-none-eabihf`)
 
-Built from `checks/firmware` with `--target thumbv7em-none-eabihf --release --locked` (`opt-level = "s"`, `lto = true`, `panic = "abort"`, `codegen-units = 1`, linker `rust-lld`, `FLASH = 256K`, `RAM = 136K`), linking `TerminalApp` (`AuditSink` DMA + `SpiWindowTarget` sync paths):
+Built from `checks/firmware` via `python ../../tools/build-ui.py --app ../../apps/settings/Cargo.toml --firmware Cargo.toml --plan-arg terminal --locked -- --target thumbv7em-none-eabihf --release` (`opt-level = "s"`, `lto = true`, `panic = "abort"`, `codegen-units = 1`, linker `rust-lld`, `FLASH = 256K`, `RAM = 136K`), linking `TerminalApp` (`AuditSink` DMA + `SpiWindowTarget` sync paths):
 
 ### Demo Profile (`liuli-firmware v0.2.0`, entry `0x08000009`)
 
@@ -59,12 +61,12 @@ Measured on final release Thumb machine code via `llvm-objdump` (`-MaxThreadByte
 
 ## 3. Zero-Allocation Proof & Transfer Bounds
 
-- **Zero heap allocations**: Verified single-threaded in `host/sim/tests/allocation.rs` (`--test-threads=1`) across two full suites:
+- **Zero heap allocations**: Verified single-threaded in `apps/settings-sim/tests/allocation.rs` (`--test-threads=1`) across two full suites:
   - `runtime_loop_performs_zero_heap_allocations` (`SettingsApp` legacy workflow + DMA): `alloc == 0`, `alloc_zeroed == 0`, `realloc == 0`.
   - `terminal_three_page_full_lifecycle_performs_zero_heap_allocations` (`TerminalApp` initial SPI frame via `SpiWindowTarget`, telemetry ticks, long-press repeat, 3-page navigation & focus/scroll restore, `EaseOutCubic` toggle animation, modal confirm, `Toast` visibility/expiry, and `poll_dma` frame with `Busy` lock): `alloc == 0`, `alloc_zeroed == 0`, `realloc == 0`.
 - **No global allocator in firmware**: `checks/firmware` omits any `#[global_allocator]` while reaching both sync SPI (`SpiWindowTarget`) and ping-pong DMA (`AuditSink` + `Engine::poll_dma`).
 - **Bounded traversal stack**: Layout/arrange iterate over fixed stacks (`[MeasureFrame; MAX_DEPTH + 2]`, `[ArrangeFrame; MAX_NODES]`) without recursion or stack-allocated `Storage`/`CommandList` temporaries.
-- **Pixel transfer bounds** (`host/sim/tests/incremental.rs`):
+- **Pixel transfer bounds** (`apps/settings-sim/tests/incremental.rs`):
   - Initial present (`SettingsApp` & `TerminalApp`): exact `76,800` pixels (`30` bands of height `8`).
   - Idle re-present: `0` bands, `0` pixels.
   - Clipped offscreen temperature update (`SettingsApp`, `scroll_y = 0`): `measured_nodes == 0`, `0` bands, `0` pixels.
