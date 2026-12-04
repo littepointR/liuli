@@ -34,6 +34,29 @@ impl<const W: usize, const P: usize> MonoFrame<W, P> {
     pub const fn new() -> Self {
         Self([[0; W]; P])
     }
+    #[inline]
+    pub const fn width(&self) -> usize {
+        W
+    }
+    #[inline]
+    pub const fn height(&self) -> usize {
+        P * 8
+    }
+    #[inline]
+    pub const fn pages(&self) -> usize {
+        P
+    }
+    #[inline]
+    pub fn pixel(&self, x: usize, y: usize) -> bool {
+        if x >= W || y >= P * 8 {
+            return false;
+        }
+        (self.0[y / 8][x] & (1 << (y % 8))) != 0
+    }
+    #[inline]
+    pub fn page(&self, page: usize) -> Option<&[u8; W]> {
+        self.0.get(page)
+    }
     pub fn bounds(&self) -> Rect {
         Rect::new(0, 0, W as u32, (P * 8) as u32)
     }

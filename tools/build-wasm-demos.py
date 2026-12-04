@@ -80,6 +80,7 @@ def main() -> int:
     parser.add_argument("--target-dir", type=Path, default=TARGET_DIR, help="Cargo target directory")
     parser.add_argument("--out-js", type=Path, default=OUT_JS, help="output JS bundle path")
     parser.add_argument("--app", type=Path, default=APP, help="documentation WASM crate directory")
+    parser.add_argument("--features", default="", help="comma-separated Cargo features to enable")
     args = parser.parse_args()
 
     work_dir = args.work_dir.resolve()
@@ -112,6 +113,8 @@ def main() -> int:
             "--config", str(cargo_cfg),
             "--locked", "--offline",
         ]
+        if args.features:
+            cmd.extend(["--features", args.features])
         print("Checking documentation scenes in", app)
         res = subprocess.run(cmd, cwd=str(work_dir), env=env)
         return res.returncode
@@ -127,6 +130,8 @@ def main() -> int:
         "--config", str(cargo_cfg),
         "--locked", "--offline",
     ]
+    if args.features:
+        cmd.extend(["--features", args.features])
     print("Building documentation WASM in", app)
     res = subprocess.run(cmd, cwd=str(work_dir), env=env)
     if res.returncode != 0:

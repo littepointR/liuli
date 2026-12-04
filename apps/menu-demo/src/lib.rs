@@ -9,12 +9,13 @@ use liuli_widgets::{
 };
 
 pub const MENU: Key = Key(10000);
+pub const HEADER: Key = Key(802);
 const TITLE: Key = Key(803);
 const GAUGE: Key = Key(804);
-const HELP: Key = Key(805);
+pub const HELP: Key = Key(805);
 pub const PAGE: FlowLayout<6> = FlowLayout::new([
     FlowItem::new(0, Key(801), Control::Column),
-    FlowItem::new(0, Key(802), Control::Row),
+    FlowItem::new(0, HEADER, Control::Row),
     FlowItem::new(1, TITLE, Control::Title),
     FlowItem::new(1, GAUGE, Control::ProgressBar),
     FlowItem::new(0, MENU, Control::Menu),

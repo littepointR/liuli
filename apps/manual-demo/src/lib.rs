@@ -8,14 +8,15 @@ use liuli::component::Component;
 use liuli::enhanced::ShapingFont;
 use liuli::enhanced::field::{FieldStyle, TextField};
 use liuli::prelude::*;
-use liuli::render::mono::{MonoFont, MonoFrame, changed_columns};
+use liuli::render::mono::{MonoFrame, changed_columns};
 use liuli::text::misc_fixed::{bold_8x13, medium_6x10};
 use liuli_menu_demo::{
-    MENU as MENU_KEY, PAGE as MENU_PAGE, Setting, Values as MenuValues, with_menu,
+    HEADER as MENU_HEADER, HELP as MENU_HELP, MENU as MENU_KEY, MONO_STYLE, PAGE as MENU_PAGE,
+    Setting, Values as MenuValues, with_menu,
 };
 use liuli_themes::{ThemeVariant, fluent, ios, md1, md2, md3, mono};
-use liuli_widgets::flow::mono::{MonoPage, MonoStyle};
-use liuli_widgets::tokens::{EffectsConfig, InteractionStyle, Motion, Typography};
+use liuli_widgets::flow::mono::{MonoPage, MonoPagePointer};
+use liuli_widgets::tokens::{EffectsConfig, InteractionStyle, Motion, Typography, ViewportClass};
 use liuli_widgets::*;
 
 #[link(wasm_import_module = "liuli_doc")]
@@ -25,33 +26,133 @@ unsafe extern "C" {
     fn doc_has_cmd() -> i32;
     fn doc_cmd_id() -> u32;
     fn doc_cmd_arg() -> i32;
-    fn doc_mono_invert(x: i32, y: i32, w: i32, h: i32);
+}
+
+#[cfg(feature = "replay-probe")]
+#[link(wasm_import_module = "liuli_test")]
+unsafe extern "C" {
+    fn bounds(key: u32, x: i32, y: i32, w: u32, h: u32);
+}
+
+#[cfg(feature = "replay-probe")]
+static VIEWS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(feature = "replay-probe")]
+#[unsafe(no_mangle)]
+pub extern "C" fn doc_views() -> u32 {
+    VIEWS.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 // ---------------------------------------------------------------------------
-// Display Hardware Profiles (7 authentic liuli targets)
+// Display Panel Capability Descriptors
 // ---------------------------------------------------------------------------
-pub const PROF_IPS_RGB565: u32 = 0;
-pub const PROF_AMOLED: u32 = 1;
-pub const PROF_ROUND_GC9A01: u32 = 2;
-pub const PROF_GRAY4: u32 = 3;
-pub const PROF_OLED_1BPP: u32 = 4;
-pub const PROF_ST7565: u32 = 5;
-pub const PROF_EINK_SSD1680: u32 = 6;
+#[derive(Clone, Copy)]
+struct PanelSpec {
+    size: Size,
+    color_mode: ColorMode,
+    dark_default: bool,
+    true_black: bool,
+    round: bool,
+    reduced_motion: bool,
+    supports_cjk: bool,
+}
 
-const fn profile_dims(prof: u32) -> (u32, u32) {
-    match prof {
-        PROF_IPS_RGB565 | PROF_AMOLED => (320, 200),
-        PROF_ROUND_GC9A01 => (240, 240),
-        PROF_GRAY4 => (256, 144),
-        PROF_OLED_1BPP | PROF_ST7565 => (128, 64),
-        PROF_EINK_SSD1680 => (296, 152),
-        _ => (320, 200),
+impl PanelSpec {
+    const fn for_profile(prof: u32) -> Self {
+        match prof {
+            // IPS RGB565
+            0 => Self {
+                size: Size::new(320, 200),
+                color_mode: ColorMode::FullColor,
+                dark_default: true,
+                true_black: false,
+                round: false,
+                reduced_motion: false,
+                supports_cjk: true,
+            },
+            // QSPI AMOLED (pure black background)
+            1 => Self {
+                size: Size::new(320, 200),
+                color_mode: ColorMode::FullColor,
+                dark_default: true,
+                true_black: true,
+                round: false,
+                reduced_motion: false,
+                supports_cjk: true,
+            },
+            // Round GC9A01
+            2 => Self {
+                size: Size::new(240, 240),
+                color_mode: ColorMode::FullColor,
+                dark_default: true,
+                true_black: false,
+                round: true,
+                reduced_motion: false,
+                supports_cjk: true,
+            },
+            // 4bpp Grayscale
+            3 => Self {
+                size: Size::new(256, 144),
+                color_mode: ColorMode::Grayscale,
+                dark_default: true,
+                true_black: false,
+                round: false,
+                reduced_motion: false,
+                supports_cjk: true,
+            },
+            // 0.96" OLED (1bpp dark)
+            4 => Self {
+                size: Size::new(128, 64),
+                color_mode: ColorMode::Monochrome1Bit,
+                dark_default: true,
+                true_black: false,
+                round: false,
+                reduced_motion: false,
+                supports_cjk: false,
+            },
+            // ST7565 FSTN LCD (1bpp light)
+            5 => Self {
+                size: Size::new(128, 64),
+                color_mode: ColorMode::Monochrome1Bit,
+                dark_default: false,
+                true_black: false,
+                round: false,
+                reduced_motion: false,
+                supports_cjk: false,
+            },
+            // SSD1680 E-Ink (1bpp light, reduced motion)
+            6 => Self {
+                size: Size::new(296, 152),
+                color_mode: ColorMode::Monochrome1Bit,
+                dark_default: false,
+                true_black: false,
+                round: false,
+                reduced_motion: true,
+                supports_cjk: true,
+            },
+            _ => Self {
+                size: Size::new(320, 200),
+                color_mode: ColorMode::FullColor,
+                dark_default: true,
+                true_black: false,
+                round: false,
+                reduced_motion: false,
+                supports_cjk: true,
+            },
+        }
     }
-}
 
-const fn is_1bpp_micro(prof: u32) -> bool {
-    matches!(prof, PROF_OLED_1BPP | PROF_ST7565)
+    const fn viewport_class(&self) -> ViewportClass {
+        ViewportClass::from_size(self.size)
+    }
+
+    const fn is_micro(&self) -> bool {
+        self.viewport_class().is_micro()
+    }
+
+    const fn is_monochrome(&self) -> bool {
+        matches!(self.color_mode, ColorMode::Monochrome1Bit)
+    }
 }
 
 const MICRO_DENSITY: Density = Density {
@@ -97,7 +198,6 @@ fn color_fonts() -> FontSet<'static> {
 
 const TELEMETRY_AXIS: ChartAxisSpec<'static> =
     ChartAxisSpec::DEFAULT.with_auto_range(true).with_unit("%");
-const TELEMETRY_SERIES: usize = 2;
 
 fn mono_fonts() -> FontSet<'static> {
     *FONT_MONO.get_or_init(|| FontSet::new(bold_8x13(), medium_6x10()))
@@ -139,11 +239,12 @@ const SCENE_DMA_BANDS: u32 = 30;
 
 pub struct DocModel {
     scene: u32,
-    profile: u32,
+    panel: PanelSpec,
     w: u32,
     h: u32,
     now: InstantMs,
     dark: bool,
+    zh: bool,
     disabled_btn: bool,
     btn_variant_idx: u8,
     btn_hits: u16,
@@ -159,7 +260,6 @@ pub struct DocModel {
     knob_mix: i16,
     dropdown: DropdownState,
     roller: RollerState<'static>,
-    roller_ptr: bool,
     spin: SpinBoxState,
     pin: PinInputState<4>,
     ipv4: Ipv4InputState,
@@ -176,6 +276,7 @@ pub struct DocModel {
     gauge_val: i16,
     chart_mode: u8,
     chart_cursor: usize,
+    telemetry: TelemetryInteraction,
     wave: WaveformBuffer<24>,
     wave_phase: i32,
     wave_revision: u32,
@@ -338,33 +439,34 @@ fn with_values<R>(m: &DocModel, f: impl FnOnce(OutputValues<'_>) -> R) -> R {
 
 impl DocModel {
     fn new(scene: u32, profile: u32) -> Self {
-        let (w, h) = profile_dims(profile);
+        let panel = PanelSpec::for_profile(profile);
+        let (w, h) = (panel.size.width, panel.size.height);
         let mut wave = WaveformBuffer::new();
         for i in 0..24i16 {
             wave.push(((i * 17) % 90) - 45);
         }
         let qr = QrCode::encode_bytes(b"https://liuli.dev/v1", QrEcc::Medium).unwrap();
-        let dark = !matches!(profile, PROF_ST7565 | PROF_EINK_SSD1680);
-        let ime_mode = if is_1bpp_micro(profile) {
-            InputMode::EnLower
-        } else {
+        let dark = panel.dark_default;
+        let ime_mode = if panel.supports_cjk {
             InputMode::ZhPinyin
-        };
-        let sheet_detents = if is_1bpp_micro(profile) {
-            [0, 36, 52]
-        } else if h <= 160 {
-            [0, 68, 108]
         } else {
-            [0, 78, 128]
+            InputMode::EnLower
         };
-        let drawer_w = if is_1bpp_micro(profile) { 84 } else { 132 };
+        let mut sheet = BottomSheet::new([0, 0, 0], OverlayPolicy::LightDismiss)
+            .with_relative_detents([0, 45, 75], 36, 128);
+        sheet.sync_viewport(h as u16, InstantMs(0));
+        let drawer_w = NavigationDrawer::responsive_width(
+            w as u16,
+            &Self::theme_for_panel(panel, dark, scene, 0),
+        );
         let mut m = Self {
             scene,
-            profile,
+            panel,
             w,
             h,
             now: InstantMs(0),
             dark,
+            zh: true,
             disabled_btn: false,
             btn_variant_idx: 0,
             btn_hits: 0,
@@ -384,12 +486,11 @@ impl DocModel {
                 2,
                 true,
             ),
-            roller_ptr: false,
             spin: SpinBoxState::new(2450, 0, 3600, 10)
                 .with_decimals(2)
                 .with_digit_cursor(1)
                 .with_suffix(" V")
-                .with_buttons(!is_1bpp_micro(profile)),
+                .with_buttons(!panel.is_micro()),
             pin: {
                 let mut p = PinInputState::new(false);
                 let _ = p.push_digit(4);
@@ -413,6 +514,7 @@ impl DocModel {
             gauge_val: 72,
             chart_mode: 0,
             chart_cursor: 4,
+            telemetry: TelemetryInteraction::new(),
             wave,
             wave_phase: 0,
             wave_revision: 0,
@@ -431,7 +533,7 @@ impl DocModel {
             tree_expanded: true,
             wizard_step: 1,
             overlay_mode: 0,
-            sheet: BottomSheet::new(sheet_detents, OverlayPolicy::LightDismiss),
+            sheet,
             drawer: NavigationDrawer::new(drawer_w, 480),
             toast_until: None,
             qr_payload_idx: 0,
@@ -457,19 +559,7 @@ impl DocModel {
             glass_on: true,
             stamp_hits: 0,
             dma_highlight_band: -1,
-            mono_page: MonoPage::new(
-                &MENU_PAGE,
-                MonoStyle {
-                    title: MonoFont::new(bold_8x13()).unwrap(),
-                    body: MonoFont::new(medium_6x10()).unwrap(),
-                    inset: 2,
-                    gap: 3,
-                    row_height: 13,
-                    meter_height: 6,
-                    title_leading: 1,
-                },
-                Rect::new(0, 0, 128, 64),
-            ),
+            mono_page: MonoPage::new(&MENU_PAGE, MONO_STYLE, Rect::new(0, 0, w, h)),
             mono_frame: MonoFrame::new(),
             mono_page_rev: [1; 8],
             mono_changed: 0,
@@ -480,17 +570,27 @@ impl DocModel {
             m.menu_level = 0;
             m.mono_page.set_reduced_motion(true);
             m.step_mono_page(InstantMs(0));
-            with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
-                m.mono_page
-                    .input(menu, RawInput::Nav(NavDir::Next), InstantMs(0));
-            });
+            with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
+                m.use_zh(),
+                m.menu_level,
+                m.menu_inverse,
+                |menu| {
+                    m.mono_page
+                        .input(menu, RawInput::Nav(NavDir::Next), InstantMs(0));
+                },
+            );
             m.step_mono_page(InstantMs(0));
             m.mono_page.set_reduced_motion(false);
             m.menu_level = 25;
-            with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
-                m.mono_page
-                    .input(menu, RawInput::Nav(NavDir::Prev), InstantMs(0));
-            });
+            with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
+                m.use_zh(),
+                m.menu_level,
+                m.menu_inverse,
+                |menu| {
+                    m.mono_page
+                        .input(menu, RawInput::Nav(NavDir::Prev), InstantMs(0));
+                },
+            );
             m.step_mono_page(InstantMs(0));
         }
         if scene == SCENE_FONTS_I18N {
@@ -501,7 +601,8 @@ impl DocModel {
     }
 
     fn uses_mono_page(&self) -> bool {
-        is_1bpp_micro(self.profile)
+        self.panel.is_micro()
+            && self.panel.is_monochrome()
             && matches!(self.scene, SCENE_HERO_U545 | SCENE_MENU | SCENE_MONO_XRAY)
     }
 
@@ -545,26 +646,33 @@ impl DocModel {
             "LIULI "
         };
         let vals = MenuValues::new(prefix, "Tap >  Hold OK  2s <", self.menu_level);
-        let drew = with_menu::<{ u16::MAX }, 16, _>(false, self.menu_level, self.menu_inverse, |menu| {
-            if self.mono_published_level == self.menu_level {
-                self.mono_page.draw(&mut self.mono_frame, &vals, menu, now)
-            } else {
-                let old =
-                    MenuValues::new(prefix, "Tap >  Hold OK  2s <", self.mono_published_level);
-                self.mono_page.draw_updated(
-                    &mut self.mono_frame,
-                    &old,
-                    &vals,
-                    liuli_menu_demo::level_readers(self.mono_page.menu_state()),
-                    menu,
-                    now,
-                )
-            }
-        });
+        let drew = with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
+            self.use_zh(),
+            self.menu_level,
+            self.menu_inverse,
+            |menu| {
+                if self.mono_published_level == self.menu_level {
+                    self.mono_page.draw(&mut self.mono_frame, &vals, menu, now)
+                } else {
+                    let old =
+                        MenuValues::new(prefix, "Tap >  Hold OK  2s <", self.mono_published_level);
+                    self.mono_page.draw_updated(
+                        &mut self.mono_frame,
+                        &old,
+                        &vals,
+                        liuli_menu_demo::level_readers(self.mono_page.menu_state()),
+                        menu,
+                        now,
+                    )
+                }
+            },
+        );
         self.mono_published_level = self.menu_level;
         let mut any_diff = false;
-        for p in 0..8 {
-            if changed_columns(&prev[p], &self.mono_frame.0[p]).is_some() {
+        for (p, old_page) in prev.iter().enumerate() {
+            if let Some(new_page) = self.mono_frame.page(p)
+                && changed_columns(old_page, new_page).is_some()
+            {
                 self.mono_page_rev[p] = self.mono_page_rev[p].wrapping_add(1);
                 self.mono_changed |= 1 << p;
                 any_diff = true;
@@ -574,9 +682,12 @@ impl DocModel {
     }
 
     fn feed_mono_input(&mut self, input: RawInput, now: InstantMs) -> bool {
-        let out = with_menu::<{ u16::MAX }, 16, _>(false, self.menu_level, self.menu_inverse, |menu| {
-            self.mono_page.input(menu, input, now)
-        });
+        let out = with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
+            self.use_zh(),
+            self.menu_level,
+            self.menu_inverse,
+            |menu| self.mono_page.input(menu, input, now),
+        );
         match out {
             MenuOutcome::Action(Setting::Level(v)) => {
                 self.menu_level = v;
@@ -590,157 +701,147 @@ impl DocModel {
         self.step_mono_page(now) || !matches!(out, MenuOutcome::Ignored)
     }
 
-    fn is_mono_1bpp(&self) -> bool {
-        is_1bpp_micro(self.profile)
+    fn viewport_class(&self) -> ViewportClass {
+        ViewportClass::from_size(Size::new(self.w, self.h))
     }
 
     fn is_micro(&self) -> bool {
-        is_1bpp_micro(self.profile)
+        self.viewport_class().is_micro()
     }
 
     fn is_round(&self) -> bool {
-        self.profile == PROF_ROUND_GC9A01
+        self.panel.round
     }
 
     fn is_compact_h(&self) -> bool {
         !self.is_micro() && self.h <= 160
     }
 
-    fn txt(&self, ascii: &'static str, zh: &'static str) -> &'static str {
-        if self.is_mono_1bpp() { ascii } else { zh }
+    fn use_zh(&self) -> bool {
+        self.zh && self.panel.supports_cjk
     }
 
-    fn active_theme(&self) -> Theme {
-        if self.scene == SCENE_THEMES {
-            let v = if self.dark {
+    fn txt(&self, ascii: &'static str, zh: &'static str) -> &'static str {
+        if self.use_zh() { zh } else { ascii }
+    }
+
+    fn theme_for_panel(panel: PanelSpec, dark: bool, scene: u32, theme_preset_idx: u8) -> Theme {
+        if scene == SCENE_THEMES {
+            let v = if dark {
                 ThemeVariant::Dark
             } else {
                 ThemeVariant::Light
             };
-            let font = if self.is_micro() {
+            let font = if panel.is_micro() {
                 FontId::Small12
             } else {
                 FontId::Body16
             };
-            let base = match self.theme_preset_idx {
+            let base = match theme_preset_idx {
                 1 => md1::theme(v, font),
                 2 => md2::theme(v, font),
                 3 => md3::theme(rgb8(103, 80, 164), v, font),
                 4 => ios::theme(v, font),
                 5 => fluent::theme(v, font),
                 6 => mono::theme(v, font),
-                _ => (if self.dark { Theme::DARK } else { Theme::LIGHT })
+                _ => (if dark { Theme::DARK } else { Theme::LIGHT })
                     .with_typography(Typography::STANDARD.with_body(font)),
             };
-            return match self.profile {
-                PROF_OLED_1BPP | PROF_ST7565 => {
-                    if self.theme_preset_idx == 6 {
-                        apply_micro_metrics(base)
+            return match panel.color_mode {
+                ColorMode::Monochrome1Bit => {
+                    let themed = if theme_preset_idx == 6 {
+                        base
                     } else {
-                        let mono_c = if self.dark {
+                        let mono_c = if dark {
                             ColorScheme::MONO_DARK
                         } else {
                             ColorScheme::MONO_LIGHT
                         };
-                        apply_micro_metrics(
-                            base.with_colors(mono_c)
-                                .with_interaction(InteractionStyle::MONO)
-                                .with_effects(EffectsConfig::FLAT.with_press_depth(true)),
-                        )
-                    }
-                }
-                PROF_EINK_SSD1680 => {
-                    if self.theme_preset_idx == 6 {
-                        base.with_density(Density::MONO_COMPACT)
-                            .with_motion(Motion::REDUCED)
-                            .with_effects(EffectsConfig::FLAT)
-                    } else {
-                        let mono_c = if self.dark {
-                            ColorScheme::MONO_DARK
+                        let effects = if panel.reduced_motion {
+                            EffectsConfig::FLAT
                         } else {
-                            ColorScheme::MONO_LIGHT
+                            EffectsConfig::FLAT.with_press_depth(true)
                         };
                         base.with_colors(mono_c)
-                            .with_density(Density::MONO_COMPACT)
                             .with_interaction(InteractionStyle::MONO)
+                            .with_effects(effects)
+                    };
+                    if panel.is_micro() {
+                        apply_micro_metrics(themed)
+                    } else if panel.reduced_motion {
+                        themed
+                            .with_density(Density::MONO_COMPACT)
                             .with_motion(Motion::REDUCED)
                             .with_effects(EffectsConfig::FLAT)
+                    } else {
+                        themed.with_density(Density::MONO_COMPACT)
                     }
                 }
-                PROF_GRAY4 => base
+                ColorMode::Grayscale => base
                     .with_color_mode(ColorMode::Grayscale)
                     .with_density(Density::MONO_COMPACT),
-                PROF_ROUND_GC9A01 => base.with_density(Density::COMPACT),
-                PROF_AMOLED if self.dark => {
-                    let mut c = base.colors;
-                    c.background = Rgb565::BLACK;
-                    base.with_colors(c)
+                ColorMode::FullColor => {
+                    if panel.round {
+                        base.with_density(Density::COMPACT)
+                    } else if panel.true_black && dark {
+                        let mut c = base.colors;
+                        c.background = Rgb565::BLACK;
+                        base.with_colors(c)
+                    } else {
+                        base
+                    }
                 }
-                _ => base,
             };
         }
 
-        match self.profile {
-            PROF_OLED_1BPP => apply_micro_metrics(mono::theme(ThemeVariant::Dark, FontId::Small12)),
-            PROF_ST7565 => apply_micro_metrics(mono::theme(ThemeVariant::Light, FontId::Small12)),
-            PROF_EINK_SSD1680 => mono::theme(ThemeVariant::Light, FontId::Body16)
-                .with_motion(Motion::REDUCED)
-                .with_effects(EffectsConfig::FLAT),
-            PROF_GRAY4 => {
-                let t = (if self.dark { Theme::DARK } else { Theme::LIGHT })
+        match panel.color_mode {
+            ColorMode::Monochrome1Bit => {
+                let v = if panel.dark_default {
+                    ThemeVariant::Dark
+                } else {
+                    ThemeVariant::Light
+                };
+                let font = if panel.is_micro() {
+                    FontId::Small12
+                } else {
+                    FontId::Body16
+                };
+                let t = mono::theme(v, font);
+                if panel.is_micro() {
+                    apply_micro_metrics(t)
+                } else if panel.reduced_motion {
+                    t.with_motion(Motion::REDUCED)
+                        .with_effects(EffectsConfig::FLAT)
+                } else {
+                    t
+                }
+            }
+            ColorMode::Grayscale => {
+                let t = (if dark { Theme::DARK } else { Theme::LIGHT })
                     .with_density(Density::MONO_COMPACT);
                 let mut c = t.colors;
-                if self.dark {
+                if dark {
                     c.accent = rgb8(224, 224, 224);
                     c.focus = rgb8(255, 255, 255);
                     c.on_accent = rgb8(18, 18, 18);
                 }
                 t.with_colors(c).with_color_mode(ColorMode::Grayscale)
             }
-            PROF_ROUND_GC9A01 => {
-                (if self.dark { Theme::DARK } else { Theme::LIGHT }).with_density(Density::COMPACT)
-            }
-            PROF_AMOLED => {
-                let mut t = Theme::DARK;
-                t.colors.background = Rgb565::BLACK;
-                t
-            }
-            _ => {
-                if self.dark {
-                    Theme::DARK
-                } else {
-                    Theme::LIGHT
+            ColorMode::FullColor => {
+                let mut t = if dark { Theme::DARK } else { Theme::LIGHT };
+                if panel.round {
+                    t = t.with_density(Density::COMPACT);
                 }
+                if panel.true_black && dark {
+                    t.colors.background = Rgb565::BLACK;
+                }
+                t
             }
         }
     }
 
-    fn field_box_dims(&self) -> (u16, u16, u16) {
-        let pad = if self.is_round() {
-            72
-        } else if self.is_micro() {
-            6
-        } else if self.is_compact_h() {
-            12
-        } else {
-            16
-        };
-        let fw = self.w.saturating_sub(pad) as u16;
-        let fh = if self.is_micro() {
-            22
-        } else if self.is_compact_h() {
-            32
-        } else {
-            40
-        };
-        let px = if self.is_micro() {
-            13
-        } else if self.is_compact_h() {
-            16
-        } else {
-            18
-        };
-        (fw, fh, px)
+    fn active_theme(&self) -> Theme {
+        Self::theme_for_panel(self.panel, self.dark, self.scene, self.theme_preset_idx)
     }
 
     fn rebuild_field(&mut self, script: u8) {
@@ -755,7 +856,14 @@ impl DocModel {
             .into_iter()
             .filter_map(|b| ShapingFont::from_bytes(b, 0))
             .collect();
-        let (fw, fh, px) = self.field_box_dims();
+        let px = match self.viewport_class() {
+            ViewportClass::Micro => 13,
+            _ if self.is_compact_h() => 16,
+            _ => 18,
+        };
+        let (fw, fh) = self.field.as_ref().map_or((1, 1), |f| {
+            (f.style().width.max(1), f.style().height.max(1))
+        });
         self.field = TextField::new(
             text.into(),
             faces,
@@ -805,11 +913,13 @@ impl DocModel {
     fn effective_menu_theme(&self) -> Theme {
         let t = self.active_theme();
         if self.menu_inverse {
-            match self.profile {
-                PROF_EINK_SSD1680 => mono::theme(ThemeVariant::Dark, FontId::Body16)
-                    .with_motion(Motion::REDUCED)
-                    .with_effects(EffectsConfig::FLAT),
-                PROF_GRAY4 => Theme::LIGHT
+            match self.panel.color_mode {
+                ColorMode::Monochrome1Bit if self.panel.reduced_motion => {
+                    mono::theme(ThemeVariant::Dark, FontId::Body16)
+                        .with_motion(Motion::REDUCED)
+                        .with_effects(EffectsConfig::FLAT)
+                }
+                ColorMode::Grayscale => Theme::LIGHT
                     .with_color_mode(ColorMode::Grayscale)
                     .with_density(Density::MONO_COMPACT),
                 _ => Theme::LIGHT.with_density(t.density),
@@ -825,10 +935,16 @@ pub struct DocApp;
 impl App for DocApp {
     type Model = DocModel;
     type ViewState = ();
+    #[cfg(not(feature = "full-rebuild"))]
     const OUTPUT_VIEW: Option<OutputView<DocModel, ()>> =
         Some(OutputView::model(read_scene, |m, _, out| {
             doc_view(m).build(out)
         }));
+
+    #[cfg(feature = "full-rebuild")]
+    fn view(m: &DocModel) -> impl Scene {
+        doc_view(m)
+    }
 
     fn custom_view_sources(m: &DocModel, key: Key) -> u32 {
         if m.uses_mono_page() && (990..=997).contains(&key.0) {
@@ -861,12 +977,26 @@ impl App for DocApp {
     const NESTED_SCROLL: bool = true;
 
     fn resolve_layout(m: &mut Self::Model, cx: &mut LayoutContext<'_>) -> bool {
-        unsafe { doc_mono_invert(0, 0, 0, 0) };
+        #[cfg(feature = "replay-probe")]
+        for key in (99..=250).chain([300, 316, 332]) {
+            if let Some(slot) = cx.tree.find_slot_by_key(Key(key)) {
+                let r = cx.tree.projected_screen_rect(slot);
+                unsafe {
+                    bounds(key, r.x, r.y, r.w, r.h);
+                }
+            }
+        }
         if m.uses_mono_page() {
             if cx.focus != Some(Key(998)) {
                 cx.requested_focus = Some(Key(998));
             }
             return false;
+        }
+        if m.scene == SCENE_FONTS_I18N
+            && let Some(field) = m.field.as_mut()
+            && field.sync_layout(cx, Key(110)).unwrap_or(false)
+        {
+            return true;
         }
         if matches!(m.scene, SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY) {
             let t = m.effective_menu_theme();
@@ -1130,11 +1260,9 @@ impl App for DocApp {
         let k = key.0;
         let wants = match m.scene {
             SCENE_BUTTON => k == 109,
-            SCENE_SLIDER => matches!(k, 103 | 104),
+            SCENE_SLIDER => k == 103,
             SCENE_ARC_KNOB => k == 110 || k == 111,
-            SCENE_DROPDOWN_ROLLER => {
-                k == 120 && matches!(ev.phase, PointerPhase::Down | PointerPhase::Cancel)
-            }
+            SCENE_DROPDOWN_ROLLER => k == 120,
             SCENE_SPINBOX => k == 100,
             SCENE_SEGMENTED => matches!(k, 101 | 102 | 103),
             SCENE_DATETIME => matches!(k, 101 | 102 | 103 | 104),
@@ -1149,13 +1277,8 @@ impl App for DocApp {
             }
             SCENE_CHART => k == 101 && matches!(ev.phase, PointerPhase::Down | PointerPhase::Move),
             SCENE_OVERLAYS => m.overlay_mode == 2 && k == 942,
-            SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY if m.uses_mono_page() => {
-                k == 998
-                    && matches!(
-                        ev.phase,
-                        PointerPhase::Down | PointerPhase::Up | PointerPhase::Cancel
-                    )
-            }
+            SCENE_FONTS_I18N => k == 110 && ev.phase == PointerPhase::Down,
+            SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY if m.uses_mono_page() => k == 998,
             _ => false,
         };
         wants.then_some(DocMsg::Pointer(key, ev))
@@ -1186,9 +1309,12 @@ impl App for DocApp {
                 if matches!(m.scene, SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY)
                     && key.0 >= MENU_KEY.0
                 {
-                    return with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
-                        menu.scroll(&mut m.menu, key, offset)
-                    });
+                    return with_menu::<{ u16::MAX }, 16, _>(
+                        false,
+                        m.menu_level,
+                        m.menu_inverse,
+                        |menu| menu.scroll(&mut m.menu, key, offset),
+                    );
                 }
                 Change::Unchanged
             }
@@ -1196,28 +1322,39 @@ impl App for DocApp {
                 SCENE_MENU | SCENE_HERO_U545 | SCENE_MONO_XRAY
                     if m.uses_mono_page() && key == Key(998) =>
                 {
-                    match ev.phase {
-                        PointerPhase::Down => {
-                            m.mono_page.pressed(true, now);
-                            if m.step_mono_page(now) {
-                                m.take_mono_change()
-                            } else {
-                                Change::Unchanged
-                            }
+                    let outcome = with_menu::<{ u16::MAX }, { MONO_STYLE.row_height }, _>(
+                        m.use_zh(),
+                        m.menu_level,
+                        m.menu_inverse,
+                        |menu| {
+                            m.mono_page.on_pointer_with_softkeys(
+                                menu, MENU_HELP, 3, ev.local, ev.phase, now,
+                            )
+                        },
+                    );
+                    let ch = match outcome {
+                        MonoPagePointer::Softkey(0) => {
+                            m.feed_mono_input(RawInput::Nav(NavDir::Next), now)
                         }
-                        PointerPhase::Cancel => {
-                            m.mono_page.pressed(false, now);
-                            if m.step_mono_page(now) {
-                                m.take_mono_change()
-                            } else {
-                                Change::Unchanged
-                            }
+                        MonoPagePointer::Softkey(1) => m.feed_mono_input(RawInput::Activate, now),
+                        MonoPagePointer::Softkey(2) => m.feed_mono_input(RawInput::Back, now),
+                        MonoPagePointer::Menu(MenuOutcome::Action(Setting::Level(v))) => {
+                            m.menu_level = v;
+                            true
                         }
-                        PointerPhase::Up => {
-                            m.mono_page.pressed(false, now);
-                            let depth = m.mono_page.menu_state().depth();
-                            let ch = if ev.local.y < 14 {
-                                if depth > 0 {
+                        MonoPagePointer::Menu(MenuOutcome::Action(Setting::Invert(inv))) => {
+                            m.menu_inverse = inv;
+                            m.mono_page.invert(inv);
+                            true
+                        }
+                        MonoPagePointer::Menu(MenuOutcome::Navigated) => true,
+                        MonoPagePointer::Menu(MenuOutcome::Ignored) => {
+                            if ev.phase == PointerPhase::Up
+                                && m.mono_page
+                                    .item_rect(MENU_HEADER)
+                                    .is_some_and(|r| r.contains_point(ev.local))
+                            {
+                                if m.mono_page.menu_state().depth() > 0 {
                                     m.feed_mono_input(RawInput::Back, now)
                                 } else {
                                     m.menu_level = match m.menu_level {
@@ -1227,82 +1364,24 @@ impl App for DocApp {
                                         75..=99 => 100,
                                         _ => 25,
                                     };
-                                    m.step_mono_page(now)
-                                }
-                            } else if ev.local.y < 54 {
-                                if depth > 0 && ev.local.y < 27 {
-                                    m.feed_mono_input(RawInput::Back, now)
-                                } else {
-                                    let body_y = if depth > 0 { 27 } else { 14 };
-                                    let row_y = ev
-                                        .local
-                                        .y
-                                        .saturating_sub(body_y)
-                                        .saturating_add(m.mono_page.menu_state().offset());
-                                    let target_idx = (row_y.max(0) / 13) as usize;
-                                    let (cur_idx, count) =
-                                        match (depth, m.mono_page.menu_state().selected()) {
-                                            (0, Some(1)) => (0usize, 2usize),
-                                            (0, _) => (1, 2),
-                                            (1, Some(3)) => (0, 2),
-                                            (1, Some(4)) => (1, 2),
-                                            (1, Some(5)) => (0, 2),
-                                            (1, Some(6)) => (1, 2),
-                                            (2, Some(35)) => (0, 4),
-                                            (2, Some(60)) => (1, 4),
-                                            (2, Some(85)) => (2, 4),
-                                            (2, Some(110)) => (3, 4),
-                                            _ => (0, 2),
-                                        };
-                                    let target_idx = target_idx.min(count.saturating_sub(1));
-                                    if target_idx == cur_idx {
-                                        m.feed_mono_input(RawInput::Activate, now)
-                                    } else if target_idx > cur_idx {
-                                        let mut changed_any = false;
-                                        for _ in 0..(target_idx - cur_idx) {
-                                            changed_any |=
-                                                m.feed_mono_input(RawInput::Nav(NavDir::Next), now);
-                                        }
-                                        changed_any
-                                    } else {
-                                        let mut changed_any = false;
-                                        for _ in 0..(cur_idx - target_idx) {
-                                            changed_any |=
-                                                m.feed_mono_input(RawInput::Nav(NavDir::Prev), now);
-                                        }
-                                        changed_any
-                                    }
+                                    true
                                 }
                             } else {
-                                let raw = if ev.local.x >= 92 {
-                                    RawInput::Back
-                                } else if ev.local.x >= 44 {
-                                    RawInput::Activate
-                                } else {
-                                    RawInput::Nav(NavDir::Next)
-                                };
-                                m.feed_mono_input(raw, now)
-                            };
-                            if ch || m.step_mono_page(now) {
-                                m.take_mono_change()
-                            } else {
-                                Change::Unchanged
+                                false
                             }
                         }
-                        PointerPhase::Move => Change::Unchanged,
+                        MonoPagePointer::Menu(MenuOutcome::DepthLimit)
+                        | MonoPagePointer::Softkey(_) => false,
+                    };
+                    if ch || m.step_mono_page(now) {
+                        m.take_mono_change()
+                    } else {
+                        Change::Unchanged
                     }
                 }
                 SCENE_SLIDER => {
                     if key == Key(103) {
                         SlideInputs::Range.edit(m, |s| s.on_pointer(ev.size, ev))
-                    } else if matches!(ev.phase, PointerPhase::Down | PointerPhase::Move) {
-                        let pad = 6i32;
-                        let uw = (ev.size.width as i32 - pad * 2).max(1);
-                        let rel = (ev.local.x - pad).clamp(0, uw);
-                        let next_k = (2700
-                            + ((rel as i64 * (6500 - 2700) + uw as i64 / 2) / uw as i64) as i16)
-                            .clamp(2700, 6500);
-                        SlideInputs::Kelvin.set(m, next_k)
                     } else {
                         Change::Unchanged
                     }
@@ -1320,21 +1399,8 @@ impl App for DocApp {
                     }
                 }
                 SCENE_DROPDOWN_ROLLER => {
-                    if ev.phase == PointerPhase::Cancel {
-                        m.roller_ptr = false;
-                        Change::Unchanged
-                    } else if ev.phase == PointerPhase::Down {
-                        m.roller_ptr = true;
-                        let step = if ev.local.y < (ev.size.height as i32) / 3 {
-                            -1
-                        } else {
-                            1
-                        };
-                        if m.roller.step(step) {
-                            Change::View
-                        } else {
-                            Change::Unchanged
-                        }
+                    if m.roller.on_pointer(ev.size, ev) {
+                        Change::View
                     } else {
                         Change::Unchanged
                     }
@@ -1349,22 +1415,7 @@ impl App for DocApp {
                     let ch = match key.0 {
                         101 => m.date.on_pointer(ev.size, ev),
                         102 => m.time.on_pointer(ev.size, ev),
-                        103 => {
-                            if ev.phase == PointerPhase::Down && ev.size.width > 0 {
-                                let col = ((ev.local.x.max(0) as usize * 3)
-                                    / ev.size.width as usize)
-                                    .min(2) as u8;
-                                m.dur.active_field = col;
-                                let step = if ev.local.y < (ev.size.height as i32) / 2 {
-                                    1
-                                } else {
-                                    -1
-                                };
-                                m.dur.step(step)
-                            } else {
-                                false
-                            }
-                        }
+                        103 => m.dur.on_pointer(ev.size, ev),
                         _ => return DaysInputs::State.edit(m, |s| s.on_pointer(ev.size, ev)),
                     };
                     if ch { Change::View } else { Change::Unchanged }
@@ -1404,28 +1455,30 @@ impl App for DocApp {
                     PointerPhase::Move => Change::Unchanged,
                 },
                 SCENE_CHART => {
-                    let (axis, count) = match m.chart_mode {
-                        0 => (TELEMETRY_AXIS, TELEMETRY_SERIES),
-                        1 => (ChartAxisSpec::DEFAULT, 1),
-                        _ => return Change::Unchanged,
+                    if m.chart_mode != 0 {
+                        return Change::Unchanged;
+                    }
+                    m.telemetry.cursor = ChartCursor {
+                        sample_index: Some(m.chart_cursor),
                     };
-                    let fonts = if m.is_micro() {
-                        mono_fonts()
+                    if m.telemetry.on_pointer(ev)
+                        && let Some(index) = m.telemetry.sample_index()
+                    {
+                        ChartInputs::Cursor.set(m, index)
                     } else {
-                        color_fonts()
-                    };
-                    let plot = telemetry_plot_rect(
-                        ev.size,
-                        &axis,
-                        count,
-                        fonts.get(FontId::Small12).line_height(),
-                    );
-                    match chart_index_from_x(plot, 8, ev.local.x) {
-                        Some(index) => ChartInputs::Cursor.set(m, index),
-                        None => Change::Unchanged,
+                        Change::Unchanged
                     }
                 }
                 SCENE_OVERLAYS if key == Key(942) => m.sheet.handle_pointer(ev, now),
+                SCENE_FONTS_I18N => {
+                    if let Some(field) = m.field.as_mut()
+                        && field.on_pointer(ev)
+                    {
+                        Change::View
+                    } else {
+                        Change::Unchanged
+                    }
+                }
                 _ => Change::Unchanged,
             },
             DocMsg::Action(ev) => match m.scene {
@@ -1493,14 +1546,8 @@ impl App for DocApp {
                     if matches!(dd_ch, Change::View) {
                         return Change::View;
                     }
-                    if ev.key == Key(120) {
-                        if ev.kind == ActionKind::Activate && m.roller_ptr {
-                            m.roller_ptr = false;
-                            return Change::Unchanged;
-                        }
-                        if m.roller.handle_action(ev.kind) {
-                            return Change::View;
-                        }
+                    if ev.key == Key(120) && m.roller.handle_action(ev.kind) {
+                        return Change::View;
                     }
                     Change::Unchanged
                 }
@@ -1697,11 +1744,16 @@ impl App for DocApp {
                         };
                     }
                     let t = m.effective_menu_theme();
-                    match with_menu::<{ u16::MAX }, 16, _>(false, m.menu_level, m.menu_inverse, |menu| {
-                        let mut menu = menu;
-                        menu.motion = (!t.motion.reduced).then_some(t.motion.page);
-                        menu.handle(&mut m.menu, ev, t, now)
-                    }) {
+                    match with_menu::<{ u16::MAX }, 16, _>(
+                        false,
+                        m.menu_level,
+                        m.menu_inverse,
+                        |menu| {
+                            let mut menu = menu;
+                            menu.motion = (!t.motion.reduced).then_some(t.motion.page);
+                            menu.handle(&mut m.menu, ev, t, now)
+                        },
+                    ) {
                         MenuOutcome::Action(Setting::Level(v)) => m.change_menu_level(v),
                         MenuOutcome::Action(Setting::Invert(inv)) => {
                             m.menu_inverse = inv;
@@ -1934,19 +1986,23 @@ impl App for DocApp {
             }
             if (990..=997).contains(&key.0) {
                 let page = (key.0 - 990) as usize;
-                let (bg_col, ink_col) = if m.profile == PROF_ST7565 {
-                    (Rgb565::WHITE, Rgb565::BLACK)
-                } else {
+                let (bg_col, ink_col) = if m.panel.dark_default {
                     (Rgb565::BLACK, Rgb565::WHITE)
+                } else {
+                    (Rgb565::WHITE, Rgb565::BLACK)
                 };
-                canvas.fill(Rect::new(0, 0, 128, 8), bg_col)?;
-                for bit in 0..8usize {
-                    let mask = 1u8 << bit;
+                let w = m.mono_frame.width();
+                let h = m.mono_frame.height();
+                let page_y = page * 8;
+                let row_h = h.saturating_sub(page_y).min(8);
+                canvas.fill(Rect::new(0, 0, w as u32, row_h as u32), bg_col)?;
+                for bit in 0..row_h {
+                    let y = page_y + bit;
                     let mut col = 0usize;
-                    while col < 128 {
-                        if (m.mono_frame.0[page][col] & mask) != 0 {
+                    while col < w {
+                        if m.mono_frame.pixel(col, y) {
                             let start = col;
-                            while col < 128 && (m.mono_frame.0[page][col] & mask) != 0 {
+                            while col < w && m.mono_frame.pixel(col, y) {
                                 col += 1;
                             }
                             canvas.fill(
@@ -2059,7 +2115,7 @@ impl App for DocApp {
                         props,
                         canvas,
                     ),
-                    _ => paint_telemetry_chart(
+                    _ => m.telemetry.paint_with_cursor(
                         &[s0, s1],
                         TELEMETRY_AXIS,
                         Some(
@@ -2114,24 +2170,16 @@ impl App for DocApp {
             (SCENE_IMAGES_LAYERS, 100) => {
                 let sz = canvas.size();
                 let bmp = cassette_bmp();
-                let mut bw = sz.width.min(180);
-                let mut bh = bw * 136 / 240;
-                if bh > sz.height && sz.height > 0 {
-                    bh = sz.height;
-                    bw = (bh * 240 / 136).min(sz.width).max(1);
-                }
-                if bw > 0 && bh > 0 {
-                    canvas.bitmap(
-                        Rect::new(
-                            ((sz.width - bw) / 2) as i32,
-                            ((sz.height - bh) / 2) as i32,
-                            bw,
-                            bh,
-                        ),
-                        bmp,
-                        m.tilt_deg,
-                        15,
-                    )
+                let max_w = sz.width.min(u32::from(bmp.width()));
+                let max_h = sz.height.min(u32::from(bmp.height()));
+                if max_w > 0 && max_h > 0 {
+                    let rect = Rect::new(
+                        ((sz.width - max_w) / 2) as i32,
+                        ((sz.height - max_h) / 2) as i32,
+                        max_w,
+                        max_h,
+                    );
+                    canvas.bitmap_fit(rect, bmp, ImageFit::Contain, m.tilt_deg, 15)
                 } else {
                     Ok(())
                 }
@@ -2204,6 +2252,8 @@ impl App for DocApp {
 // Scene Views (compact, responsive from 128x64 to 320x200 & 240x240 Round)
 // ---------------------------------------------------------------------------
 fn doc_view(m: &DocModel) -> impl Scene {
+    #[cfg(feature = "replay-probe")]
+    VIEWS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     let theme = m.active_theme();
     let pad: u16 = if m.is_round() {
         36
@@ -3589,12 +3639,15 @@ fn view_menu(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildErr
                     Key(981),
                     Props::new().size(Length::Fill(1), Length::Fill(1)).gap(0),
                     |col| {
-                        for p in 0..8usize {
+                        let page_w = m.mono_frame.width() as u32;
+                        let frame_h = m.mono_frame.height();
+                        for p in 0..m.mono_frame.pages() {
                             let k = Key(990 + p as u32);
+                            let page_h = frame_h.saturating_sub(p * 8).min(8) as u32;
                             col.custom(
                                 k,
                                 NodeProps::new()
-                                    .size(Length::Px(128), Length::Px(8))
+                                    .size(Length::Px(page_w), Length::Px(page_h))
                                     .clickable(false)
                                     .focusable(false),
                             )?;
@@ -3817,10 +3870,9 @@ fn view_overlays(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Buil
                             t,
                         )?;
                     } else if m.overlay_mode == 2 {
-                        m.sheet.view(
+                        m.sheet.view_responsive(
                             c.raw(),
                             [Key(940), Key(941), Key(942)],
-                            m.w as u16,
                             t,
                             |s| {
                                 s.button(
@@ -4389,7 +4441,6 @@ fn view_animations(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), Bu
 
 fn view_fonts(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildError> {
     let t = ui.theme();
-    let (fw, fh, _) = m.field_box_dims();
     ui.column(
         Key(10),
         Props::new()
@@ -4448,8 +4499,9 @@ fn view_fonts(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildEr
             c.raw().custom(
                 Key(110),
                 NodeProps::new()
-                    .size(Length::Px(u32::from(fw)), Length::Px(u32::from(fh)))
-                    .bg(t.surface),
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(t.surface)
+                    .clickable(true),
             )?;
             let rev = u32::from(m.field.as_ref().map_or(1, |f| f.revision() + 1))
                 + u32::from(m.font_script) * 100;
@@ -4470,7 +4522,7 @@ fn view_layers(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
     let tilt_lbl = m.txt("Tilt +16", "Tilt +16°");
     let spec = SurfaceSpec::CARD
         .with_elevation(Elevation::Floating)
-        .with_material(if m.glass_on && !m.is_mono_1bpp() {
+        .with_material(if m.glass_on && !m.panel.is_monochrome() {
             Material::GLASS
         } else {
             Material::Solid
@@ -4530,7 +4582,7 @@ fn view_layers(m: &DocModel, ui: &mut ThemedUi<'_, '_, '_>) -> Result<(), BuildE
                 },
             )?;
             c.with_effects(
-                if m.is_mono_1bpp() {
+                if m.panel.is_monochrome() {
                     EffectsConfig::FLAT
                 } else {
                     EffectsConfig::GLASS
@@ -4615,18 +4667,19 @@ pub fn create(
 ) -> Result<Engine<'_, 'static, DocApp, FontSet<'static>>, BuildError> {
     let scene = unsafe { doc_scene() };
     let profile = unsafe { doc_profile() };
+    let panel = PanelSpec::for_profile(profile);
     let mut model = DocModel::new(scene, profile);
     model.w = screen.w;
     model.h = screen.h;
     if scene == SCENE_FONTS_I18N {
         model.rebuild_field(0);
     }
-    let fonts = if is_1bpp_micro(profile) {
-        mono_fonts()
-    } else {
+    let fonts = if panel.supports_cjk {
         color_fonts()
+    } else {
+        mono_fonts()
     };
-    let focus = if scene == SCENE_INDEV_FOCUS || is_1bpp_micro(profile) {
+    let focus = if scene == SCENE_INDEV_FOCUS || panel.is_micro() {
         InitialFocusRing::Visible
     } else {
         InitialFocusRing::OnNavigation

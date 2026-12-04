@@ -10,6 +10,10 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+replay-probe = []
+full-rebuild = []
+
 [dependencies]
 embedded-graphics-core = { version = "=0.4.1", default-features = false }
 embedded-graphics = { version = "=0.8.2", default-features = false }
@@ -17,7 +21,7 @@ liuli = { path = "../../crates/liuli", features = ["design-system", "enhanced", 
 liuli-web = { path = "../../host/web" }
 liuli-widgets = { path = "../../crates/widgets", features = ["output-routing", "design-system", "mono", "flow-motion", "flow-elevation"] }
 liuli-themes = { path = "../../crates/themes", features = ["layers"] }
-liuli-menu-demo = { path = "../menu-demo", features = ["output-routing"] }
+liuli-menu-demo = { path = "../menu-demo", features = ["output-routing", "mono"] }
 
 [profile.release]
 opt-level = "s"
