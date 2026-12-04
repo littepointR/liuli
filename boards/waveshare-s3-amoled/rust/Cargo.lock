@@ -181,6 +181,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "liuli-panel-trace"
+version = "1.0.0"
+dependencies = [
+ "liuli-core",
+]
+
+[[package]]
 name = "liuli-render"
 version = "1.0.0"
 dependencies = [
@@ -198,6 +205,7 @@ dependencies = [
  "liuli-alarms",
  "liuli-core",
  "liuli-lvgl-widgets",
+ "liuli-panel-trace",
  "liuli-sim",
  "liuli-widget-demo",
 ]

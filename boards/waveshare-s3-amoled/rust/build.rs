@@ -1,9 +1,8 @@
+#[cfg(feature = "frame-replay")]
+use liuli_panel_trace as panel_trace;
 use std::env;
 #[cfg(feature = "frame-replay")]
 use std::path::PathBuf;
-#[cfg(feature = "frame-replay")]
-#[path = "../../panel_trace.rs"]
-mod panel_trace;
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(native_widgets)");

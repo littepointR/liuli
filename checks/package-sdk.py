@@ -97,15 +97,10 @@ def bundle_probe_wheels(board, fetch):
     subprocess.run([*pip, "--no-index", "--find-links", str(cache), "--dest", str(board / "wheels")], check=True)
 
 
-def check_panel_traces(stage, scratch, env):
-    consumer = scratch / "panel-trace-tests"
-    consumer.mkdir()
-    source = json.dumps((stage / "boards/panel_trace.rs").as_posix())
-    (consumer / "Cargo.toml").write_text(
-        '[workspace]\n[package]\nname="panel-trace-tests"\nversion="0.1.0"\nedition="2024"\n'
-        f'[lib]\npath={source}\n[dependencies]\nliuli-core="={VERSION}"\n'
-    )
-    cargo("test", "--manifest-path", str(consumer / "Cargo.toml"), "--offline", "--lib", cwd=stage, env=env)
+def check_panel_traces(stage, env):
+    panel_trace = stage / "boards/panel-trace"
+    cargo("generate-lockfile", "--offline", cwd=panel_trace, env=env)
+    cargo("test", "--manifest-path", str(panel_trace / "Cargo.toml"), "--offline", "--lib", cwd=stage, env=env)
 
 
 def prepare_sdk_markdown(stage):
@@ -283,7 +278,11 @@ def package(output, fetch=False, previous=None):
         ):
             shutil.copyfile(ROOT/"tools"/script, stage/"tools"/script)
         nucleo = stage_nucleo_board(stage)
-        shutil.copyfile(ROOT / "boards/panel_trace.rs", stage / "boards/panel_trace.rs")
+        panel_trace = stage / "boards/panel-trace"
+        shutil.copytree(ROOT / "boards/panel-trace", panel_trace,
+                        ignore=shutil.ignore_patterns("target", "__pycache__", "Cargo.lock"))
+        pt_manifest = panel_trace / "Cargo.toml"
+        pt_manifest.write_text(pt_manifest.read_text().replace('path = "../../crates/core", ', ""))
         fk743 = stage / "boards/fk743m2-iit6"
         shutil.copytree(ROOT / "boards/fk743m2-iit6", fk743,
                         ignore=shutil.ignore_patterns("target", "__pycache__"))
@@ -310,7 +309,7 @@ def package(output, fetch=False, previous=None):
         # The BSP lock in the checkout describes workspace path dependencies.
         (board / "rust/Cargo.lock").unlink()
         # The starter links the same application crate used by its desktop preview.
-        shutil.copyfile(stage / "boards/panel_trace.rs", app / "panel_trace.rs")
+        shutil.copytree(panel_trace, app / "panel-trace")
         starter_board = app / "board"
         shutil.copytree(board, starter_board)
         starter_tool = starter_board / "build.py"
@@ -344,7 +343,7 @@ def package(output, fetch=False, previous=None):
         check_sdk_readme(stage, env)
         if previous:
             check_previous_consumer(previous, stage, env)
-        check_panel_traces(stage, Path(scratch), env)
+        check_panel_traces(stage, env)
         engine_tests = Path(scratch) / "engine-consumer"
         shutil.copytree(vendor / f"liuli-{VERSION}", engine_tests)
         cargo("test", "--release", "--offline", "--manifest-path", str(engine_tests / "Cargo.toml"),

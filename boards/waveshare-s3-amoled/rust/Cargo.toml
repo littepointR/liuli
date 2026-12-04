@@ -24,6 +24,7 @@ liuli-sim = { path = "../../../host/sim", version = "=1.0.0", default-features =
 
 [build-dependencies]
 liuli-core = { path = "../../../crates/core", version = "=1.0.0", optional = true }
+liuli-panel-trace = { path = "../../panel-trace", optional = true }
 
 [profile.release]
 panic="abort"
@@ -54,7 +55,7 @@ layer-blocks = ["layer-budget"]
 software-accel = []
 required-accel = ["enhanced","simd-blend"]
 diagnostics=[]
-frame-replay=["dep:liuli-core","liuli/raster-profile","diagnostics"]
+frame-replay=["dep:liuli-core","dep:liuli-panel-trace","liuli/raster-profile","diagnostics"]
 menu-replay=["frame-replay","widget-demo"]
 panel-scanout=["frame-replay","enhanced"]
 replay-scanout=["menu-replay","panel-scanout"]

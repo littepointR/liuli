@@ -1,4 +1,5 @@
-// Host-side fixture compiler shared by the two board build scripts.
+//! Host-side fixture compiler shared by board build scripts.
+
 use liuli_core::geometry::Size;
 use liuli_core::input::{InputProfile, RawInput};
 use liuli_core::trace::{self, CoreTraceOp, TraceMeta};
@@ -18,7 +19,7 @@ pub fn write_steps(file: &Path, output: &Path, panel: &Panel) {
     std::fs::write(output, data).unwrap();
 }
 
-fn compile(source: &str, panel: &Panel) -> Result<String, String> {
+pub fn compile(source: &str, panel: &Panel) -> Result<String, String> {
     let size = panel.size;
     let mut lines = source.lines();
     if lines.next() != Some(trace::TRACE_HEADER) {
@@ -125,21 +126,22 @@ fn rust_input(input: RawInput, max_pointer_id: u8) -> Result<String, &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
-    const H743: Panel = Panel {
-        size: Size::new(800, 480),
+
+    const BOUNDED_PANEL: Panel = Panel {
+        size: Size::new(640, 360),
         max_pointer_id: 15,
         max_steps: 4096,
     };
-    const S3: Panel = Panel {
-        size: Size::new(240, 536),
+    const UNBOUNDED_PANEL: Panel = Panel {
+        size: Size::new(320, 480),
         max_pointer_id: u8::MAX,
         max_steps: usize::MAX,
     };
 
     #[test]
     fn recorded_panel_profiles_and_geometry_match_the_cold_start() {
-        for board in [&H743, &S3] {
-            let Size { width, height } = board.size;
+        for panel in [&BOUNDED_PANEL, &UNBOUNDED_PANEL] {
+            let Size { width, height } = panel.size;
             for profile in [
                 "hybrid".to_string(),
                 trace::pack_input_profile(InputProfile::HYBRID).to_string(),
@@ -147,7 +149,7 @@ mod tests {
                 let source = format!(
                     "liuli-trace 1\n# ordinary comment\n# meta size={width}x{height} profile={profile}\n12 kind=key_down&key=adjust_prev\n13 kind=key_cancel&key=adjust_prev\n14 kind=cancel_all\n14 shot after-cancel\n15 tick\n"
                 );
-                let result = compile(&source, board).unwrap();
+                let result = compile(&source, panel).unwrap();
                 assert!(result.contains("(12,Some(RawInput::KeyDown(HoldKey::AdjustPrev)))"));
                 assert!(result.contains("(13,Some(RawInput::KeyCancel(HoldKey::AdjustPrev)))"));
                 assert!(result.contains("(14,Some(RawInput::CancelAll))"));
@@ -162,14 +164,14 @@ mod tests {
                 "invalid=1",
             ] {
                 let source = format!("liuli-trace 1\n# meta {meta}\n1 tick\n");
-                assert!(compile(&source, board).is_err(), "{meta}");
+                assert!(compile(&source, panel).is_err(), "{meta}");
             }
         }
     }
 
     #[test]
     fn invalid_or_unrepresentable_records_report_their_timestamp() {
-        for board in [&H743, &S3] {
+        for panel in [&BOUNDED_PANEL, &UNBOUNDED_PANEL] {
             for event in [
                 "kind=focused_pressed&v=1",
                 "kind=profile&v=0",
@@ -178,14 +180,14 @@ mod tests {
                 "kind=activte",
                 "kind=adjust&v=99999",
             ] {
-                let error = compile(&format!("liuli-trace 1\n42 {event}\n"), board).unwrap_err();
+                let error = compile(&format!("liuli-trace 1\n42 {event}\n"), panel).unwrap_err();
                 assert!(error.contains("42 ms"), "{event}: {error}");
             }
             for event in [
                 "composition cancel-first 0 5 6",
                 "composition press-first 1 5 6",
             ] {
-                let error = compile(&format!("liuli-trace 1\n42 {event}\n"), board).unwrap_err();
+                let error = compile(&format!("liuli-trace 1\n42 {event}\n"), panel).unwrap_err();
                 assert!(
                     error.contains("line 2, 42 ms") && error.contains("does not support IME"),
                     "{error}"
@@ -198,13 +200,21 @@ mod tests {
                 "4294967296 tick",
             ] {
                 assert!(
-                    compile(&format!("liuli-trace 1\n{body}"), board).is_err(),
+                    compile(&format!("liuli-trace 1\n{body}"), panel).is_err(),
                     "{body}"
                 );
             }
         }
         let source = "liuli-trace 1\n2 kind=down&v=16&x=1&y=5\n";
-        assert!(compile(source, &H743).is_err());
-        assert!(compile(source, &S3).is_ok());
+        assert!(compile(source, &BOUNDED_PANEL).is_err());
+        assert!(compile(source, &UNBOUNDED_PANEL).is_ok());
+
+        let small_step_limit = Panel {
+            size: Size::new(100, 100),
+            max_pointer_id: 0,
+            max_steps: 1,
+        };
+        assert!(compile("liuli-trace 1\n1 tick\n", &small_step_limit).is_ok());
+        assert!(compile("liuli-trace 1\n1 tick\n2 tick\n", &small_step_limit).is_err());
     }
 }

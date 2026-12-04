@@ -16,7 +16,7 @@ software-accel = []
 required-accel = []
 diagnostics = ["cortex-m-rt?/paint-stack"]
 frame-profile = ["diagnostics", "liuli/raster-profile"]
-frame-replay = ["dep:liuli-core", "frame-profile"]
+frame-replay = ["dep:liuli-core", "dep:liuli-panel-trace", "frame-profile"]
 touch-irq = []
 default = ["st-hal", "enhanced", "showcase"]
 st-hal = []
@@ -43,6 +43,7 @@ liuli-sim = { path = "../../host/sim", version = "=1.0.0", default-features = fa
 
 [build-dependencies]
 liuli-core = { path = "../../crates/core", version = "=1.0.0", optional = true }
+liuli-panel-trace = { path = "../panel-trace", optional = true }
 
 [profile.release]
 opt-level = 3

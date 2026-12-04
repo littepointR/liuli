@@ -1,8 +1,7 @@
 use std::{env, path::Path, process::Command};
 
 #[cfg(feature = "frame-replay")]
-#[path = "../panel_trace.rs"]
-mod panel_trace;
+use liuli_panel_trace as panel_trace;
 
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("none") {

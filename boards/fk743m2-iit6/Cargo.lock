@@ -747,6 +747,7 @@ dependencies = [
  "liuli",
  "liuli-core",
  "liuli-lvgl-widgets",
+ "liuli-panel-trace",
  "liuli-sim",
  "liuli-widget-demo",
 ]
@@ -765,6 +766,13 @@ version = "1.0.0"
 dependencies = [
  "liuli",
  "liuli-widgets",
+]
+
+[[package]]
+name = "liuli-panel-trace"
+version = "1.0.0"
+dependencies = [
+ "liuli-core",
 ]
 
 [[package]]
