@@ -32,15 +32,15 @@ pub use display::{
     RotatedDisplaySink,
 };
 pub use dma::{
-    AlignedBand, BandMeta, BandSlot, CACHE_LINE_BYTES, DmaCacheOps, DmaCoordinator, DmaSink,
-    FreeBand, InFlightBand, NoCacheOps, PollOutcome, ReadyBand, SealError, StartOutcome, TeError,
-    TeGate, TeMode, TeWait,
+    AlignedBand, AlignedBand4, AlignedBand8, AlignedBand16, AlignedBand64, BandMeta, BandSlot,
+    CACHE_LINE_BYTES, DmaCacheOps, DmaCoordinator, DmaSink, FreeBand, InFlightBand, NoCacheOps,
+    PollOutcome, ReadyBand, SealError, StartOutcome, TeError, TeGate, TeMode, TeWait,
 };
 #[cfg(feature = "drivers")]
 pub use drivers::{
     Cst816Decoder, DisplayCmdBus, EpdRefreshMode, Ft3168Decoder, Gc9a01, Gt911Decoder, Ili9341,
-    Ili9488, PagedMonoSink, PanelConfig, Rm67162, Sh1106, Ssd1306, Ssd1680, St7565, St7789,
-    Xpt2046Calibrator,
+    Ili9488, InitCommand, PagedMonoSink, PanelConfig, Rm67162, Sh1106, Ssd1306, Ssd1680, St7565,
+    St7789, Xpt2046Calibrator,
 };
 pub use pixel::{PixelArgb8888, PixelRgb565, SurfacePixel, TypedBandTarget};
 pub use raster::{draw_eg, render_band, render_band_with_accel, render_band_with_provider};

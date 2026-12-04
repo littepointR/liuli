@@ -9,6 +9,12 @@ use crate::{
 };
 use core::cell::RefCell;
 
+/// Host and fallback default layer RAM budget (`512 KiB`).
+///
+/// Intended as a convenience default for host simulation and fallback paths only;
+/// boards should declare their layer RAM budget explicitly via
+/// [`LayerCache::with_budget`], [`CommandList::with_layer_budget`], or
+/// `Engine::set_layer_budget`.
 pub const DEFAULT_LAYER_BYTES: usize = 512 * 1024;
 
 #[derive(Default)]
@@ -62,6 +68,16 @@ pub struct LayerCache {
     _reservation: Option<crate::layer_memory::Reservation>,
     pub group: RefCell<GroupPixels>,
     pub backdrop: RefCell<Backdrop>,
+}
+
+impl LayerCache {
+    /// Creates a [`CommandList`] with an explicit layer RAM budget (`bytes`).
+    ///
+    /// Prefer this over relying on the host/fallback [`DEFAULT_LAYER_BYTES`] constant.
+    #[inline]
+    pub const fn with_budget(bytes: usize) -> CommandList {
+        CommandList::ZERO.with_layer_budget(bytes)
+    }
 }
 
 impl CommandList {

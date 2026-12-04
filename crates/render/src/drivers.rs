@@ -13,6 +13,30 @@ pub trait DisplayCmdBus {
     fn delay_ms(&mut self, ms: u32);
 }
 
+/// Single display controller initialization command and optional payload bytes.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct InitCommand {
+    pub cmd: u8,
+    pub data: &'static [u8],
+}
+
+impl InitCommand {
+    #[inline]
+    pub const fn new(cmd: u8, data: &'static [u8]) -> Self {
+        Self { cmd, data }
+    }
+}
+
+fn write_init_commands<B: DisplayCmdBus>(
+    bus: &mut B,
+    cmds: &'static [InitCommand],
+) -> Result<(), B::Error> {
+    for c in cmds {
+        bus.write_command(c.cmd, c.data)?;
+    }
+    Ok(())
+}
+
 /// Geometry and panel orientation descriptor shared across MIPI-DCS display controllers.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct PanelConfig {
@@ -163,12 +187,20 @@ struct MipiDcsPanel<B> {
     bus: B,
     cfg: PanelConfig,
     spec: ControllerSpec,
+    init_override: Option<&'static [InitCommand]>,
+    extra_init: &'static [InitCommand],
 }
 
 impl<B> MipiDcsPanel<B> {
     #[inline]
     const fn new(bus: B, cfg: PanelConfig, spec: ControllerSpec) -> Self {
-        Self { bus, cfg, spec }
+        Self {
+            bus,
+            cfg,
+            spec,
+            init_override: None,
+            extra_init: &[],
+        }
     }
 
     #[inline]
@@ -199,27 +231,32 @@ impl<B: DisplayCmdBus> MipiDcsPanel<B> {
     }
 
     fn init(&mut self) -> Result<(), B::Error> {
-        for &(cmd, data, delay) in self.spec.init_cmds {
-            if cmd == 0x3A
-                && let Some(fmt) = self.cfg.pixel_format
-                && let Some(colmod) = fmt.mipi_colmod()
-            {
-                let byte = if matches!(data, [0x05] | [0x06]) {
-                    colmod & 0x0F
+        if let Some(cmds) = self.init_override {
+            write_init_commands(&mut self.bus, cmds)?;
+        } else {
+            for &(cmd, data, delay) in self.spec.init_cmds {
+                if cmd == 0x3A
+                    && let Some(fmt) = self.cfg.pixel_format
+                    && let Some(colmod) = fmt.mipi_colmod()
+                {
+                    let byte = if matches!(data, [0x05] | [0x06]) {
+                        colmod & 0x0F
+                    } else {
+                        colmod
+                    };
+                    self.bus.write_command(cmd, &[byte])?;
                 } else {
-                    colmod
-                };
-                self.bus.write_command(cmd, &[byte])?;
-            } else {
-                self.bus.write_command(cmd, data)?;
+                    self.bus.write_command(cmd, data)?;
+                }
+                if delay > 0 {
+                    self.bus.delay_ms(delay);
+                }
             }
-            if delay > 0 {
-                self.bus.delay_ms(delay);
-            }
+            let inv_cmd = if self.cfg.invert { 0x21 } else { 0x20 };
+            self.bus.write_command(inv_cmd, &[])?;
+            self.set_rotation(self.cfg.rotation)?;
         }
-        let inv_cmd = if self.cfg.invert { 0x21 } else { 0x20 };
-        self.bus.write_command(inv_cmd, &[])?;
-        self.set_rotation(self.cfg.rotation)
+        write_init_commands(&mut self.bus, self.extra_init)
     }
 
     fn set_rotation(&mut self, rotation: Rotation) -> Result<(), B::Error> {
@@ -261,6 +298,18 @@ macro_rules! define_panel_driver {
                 Self {
                     inner: MipiDcsPanel::new(bus, cfg, $spec),
                 }
+            }
+
+            #[inline]
+            pub const fn with_init_override(mut self, cmds: &'static [InitCommand]) -> Self {
+                self.inner.init_override = Some(cmds);
+                self
+            }
+
+            #[inline]
+            pub const fn with_extra_init(mut self, cmds: &'static [InitCommand]) -> Self {
+                self.inner.extra_init = cmds;
+                self
             }
 
             #[inline]
@@ -689,6 +738,8 @@ pub struct Ssd1306<B> {
     flip_v: bool,
     invert: bool,
     contrast: u8,
+    init_override: Option<&'static [InitCommand]>,
+    extra_init: &'static [InitCommand],
 }
 
 impl<B> Ssd1306<B> {
@@ -702,7 +753,21 @@ impl<B> Ssd1306<B> {
             flip_v: false,
             invert: false,
             contrast: 0xCF,
+            init_override: None,
+            extra_init: &[],
         }
+    }
+
+    #[inline]
+    pub const fn with_init_override(mut self, cmds: &'static [InitCommand]) -> Self {
+        self.init_override = Some(cmds);
+        self
+    }
+
+    #[inline]
+    pub const fn with_extra_init(mut self, cmds: &'static [InitCommand]) -> Self {
+        self.extra_init = cmds;
+        self
     }
 
     #[inline]
@@ -743,42 +808,46 @@ impl<B> Ssd1306<B> {
 impl<B: DisplayCmdBus> Ssd1306<B> {
     /// Initialize the SSD1306 in page-addressing mode (`0x20, 0x02`) with internal charge pump.
     pub fn init(&mut self) -> Result<(), B::Error> {
-        let mux = self.height.saturating_sub(1).min(63) as u8;
-        let com_pins = if self.height <= 32 { 0x02 } else { 0x12 };
-        let seg_remap = if self.flip_h { 0xA0 } else { 0xA1 };
-        let com_scan = if self.flip_v { 0xC0 } else { 0xC8 };
-        let inv_cmd = if self.invert { 0xA7 } else { 0xA6 };
-        let cmds = [
-            0xAE,
-            0xD5,
-            0x80,
-            0xA8,
-            mux,
-            0xD3,
-            0x00,
-            0x40,
-            0x8D,
-            0x14,
-            0x20,
-            0x02,
-            seg_remap,
-            com_scan,
-            0xDA,
-            com_pins,
-            0x81,
-            self.contrast,
-            0xD9,
-            0xF1,
-            0xDB,
-            0x40,
-            0xA4,
-            inv_cmd,
-            0xAF,
-        ];
-        for c in cmds {
-            self.bus.write_command(c, &[])?;
+        if let Some(cmds) = self.init_override {
+            write_init_commands(&mut self.bus, cmds)?;
+        } else {
+            let mux = self.height.saturating_sub(1).min(63) as u8;
+            let com_pins = if self.height <= 32 { 0x02 } else { 0x12 };
+            let seg_remap = if self.flip_h { 0xA0 } else { 0xA1 };
+            let com_scan = if self.flip_v { 0xC0 } else { 0xC8 };
+            let inv_cmd = if self.invert { 0xA7 } else { 0xA6 };
+            let cmds = [
+                0xAE,
+                0xD5,
+                0x80,
+                0xA8,
+                mux,
+                0xD3,
+                0x00,
+                0x40,
+                0x8D,
+                0x14,
+                0x20,
+                0x02,
+                seg_remap,
+                com_scan,
+                0xDA,
+                com_pins,
+                0x81,
+                self.contrast,
+                0xD9,
+                0xF1,
+                0xDB,
+                0x40,
+                0xA4,
+                inv_cmd,
+                0xAF,
+            ];
+            for c in cmds {
+                self.bus.write_command(c, &[])?;
+            }
         }
-        Ok(())
+        write_init_commands(&mut self.bus, self.extra_init)
     }
 
     #[inline]
@@ -889,6 +958,8 @@ pub struct Sh1106<B> {
     height: u16,
     col_offset: u8,
     contrast: u8,
+    init_override: Option<&'static [InitCommand]>,
+    extra_init: &'static [InitCommand],
 }
 
 impl<B> Sh1106<B> {
@@ -900,7 +971,21 @@ impl<B> Sh1106<B> {
             height,
             col_offset: 2,
             contrast: 0x80,
+            init_override: None,
+            extra_init: &[],
         }
+    }
+
+    #[inline]
+    pub const fn with_init_override(mut self, cmds: &'static [InitCommand]) -> Self {
+        self.init_override = Some(cmds);
+        self
+    }
+
+    #[inline]
+    pub const fn with_extra_init(mut self, cmds: &'static [InitCommand]) -> Self {
+        self.extra_init = cmds;
+        self
     }
 
     #[inline]
@@ -922,38 +1007,42 @@ impl<B> Sh1106<B> {
 
 impl<B: DisplayCmdBus> Sh1106<B> {
     pub fn init(&mut self) -> Result<(), B::Error> {
-        let cmds = [
-            0xAE,
-            0x02,
-            0x10,
-            0x40,
-            0xB0,
-            0x81,
-            self.contrast,
-            0xA1,
-            0xA6,
-            0xA8,
-            self.height.saturating_sub(1).min(63) as u8,
-            0xAD,
-            0x8B,
-            0x32,
-            0xC8,
-            0xD3,
-            0x00,
-            0xD5,
-            0x80,
-            0xD9,
-            0x1F,
-            0xDA,
-            0x12,
-            0xDB,
-            0x40,
-            0xAF,
-        ];
-        for c in cmds {
-            self.bus.write_command(c, &[])?;
+        if let Some(cmds) = self.init_override {
+            write_init_commands(&mut self.bus, cmds)?;
+        } else {
+            let cmds = [
+                0xAE,
+                0x02,
+                0x10,
+                0x40,
+                0xB0,
+                0x81,
+                self.contrast,
+                0xA1,
+                0xA6,
+                0xA8,
+                self.height.saturating_sub(1).min(63) as u8,
+                0xAD,
+                0x8B,
+                0x32,
+                0xC8,
+                0xD3,
+                0x00,
+                0xD5,
+                0x80,
+                0xD9,
+                0x1F,
+                0xDA,
+                0x12,
+                0xDB,
+                0x40,
+                0xAF,
+            ];
+            for c in cmds {
+                self.bus.write_command(c, &[])?;
+            }
         }
-        Ok(())
+        write_init_commands(&mut self.bus, self.extra_init)
     }
 
     pub fn flush_pages_diff<const W: usize, const P: usize>(
@@ -1022,6 +1111,8 @@ pub struct St7565<B> {
     height: u16,
     contrast: u8,
     col_offset: u8,
+    init_override: Option<&'static [InitCommand]>,
+    extra_init: &'static [InitCommand],
 }
 
 impl<B> St7565<B> {
@@ -1033,7 +1124,21 @@ impl<B> St7565<B> {
             height,
             contrast: 0x18,
             col_offset: 0,
+            init_override: None,
+            extra_init: &[],
         }
+    }
+
+    #[inline]
+    pub const fn with_init_override(mut self, cmds: &'static [InitCommand]) -> Self {
+        self.init_override = Some(cmds);
+        self
+    }
+
+    #[inline]
+    pub const fn with_extra_init(mut self, cmds: &'static [InitCommand]) -> Self {
+        self.extra_init = cmds;
+        self
     }
 
     #[inline]
@@ -1061,27 +1166,31 @@ impl<B> St7565<B> {
 
 impl<B: DisplayCmdBus> St7565<B> {
     pub fn init(&mut self) -> Result<(), B::Error> {
-        let cmds = [
-            0xE2, // Soft reset
-            0xA2, // 1/9 bias
-            0xA0, // ADC normal
-            0xC8, // COM reverse
-            0x26, // Regulator resistor ratio
-            0x81, // Set electronic volume mode
-            self.contrast,
-            0x2C, // Power control: booster on
-            0x2E, // + regulator on
-            0x2F, // + follower on
-            0x40, // Display start line 0
-            0xAF, // Display ON
-        ];
-        for (i, &c) in cmds.iter().enumerate() {
-            self.bus.write_command(c, &[])?;
-            if i == 0 {
-                self.bus.delay_ms(5);
+        if let Some(cmds) = self.init_override {
+            write_init_commands(&mut self.bus, cmds)?;
+        } else {
+            let cmds = [
+                0xE2, // Soft reset
+                0xA2, // 1/9 bias
+                0xA0, // ADC normal
+                0xC8, // COM reverse
+                0x26, // Regulator resistor ratio
+                0x81, // Set electronic volume mode
+                self.contrast,
+                0x2C, // Power control: booster on
+                0x2E, // + regulator on
+                0x2F, // + follower on
+                0x40, // Display start line 0
+                0xAF, // Display ON
+            ];
+            for (i, &c) in cmds.iter().enumerate() {
+                self.bus.write_command(c, &[])?;
+                if i == 0 {
+                    self.bus.delay_ms(5);
+                }
             }
         }
-        Ok(())
+        write_init_commands(&mut self.bus, self.extra_init)
     }
 
     pub fn flush_pages_diff<const W: usize, const P: usize>(
@@ -1253,12 +1362,32 @@ pub struct Ssd1680<B> {
     bus: B,
     width: u16,
     height: u16,
+    init_override: Option<&'static [InitCommand]>,
+    extra_init: &'static [InitCommand],
 }
 
 impl<B> Ssd1680<B> {
     #[inline]
     pub const fn new(bus: B, width: u16, height: u16) -> Self {
-        Self { bus, width, height }
+        Self {
+            bus,
+            width,
+            height,
+            init_override: None,
+            extra_init: &[],
+        }
+    }
+
+    #[inline]
+    pub const fn with_init_override(mut self, cmds: &'static [InitCommand]) -> Self {
+        self.init_override = Some(cmds);
+        self
+    }
+
+    #[inline]
+    pub const fn with_extra_init(mut self, cmds: &'static [InitCommand]) -> Self {
+        self.extra_init = cmds;
+        self
     }
 
     #[inline]
@@ -1274,20 +1403,25 @@ impl<B> Ssd1680<B> {
 
 impl<B: DisplayCmdBus> Ssd1680<B> {
     pub fn init(&mut self) -> Result<(), B::Error> {
-        self.bus.write_command(0x12, &[])?; // SWRESET
-        self.bus.delay_ms(10);
-        let h_m1 = self.height.saturating_sub(1);
-        self.bus
-            .write_command(0x01, &[(h_m1 & 0xFF) as u8, (h_m1 >> 8) as u8, 0x00])?;
-        self.bus.write_command(0x11, &[0x03])?; // X inc, Y inc
-        self.bus.write_command(0x3C, &[0x05])?; // Border waveform
-        self.bus.write_command(0x18, &[0x80])?; // Internal temp sensor
-        self.set_ram_window(Rect::new(
-            0,
-            0,
-            u32::from(self.width),
-            u32::from(self.height),
-        ))
+        if let Some(cmds) = self.init_override {
+            write_init_commands(&mut self.bus, cmds)?;
+        } else {
+            self.bus.write_command(0x12, &[])?; // SWRESET
+            self.bus.delay_ms(10);
+            let h_m1 = self.height.saturating_sub(1);
+            self.bus
+                .write_command(0x01, &[(h_m1 & 0xFF) as u8, (h_m1 >> 8) as u8, 0x00])?;
+            self.bus.write_command(0x11, &[0x03])?; // X inc, Y inc
+            self.bus.write_command(0x3C, &[0x05])?; // Border waveform
+            self.bus.write_command(0x18, &[0x80])?; // Internal temp sensor
+            self.set_ram_window(Rect::new(
+                0,
+                0,
+                u32::from(self.width),
+                u32::from(self.height),
+            ))?;
+        }
+        write_init_commands(&mut self.bus, self.extra_init)
     }
 
     pub fn set_ram_window(&mut self, rect: Rect) -> Result<(), B::Error> {

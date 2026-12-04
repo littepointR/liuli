@@ -4,8 +4,9 @@ use liuli_core::color::PixelFormat;
 use liuli_core::geometry::{Point, Rect, Rotation};
 use liuli_core::input::TouchPoint;
 use liuli_render::{
-    ByteOrder, ByteWindowSink, Cst816Decoder, DisplayCmdBus, DisplaySink, EpdRefreshMode,
-    Ft3168Decoder, Gc9a01, Gt911Decoder, Ili9341, Ili9488, PanelConfig, Rm67162, Sh1106, Ssd1306,
+    AlignedBand, AlignedBand4, AlignedBand8, AlignedBand16, AlignedBand64, ByteOrder,
+    ByteWindowSink, Cst816Decoder, DisplayCmdBus, DisplaySink, EpdRefreshMode, Ft3168Decoder,
+    Gc9a01, Gt911Decoder, Ili9341, Ili9488, InitCommand, PanelConfig, Rm67162, Sh1106, Ssd1306,
     Ssd1680, St7565, St7789, Xpt2046Calibrator,
 };
 
@@ -426,4 +427,105 @@ fn round2_rotated_paged_mono_ssd1680_and_vector_invariants() {
         1,
         15,
     );
+}
+
+#[test]
+fn drivers_support_extra_init_init_override_and_explicit_band_alignments() {
+    static EXTRA_CMDS: [InitCommand; 2] = [
+        InitCommand::new(0xE0, &[0x01, 0x02]),
+        InitCommand::new(0xE1, &[0xAA]),
+    ];
+    static OVERRIDE_CMDS: [InitCommand; 2] = [
+        InitCommand {
+            cmd: 0x01,
+            data: &[],
+        },
+        InitCommand {
+            cmd: 0x29,
+            data: &[0x11],
+        },
+    ];
+
+    // MIPI-DCS: with_extra_init appends after standard init + rotation.
+    let mut st_extra =
+        St7789::new(MockCmdBus::default(), PanelConfig::new(240, 320)).with_extra_init(&EXTRA_CMDS);
+    st_extra.init().unwrap();
+    let cmds = &st_extra.bus().cmds;
+    assert!(cmds.len() > 2);
+    assert_eq!(cmds[cmds.len() - 2], (0xE0, vec![0x01, 0x02]));
+    assert_eq!(cmds[cmds.len() - 1], (0xE1, vec![0xAA]));
+
+    // MIPI-DCS: with_init_override replaces the built-in init sequence.
+    let mut ili_override = Ili9341::new(MockCmdBus::default(), PanelConfig::new(240, 320))
+        .with_init_override(&OVERRIDE_CMDS);
+    ili_override.init().unwrap();
+    assert_eq!(
+        ili_override.bus().cmds,
+        vec![(0x01, vec![]), (0x29, vec![0x11])]
+    );
+
+    // Override + extra_init across other MIPI-DCS drivers (ILI9488, GC9A01, RM67162).
+    let mut ili9488 = Ili9488::new(MockCmdBus::default(), PanelConfig::new(320, 480))
+        .with_init_override(&OVERRIDE_CMDS)
+        .with_extra_init(&EXTRA_CMDS);
+    ili9488.init().unwrap();
+    assert_eq!(
+        ili9488.bus().cmds,
+        vec![
+            (0x01, vec![]),
+            (0x29, vec![0x11]),
+            (0xE0, vec![0x01, 0x02]),
+            (0xE1, vec![0xAA]),
+        ]
+    );
+
+    let mut gc = Gc9a01::new(MockCmdBus::default(), PanelConfig::new(240, 240))
+        .with_init_override(&OVERRIDE_CMDS);
+    gc.init().unwrap();
+    assert_eq!(gc.bus().cmds, vec![(0x01, vec![]), (0x29, vec![0x11])]);
+
+    let mut rm = Rm67162::new(MockCmdBus::default(), PanelConfig::new(240, 536))
+        .with_extra_init(&EXTRA_CMDS[..1]);
+    rm.init().unwrap();
+    assert_eq!(rm.bus().cmds.last().unwrap(), &(0xE0, vec![0x01, 0x02]));
+
+    // Monochrome OLED / COG & EPD drivers: with_init_override and with_extra_init.
+    let mut ssd = Ssd1306::new(MockCmdBus::default(), 128, 64)
+        .with_init_override(&OVERRIDE_CMDS)
+        .with_extra_init(&EXTRA_CMDS[..1]);
+    ssd.init().unwrap();
+    assert_eq!(
+        ssd.bus().cmds,
+        vec![(0x01, vec![]), (0x29, vec![0x11]), (0xE0, vec![0x01, 0x02])]
+    );
+
+    let mut sh = Sh1106::new(MockCmdBus::default(), 128, 64).with_extra_init(&EXTRA_CMDS[1..]);
+    sh.init().unwrap();
+    assert_eq!(sh.bus().cmds.last().unwrap(), &(0xE1, vec![0xAA]));
+
+    let mut st7565 =
+        St7565::new(MockCmdBus::default(), 128, 64).with_init_override(&OVERRIDE_CMDS[..1]);
+    st7565.init().unwrap();
+    assert_eq!(st7565.bus().cmds, vec![(0x01, vec![])]);
+
+    let mut ssd1680 = Ssd1680::new(MockCmdBus::default(), 128, 250)
+        .with_init_override(&OVERRIDE_CMDS)
+        .with_extra_init(&EXTRA_CMDS);
+    ssd1680.init().unwrap();
+    assert_eq!(
+        ssd1680.bus().cmds,
+        vec![
+            (0x01, vec![]),
+            (0x29, vec![0x11]),
+            (0xE0, vec![0x01, 0x02]),
+            (0xE1, vec![0xAA]),
+        ]
+    );
+
+    // Explicit DMA band alignments.
+    assert_eq!(core::mem::align_of::<AlignedBand4<16>>(), 4);
+    assert_eq!(core::mem::align_of::<AlignedBand8<16>>(), 8);
+    assert_eq!(core::mem::align_of::<AlignedBand16<16>>(), 16);
+    assert_eq!(core::mem::align_of::<AlignedBand<16>>(), 32);
+    assert_eq!(core::mem::align_of::<AlignedBand64<16>>(), 64);
 }

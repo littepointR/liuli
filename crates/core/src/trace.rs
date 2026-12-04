@@ -23,11 +23,10 @@ pub enum CoreTraceOp<'a> {
         kind: &'a str,
         hex: &'a str,
     },
-    /// Pointer down and IME cancellation delivered after a single timer sample.
-    CompositionPress {
-        id: PointerId,
-        pos: Point,
-        cancel_first: bool,
+    /// Check- or host-specific trace extension line (`"<name> <args>"`).
+    Extension {
+        name: &'a str,
+        args: &'a str,
     },
 }
 
@@ -241,21 +240,6 @@ pub fn format_raw_input(input: RawInput, out: &mut dyn fmt::Write) -> fmt::Resul
     }
 }
 
-/// Write the two delivered phases of a composing pointer press, without its timestamp.
-pub fn format_composition_press(
-    id: PointerId,
-    pos: Point,
-    cancel_first: bool,
-    out: &mut dyn fmt::Write,
-) -> fmt::Result {
-    let order = if cancel_first {
-        "cancel-first"
-    } else {
-        "press-first"
-    };
-    write!(out, "composition {order} {} {} {}", id.0, pos.x, pos.y)
-}
-
 #[inline]
 const fn hold_key_name(k: HoldKey) -> &'static str {
     match k {
@@ -413,31 +397,10 @@ pub fn parse_trace_record(line: &str) -> Result<(InstantMs, CoreTraceOp<'_>), &'
         CoreTraceOp::Tick
     } else if let Some(name) = op_str.strip_prefix("shot ") {
         CoreTraceOp::Shot(name)
-    } else if let Some(event) = op_str.strip_prefix("composition ") {
-        let mut fields = event.split_ascii_whitespace();
-        let cancel_first = match fields.next() {
-            Some("cancel-first") => true,
-            Some("press-first") => false,
-            _ => return Err("invalid composition press order"),
-        };
-        let id = fields
-            .next()
-            .and_then(|s| s.parse::<u8>().ok())
-            .ok_or("invalid composition pointer id")?;
-        let mut coordinate = || {
-            fields
-                .next()
-                .and_then(|s| s.parse::<i32>().ok())
-                .ok_or("invalid composition pointer coordinate")
-        };
-        let pos = Point::new(coordinate()?, coordinate()?);
-        if fields.next().is_some() {
-            return Err("unexpected composition press argument");
-        }
-        CoreTraceOp::CompositionPress {
-            id: PointerId(id),
-            pos,
-            cancel_first,
+    } else if let Some(args) = op_str.strip_prefix("composition ") {
+        CoreTraceOp::Extension {
+            name: "composition",
+            args,
         }
     } else if let Some(event) = op_str.strip_prefix("text ") {
         let (kind, hex) = event.split_once(' ').unwrap_or((event, ""));
@@ -471,36 +434,27 @@ mod tests {
     }
 
     #[test]
-    fn composition_press_roundtrips_both_orders_and_rejects_invalid_arguments() {
-        for cancel_first in [false, true] {
-            let id = PointerId(u8::MAX);
-            let pos = Point::new(i32::MIN, i32::MAX);
-            let mut encoded = Buf([0; 96], 0);
-            core::fmt::Write::write_str(&mut encoded, "42 ").unwrap();
-            format_composition_press(id, pos, cancel_first, &mut encoded).unwrap();
-            assert_eq!(
-                parse_trace_record(encoded.as_str()),
-                Ok((
-                    InstantMs(42),
-                    CoreTraceOp::CompositionPress {
-                        id,
-                        pos,
-                        cancel_first
-                    }
-                ))
-            );
-        }
-        for invalid in [
-            "42 composition invalid 1 2 3",
-            "42 composition cancel-first -1 2 3",
-            "42 composition cancel-first 256 2 3",
-            "42 composition press-first 0 -2147483649 3",
-            "42 composition press-first 0 2 2147483648",
-            "42 composition press-first 0 2",
-            "42 composition cancel-first 0 2 3 end",
-        ] {
-            assert!(parse_trace_record(invalid).is_err(), "{invalid}");
-        }
+    fn extension_and_text_records_parse_without_check_specific_op_variants() {
+        assert_eq!(
+            parse_trace_record("42 composition cancel-first 255 -2147483648 2147483647"),
+            Ok((
+                InstantMs(42),
+                CoreTraceOp::Extension {
+                    name: "composition",
+                    args: "cancel-first 255 -2147483648 2147483647",
+                }
+            ))
+        );
+        assert_eq!(
+            parse_trace_record("42 composition press-first 0 2 3"),
+            Ok((
+                InstantMs(42),
+                CoreTraceOp::Extension {
+                    name: "composition",
+                    args: "press-first 0 2 3",
+                }
+            ))
+        );
         assert_eq!(
             parse_trace_record("42 text cancel"),
             Ok((

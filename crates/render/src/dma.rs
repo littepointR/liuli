@@ -11,25 +11,55 @@ use crate::wire::{ByteOrder, encode_rgb565_in_place};
 
 pub const CACHE_LINE_BYTES: usize = 32;
 
-/// Cache-line-aligned DMA pixel band storage (32-byte aligned).
-#[repr(C, align(32))]
-pub struct AlignedBand<const N: usize>(pub [u16; N]);
+macro_rules! define_aligned_band {
+    ($name:ident, $align:literal, $doc:expr) => {
+        #[doc = $doc]
+        #[repr(C, align($align))]
+        pub struct $name<const N: usize>(pub [u16; N]);
 
-impl<const N: usize> AlignedBand<N> {
-    pub const fn zeroed() -> Self {
-        Self([0u16; N])
-    }
+        impl<const N: usize> $name<N> {
+            pub const fn zeroed() -> Self {
+                Self([0u16; N])
+            }
 
-    #[inline]
-    pub fn as_slice(&self) -> &[u16] {
-        &self.0
-    }
+            #[inline]
+            pub fn as_slice(&self) -> &[u16] {
+                &self.0
+            }
 
-    #[inline]
-    pub fn as_mut_slice(&mut self) -> &mut [u16] {
-        &mut self.0
-    }
+            #[inline]
+            pub fn as_mut_slice(&mut self) -> &mut [u16] {
+                &mut self.0
+            }
+        }
+    };
 }
+
+define_aligned_band!(
+    AlignedBand,
+    32,
+    "Cache-line-aligned DMA pixel band storage (32-byte aligned)."
+);
+define_aligned_band!(
+    AlignedBand4,
+    4,
+    "4-byte aligned DMA pixel band storage (word-aligned SPI/FSMC)."
+);
+define_aligned_band!(
+    AlignedBand8,
+    8,
+    "8-byte aligned DMA pixel band storage (double-word burst DMA)."
+);
+define_aligned_band!(
+    AlignedBand16,
+    16,
+    "16-byte aligned DMA pixel band storage (16-byte cache line / AXI)."
+);
+define_aligned_band!(
+    AlignedBand64,
+    64,
+    "64-byte aligned DMA pixel band storage (64-byte cache line)."
+);
 
 pub trait DmaCacheOps {
     fn clean_dcache_range(&mut self, addr: usize, len_bytes: usize);

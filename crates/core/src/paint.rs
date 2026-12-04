@@ -985,6 +985,14 @@ impl CommandList {
         Self::ZERO
     }
 
+    /// Configures an explicit layer RAM budget (in bytes) on this command list.
+    #[cfg(feature = "layers")]
+    #[inline]
+    pub const fn with_layer_budget(mut self, bytes: usize) -> Self {
+        self.layer_budget = Some(bytes);
+        self
+    }
+
     pub fn has_mask_groups(&self) -> bool {
         self.has_masks.first().copied().unwrap_or(false)
     }

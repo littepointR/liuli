@@ -5,7 +5,7 @@ pub mod engine;
 mod properties;
 mod scroll;
 pub mod storage;
-#[cfg(any(feature = "complex-text", feature = "multitouch"))]
+#[cfg(feature = "complex-text")]
 pub use liuli_enhanced as enhanced;
 
 pub use liuli_core as core;
@@ -126,20 +126,21 @@ pub mod prelude {
     #[cfg(feature = "complex-text")]
     pub use liuli_enhanced::ShapedFontSet;
     pub use liuli_render::{
-        AlignedBand, BandMeta, BandSlot, BufferTooSmall, ByteOrder, ByteWindowBus, ByteWindowSink,
-        CACHE_LINE_BYTES, DisplaySink, DmaCacheOps, DmaCoordinator, DmaSink, DrawAccel,
-        EgDisplaySink, FrameError, FreeBand, InFlightBand, NoCacheOps, PixelArgb8888, PixelRgb565,
-        PollOutcome, RECOMMENDED_SPI_CHUNK_BYTES, RECOMMENDED_WIRE_CHUNK_BYTES, ReadyBand,
-        RotatedDisplaySink, SealError, SoftAccel, SpiWindowBus, SpiWindowTarget, StartOutcome,
-        StoredBitmap, StoredBitmapError, SurfacePixel, TeError, TeGate, TeMode, TeWait,
-        TypedBandTarget, byte_order_to_pixel_format, encode_rgb565, encode_rgb565_in_place,
-        encode_rgb565_row, encode_rgb565_words, render_band_with_accel,
+        AlignedBand, AlignedBand4, AlignedBand8, AlignedBand16, AlignedBand64, BandMeta, BandSlot,
+        BufferTooSmall, ByteOrder, ByteWindowBus, ByteWindowSink, CACHE_LINE_BYTES, DisplaySink,
+        DmaCacheOps, DmaCoordinator, DmaSink, DrawAccel, EgDisplaySink, FrameError, FreeBand,
+        InFlightBand, NoCacheOps, PixelArgb8888, PixelRgb565, PollOutcome,
+        RECOMMENDED_SPI_CHUNK_BYTES, RECOMMENDED_WIRE_CHUNK_BYTES, ReadyBand, RotatedDisplaySink,
+        SealError, SoftAccel, SpiWindowBus, SpiWindowTarget, StartOutcome, StoredBitmap,
+        StoredBitmapError, SurfacePixel, TeError, TeGate, TeMode, TeWait, TypedBandTarget,
+        byte_order_to_pixel_format, encode_rgb565, encode_rgb565_in_place, encode_rgb565_row,
+        encode_rgb565_words, render_band_with_accel,
     };
     #[cfg(feature = "drivers")]
     pub use liuli_render::{
         Cst816Decoder, DisplayCmdBus, EpdRefreshMode, Ft3168Decoder, Gc9a01, Gt911Decoder, Ili9341,
-        Ili9488, PagedMonoSink, PanelConfig, Rm67162, Sh1106, Ssd1306, Ssd1680, St7565, St7789,
-        Xpt2046Calibrator,
+        Ili9488, InitCommand, PagedMonoSink, PanelConfig, Rm67162, Sh1106, Ssd1306, Ssd1680,
+        St7565, St7789, Xpt2046Calibrator,
     };
     pub use liuli_text::storage::IoMetrics;
     pub use liuli_text::{

@@ -20,6 +20,8 @@ pub mod dither;
 pub mod effects;
 pub mod focus;
 pub mod geometry;
+#[cfg(feature = "multitouch")]
+pub mod gestures;
 #[cfg(feature = "grid-tracks")]
 pub mod grid;
 pub mod i18n;

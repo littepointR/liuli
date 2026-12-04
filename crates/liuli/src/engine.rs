@@ -331,7 +331,7 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
     #[cfg(liuli_dma)]
     active_dma: Option<ActiveDma>,
     #[cfg(all(feature = "multitouch", liuli_pointer))]
-    pair: liuli_enhanced::gestures::TouchPair,
+    pair: liuli_core::gestures::TouchPair,
     #[cfg(all(feature = "output-routing", liuli_output_routes))]
     routes: crate::properties::routed::Routes,
     #[cfg(all(feature = "output-routing", liuli_output_routes))]
@@ -505,7 +505,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             #[cfg(liuli_dma)]
             active_dma: None,
             #[cfg(all(feature = "multitouch", liuli_pointer))]
-            pair: liuli_enhanced::gestures::TouchPair::default().with_slop(profile.pinch_slop_px),
+            pair: liuli_core::gestures::TouchPair::default().with_slop(profile.pinch_slop_px),
             #[cfg(all(feature = "output-routing", liuli_output_routes))]
             routes: crate::properties::routed::Routes::EMPTY,
             #[cfg(all(feature = "output-routing", liuli_output_routes))]
@@ -569,7 +569,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 let gesture = self.pair.cancel();
                 // After detach neither the remaining releases nor their contact IDs are guaranteed.
                 self.pair.reset();
-                if let liuli_enhanced::gestures::Delivery::Gesture(id, event) = gesture
+                if let liuli_core::gestures::Delivery::Gesture(id, event) = gesture
                     && let Some(node) = self.active_tree().node_by_id(id)
                     && let Some(msg) = A::on_transform(&self.model, node.key, event)
                     && update_app::<A>(&mut self.model, msg, now) != Change::Unchanged
@@ -1171,7 +1171,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 && liuli_core::focus::active_scope_root(tree)
                     .is_some_and(|root| tree.is_descendant_of(id.slot(), root));
             if !still_eligible
-                && let liuli_enhanced::gestures::Delivery::Gesture(_, cancel) = self.pair.cancel()
+                && let liuli_core::gestures::Delivery::Gesture(_, cancel) = self.pair.cancel()
                 && let Some(msg) = A::on_transform(&self.model, key, cancel)
                 && update_app::<A>(&mut self.model, msg, now) != Change::Unchanged
             {
@@ -2900,7 +2900,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         };
         #[cfg(all(feature = "multitouch", liuli_pointer))]
         {
-            use liuli_enhanced::gestures::Delivery;
+            use liuli_core::gestures::Delivery;
             let tree = self.storage.active_tree();
             let owner = match input {
                 RawInput::PointerDown { pos, .. } => {
@@ -3284,7 +3284,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         // Focus may reveal more than one nested viewport in a single input transaction.
         let mut rebuild = self.scroll.take_pending_view() || grab_rebuild || cancel_rebuild;
         #[cfg(all(feature = "multitouch", liuli_pointer))]
-        if let Some(liuli_enhanced::gestures::Delivery::Gesture(id, event)) = cancelled_gesture
+        if let Some(liuli_core::gestures::Delivery::Gesture(id, event)) = cancelled_gesture
             && let Some(node) = cur_tree.node_by_id(id)
         {
             tx.notified = true;

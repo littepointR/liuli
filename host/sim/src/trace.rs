@@ -158,10 +158,15 @@ impl Trace {
         pos: Point,
         cancel_first: bool,
     ) {
-        let mut entry = String::new();
-        liuli::core::trace::format_composition_press(id, pos, cancel_first, &mut entry)
-            .expect("String write");
-        self.append_entry(now, &entry);
+        let order = if cancel_first {
+            "cancel-first"
+        } else {
+            "press-first"
+        };
+        self.append_entry(
+            now,
+            &format!("composition {order} {} {} {}", id.0, pos.x, pos.y),
+        );
     }
     pub fn record_focused_pressed(&mut self, now: InstantMs, pressed: bool) {
         let v = u8::from(pressed);
@@ -265,18 +270,44 @@ pub fn parse_trace(trace: &str) -> Result<Vec<(InstantMs, TraceOp)>, String> {
     parse_trace_with_meta(trace).map(|(_, ops)| ops)
 }
 
+fn parse_composition_press(args: &str) -> Result<TraceOp, String> {
+    let mut fields = args.split_ascii_whitespace();
+    let cancel_first = match fields.next() {
+        Some("cancel-first") => true,
+        Some("press-first") => false,
+        _ => return Err("invalid composition press order".into()),
+    };
+    let id = fields
+        .next()
+        .and_then(|s| s.parse::<u8>().ok())
+        .ok_or_else(|| "invalid composition pointer id".to_string())?;
+    let mut coordinate = || {
+        fields
+            .next()
+            .and_then(|s| s.parse::<i32>().ok())
+            .ok_or_else(|| "invalid composition pointer coordinate".to_string())
+    };
+    let pos = Point::new(coordinate()?, coordinate()?);
+    if fields.next().is_some() {
+        return Err("unexpected composition press argument".into());
+    }
+    Ok(TraceOp::CompositionPress {
+        id: PointerId(id),
+        pos,
+        cancel_first,
+    })
+}
+
 fn parse_trace_line(line: &str) -> Result<(InstantMs, TraceOp), String> {
     let (time, op) = liuli::core::trace::parse_trace_record(line).map_err(str::to_owned)?;
     let converted = match op {
-        liuli::core::trace::CoreTraceOp::CompositionPress {
-            id,
-            pos,
-            cancel_first,
-        } => TraceOp::CompositionPress {
-            id,
-            pos,
-            cancel_first,
-        },
+        liuli::core::trace::CoreTraceOp::Extension {
+            name: "composition",
+            args,
+        } => parse_composition_press(args)?,
+        liuli::core::trace::CoreTraceOp::Extension { name, .. } => {
+            return Err(format!("unsupported trace extension '{name}'"));
+        }
         liuli::core::trace::CoreTraceOp::Tick => TraceOp::Tick,
         liuli::core::trace::CoreTraceOp::Input(inp) => TraceOp::Input(inp),
         liuli::core::trace::CoreTraceOp::FocusedPressed(p) => TraceOp::FocusedPressed(p),
@@ -520,5 +551,37 @@ mod tests {
             ]
         );
         assert!(parse_input_strict("kind=focused_pressed&v=1").is_err());
+    }
+
+    #[test]
+    fn composition_press_roundtrips_both_orders_and_rejects_invalid_arguments() {
+        for cancel_first in [false, true] {
+            let id = PointerId(u8::MAX);
+            let pos = Point::new(i32::MIN, i32::MAX);
+            let mut trace = Trace::new();
+            trace.record_composition_press(InstantMs(42), id, pos, cancel_first);
+            assert_eq!(
+                parse_trace(trace.as_str()),
+                Ok(vec![(
+                    InstantMs(42),
+                    TraceOp::CompositionPress {
+                        id,
+                        pos,
+                        cancel_first
+                    }
+                )])
+            );
+        }
+        for invalid in [
+            "liuli-trace 1\n42 composition invalid 1 2 3\n",
+            "liuli-trace 1\n42 composition cancel-first -1 2 3\n",
+            "liuli-trace 1\n42 composition cancel-first 256 2 3\n",
+            "liuli-trace 1\n42 composition press-first 0 -2147483649 3\n",
+            "liuli-trace 1\n42 composition press-first 0 2 2147483648\n",
+            "liuli-trace 1\n42 composition press-first 0 2\n",
+            "liuli-trace 1\n42 composition cancel-first 0 2 3 end\n",
+        ] {
+            assert!(parse_trace(invalid).is_err(), "{invalid}");
+        }
     }
 }

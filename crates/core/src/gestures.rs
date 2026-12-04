@@ -1,4 +1,4 @@
-use liuli_core::{
+use crate::{
     geometry::Point,
     input::{GesturePhase, PointerId, RawInput, TransformGesture},
     node::NodeId,
@@ -10,6 +10,7 @@ struct Contact {
     origin: Point,
     pos: Point,
 }
+
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct TouchPair {
     owner: Option<NodeId>,
@@ -19,11 +20,66 @@ pub struct TouchPair {
     slop_px: u16,
     started: bool,
 }
+
 pub enum Delivery {
     Pass,
     Consume,
     Gesture(NodeId, TransformGesture),
 }
+
+#[inline]
+fn sqrt_f32(x: f32) -> f32 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x.is_infinite() {
+        return x;
+    }
+    let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1fc0_0000);
+    for _ in 0..4 {
+        y = 0.5 * (y + x / y);
+    }
+    y
+}
+
+#[inline]
+fn atan_poly(t: f32) -> f32 {
+    let t2 = t * t;
+    t * (1.0
+        - t2 * ((1.0 / 3.0)
+            - t2 * ((1.0 / 5.0) - t2 * ((1.0 / 7.0) - t2 * ((1.0 / 9.0) - t2 * (1.0 / 11.0))))))
+}
+
+#[inline]
+fn atan2_f32(y: f32, x: f32) -> f32 {
+    use core::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+
+    if x == 0.0 && y == 0.0 {
+        return 0.0;
+    }
+    let ax = x.abs();
+    let ay = y.abs();
+    if ax == 0.0 {
+        return if y > 0.0 { FRAC_PI_2 } else { -FRAC_PI_2 };
+    }
+    let z = if ax >= ay { ay / ax } else { ax / ay };
+    // tan(pi/8) = sqrt(2) - 1
+    const TAN_PI_8: f32 = 0.41421356;
+    let atan_z = if z > TAN_PI_8 {
+        FRAC_PI_4 + atan_poly((z - 1.0) / (z + 1.0))
+    } else {
+        atan_poly(z)
+    };
+    let mut angle = if ax >= ay { atan_z } else { FRAC_PI_2 - atan_z };
+    if x < 0.0 {
+        angle = PI - angle;
+    }
+    if y < 0.0 {
+        angle = -angle;
+    }
+    angle
+}
+
 impl TouchPair {
     pub const fn with_slop(mut self, slop_px: u16) -> Self {
         self.slop_px = slop_px;
@@ -39,12 +95,15 @@ impl TouchPair {
         *self = Self::default();
         self.slop_px = slop;
     }
+
     pub fn owner(&self) -> Option<NodeId> {
         self.owner
     }
+
     pub fn has_second_contact(&self) -> bool {
         self.second.is_some()
     }
+
     /// Cancel the winning recognizer and consume releases from its old contacts.
     pub fn cancel(&mut self) -> Delivery {
         let last = if self.started {
@@ -62,6 +121,7 @@ impl TouchPair {
         self.started = false;
         last
     }
+
     fn record_draining(&mut self, id: PointerId) {
         if self.draining.contains(&Some(id)) {
             return;
@@ -72,6 +132,7 @@ impl TouchPair {
             self.draining[0] = Some(id);
         }
     }
+
     pub fn feed(&mut self, input: RawInput, hit: Option<NodeId>) -> Delivery {
         if self.draining.iter().any(Option::is_some) {
             match input {
@@ -205,6 +266,7 @@ impl TouchPair {
             Delivery::Pass
         }
     }
+
     fn event(&self, phase: GesturePhase) -> Delivery {
         const MIN_BASELINE_PX: f32 = 4.0;
         let (Some(a), Some(b), Some(owner)) = (self.first, self.second, self.owner) else {
@@ -221,8 +283,8 @@ impl TouchPair {
         let delta = |a: i32, b: i32| (i64::from(b) - i64::from(a)) as f32;
         let (x0, y0) = (delta(a.origin.x, b.origin.x), delta(a.origin.y, b.origin.y));
         let (x, y) = (delta(a.pos.x, b.pos.x), delta(a.pos.y, b.pos.y));
-        let base = libm::sqrtf(x0 * x0 + y0 * y0);
-        let dist = libm::sqrtf(x * x + y * y);
+        let base = sqrt_f32(x0 * x0 + y0 * y0);
+        let dist = sqrt_f32(x * x + y * y);
         let eff_base = base.max(MIN_BASELINE_PX);
         let eff_dist = if base < MIN_BASELINE_PX {
             (dist + (MIN_BASELINE_PX - base)).max(0.0)
@@ -239,8 +301,28 @@ impl TouchPair {
                     center.y.saturating_sub(origin.y),
                 ),
                 scale: eff_dist / eff_base,
-                radians: libm::atan2f(x0 * y - y0 * x, x0 * x + y0 * y),
+                radians: atan2_f32(x0 * y - y0 * x, x0 * x + y0 * y),
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+
+    #[test]
+    fn no_std_math_matches_reference_values() {
+        assert!((sqrt_f32(400.0) - 20.0).abs() < 1e-6);
+        assert!((sqrt_f32(2.0) - core::f32::consts::SQRT_2).abs() < 1e-6);
+        assert_eq!(sqrt_f32(0.0), 0.0);
+        assert!((atan2_f32(0.0, 1.0) - 0.0).abs() < 1e-6);
+        assert!((atan2_f32(1.0, 1.0) - FRAC_PI_4).abs() < 1e-6);
+        assert!((atan2_f32(1.0, 0.0) - FRAC_PI_2).abs() < 1e-6);
+        assert!((atan2_f32(-1.0, 0.0) + FRAC_PI_2).abs() < 1e-6);
+        assert!((atan2_f32(0.0, -1.0) - PI).abs() < 1e-6);
+        assert!((atan2_f32(3.0, -4.0) - 2.498_091_5).abs() < 1e-5);
+        assert!((atan2_f32(-3.0, -4.0) + 2.498_091_5).abs() < 1e-5);
     }
 }

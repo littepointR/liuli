@@ -5,7 +5,7 @@ extern crate alloc;
 #[cfg(feature = "field")]
 pub mod field;
 #[cfg(feature = "gestures")]
-pub mod gestures;
+pub use liuli_core::gestures;
 #[cfg(feature = "text")]
 pub mod glyphs;
 #[cfg(feature = "text")]

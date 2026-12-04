@@ -220,11 +220,36 @@ fn dispatch<A: App>(
             };
             engine.try_text(event, now).expect("text");
         }
-        CoreTraceOp::CompositionPress {
-            id,
-            pos,
-            cancel_first,
+        CoreTraceOp::Extension {
+            name: "composition",
+            args,
         } => {
+            let mut fields = args.split_ascii_whitespace();
+            let cancel_first = match fields.next() {
+                Some("cancel-first") => true,
+                Some("press-first") => false,
+                _ => panic!("invalid composition press order"),
+            };
+            let id = PointerId(
+                fields
+                    .next()
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .expect("invalid composition pointer id"),
+            );
+            let pos = Point::new(
+                fields
+                    .next()
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .expect("invalid composition pointer x"),
+                fields
+                    .next()
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .expect("invalid composition pointer y"),
+            );
+            assert!(
+                fields.next().is_none(),
+                "unexpected composition press argument"
+            );
             if cancel_first && original_editor.is_some() && engine.text_owner() == original_editor {
                 engine
                     .try_text(TextInput::Cancel, now)
@@ -239,6 +264,9 @@ fn dispatch<A: App>(
                     .try_text(TextInput::Cancel, now)
                     .expect("preedit cancel");
             }
+        }
+        CoreTraceOp::Extension { name, .. } => {
+            panic!("unsupported trace extension '{name}' at {} ms", now.0)
         }
         CoreTraceOp::Resize { .. } => panic!("fixed-size panel at {} ms", now.0),
     }

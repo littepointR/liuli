@@ -57,7 +57,11 @@ fn compile(source: &str, panel: &Panel) -> Result<String, String> {
                     .map_err(|e| format!("line {number}, {ms} ms: {e}"))?;
                 writeln!(result, "({ms},Some(RawInput::{expr})),").unwrap();
             }
-            CoreTraceOp::CompositionPress { .. } | CoreTraceOp::TextHex { .. } => {
+            CoreTraceOp::Extension {
+                name: "composition",
+                ..
+            }
+            | CoreTraceOp::TextHex { .. } => {
                 return Err(format!(
                     "line {number}, {ms} ms: panel replay does not support IME text or composition presses"
                 ));
