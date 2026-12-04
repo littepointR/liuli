@@ -10,8 +10,8 @@ fn read<const N: usize>() -> [u8; N] {
 
 const BPP: usize = if cfg!(feature = "ramfb-xrgb") { 4 } else { 3 };
 #[repr(align(4))]
-struct Scanout([u8; super::MAX_PIXELS * BPP]);
-static mut SCANOUT: Scanout = Scanout([0; super::MAX_PIXELS * BPP]);
+struct Scanout([u8; crate::modes::MAX_PIXELS * BPP]);
+static mut SCANOUT: Scanout = Scanout([0; crate::modes::MAX_PIXELS * BPP]);
 
 pub fn write_row(offset: usize, row: &[u16]) {
     let bytes = unsafe { &mut *(&raw mut SCANOUT.0) };

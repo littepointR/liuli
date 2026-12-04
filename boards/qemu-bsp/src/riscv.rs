@@ -10,6 +10,10 @@ global_asm!(
     "tail replay_entry", "1: wfi", "j 1b", hart = const BOOT_HART
 );
 
+unsafe extern "C" {
+    fn liuli_qemu_main();
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn replay_entry(hart: usize) -> ! {
     let misa: usize;
@@ -19,6 +23,6 @@ extern "C" fn replay_entry(hart: usize) -> ! {
         asm!("csrr {}, mvendorid", out(reg) vendor, options(nostack));
     }
     super::io::record_riscv(misa as u64, vendor as u32, hart as u32);
-    super::run();
+    unsafe { liuli_qemu_main() };
     super::io::exit(0)
 }

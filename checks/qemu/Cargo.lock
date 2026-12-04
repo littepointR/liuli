@@ -153,9 +153,17 @@ dependencies = [
  "liuli-alarms",
  "liuli-lvgl-widgets",
  "liuli-mono-demo",
+ "liuli-qemu-bsp",
  "liuli-settings",
  "liuli-u545-panel",
  "liuli-widget-demo",
+]
+
+[[package]]
+name = "liuli-qemu-bsp"
+version = "1.0.0"
+dependencies = [
+ "liuli",
  "toml",
 ]
 

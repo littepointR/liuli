@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 liuli = { path = "../../crates/liuli" }
+liuli-qemu-bsp = { path = "../../boards/qemu-bsp" }
 liuli-lvgl-widgets = { path = "../../apps/lvgl-widgets", optional = true }
 liuli-alarms = { path = "../../apps/alarms", optional = true }
 liuli-mono-demo = { path = "../../apps/mono-demo", optional = true }
@@ -23,14 +24,11 @@ cortex-m-rt = { version = "0.7.7", features = ["set-vtor"] }
 [target.'cfg(not(target_os = "none"))'.dependencies]
 liuli = { path = "../../crates/liuli", features = ["inspector", "replay-reference"] }
 
-[build-dependencies]
-toml = { version = "0.9", default-features = false, features = ["std", "serde", "parse"] }
-
 [features]
-helium = []
-performance = ["liuli/replay-reference"]
-ramfb = []
-ramfb-xrgb = ["ramfb"]
+helium = ["liuli-qemu-bsp/helium"]
+performance = ["liuli/replay-reference", "liuli-qemu-bsp/performance"]
+ramfb = ["liuli-qemu-bsp/ramfb"]
+ramfb-xrgb = ["ramfb", "liuli-qemu-bsp/ramfb-xrgb"]
 lvgl = ["dep:liuli-lvgl-widgets"]
 lvgl-landscape = ["lvgl"]
 lvgl-portrait = ["lvgl"]
@@ -39,8 +37,8 @@ mono = ["dep:liuli-mono-demo", "dep:liuli-u545-panel"]
 small-input = []
 mono-strip = ["mono"]
 settings = ["dep:liuli-settings"]
-shield = ["settings"]
-spi-flash = ["settings"]
+shield = ["settings", "liuli-qemu-bsp/shield"]
+spi-flash = ["settings", "liuli-qemu-bsp/spi-flash"]
 lvgl-square = ["lvgl"]
 lvgl-wide = ["lvgl"]
 widget = ["dep:liuli-widget-demo"]

@@ -5,7 +5,9 @@ import subprocess
 import sys
 
 from profiles import BOARDS_DIR, CONFIGS, DEFAULT_MACHINE
-from run import CHECKS, TOOLS, DEMOS, ROOT
+from runner import DEMOS, ROOT, TOOLS
+
+CHECKS = ROOT / "checks/qemu"
 
 
 def run(script, *options):

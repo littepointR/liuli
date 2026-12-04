@@ -1,5 +1,15 @@
 liuli-trace 1
 # meta size=320x240 profile=hybrid
+# qemu-expect visible profile 25
+# qemu-expect visible birthday 93
+# qemu-expect visible analytics 220
+# qemu-expect visible revenue 220
+# qemu-expect visible speed 232
+# qemu-expect visible shop 281
+# qemu-expect visible keyboard 70
+# qemu-expect visible preedit 70
+# qemu-expect visible name-committed 50
+# qemu-expect absent name-committed 70
 0 shot profile
 20 kind=wheel&x=145&y=197&dx=0&dy=360
 52 kind=down&v=1&x=140&y=157

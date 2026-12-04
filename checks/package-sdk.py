@@ -44,6 +44,10 @@ def stage_qemu_boards(stage):
     manifest = checks / "Cargo.toml"
     contents = re.sub(r'path = "\.\./\.\./(?:crates|apps)/[^"]+"', f'version = "={VERSION}"', manifest.read_text())
     manifest.write_text(contents)
+    bsp = stage / "boards/qemu-bsp"
+    shutil.copytree(boards / "qemu-bsp", bsp, ignore=ignore)
+    bsp_manifest = bsp / "Cargo.toml"
+    bsp_manifest.write_text(bsp_manifest.read_text().replace('path = "../../crates/liuli", ', ""))
     for manifest in sorted(boards.glob("*/board.toml")):
         if tomllib.loads(manifest.read_text(encoding="utf8")).get("simulator") == "qemu":
             shutil.copytree(manifest.parent, stage / "boards" / manifest.parent.name, ignore=ignore)

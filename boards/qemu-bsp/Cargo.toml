@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "liuli-qemu-bsp"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+build = "build.rs"
+links = "qemu-bsp"
+
+[features]
+helium = []
+performance = []
+ramfb = []
+ramfb-xrgb = ["ramfb"]
+shield = []
+spi-flash = []
+
+[dependencies]
+liuli = { path = "../../crates/liuli", version = "=1.0.0", default-features = false }
+
+[build-dependencies]
+toml = { version = "0.9", default-features = false, features = ["std", "serde", "parse"] }

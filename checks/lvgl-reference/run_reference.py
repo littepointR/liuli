@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/qemu"))
-from run import firmware_info, png_rows
+from runner import firmware_info, png_rows
 from profiles import FIRMWARE_BOARDS
 
 BSP = ROOT / "boards/mps2-an386"
@@ -103,11 +103,12 @@ def main():
     build(ref_dir, native, [f"-DFETCHCONTENT_SOURCE_DIR_UPSTREAM={source or ''}", f"-DLIULI_LVGL_ARCHIVE={archive_url}"])
     # Use the exact source tree that the host configuration consumed.
     source = source or native / "_deps/upstream-src"
-    build(BSP / "lvgl", arm, [f"-DFETCHCONTENT_SOURCE_DIR_UPSTREAM={source}",
-                                 f"-DCMAKE_TOOLCHAIN_FILE={BSP / 'lvgl/toolchain.cmake'}"])
+    build(ref_dir, arm, [f"-DFETCHCONTENT_SOURCE_DIR_UPSTREAM={source}",
+                         f"-DCMAKE_TOOLCHAIN_FILE={BSP / 'lvgl/toolchain.cmake'}",
+                         f"-DLIULI_BSP_DIR={BSP / 'lvgl'}"])
     suffix = ".exe" if os.name == "nt" else ""
     host = native / ("widgets-reference" + suffix)
-    firmware = arm / "reference/widgets-reference"
+    firmware = arm / "widgets-reference"
     checks = []
     for size in SIZES:
         checks.extend(capture(size, host, firmware, qemu, args.out))

@@ -1,5 +1,8 @@
 liuli-trace 1
 # meta size=800x480 profile=hybrid
+# qemu-expect visible overview 120
+# qemu-expect visible overview-en 120
+# qemu-expect visible controls 302
 0 shot overview
 20 kind=down&v=1&x=720&y=26
 60 kind=up&v=1&x=720&y=26

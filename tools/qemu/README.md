@@ -43,7 +43,7 @@ The default output directory is `target/qemu/frames/<demo>`. Each PNG has a corr
 
 The core boots from the 4 MiB SSRAM1 at address 0. The other 4 MiB SSRAM bank starts at `0x20000000` and holds data and the stack. The firmware uses a logical RGB565 display or the U545 board's SSD1306 page adapter. QEMU's AN386 model does not implement the board VGA device. Arm semihosting carries the fixed input file and captured frame bytes in a fresh temporary directory. QEMU exits with a failing status on a guest panic. [Arm semihosting specification](https://github.com/ARM-software/abi-aa/blob/main/semihosting/semihosting.rst)
 
-Traces use the repository's `liuli-trace 1` format and fixed panel dimensions. Use `shot name` at the timestamps to capture. The board accepts raw pointer, keyboard and encoder input, clock ticks, profile changes, focused presses, text and composition presses. Coordinates are logical panel pixels. The input envelope allows 64 KiB per replay, a single decoded text record allows 1,024 UTF-8 bytes, and shot names use letters, digits, underscores and hyphens. [Raw input format](../../docs/replay-format.md) · [Calendar trace](traces/mono.trace)
+Traces use the repository's `liuli-trace 1` format and fixed panel dimensions. Use `shot name` at the timestamps to capture. The board accepts raw pointer, keyboard and encoder input, clock ticks, profile changes, focused presses, text and composition presses. Coordinates are logical panel pixels. The input envelope allows 64 KiB per replay, a single decoded text record allows 1,024 UTF-8 bytes, and shot names use letters, digits, underscores and hyphens. [Raw input format](../../docs/replay-format.md) · [Calendar trace](../../apps/mono-demo/replays/qemu-mono.trace)
 
 ## Board-free qualification
 

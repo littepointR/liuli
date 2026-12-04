@@ -11,7 +11,7 @@ import threading
 import time
 import webbrowser
 
-from run import TOOLS, DEFAULT_MACHINE, MACHINES, MAX_CAPTURE_PIXELS, check_cpuid, png
+from runner import TOOLS, DEFAULT_MACHINE, MACHINES, MAX_CAPTURE_PIXELS, check_cpuid, default_trace, png
 
 PROFILE_NAME_CHECKPOINTS = {
     "keyboard": "Elena Smith",
@@ -82,7 +82,7 @@ class LiveBoard:
             check_cpuid(self.directory, machine)
             if demo == "menu" and open_menu:
                 # Reach the shared menu with the first section of its bundled raw trace.
-                for line in (TOOLS / "traces/menu.trace").read_text().splitlines():
+                for line in default_trace("menu").read_text().splitlines():
                     fields = line.split(" ", 1)
                     if len(fields) != 2 or not fields[0].isdigit():
                         continue

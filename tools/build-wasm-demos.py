@@ -65,45 +65,55 @@ def ensure_offline_vendor(vendor_dir: Path, work_dir: Path, cargo_home_tmp: Path
         f'[source.crates-io]\nreplace-with = "vendored-sources"\n\n'
         f'[source.vendored-sources]\ndirectory = "{vendor_posix}"\n'
     )
-    cargo_cfg_dir = work_dir / ".cargo"
-    cargo_cfg_dir.mkdir(parents=True, exist_ok=True)
-    (cargo_cfg_dir / "config.toml").write_text(cfg_txt, encoding="utf-8", newline="\n")
     cargo_home_tmp.mkdir(parents=True, exist_ok=True)
     (cargo_home_tmp / "config.toml").write_text(cfg_txt, encoding="utf-8", newline="\n")
 
 
-def main(app: Path = APP) -> int:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check",
         action="store_true",
         help="run host `cargo check --offline` on the documentation application without wasm32",
     )
+    parser.add_argument("--work-dir", type=Path, default=WORK_DIR, help="scratch Cargo work directory")
+    parser.add_argument("--target-dir", type=Path, default=TARGET_DIR, help="Cargo target directory")
+    parser.add_argument("--out-js", type=Path, default=OUT_JS, help="output JS bundle path")
+    parser.add_argument("--app", type=Path, default=APP, help="documentation WASM crate directory")
     args = parser.parse_args()
 
-    WORK_DIR.mkdir(parents=True, exist_ok=True)
-    TARGET_DIR.mkdir(parents=True, exist_ok=True)
+    work_dir = args.work_dir.resolve()
+    target_dir = args.target_dir.resolve()
+    out_js = args.out_js.resolve()
+    app = args.app.resolve()
 
-    vendor_dir = TARGET_DIR.parent / "wasm-vendor"
-    cargo_home_tmp = TARGET_DIR.parent / "wasm-cargo-home"
-    ensure_offline_vendor(vendor_dir, WORK_DIR, cargo_home_tmp, app / "Cargo.lock")
+    cargo_cfg = app / ".cargo/config.toml"
+    if not cargo_cfg.is_file():
+        cargo_cfg = APP / ".cargo/config.toml"
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    vendor_dir = target_dir.parent / "wasm-vendor"
+    cargo_home_tmp = target_dir.parent / "wasm-cargo-home"
+    ensure_offline_vendor(vendor_dir, work_dir, cargo_home_tmp, app / "Cargo.lock")
 
     manifest = app / "Cargo.toml"
 
     env = os.environ.copy()
     env["CARGO_HOME"] = str(cargo_home_tmp)
-    env["CARGO_TARGET_DIR"] = str(TARGET_DIR)
+    env["CARGO_TARGET_DIR"] = str(target_dir)
     if args.check:
         cmd = [
             "cargo",
             "check",
             "--manifest-path",
             str(manifest),
-            "--config", str(APP / ".cargo/config.toml"),
+            "--config", str(cargo_cfg),
             "--locked", "--offline",
         ]
         print("Checking documentation scenes in", app)
-        res = subprocess.run(cmd, cwd=str(WORK_DIR), env=env)
+        res = subprocess.run(cmd, cwd=str(work_dir), env=env)
         return res.returncode
 
     cmd = [
@@ -114,24 +124,24 @@ def main(app: Path = APP) -> int:
         "--target",
         "wasm32-unknown-unknown",
         "--release",
-        "--config", str(APP / ".cargo/config.toml"),
+        "--config", str(cargo_cfg),
         "--locked", "--offline",
     ]
     print("Building documentation WASM in", app)
-    res = subprocess.run(cmd, cwd=str(WORK_DIR), env=env)
+    res = subprocess.run(cmd, cwd=str(work_dir), env=env)
     if res.returncode != 0:
         return res.returncode
 
-    wasm_path = TARGET_DIR / "wasm32-unknown-unknown" / "release" / "liuli_wasm_demos.wasm"
+    wasm_path = target_dir / "wasm32-unknown-unknown" / "release" / "liuli_wasm_demos.wasm"
     if not wasm_path.is_file():
         print(f"error: expected wasm output at {wasm_path}")
         return 1
 
     wasm_bytes = wasm_path.read_bytes()
     b64 = base64.b64encode(wasm_bytes).decode("ascii")
-    OUT_JS.parent.mkdir(parents=True, exist_ok=True)
-    OUT_JS.write_text(f'window.LIULI_WASM_B64 = "{b64}";\n', encoding="utf-8", newline="\n")
-    print(f"Wrote {OUT_JS.relative_to(ROOT)} ({len(wasm_bytes):,} B wasm -> {len(b64) + 28:,} B JS)")
+    out_js.parent.mkdir(parents=True, exist_ok=True)
+    out_js.write_text(f'window.LIULI_WASM_B64 = "{b64}";\n', encoding="utf-8", newline="\n")
+    print(f"Wrote {out_js} ({len(wasm_bytes):,} B wasm -> {len(b64) + 28:,} B JS)")
     return 0
 
 

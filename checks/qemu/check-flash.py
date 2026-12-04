@@ -5,7 +5,7 @@ from pathlib import Path
 import struct
 import tempfile
 
-from support import DEMOS, FIRMWARE_BOARDS, ROOT, TOOLS, build, fixtures, run_demo
+from support import DEMOS, FIRMWARE_BOARDS, ROOT, build, default_trace, fixtures, run_demo
 
 
 def main():
@@ -28,7 +28,7 @@ def main():
                 f.truncate(devices["flash_bytes"])
                 f.seek(devices["settings_offset"])
                 f.write(struct.pack("<hB", temp, brightness))
-            result = run_demo(profile.emulator, "terminal-io", TOOLS / "traces/terminal.trace", binaries,
+            result = run_demo(profile.emulator, "terminal-io", default_trace("terminal"), binaries,
                               args.out / str(index), False, args.board,
                               devices=["-drive", f"if=mtd,format=raw,file={image},snapshot=on"],
                               sensor_reference=f"{temp} {brightness}")
