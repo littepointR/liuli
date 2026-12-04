@@ -74,7 +74,7 @@ def install(commander, image, uid):
     board = Path(__file__).resolve().parent
     binary = board / "firmware/flash-writer.bin"
     if not binary.is_file():
-        subprocess.run([sys.executable, str(board / "st/compile.py"), str(commander.temp), "--writer"], check=True)
+        subprocess.run([sys.executable, str(board / "hal/st/compile.py"), str(commander.temp), "--writer"], check=True)
         binary = commander.temp / "flash-writer.bin"
     helper = binary.read_bytes()
     helper += b"\x00" * (-len(helper) % 4)

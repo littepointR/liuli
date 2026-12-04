@@ -1,0 +1,22 @@
+[package]
+name = "liuli-fk743-hal"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+build = "build.rs"
+links = "fk743-hal"
+
+[features]
+default = ["st-hal"]
+st-hal = []
+embassy = []
+diagnostics = []
+frame-profile = ["diagnostics"]
+touch-irq = []
+enhanced = ["liuli/scroll-copy", "liuli/enhanced"]
+software-accel = []
+required-accel = []
+
+[dependencies]
+liuli = { features = ["sparse-repair"], path = "../../../crates/liuli", version = "=1.0.0" }

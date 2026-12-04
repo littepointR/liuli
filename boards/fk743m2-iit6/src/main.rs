@@ -1,10 +1,8 @@
 #![no_std]
 #![no_main]
 
-mod display;
 #[cfg(feature = "frame-replay")]
 mod frame_replay;
-mod hardware;
 #[cfg(feature = "enhanced")]
 mod heap;
 mod sampling;
@@ -14,9 +12,8 @@ mod touch;
 mod touch_irq;
 const TOUCH_POLL_MS: u64 = include!(concat!(env!("OUT_DIR"), "/poll.rs"));
 
-use display::{Display, HEIGHT, WIDTH};
-use hardware as hw;
 use liuli::prelude::*;
+use liuli_fk743_hal::{Display, HEIGHT, WIDTH, hardware as hw};
 #[cfg(all(feature = "showcase", not(feature = "lvgl-widgets")))]
 use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel, showcase_fonts};
 #[cfg(not(any(feature = "showcase", feature = "lvgl-widgets")))]
@@ -25,7 +22,7 @@ use liuli_widget_demo::{Catalog, FONT, Model};
 #[cfg(feature = "embassy")]
 mod embassy;
 #[cfg(feature = "st-hal")]
-core::arch::global_asm!(include_str!("boot.s"), diagnostics = const cfg!(feature="diagnostics") as u8, touch_irq = const cfg!(feature="touch-irq") as u8);
+liuli_fk743_hal::boot_asm!();
 static mut STORAGE: Storage = Storage::ZERO;
 const BAND_HEIGHT: u32 = include!(concat!(env!("OUT_DIR"), "/band_height.rs"));
 const BAND_WORDS: usize = WIDTH as usize * BAND_HEIGHT as usize;

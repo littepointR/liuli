@@ -1,6 +1,6 @@
 //! Goodix status 0x814e; track ID at 0x814f, X at 0x8150 on RGB050M1.
-use crate::hardware::{Pin, delay};
 use liuli::prelude::{Point, RawInput, TouchPoint, TouchTracker};
+use liuli_fk743_hal::hardware::{Pin, delay};
 
 const SCL: Pin = Pin::Scl;
 const SDA: Pin = Pin::Sda;

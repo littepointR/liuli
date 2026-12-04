@@ -296,6 +296,8 @@ def package(output, fetch=False, previous=None):
         for path in ("../../crates/core", "../../crates/liuli", "../../apps/widget-demo", "../../apps/lvgl-widgets", "../../host/sim"):
             contents = contents.replace(f'path = "{path}", ', "")
         fk_manifest.write_text(contents)
+        hal_manifest = fk743 / "hal/Cargo.toml"
+        hal_manifest.write_text(hal_manifest.read_text().replace('path = "../../../crates/liuli", ', ""))
         (fk743 / "Cargo.lock").unlink()
         board = stage / "boards/waveshare-s3-amoled"
         shutil.copytree(ROOT / "boards/waveshare-s3-amoled", board, ignore=shutil.ignore_patterns("target", "build", "sdkconfig"))
@@ -427,7 +429,7 @@ def package(output, fetch=False, previous=None):
                 image = (Path(cross)/"build/lvgl-widgets.bin").read_bytes()
                 (firmware/"lvgl-widgets-basic.bin").write_bytes(image)
                 digests.append(f"{hashlib.sha256(image).hexdigest()}  lvgl-widgets-basic.bin")
-                subprocess.run([sys.executable, str(fk743/"st/compile.py"), cross, "--writer"], check=True)
+                subprocess.run([sys.executable, str(fk743/"hal/st/compile.py"), cross, "--writer"], check=True)
                 helper = (Path(cross)/"flash-writer.bin").read_bytes()
                 (firmware/"flash-writer.bin").write_bytes(helper)
                 digests.append(f"{hashlib.sha256(helper).hexdigest()}  flash-writer.bin")
