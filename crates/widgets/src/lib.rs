@@ -278,6 +278,40 @@ pub fn virtual_list_with_policy(
     )
 }
 
+/// A layout-driven fixed-height virtualized list that fills its parent (`Length::Fill(1)`)
+/// and sizes its materialized row window from `state.viewport_height` (populated via
+/// [`VirtualListState::sync_layout`] in `App::resolve_layout`).
+#[allow(clippy::too_many_arguments)]
+pub fn virtual_list_fill(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    count: u32,
+    row_height: core::num::NonZeroU16,
+    state: &VirtualListState,
+    policy: ScrollPolicy,
+    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let h = u32::from(row_height.get());
+    let fallback_vp = h.saturating_mul(4).min(u32::from(u16::MAX));
+    let current_vp = if state.viewport_height == 0 {
+        fallback_vp
+    } else {
+        u32::from(state.viewport_height)
+    };
+    let viewport = ui.for_capacity(current_vp, current_vp.max(h.saturating_mul(8)));
+    let offset = ui.for_capacity(state.offset, (2 * h - 1) as i32);
+    let range = compute_virtual_range(count, h, offset, viewport, 1)?;
+    virtual_window_with_range(
+        ui,
+        keys,
+        Length::Fill(1),
+        range,
+        policy,
+        NodeProps::initial_scroll_offset,
+        row,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn virtual_window(
     ui: &mut Children<'_, '_>,
@@ -288,28 +322,40 @@ fn virtual_window(
     viewport: u16,
     policy: ScrollPolicy,
     position: impl FnOnce(NodeProps, i32) -> NodeProps,
-    mut row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+    row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let h = u32::from(row_height.get());
-    let extent = count
-        .checked_mul(h)
-        .filter(|v| *v <= i32::MAX as u32)
-        .ok_or(BuildError::InvalidRange)?;
     let offset = ui.for_capacity(offset, (2 * h - 1) as i32);
-    let y = (offset.max(0) as u32).min(extent.saturating_sub(viewport.into()));
-    let first = (y / h).saturating_sub(1);
-    let end = (y + u32::from(viewport))
-        .div_ceil(h)
-        .saturating_add(1)
-        .min(count);
+    let range = compute_virtual_range(count, h, offset, u32::from(viewport), 1)?;
+    virtual_window_with_range(
+        ui,
+        keys,
+        Length::Px(viewport.into()),
+        range,
+        policy,
+        position,
+        row,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn virtual_window_with_range(
+    ui: &mut Children<'_, '_>,
+    keys: [Key; 3],
+    height: Length,
+    range: VirtualRange,
+    policy: ScrollPolicy,
+    position: impl FnOnce(NodeProps, i32) -> NodeProps,
+    mut row: impl FnMut(&mut Children<'_, '_>, u32) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
     let mut props = NodeProps {
         scroll: Some(policy),
         width: Length::Fill(1),
-        height: Length::Px(viewport.into()),
+        height,
         align_cross: Align::Stretch,
         ..NodeProps::new()
     };
-    props = position(props, y as i32);
+    props = position(props, range.clamped_offset);
     if props.focus_scope == FocusScope::None {
         props = props.focus_scope(FocusScope::ScopeRemember);
     }
@@ -319,11 +365,11 @@ fn virtual_window(
             width: Length::Px(1),
             ..NodeProps::new()
         };
-        list.leaf(keys[1], NodeKind::Label, spacer(first * h))?;
-        for index in first..end {
+        list.leaf(keys[1], NodeKind::Label, spacer(range.before_px))?;
+        for index in range.first..range.end {
             row(list, index)?;
         }
-        list.leaf(keys[2], NodeKind::Label, spacer((count - end) * h))
+        list.leaf(keys[2], NodeKind::Label, spacer(range.after_px))
     })
 }
 
@@ -332,6 +378,7 @@ fn virtual_window(
 pub struct VirtualListState {
     pub offset: i32,
     pub focused_index: Option<u32>,
+    pub viewport_height: u16,
 }
 
 impl VirtualListState {
@@ -340,6 +387,28 @@ impl VirtualListState {
         Self {
             offset: 0,
             focused_index: None,
+            viewport_height: 0,
+        }
+    }
+
+    /// Last layout-allocated viewport height observed by [`Self::sync_layout`].
+    #[inline]
+    pub const fn viewport_height(&self) -> u16 {
+        self.viewport_height
+    }
+
+    /// Observe the layout height allocated to `list_key` via `App::resolve_layout`.
+    /// Returns `true` when `viewport_height` changed so the engine triggers an immediate rebuild.
+    pub fn sync_layout(&mut self, layout: &LayoutContext<'_>, list_key: Key) -> bool {
+        let Some(rect) = layout.current_rect(list_key) else {
+            return false;
+        };
+        let height = rect.h.min(u32::from(u16::MAX)) as u16;
+        if self.viewport_height != height {
+            self.viewport_height = height;
+            true
+        } else {
+            false
         }
     }
 

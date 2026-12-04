@@ -919,3 +919,225 @@ fn tab_bar_preserves_offset_for_visible_tabs_and_peeks_neighbors_at_edges() {
         0
     );
 }
+
+#[test]
+fn virtual_list_fill_adapts_window_to_parent_height_and_scrolls_smoothly() {
+    use core::num::NonZeroU16;
+    use liuli_widgets::{ButtonVariant, Theme, VirtualListState, virtual_list_fill};
+
+    const V_ROOT: Key = Key(9000);
+    const V_BOX: Key = Key(9001);
+    const V_LIST: Key = Key(9002);
+    const V_TOP: Key = Key(9003);
+    const V_BOT: Key = Key(9004);
+    const ROW_BASE: u32 = 10_000;
+    const ROW_H: u16 = 36;
+
+    #[derive(Clone, Copy)]
+    struct VModel {
+        parent_h: u32,
+        list: VirtualListState,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum VMsg {
+        Scroll(i32),
+        SetParentHeight(u32),
+    }
+
+    struct VApp;
+    impl App for VApp {
+        type Model = VModel;
+        type ViewState = ();
+        type Msg = VMsg;
+
+        const ADAPTIVE_LAYOUT: bool = true;
+
+        fn resolve_layout(m: &mut Self::Model, layout: &mut LayoutContext<'_>) -> bool {
+            m.list.sync_layout(layout, V_LIST)
+        }
+
+        fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+            None
+        }
+
+        fn on_scroll(_: &Self::Model, key: Key, offset: i32) -> Option<Self::Msg> {
+            (key == V_LIST).then_some(VMsg::Scroll(offset))
+        }
+
+        fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+            match msg {
+                VMsg::Scroll(off) => {
+                    if m.list.on_scroll(off) {
+                        Change::View
+                    } else {
+                        Change::Unchanged
+                    }
+                }
+                VMsg::SetParentHeight(h) => {
+                    m.parent_h = h;
+                    Change::View
+                }
+            }
+        }
+
+        fn view(m: &Self::Model) -> impl Scene {
+            let parent_h = m.parent_h;
+            let list_state = m.list;
+            layout(
+                V_ROOT,
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(Theme::LIGHT.background),
+                move |ui| {
+                    ui.column(
+                        V_BOX,
+                        Props::new().size(Length::Fill(1), Length::Px(parent_h)),
+                        move |col| {
+                            virtual_list_fill(
+                                col,
+                                [V_LIST, V_TOP, V_BOT],
+                                1000,
+                                NonZeroU16::new(ROW_H).unwrap(),
+                                &list_state,
+                                ScrollPolicy::FREE,
+                                |list, idx| {
+                                    let props = Theme::LIGHT
+                                        .button(ButtonVariant::Ghost)
+                                        .width(Length::Fill(1))
+                                        .height(Length::Px(u32::from(ROW_H)))
+                                        .text(TextRef::Static("Row"));
+                                    list.button(Key(ROW_BASE + idx), props)
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    let materialized_rows = |app: &AppSession<'_, '_, VApp>| -> Vec<u32> {
+        let mut rows: Vec<u32> = app
+            .engine()
+            .active_tree()
+            .nodes
+            .iter()
+            .filter(|n| n.occupied && (ROW_BASE..ROW_BASE + 1000).contains(&n.key.0))
+            .map(|n| n.key.0 - ROW_BASE)
+            .collect();
+        rows.sort_unstable();
+        rows
+    };
+
+    // 1. Mount inside 180px parent container without passing any pixel viewport.
+    let mut storage_180 = Box::new(Storage::new());
+    let mut app_180 = AppSession::<VApp>::with_profile(
+        &mut storage_180,
+        VModel {
+            parent_h: 180,
+            list: VirtualListState::new(),
+        },
+        app_fonts(),
+        Size::new(320, 480),
+        InstantMs(0),
+        InputProfile::HYBRID,
+        true,
+    )
+    .unwrap();
+    assert_eq!(app_180.engine().model().list.viewport_height(), 180);
+    let rows_180 = materialized_rows(&app_180);
+    assert_eq!(rows_180, vec![0, 1, 2, 3, 4, 5]);
+
+    // 2. Mount inside 440px parent container: layout alone expands materialized window.
+    let mut storage_440 = Box::new(Storage::new());
+    let app_440 = AppSession::<VApp>::with_profile(
+        &mut storage_440,
+        VModel {
+            parent_h: 440,
+            list: VirtualListState::new(),
+        },
+        app_fonts(),
+        Size::new(320, 480),
+        InstantMs(0),
+        InputProfile::HYBRID,
+        true,
+    )
+    .unwrap();
+    assert_eq!(app_440.engine().model().list.viewport_height(), 440);
+    let rows_440 = materialized_rows(&app_440);
+    assert_eq!(rows_440, (0..14).collect::<Vec<u32>>());
+
+    // Dynamically changing parent container height updates the materialized window too.
+    app_180
+        .message(InstantMs(16), VMsg::SetParentHeight(440), true)
+        .unwrap();
+    assert_eq!(app_180.engine().model().list.viewport_height(), 440);
+    assert_eq!(materialized_rows(&app_180), (0..14).collect::<Vec<u32>>());
+    app_180
+        .message(InstantMs(32), VMsg::SetParentHeight(180), true)
+        .unwrap();
+    assert_eq!(app_180.engine().model().list.viewport_height(), 180);
+    assert_eq!(materialized_rows(&app_180), vec![0, 1, 2, 3, 4, 5]);
+
+    // 3. Keyboard focus navigation scrolls smoothly row by row through the 180px viewport.
+    let mut now = 48u64;
+    let mut prev_offset = 0i32;
+    assert_eq!(app_180.engine().focus().focused_key(), Some(Key(ROW_BASE)));
+    for expected_idx in 1..=8u32 {
+        now += 16;
+        app_180
+            .step(InstantMs(now), Some(RawInput::Nav(NavDir::Down)), true)
+            .unwrap();
+        assert_eq!(
+            app_180.engine().focus().focused_key(),
+            Some(Key(ROW_BASE + expected_idx)),
+            "keyboard Nav::Down must step sequentially to row {expected_idx}"
+        );
+        let cur_offset = app_180.engine().model().list.offset;
+        assert!(
+            cur_offset >= prev_offset,
+            "offset must move monotonically during downward nav: prev={prev_offset}, cur={cur_offset}"
+        );
+        prev_offset = cur_offset;
+        let focused_node = app_180
+            .engine()
+            .active_tree()
+            .node_by_key(Key(ROW_BASE + expected_idx))
+            .unwrap();
+        assert_eq!(
+            focused_node.visible_rect, focused_node.layout_rect,
+            "focused row {expected_idx} must remain fully visible inside 180px viewport"
+        );
+    }
+    assert!(
+        prev_offset > 0,
+        "navigating down past 180px viewport must scroll list smoothly"
+    );
+
+    // 4. Wheel scrolling updates materialized rows cleanly.
+    let list_rect = app_180
+        .engine()
+        .active_tree()
+        .node_by_key(V_LIST)
+        .unwrap()
+        .visible_rect;
+    let mid = Point::new(
+        list_rect.x + list_rect.w as i32 / 2,
+        list_rect.y + list_rect.h as i32 / 2,
+    );
+    now += 16;
+    app_180
+        .step(
+            InstantMs(now),
+            Some(RawInput::PointerWheel {
+                pos: mid,
+                delta: Point::new(0, 180 - prev_offset),
+            }),
+            true,
+        )
+        .unwrap();
+    assert_eq!(app_180.engine().model().list.offset, 180);
+    let rows_after_wheel = materialized_rows(&app_180);
+    assert_eq!(rows_after_wheel, vec![4, 5, 6, 7, 8, 9, 10]);
+}

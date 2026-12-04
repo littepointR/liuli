@@ -391,6 +391,50 @@ pub fn caret_hit_with_padding(
     measurer.hit_byte_index(text, target_x, spec)
 }
 
+/// Visible and overscan row window computed by [`compute_virtual_range`].
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub struct VirtualRange {
+    pub first: u32,
+    pub end: u32,
+    pub before_px: u32,
+    pub after_px: u32,
+    pub clamped_offset: i32,
+}
+
+/// Compute the materialized row window `[first, end)` and top/bottom spacer heights for a
+/// fixed-row-height virtualized scroll container.
+pub fn compute_virtual_range(
+    count: u32,
+    row_height: u32,
+    offset: i32,
+    viewport_height: u32,
+    overscan: u32,
+) -> Result<VirtualRange, crate::capacity::BuildError> {
+    if row_height == 0 {
+        return Err(crate::capacity::BuildError::InvalidRange);
+    }
+    let extent = count
+        .checked_mul(row_height)
+        .filter(|v| *v <= i32::MAX as u32)
+        .ok_or(crate::capacity::BuildError::InvalidRange)?;
+    let y = (offset.max(0) as u32).min(extent.saturating_sub(viewport_height));
+    let first = (y / row_height).saturating_sub(overscan);
+    let end = y
+        .saturating_add(viewport_height)
+        .div_ceil(row_height)
+        .saturating_add(overscan)
+        .min(count);
+    let before_px = first * row_height;
+    let after_px = (count - end) * row_height;
+    Ok(VirtualRange {
+        first,
+        end,
+        before_px,
+        after_px,
+        clamped_offset: y as i32,
+    })
+}
+
 pub fn layout_tree<M: TextMeasurer>(
     tree: &mut RetainedTree,
     screen: Rect,

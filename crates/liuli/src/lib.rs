@@ -92,7 +92,8 @@ pub mod prelude {
         map_linear_x_value,
     };
     pub use liuli_core::layout::{
-        TextMeasureSpec, caret_hit_with_padding, ensure_caret_visible_scroll, intrinsic_text_height,
+        TextMeasureSpec, VirtualRange, caret_hit_with_padding, compute_virtual_range,
+        ensure_caret_visible_scroll, intrinsic_text_height,
     };
     pub use liuli_core::paint::{
         GRADIENT_DIAGONAL, GRADIENT_HORIZONTAL, GRADIENT_VERTICAL, INVERT_ALPHA, PaintOverride,
