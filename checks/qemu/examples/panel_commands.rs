@@ -1,19 +1,13 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
-// Reuse the same output transport as the application replay firmware.
-#[allow(dead_code)]
-#[path = "../src/io.rs"]
-mod io;
-#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
-#[path = "../src/riscv.rs"]
-mod riscv;
 use liuli::core::dither::DitherMode;
 use liuli::prelude::{DisplaySink, Rect, Rotation};
 use liuli::render::{
     ByteWindowBus, ByteWindowSink, DisplayCmdBus, EpdRefreshMode, Gc9a01, Ili9341, Ili9488,
     PanelConfig, Rm67162, Sh1106, Ssd1306, Ssd1680, St7565, St7789,
 };
+use liuli_qemu_bsp::io;
 
 struct TraceBus<'a>(&'a mut io::Output);
 
@@ -119,4 +113,13 @@ fn main() {
 fn main() -> ! {
     run();
     io::exit(0)
+}
+
+#[cfg(all(
+    target_os = "none",
+    any(target_arch = "riscv32", target_arch = "riscv64")
+))]
+#[unsafe(no_mangle)]
+extern "C" fn liuli_qemu_main() {
+    run();
 }

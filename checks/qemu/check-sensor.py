@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from support import DEMOS, FIRMWARE_BOARDS, ROOT, TOOLS, build, fixtures, run_demo
+from support import DEMOS, FIRMWARE_BOARDS, ROOT, build, default_trace, fixtures, run_demo
 
 
 def main():
@@ -19,7 +19,7 @@ def main():
     profile = FIRMWARE_BOARDS[args.board]
     app, _, plan = DEMOS["terminal"]
     binaries = build(app, "shield", plan, ROOT / "target/qemu/cargo/shield", args.offline, args.board)
-    trace = TOOLS / "traces/terminal.trace"
+    trace = default_trace("terminal")
     reports = []
     for temp, brightness in [(23500, 75), (-5500, 10)]:
         with TemporaryDirectory() as tmp:

@@ -303,7 +303,7 @@ fn build_menu(
         },
         val,
     );
-    with_menu(zh, val, model.menu_inverse, |menu| {
+    with_menu::<{ u16::MAX }, 16, _>(zh, val, model.menu_inverse, |menu| {
         PAGE.mount(ui, &values, menu, &model.menu.state, t)
     })?;
     if liuli_menu_demo::level_changes_only_header(&model.menu.state) {

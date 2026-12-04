@@ -734,6 +734,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "liuli-fk743-hal"
+version = "1.0.0"
+dependencies = [
+ "liuli",
+]
+
+[[package]]
 name = "liuli-fk743m2"
 version = "1.0.0"
 dependencies = [
@@ -746,7 +753,9 @@ dependencies = [
  "linked_list_allocator",
  "liuli",
  "liuli-core",
+ "liuli-fk743-hal",
  "liuli-lvgl-widgets",
+ "liuli-panel-trace",
  "liuli-sim",
  "liuli-widget-demo",
 ]
@@ -765,6 +774,13 @@ version = "1.0.0"
 dependencies = [
  "liuli",
  "liuli-widgets",
+]
+
+[[package]]
+name = "liuli-panel-trace"
+version = "1.0.0"
+dependencies = [
+ "liuli-core",
 ]
 
 [[package]]

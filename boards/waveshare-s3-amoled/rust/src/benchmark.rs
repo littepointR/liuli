@@ -49,9 +49,20 @@ pub(super) fn run(
     e.send(Msg::Back, time()).map_err(|_| ())?;
     e.send(Msg::Back, time()).map_err(|_| ())?;
     present(e, target, scratch, glyphs)?;
+    let list = e
+        .active_tree()
+        .node_by_key(liuli_alarms::LIST)
+        .ok_or(())?
+        .visible_rect;
+    if list.w == 0 || list.h == 0 {
+        return Err(());
+    }
+    let drag_x = list.x + (list.w as i32) / 2;
+    let drag_start = Point::new(drag_x, list.y + (list.h as i32 * 4) / 5);
+    let drag_end = Point::new(drag_x, list.y + (list.h as i32) / 10);
     for i in 0..32 {
         let id = PointerId(0);
-        for (pos, down) in [(Point::new(100, 430), true), (Point::new(100, 78), false)] {
+        for (pos, down) in [(drag_start, true), (drag_end, false)] {
             let input = if down {
                 RawInput::PointerDown { id, pos }
             } else {
@@ -70,14 +81,8 @@ pub(super) fn run(
                 }
             }
         }
-        e.handle_input(
-            RawInput::PointerUp {
-                id,
-                pos: Point::new(100, 78),
-            },
-            time(),
-        )
-        .map_err(|_| ())?;
+        e.handle_input(RawInput::PointerUp { id, pos: drag_end }, time())
+            .map_err(|_| ())?;
     }
     complex_text(target)?;
     #[cfg(feature = "sleep-benchmark")]

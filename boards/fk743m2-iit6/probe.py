@@ -210,12 +210,21 @@ def showcase_trace(commander, uid, trace, reference, page, label, observe=None, 
         link.close()
 
 
-def demo_replays():
-    root = Path(__file__).resolve().parents[2]
-    demo = root / "apps/widget-demo"
-    if not demo.is_dir():
-        demo = root / "liuli-widget-demo"
-    return demo / "replays"
+def demo_replays(replays_dir=None):
+    if replays_dir is not None:
+        return Path(replays_dir)
+    import json
+    import subprocess
+    board_manifest = Path(__file__).resolve().parent / "Cargo.toml"
+    meta = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--format-version=1", "--offline", "--manifest-path", str(board_manifest)],
+        text=True,
+    ))
+    for pkg in meta["packages"]:
+        if pkg["name"] == "liuli-widget-demo":
+            rel = pkg.get("metadata", {}).get("liuli", {}).get("replays-dir", "replays")
+            return Path(pkg["manifest_path"]).parent / rel
+    raise RuntimeError("liuli-widget-demo not found in cargo metadata")
 
 
 def startup_focus(commander, uid, demo):
@@ -399,3 +408,95 @@ def touch_wakeup(commander, uid, elf):
         if verified:
             link.reset(halt=False)
         link.close()
+
+
+def read_verified(link, address, size):
+    if size % 4:
+        raise ValueError("unaligned debug payload")
+    result = bytearray()
+    for offset in range(0, size, 1024):
+        words = min(1024, size - offset) // 4
+        for attempt in range(4):
+            a = link.memory_read32(address + offset, words)
+            if len(a) == words and a == link.memory_read32(address + offset, words):
+                result.extend(struct.pack(f"<{words}I", *a))
+                break
+        else:
+            raise ValueError(f"unstable SWD read at {address + offset:#x}")
+    return bytes(result)
+
+
+def wait_abc(link, seq):
+    until = time.monotonic() + 12
+    s = []
+    while time.monotonic() < until:
+        s = link.memory_read32(0x24000000, 16)
+        if s[0] & 0xffff0000 == 0xbad00000 or s[1] & 0xffff0000 == 0xbad00000:
+            raise RuntimeError(f"firmware fault {s}")
+        if s[0] == 0x41424331 and s[9] == seq:
+            return s
+        time.sleep(.012)
+    raise TimeoutError(f"replay {seq} did not finish: {s}")
+
+
+def capture_abc(commander, uid, directory, tag, runs, low, top, length):
+    link = new_link(commander)
+    try:
+        attach(commander, link, uid)
+        link.reset(halt=True)
+        # .report is NOLOAD, shared with previously installed applications.
+        link.memory_write32(0x24000000, [0] * 16)
+        link.restart()
+        s = wait_abc(link, 0)
+        if s[5] != length:
+            raise ValueError(f"sample ABI differs: {s}")
+        seq = 0
+        for scale in range(3):
+            for rep in range(1 + runs):
+                seq += 1
+                link.memory_write32(0x24000008, [scale, int(rep == 0)])
+                link.memory_write32(0x24000004, [seq])
+                s = wait_abc(link, seq)
+                if s[1:4] != [seq, scale, int(rep == 0)] or s[5] != length or s[7] > 8 * 1024 * 1024:
+                    raise ValueError(f"invalid replay header: {s}")
+                data = read_verified(link, s[4], s[5])
+                (directory / f"{tag}-{scale}-{rep}.rows").write_bytes(data)
+                if rep == 0:
+                    if s[7] == 0:
+                        raise ValueError("empty capture")
+                    img = read_verified(link, s[6], s[7])
+                    (directory / f"{tag}-{scale}.img").write_bytes(img)
+                    print(f"scale={scale} acknowledged={seq} snapshot={len(img)} bytes", flush=True)
+            print(f"scale={scale} acknowledged={seq} runs={runs}", flush=True)
+        stack = read_verified(link, low, top - low)
+        (directory / f"{tag}-stack.bin").write_bytes(stack)
+    finally:
+        link.close()
+
+
+def main():
+    import argparse
+    import shutil
+    from jlink import Commander
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    abc = subparsers.add_parser("capture-abc", help="capture A/B/C benchmark rows, snapshots and stack")
+    abc.add_argument("--dir", type=Path, required=True)
+    abc.add_argument("--tag", required=True)
+    abc.add_argument("--runs", type=int, required=True)
+    abc.add_argument("--low", type=int, required=True)
+    abc.add_argument("--top", type=int, required=True)
+    abc.add_argument("--length", type=int, required=True)
+    abc.add_argument("--serial", required=True)
+    abc.add_argument("--speed", type=int, default=4000)
+    abc.add_argument("--jlink", default=shutil.which("JLinkExe") or shutil.which("JLink") or "JLink.exe")
+    args = parser.parse_args()
+    if args.command == "capture-abc":
+        commander = Commander(args.jlink, args.speed, args.dir)
+        uid = commander.identify(args.serial)
+        capture_abc(commander, uid, args.dir, args.tag, args.runs, args.low, args.top, args.length)
+
+
+if __name__ == "__main__":
+    main()

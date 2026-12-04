@@ -44,6 +44,10 @@ def stage_qemu_boards(stage):
     manifest = checks / "Cargo.toml"
     contents = re.sub(r'path = "\.\./\.\./(?:crates|apps)/[^"]+"', f'version = "={VERSION}"', manifest.read_text())
     manifest.write_text(contents)
+    bsp = stage / "boards/qemu-bsp"
+    shutil.copytree(boards / "qemu-bsp", bsp, ignore=ignore)
+    bsp_manifest = bsp / "Cargo.toml"
+    bsp_manifest.write_text(bsp_manifest.read_text().replace('path = "../../crates/liuli", ', ""))
     for manifest in sorted(boards.glob("*/board.toml")):
         if tomllib.loads(manifest.read_text(encoding="utf8")).get("simulator") == "qemu":
             shutil.copytree(manifest.parent, stage / "boards" / manifest.parent.name, ignore=ignore)
@@ -97,15 +101,10 @@ def bundle_probe_wheels(board, fetch):
     subprocess.run([*pip, "--no-index", "--find-links", str(cache), "--dest", str(board / "wheels")], check=True)
 
 
-def check_panel_traces(stage, scratch, env):
-    consumer = scratch / "panel-trace-tests"
-    consumer.mkdir()
-    source = json.dumps((stage / "boards/panel_trace.rs").as_posix())
-    (consumer / "Cargo.toml").write_text(
-        '[workspace]\n[package]\nname="panel-trace-tests"\nversion="0.1.0"\nedition="2024"\n'
-        f'[lib]\npath={source}\n[dependencies]\nliuli-core="={VERSION}"\n'
-    )
-    cargo("test", "--manifest-path", str(consumer / "Cargo.toml"), "--offline", "--lib", cwd=stage, env=env)
+def check_panel_traces(stage, env):
+    panel_trace = stage / "boards/panel-trace"
+    cargo("generate-lockfile", "--offline", cwd=panel_trace, env=env)
+    cargo("test", "--manifest-path", str(panel_trace / "Cargo.toml"), "--offline", "--lib", cwd=stage, env=env)
 
 
 def prepare_sdk_markdown(stage):
@@ -263,14 +262,19 @@ def package(output, fetch=False, previous=None):
         config.mkdir()
         (config / "config.toml").write_text('[source.crates-io]\nreplace-with="sdk"\n[source.sdk]\ndirectory="vendor"\n')
         app = stage / "device-ui"
-        shutil.copytree(ROOT / "templates/device-ui", app, ignore=shutil.ignore_patterns("target"))
-        shutil.copytree(ROOT / "apps/alarms/assets", app / "assets")
+        shutil.copytree(ROOT / "templates/device-ui", app, ignore=shutil.ignore_patterns("target", "Cargo.lock"))
+        app_manifest = app / "Cargo.toml"
+        app_manifest.write_text(
+            re.sub(r'\s*path\s*=\s*"\.\./\.\./(?:crates|host)/[^"]+",?', "", app_manifest.read_text())
+        )
+        shutil.copytree(ROOT / "apps/alarms/assets", app / "assets", dirs_exist_ok=True)
         shutil.copytree(ROOT / "docs", stage / "docs")
         shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
         shutil.copyfile(ROOT / "templates/sdk/README.md", stage / "README.md")
         shutil.copyfile(ROOT / "checks/package-firmware.py", stage / "package-firmware.py")
         (stage/"tools").mkdir()
         shutil.copyfile(vendor / f"liuli-web-{VERSION}" / "canvas.mjs", stage / "tools/liuli-web.mjs")
+        shutil.copyfile(vendor / f"liuli-web-{VERSION}" / "liuli-web.js", stage / "tools/liuli-web.js")
         web_app = stage / "web-alarms"
         shutil.copytree(ROOT / "checks/web-host/consumer", web_app, ignore=shutil.ignore_patterns("target"))
         for script in (
@@ -283,23 +287,25 @@ def package(output, fetch=False, previous=None):
         ):
             shutil.copyfile(ROOT/"tools"/script, stage/"tools"/script)
         nucleo = stage_nucleo_board(stage)
-        shutil.copyfile(ROOT / "boards/panel_trace.rs", stage / "boards/panel_trace.rs")
+        panel_trace = stage / "boards/panel-trace"
+        shutil.copytree(ROOT / "boards/panel-trace", panel_trace,
+                        ignore=shutil.ignore_patterns("target", "__pycache__", "Cargo.lock"))
+        pt_manifest = panel_trace / "Cargo.toml"
+        pt_manifest.write_text(pt_manifest.read_text().replace('path = "../../crates/core", ', ""))
         fk743 = stage / "boards/fk743m2-iit6"
         shutil.copytree(ROOT / "boards/fk743m2-iit6", fk743,
                         ignore=shutil.ignore_patterns("target", "__pycache__"))
-        fk_tool = fk743 / "build.py"
-        fk_tool.write_text(fk_tool.read_text().replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         bundle_probe_wheels(fk743, fetch)
         fk_manifest = fk743 / "Cargo.toml"
         contents = fk_manifest.read_text()
         for path in ("../../crates/core", "../../crates/liuli", "../../apps/widget-demo", "../../apps/lvgl-widgets", "../../host/sim"):
             contents = contents.replace(f'path = "{path}", ', "")
         fk_manifest.write_text(contents)
+        hal_manifest = fk743 / "hal/Cargo.toml"
+        hal_manifest.write_text(hal_manifest.read_text().replace('path = "../../../crates/liuli", ', ""))
         (fk743 / "Cargo.lock").unlink()
         board = stage / "boards/waveshare-s3-amoled"
         shutil.copytree(ROOT / "boards/waveshare-s3-amoled", board, ignore=shutil.ignore_patterns("target", "build", "sdkconfig"))
-        board_tool = board / "build.py"
-        board_tool.write_text(board_tool.read_text().replace("apps/alarms/Cargo.toml", "liuli-alarms/Cargo.toml").replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         manifest = board / "rust/Cargo.toml"
         text = manifest.read_text()
         for path in ("../../../crates/core", "../../../crates/liuli", "../../../apps/alarms", "../../../host/sim"):
@@ -310,11 +316,11 @@ def package(output, fetch=False, previous=None):
         # The BSP lock in the checkout describes workspace path dependencies.
         (board / "rust/Cargo.lock").unlink()
         # The starter links the same application crate used by its desktop preview.
-        shutil.copyfile(stage / "boards/panel_trace.rs", app / "panel_trace.rs")
+        shutil.copytree(panel_trace, app / "panel-trace")
         starter_board = app / "board"
         shutil.copytree(board, starter_board)
         starter_tool = starter_board / "build.py"
-        starter_tool.write_text(starter_tool.read_text().replace('BOARD.parents[1] / "liuli-alarms/Cargo.toml"', 'BOARD.parent / "Cargo.toml"').replace('("basic", "enhanced", "benchmark", "sleep-benchmark", "widget-demo")','("basic", "enhanced")'))
+        starter_tool.write_text(starter_tool.read_text().replace('("basic", "enhanced", "benchmark", "sleep-benchmark", "widget-demo")','("basic", "enhanced")'))
         starter_manifest = starter_board / "rust/Cargo.toml"
         starter_manifest.write_text(starter_manifest.read_text().replace(f'liuli-alarms={{version="={VERSION}"}}', 'device-ui={path="../.."}'))
         (starter_board / "rust/src/application.rs").write_text(
@@ -344,7 +350,7 @@ def package(output, fetch=False, previous=None):
         check_sdk_readme(stage, env)
         if previous:
             check_previous_consumer(previous, stage, env)
-        check_panel_traces(stage, Path(scratch), env)
+        check_panel_traces(stage, env)
         engine_tests = Path(scratch) / "engine-consumer"
         shutil.copytree(vendor / f"liuli-{VERSION}", engine_tests)
         cargo("test", "--release", "--offline", "--manifest-path", str(engine_tests / "Cargo.toml"),
@@ -428,7 +434,7 @@ def package(output, fetch=False, previous=None):
                 image = (Path(cross)/"build/lvgl-widgets.bin").read_bytes()
                 (firmware/"lvgl-widgets-basic.bin").write_bytes(image)
                 digests.append(f"{hashlib.sha256(image).hexdigest()}  lvgl-widgets-basic.bin")
-                subprocess.run([sys.executable, str(fk743/"st/compile.py"), cross, "--writer"], check=True)
+                subprocess.run([sys.executable, str(fk743/"hal/st/compile.py"), cross, "--writer"], check=True)
                 helper = (Path(cross)/"flash-writer.bin").read_bytes()
                 (firmware/"flash-writer.bin").write_bytes(helper)
                 digests.append(f"{hashlib.sha256(helper).hexdigest()}  flash-writer.bin")

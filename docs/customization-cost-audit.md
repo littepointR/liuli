@@ -47,7 +47,7 @@ Thumb Cortex-M4F，`thumbv7em-none-eabihf`，Rust 1.100.0，release，`opt-level
 | 同一分配器加 layers | 239,536 | 67,688 | 5,124 | .bss 含探针自己的 4,096 B 堆和 4 B 游标 |
 | 同一分配器加 enhanced | 248,664 | 67,688 | 5,124 | 未声明图层、复杂文本和双指手势 |
 
-Flash 以有内容的 Flash `PT_LOAD` 物理地址末端计算，包含 .data 的装载副本与段间对齐。探针沿用参考脚本的段布局。为取得所有对照，仅在探针脚本将 Flash 地址空间扩为 512 KiB，并放开 .data 上限。项目正式 Demo 原脚本复核通过，Flash **193,912 B**、静态 RAM **77,672 B**，其中 `LIULI_STORAGE` 为 **67,432 B**。旧版预算文档的历史数字有版本标注，不能当作本轮最小基线。[官方 ELF 审计](../checks/audit-firmware.ps1) · [历史预算](memory-budget.md)
+Flash 以有内容的 Flash `PT_LOAD` 物理地址末端计算，包含 .data 的装载副本与段间对齐。探针沿用参考脚本的段布局。为取得所有对照，仅在探针脚本将 Flash 地址空间扩为 512 KiB，并放开 .data 上限。项目正式 Demo 原脚本复核通过，Flash **193,912 B**、静态 RAM **77,672 B**，其中 `LIULI_STORAGE` 为 **67,432 B**。旧版预算文档的历史数字有版本标注，不能当作本轮最小基线。[官方 ELF 审计](../checks/firmware/audit-firmware.ps1) · [历史预算](memory-budget.md)
 
 ## 重构清单
 
@@ -73,7 +73,7 @@ P0 直接影响最小固件、生产运行或附加功能的隔离。P1 涉及�
 - [命令与内置绘制](../crates/core/src/paint.rs)、[部件存储](../crates/core/src/part_style.rs)、[光栅回放](../crates/render/src/raster.rs)、[自定义布局](../crates/core/src/layout.rs)
 - [引擎调度](../crates/liuli/src/engine.rs)、[滚动扫描](../crates/liuli/src/scroll.rs)、[时间策略](../crates/core/src/time.rs)、[命中与焦点](../crates/core/src/focus.rs)、[顶层特性](../crates/liuli/Cargo.toml)、[增强依赖](../crates/enhanced/Cargo.toml)
 - [字体描述符](../crates/text/src/font.rs)、[外部字库缓存](../crates/text/src/cache.rs)、[输入法](../crates/widgets/src/ime.rs)、[表格](../crates/widgets/src/data.rs)、[控件绘制](../crates/widgets/src/inputs.rs)
-- [H743 主循环](../boards/fk743m2-iit6/src/main.rs)、[截图窗口](../boards/fk743m2-iit6/src/display.rs)、[外部堆](../boards/fk743m2-iit6/src/heap.rs)、[S3 主循环](../boards/waveshare-s3-amoled/rust/src/lib.rs)、[S3 计时与日志](../boards/waveshare-s3-amoled/main/board.c)
+- [H743 主循环](../boards/fk743m2-iit6/src/main.rs)、[截图窗口](../boards/fk743m2-iit6/hal/src/display.rs)、[外部堆](../boards/fk743m2-iit6/src/heap.rs)、[S3 主循环](../boards/waveshare-s3-amoled/rust/src/lib.rs)、[S3 计时与日志](../boards/waveshare-s3-amoled/main/board.c)
 
 ## 空闲、栈与已经有效的裁剪
 

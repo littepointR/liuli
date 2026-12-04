@@ -2143,9 +2143,12 @@ impl App for ShowcaseApp {
         if model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::Menu {
             let val = model.level.clamp(0, 100) as u8;
             let theme = menu_theme(model.theme(), model.menu_inverse);
-            liuli_menu_demo::with_menu(model.is_zh(), val, model.menu_inverse, |m| {
-                model.menu.resolve_layout(&m, theme, layout)
-            })
+            liuli_menu_demo::with_menu::<{ u16::MAX }, 16, _>(
+                model.is_zh(),
+                val,
+                model.menu_inverse,
+                |m| model.menu.resolve_layout(&m, theme, layout),
+            )
         } else {
             false
         }
@@ -2161,9 +2164,12 @@ impl App for ShowcaseApp {
         }
         if model.tab == ShowcaseTab::Views && model.view_sub == ViewSub::Menu {
             let val = model.level.clamp(0, 100) as u8;
-            return liuli_menu_demo::with_menu(model.is_zh(), val, model.menu_inverse, |m| {
-                model.menu.local_back(&m, focus).map(ShowcaseMsg::Action)
-            });
+            return liuli_menu_demo::with_menu::<{ u16::MAX }, 16, _>(
+                model.is_zh(),
+                val,
+                model.menu_inverse,
+                |m| model.menu.local_back(&m, focus).map(ShowcaseMsg::Action),
+            );
         }
         None
     }
@@ -2464,9 +2470,12 @@ impl App for ShowcaseApp {
                 }
                 ShowcaseMsg::MenuOffset(key, y) => {
                     let val = model.level.clamp(0, 100) as u8;
-                    liuli_menu_demo::with_menu(model.is_zh(), val, model.menu_inverse, |m| {
-                        model.menu.on_scroll(&m, key, y)
-                    })
+                    liuli_menu_demo::with_menu::<{ u16::MAX }, 16, _>(
+                        model.is_zh(),
+                        val,
+                        model.menu_inverse,
+                        |m| model.menu.on_scroll(&m, key, y),
+                    )
                 }
                 ShowcaseMsg::EditorText(changed) | ShowcaseMsg::ImeText(changed) => {
                     if changed {
@@ -3013,7 +3022,7 @@ impl App for ShowcaseApp {
                                 ViewSub::Menu => {
                                     let val = model.level.clamp(0, 100) as u8;
                                     let t = menu_theme(model.theme(), model.menu_inverse);
-                                    let res = liuli_menu_demo::with_menu(
+                                    let res = liuli_menu_demo::with_menu::<{ u16::MAX }, 16, _>(
                                         model.is_zh(),
                                         val,
                                         model.menu_inverse,

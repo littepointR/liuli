@@ -3,7 +3,7 @@
 use liuli::component::{Component, Either, bind, container, leaf, text_leaf};
 use liuli::prelude::*;
 use liuli_widgets::{DialogKeys, DialogOutcome, Navigator, Theme, VirtualRows};
-const LIST: Key = Key(10);
+pub const LIST: Key = Key(10);
 const METER: Key = Key(20);
 const CONFIRM_KEYS: DialogKeys = DialogKeys::new([Key(30), Key(31), Key(32), Key(33)]);
 const FIRST: u32 = 100;
@@ -35,7 +35,7 @@ impl Model {
             draft: 50,
             offset: 0,
             focus: None,
-            viewport: height.saturating_sub(32),
+            viewport: viewport_for(height),
             confirm: false,
             light: false,
         }
@@ -54,8 +54,10 @@ pub enum Msg {
 }
 /// Select a viewport bound when building an automatically sized firmware.
 pub struct AlarmApp<const MAX_VIEWPORT: u16>;
-/// Maximum list viewport on the official 240 × 536 product.
-pub const LIST_VIEWPORT: u16 = 536 - 32;
+/// Maximum list viewport height for a panel of `height` pixels.
+pub const fn viewport_for(height: u16) -> u16 {
+    height.saturating_sub(32)
+}
 
 /// Body font used by the alarm application on firmware and preview hosts.
 pub const BODY_FONT: Lf4Font<'static> =

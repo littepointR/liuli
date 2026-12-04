@@ -1,5 +1,4 @@
 """Build private instrumented copies of the documentation WASM and replay the public ABI."""
-import importlib.util
 import os
 import re
 import shutil
@@ -8,18 +7,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "apps/manual-demo"
 WORK = Path(os.environ.get("LIULI_DOC_REPLAY_WORK", ROOT / "target/demo-migration-docs"))
 
 
 def build(mode):
-    spec = importlib.util.spec_from_file_location("doc_demos", ROOT / "tools/build-wasm-demos.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.WORK_DIR = WORK / mode
-    module.TARGET_DIR = WORK / "build"
-    module.OUT_JS = WORK / (mode + ".js")
+    fixture = WORK / mode
+    target_dir = WORK / "build"
+    out_js = WORK / (mode + ".js")
     # Instrument a private copy of the documentation application.
-    source = (module.APP / "src/lib.rs").read_text()
+    source = (APP / "src/lib.rs").read_text()
     marker = "fn doc_view(m: &DocModel) -> impl Scene {"
     declaration = "const OUTPUT_VIEW:"
     assert source.count(marker) == source.count(declaration) == 1
@@ -44,18 +41,26 @@ pub extern "C" fn doc_views() -> u32 { VIEWS.load(core::sync::atomic::Ordering::
         # Use App's default OUTPUT_VIEW and the same product view as the routed build.
         source = source.replace(declaration, "fn view(m: &DocModel) -> impl Scene { doc_view(m) }\n"
                                 "    #[cfg(any())]\n    " + declaration)
-    sys.argv = [sys.argv[0]]
-    fixture = module.WORK_DIR
     (fixture / "src").mkdir(parents=True, exist_ok=True)
     (fixture / "src/lib.rs").write_text(source)
-    shutil.copytree(module.APP / "assets", fixture / "assets", dirs_exist_ok=True)
-    manifest = (module.APP / "Cargo.toml").read_text()
-    manifest = re.sub(r'path = "([^"]+)"', lambda m: f'path = "{(module.APP / m[1]).resolve().as_posix()}"', manifest)
+    shutil.copytree(APP / "assets", fixture / "assets", dirs_exist_ok=True)
+    manifest = (APP / "Cargo.toml").read_text()
+    manifest = re.sub(r'path = "([^"]+)"', lambda m: f'path = "{(APP / m[1]).resolve().as_posix()}"', manifest)
     (fixture / "Cargo.toml").write_text(manifest)
-    shutil.copy2(module.APP / "Cargo.lock", fixture / "Cargo.lock")
-    if module.main(fixture) != 0:
-        raise SystemExit(1)
-    shutil.copyfile(module.TARGET_DIR / "wasm32-unknown-unknown/release/liuli_wasm_demos.wasm", WORK / (mode + ".wasm"))
+    shutil.copy2(APP / "Cargo.lock", fixture / "Cargo.lock")
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools/build-wasm-demos.py"),
+            "--work-dir", str(fixture),
+            "--target-dir", str(target_dir),
+            "--out-js", str(out_js),
+            "--app", str(fixture),
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    shutil.copyfile(target_dir / "wasm32-unknown-unknown/release/liuli_wasm_demos.wasm", WORK / (mode + ".wasm"))
 
 
 if __name__ == "__main__":

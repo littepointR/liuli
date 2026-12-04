@@ -21,7 +21,7 @@
 - `host/sim` & `host/web`: Generic deterministic `AppSession`, host `MemoryScreen`, fullscreen reference renderer, `replay-reference` (`compare_rebuilt_trace`), P6 PPM & RGB8 PNG codecs, `liuli-image` L565 v1/v2 asset packer (`--v2 --rle --alpha4 --mask-a4 --indexed4 --indexed8 --chroma-key`), native `DesktopWindow` (`DisplayFilter`, F1–F12 tools), trace playback, `PreviewServer` HTTP preview (16-frame PNG ring, Damage/Band overlay canvas, `FrameProfile` 64-frame telemetry ring at `GET /api/profile`, `FileWatcher` + `PreviewServer::watch_path` at `GET /api/watch`, and interactive performance HUD in `preview.html`), plus `host/web` (`liuli-web`) WASM canvas runtime.
 - `templates/` & `boards/`: Starter `templates/device-ui` + `templates/sdk/README.md`, real hardware BSPs (`fk743m2-iit6`, `waveshare-s3-amoled`, `nucleo-u545re-q` + `panel/`), and 29 simulated boards, each with its own `boards/<board-id>/board.toml` and board-specific firmware or wiring.
 - `tools/qemu/` launches board replays and the interactive display. `checks/qemu/` contains the comparison firmware, cross-board matrix and acceptance checks.
-- `checks/firmware` & `checks/*.ps1`: Bare-metal `thumbv7em-none-eabihf` verification firmware (`AuditSink`), offline `audit-locks.ps1`, `audit-firmware.ps1`, `audit-stack.ps1`, plus `checks/cost-probe`, `checks/lvgl-reference`, and `checks/scoped-updates` verification suites.
+- `checks/firmware` & `checks/*.ps1`: Bare-metal `thumbv7em-none-eabihf` verification firmware (`AuditSink`), `checks/firmware/audit-firmware.ps1`, offline `audit-locks.ps1`, `audit-stack.ps1`, plus `checks/cost-probe`, `checks/lvgl-reference`, and `checks/scoped-updates` verification suites.
 
 ## Transaction & Rendering Pipeline
 

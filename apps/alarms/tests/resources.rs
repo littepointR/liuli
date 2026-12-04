@@ -57,7 +57,7 @@ fn font_io_failure_preserves_damage_for_retry() {
     use liuli::prelude::*;
     use liuli::render::sync::FrameError;
     use liuli::text::{FontProvider, GlyphEncoding, GlyphMetrics, ResolvedGlyph};
-    use liuli_alarms::{AlarmApp, LIST_VIEWPORT, Model};
+    use liuli_alarms::{AlarmApp, Model};
     use liuli_sim::screen::{MemoryScreen, render_reference_fullscreen};
     struct FailsAfter<'a, 'f>(&'a FontSet<'f>, Cell<usize>);
     impl FontProvider for FailsAfter<'_, '_> {
@@ -109,7 +109,7 @@ fn font_io_failure_preserves_damage_for_retry() {
     }
     let mut storage = Storage::new();
     let font = Lf4Font::from_bytes(FONT).unwrap();
-    let mut app = Engine::<AlarmApp<LIST_VIEWPORT>>::new_in_place(
+    let mut app = Engine::<AlarmApp<{ liuli_alarms::viewport_for(536) }>>::new_in_place(
         &mut storage,
         Model::new(536),
         font,

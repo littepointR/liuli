@@ -24,13 +24,43 @@ writer = '--writer' in sys.argv
 flash_sources = [source / 'src' / name for name in ('stm32h7xx_hal_flash.c', 'stm32h7xx_hal_flash_ex.c')]
 sources = [st / 'flash_writer.c', *flash_sources] if writer else [
     *sorted(set((source / 'src').glob('*.c')) - set(flash_sources)), st / 'board.c']
+def write_archive(path, objects):
+    longnames = bytearray()
+    members = []
+    for obj in objects:
+        obj_path = Path(obj)
+        data = obj_path.read_bytes()
+        entry = obj_path.name + "/"
+        if len(entry) > 16:
+            offset = len(longnames)
+            longnames.extend(entry.encode("ascii") + b"\n")
+            name_field = f"/{offset}"
+        else:
+            name_field = entry
+        members.append((name_field, data))
+    buf = bytearray(b"!<arch>\n")
+    if longnames:
+        hdr = f"{'//':<16}{'0':<12}{'0':<6}{'0':<6}{'0':<8}{len(longnames):<10}`\n".encode("ascii")
+        buf.extend(hdr)
+        buf.extend(longnames)
+        if len(longnames) % 2:
+            buf.extend(b"\n")
+    for name_field, data in members:
+        hdr = f"{name_field:<16}{'0':<12}{'0':<6}{'0':<6}{'100644':<8}{len(data):<10}`\n".encode("ascii")
+        buf.extend(hdr)
+        buf.extend(data)
+        if len(data) % 2:
+            buf.extend(b"\n")
+    path.write_bytes(buf)
+
+
 objects = []
 for file in sources:
     obj = out / (file.stem + '.o')
     subprocess.run([*args, '-c', str(file), '-o', str(obj)], check=True)
     objects.append(str(obj))
-    if not writer:
-        print(f'cargo:rustc-link-arg={obj}')
+if not writer:
+    write_archive(out / 'libfk743_st.a', objects)
 if writer:
     # The RAM image contains its own vectors; both the host and the target validate its bounds.
     sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())

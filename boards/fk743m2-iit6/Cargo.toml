@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+members = ["hal"]
 
 [package]
 name = "liuli-fk743m2"
@@ -12,20 +13,21 @@ build = "build.rs"
 [features]
 layer-budget = ["enhanced", "liuli/layer-pool"]
 layer-blocks = ["layer-budget"]
-software-accel = []
-required-accel = []
-diagnostics = ["cortex-m-rt?/paint-stack"]
-frame-profile = ["diagnostics", "liuli/raster-profile"]
-frame-replay = ["dep:liuli-core", "frame-profile"]
-touch-irq = []
+software-accel = ["liuli-fk743-hal/software-accel"]
+required-accel = ["liuli-fk743-hal/required-accel"]
+diagnostics = ["cortex-m-rt?/paint-stack", "liuli-fk743-hal/diagnostics"]
+frame-profile = ["diagnostics", "liuli/raster-profile", "liuli-fk743-hal/frame-profile"]
+frame-replay = ["dep:liuli-core", "dep:liuli-panel-trace", "frame-profile"]
+touch-irq = ["liuli-fk743-hal/touch-irq"]
 default = ["st-hal", "enhanced", "showcase"]
-st-hal = []
-embassy = ["dep:embassy-stm32", "dep:embassy-executor", "dep:embassy-time", "dep:cortex-m-rt"]
-enhanced = ["liuli/scroll-copy", "liuli/enhanced", "liuli-widget-demo/enhanced", "dep:linked_list_allocator"]
+st-hal = ["liuli-fk743-hal/st-hal"]
+embassy = ["dep:embassy-stm32", "dep:embassy-executor", "dep:embassy-time", "dep:cortex-m-rt", "liuli-fk743-hal/embassy"]
+enhanced = ["liuli/scroll-copy", "liuli/enhanced", "liuli-widget-demo/enhanced", "dep:linked_list_allocator", "liuli-fk743-hal/enhanced"]
 showcase = []
 lvgl-widgets = ["dep:liuli-lvgl-widgets"]
 
 [dependencies]
+liuli-fk743-hal = { path = "hal", default-features = false }
 embassy-stm32 = { version = "=0.6.0", default-features = false, features = ["stm32h743ii", "rt", "time-driver-tim5"], optional = true }
 embassy-executor = { version = "=0.10.0", features = ["platform-cortex-m", "executor-thread"], optional = true }
 embassy-time = { version = "0.5", optional = true }
@@ -43,6 +45,7 @@ liuli-sim = { path = "../../host/sim", version = "=1.0.0", default-features = fa
 
 [build-dependencies]
 liuli-core = { path = "../../crates/core", version = "=1.0.0", optional = true }
+liuli-panel-trace = { path = "../panel-trace", optional = true }
 
 [profile.release]
 opt-level = 3

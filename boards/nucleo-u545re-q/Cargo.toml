@@ -30,7 +30,7 @@ toml = { version = "0.9", default-features = false, features = ["parse", "serde"
 
 [dependencies]
 liuli-u545-panel = { path = "panel" }
-liuli-menu-demo = { path = "../../apps/menu-demo", version = "=1.0.0" }
+liuli-menu-demo = { path = "../../apps/menu-demo", version = "=1.0.0", features = ["mono"] }
 liuli-widgets = { path = "../../crates/widgets", version = "=1.0.0", features = ["mono"] }
 liuli = { path = "../../crates/liuli", version = "=1.0.0", features = ["misc-fixed"] }
 liuli-mono-demo = { path = "../../apps/mono-demo", version = "=1.0.0", optional = true, default-features = false }

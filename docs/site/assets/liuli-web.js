@@ -1,5 +1,5 @@
-// Auto-packaged from host/web/canvas.mjs for offline file:// + HTTP use.
-(function () {
+// Classic-script IIFE bundle published alongside host/web/canvas.mjs for file:// and <script> pages.
+(function (global) {
 "use strict";
 // ES module shipped with the matching liuli-web crate. Each mount owns a Wasm instance.
 const mounted = new WeakSet();
@@ -291,9 +291,34 @@ async function mount(canvas, source, options = {}) {
       }
     };
   }
-  function step(kind = 0, value = 0, x = 0, y = 0) {
+  const buttonActions = ["next", "previous", "activate", "back"];
+  function buttonEventTime(timeMs) {
+    return timeMs === undefined ? Math.floor(now() - origin) : Math.max(0, Math.floor(timeMs - origin));
+  }
+  function encodeButtonAction(name) {
+    const idx = buttonActions.indexOf(name);
+    if (idx < 0) throw new RangeError(`unknown button action: ${name}`);
+    return idx;
+  }
+  function syncButton() {
+    if (typeof wasm?.liuli_web_button_state !== "function") return;
+    const state = wasm.liuli_web_button_state();
+    const pressedChanged = (state & 1) !== 0;
+    const pressed = (state & 2) !== 0;
+    const actionFired = (state & 4) !== 0;
+    if ((pressedChanged || actionFired) && typeof options.onButton === "function") {
+      const actionCode = actionFired ? ((state >> 4) & 0xf) : -1;
+      options.onButton({
+        pressedChanged,
+        pressed,
+        action: actionFired ? (buttonActions[actionCode] ?? null) : null,
+        actionCode,
+      });
+    }
+  }
+  function step(kind = 0, value = 0, x = 0, y = 0, timeMs = undefined) {
     if (closed) throw new Error("Canvas host disposed");
-    const ms = kind === 21 ? 0 : Math.floor(now() - origin);
+    const ms = kind === 21 ? 0 : buttonEventTime(timeMs);
     let wake;
     try {
       wake = wasm.liuli_web_event(kind, value, x, y, ms);
@@ -307,10 +332,25 @@ async function mount(canvas, source, options = {}) {
       throw error;
     }
     unschedule();
-    if (wake === -1 || canvas.ownerDocument.hidden) return;
-    const delay = wake - Math.floor(now() - origin);
-    if (delay <= 16) frame = win.requestAnimationFrame(onTick);
-    else timer = win.setTimeout(onTick, Math.min(delay, 0x7fffffff));
+    if (wake !== -1 && !canvas.ownerDocument.hidden) {
+      const delay = wake - Math.max(ms, Math.floor(now() - origin));
+      if (delay <= 16 && typeof win.requestAnimationFrame === "function") frame = win.requestAnimationFrame(onTick);
+      else timer = win.setTimeout(onTick, Math.max(0, Math.min(delay, 0x7fffffff)));
+    }
+    syncButton();
+  }
+  function applyButtonConfig(cfg) {
+    if (!cfg || typeof wasm?.liuli_web_event !== "function") return;
+    const debounce = Number.isInteger(cfg.debounce_ms) ? cfg.debounce_ms : 30;
+    const shortMax = Number.isInteger(cfg.short_max_ms) ? cfg.short_max_ms : 600;
+    const midMax = Number.isInteger(cfg.mid_max_ms) ? cfg.mid_max_ms : 2000;
+    const shortCode = encodeButtonAction(cfg.short_input ?? "next");
+    const midCode = encodeButtonAction(cfg.mid_input ?? "activate");
+    const longCode = encodeButtonAction(cfg.long_input ?? "back");
+    const route = cfg.routeToEngine === false ? 0 : 1;
+    const packed = ((shortMax & 0xffff) << 16) | (debounce & 0xffff);
+    const flags = (shortCode & 0xf) | ((midCode & 0xf) << 4) | ((longCode & 0xf) << 8) | (route << 12);
+    step(31, packed, midMax, flags);
   }
   const onTick = guarded(() => step());
   function forget(id) {
@@ -440,6 +480,7 @@ async function mount(canvas, source, options = {}) {
     canvas.style.imageRendering = "pixelated";
     origin = now();
     step(21);
+    if (options.buttonConfig) applyButtonConfig(options.buttonConfig);
     for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
       listen(canvas, name, contact);
     }
@@ -504,6 +545,15 @@ async function mount(canvas, source, options = {}) {
       holdKey(down, keyId = 0) {
         holdKey(down, keyId, "api");
       },
+      buttonConfig(cfg) {
+        applyButtonConfig(cfg);
+      },
+      buttonEdge(pressed, timeMs) {
+        step(29, pressed ? 1 : 0, 0, 0, timeMs);
+      },
+      buttonCancel(timeMs) {
+        step(30, 0, 0, 0, timeMs);
+      },
       dispose,
     };
   } catch (error) {
@@ -511,6 +561,5 @@ async function mount(canvas, source, options = {}) {
     throw error;
   }
 }
-
-window.LiuliWeb = { mount: mount };
-})();
+global.LiuliWeb = { mount: mount };
+})(typeof globalThis !== "undefined" ? globalThis : window);

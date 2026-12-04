@@ -1,5 +1,6 @@
 liuli-trace 1
 # meta size=320x240 profile=hybrid
+# qemu-expect visible dark 53
 0 shot light
 10 kind=activate
 20 kind=adjust&v=2

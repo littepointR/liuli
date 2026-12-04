@@ -44,7 +44,7 @@ Built from `checks/firmware` via `python ../../tools/build-ui.py --app ../../app
 
 ### StartupProbe Profile (`--features startup-probe`)
 
-Verified via `checks/audit-firmware.ps1 -Profile StartupProbe` to exercise `.data` LMA-to-VMA copy alongside `.bss` zeroing in thumb startup assembly:
+Verified via `checks/firmware/audit-firmware.ps1 -Profile StartupProbe` to exercise `.data` LMA-to-VMA copy alongside `.bss` zeroing in thumb startup assembly:
 - `FlashSpan = 107,028 B`, `.data = 4 B` (`LIULI_PROBE_DATA`), `.bss = 73,256 B` (`LIULI_PROBE_BSS = 4 B`, `LIULI_DMA_BAND_A/B = 5,120 B` each, `LIULI_STORAGE = 63,008 B`), `StaticRAM = 73,288 B`, `StackReserve = 65,976 B`.
 
 ### Static Call-Chain Stack Audit (`checks/audit-stack.ps1`)

@@ -61,8 +61,46 @@ for ($i = 0; $i -lt $e_shnum; $i++) {
     }
 }
 
-$flashOrigin = [uint32]0x08000000
-$ramOrigin   = [uint32]0x20000000
+$flashRegion = $null
+$ramRegion   = $null
+$memoryScript = Join-Path $PSScriptRoot 'memory.x'
+if (-not (Test-Path $memoryScript)) {
+    throw "Memory script not found: $memoryScript"
+}
+
+function Parse-LdSize([string]$token) {
+    $t = $token.Trim()
+    $mult = [int64]1
+    if ($t -match '^(.*)[Kk]$') {
+        $t = $Matches[1].Trim()
+        $mult = 1024
+    } elseif ($t -match '^(.*)[Mm]$') {
+        $t = $Matches[1].Trim()
+        $mult = 1048576
+    }
+    if ($t -match '^0[xX]([0-9A-Fa-f]+)$') {
+        return [int64]([Convert]::ToUInt64($Matches[1], 16) * $mult)
+    }
+    return [int64]([int64]$t * $mult)
+}
+
+$memoryText = [regex]::Replace((Get-Content -Raw $memoryScript), '/\*.*?\*/', '', 'Singleline')
+function Get-MemoryRegion([string]$name) {
+    if ($memoryText -match "\b$name\b[^:]*:\s*ORIGIN\s*=\s*([^,\s]+)\s*,\s*LENGTH\s*=\s*([^\r\n\}]+)") {
+        return @{
+            Origin = [uint32](Parse-LdSize $Matches[1])
+            Length = [int64](Parse-LdSize $Matches[2])
+        }
+    }
+    throw "Missing $name region in $memoryScript"
+}
+
+$flashRegion = Get-MemoryRegion 'FLASH'
+$ramRegion   = Get-MemoryRegion 'RAM'
+$flashOrigin = $flashRegion.Origin
+$flashLength = $flashRegion.Length
+$ramOrigin   = $ramRegion.Origin
+$ramLength   = $ramRegion.Length
 $maxFlashEnd = $flashOrigin
 
 Write-Host "=== ELF Audit ($Profile): $Elf (entry=0x$($e_entry.ToString('x8'))) ==="
@@ -75,7 +113,7 @@ for ($i = 0; $i -lt $e_phnum; $i++) {
     $pMemsz  = [BitConverter]::ToUInt32($bytes, $off + 20)
     if ($pType -eq 1 -and $pFilesz -gt 0) {
         # PT_LOAD
-        if ($pPaddr -ge $flashOrigin -and $pPaddr -lt 0x10000000) {
+        if ($pPaddr -ge $flashOrigin -and $pPaddr -lt ($flashOrigin + $flashLength)) {
             $segEnd = $pPaddr + $pFilesz
             if ($segEnd -gt $maxFlashEnd) { $maxFlashEnd = $segEnd }
         }
@@ -133,7 +171,7 @@ if ($Profile -ne 'Baseline') {
 } else {
     $ebssSym = $symbols['_ebss']
     $ramEndAddr = if ($ebssSym) { $ebssSym.Value } else { $ramOrigin + $dataSize + $bssSize }
-    $stackStart = if ($stackStartSym) { $stackStartSym.Value } else { $ramOrigin + 136 * 1024 }
+    $stackStart = if ($stackStartSym) { $stackStartSym.Value } else { $ramOrigin + $ramLength }
 }
 
 $staticRam = [int64]($ramEndAddr - $ramOrigin)
@@ -141,11 +179,11 @@ $stackReserve = [int64]($stackStart - $ramEndAddr)
 
 Write-Host ("  Summary: FlashSpan={0} B, .data={1} B, .bss={2} B, StaticRAM={3} B, StackReserve={4} B" -f $flashSpan, $dataSize, $bssSize, $staticRam, $stackReserve)
 
-if ($flashSpan -gt 262144) {
-    throw "Flash PT_LOAD span ($flashSpan B) exceeds 256 KiB hard limit (262144 B)"
+if ($flashSpan -gt $flashLength) {
+    throw "Flash PT_LOAD span ($flashSpan B) exceeds memory.x FLASH length ($flashLength B)"
 }
-if ($staticRam -gt 131072) {
-    throw "Static RAM ($staticRam B) exceeds 128 KiB hard limit (131072 B)"
+if ($staticRam -gt $ramLength) {
+    throw "Static RAM ($staticRam B) exceeds memory.x RAM length ($ramLength B)"
 }
 if ($stackReserve -lt 8192) {
     throw "Stack reserve ($stackReserve B) below 8 KiB minimum (8192 B)"

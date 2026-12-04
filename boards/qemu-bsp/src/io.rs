@@ -15,11 +15,19 @@ mod native {
         std::str::from_utf8(&dst[..len]).unwrap()
     }
 
+    pub fn dma_log() -> Option<Output> {
+        None
+    }
+
     pub struct Output(std::fs::File);
 
     impl Output {
         pub fn new() -> Self {
             Self(std::fs::File::create("frames.bin").unwrap())
+        }
+
+        pub fn vectors() -> Option<Self> {
+            None
         }
 
         pub fn write(&mut self, bytes: &[u8]) {
@@ -102,9 +110,12 @@ mod target {
         out.write(&hart.to_le_bytes());
     }
 
-    #[cfg(any(qemu_pl081, qemu_pdma))]
-    pub fn dma_log() -> Output {
-        Output(open(b"dma.bin\0", 5))
+    pub fn dma_log() -> Option<Output> {
+        if crate::dma::ENABLED {
+            Some(Output(open(b"dma.bin\0", 5)))
+        } else {
+            None
+        }
     }
 
     impl Output {
@@ -117,9 +128,12 @@ mod target {
             Output(open(b"flash.bin\0", 5)).write(bytes);
         }
 
-        #[cfg(qemu_helium)]
-        pub fn vectors() -> Self {
-            Self(open(b"mve.bin\0", 5))
+        pub fn vectors() -> Option<Self> {
+            if cfg!(qemu_helium) {
+                Some(Self(open(b"mve.bin\0", 5)))
+            } else {
+                None
+            }
         }
 
         #[cfg(feature = "performance")]

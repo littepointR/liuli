@@ -67,15 +67,30 @@ struct ImeSnapshot {
     rect: Rect,
 }
 
+#[derive(Copy, Clone, Default, Eq, PartialEq, Debug)]
+struct ButtonSnapshot {
+    pressed_changed: bool,
+    pressed: bool,
+    action: Option<u32>,
+}
+
 enum Event<'a> {
     FirstFrame,
     Tick,
     Input(RawInput),
+    RawButtonEdge(bool),
+    RawButtonCancel,
+    ConfigureButton {
+        config: SingleButtonConfig,
+        route_to_engine: bool,
+    },
     CompositionPress(PointerId, Point),
     Text(TextInput<'a>),
     Resize(Size),
 }
-type Step = Box<dyn FnMut(Event<'_>, InstantMs) -> Result<(NextWakeup, ImeSnapshot), String>>;
+type Step = Box<
+    dyn FnMut(Event<'_>, InstantMs) -> Result<(NextWakeup, ImeSnapshot, ButtonSnapshot), String>,
+>;
 
 // The engine borrows its pinned allocation across browser callbacks. There is
 // exactly one owner. Rust drops fields in declaration order, so the closure
@@ -83,6 +98,7 @@ type Step = Box<dyn FnMut(Event<'_>, InstantMs) -> Result<(NextWakeup, ImeSnapsh
 struct Session {
     step: Step,
     ime: Cell<ImeSnapshot>,
+    button: Cell<ButtonSnapshot>,
     _storage: StorageOwner,
 }
 struct StorageOwner(NonNull<Storage>);
@@ -98,6 +114,36 @@ thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
 }
 
+fn decode_button_action(code: u32) -> Result<RawInput, &'static str> {
+    match code {
+        0 => Ok(RawInput::Nav(NavDir::Next)),
+        1 => Ok(RawInput::Nav(NavDir::Prev)),
+        2 => Ok(RawInput::Activate),
+        3 => Ok(RawInput::Back),
+        _ => Err("unknown button action"),
+    }
+}
+
+fn encode_button_action(input: RawInput) -> u32 {
+    match input {
+        RawInput::Nav(NavDir::Next) => 0,
+        RawInput::Nav(NavDir::Prev) => 1,
+        RawInput::Activate => 2,
+        RawInput::Back => 3,
+        _ => 0,
+    }
+}
+
+fn earlier_wakeup(a: NextWakeup, b: NextWakeup) -> NextWakeup {
+    match (a, b) {
+        (NextWakeup::Now, _) | (_, NextWakeup::Now) => NextWakeup::Now,
+        (NextWakeup::At(t1), NextWakeup::At(t2)) => NextWakeup::At(t1.min(t2)),
+        (NextWakeup::At(t), NextWakeup::OnEvent) | (NextWakeup::OnEvent, NextWakeup::At(t)) => {
+            NextWakeup::At(t)
+        }
+        (NextWakeup::OnEvent, NextWakeup::OnEvent) => NextWakeup::OnEvent,
+    }
+}
 fn error(message: &str) {
     // The JS import decodes the message before this borrow expires.
     unsafe { report(message.as_ptr(), message.len()) };
@@ -135,6 +181,9 @@ where
             .try_reserve_exact(words)
             .map_err(|e| e.to_string())?;
         scratch.resize(words, 0);
+        let mut button = SingleButton::new();
+        let mut raw_button_pressed = false;
+        let mut route_button_to_engine = true;
         let step: Step = Box::new(move |event, now| {
             // A timer can replace the editor during this same browser event.
             let owner = match event {
@@ -142,20 +191,53 @@ where
                 _ => None,
             };
             let cancel_first = matches!(event, Event::Input(input) if input.is_cancel());
-            if !matches!(event, Event::FirstFrame) && !cancel_first {
+            if !matches!(event, Event::FirstFrame | Event::ConfigureButton { .. }) && !cancel_first
+            {
                 engine
                     .tick(now)
                     .map_err(|e| format!("advance: {e:?}, {:?}", engine.build_failure()))?;
             }
+            let mut button_transition = (None, None);
             match event {
-                Event::FirstFrame | Event::Tick => {}
+                Event::FirstFrame => {}
+                Event::Tick => {
+                    if button.is_debouncing() {
+                        button_transition = button.sample_transition(raw_button_pressed, now);
+                    }
+                }
                 Event::Input(input) => {
+                    if matches!(input, RawInput::CancelAll) {
+                        let was_pressed = button.is_pressed();
+                        raw_button_pressed = false;
+                        button = SingleButton::with_config(button.config);
+                        if was_pressed {
+                            button_transition = (Some(false), None);
+                        }
+                    }
                     engine
                         .handle_input(input, now)
                         .map_err(|e| format!("input: {e:?}, {:?}", engine.build_failure()))?;
                     if cancel_first {
                         engine.tick(now).map_err(|e| format!("advance: {e:?}"))?;
                     }
+                }
+                Event::RawButtonEdge(pressed) => {
+                    raw_button_pressed = pressed;
+                    button_transition = button.sample_transition(pressed, now);
+                }
+                Event::RawButtonCancel => {
+                    let was_pressed = button.is_pressed();
+                    raw_button_pressed = false;
+                    button = SingleButton::with_config(button.config);
+                    button_transition = (was_pressed.then_some(false), None);
+                }
+                Event::ConfigureButton {
+                    config,
+                    route_to_engine,
+                } => {
+                    raw_button_pressed = false;
+                    button = SingleButton::with_config(config);
+                    route_button_to_engine = route_to_engine;
                 }
                 Event::CompositionPress(id, pos) => {
                     let owner = owner.filter(|_| owner == engine.text_owner());
@@ -207,6 +289,19 @@ where
                         .map_err(|e| format!("resize: {e:?}, {:?}", engine.build_failure()))?;
                 }
             }
+            if route_button_to_engine {
+                if let Some(pressed) = button_transition.0 {
+                    let _ = engine.try_set_focused_pressed(pressed, now);
+                }
+                if let Some(raw) = button_transition.1 {
+                    engine
+                        .handle_input(raw, now)
+                        .map_err(|e| format!("input: {e:?}, {:?}", engine.build_failure()))?;
+                    if raw.is_cancel() {
+                        engine.tick(now).map_err(|e| format!("advance: {e:?}"))?;
+                    }
+                }
+            }
             engine
                 .present(&mut Canvas, &mut scratch)
                 .map_err(|e| format!("present: {e:?}"))?;
@@ -227,7 +322,7 @@ where
                 Rect::ZERO
             };
             Ok((
-                engine.wakeup(now),
+                earlier_wakeup(engine.wakeup(now), button.next_deadline()),
                 ImeSnapshot {
                     owner: current_owner,
                     generation: 0,
@@ -235,11 +330,17 @@ where
                     multiline_edit,
                     rect,
                 },
+                ButtonSnapshot {
+                    pressed_changed: button_transition.0.is_some(),
+                    pressed: button.is_pressed(),
+                    action: button_transition.1.map(encode_button_action),
+                },
             ))
         });
         SESSION.set(Some(Session {
             step,
             ime: Cell::new(ImeSnapshot::default()),
+            button: Cell::new(ButtonSnapshot::default()),
             _storage: owner,
         }));
         Ok(())
@@ -259,12 +360,13 @@ fn run(event: Event<'_>, ms: f64) -> Result<f64, String> {
     }
     SESSION.with_borrow_mut(|slot| {
         let session = slot.as_mut().ok_or("application is not mounted")?;
-        let (wakeup, mut ime) = (session.step)(event, InstantMs(ms as u64))?;
+        let (wakeup, mut ime, button_snap) = (session.step)(event, InstantMs(ms as u64))?;
         let previous = session.ime.get();
         ime.generation = previous
             .generation
             .wrapping_add(u32::from(previous.owner != ime.owner));
         session.ime.set(ime);
+        session.button.set(button_snap);
         Ok(match wakeup {
             NextWakeup::OnEvent => -1.0,
             NextWakeup::Now => 0.0,
@@ -334,6 +436,31 @@ fn event(kind: u32, value: i32, x: i32, y: i32, ms: f64) -> Result<f64, String> 
             let id = PointerId(u8::try_from(value).map_err(|_| "invalid pointer id")?);
             return run(Event::CompositionPress(id, Point::new(x, y)), ms);
         }
+        29 => return run(Event::RawButtonEdge(value != 0), ms),
+        30 => return run(Event::RawButtonCancel, ms),
+        31 => {
+            let raw_val = value as u32;
+            let debounce_ms = (raw_val & 0xffff) as u16;
+            let short_max_ms = ((raw_val >> 16) & 0xffff) as u16;
+            let mid_max_ms = u16::try_from(x).map_err(|_| "invalid mid_max_ms")?;
+            let flags = y as u32;
+            let config = SingleButtonConfig {
+                debounce_ms,
+                short_max_ms,
+                mid_max_ms,
+                short_input: decode_button_action(flags & 0xf)?,
+                mid_input: decode_button_action((flags >> 4) & 0xf)?,
+                long_input: decode_button_action((flags >> 8) & 0xf)?,
+            };
+            let route_to_engine = ((flags >> 12) & 1) != 0;
+            return run(
+                Event::ConfigureButton {
+                    config,
+                    route_to_engine,
+                },
+                ms,
+            );
+        }
         24 => RawInput::PointerWheel {
             pos: Point::new(x, y),
             delta: Point::new(value >> 16, i32::from(value as i16)),
@@ -373,6 +500,16 @@ pub extern "C" fn liuli_web_ime_state(field: u32) -> i32 {
         6 => snap.generation as i32, // Changes when the page, scope or editor changes.
         _ => 0,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn liuli_web_button_state() -> i32 {
+    let snap =
+        SESSION.with_borrow(|slot| slot.as_ref().map(|s| s.button.get()).unwrap_or_default());
+    i32::from(snap.pressed_changed)
+        | (i32::from(snap.pressed) << 1)
+        | (i32::from(snap.action.is_some()) << 2)
+        | ((snap.action.unwrap_or(0) as i32) << 4)
 }
 
 #[unsafe(no_mangle)]
@@ -584,5 +721,88 @@ mod tests {
         liuli_web_drop();
         assert_eq!(liuli_web_ime_state(0), 0);
         STARTED.set(false);
+    }
+
+    #[test]
+    fn runtime_handles_raw_button_edges_debounce_and_cancel() {
+        STARTED.set(false);
+        SESSION.set(None);
+
+        let actions = Rc::new(RefCell::new(Vec::new()));
+        let text = Rc::new(RefCell::new(String::new()));
+        let model = WebTestModel {
+            actions: Rc::clone(&actions),
+            text,
+        };
+        let ok = mount(64, 32, move |storage, bounds| {
+            Engine::<WebTestApp, DummyFont>::new_in_place_with_profile(
+                storage,
+                model,
+                DummyFont,
+                bounds,
+                InstantMs(0),
+                InputProfile::KEYPAD,
+            )
+        });
+        assert_eq!(ok, 1);
+        assert!(liuli_web_event(21, 0, 0, 0, 0.0) != -2.0);
+
+        // Configure U545 B1 timings, routing directly to the engine on Key(2).
+        let packed_timing = (600i32 << 16) | 30;
+        let flags = 0 | (2 << 4) | (3 << 8) | (1 << 12);
+        assert!(liuli_web_event(31, packed_timing, 2000, flags, 0.0) != -2.0);
+
+        // 5ms bounce on press -> wake schedules at t=35; settles to pressed at t=35.
+        for t in 1..=5 {
+            assert_eq!(
+                liuli_web_event(29, i32::from(t % 2 == 1), 0, 0, t as f64),
+                (t + 30) as f64
+            );
+        }
+        assert_eq!(liuli_web_event(0, 0, 0, 0, 34.0), 35.0);
+        assert_eq!(liuli_web_button_state(), 0);
+        assert_eq!(liuli_web_event(0, 0, 0, 0, 35.0), -1.0);
+        assert_eq!(liuli_web_button_state(), 0b11); // pressed_changed | pressed
+
+        // 600ms hold + 5ms bounce on release -> settles at 635ms with Activate (code 2).
+        for t in 1..=5 {
+            assert_eq!(
+                liuli_web_event(29, i32::from(t % 2 == 0), 0, 0, (600 + t) as f64),
+                (630 + t) as f64
+            );
+        }
+        assert_eq!(liuli_web_event(0, 0, 0, 0, 634.0), 635.0);
+        assert_eq!(liuli_web_button_state() & 0b101, 0);
+        assert_eq!(liuli_web_event(0, 0, 0, 0, 635.0), -1.0);
+        assert_eq!(liuli_web_button_state(), 0b101 | (2 << 4));
+        assert_eq!(*actions.borrow(), [ActionKind::Activate]);
+
+        // Test route_to_engine = false and RawButtonCancel (opcode 30).
+        let flags_unrouted = 0 | (2 << 4) | (3 << 8);
+        assert!(liuli_web_event(31, packed_timing, 2000, flags_unrouted, 700.0) != -2.0);
+        assert_eq!(liuli_web_event(29, 1, 0, 0, 700.0), 730.0);
+        assert_eq!(liuli_web_event(0, 0, 0, 0, 730.0), -1.0);
+        assert_eq!(liuli_web_button_state(), 0b11);
+        assert_eq!(liuli_web_event(30, 0, 0, 0, 740.0), -1.0);
+        assert_eq!(liuli_web_button_state(), 0b01); // pressed_changed=1, pressed=0, action=None
+        assert_eq!(*actions.borrow(), [ActionKind::Activate]);
+
+        liuli_web_drop();
+        STARTED.set(false);
+    }
+
+    #[test]
+    fn published_classic_script_matches_canvas_module() {
+        let esm = include_str!("../canvas.mjs");
+        let iife = include_str!("../liuli-web.js");
+        let expected_body = esm.replace("export async function mount(", "async function mount(");
+        let expected = format!(
+            "// Classic-script IIFE bundle published alongside host/web/canvas.mjs for file:// and <script> pages.\n(function (global) {{\n\"use strict\";\n{}\nglobal.LiuliWeb = {{ mount: mount }};\n}})(typeof globalThis !== \"undefined\" ? globalThis : window);\n",
+            expected_body.trim_end()
+        );
+        assert_eq!(
+            iife, expected,
+            "host/web/liuli-web.js is out of sync with canvas.mjs"
+        );
     }
 }

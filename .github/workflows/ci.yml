@@ -27,7 +27,7 @@ jobs:
       - run: python3 checks/qemu/qualify.py
       - run: python3 checks/lvgl-reference/compare.py --offline
       - run: python3 -m venv /tmp/liuli-images && /tmp/liuli-images/bin/pip install Pillow==12.2.0
-      - run: /tmp/liuli-images/bin/python checks/lvgl-reference/pack_images.py --check target/qemu/upstream-host/_deps/upstream-src
+      - run: /tmp/liuli-images/bin/python apps/lvgl-widgets/tools/pack_images.py --check target/qemu/upstream-host/_deps/upstream-src
       - uses: actions/upload-artifact@v4
         with:
           name: qemu-boards-frames
@@ -137,7 +137,7 @@ jobs:
       - working-directory: checks/firmware
         run: python ../../tools/build-ui.py --app ../../apps/settings/Cargo.toml --firmware Cargo.toml --plan-arg terminal --locked -- --target thumbv7em-none-eabihf --release
       - shell: pwsh
-        run: .\checks\audit-firmware.ps1 -Elf checks/firmware/target/thumbv7em-none-eabihf/release/liuli-firmware -Profile Demo
+        run: .\checks\firmware\audit-firmware.ps1 -Elf checks/firmware/target/thumbv7em-none-eabihf/release/liuli-firmware -Profile Demo
       - shell: pwsh
         run: |
           $sysroot = (rustc --print sysroot).Trim()
@@ -147,7 +147,7 @@ jobs:
       - working-directory: checks/firmware
         run: python ../../tools/build-ui.py --app ../../apps/settings/Cargo.toml --firmware Cargo.toml --plan-arg terminal --locked -- --target thumbv7em-none-eabihf --release --features startup-probe --target-dir target/startup-probe
       - shell: pwsh
-        run: .\checks\audit-firmware.ps1 -Elf checks/firmware/target/startup-probe/thumbv7em-none-eabihf/release/liuli-firmware -Profile StartupProbe
+        run: .\checks\firmware\audit-firmware.ps1 -Elf checks/firmware/target/startup-probe/thumbv7em-none-eabihf/release/liuli-firmware -Profile StartupProbe
 
   desktop-consumers:
     strategy:

@@ -35,9 +35,10 @@ fn threshold_drag_patches_both_controls_and_preserves_the_recorded_screen() {
         // The confirmation button immediately enters its pressed style.
         expected_frames[12] = 0x3ec7e1fbae57bdad;
     }
+    const TEST_VIEWPORT: u16 = viewport_for(536);
     let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();
     let mut storage = Storage::ZERO;
-    let mut app = AppSession::<AlarmApp<LIST_VIEWPORT>>::new(
+    let mut app = AppSession::<AlarmApp<TEST_VIEWPORT>>::new(
         &mut storage,
         Model::new(536),
         FontSet::single(font),
@@ -49,7 +50,7 @@ fn threshold_drag_patches_both_controls_and_preserves_the_recorded_screen() {
     assert!(ROWS.get() > 0 && ROWS.get() < COUNT as usize);
     assert!(LAYOUTS.get() > 0);
     let mut full_storage = std::boxed::Box::new(Storage::ZERO);
-    let mut full = AppSession::<AlarmApp<LIST_VIEWPORT>>::new(
+    let mut full = AppSession::<AlarmApp<TEST_VIEWPORT>>::new(
         &mut full_storage,
         Model::new(536),
         FontSet::single(font),
@@ -123,7 +124,7 @@ fn threshold_drag_patches_both_controls_and_preserves_the_recorded_screen() {
         let model = Model::new(536);
         let theme = &Theme::DARK;
         let read = |s| Fields::read(&model, s);
-        let children = controls::<LIST_VIEWPORT>(&model, theme, OutputValues::new(&read));
+        let children = controls::<TEST_VIEWPORT>(&model, theme, OutputValues::new(&read));
         let declared = scene(
             Key(1),
             Props::new()
@@ -134,7 +135,7 @@ fn threshold_drag_patches_both_controls_and_preserves_the_recorded_screen() {
         .static_full_demand()
         .unwrap();
         let actual =
-            liuli::scene::capacity_full_for::<AlarmApp<LIST_VIEWPORT>>(&model, Size::new(240, 536))
+            liuli::scene::capacity_full_for::<AlarmApp<TEST_VIEWPORT>>(&model, Size::new(240, 536))
                 .unwrap();
         assert_eq!(
             (

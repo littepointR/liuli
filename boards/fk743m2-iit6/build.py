@@ -1,5 +1,6 @@
 """Build an FK743M2-IIT6 Widget Demo from the checkout or the extracted offline SDK."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +12,19 @@ BOARD = Path(__file__).resolve().parent
 TARGET = "thumbv7em-none-eabihf"
 FLASH = 0x08000000
 FLASH_SIZE = 2 * 1024 * 1024
+
+
+def resolve_package_manifest(board_manifest, package_name, features, offline=False):
+    cmd = ["cargo", "metadata", "--format-version=1", "--manifest-path", str(board_manifest)]
+    if offline:
+        cmd.append("--offline")
+    if features:
+        cmd.extend(["--no-default-features", "--features", ",".join(features)])
+    meta = json.loads(subprocess.check_output(cmd, text=True))
+    for pkg in meta["packages"]:
+        if pkg["name"] == package_name:
+            return Path(pkg["manifest_path"])
+    raise RuntimeError(f"package {package_name} not found in cargo metadata")
 
 
 def binary(elf):
@@ -94,9 +108,13 @@ def main():
     env.setdefault("LIULI_METRICS", "1" if args.diagnostics or args.replay_trace else "0")
     env.setdefault("LIULI_DMA", "0")
     root = BOARD.parents[1]
-    app = "apps/lvgl-widgets/Cargo.toml" if args.app == "lvgl-widgets" else "apps/widget-demo/Cargo.toml"
-    planner = [sys.executable, str(root / "tools/build-ui.py"), "--locked", "--plan-only", "--plan-aux",
-               "--app", str(root / app)]
+    pkg_name = "liuli-lvgl-widgets" if args.app == "lvgl-widgets" else "liuli-widget-demo"
+    meta_features = [args.backend, "lvgl-widgets" if args.app == "lvgl-widgets" else "showcase"]
+    app = resolve_package_manifest(BOARD / "Cargo.toml", pkg_name, meta_features, offline=args.offline)
+    planner = [sys.executable, str(root / "tools/build-ui.py"), "--plan-only", "--plan-aux",
+               "--app", str(app)]
+    if any((parent / "Cargo.lock").is_file() for parent in (app.parent, *app.parents)):
+        planner.append("--locked")
     if args.app != "lvgl-widgets":
         planner.extend(["--plan-arg", args.app, "--plan-arg", "800", "--plan-arg", "480"])
         if args.profile == "enhanced":

@@ -18,9 +18,11 @@ impl Default for Button {
     }
 }
 impl Button {
+    pub const CONFIG: SingleButtonConfig = include!(concat!(env!("OUT_DIR"), "/b1.rs"));
+
     pub const fn new() -> Self {
         Self {
-            inner: SingleButton::with_config(include!(concat!(env!("OUT_DIR"), "/b1.rs"))),
+            inner: SingleButton::with_config(Self::CONFIG),
         }
     }
 

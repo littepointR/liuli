@@ -1,67 +1,60 @@
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]
 
-#[cfg(qemu_pl081)]
-mod dma;
-#[cfg(qemu_pdma)]
-#[path = "pdma.rs"]
-mod dma;
-#[cfg(all(target_os = "none", feature = "spi-flash"))]
-mod flash;
-#[cfg(qemu_helium)]
-mod helium;
-mod io;
-#[cfg(qemu_helium)]
-use helium::Helium as BoardAccel;
-#[cfg(not(qemu_helium))]
-use liuli::render::SoftAccel as BoardAccel;
 #[cfg(all(target_os = "none", feature = "performance"))]
 mod performance;
-#[cfg(all(
-    feature = "ramfb",
-    any(target_arch = "riscv32", target_arch = "riscv64")
-))]
-mod ramfb;
-#[cfg(any(target_arch = "riscv32", target_arch = "riscv64"))]
-mod riscv;
-#[cfg(all(target_os = "none", feature = "shield"))]
-mod shield;
 
+use bsp::accel::{self, BoardAccel};
+use bsp::{dma, io, modes};
 use liuli::core::trace::{self, CoreTraceOp, TraceMeta};
 use liuli::prelude::*;
+use liuli_qemu_bsp as bsp;
 
 #[cfg(feature = "mono")]
 use liuli_u545_panel as oled_panel;
 
-const LANDSCAPE: Size = Size::new(800, 480);
-const COMPACT: Size = Size::new(320, 240);
-const PORTRAIT: Size = Size::new(240, 536);
+const fn mode_size(name: &str) -> Option<Size> {
+    match modes::size(name) {
+        Some((w, h)) => Some(Size::new(w, h)),
+        None => None,
+    }
+}
+const fn size_or_zero(opt: Option<Size>) -> Size {
+    match opt {
+        Some(s) => s,
+        None => Size::new(0, 0),
+    }
+}
+const LANDSCAPE: Option<Size> = mode_size("widget");
+const COMPACT: Option<Size> = mode_size("settings");
+const PORTRAIT: Option<Size> = mode_size("alarms");
+const LVGL_DEFAULT: Option<Size> = mode_size("lvgl");
 const LVGL_SCREEN: Size = if cfg!(feature = "lvgl-square") {
     Size::new(480, 480)
 } else if cfg!(feature = "lvgl-wide") {
     Size::new(1024, 600)
 } else if cfg!(feature = "lvgl-landscape") {
-    LANDSCAPE
+    size_or_zero(LANDSCAPE)
 } else if cfg!(feature = "lvgl-portrait") {
-    PORTRAIT
+    size_or_zero(PORTRAIT)
 } else {
-    COMPACT
+    size_or_zero(LVGL_DEFAULT)
 };
 
 const fn panel_capacity() -> (usize, usize) {
     let screens = [
         #[cfg(feature = "mono")]
-        (oled_panel::SCREEN.size(), true),
+        (Some(oled_panel::SCREEN.size()), true),
         (LANDSCAPE, cfg!(feature = "widget")),
         (COMPACT, cfg!(feature = "settings")),
-        (LVGL_SCREEN, cfg!(feature = "lvgl")),
+        (Some(LVGL_SCREEN), cfg!(feature = "lvgl")),
         (PORTRAIT, cfg!(feature = "alarms")),
     ];
     let (mut width, mut pixels) = (0, 0);
     let mut i = 0;
     while i < screens.len() {
         let (size, enabled) = screens[i];
-        if enabled {
+        if enabled && let Some(size) = size {
             if size.width > width {
                 width = size.width;
             }
@@ -135,12 +128,13 @@ impl DisplaySink for Panel<'_> {
                         feature = "ramfb",
                         any(target_arch = "riscv32", target_arch = "riscv64")
                     ))]
-                    ramfb::write_row(pos, span);
+                    bsp::ramfb::write_row(pos, span);
                     let dst = &mut pixels[pos..pos + span.len()];
-                    #[cfg(any(qemu_pl081, qemu_pdma))]
-                    dma::copy_row(dst, span)?;
-                    #[cfg(not(any(qemu_pl081, qemu_pdma)))]
-                    dst.copy_from_slice(span);
+                    if dma::ENABLED {
+                        dma::copy_row(dst, span)?;
+                    } else {
+                        dst.copy_from_slice(span);
+                    }
                 }
                 Ok(())
             }
@@ -384,14 +378,13 @@ fn replay<A: App>(
     engine.set_full_rebuilds(trace_text.lines().any(|line| line == "# qemu full-rebuild"));
     engine.set_band_height(BAND_HEIGHT as u32);
     let mut accel = BoardAccel::default();
-    #[cfg(qemu_helium)]
     let mut vector_log = io::Output::vectors();
     let mut scratch = [0; MAX_WIDTH * BAND_HEIGHT];
     #[cfg(all(
         feature = "ramfb",
         any(target_arch = "riscv32", target_arch = "riscv64")
     ))]
-    ramfb::configure(size.width, size.height);
+    bsp::ramfb::configure(size.width, size.height);
     #[cfg(all(target_os = "none", feature = "performance"))]
     let (mut perf_log, start) = (io::Output::perf(), performance::start());
     engine
@@ -414,7 +407,6 @@ fn replay<A: App>(
     output.write(&[u8::from(mono)]);
     let mut last = InstantMs(0);
     let mut shots = 0;
-    #[cfg(any(qemu_pl081, qemu_pdma))]
     let mut dma_log = io::dma_log();
     for line in lines
         .map(str::trim)
@@ -463,12 +455,15 @@ fn replay<A: App>(
                 output.write(&node.key.0.to_le_bytes());
             }
             output.write(panel.bytes());
-            #[cfg(any(qemu_pl081, qemu_pdma))]
-            for counter in dma::take_counts() {
-                dma_log.write(&counter.to_le_bytes());
+            if let Some(log) = dma_log.as_mut() {
+                for counter in dma::take_counts() {
+                    log.write(&counter.to_le_bytes());
+                }
             }
-            #[cfg(qemu_helium)]
-            vector_log.write(&core::mem::take(&mut accel.blocks).to_le_bytes());
+            if let (Some(log), Some(blocks)) = (vector_log.as_mut(), accel::take_blocks(&mut accel))
+            {
+                log.write(&blocks.to_le_bytes());
+            }
             shots += 1;
         }
     }
@@ -505,7 +500,7 @@ fn run() {
         #[cfg(feature = "widget")]
         "widget" | "menu" => {
             use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel, showcase_fonts};
-            let size = LANDSCAPE;
+            let size = LANDSCAPE.expect("missing widget mode");
             replay::<ShowcaseApp>(
                 trace,
                 size,
@@ -517,11 +512,11 @@ fn run() {
         #[cfg(feature = "widget")]
         "studio" => {
             use liuli_widget_demo::{Catalog, FONT, Model, studio_fonts};
-            let size = LANDSCAPE;
+            let size = size_or_zero(mode_size("studio").or(LANDSCAPE));
             replay::<Catalog>(
                 trace,
                 size,
-                Model::for_size(size),
+                Model::new(size),
                 studio_fonts(Lf4Font::from_bytes(FONT).unwrap()).unwrap(),
                 false,
             );
@@ -530,9 +525,9 @@ fn run() {
         "terminal-io" => {
             use liuli_settings::{TerminalApp, TerminalModel, app_fonts};
             #[cfg(all(target_os = "none", feature = "shield"))]
-            let (temperature, brightness) = shield::settings();
+            let (temperature, brightness) = bsp::shield::settings();
             #[cfg(all(target_os = "none", feature = "spi-flash"))]
-            let (temperature, brightness) = flash::settings();
+            let (temperature, brightness) = bsp::flash::settings();
             #[cfg(not(target_os = "none"))]
             let (temperature, brightness) = {
                 let expected = std::fs::read_to_string("sensor-reference.txt").unwrap();
@@ -542,14 +537,16 @@ fn run() {
             let mut model = TerminalModel::new(InstantMs(0));
             model.settings.temp_deci_c = temperature;
             model.settings.brightness = brightness;
-            replay::<TerminalApp>(trace, COMPACT, model, app_fonts(), false);
+            let size = size_or_zero(mode_size("terminal").or(COMPACT));
+            replay::<TerminalApp>(trace, size, model, app_fonts(), false);
         }
         #[cfg(feature = "settings")]
         "terminal" => {
             use liuli_settings::{TerminalApp, TerminalModel, app_fonts};
+            let size = size_or_zero(mode_size("terminal").or(COMPACT));
             replay::<TerminalApp>(
                 trace,
-                COMPACT,
+                size,
                 TerminalModel::new(InstantMs(0)),
                 app_fonts(),
                 false,
@@ -558,13 +555,21 @@ fn run() {
         #[cfg(feature = "settings")]
         "settings" => {
             use liuli_settings::{SettingsApp, SettingsModel, app_fonts};
-            replay::<SettingsApp>(trace, COMPACT, SettingsModel::default(), app_fonts(), false);
+            let size = COMPACT.expect("missing settings mode");
+            replay::<SettingsApp>(trace, size, SettingsModel::default(), app_fonts(), false);
         }
         #[cfg(feature = "alarms")]
         "alarms" => {
-            use liuli_alarms::{AlarmApp, BODY_FONT, LIST_VIEWPORT, Model};
+            use liuli_alarms::{AlarmApp, BODY_FONT, Model};
+            let size = PORTRAIT.expect("missing alarms mode");
             let fonts = FontSet::single(BODY_FONT);
-            replay::<AlarmApp<LIST_VIEWPORT>>(trace, PORTRAIT, Model::new(536), fonts, false);
+            replay::<AlarmApp<{ liuli_alarms::viewport_for(size_or_zero(PORTRAIT).height as u16) }>>(
+                trace,
+                size,
+                Model::new(size.height as u16),
+                fonts,
+                false,
+            );
         }
         _ => panic!("firmware does not contain this demo"),
     }
@@ -592,8 +597,16 @@ fn main() {
 fn main() -> ! {
     let cpuid = unsafe { core::ptr::read_volatile(0xe000_ed00 as *const u32) };
     io::record_cpuid(cpuid);
-    #[cfg(qemu_helium)]
-    helium::enable();
+    accel::enable();
     run();
     io::exit(0);
+}
+
+#[cfg(all(
+    target_os = "none",
+    any(target_arch = "riscv32", target_arch = "riscv64")
+))]
+#[unsafe(no_mangle)]
+extern "C" fn liuli_qemu_main() {
+    run();
 }

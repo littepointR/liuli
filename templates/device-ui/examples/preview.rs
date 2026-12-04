@@ -5,18 +5,28 @@ use liuli_sim::{
     session::AppSession,
     window::{DesktopWindow, WindowConfig},
 };
+const DEFAULT_PREVIEW_SIZE: Size = Size::new(240, 536);
+
+fn parse_size(spec: &str) -> Result<Size, String> {
+    let (w, h) = spec
+        .split_once(['x', 'X'])
+        .ok_or_else(|| format!("invalid --size {spec}, expected WxH"))?;
+    let width: u32 = w
+        .parse()
+        .map_err(|_| format!("invalid width in --size {spec}"))?;
+    let height: u32 = h
+        .parse()
+        .map_err(|_| format!("invalid height in --size {spec}"))?;
+    if width == 0 || height == 0 {
+        return Err(format!("--size dimensions must be positive: {spec}"));
+    }
+    Ok(Size::new(width, height))
+}
+
 fn main() -> Result<(), String> {
     let font =
         Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).map_err(|e| format!("{e:?}"))?;
-    let mut storage = Storage::new();
-    let mut session = AppSession::<Device>::new(
-        &mut storage,
-        device_ui::DeviceModel::default(),
-        FontSet::single(font),
-        Size::new(240, 536),
-        InstantMs(0),
-        true,
-    )?;
+    let mut size = DEFAULT_PREVIEW_SIZE;
     let mut force_window = false;
     let mut use_web = false;
     let mut close_after_ms: Option<u64> = None;
@@ -28,6 +38,13 @@ fn main() -> Result<(), String> {
             Some("--headless") => headless = true,
             Some("--window") => force_window = true,
             Some("--web") => use_web = true,
+            Some("--size") => {
+                let val = args
+                    .next()
+                    .and_then(|v| v.into_string().ok())
+                    .ok_or("missing --size WxH value")?;
+                size = parse_size(&val)?;
+            }
             Some("--close-after-ms") => {
                 let val = args
                     .next()
@@ -41,6 +58,15 @@ fn main() -> Result<(), String> {
             _ => {}
         }
     }
+    let mut storage = Storage::new();
+    let mut session = AppSession::<Device>::new(
+        &mut storage,
+        device_ui::DeviceModel::default(),
+        FontSet::single(font),
+        size,
+        InstantMs(0),
+        true,
+    )?;
     if headless {
         session.step(InstantMs(1), Some(RawInput::Activate), true)?;
         println!("frame {}", session.snapshot().frame_id);
@@ -78,7 +104,7 @@ mod tests {
                 store,
                 Default::default(),
                 FontSet::single(font),
-                Size::new(240, 536),
+                DEFAULT_PREVIEW_SIZE,
                 InstantMs(0),
                 true,
             )

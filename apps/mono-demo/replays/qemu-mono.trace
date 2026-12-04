@@ -1,5 +1,6 @@
 liuli-trace 1
 # meta size=128x64 profile=hybrid
+# qemu-expect visible month 407
 0 shot controls
 16 kind=down&v=1&x=89&y=8
 48 kind=up&v=1&x=89&y=8

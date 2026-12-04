@@ -1,0 +1,11 @@
+[workspace]
+
+[package]
+name = "liuli-panel-trace"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+liuli-core = { path = "../../crates/core", version = "=1.0.0" }

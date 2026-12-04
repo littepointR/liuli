@@ -8,6 +8,8 @@ description = "Interactive UI feature gallery and Spool recorder example for des
 
 [package.metadata.liuli]
 capacity-example = "widget-demo-capacity"
+replays-dir = "replays"
+portrait-menu-trace = "replays/portrait-menu.trace"
 
 [package.metadata.liuli.limits]
 max_commands = 512

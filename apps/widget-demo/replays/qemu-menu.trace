@@ -1,5 +1,7 @@
 liuli-trace 1
 # meta size=800x480 profile=hybrid
+# qemu-expect visible menu 10000
+# qemu-expect visible submenu 10000
 16 kind=down&v=1&x=359&y=26
 32 kind=up&v=1&x=359&y=26
 400 tick
