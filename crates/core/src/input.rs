@@ -21,6 +21,8 @@ pub struct PointerEvent {
     pub local: Point,
     pub delta: Point,
     pub size: Size,
+    /// Active drag threshold in pixels from [`InputProfile::drag_threshold_px`].
+    pub drag_threshold_px: u16,
 }
 
 impl PointerEvent {
@@ -32,6 +34,7 @@ impl PointerEvent {
             local,
             delta,
             size,
+            drag_threshold_px: crate::capacity::DRAG_THRESHOLD_PX as u16,
         }
     }
 
@@ -39,6 +42,41 @@ impl PointerEvent {
     pub const fn with_rtl(mut self, rtl: bool) -> Self {
         self.rtl = rtl;
         self
+    }
+
+    #[inline]
+    pub const fn with_drag_threshold(mut self, drag_threshold_px: u16) -> Self {
+        self.drag_threshold_px = if drag_threshold_px < 1 {
+            1
+        } else {
+            drag_threshold_px
+        };
+        self
+    }
+
+    #[inline]
+    pub const fn drag_exceeded_x(&self) -> bool {
+        let t = if self.drag_threshold_px < 1 {
+            1
+        } else {
+            self.drag_threshold_px as i32
+        };
+        self.delta.x.saturating_abs() >= t
+    }
+
+    #[inline]
+    pub const fn drag_exceeded_y(&self) -> bool {
+        let t = if self.drag_threshold_px < 1 {
+            1
+        } else {
+            self.drag_threshold_px as i32
+        };
+        self.delta.y.saturating_abs() >= t
+    }
+
+    #[inline]
+    pub const fn drag_exceeded(&self) -> bool {
+        self.drag_exceeded_x() || self.drag_exceeded_y()
     }
 }
 
@@ -321,6 +359,8 @@ pub struct InputProfile {
     pub wrap_ranged_at_bounds: bool,
     /// Movement threshold in pixels before a press promotes to scroll, axis-locked drag, or edge-pan.
     pub drag_threshold_px: u16,
+    /// Two-contact movement threshold in pixels before a multitouch pinch/transform gesture starts.
+    pub pinch_slop_px: u16,
     /// Initial hold delay in milliseconds before repeat or `LongPress` fires.
     pub repeat_delay_ms: u16,
     /// Repeat interval in milliseconds between subsequent repeat ticks while held.
@@ -344,6 +384,7 @@ impl InputProfile {
         auto_repeat_editable: true,
         wrap_ranged_at_bounds: false,
         drag_threshold_px: crate::capacity::DRAG_THRESHOLD_PX as u16,
+        pinch_slop_px: 0,
         repeat_delay_ms: crate::capacity::REPEAT_DELAY_MS as u16,
         repeat_period_ms: crate::capacity::REPEAT_PERIOD_MS as u16,
     };
@@ -436,6 +477,12 @@ impl InputProfile {
     #[inline]
     pub const fn with_drag_threshold_px(mut self, px: u16) -> Self {
         self.drag_threshold_px = if px < 1 { 1 } else { px };
+        self
+    }
+
+    #[inline]
+    pub const fn with_pinch_slop_px(mut self, px: u16) -> Self {
+        self.pinch_slop_px = px;
         self
     }
 

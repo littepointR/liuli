@@ -468,13 +468,12 @@ fn replacing_samples_clamps_scroll_and_does_not_commit_the_previous_contact() {
     assert_eq!(nav.cursor.sample_index, Some(5));
     let geometry = chart.geometry(s, 14, nav.scroll_x);
     let local = geometry.sample_slot(5).unwrap();
-    let down = PointerEvent {
-        phase: PointerPhase::Down,
-        rtl: false,
-        local: Point::new(local.x + 1, local.y + 2),
-        delta: Point::zero(),
-        size: s,
-    };
+    let down = PointerEvent::new(
+        PointerPhase::Down,
+        Point::new(local.x + 1, local.y + 2),
+        Point::zero(),
+        s,
+    );
     nav.pointer(geometry, down);
     let series = [ChartSeries {
         values: &[42],

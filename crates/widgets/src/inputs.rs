@@ -823,7 +823,7 @@ impl<'a> RollerState<'a> {
                 self.drag_anchor_milli = self.virtual_step.saturating_mul(1000);
                 self.last_dy = dy_i16;
                 self.last_step_dy = 0;
-                if event.delta.y.abs() >= 3 {
+                if event.drag_exceeded_y() {
                     self.dragging = true;
                     let delta_milli = (-event.delta.y * 1000) / row_h;
                     let next_milli =
@@ -854,7 +854,7 @@ impl<'a> RollerState<'a> {
                     self.last_step_dy = step_dy;
                 }
                 self.last_dy = dy_i16;
-                if !self.dragging && event.delta.y.abs() < 3 {
+                if !self.dragging && !event.drag_exceeded_y() {
                     return false;
                 }
                 self.dragging = true;
@@ -878,7 +878,7 @@ impl<'a> RollerState<'a> {
                 let was_dragging = self.dragging;
                 self.pointer_down = false;
                 self.dragging = false;
-                if was_dragging || event.delta.y.abs() >= 6 {
+                if was_dragging || event.drag_exceeded_y() {
                     let delta_milli = (-event.delta.y * 1000) / row_h;
                     let cur_milli =
                         self.clamp_milli(self.drag_anchor_milli.saturating_add(delta_milli));
@@ -1489,7 +1489,7 @@ impl<const CAP: usize> MultiLineState<CAP> {
         let pad = if size.height <= 36 { 3i32 } else { 6i32 };
         let max_rows = ((size.height as i32 - pad * 2) / line_h).max(1) as usize;
         let cleared = match event.phase {
-            PointerPhase::Down | PointerPhase::Up if event.delta.y.abs() < 6 => {
+            PointerPhase::Down | PointerPhase::Up if !event.drag_exceeded_y() => {
                 self.strip_preedit_inner()
             }
             _ => false,
@@ -1519,7 +1519,7 @@ impl<const CAP: usize> MultiLineState<CAP> {
                     false
                 }
             }
-            PointerPhase::Down | PointerPhase::Up if event.delta.y.abs() < 6 => {
+            PointerPhase::Down | PointerPhase::Up if !event.drag_exceeded_y() => {
                 if event.phase == PointerPhase::Down {
                     self.last_drag_y = 0;
                 }

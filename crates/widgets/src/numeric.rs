@@ -392,7 +392,7 @@ impl SpinBoxState {
             }
             PointerPhase::Up => {
                 let was_active = self.pointer_active;
-                let had_scrub = self.scrub_steps != 0 || event.delta.x.abs() >= 8;
+                let had_scrub = self.scrub_steps != 0 || event.drag_exceeded_x();
                 self.pointer_active = false;
                 self.scrub_steps = 0;
                 if was_active || had_scrub {
@@ -400,7 +400,7 @@ impl SpinBoxState {
                 }
             }
             PointerPhase::Down => {
-                if event.delta.x.abs() >= 6 {
+                if event.drag_exceeded_x() {
                     self.pointer_active = true;
                     let target =
                         (scrub_dx / 12).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
@@ -1918,7 +1918,7 @@ fn color_temp_slider_on_pointer_behavior(
     } else {
         readout_w > 0 && ev.local.x > pad + bar_w + 8
     };
-    if in_readout && ev.delta.x.abs() < 4 {
+    if in_readout && !ev.drag_exceeded_x() {
         return if ev.phase == PointerPhase::Up {
             let next = props
                 .value

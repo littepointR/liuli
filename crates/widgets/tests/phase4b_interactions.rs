@@ -172,13 +172,12 @@ fn swipe_dismiss_direction_rtl_and_reveal_actions() {
         Change::Unchanged
     );
     let _ = s.handle_pointer(
-        PointerEvent {
-            phase: PointerPhase::Move,
-            rtl: false,
-            local: Point::new(20, 20),
-            delta: Point::new(-80, 0),
-            size: Size::new(200, 48),
-        },
+        PointerEvent::new(
+            PointerPhase::Move,
+            Point::new(20, 20),
+            Point::new(-80, 0),
+            Size::new(200, 48),
+        ),
         InstantMs(12),
     );
     assert!(
@@ -187,13 +186,12 @@ fn swipe_dismiss_direction_rtl_and_reveal_actions() {
         s.current_permille()
     );
     let (ltr_dismissed, _) = s.handle_pointer(
-        PointerEvent {
-            phase: PointerPhase::Up,
-            rtl: false,
-            local: Point::new(20, 20),
-            delta: Point::new(-80, 0),
-            size: Size::new(200, 48),
-        },
+        PointerEvent::new(
+            PointerPhase::Up,
+            Point::new(20, 20),
+            Point::new(-80, 0),
+            Size::new(200, 48),
+        ),
         InstantMs(20),
     );
     assert!(
@@ -205,13 +203,12 @@ fn swipe_dismiss_direction_rtl_and_reveal_actions() {
     let mut s_rtl = SwipeDismiss::new(60, 200).with_direction(SwipeDirection::End);
     s_rtl.set_rtl(true);
     let _ = s_rtl.handle_pointer(
-        PointerEvent {
-            phase: PointerPhase::Move,
-            rtl: false,
-            local: Point::new(20, 20),
-            delta: Point::new(-80, 0),
-            size: Size::new(200, 48),
-        },
+        PointerEvent::new(
+            PointerPhase::Move,
+            Point::new(20, 20),
+            Point::new(-80, 0),
+            Size::new(200, 48),
+        ),
         InstantMs(14),
     );
     assert!(
@@ -220,13 +217,12 @@ fn swipe_dismiss_direction_rtl_and_reveal_actions() {
         s_rtl.current_permille()
     );
     let (rtl_dismissed, _) = s_rtl.handle_pointer(
-        PointerEvent {
-            phase: PointerPhase::Up,
-            rtl: false,
-            local: Point::new(20, 20),
-            delta: Point::new(-80, 0),
-            size: Size::new(200, 48),
-        },
+        PointerEvent::new(
+            PointerPhase::Up,
+            Point::new(20, 20),
+            Point::new(-80, 0),
+            Size::new(200, 48),
+        ),
         InstantMs(22),
     );
     assert!(
@@ -680,34 +676,26 @@ fn ime_controller_nav_rotary_labels_and_measured_textbox() {
     );
     let _ = ctl.on_keyboard_pointer(
         &DEFAULT_PINYIN_DICT,
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: q_mid,
-            delta: Point::zero(),
-            size: Size::new(240, 136),
-        },
+        PointerEvent::new(
+            PointerPhase::Down,
+            q_mid,
+            Point::zero(),
+            Size::new(240, 136),
+        ),
     );
     let _ = ctl.on_keyboard_pointer(
         &DEFAULT_PINYIN_DICT,
-        PointerEvent {
-            phase: PointerPhase::Up,
-            rtl: false,
-            local: q_mid,
-            delta: Point::zero(),
-            size: Size::new(240, 136),
-        },
+        PointerEvent::new(PointerPhase::Up, q_mid, Point::zero(), Size::new(240, 136)),
     );
     assert_eq!(ctl.ime.code(), "n");
     assert_eq!(ctl.editor.preedit(), "n");
     assert!(ctl.on_textbox_pointer(
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(4, 10),
-            delta: Point::zero(),
-            size: Size::new(200, 24),
-        },
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(4, 10),
+            Point::zero(),
+            Size::new(200, 24),
+        ),
         None,
     ));
     assert!(
@@ -757,13 +745,12 @@ fn ime_controller_nav_rotary_labels_and_measured_textbox() {
         .width as i32;
     assert!(text_box_on_pointer_measured(
         &mut ed,
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(8 + full_w, 12),
-            delta: Point::zero(),
-            size: Size::new(240, 28),
-        },
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(8 + full_w, 12),
+            Point::zero(),
+            Size::new(240, 28),
+        ),
         FontId::Body16,
         &fonts,
     ));
@@ -856,13 +843,12 @@ fn roller_multiline_and_exact_cell_hit_testing() {
         .width as i32;
     assert!(mle.on_pointer_measured(
         Size::new(180, 60),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(6 + w_a, 10),
-            delta: Point::zero(),
-            size: Size::new(180, 60),
-        },
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(6 + w_a, 10),
+            Point::zero(),
+            Size::new(180, 60),
+        ),
         FontId::Body16,
         &fonts,
     ));
@@ -873,25 +859,23 @@ fn roller_multiline_and_exact_cell_hit_testing() {
     assert!(
         !pin.on_pointer(
             Size::new(120, 28),
-            PointerEvent {
-                phase: PointerPhase::Down,
-                rtl: false,
-                local: Point::new(27, 14),
-                delta: Point::zero(),
-                size: Size::new(120, 28),
-            }
+            PointerEvent::new(
+                PointerPhase::Down,
+                Point::new(27, 14),
+                Point::zero(),
+                Size::new(120, 28),
+            )
         ),
         "PinInput click in inter-cell gap must be ignored"
     );
     assert!(pin.on_pointer(
         Size::new(120, 28),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(10, 14),
-            delta: Point::zero(),
-            size: Size::new(120, 28),
-        }
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(10, 14),
+            Point::zero(),
+            Size::new(120, 28),
+        )
     ));
     assert_eq!(pin.len(), 1);
 
@@ -899,26 +883,24 @@ fn roller_multiline_and_exact_cell_hit_testing() {
     assert!(
         !hex.on_pointer(
             Size::new(120, 28),
-            PointerEvent {
-                phase: PointerPhase::Down,
-                rtl: false,
-                local: Point::new(8, 14),
-                delta: Point::zero(),
-                size: Size::new(120, 28),
-            }
+            PointerEvent::new(
+                PointerPhase::Down,
+                Point::new(8, 14),
+                Point::zero(),
+                Size::new(120, 28),
+            )
         ),
         "HexInput click on 0x prefix must be ignored"
     );
     // width=120 => pad=6, cell_w=(120-12)/6=18, x0=6 => nib_x0=42, nibble 1=[60..78)
     assert!(hex.on_pointer(
         Size::new(120, 28),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(65, 14),
-            delta: Point::zero(),
-            size: Size::new(120, 28),
-        }
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(65, 14),
+            Point::zero(),
+            Size::new(120, 28),
+        )
     ));
     assert_eq!(hex.active_nibble, 1);
 
@@ -927,25 +909,23 @@ fn roller_multiline_and_exact_cell_hit_testing() {
     assert!(
         !rep.on_pointer(
             Size::new(140, 24),
-            PointerEvent {
-                phase: PointerPhase::Down,
-                rtl: false,
-                local: Point::new(18, 12),
-                delta: Point::zero(),
-                size: Size::new(140, 24),
-            }
+            PointerEvent::new(
+                PointerPhase::Down,
+                Point::new(18, 12),
+                Point::zero(),
+                Size::new(140, 24),
+            )
         ),
         "WeekdayRepeat click in inter-cell gap must be ignored"
     );
     assert!(rep.on_pointer(
         Size::new(140, 24),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(25, 12),
-            delta: Point::zero(),
-            size: Size::new(140, 24),
-        }
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(25, 12),
+            Point::zero(),
+            Size::new(140, 24),
+        )
     ));
     assert!(rep.mask.has(1));
 }

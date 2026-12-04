@@ -315,13 +315,7 @@ fn compact_calendar_draws_whole_digits_in_their_touch_cells() {
             let local = Point::new(left + cell_w / 2, top + 3);
             assert!(state.on_pointer(
                 size,
-                PointerEvent {
-                    phase: PointerPhase::Down,
-                    rtl: false,
-                    local,
-                    delta: Point::zero(),
-                    size,
-                }
+                PointerEvent::new(PointerPhase::Down, local, Point::zero(), size)
             ));
             assert_eq!(state.selected.day, day);
             let x = rect.x + left + (cell_w - bitmap[0].len() as i32) / 2;

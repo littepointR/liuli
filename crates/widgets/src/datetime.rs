@@ -226,14 +226,20 @@ impl ColWheel {
         self.dragging = false;
     }
 
-    fn update_drag(&mut self, dy: i32, row_h: i32, mut step_fn: impl FnMut(i32) -> bool) -> bool {
+    fn update_drag(
+        &mut self,
+        dy: i32,
+        drag_threshold_px: u16,
+        row_h: i32,
+        mut step_fn: impl FnMut(i32) -> bool,
+    ) -> bool {
         let d = dy.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
         let step_dy = d.saturating_sub(self.last_dy);
         if step_dy != 0 {
             self.last_step_dy = step_dy;
         }
         self.last_dy = d;
-        if !self.dragging && dy.abs() < 3 {
+        if !self.dragging && dy.abs() < i32::from(drag_threshold_px.max(1)) {
             return false;
         }
         let was_dragging = self.dragging;
@@ -445,9 +451,12 @@ impl DatePickerState {
                     let mut changed = self.select_field(col);
                     let idx = usize::from(col);
                     self.wheels[idx].begin(event.delta.y);
-                    if event.delta.y.abs() >= 3 {
+                    if event.drag_exceeded_y() {
                         let mut w = self.wheels[idx];
-                        changed |= w.update_drag(event.delta.y, row_h, |d| self.step_field(d));
+                        changed |=
+                            w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
+                                self.step_field(d)
+                            });
                         self.wheels[idx] = w;
                         if changed {
                             self.rev = self.rev.wrapping_add(1).max(1);
@@ -464,7 +473,10 @@ impl DatePickerState {
                     }
                     let idx = usize::from(self.active_field.min(2));
                     let mut w = self.wheels[idx];
-                    let changed = w.update_drag(event.delta.y, row_h, |d| self.step_field(d));
+                    let changed =
+                        w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
+                            self.step_field(d)
+                        });
                     self.wheels[idx] = w;
                     if changed {
                         self.rev = self.rev.wrapping_add(1).max(1);
@@ -475,7 +487,7 @@ impl DatePickerState {
                     let idx = usize::from(self.active_field.min(2));
                     let was_dragging = self.wheels[idx].dragging;
                     self.pointer_active = false;
-                    if was_dragging || event.delta.y.abs() >= 6 {
+                    if was_dragging || event.drag_exceeded_y() {
                         let mut w = self.wheels[idx];
                         let changed = w.finish_drag(event.delta.y, row_h, |d| self.step_field(d));
                         self.wheels[idx] = w;
@@ -1020,7 +1032,8 @@ impl CalendarState {
             PointerPhase::Up => {
                 let was_down = self.pointer_active;
                 self.pointer_active = false;
-                if event.delta.x.abs() >= 18 && event.delta.x.abs() > event.delta.y.abs() {
+                let swipe_px = (i32::from(event.drag_threshold_px) * 3).max(18);
+                if event.delta.x.abs() >= swipe_px && event.delta.x.abs() > event.delta.y.abs() {
                     let forward = (event.delta.x < 0) ^ rtl;
                     self.shift_month(if forward { 1 } else { -1 });
                     return true;
@@ -1031,7 +1044,7 @@ impl CalendarState {
             }
             PointerPhase::Down => {
                 self.pointer_active = true;
-                if event.delta.x.abs() >= 6 {
+                if event.drag_exceeded_x() {
                     return false;
                 }
             }
@@ -1548,9 +1561,12 @@ impl TimePickerState {
                     self.active_field = col;
                     let idx = usize::from(col.min(2));
                     self.wheels[idx].begin(event.delta.y);
-                    if event.delta.y.abs() >= 3 {
+                    if event.drag_exceeded_y() {
                         let mut w = self.wheels[idx];
-                        changed |= w.update_drag(event.delta.y, row_h, |d| self.step_field(d));
+                        changed |=
+                            w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
+                                self.step_field(d)
+                            });
                         self.wheels[idx] = w;
                     }
                     if changed {
@@ -1567,7 +1583,10 @@ impl TimePickerState {
                     }
                     let idx = usize::from(self.active_field.min(2));
                     let mut w = self.wheels[idx];
-                    let changed = w.update_drag(event.delta.y, row_h, |d| self.step_field(d));
+                    let changed =
+                        w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
+                            self.step_field(d)
+                        });
                     self.wheels[idx] = w;
                     if changed {
                         self.rev = self.rev.wrapping_add(1).max(1);
@@ -1578,7 +1597,7 @@ impl TimePickerState {
                     let idx = usize::from(self.active_field.min(2));
                     let was_dragging = self.wheels[idx].dragging;
                     self.pointer_active = false;
-                    if was_dragging || event.delta.y.abs() >= 6 {
+                    if was_dragging || event.drag_exceeded_y() {
                         let mut w = self.wheels[idx];
                         let changed = w.finish_drag(event.delta.y, row_h, |d| self.step_field(d));
                         self.wheels[idx] = w;
@@ -2097,9 +2116,12 @@ impl DurationPickerState {
                     self.active_field = col;
                     let idx = usize::from(col);
                     self.wheels[idx].begin(event.delta.y);
-                    if event.delta.y.abs() >= 3 {
+                    if event.drag_exceeded_y() {
                         let mut w = self.wheels[idx];
-                        changed |= w.update_drag(event.delta.y, row_h, |d| self.step(d));
+                        changed |=
+                            w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
+                                self.step(d)
+                            });
                         self.wheels[idx] = w;
                     }
                     if changed {
@@ -2116,7 +2138,10 @@ impl DurationPickerState {
                     }
                     let idx = usize::from(self.active_field.min(2));
                     let mut w = self.wheels[idx];
-                    let changed = w.update_drag(event.delta.y, row_h, |d| self.step(d));
+                    let changed =
+                        w.update_drag(event.delta.y, event.drag_threshold_px, row_h, |d| {
+                            self.step(d)
+                        });
                     self.wheels[idx] = w;
                     if changed {
                         self.rev = self.rev.wrapping_add(1).max(1);
@@ -2127,7 +2152,7 @@ impl DurationPickerState {
                     let idx = usize::from(self.active_field.min(2));
                     let was_dragging = self.wheels[idx].dragging;
                     self.pointer_active = false;
-                    if was_dragging || event.delta.y.abs() >= 6 {
+                    if was_dragging || event.drag_exceeded_y() {
                         let mut w = self.wheels[idx];
                         let changed = w.finish_drag(event.delta.y, row_h, |d| self.step(d));
                         self.wheels[idx] = w;

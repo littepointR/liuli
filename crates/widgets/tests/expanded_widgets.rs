@@ -2542,34 +2542,31 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
     // 6. SwipeDismiss preserves fling velocity when TouchTracker emits Up at same pos as last Move
     let mut sd = SwipeDismiss::new(60, 160);
     let _ = sd.handle_pointer(
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(10, 10),
-            delta: Point::new(8, 0),
-            size: Size::new(160, 32),
-        },
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(10, 10),
+            Point::new(8, 0),
+            Size::new(160, 32),
+        ),
         InstantMs(0),
     );
     let _ = sd.handle_pointer(
-        PointerEvent {
-            phase: PointerPhase::Move,
-            rtl: false,
-            local: Point::new(34, 10),
-            delta: Point::new(32, 0),
-            size: Size::new(160, 32),
-        },
+        PointerEvent::new(
+            PointerPhase::Move,
+            Point::new(34, 10),
+            Point::new(32, 0),
+            Size::new(160, 32),
+        ),
         InstantMs(16),
     );
     // TouchTracker lift repeats delta = 32 (zero step on Up itself):
     let (dismissed, _) = sd.handle_pointer(
-        PointerEvent {
-            phase: PointerPhase::Up,
-            rtl: false,
-            local: Point::new(34, 10),
-            delta: Point::new(32, 0),
-            size: Size::new(160, 32),
-        },
+        PointerEvent::new(
+            PointerPhase::Up,
+            Point::new(34, 10),
+            Point::new(32, 0),
+            Size::new(160, 32),
+        ),
         InstantMs(32),
     );
     assert!(
@@ -3251,25 +3248,23 @@ fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
     let x_7 = (7 * (key_w + 2) + 4) as i32;
     assert!(pin.on_pointer(
         Size::new(160, 64),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(x_7, 48),
-            delta: Point::zero(),
-            size: Size::new(160, 64),
-        }
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(x_7, 48),
+            Point::zero(),
+            Size::new(160, 64),
+        )
     ));
     assert_eq!(pin.digits(), &[7]);
     let x_back = (10 * (key_w + 2) + 4) as i32;
     assert!(pin.on_pointer(
         Size::new(160, 64),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(x_back, 48),
-            delta: Point::zero(),
-            size: Size::new(160, 64),
-        }
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(x_back, 48),
+            Point::zero(),
+            Size::new(160, 64),
+        )
     ));
     assert!(pin.is_empty());
 
@@ -3421,13 +3416,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
             let _ = soft_keyboard_on_pointer(
                 &mut comp_ime,
                 &DEFAULT_PINYIN_DICT,
-                PointerEvent {
-                    phase,
-                    rtl: false,
-                    local: pt,
-                    delta: Point::zero(),
-                    size: kb_sz,
-                },
+                PointerEvent::new(phase, pt, Point::zero(), kb_sz),
             );
         }
     }
@@ -3705,55 +3694,63 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
     assert_eq!(range_rtl.active_thumb, 0);
 
     let mut spin_inh = SpinBoxState::new(50, 0, 100, 1);
-    assert!(spin_inh.on_pointer(
-        Size::new(160, 32),
-        PointerEvent {
-            phase: PointerPhase::Up,
-            rtl: true,
-            local: Point::new(8, 16),
-            delta: Point::zero(),
-            size: Size::new(160, 32),
-        }
-    ));
+    assert!(
+        spin_inh.on_pointer(
+            Size::new(160, 32),
+            PointerEvent::new(
+                PointerPhase::Up,
+                Point::new(8, 16),
+                Point::zero(),
+                Size::new(160, 32),
+            )
+            .with_rtl(true)
+        )
+    );
     assert_eq!(spin_inh.value, 51);
 
     let mut rep_inh = WeekdayRepeatState::new(WeekdayRepeat::NONE);
-    assert!(rep_inh.on_pointer(
-        Size::new(210, 32),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: true,
-            local: Point::new(8, 16),
-            delta: Point::zero(),
-            size: Size::new(210, 32),
-        }
-    ));
+    assert!(
+        rep_inh.on_pointer(
+            Size::new(210, 32),
+            PointerEvent::new(
+                PointerPhase::Down,
+                Point::new(8, 16),
+                Point::zero(),
+                Size::new(210, 32),
+            )
+            .with_rtl(true)
+        )
+    );
     assert_eq!(rep_inh.mask, WeekdayRepeat(1 << 6));
 
     let mut cal_inh = CalendarState::new(CalendarDate::new(2026, 11, 1));
-    assert!(cal_inh.on_pointer(
-        Size::new(210, 140),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: true,
-            local: Point::new(8, 8),
-            delta: Point::zero(),
-            size: Size::new(210, 140),
-        }
-    ));
+    assert!(
+        cal_inh.on_pointer(
+            Size::new(210, 140),
+            PointerEvent::new(
+                PointerPhase::Down,
+                Point::new(8, 8),
+                Point::zero(),
+                Size::new(210, 140),
+            )
+            .with_rtl(true)
+        )
+    );
     assert_eq!(cal_inh.view_month, 12);
 
     let mut rng_inh = RangeSliderState::new(20, 80, 0, 100, 5);
-    assert!(rng_inh.on_pointer(
-        Size::new(200, 32),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: true,
-            local: Point::new(16, 16),
-            delta: Point::zero(),
-            size: Size::new(200, 32),
-        }
-    ));
+    assert!(
+        rng_inh.on_pointer(
+            Size::new(200, 32),
+            PointerEvent::new(
+                PointerPhase::Down,
+                Point::new(16, 16),
+                Point::zero(),
+                Size::new(200, 32),
+            )
+            .with_rtl(true)
+        )
+    );
     assert!(rng_inh.high > 80);
 
     // 6. Round 3: format_fixed_decimal preserves UTF-8 prefix/suffix on overflow, and
@@ -3765,13 +3762,13 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
     );
     let mut drawer_inh = NavigationDrawer::new(120, 600);
     let r_drawer = drawer_inh.handle_pointer(
-        PointerEvent {
-            phase: PointerPhase::Move,
-            rtl: true,
-            local: Point::new(200, 100),
-            delta: Point::new(-60, 0),
-            size: Size::new(240, 240),
-        },
+        PointerEvent::new(
+            PointerPhase::Move,
+            Point::new(200, 100),
+            Point::new(-60, 0),
+            Size::new(240, 240),
+        )
+        .with_rtl(true),
         InstantMs(20),
     );
     assert!(r_drawer == Change::View && drawer_inh.current_open_permille() > 0);

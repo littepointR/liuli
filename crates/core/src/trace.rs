@@ -121,6 +121,9 @@ pub fn format_profile_value(profile: InputProfile, out: &mut dyn fmt::Write) -> 
             ":{}:{}:{}",
             profile.drag_threshold_px, profile.repeat_delay_ms, profile.repeat_period_ms
         )?;
+        if profile.pinch_slop_px != 0 {
+            write!(out, ":p{}", profile.pinch_slop_px)?;
+        }
     }
     Ok(())
 }
@@ -151,8 +154,15 @@ pub fn parse_profile_token(tok: &str) -> Result<InputProfile, &'static str> {
                 profile.drag_threshold_px = next_u16()?;
                 profile.repeat_delay_ms = next_u16()?;
                 profile.repeat_period_ms = next_u16()?;
-                if parts.next().is_some() {
-                    return Err("extra profile timing field");
+                if let Some(extra) = parts.next() {
+                    let pinch = extra
+                        .strip_prefix('p')
+                        .ok_or("extra profile timing field")?;
+                    profile.pinch_slop_px =
+                        pinch.parse::<u16>().map_err(|_| "invalid profile timing")?;
+                    if parts.next().is_some() {
+                        return Err("extra profile timing field");
+                    }
                 }
             }
             Ok(profile)
@@ -582,5 +592,20 @@ mod tests {
             unpack_input_profile(bits).initial_focus_ring,
             InputProfile::KEYPAD.initial_focus_ring
         );
+        assert_eq!(unpack_input_profile(bits).pinch_slop_px, 0);
+
+        let custom = InputProfile {
+            drag_threshold_px: 12,
+            pinch_slop_px: 10,
+            ..InputProfile::HYBRID
+        };
+        let mut b = Buf([0u8; 96], 0);
+        format_profile_value(custom, &mut b).unwrap();
+        assert_eq!(parse_profile_token(b.as_str()).unwrap(), custom);
+
+        // Legacy 3-field custom profile strings decode with pinch_slop_px == 0.
+        let legacy = parse_profile_token("127:12:300:50").unwrap();
+        assert_eq!(legacy.drag_threshold_px, 12);
+        assert_eq!(legacy.pinch_slop_px, 0);
     }
 }

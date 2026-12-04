@@ -8,9 +8,9 @@ use liuli_core::damage::DamageSet;
 #[cfg(all(feature = "multitouch", liuli_pointer))]
 use liuli_core::focus::dispatch_input_with_profile;
 use liuli_core::focus::{
-    CaptureKind, FocusState, PointerState, RepeatSource, RepeatState, build_pointer_cancel_event,
-    deliver_scroll_gesture, is_valid_repeat_target, route_input_with_profile,
-    valid_custom_capture_in_scope,
+    CaptureKind, FocusState, PointerState, RepeatSource, RepeatState,
+    build_pointer_cancel_event_with_threshold, deliver_scroll_gesture, is_valid_repeat_target,
+    route_input_with_profile, valid_custom_capture_in_scope,
 };
 #[cfg(liuli_repeat)]
 use liuli_core::focus::{
@@ -473,7 +473,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             #[cfg(liuli_dma)]
             active_dma: None,
             #[cfg(all(feature = "multitouch", liuli_pointer))]
-            pair: Default::default(),
+            pair: liuli_enhanced::gestures::TouchPair::default().with_slop(profile.pinch_slop_px),
             #[cfg(all(feature = "output-routing", liuli_output_routes))]
             routes: crate::properties::routed::Routes::EMPTY,
             #[cfg(all(feature = "output-routing", liuli_output_routes))]
@@ -599,6 +599,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::Build(err));
         }
         self.input_profile = profile;
+        #[cfg(all(feature = "multitouch", liuli_pointer))]
+        self.pair.set_slop(profile.pinch_slop_px);
         if self
             .notify_focus_loss(self.active_page, previous_focus.focused_key(), now)
             .is_some_and(|change| change != Change::Unchanged)
@@ -1726,8 +1728,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             requested_focus = layout.requested_focus;
         }
         let prev_recipient = cand_pointer.pointer_recipient(active_tree);
-        let prev_custom_cancel = prev_recipient
-            .and_then(|(id, start)| build_pointer_cancel_event(active_tree, id, start));
+        let prev_custom_cancel = prev_recipient.and_then(|(id, start)| {
+            build_pointer_cancel_event_with_threshold(
+                active_tree,
+                id,
+                start,
+                self.input_profile.drag_threshold_px,
+            )
+        });
         if outcome.capture_target_invalidated {
             cand_pointer.set_active_id(None);
             cand_pointer.capture = CaptureKind::None;
@@ -2961,7 +2969,14 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         {
             saved_pointer
                 .pointer_recipient(tree)
-                .and_then(|(id, start)| build_pointer_cancel_event(tree, id, start))
+                .and_then(|(id, start)| {
+                    build_pointer_cancel_event_with_threshold(
+                        tree,
+                        id,
+                        start,
+                        self.input_profile.drag_threshold_px,
+                    )
+                })
         } else {
             None
         };
@@ -3703,7 +3718,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                                 prev_pointer
                                     .pointer_recipient(tree)
                                     .and_then(|(id, start)| {
-                                        build_pointer_cancel_event(tree, id, start)
+                                        build_pointer_cancel_event_with_threshold(
+                                            tree,
+                                            id,
+                                            start,
+                                            self.input_profile.drag_threshold_px,
+                                        )
                                     });
                         }
                         self.storage.cand_damage.clear();

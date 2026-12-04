@@ -1219,12 +1219,13 @@ mod tests {
             editor.apply(TextInput::Compose("1234"));
             // With 24 px of inner width, the caret after a1234 is scrolled left by 19 px.
             // Tap the middle of the visible composition, then immediately after the first suffix glyph.
-            let down = |x| PointerEvent {
-                phase: PointerPhase::Down,
-                rtl: false,
-                local: Point::new(x, 14),
-                delta: Point::zero(),
-                size: Size::new(40, 28),
+            let down = |x| {
+                PointerEvent::new(
+                    PointerPhase::Down,
+                    Point::new(x, 14),
+                    Point::zero(),
+                    Size::new(40, 28),
+                )
             };
             assert!(text_box_on_pointer(&mut editor, down(15), None));
             assert_eq!(editor.cursor(), 1);
@@ -1244,13 +1245,7 @@ mod tests {
     #[test]
     fn arc_knob_pointer_mapping_handles_angles_deadzone_and_steps() {
         let sz = Size::new(100, 100);
-        let ev = |x, y| PointerEvent {
-            phase: PointerPhase::Move,
-            rtl: false,
-            local: Point::new(x, y),
-            delta: Point::zero(),
-            size: sz,
-        };
+        let ev = |x, y| PointerEvent::new(PointerPhase::Move, Point::new(x, y), Point::zero(), sz);
         assert_eq!(arc_knob_from_pointer(ev(15, 85), 0, 100, 1), 0);
         assert_eq!(arc_knob_from_pointer(ev(50, 10), 0, 100, 1), 50);
         assert_eq!(arc_knob_from_pointer(ev(85, 85), 0, 100, 1), 100);
@@ -1872,13 +1867,7 @@ mod tests {
                 let evt = soft_keyboard_on_pointer(
                     ime,
                     &AsciiImeDict,
-                    PointerEvent {
-                        phase,
-                        rtl: false,
-                        local: pt,
-                        delta: Point::new(0, 0),
-                        size: kb_size,
-                    },
+                    PointerEvent::new(phase, pt, Point::new(0, 0), kb_size),
                 );
                 editor.apply_ime(evt);
             }

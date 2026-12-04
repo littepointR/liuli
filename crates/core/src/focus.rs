@@ -1206,6 +1206,7 @@ fn build_pointer_event(
     phase: PointerPhase,
     pos: Point,
     start_pos: Point,
+    drag_threshold_px: u16,
 ) -> (Key, PointerEvent) {
     let n = &tree.nodes[slot as usize];
     let projected = tree.local_point(slot, pos).unwrap_or(pos);
@@ -1223,6 +1224,7 @@ fn build_pointer_event(
             local,
             delta,
             size: n.layout_rect.size(),
+            drag_threshold_px: drag_threshold_px.max(1),
         },
     )
 }
@@ -2103,6 +2105,7 @@ fn route_tap(
             PointerPhase::Down,
             pos,
             start,
+            profile.drag_threshold_px,
         ));
     }
     let (id, start) = previous?;
@@ -2126,7 +2129,14 @@ fn route_tap(
             pointer.capture = CaptureKind::None;
         }
     }
-    Some(build_pointer_event(tree, id.slot(), phase, pos, start))
+    Some(build_pointer_event(
+        tree,
+        id.slot(),
+        phase,
+        pos,
+        start,
+        profile.drag_threshold_px,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2296,7 +2306,14 @@ fn route_pointer_input(
                         id: hit_id,
                         start_pos: pos,
                     };
-                    let pev = build_pointer_event(tree, hit_slot, PointerPhase::Down, pos, pos);
+                    let pev = build_pointer_event(
+                        tree,
+                        hit_slot,
+                        PointerPhase::Down,
+                        pos,
+                        pos,
+                        profile.drag_threshold_px,
+                    );
                     return (true, None, Some(pev));
                 }
                 let scroll_id = tree.nodes[scroll_slot as usize].id(scroll_slot);
@@ -2353,7 +2370,14 @@ fn route_pointer_input(
                     id: hit_id,
                     start_pos: pos,
                 };
-                let pev = build_pointer_event(tree, hit_slot, PointerPhase::Down, pos, pos);
+                let pev = build_pointer_event(
+                    tree,
+                    hit_slot,
+                    PointerPhase::Down,
+                    pos,
+                    pos,
+                    profile.drag_threshold_px,
+                );
                 (true, None, Some(pev))
             } else if is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
                 focus.focus_pointer_target(tree, hit_slot, damage, screen);
@@ -2392,11 +2416,23 @@ fn route_pointer_input(
                     start_pos,
                 } => {
                     let Some(slot) = valid_custom_capture_slot(tree, target_id, scope_root) else {
-                        let cancel_ev = build_pointer_cancel_event(tree, target_id, start_pos);
+                        let cancel_ev = build_pointer_cancel_event_with_threshold(
+                            tree,
+                            target_id,
+                            start_pos,
+                            profile.drag_threshold_px,
+                        );
                         pointer.clear(tree, damage, screen);
                         return (cancel_ev.is_some(), None, cancel_ev);
                     };
-                    let pev = build_pointer_event(tree, slot, PointerPhase::Move, pos, start_pos);
+                    let pev = build_pointer_event(
+                        tree,
+                        slot,
+                        PointerPhase::Move,
+                        pos,
+                        start_pos,
+                        profile.drag_threshold_px,
+                    );
                     (true, None, Some(pev))
                 }
                 CaptureKind::LinearValue { id: target_id } => {
@@ -2494,6 +2530,7 @@ fn route_pointer_input(
                                     PointerPhase::Down,
                                     pos,
                                     start_pos,
+                                    profile.drag_threshold_px,
                                 );
                                 return (true, None, Some(pev));
                             }
@@ -2602,8 +2639,14 @@ fn route_pointer_input(
                         tree.nodes[pan_slot as usize].pressed = true;
                         damage.add(tree.screen_visible_rect(pan_slot), screen);
                         pointer.capture = CaptureKind::CustomPointer { id: pan, start_pos };
-                        let pev =
-                            build_pointer_event(tree, pan_slot, PointerPhase::Down, pos, start_pos);
+                        let pev = build_pointer_event(
+                            tree,
+                            pan_slot,
+                            PointerPhase::Down,
+                            pos,
+                            start_pos,
+                            profile.drag_threshold_px,
+                        );
                         return (true, None, Some(pev));
                     }
                     let cslot =
@@ -2669,6 +2712,7 @@ fn route_pointer_input(
                                         PointerPhase::Down,
                                         pos,
                                         start_pos,
+                                        profile.drag_threshold_px,
                                     );
                                     return (true, None, Some(pev));
                                 }
@@ -2758,11 +2802,23 @@ fn route_pointer_input(
                     if let Some(slot) = valid_custom_capture_slot(tree, target_id, scope_root) {
                         tree.nodes[slot as usize].pressed = false;
                         damage.add(tree.screen_visible_rect(slot), screen);
-                        let pev = build_pointer_event(tree, slot, PointerPhase::Up, pos, start_pos);
+                        let pev = build_pointer_event(
+                            tree,
+                            slot,
+                            PointerPhase::Up,
+                            pos,
+                            start_pos,
+                            profile.drag_threshold_px,
+                        );
                         (true, None, Some(pev))
                     } else {
                         release_pressed_if_valid(tree, target_id, damage, screen);
-                        let cancel_ev = build_pointer_cancel_event(tree, target_id, start_pos);
+                        let cancel_ev = build_pointer_cancel_event_with_threshold(
+                            tree,
+                            target_id,
+                            start_pos,
+                            profile.drag_threshold_px,
+                        );
                         (cancel_ev.is_some(), None, cancel_ev)
                     }
                 }
@@ -2797,6 +2853,7 @@ fn route_pointer_input(
                                 PointerPhase::Up,
                                 pos,
                                 start_pos,
+                                profile.drag_threshold_px,
                             );
                             (true, None, Some(pev))
                         } else {
@@ -2883,6 +2940,7 @@ fn route_pointer_input(
                                     PointerPhase::Up,
                                     pos,
                                     start_pos,
+                                    profile.drag_threshold_px,
                                 );
                                 (true, None, Some(pev))
                             } else {
@@ -2925,7 +2983,12 @@ fn route_pointer_input(
                 start_pos,
             } = pointer.capture
             {
-                build_pointer_cancel_event(tree, target_id, start_pos)
+                build_pointer_cancel_event_with_threshold(
+                    tree,
+                    target_id,
+                    start_pos,
+                    profile.drag_threshold_px,
+                )
             } else {
                 None
             };
@@ -3141,13 +3204,35 @@ fn valid_custom_capture_slot(tree: &RetainedTree, id: NodeId, scope_root: u16) -
     None
 }
 
+pub fn build_pointer_cancel_event_with_threshold(
+    tree: &RetainedTree,
+    id: NodeId,
+    start_pos: Point,
+    drag_threshold_px: u16,
+) -> Option<(Key, PointerEvent)> {
+    tree.is_id_valid(id).then(|| {
+        build_pointer_event(
+            tree,
+            id.slot(),
+            PointerPhase::Cancel,
+            start_pos,
+            start_pos,
+            drag_threshold_px,
+        )
+    })
+}
+
 pub fn build_pointer_cancel_event(
     tree: &RetainedTree,
     id: NodeId,
     start_pos: Point,
 ) -> Option<(Key, PointerEvent)> {
-    tree.is_id_valid(id)
-        .then(|| build_pointer_event(tree, id.slot(), PointerPhase::Cancel, start_pos, start_pos))
+    build_pointer_cancel_event_with_threshold(
+        tree,
+        id,
+        start_pos,
+        crate::capacity::DRAG_THRESHOLD_PX as u16,
+    )
 }
 
 pub fn valid_custom_capture_in_scope(tree: &RetainedTree, id: NodeId) -> Option<u16> {

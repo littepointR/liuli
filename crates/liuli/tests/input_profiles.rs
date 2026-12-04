@@ -496,3 +496,240 @@ fn custom_input_profile_drag_threshold_and_repeat_cadence_take_effect() {
         .dispatch(RawInput::KeyUp(HoldKey::AdjustNext), InstantMs(295), false)
         .unwrap();
 }
+
+#[derive(Default)]
+struct PointerThresholdModel {
+    last_threshold: u16,
+    drag_recognized: bool,
+    #[cfg(feature = "multitouch")]
+    transform_phases: Vec<GesturePhase>,
+}
+
+enum PointerThresholdMsg {
+    Pointer(PointerEvent),
+    #[cfg(feature = "multitouch")]
+    Transform(GesturePhase),
+}
+
+struct PointerThresholdApp;
+
+impl App for PointerThresholdApp {
+    type Model = PointerThresholdModel;
+    type ViewState = ();
+    type Msg = PointerThresholdMsg;
+
+    fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
+        None
+    }
+
+    fn on_pointer(_: &Self::Model, key: Key, event: PointerEvent) -> Option<Self::Msg> {
+        (key == KEY_TEXT_BOX).then_some(PointerThresholdMsg::Pointer(event))
+    }
+
+    #[cfg(feature = "multitouch")]
+    fn accepts_transform(_: &Self::Model, key: Key) -> bool {
+        key == KEY_TEXT_BOX
+    }
+
+    #[cfg(feature = "multitouch")]
+    fn on_transform(_: &Self::Model, key: Key, gesture: TransformGesture) -> Option<Self::Msg> {
+        (key == KEY_TEXT_BOX).then_some(PointerThresholdMsg::Transform(gesture.phase))
+    }
+
+    fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+        match msg {
+            PointerThresholdMsg::Pointer(ev) => {
+                m.last_threshold = ev.drag_threshold_px;
+                if ev.phase == PointerPhase::Down {
+                    m.drag_recognized = false;
+                } else if ev.phase == PointerPhase::Move && ev.drag_exceeded() {
+                    m.drag_recognized = true;
+                }
+            }
+            #[cfg(feature = "multitouch")]
+            PointerThresholdMsg::Transform(phase) => {
+                m.transform_phases.push(phase);
+            }
+        }
+        Change::Unchanged
+    }
+
+    fn view(_: &Self::Model) -> impl Scene {
+        layout(
+            KEY_ROOT,
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
+            |ui| {
+                ui.custom(
+                    KEY_TEXT_BOX,
+                    NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .input(InputSpec::TRIGGER.with_pointer_capture(PointerCaptureMode::Free)),
+                )
+            },
+        )
+    }
+}
+
+#[test]
+fn custom_drag_threshold_propagates_to_pointer_event_and_drag_recognition() {
+    let mut storage = Storage::new();
+    let profile = InputProfile {
+        drag_threshold_px: 12,
+        ..InputProfile::HYBRID
+    };
+    let mut engine = Engine::<PointerThresholdApp>::new_in_place_with_profile(
+        &mut storage,
+        PointerThresholdModel::default(),
+        fonts(),
+        Rect::new(0, 0, 200, 120),
+        InstantMs(0),
+        profile,
+    )
+    .unwrap();
+
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: Point::new(50, 50),
+            },
+            InstantMs(10),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().last_threshold, 12);
+    assert!(!engine.model().drag_recognized);
+
+    // 8px exceeds default threshold (6px) but must NOT trigger drag under drag_threshold_px=12.
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(1),
+                pos: Point::new(58, 50),
+            },
+            InstantMs(20),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().last_threshold, 12);
+    assert!(!engine.model().drag_recognized);
+
+    // Reaching 12px promotes to drag recognition.
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(1),
+                pos: Point::new(62, 50),
+            },
+            InstantMs(30),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().last_threshold, 12);
+    assert!(engine.model().drag_recognized);
+}
+
+#[cfg(feature = "multitouch")]
+#[test]
+fn custom_pinch_slop_propagates_to_touch_pair_and_delays_begin() {
+    let mut storage = Storage::new();
+    let profile = InputProfile {
+        drag_threshold_px: 20,
+        pinch_slop_px: 10,
+        ..InputProfile::HYBRID
+    };
+    let mut engine = Engine::<PointerThresholdApp>::new_in_place_with_profile(
+        &mut storage,
+        PointerThresholdModel::default(),
+        fonts(),
+        Rect::new(0, 0, 200, 120),
+        InstantMs(0),
+        profile,
+    )
+    .unwrap();
+
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(1),
+                pos: Point::new(40, 50),
+            },
+            InstantMs(10),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(2),
+                pos: Point::new(80, 50),
+            },
+            InstantMs(20),
+            false,
+        )
+        .unwrap();
+    assert!(
+        engine.model().transform_phases.is_empty(),
+        "pinch Begin must wait for pinch_slop_px=10 movement"
+    );
+
+    // Move second contact by 9px (< 10px pinch_slop_px): still buffered.
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(2),
+                pos: Point::new(89, 50),
+            },
+            InstantMs(30),
+            false,
+        )
+        .unwrap();
+    assert!(engine.model().transform_phases.is_empty());
+
+    // Move second contact to 10px from origin: GesturePhase::Begin fires.
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(2),
+                pos: Point::new(90, 50),
+            },
+            InstantMs(40),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().transform_phases, [GesturePhase::Begin]);
+
+    // Updating pinch_slop_px back to 0 via set_input_profile takes effect immediately.
+    engine
+        .dispatch(RawInput::CancelAll, InstantMs(50), false)
+        .unwrap();
+    engine.set_input_profile(InputProfile {
+        drag_threshold_px: 20,
+        pinch_slop_px: 0,
+        ..InputProfile::HYBRID
+    });
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(3),
+                pos: Point::new(40, 50),
+            },
+            InstantMs(60),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(4),
+                pos: Point::new(80, 50),
+            },
+            InstantMs(70),
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        engine.model().transform_phases.last(),
+        Some(&GesturePhase::Begin)
+    );
+}

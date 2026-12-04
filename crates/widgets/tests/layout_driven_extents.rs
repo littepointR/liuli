@@ -643,13 +643,12 @@ fn micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test(
         MultiLineState::<128>::from_text("第一行中文测试\nSecond").with_font(FontId::Title20);
     let changed = multi.on_pointer(
         Size::new(240, 80),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(46, 12),
-            delta: Point::zero(),
-            size: Size::new(240, 80),
-        },
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(46, 12),
+            Point::zero(),
+            Size::new(240, 80),
+        ),
     );
     assert!(changed);
     assert_eq!(
@@ -659,13 +658,12 @@ fn micro_overlays_drawer_1to1_tracking_spring_cursor_and_cjk_multiline_hit_test(
     );
     let changed2 = multi.on_pointer(
         Size::new(240, 80),
-        PointerEvent {
-            phase: PointerPhase::Down,
-            rtl: false,
-            local: Point::new(36, 34),
-            delta: Point::zero(),
-            size: Size::new(240, 80),
-        },
+        PointerEvent::new(
+            PointerPhase::Down,
+            Point::new(36, 34),
+            Point::zero(),
+            Size::new(240, 80),
+        ),
     );
     assert!(changed2);
     assert_eq!(multi.cursor(), "第一行中文测试\nSec".len());

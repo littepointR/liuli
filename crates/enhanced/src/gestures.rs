@@ -30,6 +30,10 @@ impl TouchPair {
         self
     }
 
+    pub fn set_slop(&mut self, slop_px: u16) {
+        self.slop_px = slop_px;
+    }
+
     pub fn reset(&mut self) {
         let slop = self.slop_px;
         *self = Self::default();

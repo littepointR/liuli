@@ -475,7 +475,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             PointerPhase::Down => {
                 let _ = self.spring.grab_at(now);
                 self.grabbed = false;
-                self.moved = ev.delta.y.abs() >= 4;
+                self.moved = ev.drag_exceeded_y();
                 let start_h = self.spring.value().max(0);
                 self.dragging = true;
                 self.drag_start_h = start_h;
@@ -498,7 +498,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                     self.last_move_ms = now;
                     self.vel_px_s = 0;
                 }
-                if ev.delta.y.abs() >= 4 {
+                if ev.drag_exceeded_y() {
                     self.moved = true;
                 }
                 let dy = ev.delta.y.saturating_sub(self.last_delta_y);
@@ -524,7 +524,7 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
             }
             PointerPhase::Up => {
                 let was_dragging = self.dragging;
-                let was_moved = self.moved || ev.delta.y.abs() >= 4;
+                let was_moved = self.moved || ev.drag_exceeded_y();
                 self.dragging = false;
                 self.grabbed = false;
                 self.moved = false;
@@ -1093,7 +1093,7 @@ impl NavigationDrawer {
             PointerPhase::Down => {
                 let _ = self.slide.grab_at(now);
                 self.grabbed = false;
-                self.moved = ev.delta.x.abs() >= 4;
+                self.moved = ev.drag_exceeded_x();
                 let start_p = self.slide.value().clamp(0, 1000);
                 self.dragging = true;
                 self.drag_start_permille = start_p;
@@ -1119,7 +1119,7 @@ impl NavigationDrawer {
                     self.last_move_ms = now;
                     self.vel_px_s = 0;
                 }
-                if ev.delta.x.abs() >= 4 {
+                if ev.drag_exceeded_x() {
                     self.moved = true;
                 }
                 let dx = signed_dx.saturating_sub(self.last_delta_x);
@@ -1148,7 +1148,7 @@ impl NavigationDrawer {
             }
             PointerPhase::Up => {
                 let was_dragging = self.dragging;
-                let was_moved = self.moved || ev.delta.x.abs() >= 4;
+                let was_moved = self.moved || ev.drag_exceeded_x();
                 self.dragging = false;
                 self.grabbed = false;
                 self.moved = false;
