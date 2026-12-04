@@ -142,7 +142,10 @@ const TOGGLE_GEOMETRY: WidgetGeometry = WidgetGeometry {
     ..WidgetGeometry::SURFACE
 };
 
-/// Minimum single-line vertical box height (px) guaranteed not to clip glyphs for `font`.
+/// Static fallback minimum single-line vertical box height (px) for `font` when no
+/// [`TextMeasurer`](liuli::core::layout::TextMeasurer) is in scope.
+/// Prefer [`Theme::min_control_height_measured`] or [`Theme::row_height_measured`] whenever
+/// font metrics are available.
 #[inline]
 pub const fn font_min_line_height(font: FontId) -> u16 {
     match font {
@@ -479,6 +482,42 @@ impl Theme {
     #[inline]
     pub const fn control_height(&self) -> u16 {
         self.density.control_height
+    }
+
+    /// Minimum control height (px) guaranteed to fit one line of `font` plus vertical density
+    /// padding, measured from the active [`TextMeasurer`](liuli::core::layout::TextMeasurer).
+    #[inline]
+    pub fn min_control_height_measured(
+        &self,
+        measurer: &dyn liuli::core::layout::TextMeasurer,
+        font: FontId,
+    ) -> u16 {
+        let line_h = measurer.line_height(font).min(u32::from(u16::MAX)) as u16;
+        self.density
+            .control_height
+            .max(line_h.saturating_add(self.density.pad_y.saturating_mul(2)))
+    }
+
+    #[inline]
+    pub(crate) fn row_height_for_line(&self, font_line_h: u16) -> u16 {
+        let min_h = if self.is_monochrome() { 15 } else { 32 };
+        let py = if self.is_monochrome() { 1 } else { 4 };
+        self.density
+            .control_height
+            .max(min_h)
+            .max(font_line_h.saturating_add(py * 2))
+    }
+
+    /// Minimum list/menu/drawer row height (px) for `font`, measured from the active
+    /// [`TextMeasurer`](liuli::core::layout::TextMeasurer) and honoring monochrome vs color density.
+    #[inline]
+    pub fn row_height_measured(
+        &self,
+        measurer: &dyn liuli::core::layout::TextMeasurer,
+        font: FontId,
+    ) -> u16 {
+        let line_h = measurer.line_height(font).min(u32::from(u16::MAX)) as u16;
+        self.row_height_for_line(line_h)
     }
 
     #[inline]

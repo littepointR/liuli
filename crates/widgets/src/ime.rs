@@ -2067,6 +2067,63 @@ pub fn soft_keyboard(
     declare_soft_keyboard(ui, key, state, height, theme.borrow())
 }
 
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+struct KeySpec<'a> {
+    label: &'a str,
+    action: HitAction,
+    units: u8,
+    accent: bool,
+    secondary: bool,
+}
+
+#[cfg(feature = "widget-behaviors")]
+fn measure_soft_keyboard(
+    _props: &StoredProps,
+    _metrics: PartMetrics,
+    _font: FontId,
+    avail: Size,
+    measurer: &dyn liuli::core::layout::TextMeasurer,
+) -> Size {
+    let line = measurer.line_height(FontId::Small12).max(1);
+    Size::new(avail.width, u32::from(keyboard_full_height(line)))
+}
+
+#[cfg(feature = "widget-behaviors")]
+static SOFT_KEYBOARD_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: Some(measure_soft_keyboard),
+    layout: None,
+    paint: None,
+    on_pointer: None,
+};
+
+#[cfg(feature = "widget-behaviors")]
+static SOFT_KEYBOARD_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&SOFT_KEYBOARD_BEHAVIOR);
+
+/// [`WidgetParts`] adapter resolving soft-keyboard keycap bounding boxes by button index (`PartId(idx)`).
+pub struct SoftKeyboardParts<'a, D: ImeDict> {
+    pub state: &'a ImeState,
+    pub dict: &'a D,
+}
+
+impl<'a, D: ImeDict> SoftKeyboardParts<'a, D> {
+    #[inline]
+    pub const fn new(state: &'a ImeState, dict: &'a D) -> Self {
+        Self { state, dict }
+    }
+}
+
+impl<D: ImeDict> WidgetParts for SoftKeyboardParts<'_, D> {
+    fn resolve_parts(&self, size: Size, _rtl: bool, out: &mut PartSlots<'_>) {
+        let mut idx = 0u16;
+        let _ = emit_keyboard_layout(self.state, self.dict, size, |btn| {
+            let _ = out.push(PartId(idx), btn.rect);
+            idx = idx.saturating_add(1);
+            Ok(())
+        });
+    }
+}
+
 fn declare_soft_keyboard(
     ui: &mut Children<'_, '_>,
     key: Key,
@@ -2080,6 +2137,11 @@ fn declare_soft_keyboard(
             state.layout_size.set(Size::new(vp_w, u32::from(height)));
         }
     }
+    let h = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(height.into())
+    };
     ui.custom(
         key,
         NodeProps {
@@ -2089,12 +2151,14 @@ fn declare_soft_keyboard(
             focus_color: theme.focus,
             focus_ring: theme.interaction.focus,
             focus_scope: FocusScope::ScopeCycle,
+            #[cfg(feature = "widget-behaviors")]
+            geometry: Some(&SOFT_KEYBOARD_GEOMETRY),
             border_color: Some(theme.border),
             border_width: theme.shape.border_width,
             radius: theme.shape.radius_sm,
             font: FontId::Small12,
             width: Length::Fill(1),
-            height: Length::Px(height.into()),
+            height: h,
             monochrome: Some(theme.is_monochrome()),
             style_source: theme.source.declared(),
             ..NodeProps::new().input(
@@ -2114,27 +2178,494 @@ fn emit_key_row<'a>(
     gap: i32,
     ry: i32,
     row_h: i32,
-    specs: &[(&'a str, HitAction, u8, bool, bool)],
+    specs: &[KeySpec<'a>],
     emit: &mut impl FnMut(HitButton<'a>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     let count = specs.len() as i32;
-    let total_units: i32 = specs.iter().map(|s| i32::from(s.2)).sum();
+    let total_units: i32 = specs.iter().map(|s| i32::from(s.units)).sum();
     let avail = (w - pad * 2 - gap * (count - 1)).max(count);
     let mut x = pad;
-    for (idx, &(lbl, act, units, accent, secondary)) in specs.iter().enumerate() {
+    for (idx, spec) in specs.iter().enumerate() {
         let kw = if idx + 1 == specs.len() {
             (w - pad - x).max(4)
         } else {
-            (avail * i32::from(units) / total_units.max(1)).max(4)
+            (avail * i32::from(spec.units) / total_units.max(1)).max(4)
         };
         emit(HitButton {
             rect: Rect::new(x, ry, kw as u32, row_h as u32),
-            action: act,
-            label: lbl,
-            accent,
-            secondary,
+            action: spec.action,
+            label: spec.label,
+            accent: spec.accent,
+            secondary: spec.secondary,
         })?;
         x += kw + gap;
+    }
+    Ok(())
+}
+
+fn emit_keyboard_rows<'a, D: ImeDict>(
+    state: &'a ImeState,
+    dict: &'a D,
+    mut emit_row: impl FnMut(usize, &[KeySpec<'a>], bool, bool) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    let effective_mode = if !D::SUPPORTS_CJK && state.mode.is_chinese() {
+        InputMode::EnLower
+    } else {
+        state.mode
+    };
+    let mut cands = [""; MAX_CANDS_SHOWN];
+    let query = state.code();
+    if D::SUPPORTS_CJK && !query.is_empty() && effective_mode.is_chinese() {
+        let offset = usize::from(state.page) * MAX_CANDS_SHOWN;
+        let (cnt, has_more, _) =
+            dict.query_with_prefix(query, effective_mode == InputMode::ZhT9, offset, &mut cands);
+        let mut top = [KeySpec {
+            label: "",
+            action: HitAction::Done,
+            units: 1,
+            accent: false,
+            secondary: false,
+        }; 8];
+        let mut len = 0usize;
+        top[len] = KeySpec {
+            label: query,
+            action: HitAction::ClearCode,
+            units: 3,
+            accent: false,
+            secondary: true,
+        };
+        len += 1;
+        top[len] = KeySpec {
+            label: "<",
+            action: HitAction::PrevPage,
+            units: 1,
+            accent: false,
+            secondary: true,
+        };
+        len += 1;
+        for (i, &cand) in cands[..cnt].iter().enumerate() {
+            top[len] = KeySpec {
+                label: cand,
+                action: HitAction::Candidate(i as u8),
+                units: 2,
+                accent: i == 0,
+                secondary: false,
+            };
+            len += 1;
+        }
+        top[len] = KeySpec {
+            label: if has_more { ">" } else { "." },
+            action: HitAction::NextPage,
+            units: 1,
+            accent: false,
+            secondary: true,
+        };
+        len += 1;
+        emit_row(0, &top[..len], false, true)?;
+    } else {
+        let lbls = state.labels;
+        let cjk_tabs: [(InputMode, &str); 5] = [
+            (InputMode::ZhPinyin, lbls.pinyin),
+            (InputMode::ZhT9, lbls.t9),
+            (InputMode::EnLower, lbls.en_lower),
+            (InputMode::Numeric, lbls.numeric),
+            (InputMode::Symbols, lbls.symbols),
+        ];
+        let ascii_tabs: [(InputMode, &str); 3] = [
+            (InputMode::EnLower, lbls.en_lower),
+            (InputMode::Numeric, lbls.numeric),
+            (InputMode::Symbols, lbls.symbols),
+        ];
+        let tabs: &[(InputMode, &str)] = if D::SUPPORTS_CJK {
+            &cjk_tabs
+        } else {
+            &ascii_tabs
+        };
+        let mut top = [KeySpec {
+            label: "",
+            action: HitAction::Done,
+            units: 1,
+            accent: false,
+            secondary: false,
+        }; 6];
+        let mut len = 0usize;
+        for &(m, lbl) in tabs {
+            let active = match (m, effective_mode) {
+                (InputMode::EnLower, InputMode::EnLower | InputMode::EnUpper) => true,
+                _ => m == effective_mode,
+            };
+            top[len] = KeySpec {
+                label: lbl,
+                action: HitAction::Mode(m),
+                units: 2,
+                accent: active,
+                secondary: true,
+            };
+            len += 1;
+        }
+        top[len] = KeySpec {
+            label: state.labels.done,
+            action: HitAction::Done,
+            units: 2,
+            accent: true,
+            secondary: false,
+        };
+        len += 1;
+        emit_row(0, &top[..len], false, false)?;
+    }
+
+    let key_s =
+        |label: &'a str, action: HitAction, units: u8, accent: bool, secondary: bool| KeySpec {
+            label,
+            action,
+            units,
+            accent,
+            secondary,
+        };
+
+    match effective_mode {
+        InputMode::ZhPinyin | InputMode::EnLower | InputMode::EnUpper => {
+            let upper = effective_mode == InputMode::EnUpper;
+            let r0 = if upper {
+                [
+                    key_s("Q", HitAction::Char("Q"), 2, false, false),
+                    key_s("W", HitAction::Char("W"), 2, false, false),
+                    key_s("E", HitAction::Char("E"), 2, false, false),
+                    key_s("R", HitAction::Char("R"), 2, false, false),
+                    key_s("T", HitAction::Char("T"), 2, false, false),
+                    key_s("Y", HitAction::Char("Y"), 2, false, false),
+                    key_s("U", HitAction::Char("U"), 2, false, false),
+                    key_s("I", HitAction::Char("I"), 2, false, false),
+                    key_s("O", HitAction::Char("O"), 2, false, false),
+                    key_s("P", HitAction::Char("P"), 2, false, false),
+                ]
+            } else {
+                [
+                    key_s("q", HitAction::Char("q"), 2, false, false),
+                    key_s("w", HitAction::Char("w"), 2, false, false),
+                    key_s("e", HitAction::Char("e"), 2, false, false),
+                    key_s("r", HitAction::Char("r"), 2, false, false),
+                    key_s("t", HitAction::Char("t"), 2, false, false),
+                    key_s("y", HitAction::Char("y"), 2, false, false),
+                    key_s("u", HitAction::Char("u"), 2, false, false),
+                    key_s("i", HitAction::Char("i"), 2, false, false),
+                    key_s("o", HitAction::Char("o"), 2, false, false),
+                    key_s("p", HitAction::Char("p"), 2, false, false),
+                ]
+            };
+            emit_row(1, &r0, false, false)?;
+
+            let r1 = if upper {
+                [
+                    key_s("A", HitAction::Char("A"), 2, false, false),
+                    key_s("S", HitAction::Char("S"), 2, false, false),
+                    key_s("D", HitAction::Char("D"), 2, false, false),
+                    key_s("F", HitAction::Char("F"), 2, false, false),
+                    key_s("G", HitAction::Char("G"), 2, false, false),
+                    key_s("H", HitAction::Char("H"), 2, false, false),
+                    key_s("J", HitAction::Char("J"), 2, false, false),
+                    key_s("K", HitAction::Char("K"), 2, false, false),
+                    key_s("L", HitAction::Char("L"), 2, false, false),
+                ]
+            } else {
+                [
+                    key_s("a", HitAction::Char("a"), 2, false, false),
+                    key_s("s", HitAction::Char("s"), 2, false, false),
+                    key_s("d", HitAction::Char("d"), 2, false, false),
+                    key_s("f", HitAction::Char("f"), 2, false, false),
+                    key_s("g", HitAction::Char("g"), 2, false, false),
+                    key_s("h", HitAction::Char("h"), 2, false, false),
+                    key_s("j", HitAction::Char("j"), 2, false, false),
+                    key_s("k", HitAction::Char("k"), 2, false, false),
+                    key_s("l", HitAction::Char("l"), 2, false, false),
+                ]
+            };
+            emit_row(2, &r1, true, false)?;
+
+            let lbls = state.labels;
+            let r2 = if upper {
+                [
+                    key_s(lbls.shift_active, HitAction::Shift, 3, true, true),
+                    key_s("Z", HitAction::Char("Z"), 2, false, false),
+                    key_s("X", HitAction::Char("X"), 2, false, false),
+                    key_s("C", HitAction::Char("C"), 2, false, false),
+                    key_s("V", HitAction::Char("V"), 2, false, false),
+                    key_s("B", HitAction::Char("B"), 2, false, false),
+                    key_s("N", HitAction::Char("N"), 2, false, false),
+                    key_s("M", HitAction::Char("M"), 2, false, false),
+                    key_s(lbls.backspace, HitAction::Backspace, 3, false, true),
+                ]
+            } else {
+                let first_lbl = if D::SUPPORTS_CJK && effective_mode == InputMode::ZhPinyin {
+                    lbls.t9
+                } else {
+                    lbls.shift
+                };
+                let first_act = if D::SUPPORTS_CJK && effective_mode == InputMode::ZhPinyin {
+                    HitAction::Mode(InputMode::ZhT9)
+                } else {
+                    HitAction::Shift
+                };
+                [
+                    key_s(first_lbl, first_act, 3, false, true),
+                    key_s("z", HitAction::Char("z"), 2, false, false),
+                    key_s("x", HitAction::Char("x"), 2, false, false),
+                    key_s("c", HitAction::Char("c"), 2, false, false),
+                    key_s("v", HitAction::Char("v"), 2, false, false),
+                    key_s("b", HitAction::Char("b"), 2, false, false),
+                    key_s("n", HitAction::Char("n"), 2, false, false),
+                    key_s("m", HitAction::Char("m"), 2, false, false),
+                    key_s(lbls.backspace, HitAction::Backspace, 3, false, true),
+                ]
+            };
+            emit_row(3, &r2, false, false)?;
+
+            let (lang_lbl, lang_act) = if D::SUPPORTS_CJK {
+                (
+                    if effective_mode == InputMode::ZhPinyin {
+                        lbls.zh_en
+                    } else {
+                        lbls.en_zh
+                    },
+                    HitAction::ToggleZhEn,
+                )
+            } else {
+                (
+                    if upper { lbls.en_lower } else { lbls.en_upper },
+                    HitAction::Shift,
+                )
+            };
+            let r3 = [
+                key_s(
+                    lbls.numeric,
+                    HitAction::Mode(InputMode::Numeric),
+                    3,
+                    false,
+                    true,
+                ),
+                key_s(lang_lbl, lang_act, 3, false, true),
+                key_s(lbls.space, HitAction::Space, 8, false, false),
+                key_s(
+                    lbls.symbols,
+                    HitAction::Mode(InputMode::Symbols),
+                    3,
+                    false,
+                    true,
+                ),
+                key_s(lbls.done, HitAction::Done, 3, true, false),
+            ];
+            emit_row(4, &r3, false, false)?;
+        }
+        InputMode::ZhT9 => {
+            if D::SUPPORTS_CJK {
+                let lbls = state.labels;
+                emit_row(
+                    1,
+                    &[
+                        key_s("1 ,.", HitAction::Char(","), 2, false, true),
+                        key_s("2 ABC", HitAction::Char("2"), 2, false, false),
+                        key_s("3 DEF", HitAction::Char("3"), 2, false, false),
+                        key_s(lbls.backspace, HitAction::Backspace, 2, false, true),
+                    ],
+                    false,
+                    false,
+                )?;
+                emit_row(
+                    2,
+                    &[
+                        key_s("4 GHI", HitAction::Char("4"), 2, false, false),
+                        key_s("5 JKL", HitAction::Char("5"), 2, false, false),
+                        key_s("6 MNO", HitAction::Char("6"), 2, false, false),
+                        key_s(lbls.clear, HitAction::ClearCode, 2, false, true),
+                    ],
+                    false,
+                    false,
+                )?;
+                emit_row(
+                    3,
+                    &[
+                        key_s("7 PQRS", HitAction::Char("7"), 2, false, false),
+                        key_s("8 TUV", HitAction::Char("8"), 2, false, false),
+                        key_s("9 WXYZ", HitAction::Char("9"), 2, false, false),
+                        key_s(
+                            lbls.pinyin,
+                            HitAction::Mode(InputMode::ZhPinyin),
+                            2,
+                            false,
+                            true,
+                        ),
+                    ],
+                    false,
+                    false,
+                )?;
+                emit_row(
+                    4,
+                    &[
+                        key_s(
+                            lbls.numeric,
+                            HitAction::Mode(InputMode::Numeric),
+                            2,
+                            false,
+                            true,
+                        ),
+                        key_s(lbls.space, HitAction::Space, 2, false, false),
+                        key_s("<", HitAction::CursorLeft, 2, false, true),
+                        key_s(lbls.done, HitAction::Done, 2, true, false),
+                    ],
+                    false,
+                    false,
+                )?;
+            }
+        }
+        InputMode::Numeric => {
+            let lbls = state.labels;
+            emit_row(
+                1,
+                &[
+                    key_s("1", HitAction::Char("1"), 2, false, false),
+                    key_s("2", HitAction::Char("2"), 2, false, false),
+                    key_s("3", HitAction::Char("3"), 2, false, false),
+                    key_s(lbls.backspace, HitAction::Backspace, 2, false, true),
+                ],
+                false,
+                false,
+            )?;
+            emit_row(
+                2,
+                &[
+                    key_s("4", HitAction::Char("4"), 2, false, false),
+                    key_s("5", HitAction::Char("5"), 2, false, false),
+                    key_s("6", HitAction::Char("6"), 2, false, false),
+                    key_s("-", HitAction::Char("-"), 2, false, true),
+                ],
+                false,
+                false,
+            )?;
+            emit_row(
+                3,
+                &[
+                    key_s("7", HitAction::Char("7"), 2, false, false),
+                    key_s("8", HitAction::Char("8"), 2, false, false),
+                    key_s("9", HitAction::Char("9"), 2, false, false),
+                    key_s(".", HitAction::Char("."), 2, false, true),
+                ],
+                false,
+                false,
+            )?;
+            let num_alt = if D::SUPPORTS_CJK {
+                key_s(
+                    lbls.pinyin,
+                    HitAction::Mode(InputMode::ZhPinyin),
+                    2,
+                    false,
+                    true,
+                )
+            } else {
+                key_s(
+                    lbls.en_lower,
+                    HitAction::Mode(InputMode::EnLower),
+                    2,
+                    false,
+                    true,
+                )
+            };
+            emit_row(
+                4,
+                &[
+                    num_alt,
+                    key_s("0", HitAction::Char("0"), 2, false, false),
+                    key_s(":", HitAction::Char(":"), 2, false, true),
+                    key_s(lbls.done, HitAction::Done, 2, true, false),
+                ],
+                false,
+                false,
+            )?;
+        }
+        InputMode::Symbols => {
+            let lbls = state.labels;
+            emit_row(
+                1,
+                &[
+                    key_s(".", HitAction::Char("."), 2, false, false),
+                    key_s(",", HitAction::Char(","), 2, false, false),
+                    key_s("?", HitAction::Char("?"), 2, false, false),
+                    key_s("!", HitAction::Char("!"), 2, false, false),
+                    key_s(":", HitAction::Char(":"), 2, false, false),
+                    key_s("-", HitAction::Char("-"), 2, false, false),
+                    key_s("/", HitAction::Char("/"), 2, false, false),
+                ],
+                false,
+                false,
+            )?;
+            emit_row(
+                2,
+                &[
+                    key_s("(", HitAction::Char("("), 2, false, false),
+                    key_s(")", HitAction::Char(")"), 2, false, false),
+                    key_s("@", HitAction::Char("@"), 2, false, false),
+                    key_s("#", HitAction::Char("#"), 2, false, false),
+                    key_s("%", HitAction::Char("%"), 2, false, false),
+                    key_s("+", HitAction::Char("+"), 2, false, false),
+                    key_s("*", HitAction::Char("*"), 2, false, false),
+                ],
+                false,
+                false,
+            )?;
+            emit_row(
+                3,
+                &[
+                    key_s("=", HitAction::Char("="), 2, false, false),
+                    key_s("_", HitAction::Char("_"), 2, false, false),
+                    key_s("[", HitAction::Char("["), 2, false, false),
+                    key_s("]", HitAction::Char("]"), 2, false, false),
+                    key_s("~", HitAction::Char("~"), 2, false, false),
+                    key_s(lbls.backspace, HitAction::Backspace, 4, false, true),
+                ],
+                false,
+                false,
+            )?;
+            let sym_alt = if D::SUPPORTS_CJK {
+                key_s(
+                    lbls.pinyin,
+                    HitAction::Mode(InputMode::ZhPinyin),
+                    3,
+                    false,
+                    true,
+                )
+            } else {
+                key_s(
+                    lbls.en_upper,
+                    HitAction::Mode(InputMode::EnUpper),
+                    3,
+                    false,
+                    true,
+                )
+            };
+            emit_row(
+                4,
+                &[
+                    sym_alt,
+                    key_s(
+                        lbls.en_lower,
+                        HitAction::Mode(InputMode::EnLower),
+                        2,
+                        false,
+                        true,
+                    ),
+                    key_s(lbls.space, HitAction::Space, 5, false, false),
+                    key_s(
+                        lbls.numeric,
+                        HitAction::Mode(InputMode::Numeric),
+                        3,
+                        false,
+                        true,
+                    ),
+                    key_s(lbls.done, HitAction::Done, 3, true, false),
+                ],
+                false,
+                false,
+            )?;
+        }
     }
     Ok(())
 }
@@ -2153,15 +2684,10 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
         return Ok(());
     }
 
-    // Reuse the ordered keys (including candidates) from the full keyboard.
-    // Generate them on demand rather than storing another key map in MCU RAM.
-    let virtual_size = Size::new(
-        size.width.max(320),
-        u32::from(keyboard_full_height(line)).max(160),
-    );
+    // Reuse the ordered keys (including candidates) directly from the shared row specs.
     let mut count = 0usize;
-    emit_full_keyboard(state, dict, virtual_size, |_| {
-        count += 1;
+    emit_keyboard_rows(state, dict, |_, specs, _, _| {
+        count += specs.len();
         Ok(())
     })?;
     let arrow_w = (line + 2).min(size.width / 4);
@@ -2175,21 +2701,28 @@ fn emit_keyboard_layout<'a, D: ImeDict>(
     let row_h = (size.height - 2) / rows;
     let x_start = arrow_w + 2;
     let mut index = 0;
-    emit_full_keyboard(state, dict, virtual_size, |mut button| {
-        let k = index;
-        index += 1;
-        if k >= page_first && k - page_first < per_page {
-            let local = (k - page_first) as u32;
-            let column = local % columns;
-            let x = x_start + column * available / columns;
-            let right = x_start + (column + 1) * available / columns;
-            button.rect = Rect::new(
-                x as i32,
-                (1 + (local / columns) * row_h) as i32,
-                right - x - 1,
-                row_h - 1,
-            );
-            emit(button)?;
+    emit_keyboard_rows(state, dict, |_, specs, _, _| {
+        for spec in specs {
+            let k = index;
+            index += 1;
+            if k >= page_first && k - page_first < per_page {
+                let local = (k - page_first) as u32;
+                let column = local % columns;
+                let x = x_start + column * available / columns;
+                let right = x_start + (column + 1) * available / columns;
+                emit(HitButton {
+                    rect: Rect::new(
+                        x as i32,
+                        (1 + (local / columns) * row_h) as i32,
+                        right - x - 1,
+                        row_h - 1,
+                    ),
+                    action: spec.action,
+                    label: spec.label,
+                    accent: spec.accent,
+                    secondary: spec.secondary,
+                })?;
+            }
         }
         Ok(())
     })?;
@@ -2237,516 +2770,267 @@ fn emit_full_keyboard<'a, D: ImeDict>(
     let grid_y = bar_y + bar_h + gap + i32::from(!compact && !measured);
     let grid_h = (h - grid_y - pad).max(16);
     let row_h = ((grid_h - gap * 3) / 4).max(4);
-
-    // Top bar: candidate strip when Chinese composing, otherwise quick mode switcher + OK.
-    let effective_mode = if !D::SUPPORTS_CJK && state.mode.is_chinese() {
-        InputMode::EnLower
-    } else {
-        state.mode
-    };
-    let mut cands = [""; MAX_CANDS_SHOWN];
-    let query = state.code();
-    let has_cands = if D::SUPPORTS_CJK && !query.is_empty() && effective_mode.is_chinese() {
-        let offset = usize::from(state.page) * MAX_CANDS_SHOWN;
-        let (cnt, has_more, _) =
-            dict.query_with_prefix(query, effective_mode == InputMode::ZhT9, offset, &mut cands);
-        let inner_w = (w - pad * 2).max(16);
-        let pager_w = 20.min((inner_w / 5).max(8));
-        let max_code_w = (inner_w / 3).max(12);
-        let code_w = ((query.len() as i32) * 8 + 12).clamp(12, max_code_w);
-        emit(HitButton {
-            rect: Rect::new(pad, bar_y, code_w as u32, bar_h as u32),
-            action: HitAction::ClearCode,
-            label: query,
-            accent: false,
-            secondary: true,
-        })?;
-        let prev_x = pad + code_w + gap;
-        emit(HitButton {
-            rect: Rect::new(prev_x, bar_y, pager_w as u32, bar_h as u32),
-            action: HitAction::PrevPage,
-            label: "<",
-            accent: false,
-            secondary: true,
-        })?;
-        let next_x = w - pad - pager_w;
-        let area_x = prev_x + pager_w + gap;
-        let area_w = (next_x - gap - area_x).max(0);
-        if cnt > 0 && area_w > 10 {
-            let slot_w = (area_w - gap * (cnt as i32 - 1)) / (cnt as i32);
-            for (i, &cand) in cands[..cnt].iter().enumerate() {
-                let cx = area_x + (i as i32) * (slot_w + gap);
-                emit(HitButton {
-                    rect: Rect::new(cx, bar_y, slot_w.max(1) as u32, bar_h as u32),
-                    action: HitAction::Candidate(i as u8),
-                    label: cand,
-                    accent: i == 0,
-                    secondary: false,
-                })?;
-            }
-        }
-        emit(HitButton {
-            rect: Rect::new(next_x, bar_y, pager_w as u32, bar_h as u32),
-            action: HitAction::NextPage,
-            label: if has_more { ">" } else { "." },
-            accent: false,
-            secondary: true,
-        })?;
-        true
-    } else {
-        false
-    };
-
-    if !has_cands {
-        let lbls = state.labels;
-        let cjk_tabs: [(InputMode, &str); 5] = [
-            (InputMode::ZhPinyin, lbls.pinyin),
-            (InputMode::ZhT9, lbls.t9),
-            (InputMode::EnLower, lbls.en_lower),
-            (InputMode::Numeric, lbls.numeric),
-            (InputMode::Symbols, lbls.symbols),
-        ];
-        let ascii_tabs: [(InputMode, &str); 3] = [
-            (InputMode::EnLower, lbls.en_lower),
-            (InputMode::Numeric, lbls.numeric),
-            (InputMode::Symbols, lbls.symbols),
-        ];
-        let tabs: &[(InputMode, &str)] = if D::SUPPORTS_CJK {
-            &cjk_tabs
-        } else {
-            &ascii_tabs
-        };
-        let cols = (tabs.len() + 1) as i32;
-        let avail = w - pad * 2 - gap * (cols - 1);
-        let cw = (avail / cols).max(8);
-        for (i, &(m, lbl)) in tabs.iter().enumerate() {
-            let active = match (m, effective_mode) {
-                (InputMode::EnLower, InputMode::EnLower | InputMode::EnUpper) => true,
-                _ => m == effective_mode,
-            };
-            let x = pad + (i as i32) * (cw + gap);
-            emit(HitButton {
-                rect: Rect::new(x, bar_y, cw as u32, bar_h as u32),
-                action: HitAction::Mode(m),
-                label: lbl,
-                accent: active,
-                secondary: true,
-            })?;
-        }
-        let ok_x = pad + (tabs.len() as i32) * (cw + gap);
-        let ok_w = (w - pad - ok_x).max(8);
-        emit(HitButton {
-            rect: Rect::new(ok_x, bar_y, ok_w as u32, bar_h as u32),
-            action: HitAction::Done,
-            label: state.labels.done,
-            accent: true,
-            secondary: false,
-        })?;
-    }
-
     let row_y = |r: i32| grid_y + r * (row_h + gap);
 
-    match effective_mode {
-        InputMode::ZhPinyin | InputMode::EnLower | InputMode::EnUpper => {
-            let upper = effective_mode == InputMode::EnUpper;
-            let r0 = if upper {
-                [
-                    ("Q", HitAction::Char("Q"), 2, false, false),
-                    ("W", HitAction::Char("W"), 2, false, false),
-                    ("E", HitAction::Char("E"), 2, false, false),
-                    ("R", HitAction::Char("R"), 2, false, false),
-                    ("T", HitAction::Char("T"), 2, false, false),
-                    ("Y", HitAction::Char("Y"), 2, false, false),
-                    ("U", HitAction::Char("U"), 2, false, false),
-                    ("I", HitAction::Char("I"), 2, false, false),
-                    ("O", HitAction::Char("O"), 2, false, false),
-                    ("P", HitAction::Char("P"), 2, false, false),
-                ]
-            } else {
-                [
-                    ("q", HitAction::Char("q"), 2, false, false),
-                    ("w", HitAction::Char("w"), 2, false, false),
-                    ("e", HitAction::Char("e"), 2, false, false),
-                    ("r", HitAction::Char("r"), 2, false, false),
-                    ("t", HitAction::Char("t"), 2, false, false),
-                    ("y", HitAction::Char("y"), 2, false, false),
-                    ("u", HitAction::Char("u"), 2, false, false),
-                    ("i", HitAction::Char("i"), 2, false, false),
-                    ("o", HitAction::Char("o"), 2, false, false),
-                    ("p", HitAction::Char("p"), 2, false, false),
-                ]
-            };
-            emit_key_row(w, pad, gap, row_y(0), row_h, &r0, &mut emit)?;
+    emit_keyboard_rows(state, dict, |row_idx, specs, staggered, is_cand_bar| {
+        if row_idx == 0 {
+            if is_cand_bar && specs.len() >= 3 {
+                let inner_w = (w - pad * 2).max(16);
+                let pager_w = 20.min((inner_w / 5).max(8));
+                let max_code_w = (inner_w / 3).max(12);
+                let code = specs[0];
+                let code_w = ((code.label.len() as i32) * 8 + 12).clamp(12, max_code_w);
+                emit(HitButton {
+                    rect: Rect::new(pad, bar_y, code_w as u32, bar_h as u32),
+                    action: code.action,
+                    label: code.label,
+                    accent: code.accent,
+                    secondary: code.secondary,
+                })?;
+                let prev = specs[1];
+                let prev_x = pad + code_w + gap;
+                emit(HitButton {
+                    rect: Rect::new(prev_x, bar_y, pager_w as u32, bar_h as u32),
+                    action: prev.action,
+                    label: prev.label,
+                    accent: prev.accent,
+                    secondary: prev.secondary,
+                })?;
+                let next_x = w - pad - pager_w;
+                let area_x = prev_x + pager_w + gap;
+                let area_w = (next_x - gap - area_x).max(0);
+                let cands = &specs[2..specs.len() - 1];
+                if !cands.is_empty() && area_w > 10 {
+                    let slot_w = (area_w - gap * (cands.len() as i32 - 1)) / (cands.len() as i32);
+                    for (i, cand) in cands.iter().enumerate() {
+                        let cx = area_x + (i as i32) * (slot_w + gap);
+                        emit(HitButton {
+                            rect: Rect::new(cx, bar_y, slot_w.max(1) as u32, bar_h as u32),
+                            action: cand.action,
+                            label: cand.label,
+                            accent: cand.accent,
+                            secondary: cand.secondary,
+                        })?;
+                    }
+                }
+                let next = specs[specs.len() - 1];
+                emit(HitButton {
+                    rect: Rect::new(next_x, bar_y, pager_w as u32, bar_h as u32),
+                    action: next.action,
+                    label: next.label,
+                    accent: next.accent,
+                    secondary: next.secondary,
+                })?;
+                return Ok(());
+            }
+            let cols = specs.len() as i32;
+            let avail = w - pad * 2 - gap * (cols - 1);
+            let cw = (avail / cols).max(8);
+            let last = specs.len().saturating_sub(1);
+            for (i, spec) in specs.iter().enumerate() {
+                let x = pad + (i as i32) * (cw + gap);
+                let bw = if i == last { (w - pad - x).max(8) } else { cw };
+                emit(HitButton {
+                    rect: Rect::new(x, bar_y, bw as u32, bar_h as u32),
+                    action: spec.action,
+                    label: spec.label,
+                    accent: spec.accent,
+                    secondary: spec.secondary,
+                })?;
+            }
+            return Ok(());
+        }
 
-            let r1 = if upper {
-                [
-                    ("A", HitAction::Char("A"), 2, false, false),
-                    ("S", HitAction::Char("S"), 2, false, false),
-                    ("D", HitAction::Char("D"), 2, false, false),
-                    ("F", HitAction::Char("F"), 2, false, false),
-                    ("G", HitAction::Char("G"), 2, false, false),
-                    ("H", HitAction::Char("H"), 2, false, false),
-                    ("J", HitAction::Char("J"), 2, false, false),
-                    ("K", HitAction::Char("K"), 2, false, false),
-                    ("L", HitAction::Char("L"), 2, false, false),
-                ]
-            } else {
-                [
-                    ("a", HitAction::Char("a"), 2, false, false),
-                    ("s", HitAction::Char("s"), 2, false, false),
-                    ("d", HitAction::Char("d"), 2, false, false),
-                    ("f", HitAction::Char("f"), 2, false, false),
-                    ("g", HitAction::Char("g"), 2, false, false),
-                    ("h", HitAction::Char("h"), 2, false, false),
-                    ("j", HitAction::Char("j"), 2, false, false),
-                    ("k", HitAction::Char("k"), 2, false, false),
-                    ("l", HitAction::Char("l"), 2, false, false),
-                ]
-            };
-            // Half-key horizontal inset for staggered middle QWERTY row.
+        let ry = row_y((row_idx - 1) as i32);
+        if staggered {
             let mid_inset = (w / 22).max(4);
-            let ry1 = row_y(1);
-            let avail1 = (w - (pad + mid_inset) * 2 - gap * 8).max(9);
+            let count = specs.len() as i32;
+            let avail1 = (w - (pad + mid_inset) * 2 - gap * (count - 1)).max(count);
             let mut x1 = pad + mid_inset;
-            let kw1 = avail1 / 9;
-            for (idx, &(lbl, act, _, accent, secondary)) in r1.iter().enumerate() {
-                let wk = if idx == 8 {
+            let kw1 = avail1 / count;
+            for (idx, spec) in specs.iter().enumerate() {
+                let wk = if idx + 1 == specs.len() {
                     w - pad - mid_inset - x1
                 } else {
                     kw1
                 };
                 emit(HitButton {
-                    rect: Rect::new(x1, ry1, wk.max(4) as u32, row_h as u32),
-                    action: act,
-                    label: lbl,
-                    accent,
-                    secondary,
+                    rect: Rect::new(x1, ry, wk.max(4) as u32, row_h as u32),
+                    action: spec.action,
+                    label: spec.label,
+                    accent: spec.accent,
+                    secondary: spec.secondary,
                 })?;
                 x1 += wk + gap;
             }
+            Ok(())
+        } else {
+            emit_key_row(w, pad, gap, ry, row_h, specs, &mut emit)
+        }
+    })
+}
 
-            let lbls = state.labels;
-            let r2 = if upper {
-                [
-                    (lbls.shift_active, HitAction::Shift, 3, true, true),
-                    ("Z", HitAction::Char("Z"), 2, false, false),
-                    ("X", HitAction::Char("X"), 2, false, false),
-                    ("C", HitAction::Char("C"), 2, false, false),
-                    ("V", HitAction::Char("V"), 2, false, false),
-                    ("B", HitAction::Char("B"), 2, false, false),
-                    ("N", HitAction::Char("N"), 2, false, false),
-                    ("M", HitAction::Char("M"), 2, false, false),
-                    (lbls.backspace, HitAction::Backspace, 3, false, true),
-                ]
-            } else {
-                let first_lbl = if D::SUPPORTS_CJK && effective_mode == InputMode::ZhPinyin {
-                    lbls.t9
-                } else {
-                    lbls.shift
-                };
-                let first_act = if D::SUPPORTS_CJK && effective_mode == InputMode::ZhPinyin {
-                    HitAction::Mode(InputMode::ZhT9)
-                } else {
-                    HitAction::Shift
-                };
-                [
-                    (first_lbl, first_act, 3, false, true),
-                    ("z", HitAction::Char("z"), 2, false, false),
-                    ("x", HitAction::Char("x"), 2, false, false),
-                    ("c", HitAction::Char("c"), 2, false, false),
-                    ("v", HitAction::Char("v"), 2, false, false),
-                    ("b", HitAction::Char("b"), 2, false, false),
-                    ("n", HitAction::Char("n"), 2, false, false),
-                    ("m", HitAction::Char("m"), 2, false, false),
-                    (lbls.backspace, HitAction::Backspace, 3, false, true),
-                ]
-            };
-            emit_key_row(w, pad, gap, row_y(2), row_h, &r2, &mut emit)?;
+/// Build a real-child-node soft keyboard (`Column` -> `Row`s of native `Button` nodes)
+/// so the engine handles layout, focus ring, capture, keyboard, and encoder navigation natively.
+///
+/// Key allocation starting from `base_key`:
+/// - `base_key`: root `Column` (`FocusScope::ScopeDirectionalExit`)
+/// - `base_key.sub(1..=5)`: row `Row` containers
+/// - `base_key.sub(16 + i)`: button `i` in row-major order (proportional widths via `Length::Fill(units)`).
+#[track_caller]
+pub fn soft_keyboard_nodes<D: ImeDict>(
+    ui: &mut Children<'_, '_>,
+    base_key: Key,
+    state: &ImeState,
+    dict: &D,
+    height: u16,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let theme = theme.borrow();
+    let mono = theme.is_monochrome();
+    let key_r = if mono {
+        theme.shape.radius_sm.min(1)
+    } else {
+        4
+    };
+    let secondary_bg = if mono {
+        theme.surface
+    } else {
+        mix_rgb565(theme.surface, theme.text, 22)
+    };
+    let normal_bg = if mono {
+        theme.surface
+    } else {
+        mix_rgb565(theme.surface, theme.text, 44)
+    };
+    let col_h = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(height))
+    };
+    let row_h = if height == 0 {
+        Length::Content
+    } else {
+        Length::Fill(1)
+    };
+    let btn_h = if height == 0 {
+        Length::Content
+    } else {
+        Length::Fill(1)
+    };
+    let vp_w = ui.viewport_size().width;
+    let mid_inset = ((vp_w / 22).clamp(4, 14)) as u16;
 
-            let (lang_lbl, lang_act) = if D::SUPPORTS_CJK {
-                (
-                    if effective_mode == InputMode::ZhPinyin {
-                        lbls.zh_en
-                    } else {
-                        lbls.en_zh
+    ui.container(
+        base_key,
+        NodeKind::Column,
+        NodeProps {
+            bg: Some(theme.surface),
+            fg: theme.text,
+            accent: theme.accent,
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            focus_scope: FocusScope::ScopeDirectionalExit,
+            border_color: Some(theme.border),
+            border_width: theme.shape.border_width,
+            radius: theme.shape.radius_sm,
+            padding: EdgeInsets::all(2),
+            gap: 2,
+            width: Length::Fill(1),
+            height: col_h,
+            align_cross: Align::Stretch,
+            monochrome: Some(mono),
+            style_source: theme.source.declared(),
+            ..NodeProps::new()
+        },
+        |col| {
+            let mut btn_idx = 0u32;
+            emit_keyboard_rows(state, dict, |row_idx, specs, staggered, _| {
+                let row_key = base_key.sub(1 + row_idx as u32);
+                let row_pad = if staggered {
+                    EdgeInsets::symmetric(mid_inset, 0)
+                } else {
+                    EdgeInsets::ZERO
+                };
+                col.container(
+                    row_key,
+                    NodeKind::Row,
+                    NodeProps::new()
+                        .size(Length::Fill(1), row_h)
+                        .gap(2)
+                        .padding(row_pad)
+                        .align_cross(Align::Stretch),
+                    |row| {
+                        for spec in specs {
+                            let label = row.text_dyn(spec.label)?;
+                            let (bg, fg, border, bw) = if spec.accent {
+                                (theme.accent, theme.on_accent, None, 0u8)
+                            } else if spec.secondary {
+                                (secondary_bg, theme.text, Some(theme.border), 1u8)
+                            } else {
+                                (normal_bg, theme.text, Some(theme.border), 1u8)
+                            };
+                            let b_key = base_key.sub(16 + btn_idx);
+                            btn_idx += 1;
+                            row.leaf(
+                                b_key,
+                                NodeKind::Button,
+                                NodeProps {
+                                    bg: Some(bg),
+                                    fg,
+                                    accent: theme.accent,
+                                    focus_color: theme.focus,
+                                    focus_ring: theme.interaction.focus,
+                                    border_color: border,
+                                    border_width: bw,
+                                    radius: key_r,
+                                    font: FontId::Small12,
+                                    text: label,
+                                    text_align: TextAlign::Center,
+                                    max_lines: 1,
+                                    ellipsis: EllipsisMode::End,
+                                    padding: EdgeInsets::symmetric(2, 1),
+                                    width: Length::Fill(u16::from(spec.units.max(1))),
+                                    height: btn_h,
+                                    monochrome: Some(mono),
+                                    ..NodeProps::new().input(InputSpec::TRIGGER)
+                                },
+                            )?;
+                        }
+                        Ok(())
                     },
-                    HitAction::ToggleZhEn,
                 )
-            } else {
-                (
-                    if upper { lbls.en_lower } else { lbls.en_upper },
-                    HitAction::Shift,
-                )
-            };
-            let r3 = [
-                (
-                    lbls.numeric,
-                    HitAction::Mode(InputMode::Numeric),
-                    3,
-                    false,
-                    true,
-                ),
-                (lang_lbl, lang_act, 3, false, true),
-                (lbls.space, HitAction::Space, 8, false, false),
-                (
-                    lbls.symbols,
-                    HitAction::Mode(InputMode::Symbols),
-                    3,
-                    false,
-                    true,
-                ),
-                (lbls.done, HitAction::Done, 3, true, false),
-            ];
-            emit_key_row(w, pad, gap, row_y(3), row_h, &r3, &mut emit)?;
-        }
-        InputMode::ZhT9 => {
-            if D::SUPPORTS_CJK {
-                let lbls = state.labels;
-                emit_key_row(
-                    w,
-                    pad,
-                    gap,
-                    row_y(0),
-                    row_h,
-                    &[
-                        ("1 ,.", HitAction::Char(","), 2, false, true),
-                        ("2 ABC", HitAction::Char("2"), 2, false, false),
-                        ("3 DEF", HitAction::Char("3"), 2, false, false),
-                        (lbls.backspace, HitAction::Backspace, 2, false, true),
-                    ],
-                    &mut emit,
-                )?;
-                emit_key_row(
-                    w,
-                    pad,
-                    gap,
-                    row_y(1),
-                    row_h,
-                    &[
-                        ("4 GHI", HitAction::Char("4"), 2, false, false),
-                        ("5 JKL", HitAction::Char("5"), 2, false, false),
-                        ("6 MNO", HitAction::Char("6"), 2, false, false),
-                        (lbls.clear, HitAction::ClearCode, 2, false, true),
-                    ],
-                    &mut emit,
-                )?;
-                emit_key_row(
-                    w,
-                    pad,
-                    gap,
-                    row_y(2),
-                    row_h,
-                    &[
-                        ("7 PQRS", HitAction::Char("7"), 2, false, false),
-                        ("8 TUV", HitAction::Char("8"), 2, false, false),
-                        ("9 WXYZ", HitAction::Char("9"), 2, false, false),
-                        (
-                            lbls.pinyin,
-                            HitAction::Mode(InputMode::ZhPinyin),
-                            2,
-                            false,
-                            true,
-                        ),
-                    ],
-                    &mut emit,
-                )?;
-                emit_key_row(
-                    w,
-                    pad,
-                    gap,
-                    row_y(3),
-                    row_h,
-                    &[
-                        (
-                            lbls.numeric,
-                            HitAction::Mode(InputMode::Numeric),
-                            2,
-                            false,
-                            true,
-                        ),
-                        (lbls.space, HitAction::Space, 2, false, false),
-                        ("<", HitAction::CursorLeft, 2, false, true),
-                        (lbls.done, HitAction::Done, 2, true, false),
-                    ],
-                    &mut emit,
-                )?;
+            })
+        },
+    )
+}
+
+/// Dispatch a `UiAction` emitted by a child button inside [`soft_keyboard_nodes`],
+/// returning `Some(ImeEvent)` when `action.key` belongs to this keyboard.
+pub fn soft_keyboard_nodes_on_action<'a, D: ImeDict>(
+    base_key: Key,
+    state: &'a mut ImeState,
+    dict: &'a D,
+    action: UiAction,
+) -> Option<ImeEvent<'a>> {
+    let idx = action.key.0.checked_sub(base_key.sub(16).0)? as usize;
+    let mut cur = 0usize;
+    let mut found: Option<HitAction> = None;
+    let _ = emit_keyboard_rows(state, dict, |_, specs, _, _| {
+        for spec in specs {
+            if cur == idx {
+                found = Some(spec.action);
             }
+            cur += 1;
         }
-        InputMode::Numeric => {
-            let lbls = state.labels;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(0),
-                row_h,
-                &[
-                    ("1", HitAction::Char("1"), 2, false, false),
-                    ("2", HitAction::Char("2"), 2, false, false),
-                    ("3", HitAction::Char("3"), 2, false, false),
-                    (lbls.backspace, HitAction::Backspace, 2, false, true),
-                ],
-                &mut emit,
-            )?;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(1),
-                row_h,
-                &[
-                    ("4", HitAction::Char("4"), 2, false, false),
-                    ("5", HitAction::Char("5"), 2, false, false),
-                    ("6", HitAction::Char("6"), 2, false, false),
-                    ("-", HitAction::Char("-"), 2, false, true),
-                ],
-                &mut emit,
-            )?;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(2),
-                row_h,
-                &[
-                    ("7", HitAction::Char("7"), 2, false, false),
-                    ("8", HitAction::Char("8"), 2, false, false),
-                    ("9", HitAction::Char("9"), 2, false, false),
-                    (".", HitAction::Char("."), 2, false, true),
-                ],
-                &mut emit,
-            )?;
-            let num_alt = if D::SUPPORTS_CJK {
-                (
-                    lbls.pinyin,
-                    HitAction::Mode(InputMode::ZhPinyin),
-                    2,
-                    false,
-                    true,
-                )
-            } else {
-                (
-                    lbls.en_lower,
-                    HitAction::Mode(InputMode::EnLower),
-                    2,
-                    false,
-                    true,
-                )
-            };
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(3),
-                row_h,
-                &[
-                    num_alt,
-                    ("0", HitAction::Char("0"), 2, false, false),
-                    (":", HitAction::Char(":"), 2, false, true),
-                    (lbls.done, HitAction::Done, 2, true, false),
-                ],
-                &mut emit,
-            )?;
-        }
-        InputMode::Symbols => {
-            let lbls = state.labels;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(0),
-                row_h,
-                &[
-                    (".", HitAction::Char("."), 2, false, false),
-                    (",", HitAction::Char(","), 2, false, false),
-                    ("?", HitAction::Char("?"), 2, false, false),
-                    ("!", HitAction::Char("!"), 2, false, false),
-                    (":", HitAction::Char(":"), 2, false, false),
-                    ("-", HitAction::Char("-"), 2, false, false),
-                    ("/", HitAction::Char("/"), 2, false, false),
-                ],
-                &mut emit,
-            )?;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(1),
-                row_h,
-                &[
-                    ("(", HitAction::Char("("), 2, false, false),
-                    (")", HitAction::Char(")"), 2, false, false),
-                    ("@", HitAction::Char("@"), 2, false, false),
-                    ("#", HitAction::Char("#"), 2, false, false),
-                    ("%", HitAction::Char("%"), 2, false, false),
-                    ("+", HitAction::Char("+"), 2, false, false),
-                    ("*", HitAction::Char("*"), 2, false, false),
-                ],
-                &mut emit,
-            )?;
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(2),
-                row_h,
-                &[
-                    ("=", HitAction::Char("="), 2, false, false),
-                    ("_", HitAction::Char("_"), 2, false, false),
-                    ("[", HitAction::Char("["), 2, false, false),
-                    ("]", HitAction::Char("]"), 2, false, false),
-                    ("~", HitAction::Char("~"), 2, false, false),
-                    (lbls.backspace, HitAction::Backspace, 4, false, true),
-                ],
-                &mut emit,
-            )?;
-            let sym_alt = if D::SUPPORTS_CJK {
-                (
-                    lbls.pinyin,
-                    HitAction::Mode(InputMode::ZhPinyin),
-                    3,
-                    false,
-                    true,
-                )
-            } else {
-                (
-                    lbls.en_upper,
-                    HitAction::Mode(InputMode::EnUpper),
-                    3,
-                    false,
-                    true,
-                )
-            };
-            emit_key_row(
-                w,
-                pad,
-                gap,
-                row_y(3),
-                row_h,
-                &[
-                    sym_alt,
-                    (
-                        lbls.en_lower,
-                        HitAction::Mode(InputMode::EnLower),
-                        2,
-                        false,
-                        true,
-                    ),
-                    (lbls.space, HitAction::Space, 5, false, false),
-                    (
-                        lbls.numeric,
-                        HitAction::Mode(InputMode::Numeric),
-                        3,
-                        false,
-                        true,
-                    ),
-                    (lbls.done, HitAction::Done, 3, true, false),
-                ],
-                &mut emit,
-            )?;
-        }
+        Ok(())
+    });
+    let hit = found?;
+    match action.kind {
+        ActionKind::Activate => Some(state.apply_action(hit, dict)),
+        ActionKind::Dismiss => Some(state.clear_composing()),
+        _ => None,
     }
-    Ok(())
 }
 
 /// Paint the multi-mode `SoftKeyboard` into a `WidgetCanvas`.
@@ -2819,31 +3103,43 @@ pub fn paint_soft_keyboard<D: ImeDict>(
     })
 }
 
-fn collect_keyboard_buttons<D: ImeDict>(
-    state: &ImeState,
-    dict: &D,
-) -> ([(HitAction, Rect); 64], usize) {
-    let mut out = [(HitAction::Done, Rect::new(0, 0, 0, 0)); 64];
-    let mut n = 0usize;
-    let _ = emit_keyboard_layout(state, dict, state.layout_size(), |btn| {
-        if n < out.len() {
-            out[n] = (btn.action, btn.rect);
-            n += 1;
-        }
+fn keyboard_button_count<D: ImeDict>(state: &ImeState, dict: &D) -> usize {
+    let mut count = 0usize;
+    let _ = emit_keyboard_layout(state, dict, state.layout_size(), |_| {
+        count += 1;
         Ok(())
     });
-    (out, n)
+    count
+}
+
+fn keyboard_button_at<D: ImeDict>(
+    state: &ImeState,
+    dict: &D,
+    target: usize,
+) -> Option<(HitAction, Rect)> {
+    let mut idx = 0usize;
+    let mut found = None;
+    let _ = emit_keyboard_layout(state, dict, state.layout_size(), |btn| {
+        if idx == target {
+            found = Some((btn.action, btn.rect));
+        }
+        idx += 1;
+        Ok(())
+    });
+    found
 }
 
 /// Navigate `SoftKeyboard` keycap focus in 2D (`Up`/`Down`/`Left`/`Right`/`Prev`/`Next`).
 /// Returns `false` when stepping past an edge so focus navigation can leave the keyboard.
 pub fn soft_keyboard_on_nav<D: ImeDict>(state: &mut ImeState, dict: &D, dir: NavDir) -> bool {
-    let (btns, count) = collect_keyboard_buttons(state, dict);
+    let count = keyboard_button_count(state, dict);
     if count == 0 {
         return false;
     }
     let cur = usize::from(state.cursor_idx).min(count - 1);
-    let cur_rect = btns[cur].1;
+    let Some((_, cur_rect)) = keyboard_button_at(state, dict, cur) else {
+        return false;
+    };
     let cur_cx = cur_rect.x + (cur_rect.w as i32) / 2;
     let next = match dir {
         NavDir::Prev => {
@@ -2859,65 +3155,55 @@ pub fn soft_keyboard_on_nav<D: ImeDict>(state: &mut ImeState, dict: &D, dir: Nav
             cur + 1
         }
         NavDir::Left => {
-            if cur > 0 && btns[cur - 1].1.y == cur_rect.y {
+            if cur > 0
+                && keyboard_button_at(state, dict, cur - 1).is_some_and(|(_, r)| r.y == cur_rect.y)
+            {
                 cur - 1
             } else {
                 return false;
             }
         }
         NavDir::Right => {
-            if cur + 1 < count && btns[cur + 1].1.y == cur_rect.y {
+            if cur + 1 < count
+                && keyboard_button_at(state, dict, cur + 1).is_some_and(|(_, r)| r.y == cur_rect.y)
+            {
                 cur + 1
             } else {
                 return false;
             }
         }
-        NavDir::Up => {
+        NavDir::Up | NavDir::Down => {
             let mut target_y = None;
-            for &(_, r) in &btns[..count] {
-                if r.y < cur_rect.y && target_y.is_none_or(|ty| r.y > ty) {
+            let _ = emit_keyboard_layout(state, dict, state.layout_size(), |btn| {
+                let r = btn.rect;
+                let matches_dir = if dir == NavDir::Up {
+                    r.y < cur_rect.y && target_y.is_none_or(|ty| r.y > ty)
+                } else {
+                    r.y > cur_rect.y && target_y.is_none_or(|ty| r.y < ty)
+                };
+                if matches_dir {
                     target_y = Some(r.y);
                 }
-            }
+                Ok(())
+            });
             let Some(ty) = target_y else {
                 return false;
             };
             let mut best = cur;
             let mut best_dist = i32::MAX;
-            for (i, &(_, r)) in btns[..count].iter().enumerate() {
-                if r.y == ty {
-                    let cx = r.x + (r.w as i32) / 2;
+            let mut i = 0usize;
+            let _ = emit_keyboard_layout(state, dict, state.layout_size(), |btn| {
+                if btn.rect.y == ty {
+                    let cx = btn.rect.x + (btn.rect.w as i32) / 2;
                     let d = (cx - cur_cx).abs();
                     if d < best_dist {
                         best_dist = d;
                         best = i;
                     }
                 }
-            }
-            best
-        }
-        NavDir::Down => {
-            let mut target_y = None;
-            for &(_, r) in &btns[..count] {
-                if r.y > cur_rect.y && target_y.is_none_or(|ty| r.y < ty) {
-                    target_y = Some(r.y);
-                }
-            }
-            let Some(ty) = target_y else {
-                return false;
-            };
-            let mut best = cur;
-            let mut best_dist = i32::MAX;
-            for (i, &(_, r)) in btns[..count].iter().enumerate() {
-                if r.y == ty {
-                    let cx = r.x + (r.w as i32) / 2;
-                    let d = (cx - cur_cx).abs();
-                    if d < best_dist {
-                        best_dist = d;
-                        best = i;
-                    }
-                }
-            }
+                i += 1;
+                Ok(())
+            });
             best
         }
     };
@@ -2936,7 +3222,7 @@ pub fn soft_keyboard_on_action<'a, D: ImeDict>(
     dict: &'a D,
     action: ActionKind,
 ) -> ImeEvent<'a> {
-    let (btns, count) = collect_keyboard_buttons(state, dict);
+    let count = keyboard_button_count(state, dict);
     if count == 0 {
         return ImeEvent::None;
     }
@@ -2957,7 +3243,9 @@ pub fn soft_keyboard_on_action<'a, D: ImeDict>(
             state.cursor_idx = cur as u16;
             state.pointer_activated = false;
             state.bump();
-            let act = btns[cur].0;
+            let Some((act, _)) = keyboard_button_at(state, dict, cur) else {
+                return ImeEvent::None;
+            };
             state.apply_action(act, dict)
         }
         ActionKind::Dismiss => state.clear_composing(),

@@ -78,15 +78,17 @@ pub use datetime::{
     paint_time_picker, paint_weekday_repeat, time_picker, weekday_repeat,
 };
 pub use hmi::{
-    BannerKind, FormRowSpec, TreeNodeSpec, accordion_header, banner, banner_action_triggered,
-    empty_state, empty_state_action_triggered, form_row, paint_banner_accent_stripe,
-    paint_tree_row, paint_wizard_steps, softkey_bar, softkey_bar_action, tree_row, wizard_steps,
-    wizard_steps_on_action,
+    BannerKind, FormRowSpec, TreeNodeSpec, WizardStepParts, accordion_header, banner,
+    banner_action_triggered, empty_state, empty_state_action_triggered, form_row,
+    paint_banner_accent_stripe, paint_tree_row, paint_wizard_steps, softkey_bar,
+    softkey_bar_action, tree_row, wizard_steps, wizard_steps_on_action, wizard_steps_row,
+    wizard_steps_row_action,
 };
 pub use ime::{
     AsciiImeDict, DEFAULT_PINYIN_DICT, FixedTextEditor, ImeController, ImeDict, ImeEvent, ImeState,
-    InputMode, PasswordPreedit, SoftKeyLabels, StaticPinyinDict, paint_soft_keyboard,
-    paint_text_box, soft_keyboard, soft_keyboard_measured, soft_keyboard_min_height,
+    InputMode, PasswordPreedit, SoftKeyLabels, SoftKeyboardParts, StaticPinyinDict,
+    paint_soft_keyboard, paint_text_box, soft_keyboard, soft_keyboard_measured,
+    soft_keyboard_min_height, soft_keyboard_nodes, soft_keyboard_nodes_on_action,
     soft_keyboard_on_action, soft_keyboard_on_nav, soft_keyboard_on_pointer, text_box,
     text_box_on_pointer, text_box_on_pointer_measured, text_box_with_focus,
 };

@@ -624,29 +624,85 @@ fn paint_wizard_steps_behavior(
     Ok(PaintOverride::Handled)
 }
 
+/// Shared [`WidgetParts`] layout for [`wizard_steps`], [`paint_wizard_steps`], and pointer hit-testing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WizardStepParts {
+    pub count: u8,
+}
+
+impl WizardStepParts {
+    #[inline]
+    pub const fn new(count: u8) -> Self {
+        Self { count }
+    }
+
+    #[inline]
+    pub const fn step(index: u8) -> PartId {
+        PartId(index as u16)
+    }
+
+    #[inline]
+    pub const fn step_index(id: PartId) -> Option<u8> {
+        if id.0 < 6 { Some(id.0 as u8) } else { None }
+    }
+}
+
+impl WidgetParts for WizardStepParts {
+    fn resolve_parts(&self, size: Size, rtl: bool, out: &mut PartSlots<'_>) {
+        let count = usize::from(self.count).clamp(1, 6);
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let slot_w = (size.width / count as u32).max(1);
+        for i in 0..count {
+            let sx = if rtl { count - 1 - i } else { i };
+            let x = (sx as u32 * slot_w).min(i32::MAX as u32) as i32;
+            let w = if sx + 1 == count {
+                size.width.saturating_sub(sx as u32 * slot_w).max(1)
+            } else {
+                slot_w
+            };
+            let _ = out.push(Self::step(i as u8), Rect::new(x, 0, w, size.height));
+        }
+    }
+}
+
+#[cfg(feature = "widget-behaviors")]
+fn measure_wizard_steps_behavior(
+    _props: &StoredProps,
+    _metrics: PartMetrics,
+    font: FontId,
+    avail: Size,
+    measurer: &dyn liuli::core::layout::TextMeasurer,
+) -> Size {
+    let h = if avail.width < 160 {
+        18u32
+    } else {
+        intrinsic_text_height(measurer, font, 1, 24)
+    };
+    Size::new(avail.width, h)
+}
+
 #[cfg(feature = "widget-behaviors")]
 fn wizard_steps_on_pointer_behavior(props: &StoredProps, ev: PointerEvent) -> Option<ActionKind> {
     if !matches!(
         ev.phase,
         PointerPhase::Down | PointerPhase::Move | PointerPhase::Up
     ) || ev.size.width == 0
+        || ev.size.height == 0
     {
         return None;
     }
-    let count = i32::from(props.series.clamp(1, 6));
-    let slot_w = (ev.size.width as i32 / count).max(1);
-    let raw_idx = (ev.local.x / slot_w).clamp(0, count - 1);
-    let idx = if props.is_rtl() {
-        count - 1 - raw_idx
-    } else {
-        raw_idx
-    };
-    Some(ActionKind::SetValue(idx as i16))
+    let count = props.series.clamp(1, 6);
+    let probe = Point::new(ev.local.x.clamp(0, ev.size.width as i32 - 1), 0);
+    let part = WizardStepParts::new(count).hit_part(ev.size, props.is_rtl(), probe)?;
+    let idx = WizardStepParts::step_index(part)?;
+    Some(ActionKind::SetValue(i16::from(idx)))
 }
 
 #[cfg(feature = "widget-behaviors")]
 static WIZARD_STEPS_BEHAVIOR: WidgetBehavior = WidgetBehavior {
-    measure: None,
+    measure: Some(measure_wizard_steps_behavior),
     layout: None,
     paint: Some(paint_wizard_steps_behavior),
     on_pointer: Some(wizard_steps_on_pointer_behavior),
@@ -686,6 +742,11 @@ pub fn wizard_steps(
     }
     let joined = core::str::from_utf8(&buf[..len]).unwrap_or("");
     let text_ref = ui.text_dyn(joined)?;
+    let h = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(height.max(18)))
+    };
     ui.custom(
         key,
         NodeProps {
@@ -704,7 +765,7 @@ pub fn wizard_steps(
             ranged_value: true,
             ..NodeProps::new()
                 .width(Length::Fill(1))
-                .height(Length::Px(u32::from(height.max(18))))
+                .height(h)
                 .bg(theme.surface)
                 .fg(theme.text)
                 .accent(theme.accent)
@@ -714,6 +775,117 @@ pub fn wizard_steps(
                 .input(InputSpec::SCRUB_X.with_clickable(true))
         },
     )
+}
+
+/// Build a real-child-node multi-step wizard bar (`Row` + native step `Button` children)
+/// supporting arbitrary step counts and full UTF-8 / CJK labels without 128-byte buffer truncation.
+///
+/// Key allocation starting from `base_key`:
+/// - `base_key`: root `Row` (`FocusScope::ScopeDirectionalExit`)
+/// - `base_key.sub(1 + i)`: step `i` `Button` (`0..steps.len()`)
+#[track_caller]
+pub fn wizard_steps_row(
+    ui: &mut Children<'_, '_>,
+    base_key: Key,
+    steps: &[&str],
+    current: u8,
+    error_mask: u8,
+    theme: impl core::borrow::Borrow<Theme>,
+) -> Result<(), BuildError> {
+    let theme = theme.borrow();
+    let mono = theme.is_monochrome();
+    ui.container(
+        base_key,
+        NodeKind::Row,
+        NodeProps {
+            bg: Some(theme.surface),
+            fg: theme.text,
+            accent: theme.accent,
+            focus_color: theme.focus,
+            focus_ring: theme.interaction.focus,
+            focus_scope: FocusScope::ScopeDirectionalExit,
+            border_color: Some(theme.border),
+            border_width: theme.shape.border_width,
+            radius: theme.shape.radius_md,
+            padding: EdgeInsets::all(2),
+            gap: 2,
+            width: Length::Fill(1),
+            height: Length::Content,
+            align_cross: Align::Stretch,
+            monochrome: Some(mono),
+            ..NodeProps::new()
+        },
+        |row| {
+            for (i, &step) in steps.iter().enumerate() {
+                let is_done = i < usize::from(current);
+                let is_cur = i == usize::from(current);
+                let is_err = i < 8 && (error_mask & (1 << i)) != 0;
+                let icon = if is_err {
+                    IconKind::Warning
+                } else if is_done {
+                    IconKind::Check
+                } else {
+                    IconKind::None
+                };
+                let (bg, fg, border, bw) = if is_err {
+                    (
+                        theme.danger,
+                        theme.colors.on_danger,
+                        Some(theme.danger),
+                        1u8,
+                    )
+                } else if is_cur {
+                    (theme.accent, theme.on_accent, Some(theme.focus), 2u8)
+                } else if is_done {
+                    (theme.surface_alt, theme.accent, Some(theme.accent), 1u8)
+                } else {
+                    (theme.surface, theme.text, Some(theme.border), 1u8)
+                };
+                let text = row.text_dyn(step)?;
+                row.leaf(
+                    base_key.sub(1 + i as u32),
+                    NodeKind::Button,
+                    NodeProps {
+                        bg: Some(bg),
+                        fg,
+                        accent: theme.accent,
+                        focus_color: theme.focus,
+                        focus_ring: theme.interaction.focus,
+                        border_color: border,
+                        border_width: bw,
+                        radius: theme.shape.radius_sm,
+                        font: theme.typography.caption,
+                        text,
+                        icon,
+                        text_align: TextAlign::Center,
+                        max_lines: 1,
+                        ellipsis: EllipsisMode::End,
+                        padding: EdgeInsets::symmetric(4, 4),
+                        width: Length::Fill(1),
+                        height: Length::Content,
+                        monochrome: Some(mono),
+                        checked: is_cur,
+                        ..NodeProps::new().input(InputSpec::TRIGGER)
+                    },
+                )?;
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Decode a `UiAction` emitted by a step button inside [`wizard_steps_row`].
+/// Returns `Some(step_index)` when `action` activates a step child of `base_key`.
+pub fn wizard_steps_row_action(
+    base_key: Key,
+    step_count: usize,
+    action: UiAction,
+) -> Option<usize> {
+    if action.kind != ActionKind::Activate {
+        return None;
+    }
+    let offset = action.key.0.checked_sub(base_key.sub(1).0)? as usize;
+    (offset < step_count).then_some(offset)
 }
 
 /// Handle `SetValue` (scrub/tap segment), `Adjust` (rotary step), `SwipeLeft`/`SwipeRight` (keypad), or `Activate` actions for [`wizard_steps`].
@@ -776,15 +948,20 @@ pub fn paint_wizard_steps(
     } else {
         i32::from(node_r) + 4
     };
-    let slot_w = (sz.width / count as u32).max(1) as i32;
-    let rtl = props.is_rtl();
-    let slot_of = |i: usize| if rtl { count - 1 - i } else { i };
+    let parts = PartMap::<6>::resolve(&WizardStepParts::new(count as u8), sz, props.is_rtl());
+    let center_x = |i: usize| -> i32 {
+        parts
+            .rect(WizardStepParts::step(i as u8))
+            .map_or(0, |r| r.x + (r.w as i32) / 2)
+    };
 
     for i in 0..count {
-        let sx = slot_of(i) as i32;
-        let cx = sx * slot_w + slot_w / 2;
+        let slot_rect = parts
+            .rect(WizardStepParts::step(i as u8))
+            .unwrap_or(Rect::ZERO);
+        let cx = center_x(i);
         if i + 1 < count {
-            let next_cx = slot_of(i + 1) as i32 * slot_w + slot_w / 2;
+            let next_cx = center_x(i + 1);
             let done = (i as u8) < current;
             let line_col = if done {
                 props.accent
@@ -850,7 +1027,7 @@ pub fn paint_wizard_steps(
 
         if !compact && sz.height >= 34 {
             canvas.text(
-                Rect::new(sx * slot_w, cy + i32::from(node_r) + 2, slot_w as u32, 14),
+                Rect::new(slot_rect.x, cy + i32::from(node_r) + 2, slot_rect.w, 14),
                 steps[i],
                 if is_cur || mono {
                     props.fg

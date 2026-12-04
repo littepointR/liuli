@@ -1259,21 +1259,15 @@ impl NavigationDrawer {
         items: &[(Key, TextRef, IconKind)],
         theme: &Theme,
     ) -> Result<(), BuildError> {
-        let min_h = if theme.is_monochrome() { 15 } else { 32 };
-        let font_line_h = match theme.font() {
-            FontId::Display28 => 30u16,
-            FontId::Title20 => 22u16,
-            FontId::Body16 => 18u16,
-            _ => 12u16,
-        };
+        if items.is_empty() {
+            return Ok(());
+        }
         let py = if theme.is_monochrome() { 1 } else { 4 };
-        let item_h = u32::from(
-            theme
-                .density
-                .control_height
-                .max(min_h)
-                .max(font_line_h.saturating_add(py * 2)),
-        );
+        let font_line_h = list
+            .font_line_height(theme.font())
+            .map(|h| h.min(u32::from(u16::MAX)) as u16)
+            .unwrap_or_else(|| crate::font_min_line_height(theme.font()));
+        let item_h = u32::from(theme.row_height_for_line(font_line_h));
         for (i, &(key, label, icon)) in items.iter().enumerate() {
             let is_sel = i == self.selected;
             list.leaf(

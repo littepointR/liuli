@@ -80,7 +80,8 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas
 | `ImeController` / `ImeState` / `InputMode` / `ImeEvent` / `SoftKeyLabels` | 输入控制器、软键盘状态与可定制功能键标签 | 模式：`ZhPinyin`/`ZhT9`/`EnLower`/`EnUpper`/`Numeric`/`Symbols`；`ImeController` 同步取消 preedit |
 | `StaticPinyinDict` / `DEFAULT_PINYIN_DICT` / `ImeDict` | 内置静态词典与定制词表特性 | 不引用即零 `.rodata` 占用 |
 | `text_box_with_focus` / `text_box_on_pointer` / `text_box_on_pointer_measured` / `paint_text_box` | 单行焦点框、真实点击定位与绘制 | 点击定位支持字体或 `TextMeasurer` 对齐中英混排 |
-| `soft_keyboard` / `soft_keyboard_on_pointer` / `soft_keyboard_on_nav` / `soft_keyboard_on_action` / `paint_soft_keyboard` | 软键盘布局、触摸/二维方向导航/编码器旋钮分发与绘制 | `App::accepts_text` / `App::update_text` / `App::local_back` 协同 |
+| `soft_keyboard` / `soft_keyboard_on_pointer` / `soft_keyboard_on_nav` / `soft_keyboard_on_action` / `paint_soft_keyboard` / `SoftKeyboardParts` | 单节点软键盘布局、按键部件几何、触摸/二维方向导航/编码器旋钮分发与绘制 | `App::accepts_text` / `App::update_text` / `App::local_back` 协同 |
+| `soft_keyboard_nodes` / `soft_keyboard_nodes_on_action` | 原生 `Row` + `Button` 子节点树软键盘与子按键动作解码 | 由引擎原生处理布局、焦点环、触摸捕获、键盘与编码器导航；按键占用 `base_key.sub(16 + i)` |
 | `soft_keyboard_min_height` / `soft_keyboard_measured` | 用实际 `Small12` 字体计算完整键盘高度，并按可用高度布局 | 空间不足时键盘分页，触摸、按键和旋钮都可翻页 |
 | `multi_line_editor` / `paint_multi_line_editor` | 多行编辑声明与绘制 | `(ui, key, width, height, state, theme)` |
 

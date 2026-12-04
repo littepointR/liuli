@@ -1,6 +1,45 @@
+use liuli::core::layout::{TextMeasureOut, TextMeasurer};
 use liuli::prelude::*;
 
 use crate::Theme;
+
+struct FontFallbackMeasurer(FontId);
+
+impl TextMeasurer for FontFallbackMeasurer {
+    fn line_height(&self, font: FontId) -> u32 {
+        match font {
+            FontId::Display28 => 30,
+            FontId::Title20 => 22,
+            FontId::Body16 => 18,
+            _ => 14,
+        }
+    }
+
+    fn measure(&self, text: &str, spec: TextMeasureSpec) -> TextMeasureOut {
+        let half_em = match self.0 {
+            FontId::Display28 => 14u32,
+            FontId::Title20 => 10u32,
+            FontId::Body16 => 8u32,
+            _ => 6u32,
+        };
+        let mut w = 0u32;
+        for ch in text.chars() {
+            w = w.saturating_add(if ch > '\u{02FF}' {
+                half_em * 2
+            } else {
+                half_em
+            });
+        }
+        let w = w.min(spec.max_width);
+        let lh = self.line_height(spec.font);
+        TextMeasureOut {
+            size: Size::new(w, lh),
+            ink: Rect::new(0, 0, w, lh),
+            lines: 1,
+            cacheable: true,
+        }
+    }
+}
 
 fn checked_progress(props: &StoredProps, state: PaintState) -> i32 {
     if props.has_state_motion() {
@@ -1475,17 +1514,17 @@ impl<const CAP: usize> MultiLineState<CAP> {
         }
     }
 
-    fn on_pointer_inner(
+    fn on_pointer_with_measurer(
         &mut self,
         size: Size,
         event: PointerEvent,
-        line_h: i32,
-        mut measure_line_w: impl FnMut(&str) -> i32,
+        font: FontId,
+        measurer: &dyn TextMeasurer,
     ) -> bool {
         if size.height == 0 || size.width == 0 {
             return false;
         }
-        let line_h = line_h.max(10);
+        let line_h = (measurer.line_height(font) as i32).max(10);
         let pad = if size.height <= 36 { 3i32 } else { 6i32 };
         let max_rows = ((size.height as i32 - pad * 2) / line_h).max(1) as usize;
         let cleared = match event.phase {
@@ -1542,24 +1581,26 @@ impl<const CAP: usize> MultiLineState<CAP> {
                     }
                 }
                 let line_str = &full_txt[line_start..line_end];
+                let spec = TextMeasureSpec::new(font, u32::MAX / 4)
+                    .max_lines(1)
+                    .wrap(WrapMode::None);
                 let scroll_x = if target_line == cur_line {
-                    let prefix_w = measure_line_w(&line_str[..cur_col.min(line_str.len())]);
-                    (prefix_w + 3 - inner_w).max(0)
+                    let caret_px = measurer.caret_x(line_str, cur_col.min(line_str.len()), spec);
+                    let line_w = measurer.caret_x(line_str, line_str.len(), spec);
+                    ensure_caret_visible_scroll(caret_px, line_w, inner_w, 0)
                 } else {
                     0
                 };
-                let target_x = (event.local.x - pad + scroll_x).max(0);
-                let mut best_off = 0usize;
-                let mut best_dist = target_x;
-                for (b_off, ch) in line_str.char_indices() {
-                    let end = b_off + ch.len_utf8();
-                    let w = measure_line_w(&line_str[..end]);
-                    let d = (target_x - w).abs();
-                    if d < best_dist || (end == line_str.len() && d == best_dist) {
-                        best_dist = d;
-                        best_off = end;
-                    }
-                }
+                let best_off = caret_hit_with_padding(
+                    &measurer,
+                    line_str,
+                    event.local.x,
+                    size.width,
+                    pad,
+                    scroll_x,
+                    spec,
+                    false,
+                );
                 let next = line_start + best_off;
                 if next != self.cursor || cleared {
                     self.cursor = next;
@@ -1583,24 +1624,8 @@ impl<const CAP: usize> MultiLineState<CAP> {
 
     /// Place the caret on tap or scroll visible lines using `font`'s nominal line height and glyph advances.
     pub fn on_pointer_with_font(&mut self, size: Size, event: PointerEvent, font: FontId) -> bool {
-        let (base_lh, half_em) = match font {
-            FontId::Display28 => (30i32, 14i32),
-            FontId::Title20 => (22i32, 10i32),
-            FontId::Body16 => (18i32, 8i32),
-            _ => (14i32, 6i32),
-        };
-        let line_h = base_lh.max(10);
-        self.on_pointer_inner(size, event, line_h, |s| {
-            s.chars()
-                .map(|ch| {
-                    if ch > '\u{02FF}' {
-                        half_em * 2
-                    } else {
-                        half_em
-                    }
-                })
-                .sum()
-        })
+        let fallback = FontFallbackMeasurer(font);
+        self.on_pointer_with_measurer(size, event, font, &fallback)
     }
 
     /// Place the caret or scroll using exact [`TextMeasurer`] line height and prefix widths.
@@ -1609,15 +1634,9 @@ impl<const CAP: usize> MultiLineState<CAP> {
         size: Size,
         event: PointerEvent,
         font: FontId,
-        measurer: &dyn liuli::core::layout::TextMeasurer,
+        measurer: &dyn TextMeasurer,
     ) -> bool {
-        let line_h = (measurer.line_height(font) as i32).max(10);
-        self.on_pointer_inner(size, event, line_h, |s| {
-            measurer
-                .measure_text(font, s, u32::MAX / 4, 1, false, TextAlign::Start)
-                .size
-                .width as i32
-        })
+        self.on_pointer_with_measurer(size, event, font, measurer)
     }
 }
 
@@ -1626,6 +1645,34 @@ impl<const CAP: usize> Default for MultiLineState<CAP> {
         Self::new()
     }
 }
+
+#[cfg(feature = "widget-behaviors")]
+fn measure_multi_line_editor(
+    props: &StoredProps,
+    _metrics: PartMetrics,
+    font: FontId,
+    avail: Size,
+    measurer: &dyn TextMeasurer,
+) -> Size {
+    let lines = match props.text() {
+        TextRef::Static(s) if !s.is_empty() => (s.split('\n').count() as u32).max(1),
+        _ => u32::from(props.max_lines.max(1)),
+    };
+    let h = intrinsic_text_height(measurer, font, lines, 12);
+    Size::new(avail.width, h)
+}
+
+#[cfg(feature = "widget-behaviors")]
+static MULTI_LINE_BEHAVIOR: WidgetBehavior = WidgetBehavior {
+    measure: Some(measure_multi_line_editor),
+    layout: None,
+    paint: None,
+    on_pointer: None,
+};
+
+#[cfg(feature = "widget-behaviors")]
+static MULTI_LINE_GEOMETRY: WidgetGeometry =
+    WidgetGeometry::SURFACE.with_behavior(&MULTI_LINE_BEHAVIOR);
 
 /// Declare a focusable multi-line editor container backed by `NodeKind::Custom`.
 #[track_caller]
@@ -1643,23 +1690,31 @@ pub fn multi_line_editor<const CAP: usize>(
     } else {
         PointerCaptureMode::LockX
     };
+    let h = if height == 0 {
+        Length::Content
+    } else {
+        Length::Px(u32::from(height))
+    };
     let mut props = NodeProps {
         focus_color: theme.focus,
         focus_ring: theme.interaction.focus,
         overlay_color: theme.border,
+        #[cfg(feature = "widget-behaviors")]
+        geometry: Some(&MULTI_LINE_GEOMETRY),
         monochrome: Some(theme.is_monochrome()),
         smooth_corners: theme.shape.smooth_corners,
         style_source: theme.source.declared(),
         parts: theme.parts.resolve(crate::WidgetClass::TEXT_INPUT),
         ..NodeProps::new()
             .width(width)
-            .height(Length::Px(u32::from(height)))
+            .height(h)
             .bg(theme.surface)
             .fg(theme.text)
             .accent(theme.accent)
             .border(theme.border, theme.shape.border_width)
             .radius(theme.shape.radius_md)
             .font(state.font)
+            .max_lines(state.line_count().clamp(1, usize::from(u8::MAX)) as u8)
             .input(
                 InputSpec::WHEEL_Y
                     .with_pointer_capture(cap)

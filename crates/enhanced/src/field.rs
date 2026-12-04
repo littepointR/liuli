@@ -9,10 +9,10 @@ use liuli_core::{
     bitmap::OwnedBitmap,
     capacity::BuildError,
     geometry::{Point, Rect, Rgb565},
-    input::TextInput,
+    input::{PointerEvent, PointerPhase, TextInput},
     paint::WidgetCanvas,
     time::{InstantMs, NextWakeup},
-    view::{LayoutDir, TextGamma},
+    view::{Key, LayoutContext, LayoutDir, TextGamma},
 };
 use liuli_text::a4_pixel;
 use unicode_segmentation::UnicodeSegmentation;
@@ -215,8 +215,28 @@ impl<'a> TextField<'a> {
         }
     }
 
+    /// Canonical horizontal padding (px) matching standard padded `paint_at` callers.
+    pub const DEFAULT_PAD_X: i32 = 8;
+
     pub fn set_size(&mut self, width: u16, height: u16) -> Result<bool, FieldError> {
         self.set_viewport(width.max(1), height.max(1), self.start_edge)
+    }
+
+    /// Synchronize the shaped bitmap dimensions from `layout.current_rect(key)` in `App::resolve_layout`.
+    pub fn sync_layout(
+        &mut self,
+        layout: &LayoutContext<'_>,
+        key: Key,
+    ) -> Result<bool, FieldError> {
+        let Some(rect) = layout.current_rect(key) else {
+            return Ok(false);
+        };
+        if rect.w == 0 || rect.h == 0 {
+            return Ok(false);
+        }
+        let w = rect.w.min(u32::from(u16::MAX)) as u16;
+        let h = rect.h.min(u32::from(u16::MAX)) as u16;
+        self.set_size(w, h)
     }
 
     /// Align a fitting line to the leading physical edge of its surrounding layout.
@@ -304,6 +324,20 @@ impl<'a> TextField<'a> {
             let _ = self.commit_scratch(self.style, self.gamma);
         }
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Place the caret from a pointer event using explicit horizontal padding `pad_x`.
+    pub fn place_caret_from_pointer(&mut self, event: PointerEvent, pad_x: i32) -> bool {
+        if event.phase != PointerPhase::Down {
+            return false;
+        }
+        self.place_caret_at_x(event.local.x.saturating_sub(pad_x))
+    }
+
+    /// Place the caret from a pointer event using [`Self::DEFAULT_PAD_X`].
+    #[inline]
+    pub fn on_pointer(&mut self, event: PointerEvent) -> bool {
+        self.place_caret_from_pointer(event, Self::DEFAULT_PAD_X)
     }
 
     /// Hit the visible shaped line, then dismiss any preedit. Hits inside preedit

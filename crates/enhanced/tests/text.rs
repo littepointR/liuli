@@ -1115,3 +1115,109 @@ fn right_start_edge_shares_glyph_preedit_and_pointer_coordinates() {
     assert!(right.set_size(300, 32).unwrap());
     assert!(coverage(&right).iter().all(|&(x, _, _)| x > 80));
 }
+
+#[cfg(feature = "field")]
+#[test]
+fn field_sync_layout_and_on_pointer_adapters() {
+    use liuli_core::geometry::{Point, Rect, Rgb565, Size};
+    use liuli_core::input::{PointerEvent, PointerPhase};
+    use liuli_core::layout::{TextMeasureOut, TextMeasureSpec, TextMeasurer};
+    use liuli_core::node::RetainedTree;
+    use liuli_core::time::InstantMs;
+    use liuli_core::view::{FontId, Key, LayoutContext};
+    use liuli_enhanced::field::{FieldStyle, TextField};
+
+    struct DummyMeasurer;
+    impl TextMeasurer for DummyMeasurer {
+        fn line_height(&self, _: FontId) -> u32 {
+            16
+        }
+        fn measure(&self, _: &str, _: TextMeasureSpec) -> TextMeasureOut {
+            TextMeasureOut {
+                size: Size::zero(),
+                ink: Rect::ZERO,
+                lines: 0,
+                cacheable: true,
+            }
+        }
+    }
+
+    let font = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
+    let text = "ABCDEF";
+    let mut adv = 0i32;
+    shape_paragraph(text, core::slice::from_ref(&font), 16, |_, g| {
+        adv += g.advance;
+    });
+    let style = FieldStyle {
+        width: 80,
+        height: 24,
+        px: 16,
+        foreground: Rgb565::new(31, 63, 31),
+    };
+    let mut field = TextField::new(text.into(), vec![font], style, 64).unwrap();
+    assert_eq!(field.style().width, 80);
+
+    let prev_tree = RetainedTree::new();
+    let mut tree = RetainedTree::new();
+    tree.occupied_mask.set(0);
+    tree.nodes[0].key = Key(42);
+    tree.nodes[0].layout_rect = Rect::new(10, 20, 196, 36);
+    let measurer = DummyMeasurer;
+    let layout = LayoutContext {
+        now: InstantMs(0),
+        previous_tree: &prev_tree,
+        tree: &tree,
+        fonts: &measurer,
+        focus: None,
+        requested_focus: None,
+    };
+
+    // Missing key is a no-op; matching key resizes the shaped bitmap.
+    assert!(!field.sync_layout(&layout, Key(99)).unwrap());
+    assert!(field.sync_layout(&layout, Key(42)).unwrap());
+    assert_eq!(field.style().width, 196);
+    assert_eq!(field.style().height, 36);
+    assert_eq!(field.image().width(), 196);
+    assert_eq!(field.image().height(), 36);
+    // Repeated sync with same rect is idempotent.
+    assert!(!field.sync_layout(&layout, Key(42)).unwrap());
+    assert_eq!(TextField::DEFAULT_PAD_X, 8);
+    // Tap inside left padding (x=4 -> local_x-8 = -4) clamps to start (cursor 0).
+    let down_start = PointerEvent::new(
+        PointerPhase::Down,
+        Point::new(4, 18),
+        Point::zero(),
+        Size::new(196, 36),
+    );
+    assert!(field.on_pointer(down_start));
+    assert_eq!(field.editor().cursor(), 0);
+
+    // Move/Up phases do not move caret via on_pointer.
+    let up_end = PointerEvent::new(
+        PointerPhase::Up,
+        Point::new(TextField::DEFAULT_PAD_X + adv + 10, 18),
+        Point::zero(),
+        Size::new(196, 36),
+    );
+    assert!(!field.on_pointer(up_end));
+    assert_eq!(field.editor().cursor(), 0);
+
+    // Tap past end of text places caret at end; custom pad_x=16 shifts hit origin.
+    let down_end = PointerEvent::new(
+        PointerPhase::Down,
+        Point::new(TextField::DEFAULT_PAD_X + adv + 4, 18),
+        Point::zero(),
+        Size::new(196, 36),
+    );
+    assert!(field.on_pointer(down_end));
+    assert_eq!(field.editor().cursor(), text.len());
+
+    let down_custom_pad = PointerEvent::new(
+        PointerPhase::Down,
+        Point::new(16, 18),
+        Point::zero(),
+        Size::new(196, 36),
+    );
+    assert!(field.place_caret_from_pointer(down_custom_pad, 16));
+    assert_eq!(field.editor().cursor(), 0);
+}
