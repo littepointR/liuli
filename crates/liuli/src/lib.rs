@@ -89,6 +89,7 @@ pub mod prelude {
         ActionKind, EdgeMask, GesturePhase, HoldKey, InputProfile, InputSpec, NavDir,
         PointerCaptureMode, PointerEvent, PointerId, PointerPhase, RawInput, RotaryDetent,
         SingleButton, SingleButtonConfig, TouchPoint, TouchTracker, TransformGesture, UiAction,
+        map_linear_x_value,
     };
     pub use liuli_core::layout::TextMeasureSpec;
     pub use liuli_core::paint::{

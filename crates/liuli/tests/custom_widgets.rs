@@ -1567,3 +1567,317 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
         "expected multi-chunk InlineText for >12 UTF-8 bytes, got {inline_count}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// E1: Custom LinearX slider (standalone + inside ScrollY) & Custom TOGGLE
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+struct CustomLinearToggleModel {
+    standalone_val: i16,
+    scroll_val: i16,
+    toggled: bool,
+    toggle_events: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CustomLinearToggleMsg {
+    SetStandalone(i16),
+    SetScroll(i16),
+    Toggled,
+}
+
+struct CustomLinearToggleApp;
+
+impl App for CustomLinearToggleApp {
+    type Model = CustomLinearToggleModel;
+    type ViewState = ();
+    type Msg = CustomLinearToggleMsg;
+
+    fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
+        match msg {
+            CustomLinearToggleMsg::SetStandalone(v) => model.standalone_val = v,
+            CustomLinearToggleMsg::SetScroll(v) => model.scroll_val = v,
+            CustomLinearToggleMsg::Toggled => {
+                model.toggled = !model.toggled;
+                model.toggle_events += 1;
+            }
+        }
+        Change::View
+    }
+
+    fn view(model: &Self::Model) -> impl Scene {
+        layout(
+            Key(1),
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 2)),
+            move |ui| {
+                ui.column(
+                    Key(2),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
+                    |col| {
+                        col.custom(
+                            Key(10),
+                            NodeProps::new()
+                                .size(Length::Px(100), Length::Px(24))
+                                .input(InputSpec::LINEAR_X)
+                                .range(0, 100, 5)
+                                .value(model.standalone_val),
+                        )?;
+                        col.custom(
+                            Key(11),
+                            NodeProps::new()
+                                .size(Length::Px(60), Length::Px(24))
+                                .input(InputSpec::TOGGLE)
+                                .checked(model.toggled),
+                        )?;
+                        col.scroll_y(
+                            Key(12),
+                            NodeProps::new().size(Length::Px(120), Length::Px(60)),
+                            |sc| {
+                                sc.custom(
+                                    Key(13),
+                                    NodeProps::new()
+                                        .size(Length::Px(100), Length::Px(24))
+                                        .input(InputSpec::LINEAR_X)
+                                        .range(0, 100, 5)
+                                        .value(model.scroll_val),
+                                )?;
+                                sc.label(
+                                    Key(14),
+                                    Props::new()
+                                        .size(Length::Px(100), Length::Px(160))
+                                        .text("Spacer"),
+                                )
+                            },
+                        )
+                    },
+                )
+            },
+        )
+    }
+
+    fn on_action(_model: &Self::Model, event: UiAction) -> Option<Self::Msg> {
+        match (event.key, event.kind) {
+            (Key(10), ActionKind::SetValue(v)) => Some(CustomLinearToggleMsg::SetStandalone(v)),
+            (Key(13), ActionKind::SetValue(v)) => Some(CustomLinearToggleMsg::SetScroll(v)),
+            (Key(11), ActionKind::Toggle) => Some(CustomLinearToggleMsg::Toggled),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn custom_linear_x_and_toggle_work_standalone_and_in_scroll() {
+    let font = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
+    let screen = Rect::new(0, 0, 200, 160);
+    let mut storage = Storage::new();
+    let mut engine = Engine::<CustomLinearToggleApp>::new_in_place(
+        &mut storage,
+        CustomLinearToggleModel {
+            standalone_val: 0,
+            scroll_val: 0,
+            toggled: false,
+            toggle_events: 0,
+        },
+        font,
+        screen,
+        InstantMs(0),
+    )
+    .unwrap();
+
+    // 1. Standalone Custom LinearX: pointer down + drag + release + keyboard edit.
+    let standalone_r = engine
+        .active_tree()
+        .node_by_key(Key(10))
+        .unwrap()
+        .layout_rect;
+    let y10 = standalone_r.y + (standalone_r.h / 2) as i32;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos: Point::new(standalone_r.x + 50, y10),
+            },
+            InstantMs(10),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.pointer().capture.kind_name(), "slider");
+    assert_eq!(engine.model().standalone_val, 50);
+
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(0),
+                pos: Point::new(standalone_r.x + 73, y10),
+            },
+            InstantMs(20),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().standalone_val, 75);
+
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos: Point::new(standalone_r.x + 73, y10),
+            },
+            InstantMs(30),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.pointer().capture.kind_name(), "none");
+
+    // Keyboard Activate enters editing, Adjust(2) advances by 2 * step = +10.
+    engine
+        .dispatch(RawInput::Activate, InstantMs(40), false)
+        .unwrap();
+    assert!(engine.focus().editing);
+    engine
+        .dispatch(RawInput::Adjust(2), InstantMs(50), false)
+        .unwrap();
+    assert_eq!(engine.model().standalone_val, 85);
+    engine
+        .dispatch(RawInput::Activate, InstantMs(60), false)
+        .unwrap();
+    assert!(!engine.focus().editing);
+
+    // 2. Custom TOGGLE: pointer tap & keyboard Activate emit ActionKind::Toggle.
+    let toggle_r = engine
+        .active_tree()
+        .node_by_key(Key(11))
+        .unwrap()
+        .layout_rect;
+    let t_center = rect_center(toggle_r);
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos: t_center,
+            },
+            InstantMs(70),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos: t_center,
+            },
+            InstantMs(80),
+            false,
+        )
+        .unwrap();
+    assert!(engine.model().toggled);
+    assert_eq!(engine.model().toggle_events, 1);
+
+    engine
+        .dispatch(RawInput::Activate, InstantMs(90), false)
+        .unwrap();
+    assert!(!engine.model().toggled);
+    assert_eq!(engine.model().toggle_events, 2);
+
+    // 3. Custom LinearX inside ScrollY:
+    // 3a. Tap updates value.
+    let scroll_slider_r = engine
+        .active_tree()
+        .node_by_key(Key(13))
+        .unwrap()
+        .layout_rect;
+    let sy = scroll_slider_r.y + (scroll_slider_r.h / 2) as i32;
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos: Point::new(scroll_slider_r.x + 25, sy),
+            },
+            InstantMs(100),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.pointer().capture.kind_name(), "candidate");
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos: Point::new(scroll_slider_r.x + 25, sy),
+            },
+            InstantMs(110),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.model().scroll_val, 25);
+
+    // 3b. Horizontal drag beyond threshold wins LinearValue capture.
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos: Point::new(scroll_slider_r.x + 25, sy),
+            },
+            InstantMs(120),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(0),
+                pos: Point::new(scroll_slider_r.x + 60, sy),
+            },
+            InstantMs(130),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.pointer().capture.kind_name(), "slider");
+    assert_eq!(engine.model().scroll_val, 60);
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos: Point::new(scroll_slider_r.x + 60, sy),
+            },
+            InstantMs(140),
+            false,
+        )
+        .unwrap();
+
+    // 3c. Vertical drag beyond threshold promotes to ScrollY scrolling without changing value.
+    engine
+        .dispatch(
+            RawInput::PointerDown {
+                id: PointerId(0),
+                pos: Point::new(scroll_slider_r.x + 10, sy),
+            },
+            InstantMs(150),
+            false,
+        )
+        .unwrap();
+    engine
+        .dispatch(
+            RawInput::PointerMove {
+                id: PointerId(0),
+                pos: Point::new(scroll_slider_r.x + 10, sy - 20),
+            },
+            InstantMs(160),
+            false,
+        )
+        .unwrap();
+    assert_eq!(engine.pointer().capture.kind_name(), "scrolling");
+    assert_eq!(engine.model().scroll_val, 60);
+    assert!(engine.active_tree().node_by_key(Key(12)).unwrap().scroll_y > 0);
+    engine
+        .dispatch(
+            RawInput::PointerUp {
+                id: PointerId(0),
+                pos: Point::new(scroll_slider_r.x + 10, sy - 20),
+            },
+            InstantMs(170),
+            false,
+        )
+        .unwrap();
+}

@@ -382,15 +382,22 @@ impl<const N: usize, const B: usize, const W: usize, const R: usize> FixedPage<N
         while i < N {
             tree[i] = nodes[i].node;
             let p = &nodes[i].base;
-            if matches!(tree[i].kind(), NodeKind::Slider) {
+            if matches!(tree[i].kind(), NodeKind::Slider)
+                || matches!(p.pointer_capture, crate::input::PointerCaptureMode::LinearX)
+            {
                 assert!(p.min <= p.max && p.step > 0, "invalid fixed slider range");
             }
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
             {
                 let range = p.numeric_range();
                 let supported = range.same(super::NumericRange::DEFAULT)
-                    || (tree[i].kind().uses_numeric_bounds(p.ranged_value)
-                        && range.min <= range.max
+                    || (tree[i].kind().uses_numeric_bounds(
+                        p.ranged_value
+                            || matches!(
+                                p.pointer_capture,
+                                crate::input::PointerCaptureMode::LinearX
+                            ),
+                    ) && range.min <= range.max
                         && range.step > 0);
                 ranges = if supported {
                     ranges.with(range)

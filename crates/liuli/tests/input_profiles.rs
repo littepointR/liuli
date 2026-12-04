@@ -174,7 +174,7 @@ impl App for ProfileApp {
                                             .size(Length::Fill(1), Length::Px(28))
                                             .range(0, 100, 5)
                                             .value(brightness)
-                                            .input(InputSpec::SCRUB_X.with_clickable(true)),
+                                            .input(InputSpec::LINEAR_X.with_clickable(true)),
                                     )
                                 },
                             )

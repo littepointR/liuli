@@ -1485,6 +1485,7 @@ node_props! {
     pub repeatable: bool,
     pub swipeable: bool,
     pub long_press: bool,
+    pub toggle: bool,
     pub pointer_capture: PointerCaptureMode,
     pub editable: bool,
     pub segments: u8,
@@ -1570,6 +1571,7 @@ impl NodeProps {
             repeatable: false,
             swipeable: false,
             long_press: false,
+            toggle: false,
             pointer_capture: PointerCaptureMode::None,
             editable: false,
             segments: 1,
@@ -1879,6 +1881,15 @@ impl NodeProps {
     }
 
     #[inline]
+    pub const fn toggle(mut self, toggle: bool) -> Self {
+        self.toggle = toggle;
+        if toggle {
+            self.pointer_capture = PointerCaptureMode::None;
+        }
+        self
+    }
+
+    #[inline]
     pub const fn editable(mut self, editable: bool) -> Self {
         self.editable = editable;
         self
@@ -1936,7 +1947,7 @@ impl NodeProps {
     }
 
     /// Apply an open [`InputSpec`] role preset (`focusable`, `clickable`, `editable`, `repeatable`,
-    /// `long_press`, `swipeable`, `pointer_capture`, `segments`, and `nav_2d`) in one declaration.
+    /// `long_press`, `swipeable`, `toggle`, `pointer_capture`, `segments`, and `nav_2d`) in one declaration.
     #[inline]
     pub const fn input(mut self, spec: InputSpec) -> Self {
         self.focusable = spec.focusable;
@@ -1945,6 +1956,7 @@ impl NodeProps {
         self.repeatable = spec.repeatable;
         self.long_press = spec.long_press;
         self.swipeable = spec.swipeable;
+        self.toggle = spec.toggle;
         self.pointer_capture = spec.pointer_capture;
         self.segments = spec.normalized_segments();
         self.nav_2d = spec.nav_2d;
@@ -2024,6 +2036,7 @@ const SCOPE_FLAG_RTL: u8 = 1 << 6;
 const SCOPE_FLAG_CLIP_CHILDREN: u8 = 1 << 7;
 
 const EXT_POINTER_CAPTURE_MASK: u16 = 0b111;
+const EXT_CAPTURE_TOGGLE: u16 = 7;
 const EXT_FLAG_EDITABLE: u16 = 1 << 11;
 const EXT_PAINT_MODE_SHIFT: u16 = 3;
 const EXT_PAINT_MODE_MASK: u16 = 0b01 << EXT_PAINT_MODE_SHIFT;
@@ -2282,6 +2295,9 @@ impl StoredProps {
     }
 
     pub fn try_from_props(p: NodeProps) -> Result<Self, BuildError> {
+        if p.pointer_capture == PointerCaptureMode::LinearX && (p.min > p.max || p.step <= 0) {
+            return Err(BuildError::InvalidRange);
+        }
         #[cfg(all(liuli_fixed_ranges, not(liuli_direct_ranges)))]
         let range = p
             .numeric_range()
@@ -2377,9 +2393,26 @@ impl<const N: usize> PackedProps<N> {
         if matches!(p.text, TextRef::Dynamic(_)) {
             flags |= FLAG_TEXT_DYN;
         }
-        let mut ext_flags = p.pointer_capture as u16;
+        let is_slider = kind == NodeKind::Slider;
+        let eff_editable = p.editable || is_slider;
+        let eff_capture = if is_slider && p.pointer_capture == PointerCaptureMode::None {
+            PointerCaptureMode::LinearX
+        } else {
+            p.pointer_capture
+        };
+        let eff_ranged =
+            p.ranged_value || is_slider || matches!(eff_capture, PointerCaptureMode::LinearX);
+        let eff_toggle = p.toggle
+            || (kind == NodeKind::Toggle
+                && eff_capture == PointerCaptureMode::None
+                && !eff_editable);
+        let mut ext_flags = if eff_toggle && eff_capture == PointerCaptureMode::None {
+            EXT_CAPTURE_TOGGLE
+        } else {
+            eff_capture as u16
+        };
         ext_flags |= ((p.anim_easing as u16) >> 1) << 12;
-        if p.editable {
+        if eff_editable {
             ext_flags |= EXT_FLAG_EDITABLE;
         }
         if matches!(p.wrap, WrapMode::None) {
@@ -2402,7 +2435,7 @@ impl<const N: usize> PackedProps<N> {
         };
         let scope_policy_raw = ((p.focus_scope as u8) & SCOPE_MASK)
             | (((p.overlay_policy as u8) << POLICY_SHIFT) & POLICY_MASK)
-            | (u8::from(p.ranged_value) * FLAG_RANGED_VALUE)
+            | (u8::from(eff_ranged) * FLAG_RANGED_VALUE)
             | (u8::from(rtl) * SCOPE_FLAG_RTL)
             | (u8::from(p.clip_children) * SCOPE_FLAG_CLIP_CHILDREN);
         let press_feedback_raw =
@@ -2566,6 +2599,7 @@ impl<const N: usize> PackedProps<N> {
             repeatable: self.repeatable(),
             long_press: self.long_press(),
             swipeable: self.swipeable(),
+            toggle: self.emits_toggle(),
             pointer_capture: self.pointer_capture(),
             segments: self.segments(),
             nav_2d: self.nav_2d(),
@@ -2770,6 +2804,16 @@ impl<const N: usize> PackedProps<N> {
     #[inline]
     pub const fn pointer_capture(&self) -> PointerCaptureMode {
         PointerCaptureMode::from_raw((self.ext_flags & EXT_POINTER_CAPTURE_MASK) as u8)
+    }
+
+    #[inline]
+    pub const fn emits_toggle(&self) -> bool {
+        (self.ext_flags & EXT_POINTER_CAPTURE_MASK) == EXT_CAPTURE_TOGGLE
+    }
+
+    #[inline]
+    pub const fn is_linear_x(&self) -> bool {
+        matches!(self.pointer_capture(), PointerCaptureMode::LinearX)
     }
 
     #[inline]
@@ -5022,7 +5066,10 @@ impl<'a> ViewBuilder<'a> {
             return Err(self.fail(BuildError::MultipleRoots));
         }
 
-        if kind == NodeKind::Slider && (props.min > props.max || props.step <= 0) {
+        let eff_linear_x = props.pointer_capture == PointerCaptureMode::LinearX
+            || (kind == NodeKind::Slider && props.pointer_capture == PointerCaptureMode::None);
+        if (kind == NodeKind::Slider || eff_linear_x) && (props.min > props.max || props.step <= 0)
+        {
             return Err(self.fail(BuildError::InvalidRange));
         }
         if matches!(kind, NodeKind::ProgressBar | NodeKind::Sparkline) && props.min > props.max {

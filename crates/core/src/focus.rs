@@ -20,7 +20,7 @@ const _: () = assert!(MAX_NODES < crate::capacity::RawSlot::MAX as usize);
 pub enum CaptureKind {
     None = 0,
     Button(NodeId) = 1,
-    Slider {
+    LinearValue {
         id: NodeId,
     } = 2,
     ScrollCandidate {
@@ -28,7 +28,7 @@ pub enum CaptureKind {
         scroll: Option<NodeId>,
         start_pos: Point,
         start_offset: i32,
-        slider_candidate: bool,
+        linear_candidate: bool,
     } = 3,
     Scrolling {
         scroll: NodeId,
@@ -48,7 +48,7 @@ pub enum CaptureKind {
         start_pos: Point,
         start_offset: i32,
         edges: u8,
-        slider_candidate: bool,
+        linear_candidate: bool,
     } = 7,
 }
 
@@ -56,7 +56,7 @@ impl CaptureKind {
     /// The captured control whose value follows the pointer without interpolation.
     pub const fn direct_value_owner(self) -> Option<NodeId> {
         match self {
-            Self::Slider { id } => Some(id),
+            Self::LinearValue { id } => Some(id),
             #[cfg(feature = "interactions")]
             Self::CustomPointer { id, .. } => Some(id),
             _ => None,
@@ -68,7 +68,7 @@ impl CaptureKind {
         match self {
             Self::None => "none",
             Self::Button(_) => "button",
-            Self::Slider { .. } => "slider",
+            Self::LinearValue { .. } => "slider",
             Self::ScrollCandidate { .. } => "candidate",
             Self::Scrolling { .. } => "scrolling",
             Self::CustomPointer { .. } => "custom_pointer",
@@ -221,7 +221,7 @@ impl PointerState {
     pub fn clear(&mut self, tree: &mut RetainedTree, damage: &mut DamageSet, screen: Rect) {
         let pressed_id = match self.capture {
             CaptureKind::Button(id)
-            | CaptureKind::Slider { id }
+            | CaptureKind::LinearValue { id }
             | CaptureKind::ScrollCandidate { candidate: id, .. }
             | CaptureKind::CustomPointer { id, .. } => Some(id),
             #[cfg(feature = "interactions")]
@@ -256,7 +256,7 @@ impl PointerState {
         match self.capture {
             CaptureKind::None => None,
             CaptureKind::Button(id)
-            | CaptureKind::Slider { id }
+            | CaptureKind::LinearValue { id }
             | CaptureKind::Scrolling { scroll: id, .. }
             | CaptureKind::CustomPointer { id, .. }
             | CaptureKind::ScrimDismiss(id) => Some(id),
@@ -531,7 +531,7 @@ impl FocusState {
         }
         let target = target?;
         let n = &tree.nodes[target as usize];
-        if n.kind == NodeKind::Tab || !(n.kind == NodeKind::Slider || n.props.editable()) {
+        if n.kind == NodeKind::Tab || !(n.props.is_linear_x() || n.props.editable()) {
             return None;
         }
         self.set_focused_key(Some(n.key));
@@ -1130,7 +1130,7 @@ fn enclosing_boundary_slot(tree: &RetainedTree, slot: u16, top_scope: u16) -> u1
 
 #[inline]
 fn is_ranged_value_node(node: &crate::node::RetainedNode) -> bool {
-    node.kind == NodeKind::Slider || (node.props.editable() && node.props.ranged_value())
+    node.props.is_linear_x() || (node.props.editable() && node.props.ranged_value())
 }
 
 fn first_focusable_in_subtree(
@@ -1753,7 +1753,7 @@ fn dispatch_non_pointer_input(
                     None,
                 );
             }
-            if node.kind == NodeKind::Slider || node.props.editable() {
+            if node.props.is_linear_x() || node.props.editable() {
                 let segs = node.props.segments();
                 if node.props.clickable()
                     && node.props.pointer_capture() == PointerCaptureMode::LockY
@@ -1823,31 +1823,35 @@ fn dispatch_non_pointer_input(
                 damage.add(tree.screen_visible_rect(slot), screen);
                 return (true, None, None);
             }
-            match node.kind {
-                NodeKind::Toggle => (
+            if node.props.emits_toggle() {
+                (
                     true,
                     Some(UiAction {
                         key: node.key,
                         kind: ActionKind::Toggle,
                     }),
                     None,
-                ),
-                NodeKind::Button
-                | NodeKind::Tab
-                | NodeKind::Row
-                | NodeKind::Column
-                | NodeKind::Stack
-                | NodeKind::Wrap
-                | NodeKind::CustomContainer
-                | NodeKind::Custom => (
-                    true,
-                    Some(UiAction {
-                        key: node.key,
-                        kind: ActionKind::Activate,
-                    }),
-                    None,
-                ),
-                _ => (false, None, None),
+                )
+            } else {
+                match node.kind {
+                    NodeKind::Button
+                    | NodeKind::Toggle
+                    | NodeKind::Tab
+                    | NodeKind::Row
+                    | NodeKind::Column
+                    | NodeKind::Stack
+                    | NodeKind::Wrap
+                    | NodeKind::CustomContainer
+                    | NodeKind::Custom => (
+                        true,
+                        Some(UiAction {
+                            key: node.key,
+                            kind: ActionKind::Activate,
+                        }),
+                        None,
+                    ),
+                    _ => (false, None, None),
+                }
             }
         }
         RawInput::Back => {
@@ -2202,7 +2206,7 @@ fn route_pointer_input(
                         start_pos: pos,
                         start_offset: 0,
                         edges: matched_edges.0,
-                        slider_candidate: false,
+                        linear_candidate: false,
                     };
                     return (true, None, None);
                 }
@@ -2262,7 +2266,7 @@ fn route_pointer_input(
                     find_edge_pan_ancestor(tree, hit_slot, hit_scope, pos)
             {
                 let has_cand = pan_slot != hit_slot;
-                let is_slider = has_cand && hit_kind == NodeKind::Slider;
+                let is_linear = has_cand && tree.nodes[hit_slot as usize].props.is_linear_x();
                 if has_cand && is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
                     tree.nodes[hit_slot as usize].pressed = true;
                     damage.add(tree.screen_visible_rect(hit_slot), screen);
@@ -2277,7 +2281,7 @@ fn route_pointer_input(
                     start_pos: pos,
                     start_offset: scroll_anc.map_or(0, |s| tree.nodes[s as usize].scroll_y),
                     edges: matched_edges.0,
-                    slider_candidate: is_slider,
+                    linear_candidate: is_linear,
                 };
                 return (true, None, None);
             }
@@ -2296,7 +2300,7 @@ fn route_pointer_input(
                     return (true, None, Some(pev));
                 }
                 let scroll_id = tree.nodes[scroll_slot as usize].id(scroll_slot);
-                let is_slider = hit_kind == NodeKind::Slider;
+                let is_linear = tree.nodes[hit_slot as usize].props.is_linear_x();
                 if is_interactive_leaf_or_row(&tree.nodes[hit_slot as usize]) {
                     tree.nodes[hit_slot as usize].pressed = true;
                     damage.add(tree.screen_visible_rect(hit_slot), screen);
@@ -2307,15 +2311,17 @@ fn route_pointer_input(
                     scroll: Some(scroll_id),
                     start_pos: pos,
                     start_offset: tree.nodes[scroll_slot as usize].scroll_y,
-                    slider_candidate: is_slider,
+                    linear_candidate: is_linear,
                 };
                 (true, None, None)
-            } else if hit_kind == NodeKind::Slider && !lock_anc.is_some_and(|l| l != hit_slot) {
+            } else if tree.nodes[hit_slot as usize].props.is_linear_x()
+                && !lock_anc.is_some_and(|l| l != hit_slot)
+            {
                 focus.focus_pointer_target(tree, hit_slot, damage, screen);
                 tree.nodes[hit_slot as usize].pressed = true;
                 damage.add(tree.screen_visible_rect(hit_slot), screen);
-                pointer.capture = CaptureKind::Slider { id: hit_id };
-                let (_, action) = update_slider_from_pos(tree, hit_slot, pos, damage, screen);
+                pointer.capture = CaptureKind::LinearValue { id: hit_id };
+                let (_, action) = update_linear_from_pos(tree, hit_slot, pos, damage, screen);
                 (true, action, None)
             } else if hit_cap.observes_tap()
                 || hit_cap != PointerCaptureMode::Free
@@ -2336,7 +2342,7 @@ fn route_pointer_input(
                     scroll: None,
                     start_pos: pos,
                     start_offset: 0,
-                    slider_candidate: hit_kind == NodeKind::Slider,
+                    linear_candidate: tree.nodes[hit_slot as usize].props.is_linear_x(),
                 };
                 (true, None, None)
             } else if hit_cap != PointerCaptureMode::None {
@@ -2393,12 +2399,12 @@ fn route_pointer_input(
                     let pev = build_pointer_event(tree, slot, PointerPhase::Move, pos, start_pos);
                     (true, None, Some(pev))
                 }
-                CaptureKind::Slider { id: target_id } => {
+                CaptureKind::LinearValue { id: target_id } => {
                     let Some(slot) = capture_id_in_scope(tree, target_id, scope_root) else {
                         pointer.clear(tree, damage, screen);
                         return (false, None, None);
                     };
-                    let (_, action) = update_slider_from_pos(tree, slot, pos, damage, screen);
+                    let (_, action) = update_linear_from_pos(tree, slot, pos, damage, screen);
                     (true, action, None)
                 }
                 CaptureKind::ScrollCandidate {
@@ -2406,7 +2412,7 @@ fn route_pointer_input(
                     scroll,
                     start_pos,
                     start_offset,
-                    slider_candidate,
+                    linear_candidate,
                 } => {
                     let Some(candidate_slot) = capture_id_in_scope(tree, candidate, scope_root)
                     else {
@@ -2449,10 +2455,10 @@ fn route_pointer_input(
                             None,
                         );
                     }
-                    if slider_candidate && adx >= drag_threshold && adx > ady {
-                        pointer.capture = CaptureKind::Slider { id: candidate };
+                    if linear_candidate && adx >= drag_threshold && adx > ady {
+                        pointer.capture = CaptureKind::LinearValue { id: candidate };
                         let (_, action) =
-                            update_slider_from_pos(tree, candidate_slot, pos, damage, screen);
+                            update_linear_from_pos(tree, candidate_slot, pos, damage, screen);
                         return (true, action, None);
                     }
 
@@ -2572,7 +2578,7 @@ fn route_pointer_input(
                     start_pos,
                     start_offset,
                     edges,
-                    slider_candidate,
+                    linear_candidate,
                 } => {
                     use crate::input::EdgeMask;
                     let Some(pan_slot) = valid_custom_capture_slot(tree, pan, scope_root) else {
@@ -2625,10 +2631,10 @@ fn route_pointer_input(
                                     None,
                                 );
                             }
-                            if slider_candidate && adx >= drag_threshold && adx > ady {
-                                pointer.capture = CaptureKind::Slider { id: cid };
+                            if linear_candidate && adx >= drag_threshold && adx > ady {
+                                pointer.capture = CaptureKind::LinearValue { id: cid };
                                 let (_, action) =
-                                    update_slider_from_pos(tree, cs, pos, damage, screen);
+                                    update_linear_from_pos(tree, cs, pos, damage, screen);
                                 return (true, action, None);
                             }
                         }
@@ -2760,12 +2766,12 @@ fn route_pointer_input(
                         (cancel_ev.is_some(), None, cancel_ev)
                     }
                 }
-                CaptureKind::Slider { id: target_id } => {
+                CaptureKind::LinearValue { id: target_id } => {
                     release_pressed_if_valid(tree, target_id, damage, screen);
                     let Some(slot) = capture_id_in_scope(tree, target_id, scope_root) else {
                         return (false, None, None);
                     };
-                    let (_, action) = update_slider_from_pos(tree, slot, pos, damage, screen);
+                    let (_, action) = update_linear_from_pos(tree, slot, pos, damage, screen);
                     (true, action, None)
                 }
                 CaptureKind::ScrollCandidate {
@@ -2774,10 +2780,10 @@ fn route_pointer_input(
                     ..
                 } => {
                     if let Some(candidate_slot) = capture_id_in_scope(tree, candidate, scope_root) {
-                        if tree.nodes[candidate_slot as usize].kind == NodeKind::Slider {
+                        if tree.nodes[candidate_slot as usize].props.is_linear_x() {
                             release_pressed_if_valid(tree, candidate, damage, screen);
                             let (_, action) =
-                                update_slider_from_pos(tree, candidate_slot, pos, damage, screen);
+                                update_linear_from_pos(tree, candidate_slot, pos, damage, screen);
                             (true, action, None)
                         } else if !tree.nodes[candidate_slot as usize].props.clickable()
                             && tree.nodes[candidate_slot as usize].props.pointer_capture()
@@ -2855,9 +2861,9 @@ fn route_pointer_input(
                     if let Some(cand_id) = candidate {
                         if let Some(candidate_slot) = capture_id_in_scope(tree, cand_id, scope_root)
                         {
-                            if tree.nodes[candidate_slot as usize].kind == NodeKind::Slider {
+                            if tree.nodes[candidate_slot as usize].props.is_linear_x() {
                                 release_pressed_if_valid(tree, cand_id, damage, screen);
-                                let (_, action) = update_slider_from_pos(
+                                let (_, action) = update_linear_from_pos(
                                     tree,
                                     candidate_slot,
                                     pos,
@@ -3240,7 +3246,7 @@ pub fn is_valid_repeat_target(
             }
             let n = &tree.nodes[slot as usize];
             if repeat.adjust_delta != 0 {
-                focus.editing && (n.kind == NodeKind::Slider || n.props.editable())
+                focus.editing && (n.props.is_linear_x() || n.props.editable())
             } else {
                 is_interactive_leaf_or_row(n) && (n.props.repeatable() || n.props.long_press())
             }
@@ -3258,7 +3264,7 @@ fn adjust_ranged_by_steps(
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
     let n = &tree.nodes[slot as usize];
-    if n.kind == NodeKind::Slider && !crate::capacity::has_kind(NodeKind::Slider) {
+    if !crate::capacity::has_kind(n.kind) {
         return (false, None);
     }
     let range = tree.numeric_range(usize::from(slot));
@@ -3296,18 +3302,18 @@ fn adjust_ranged_by_steps(
     )
 }
 
-fn update_slider_from_pos(
+fn update_linear_from_pos(
     tree: &mut RetainedTree,
     slot: u16,
     pos: Point,
     damage: &mut DamageSet,
     screen: Rect,
 ) -> (bool, Option<UiAction>) {
-    if !crate::capacity::has_kind(NodeKind::Slider) {
-        return (false, None);
-    }
     let n = &tree.nodes[slot as usize];
-    if !n.occupied || !tree.is_effectively_enabled_and_visible(slot) {
+    if !crate::capacity::has_kind(n.kind)
+        || !n.occupied
+        || !tree.is_effectively_enabled_and_visible(slot)
+    {
         return (false, None);
     }
     let range = tree.numeric_range(usize::from(slot));
@@ -3318,23 +3324,27 @@ fn update_slider_from_pos(
     let Some(pos) = tree.local_point(slot, pos) else {
         return (true, None);
     };
-    let (knob_w, _) = tree.part_style(n.key).slider_knob_size(rect.size());
-    let usable = i64::from(rect.w - knob_w);
-    if usable == 0 {
+    let part = tree.part_style(n.key);
+    let knob_w = if let Some((w, _)) = part.knob_size() {
+        rect.w.min(u32::from(w.max(2)))
+    } else if n.kind == NodeKind::Slider {
+        part.slider_knob_size(rect.size()).0
+    } else {
+        0
+    };
+    if rect.w <= knob_w {
         return (true, None);
     }
-    let rel_x = if n.props.is_rtl() {
-        (i64::from(rect.x) + i64::from(rect.w) - i64::from(pos.x) - i64::from(knob_w / 2))
-            .clamp(0, usable)
-    } else {
-        (i64::from(pos.x) - i64::from(rect.x) - i64::from(knob_w / 2)).clamp(0, usable)
-    };
-    let min = range.min as i64;
-    let max = range.max as i64;
-    let span = (max - min).max(1);
-    let raw_val = min + (rel_x * span + usable / 2) / usable;
-    let snapped =
-        crate::input::snap_stepped_value(range.min, range.max, range.step, raw_val as i16);
+    let snapped = crate::input::map_linear_x_value_insets(
+        pos.x - rect.x,
+        rect.w,
+        knob_w / 2,
+        knob_w,
+        range.min,
+        range.max,
+        range.step,
+        n.props.is_rtl(),
+    );
 
     if snapped == n.props.value {
         return (true, None);
@@ -3369,9 +3379,10 @@ fn activate_if_hit_on_up(
         && pointer_hits_slot(tree, slot, pos)
     {
         let n = &tree.nodes[slot as usize];
-        let kind = match n.kind {
-            NodeKind::Toggle => ActionKind::Toggle,
-            _ => ActionKind::Activate,
+        let kind = if n.props.emits_toggle() {
+            ActionKind::Toggle
+        } else {
+            ActionKind::Activate
         };
         return (true, Some(UiAction { key: n.key, kind }));
     }
@@ -3657,10 +3668,9 @@ pub fn find_wheel_scroll_target(
 }
 
 pub fn is_interactive_leaf_or_row(n: &crate::node::RetainedNode) -> bool {
-    matches!(
-        n.kind,
-        NodeKind::Button | NodeKind::Toggle | NodeKind::Slider
-    ) || n.props.clickable()
+    n.kind == NodeKind::Button
+        || n.props.clickable()
+        || n.props.emits_toggle()
         || n.props.pointer_capture() != PointerCaptureMode::None
         || n.props.editable()
 }

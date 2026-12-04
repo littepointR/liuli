@@ -697,7 +697,7 @@ impl App for RtlApp {
                                 .height(Length::Px(24))
                                 .range(0, 100, 10)
                                 .value(val)
-                                .input(InputSpec::SCRUB_X),
+                                .input(InputSpec::LINEAR_X),
                         )?;
                         col.progress_bar(
                             Key(21),

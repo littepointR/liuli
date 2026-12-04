@@ -3117,7 +3117,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         HoldKey::AdjustPrev | HoldKey::AdjustNext
                             if self.input_profile.auto_repeat_editable
                                 && self.storage.focus.editing
-                                && (n.kind == NodeKind::Slider || n.props.editable()) =>
+                                && (n.props.is_linear_x() || n.props.editable()) =>
                         {
                             self.storage.repeat = RepeatState {
                                 source: RepeatSource::Key,
@@ -3622,7 +3622,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             .value;
                         self.storage.cand_damage.clear();
                         let node = &self.storage.trees[active_t_idx].nodes[slot as usize];
-                        let is_ranged = node.kind == NodeKind::Slider
+                        let is_ranged = node.props.is_linear_x()
                             || (node.props.editable() && node.props.ranged_value());
                         let act_opt = if is_ranged {
                             let (_, act) = adjust_slider_by_steps_pub(

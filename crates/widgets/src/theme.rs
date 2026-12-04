@@ -1206,7 +1206,7 @@ impl Theme {
             width: Length::Px(self.density.toggle_width.into()),
             height: Length::Px(self.density.control_height.into()),
             monochrome: Some(self.is_monochrome()),
-            ..NodeProps::new().input(InputSpec::TRIGGER)
+            ..NodeProps::new().input(InputSpec::TOGGLE)
         }
         .state_motion(self.motion.state(MotionState::Checked, None))
     }
@@ -1227,7 +1227,7 @@ impl Theme {
             width: Length::Fill(1),
             height: Length::Px(self.density.control_height.into()),
             monochrome: Some(self.is_monochrome()),
-            ..NodeProps::new().input(InputSpec::SCRUB_X.with_clickable(true))
+            ..NodeProps::new().input(InputSpec::LINEAR_X.with_clickable(true))
         }
         .state_motion(self.motion.state(MotionState::Value, None))
     }

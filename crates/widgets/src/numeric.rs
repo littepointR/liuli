@@ -1699,14 +1699,7 @@ impl RangeSliderState {
         let span = (i32::from(max) - i32::from(min)) as u32;
         let track_wu = track_w as u32;
         let val_from_x = |lx: i32| -> i16 {
-            let clamped_x = if rtl {
-                (track_w - (lx - pad)).clamp(0, track_w) as u32
-            } else {
-                (lx - pad).clamp(0, track_w) as u32
-            };
-            let raw = i32::from(min)
-                + ((clamped_x.min(u16::MAX as u32) * span + track_wu / 2) / track_wu) as i32;
-            liuli::core::input::snap_stepped_value(min, max, step, raw as i16)
+            liuli::core::input::map_linear_x_value(lx, size.width, pad as u32, min, max, step, rtl)
         };
         let x_of = |v: i16| -> i32 {
             let rel = (i32::from(v.clamp(min, max)) - i32::from(min)) as u32;
@@ -1936,18 +1929,16 @@ fn color_temp_slider_on_pointer_behavior(
             None
         };
     }
-    let rel = if rtl {
-        (bar_w - (ev.local.x - bar_x)).clamp(0, bar_w)
-    } else {
-        (ev.local.x - bar_x).clamp(0, bar_w)
-    };
-    let span = i32::from(props.max) - i32::from(props.min);
-    if span <= 0 {
-        return Some(ActionKind::SetValue(props.min));
-    }
-    let raw = i32::from(props.min) + (rel * span + bar_w / 2) / bar_w;
     Some(ActionKind::SetValue(
-        liuli::core::input::snap_stepped_value(props.min, props.max, props.step, raw as i16),
+        liuli::core::input::map_linear_x_value(
+            ev.local.x - bar_x,
+            bar_w as u32,
+            0,
+            props.min,
+            props.max,
+            props.step,
+            rtl,
+        ),
     ))
 }
 

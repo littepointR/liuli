@@ -55,6 +55,8 @@ pub enum PointerCaptureMode {
     Tap = 4,
     /// Preview a press while its horizontal drag competes with surrounding scroll views.
     TapLockX = 5,
+    /// Horizontal continuous or stepped linear-value capture mapping local X to `[min, max]`.
+    LinearX = 6,
 }
 
 impl PointerCaptureMode {
@@ -72,6 +74,7 @@ impl PointerCaptureMode {
     #[inline]
     pub const fn from_raw(raw: u8) -> Self {
         match raw {
+            6 => Self::LinearX,
             5 => Self::TapLockX,
             4 => Self::Tap,
             1 => Self::Free,
@@ -91,6 +94,8 @@ pub struct InputSpec {
     pub repeatable: bool,
     pub long_press: bool,
     pub swipeable: bool,
+    /// Emit `ActionKind::Toggle` instead of `ActionKind::Activate` when `pointer_capture == PointerCaptureMode::None`.
+    pub toggle: bool,
     pub pointer_capture: PointerCaptureMode,
     /// Number of internal editable segments (`1` = scalar value; `2..=16` = multi-segment control).
     pub segments: u8,
@@ -113,15 +118,30 @@ impl InputSpec {
         repeatable: false,
         long_press: false,
         swipeable: false,
+        toggle: false,
         pointer_capture: PointerCaptureMode::None,
         segments: 1,
         nav_2d: false,
     };
 
-    /// Standard trigger control (`Button`, `Toggle`, `Tab`, checkbox, radio).
+    /// Standard trigger control (`Button`, `Tab`, action row).
     pub const TRIGGER: Self = Self {
         focusable: true,
         clickable: true,
+        ..Self::READ_ONLY
+    };
+
+    /// Standard boolean toggle control emitting `ActionKind::Toggle` on activation.
+    pub const TOGGLE: Self = Self {
+        toggle: true,
+        ..Self::TRIGGER
+    };
+
+    /// Horizontal continuous or stepped linear-value adjuster (`Slider`, custom range sliders).
+    pub const LINEAR_X: Self = Self {
+        focusable: true,
+        editable: true,
+        pointer_capture: PointerCaptureMode::LinearX,
         ..Self::READ_ONLY
     };
 
@@ -256,6 +276,15 @@ impl InputSpec {
     #[inline]
     pub const fn with_swipeable(mut self, swipeable: bool) -> Self {
         self.swipeable = swipeable;
+        self
+    }
+
+    #[inline]
+    pub const fn with_toggle(mut self, toggle: bool) -> Self {
+        self.toggle = toggle;
+        if toggle {
+            self.pointer_capture = PointerCaptureMode::None;
+        }
         self
     }
 
@@ -868,6 +897,60 @@ pub fn advance_stepped_value(min: i16, max: i16, step: i16, value: i16, steps: i
     dest.clamp(i64::from(min), i64::from(max)) as i16
 }
 
+#[inline]
+pub(crate) fn map_linear_x_value_insets(
+    local_x: i32,
+    width: u32,
+    start_inset: u32,
+    total_inset: u32,
+    min: i16,
+    max: i16,
+    step: i16,
+    rtl: bool,
+) -> i16 {
+    if min >= max || step <= 0 {
+        return min;
+    }
+    let usable = i64::from(width) - i64::from(total_inset);
+    if usable <= 0 {
+        return min;
+    }
+    let rel_x = if rtl {
+        (i64::from(width) - i64::from(local_x) - i64::from(start_inset)).clamp(0, usable)
+    } else {
+        (i64::from(local_x) - i64::from(start_inset)).clamp(0, usable)
+    };
+    let min64 = i64::from(min);
+    let max64 = i64::from(max);
+    let span = (max64 - min64).max(1);
+    let raw_val = min64 + (rel_x * span + usable / 2) / usable;
+    snap_stepped_value(min, max, step, raw_val as i16)
+}
+
+/// Map widget-local `local_x` within `width` (minus `inset_each_side` on both ends) to `[min, max]`,
+/// honoring `rtl` mirroring, 64-bit integer rounding, and [`snap_stepped_value`] quantization.
+#[inline]
+pub fn map_linear_x_value(
+    local_x: i32,
+    width: u32,
+    inset_each_side: u32,
+    min: i16,
+    max: i16,
+    step: i16,
+    rtl: bool,
+) -> i16 {
+    map_linear_x_value_insets(
+        local_x,
+        width,
+        inset_each_side,
+        inset_each_side.saturating_mul(2),
+        min,
+        max,
+        step,
+        rtl,
+    )
+}
+
 /// Timing & mapping configuration for [`SingleButton`] momentary-switch normalization.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct SingleButtonConfig {
@@ -1255,10 +1338,12 @@ mod tests {
         let presets = [
             InputSpec::READ_ONLY,
             InputSpec::TRIGGER,
+            InputSpec::TOGGLE,
             InputSpec::STEPPER,
             InputSpec::HOLD_CONFIRM,
             InputSpec::SWIPE_ITEM,
             InputSpec::SCRUB_X,
+            InputSpec::LINEAR_X,
             InputSpec::WHEEL_Y,
             InputSpec::CANVAS_2D,
             InputSpec::POINTER_FREE,
