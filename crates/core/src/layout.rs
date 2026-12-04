@@ -1249,13 +1249,13 @@ fn measure_leaf<M: TextMeasurer>(
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::Toggle if has_kind(NodeKind::Toggle) => {
-            let part = tree.part_styles.get(usize::from(slot));
-            let base_h = part
-                .track_thickness()
+            let metrics = tree.part_styles.get(usize::from(slot)).metrics();
+            let base_h = metrics
+                .track_thickness
                 .map_or(24u32, |t| u32::from(t.max(4)));
-            let knob_h = part.knob_size().map_or(0u32, |(_, kh)| u32::from(kh));
+            let knob_h = metrics.knob_size.map_or(0u32, |(_, kh)| u32::from(kh));
             let inner_h = base_h.max(knob_h);
-            let inner_w = if part.track_thickness().is_some() || part.knob_size().is_some() {
+            let inner_w = if metrics.track_thickness.is_some() || metrics.knob_size.is_some() {
                 (inner_h * 5 / 3).max(28)
             } else {
                 40
@@ -1265,9 +1265,9 @@ fn measure_leaf<M: TextMeasurer>(
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::Slider if has_kind(NodeKind::Slider) => {
-            let part = tree.part_styles.get(usize::from(slot));
-            let track_h = part.track_thickness().map_or(0u32, u32::from);
-            let knob_h = part.knob_size().map_or(0u32, |(_, kh)| u32::from(kh));
+            let metrics = tree.part_styles.get(usize::from(slot)).metrics();
+            let track_h = metrics.track_thickness.map_or(0u32, u32::from);
+            let knob_h = metrics.knob_size.map_or(0u32, |(_, kh)| u32::from(kh));
             let inner_h = 24u32.max(track_h).max(knob_h);
             let w = resolve_axis_size(width_prop, 120u32.saturating_add(pad_w), c.max_w);
             let h = resolve_axis_size(height_prop, inner_h.saturating_add(pad_h), c.max_h);
@@ -1290,9 +1290,9 @@ fn measure_leaf<M: TextMeasurer>(
             c.clamp_size(Size::new(w, h))
         }
         NodeKind::ProgressBar if has_kind(NodeKind::ProgressBar) => {
-            let part = tree.part_styles.get(usize::from(slot));
-            let inner_h = part
-                .track_thickness()
+            let metrics = tree.part_styles.get(usize::from(slot)).metrics();
+            let inner_h = metrics
+                .track_thickness
                 .map_or(12u32, |t| u32::from(t.max(2)));
             let w = resolve_axis_size(width_prop, 120u32.saturating_add(pad_w), c.max_w);
             let h = resolve_axis_size(height_prop, inner_h.saturating_add(pad_h), c.max_h);

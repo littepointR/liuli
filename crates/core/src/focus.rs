@@ -991,14 +991,10 @@ fn remembered_scope_for(tree: &RetainedTree, slot: u16) -> Option<(u16, Key)> {
 
 #[inline]
 fn effective_group_scope(tree: &RetainedTree, parent_slot: u16) -> Option<(bool, bool)> {
-    let p = &tree.nodes[parent_slot as usize];
-    if let Some(params) = p.props.focus_scope().group_params() {
-        Some(params)
-    } else if p.kind == NodeKind::TabBar {
-        Some((true, true))
-    } else {
-        None
-    }
+    tree.nodes[parent_slot as usize]
+        .props
+        .focus_scope()
+        .group_params()
 }
 
 #[inline]
@@ -1008,7 +1004,7 @@ fn is_member_of_group(tree: &RetainedTree, parent_slot: u16, slot: u16) -> bool 
     if !(n.occupied && n.props.focusable() && n.props.visible() && n.props.enabled()) {
         return false;
     }
-    if p.kind == NodeKind::TabBar && p.props.focus_scope() == crate::view::FocusScope::None {
+    if p.kind == NodeKind::TabBar {
         n.kind == NodeKind::Tab
     } else {
         true

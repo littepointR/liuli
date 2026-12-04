@@ -1,4 +1,4 @@
-use liuli::core::capacity::{FIXED_RANGES, FIXED_SLIDER_RANGES, PAGE_LOCAL_RANGES};
+use liuli::core::capacity::{FIXED_NUMERIC_RANGES, FIXED_RANGES, PAGE_LOCAL_RANGES};
 use liuli::core::node::ScenePools;
 use liuli::core::output::LeafFields;
 use liuli::core::view::{DraftTree, NumericRange, StoredProps};
@@ -64,7 +64,7 @@ fn public_slider_range_survives_mount_and_checked_updates() {
     assert_eq!(draft.nodes[2].props, committed);
     let new_min = (i16::MIN..0)
         .find(|min| {
-            !FIXED_SLIDER_RANGES
+            !FIXED_NUMERIC_RANGES
                 .iter()
                 .any(|r| (r.min, r.max, r.step) == (*min, 10, 1))
         })
@@ -115,7 +115,7 @@ fn packed_tab_keys_never_masquerade_as_a_supported_fixed_range() {
 #[test]
 fn fixed_slider_and_default_label_keep_their_own_bounds_at_all_widths() {
     for range in
-        core::iter::once(&liuli::core::view::NumericRange::DEFAULT).chain(&FIXED_SLIDER_RANGES)
+        core::iter::once(&liuli::core::view::NumericRange::DEFAULT).chain(&FIXED_NUMERIC_RANGES)
     {
         let label = StoredProps::from_props(NodeProps::new());
         assert_eq!((label.min, label.max, label.step), (0, 100, 1));

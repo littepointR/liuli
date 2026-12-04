@@ -2796,4 +2796,74 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn tab_bar_defaults_group_scope_and_custom_press_feedback_applies_without_bg() {
+        use crate::geometry::Rgb565;
+        use crate::paint::{CommandList, PaintCmd, PaintFocusInfo, emit_commands};
+        use crate::view::{FocusScope, PressFeedback, TabLayout};
+
+        let screen = Rect::new(0, 0, 200, 100);
+        let mut draft = DraftTree::new();
+        let mut pools = ScenePools::new();
+        {
+            let mut vb = ViewBuilder::new(&mut draft, &mut pools);
+            vb.root(
+                Key(1),
+                crate::props::Props::new().bg(Rgb565::new(0, 0, 0)),
+                |ui| {
+                    ui.tab_bar(
+                        Key(2),
+                        TabLayout::Scroll,
+                        NodeProps::new().size(Length::Px(120), Length::Px(28)),
+                        |bar| {
+                            bar.leaf(
+                                Key(3),
+                                NodeKind::Tab,
+                                NodeProps::new().size(Length::Px(40), Length::Px(24)),
+                            )
+                        },
+                    )?;
+                    let mut custom_props = NodeProps::new()
+                        .size(Length::Px(40), Length::Px(24))
+                        .clickable(true)
+                        .accent(Rgb565::new(31, 0, 0));
+                    custom_props.press_feedback = PressFeedback::AccentTint(8);
+                    ui.custom_container(Key(4), custom_props, |_| Ok(()))
+                },
+            )
+            .unwrap();
+            vb.finish().unwrap();
+        }
+        let mut tree = RetainedTree::new();
+        let mut anims = AnimPool::new();
+        let mut dmg = DamageSet::new();
+        reconcile_into(
+            &draft,
+            &RetainedTree::new(),
+            &mut tree,
+            screen,
+            &FixedMeasurer,
+            &mut anims,
+            None,
+            None,
+            InstantMs(0),
+            &mut dmg,
+        )
+        .unwrap();
+
+        let bar = tree.node_by_key(Key(2)).unwrap();
+        assert_eq!(bar.props.focus_scope(), FocusScope::GroupImmediateWrap);
+
+        let custom_slot = usize::from(tree.find_slot_by_key(Key(4)).unwrap());
+        tree.nodes[custom_slot].pressed = true;
+        let custom_rect = tree.nodes[custom_slot].layout_rect;
+        let mut cmds = CommandList::new();
+        emit_commands(&tree, &anims, PaintFocusInfo::EMPTY, screen, &mut cmds).unwrap();
+        assert!(cmds.as_slice().iter().any(|cmd| matches!(
+            cmd,
+            PaintCmd::FillRect { rect, color, .. }
+                if *rect == custom_rect && *color != Rgb565::new(0, 0, 0)
+        )));
+    }
 }

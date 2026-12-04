@@ -56,12 +56,12 @@ fn main() {
                 setting(&key)
                     .ok()
                     .and_then(|v| v.parse::<i16>().ok())
-                    .unwrap_or_else(|| panic!("missing or invalid {key} for fixed slider range"))
+                    .unwrap_or_else(|| panic!("missing or invalid {key} for fixed numeric range"))
             };
             let range = (field("MIN"), field("MAX"), field("STEP"));
             assert!(
                 range.0 <= range.1 && range.2 > 0,
-                "invalid fixed slider range"
+                "invalid fixed numeric range"
             );
             ranges.push(range);
         }
@@ -96,7 +96,7 @@ fn main() {
     writeln!(output, "pub const FIXED_RANGES: bool = {fixed_ranges};").unwrap();
     writeln!(
         output,
-        "pub static FIXED_SLIDER_RANGES: [crate::view::NumericRange; {}] = [",
+        "pub static FIXED_NUMERIC_RANGES: [crate::view::NumericRange; {}] = [",
         ranges.len()
     )
     .unwrap();
@@ -137,9 +137,6 @@ fn main() {
         ("FRICTION_NUM", 235, 1, 255),
         ("FONT_SLOTS", 4, 1, 256),
         ("KERN_CACHE_SLOTS", 32, 0, 65535),
-        ("IME_DISPLAY_BYTES", 512, 4, 65535),
-        ("IME_PREEDIT_BYTES", 32, 0, 255),
-        ("IME_CANDIDATES", 4, 1, 255),
     ] {
         let key = format!("LIULI_{name}");
         println!("cargo:rerun-if-env-changed={key}");
@@ -253,20 +250,41 @@ fn main() {
         }
         writeln!(output, "pub const {name}: u32 = {mask};").unwrap();
     }
-    // Public NodeKind discriminants in the plan protocol, checked in capacity.rs.
+    // Public NodeKind discriminants in the plan protocol, checked in generated capacity.rs.
+    const KIND_LABEL: u32 = 0;
+    const KIND_BUTTON: u32 = 6;
+    const KIND_TOGGLE: u32 = 7;
+    const KIND_SLIDER: u32 = 8;
+    const KIND_PROGRESS_BAR: u32 = 10;
+    const KIND_SPARKLINE: u32 = 11;
+    const KIND_TAB: u32 = 18;
+    writeln!(
+        output,
+        "const _: () = {{\n\
+            assert!(crate::view::NodeKind::Label as u32 == {KIND_LABEL});\n\
+            assert!(crate::view::NodeKind::Button as u32 == {KIND_BUTTON});\n\
+            assert!(crate::view::NodeKind::Toggle as u32 == {KIND_TOGGLE});\n\
+            assert!(crate::view::NodeKind::Slider as u32 == {KIND_SLIDER});\n\
+            assert!(crate::view::NodeKind::ProgressBar as u32 == {KIND_PROGRESS_BAR});\n\
+            assert!(crate::view::NodeKind::Sparkline as u32 == {KIND_SPARKLINE});\n\
+            assert!(crate::view::NodeKind::Tab as u32 == {KIND_TAB});\n\
+        }};"
+    )
+    .unwrap();
     println!("cargo:rerun-if-env-changed=LIULI_OUTPUT_ROUTE_MODES");
     let route_modes: u8 = setting("LIULI_OUTPUT_ROUTE_MODES").map_or(3, |v| {
         v.parse().expect("LIULI_OUTPUT_ROUTE_MODES must be 0..=3")
     });
     assert!(route_modes <= 3, "LIULI_OUTPUT_ROUTE_MODES must be 0..=3");
-    let toggle = output_kinds & (1 << 7) != 0;
-    let slider = output_kinds & (1 << 8) != 0;
-    let progress = output_kinds & (1 << 10) != 0;
-    let palette = palette && palette_kinds & ((1 << 0) | (1 << 6) | (1 << 8)) != 0;
+    let toggle = output_kinds & (1 << KIND_TOGGLE) != 0;
+    let slider = output_kinds & (1 << KIND_SLIDER) != 0;
+    let progress = output_kinds & (1 << KIND_PROGRESS_BAR) != 0;
+    let palette = palette
+        && palette_kinds & ((1 << KIND_LABEL) | (1 << KIND_BUTTON) | (1 << KIND_SLIDER)) != 0;
     let value_painter =
         routes && behavior_kinds != 0 && env::var_os("CARGO_FEATURE_WIDGET_BEHAVIORS").is_some();
     let behavior = routes && widget_kinds != 0 || value_painter;
-    let text = output_kinds & (1 | 1 << 6 | 1 << 18) != 0;
+    let text = output_kinds & ((1 << KIND_LABEL) | (1 << KIND_BUTTON) | (1 << KIND_TAB)) != 0;
     let control = progress || toggle;
     for (name, enabled) in [
         (
@@ -277,7 +295,7 @@ fn main() {
                     || control
                     || palette
                     || behavior
-                    || output_kinds & (1 << 11) != 0),
+                    || output_kinds & (1 << KIND_SPARKLINE) != 0),
         ),
         ("FIXED_ROUTES", route_modes & 1 != 0),
         ("DYNAMIC_ROUTES", route_modes & 2 != 0),
@@ -291,12 +309,15 @@ fn main() {
             "OUTPUT_ANIMATION_TAIL",
             routes && widget_kinds != 0 && animation_tail && animations != 0,
         ),
-        ("OUTPUT_SAMPLES", routes && output_kinds & (1 << 11) != 0),
+        (
+            "OUTPUT_SAMPLES",
+            routes && output_kinds & (1 << KIND_SPARKLINE) != 0,
+        ),
         ("OUTPUT_CONTROL", routes && control),
         (
             "OUTPUT_TOGGLE_MOTION",
             routes
-                && (output_kinds | widget_kinds | behavior_kinds) & (1 << 7) != 0
+                && (output_kinds | widget_kinds | behavior_kinds) & (1 << KIND_TOGGLE) != 0
                 && animations != 0,
         ),
     ] {

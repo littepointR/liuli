@@ -115,7 +115,7 @@ impl PageRange {
         #[cfg(liuli_indexed_ranges)]
         {
             let i = self.index.checked_sub(1)?;
-            Some(crate::capacity::FIXED_SLIDER_RANGES[usize::from(i)])
+            Some(crate::capacity::FIXED_NUMERIC_RANGES[usize::from(i)])
         }
         #[cfg(all(liuli_fixed_ranges, not(liuli_page_ranges)))]
         {
@@ -385,7 +385,7 @@ impl<const N: usize, const B: usize, const W: usize, const R: usize> FixedPage<N
             if matches!(tree[i].kind(), NodeKind::Slider)
                 || matches!(p.pointer_capture, crate::input::PointerCaptureMode::LinearX)
             {
-                assert!(p.min <= p.max && p.step > 0, "invalid fixed slider range");
+                assert!(p.min <= p.max && p.step > 0, "invalid fixed numeric range");
             }
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
             {

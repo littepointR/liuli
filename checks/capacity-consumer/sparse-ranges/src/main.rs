@@ -223,7 +223,7 @@ fn check_wide_page() {
     use sparse_range_product::wide::*;
     assert_eq!(liuli::core::capacity::MAX_NODES, WIDE_NODES);
     assert!(liuli::core::capacity::FIXED_RANGES);
-    assert!(liuli::core::capacity::FIXED_SLIDER_RANGES.is_empty());
+    assert!(liuli::core::capacity::FIXED_NUMERIC_RANGES.is_empty());
     let mut storage = Box::new(Storage::new());
     let mut ui = Engine::<Wide>::new_in_place(
         &mut storage,

@@ -2172,7 +2172,7 @@ impl NumericRange {
         if self.same(Self::DEFAULT) {
             return Some(0);
         }
-        let ranges = &crate::capacity::FIXED_SLIDER_RANGES;
+        let ranges = &crate::capacity::FIXED_NUMERIC_RANGES;
         let mut low = 0;
         let mut high = ranges.len();
         while low < high {
@@ -2209,7 +2209,7 @@ impl<const N: usize> PackedProps<N> {
         }
         #[cfg(not(liuli_direct_ranges))]
         match self.standalone_range.first().copied() {
-            Some(tag @ 1..) => &crate::capacity::FIXED_SLIDER_RANGES[tag as usize - 1],
+            Some(tag @ 1..) => &crate::capacity::FIXED_NUMERIC_RANGES[tag as usize - 1],
             _ => &NumericRange::DEFAULT,
         }
     }
@@ -2439,7 +2439,12 @@ impl<const N: usize> PackedProps<N> {
             Some(d) => d.is_rtl(),
             None => inherited_rtl,
         };
-        let scope_policy_raw = ((p.focus_scope as u8) & SCOPE_MASK)
+        let eff_scope = if kind == NodeKind::TabBar && p.focus_scope == FocusScope::None {
+            FocusScope::GroupImmediateWrap
+        } else {
+            p.focus_scope
+        };
+        let scope_policy_raw = ((eff_scope as u8) & SCOPE_MASK)
             | (((p.overlay_policy as u8) << POLICY_SHIFT) & POLICY_MASK)
             | (u8::from(eff_ranged) * FLAG_RANGED_VALUE)
             | (u8::from(rtl) * SCOPE_FLAG_RTL)

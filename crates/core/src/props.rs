@@ -680,7 +680,7 @@ macro_rules! static_body {
                 if matches!(<$control>::KIND, NodeKind::Slider) {
                     assert!(
                         self.base.min <= self.base.max && self.base.step > 0,
-                        "invalid fixed slider range"
+                        "invalid fixed numeric range"
                     );
                 }
                 let $leaf = FixedLeaf {

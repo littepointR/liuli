@@ -4862,7 +4862,10 @@ fn state_background_with(
         match (node.props.bg(), node.props.press_feedback()) {
             (Some(c), fb) => Some(apply_press_feedback(c, node.props.accent, fb)),
             (None, crate::view::PressFeedback::None) => None,
-            (None, fb) if matches!(node.kind, NodeKind::Button | NodeKind::Tab) => {
+            (None, fb)
+                if matches!(node.kind, NodeKind::Button | NodeKind::Tab)
+                    || !matches!(fb, crate::view::PressFeedback::Default) =>
+            {
                 Some(apply_press_feedback(root_bg, node.props.accent, fb))
             }
             (None, _) => None,
@@ -6911,10 +6914,7 @@ pub(super) fn emit_surface(
     }
     let radius = sil.radius as u8;
     if let Some(color) = bg {
-        if radius > 0
-            || (node.props.border_color().is_some()
-                && (node.kind == NodeKind::Button || node.props.border_width > 0))
-        {
+        if radius > 0 || (node.props.border_color().is_some() && node.props.border_width > 0) {
             out.push(PaintCmd::FillRoundedRect {
                 rect,
                 clip,

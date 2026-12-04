@@ -14,11 +14,15 @@ pub const ZH_BODY16: Lf4Font<'static> =
         Err(_) => panic!("invalid bundled Chinese IME font"),
     };
 
+mod ime_capacity {
+    include!(concat!(env!("OUT_DIR"), "/ime_capacity.rs"));
+}
+
 const TEXT_BOX_PAD_X: i32 = 8;
-use liuli::core::capacity::IME_DISPLAY_BYTES as MAX_DISPLAY_BYTES;
-const MAX_PREEDIT_BYTES: usize = liuli::core::capacity::IME_PREEDIT_BYTES;
+use ime_capacity::IME_DISPLAY_BYTES as MAX_DISPLAY_BYTES;
+const MAX_PREEDIT_BYTES: usize = ime_capacity::IME_PREEDIT_BYTES;
 const MAX_CODE_BYTES: usize = 16;
-const MAX_CANDS_SHOWN: usize = liuli::core::capacity::IME_CANDIDATES;
+const MAX_CANDS_SHOWN: usize = ime_capacity::IME_CANDIDATES;
 
 // ---------------------------------------------------------------------------
 // 1. FixedTextEditor<CAP> — Zero-heap UTF-8 text + preedit + cursor state
