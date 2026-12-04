@@ -82,6 +82,7 @@ struct ReplayDemoApp;
 
 impl App for ReplayDemoApp {
     type Model = ReplayModel;
+    type ViewState = ();
     type Msg = ReplayMsg;
 
     const NESTED_SCROLL: bool = true;
@@ -188,12 +189,9 @@ impl App for ReplayDemoApp {
         let title = if model.english { "Inbox" } else { "收件箱" };
         layout(
             K_ROOT,
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                bg: Some(theme.background),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(theme.background),
             move |root| {
                 model.drawer.view(
                     root,
@@ -212,14 +210,15 @@ impl App for ReplayDemoApp {
                                 ..NodeProps::new()
                             },
                             |hdr, _p| {
-                                hdr.button(
+                                hdr.leaf(
                                     K_BTN_RIPPLE,
+                                    NodeKind::Button,
                                     with_ink_ripple(
                                         NodeProps {
                                             text: TextRef::Static(title),
                                             width: Length::Fill(1),
                                             height: Length::Px(28),
-                                            ..theme.primary_button()
+                                            ..theme.primary_button().into()
                                         },
                                         theme.on_accent,
                                         150,
@@ -241,22 +240,20 @@ impl App for ReplayDemoApp {
                                 if !model.drawer.is_wide(vw) {
                                     bar.button(
                                         K_BTN_DRAWER,
-                                        NodeProps {
-                                            text: TextRef::Static("Nav"),
-                                            width: Length::Px(64),
-                                            height: Length::Px(30),
-                                            ..theme.secondary_button()
-                                        },
+                                        theme
+                                            .secondary_button()
+                                            .text(TextRef::Static("Nav"))
+                                            .width(Length::Px(64))
+                                            .height(Length::Px(30)),
                                     )?;
                                 }
                                 bar.button(
                                     K_BTN_SHEET,
-                                    NodeProps {
-                                        text: TextRef::Static("Sheet"),
-                                        width: Length::Px(80),
-                                        height: Length::Px(30),
-                                        ..theme.secondary_button()
-                                    },
+                                    theme
+                                        .secondary_button()
+                                        .text(TextRef::Static("Sheet"))
+                                        .width(Length::Px(80))
+                                        .height(Length::Px(30)),
                                 )
                             },
                         )?;
@@ -290,16 +287,14 @@ impl App for ReplayDemoApp {
                             |list, idx, rh| {
                                 list.button(
                                     Key(200 + idx),
-                                    NodeProps {
-                                        width: Length::Fill(1),
-                                        height: Length::Px(u32::from(rh)),
-                                        text: TextRef::Static("Row"),
-                                        bg: Some(theme.surface_alt),
-                                        fg: theme.text,
-                                        focusable: true,
-                                        clickable: true,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Fill(1))
+                                        .height(Length::Px(u32::from(rh)))
+                                        .text(TextRef::Static("Row"))
+                                        .fg(theme.text)
+                                        .focusable(true)
+                                        .clickable(true)
+                                        .bg(theme.surface_alt),
                                 )
                             },
                         )?;
@@ -312,11 +307,7 @@ impl App for ReplayDemoApp {
                             |sheet| {
                                 sheet.label(
                                     Key(53),
-                                    NodeProps {
-                                        text: TextRef::Static("Details"),
-                                        fg: theme.text,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new().text(TextRef::Static("Details")).fg(theme.text),
                                 )
                             },
                         )

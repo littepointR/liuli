@@ -9,14 +9,21 @@ use core::panic::PanicInfo;
 
 use audit_sink::{AuditByteBus, AuditSink};
 use liuli::prelude::*;
-use liuli_settings::{PageId, TerminalApp, TerminalModel, TerminalMsg, app_fonts};
+use liuli_settings::{
+    PREVIEW_BAND_PIXELS, PREVIEW_SIZE, PageId, TerminalApp, TerminalModel, TerminalMsg, app_fonts,
+};
+
+const _: () = {
+    assert!(core::mem::size_of::<liuli::core::paint::PaintCmd>() <= 48);
+    assert!(core::mem::size_of::<liuli::core::node::RetainedNode>() <= 224);
+};
 
 #[unsafe(no_mangle)]
 static mut LIULI_STORAGE: Storage = Storage::new();
 #[unsafe(no_mangle)]
-static mut LIULI_DMA_BAND_A: AlignedBand<DEFAULT_BAND_PIXELS> = AlignedBand::zeroed();
+static mut LIULI_DMA_BAND_A: AlignedBand<PREVIEW_BAND_PIXELS> = AlignedBand::zeroed();
 #[unsafe(no_mangle)]
-static mut LIULI_DMA_BAND_B: AlignedBand<DEFAULT_BAND_PIXELS> = AlignedBand::zeroed();
+static mut LIULI_DMA_BAND_B: AlignedBand<PREVIEW_BAND_PIXELS> = AlignedBand::zeroed();
 
 #[cfg(feature = "startup-probe")]
 #[unsafe(no_mangle)]
@@ -92,7 +99,7 @@ pub extern "C" fn firmware_main() -> ! {
     let (storage, band_a, band_b) =
         unsafe { (&mut *storage_ptr, &mut *band_a_ptr, &mut *band_b_ptr) };
 
-    let screen = Rect::new(0, 0, DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
+    let screen = Rect::from_point_size(Point::zero(), PREVIEW_SIZE);
     let mut engine = Engine::<TerminalApp>::new_in_place_with_focus(
         storage,
         TerminalModel::new(InstantMs(0)),

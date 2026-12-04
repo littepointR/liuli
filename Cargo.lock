@@ -242,12 +242,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "liuli-sim"
+name = "liuli-settings-sim"
 version = "1.0.0"
 dependencies = [
  "embedded-graphics",
  "liuli",
  "liuli-settings",
+ "liuli-sim",
+]
+
+[[package]]
+name = "liuli-sim"
+version = "1.0.0"
+dependencies = [
+ "embedded-graphics",
+ "liuli",
 ]
 
 [[package]]

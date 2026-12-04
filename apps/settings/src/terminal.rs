@@ -297,6 +297,45 @@ pub enum TerminalMsg {
     BackToDashboard,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct TerminalLayout {
+    pub active_page: PageId,
+    pub settings: crate::view::SettingsLayout,
+    pub displayed_diag: DiagnosticsSnapshot,
+    pub toast: Option<&'static str>,
+}
+output_sources! {
+    pub struct TerminalInput for TerminalModel {
+        @start crate::view::SettingsInput::END;
+        Load: i16 => load_pct,
+        Page: [PageId] => active_page,
+        History: [SampleRing<32>] => temp_history,
+        Diagnostics: [DiagnosticsSnapshot] => displayed_diag,
+        Toast: [liuli_widgets::ToastController<&'static str>] => toast,
+    }
+}
+pub const TERMINAL_LAYOUT: LayoutInputs<TerminalLayout> = layout_inputs!(
+    [layout settings = crate::view::SETTINGS_LAYOUT,
+     active_page = TerminalInput::Page.source(),
+     ref diagnostics = TerminalInput::Diagnostics.source(),
+     ref toast = TerminalInput::Toast.source()],
+    TerminalLayout {
+        active_page,
+        settings,
+        displayed_diag: if active_page == PageId::Diagnostics { *diagnostics } else { DiagnosticsSnapshot::default() },
+        toast: toast.current(),
+    }
+);
+
+pub const LOAD: Source = TerminalInput::Load.source();
+pub fn read_output(model: &TerminalModel, source: Source) -> Option<SourceValue<'_>> {
+    if source.index() < usize::from(crate::view::SettingsInput::END) {
+        crate::view::SettingsInput::read(&model.settings, source)
+    } else {
+        TerminalInput::read(model, source)
+    }
+}
+
 pub struct TerminalApp;
 
 impl TerminalApp {
@@ -311,6 +350,7 @@ impl TerminalApp {
 
 impl App for TerminalApp {
     type Model = TerminalModel;
+    type ViewState = TerminalLayout;
     type Msg = TerminalMsg;
 
     fn page_id(model: &Self::Model) -> u8 {
@@ -368,17 +408,12 @@ impl App for TerminalApp {
             }
             TerminalMsg::Settings(smsg) => match smsg {
                 SettingsMsg::SetBrightness(v) => {
-                    let clamped = ((v + 2) / 5 * 5).clamp(0, 100);
-                    if model.settings.brightness != clamped {
-                        model.settings.brightness = clamped;
-                        Change::View
-                    } else {
-                        Change::Unchanged
-                    }
+                    let clamped = (v.clamp(0, 100) + 2) / 5 * 5;
+                    crate::view::SettingsInput::Brightness.set(&mut model.settings, clamped)
                 }
                 SettingsMsg::ToggleSound => {
-                    model.settings.sound_enabled = !model.settings.sound_enabled;
-                    Change::View
+                    let next = !model.settings.sound_enabled;
+                    crate::view::SettingsInput::Sound.set(&mut model.settings, next)
                 }
                 SettingsMsg::ToggleTheme => {
                     model.settings.dark_theme = !model.settings.dark_theme;
@@ -415,33 +450,34 @@ impl App for TerminalApp {
                 }
             },
             TerminalMsg::AdjustBrightnessDelta(delta) => {
-                let target = (model.settings.brightness + delta).clamp(0, 100);
-                if target != model.settings.brightness {
-                    model.settings.brightness = target;
-                    Change::View
-                } else {
-                    Change::Unchanged
-                }
+                let target = model
+                    .settings
+                    .brightness
+                    .saturating_add(delta)
+                    .clamp(0, 100);
+                crate::view::SettingsInput::Brightness.set(&mut model.settings, target)
             }
             TerminalMsg::AdjustLoadBias(delta) => {
-                let next_bias = (model.load_bias + delta).clamp(-20, 20);
+                let next_bias = model.load_bias.saturating_add(delta).clamp(-20, 20);
                 let next_pct = compute_load_pct(model.settings.temp_deci_c, next_bias);
                 if next_bias != model.load_bias || next_pct != model.load_pct {
                     model.load_bias = next_bias;
                     model.load_pct = next_pct;
-                    Change::View
+                    Change::Sources(LOAD.mask())
                 } else {
                     Change::Unchanged
                 }
             }
             TerminalMsg::ToggleMonitoring => {
-                model.settings.live_monitoring = !model.settings.live_monitoring;
+                let enabled = !model.settings.live_monitoring;
+                let changed =
+                    crate::view::SettingsInput::Monitoring.set(&mut model.settings, enabled);
                 if model.settings.live_monitoring {
                     model.settings.next_sample_ms = Some(now.saturating_add(SAMPLE_INTERVAL_MS));
                 } else {
                     model.settings.next_sample_ms = None;
                 }
-                Change::View
+                changed
             }
             TerminalMsg::RefreshDiagnostics => {
                 model.displayed_diag = model.latest_frame;
@@ -549,71 +585,89 @@ impl App for TerminalApp {
     }
 
     fn on_timer(model: &mut Self::Model, now: InstantMs) -> Change {
-        let mut changed = model.toast.tick(now);
-        if model.sample_tick(now) {
-            changed = true;
+        let toast_changed = model.toast.tick(now);
+        let sampled = model.sample_tick(now);
+        let mut change = Change::Unchanged;
+        if toast_changed {
+            change = Change::Sources(TerminalInput::Toast.source().mask());
         }
-        if changed {
-            Change::View
-        } else {
-            Change::Unchanged
+        if sampled {
+            change = change.merge(Change::Sources(
+                crate::view::SettingsInput::Temperature.source().mask()
+                    | TerminalInput::History.source().mask()
+                    | LOAD.mask(),
+            ));
         }
+        change
     }
 
-    fn view(model: &Self::Model) -> impl Scene {
-        use terminal_keys as tk;
+    const OUTPUT_VIEW: Option<OutputView<TerminalModel, TerminalLayout>> = Some(
+        OutputView::tracked(TERMINAL_LAYOUT, read_output, terminal_layout),
+    );
+}
 
-        let t = Self::theme(model);
+fn terminal_layout(
+    model: &TerminalLayout,
+    values: OutputValues<'_>,
+    out: &mut ViewBuilder<'_>,
+) -> Result<(), BuildError> {
+    use terminal_keys as tk;
 
-        let mut root_p = NodeProps::new();
-        root_p.width = Length::Fill(1);
-        root_p.height = Length::Fill(1);
-        root_p.bg = Some(t.bg);
-        root_p.theme_id = t.id;
+    let t = if model.settings.dark_theme {
+        &DARK_THEME
+    } else {
+        &LIGHT_THEME
+    };
 
-        layout(tk::ROOT, root_p, move |ui| {
-            let mut stack_p = NodeProps::new();
-            stack_p.width = Length::Fill(1);
-            stack_p.height = Length::Fill(1);
+    let root_p = Props::new()
+        .size(Length::Fill(1), Length::Fill(1))
+        .bg(t.bg)
+        .theme_id(t.id);
 
-            ui.stack(tk::STACK, stack_p, |ui| {
-                let mut col_p = NodeProps::new();
-                col_p.width = Length::Fill(1);
-                col_p.height = Length::Fill(1);
-                col_p.align_cross = Align::Stretch;
+    layout(tk::ROOT, root_p, move |ui| {
+        let mut stack_p = NodeProps::new();
+        stack_p.width = Length::Fill(1);
+        stack_p.height = Length::Fill(1);
 
-                ui.column(tk::MAIN_COL, col_p, |ui| {
-                    // 1. Tab Bar (34 px)
-                    build_tab_bar(ui, model.active_page, t)?;
+        ui.stack(tk::STACK, stack_p, |ui| {
+            let col_p = Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .align_cross(Align::Stretch);
 
-                    // 2. Active page content (186 px via Fill(1))
-                    match ui.variant(
-                        model.active_page,
-                        &[PageId::Dashboard, PageId::Settings, PageId::Diagnostics],
-                    ) {
-                        PageId::Dashboard => pages::dashboard::build_dashboard(model, ui, t)?,
-                        PageId::Settings => pages::settings::build_settings(model, ui, t)?,
-                        PageId::Diagnostics => pages::diagnostics::build_diagnostics(model, ui, t)?,
+            ui.column(tk::MAIN_COL, col_p, |ui| {
+                // 1. Tab Bar (34 px)
+                build_tab_bar(ui, model.active_page, t)?;
+
+                // 2. Active page content (186 px via Fill(1))
+                match ui.variant(
+                    model.active_page,
+                    &[PageId::Dashboard, PageId::Settings, PageId::Diagnostics],
+                ) {
+                    PageId::Dashboard => pages::dashboard::build_dashboard(model, values, ui, t)?,
+                    PageId::Settings => pages::settings::build_settings(model, values, ui, t)?,
+                    PageId::Diagnostics => {
+                        pages::diagnostics::build_diagnostics(model, values, ui, t)?
                     }
-
-                    // 3. Footer (20 px, Small12)
-                    build_footer(ui, t)
-                })?;
-
-                // 4. Optional non-focusable Modeless Toast overlay
-                if ui.optional(model.toast.current().is_some()) {
-                    build_toast_overlay(ui, model.toast.current().unwrap_or(""), t)?;
                 }
 
-                // 5. Optional Confirm Reset Modal
-                if ui.optional(model.settings.reset_modal_open) {
-                    build_reset_modal(ui, t)?;
-                }
+                // 3. Footer (20 px, Small12)
+                build_footer(ui, t)
+            })?;
 
-                Ok(())
-            })
+            // 4. Optional non-focusable Modeless Toast overlay
+            if ui.optional(model.toast.is_some()) {
+                build_toast_overlay(ui, model.toast.unwrap_or(""), t)?;
+            }
+
+            // 5. Optional Confirm Reset Modal
+            if ui.optional(model.settings.reset_modal_open) {
+                build_reset_modal(ui, t)?;
+            }
+
+            Ok(())
         })
-    }
+    })
+    .build(out)
 }
 
 #[inline(never)]
@@ -678,13 +732,12 @@ fn build_footer(ui: &mut Children<'_, '_>, t: &Theme) -> Result<(), BuildError> 
     footer_p.border_width = 1;
     footer_p.align_cross = Align::Center;
     ui.row(tk::FOOTER, footer_p, |ui| {
-        let mut f_lbl = NodeProps::new();
-        f_lbl.width = Length::Fill(1);
-        f_lbl.height = Length::Content;
-        f_lbl.fg = t.text_muted;
-        f_lbl.font = FontId::Small12;
-        f_lbl.text = TextRef::Static("页签 · 监测设置诊断 · 状态正常");
-        f_lbl.max_lines = 1;
+        let f_lbl = Props::new()
+            .size(Length::Fill(1), Length::Content)
+            .fg(t.text_muted)
+            .font(FontId::Small12)
+            .text(TextRef::Static("页签 · 监测设置诊断 · 状态正常"))
+            .max_lines(1);
         ui.label(tk::FOOTER_TEXT, f_lbl)
     })
 }
@@ -708,10 +761,9 @@ fn build_toast_overlay(
     };
     layer_p.stack_align = StackAlign::BottomCenter;
     ui.overlay(tk::TOAST_LAYER, OverlayPolicy::Modeless, layer_p, |ui| {
-        let mut box_p = NodeProps::new();
-        box_p.width = Length::Px(156);
-        box_p.height = Length::Content;
-        box_p.align_cross = Align::Stretch;
+        let box_p = Props::new()
+            .size(Length::Px(156), Length::Content)
+            .align_cross(Align::Stretch);
         ui.column(tk::TOAST_BOX, box_p, |ui| {
             liuli_widgets::toast(ui, tk::TOAST_LABEL, TextRef::Static(text), &wt)
         })

@@ -468,50 +468,6 @@ fn save_scanout<A: App>(app: &AppSession<'_, '_, A>, path: &Path) -> Result<(), 
     std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
-/// The board harness injects these raw taps and reads the scanned SDRAM buffer after each release.
-fn panel_checkpoints(app: &mut Session<'_>, dir: &Path) -> Result<(), String> {
-    let mut clock = 0;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let mut trace = String::new();
-    let mut save = |app: &Session<'_>, seq: usize, point: Point| -> Result<(), String> {
-        use std::fmt::Write;
-        let name = format!("frame-{seq:02}.rgb565");
-        save_scanout(app, &dir.join(&name))?;
-        writeln!(
-            trace,
-            "{} {} {} {}",
-            point.x,
-            point.y,
-            app.engine().model().page as u8,
-            name
-        )
-        .unwrap();
-        Ok(())
-    };
-    save(app, 0, Point::new(-1, -1))?;
-    let mut seq = 0;
-    for &(page, _, _) in PAGES {
-        let mut steps = Vec::new();
-        if page.parent() != Page::Home {
-            steps.push((page.parent().route_key().0, page.parent()));
-        }
-        steps.push((page.route_key().0, page));
-        steps.push((3, page.parent()));
-        if page.parent() != Page::Home {
-            steps.push((Page::Home.route_key().0, Page::Home));
-        }
-        for (key, expected) in steps {
-            let point = center(app, key)?;
-            tap(app, &mut clock, key)?;
-            if app.engine().model().page != expected {
-                return Err(format!("tap {key} missed {expected:?}"));
-            }
-            seq += 1;
-            save(app, seq, point)?;
-        }
-    }
-    std::fs::write(dir.join("frames.txt"), trace).map_err(|e| e.to_string())
-}
 fn run_interactive<A: App>(
     app: &mut AppSession<'_, '_, A>,
     label: &str,
@@ -549,7 +505,6 @@ fn main() -> Result<(), String> {
     let mut replay = None;
     let mut scanout = None;
     let mut port = 7878u16;
-    let mut panel_frames = None;
     let mut size = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -589,11 +544,6 @@ fn main() -> Result<(), String> {
                 }
                 size = Some(Size::new(w, h));
             }
-            "--panel-frames" => {
-                panel_frames = Some(PathBuf::from(
-                    args.next().ok_or("missing reference frame directory")?,
-                ))
-            }
             "--port" => {
                 port = args
                     .next()
@@ -615,7 +565,7 @@ fn main() -> Result<(), String> {
             }
             "-h" | "--help" => {
                 println!(
-                    "liuli-widget-demo [--showcase|--studio] [--framebuffer-copy] [--window|--web] [--scale N] [--filter rgb|oled|cyan|amber|lcd|eink] [--close-after-ms MS] [--port PORT] [--headless] [--size 240x536|800x480] [--screenshots DIR] [--panel-frames DIR] [--replay TRACE [--scanout FILE]]"
+                    "liuli-widget-demo [--showcase|--studio] [--framebuffer-copy] [--window|--web] [--scale N] [--filter rgb|oled|cyan|amber|lcd|eink] [--close-after-ms MS] [--port PORT] [--headless] [--size 240x536|800x480] [--screenshots DIR] [--replay TRACE [--scanout FILE]]"
                 );
                 return Ok(());
             }
@@ -623,11 +573,11 @@ fn main() -> Result<(), String> {
         }
     }
     let mut storage = Storage::new();
-    if scanout.is_some() && (replay.is_none() || panel_frames.is_some()) {
-        return Err("--scanout requires --replay without --panel-frames".into());
+    if scanout.is_some() && replay.is_none() {
+        return Err("--scanout requires --replay".into());
     }
     let web_mode = use_web || (explicit_port && !force_window);
-    if showcase && panel_frames.is_none() {
+    if showcase {
         use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel, showcase_fonts};
         let size = size.unwrap_or(Size::new(800, 480));
         let mut app = AppSession::<ShowcaseApp>::new(
@@ -648,10 +598,8 @@ fn main() -> Result<(), String> {
         if headless || replay.is_some() || directory.is_some() {
             let trace = match replay {
                 Some(path) => std::fs::read_to_string(path).map_err(|e| e.to_string())?,
-                None if size.width < 600 => {
-                    include_str!("../tests/fixtures/portrait-motion.trace").into()
-                }
-                None => include_str!("../tests/fixtures/h743-style.trace").into(),
+                None if size.width < 600 => include_str!("../replays/portrait-motion.trace").into(),
+                None => include_str!("../replays/landscape-style.trace").into(),
             };
             replay_trace(&mut app, &trace)?;
             if let Some(path) = scanout {
@@ -697,9 +645,6 @@ fn main() -> Result<(), String> {
         app.engine_mut()
             .set_layer_budget(1024 * 1024)
             .map_err(|e| format!("{e:?}"))?;
-    }
-    if let Some(dir) = panel_frames {
-        return panel_checkpoints(&mut app, &dir);
     }
     if let Some(path) = replay {
         replay_trace(

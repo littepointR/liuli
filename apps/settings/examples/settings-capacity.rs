@@ -1,9 +1,11 @@
 use liuli::{
     component::{AuxDemand, Demand, FullDemand},
-    prelude::InstantMs,
-    scene::capacity_full,
+    prelude::{InstantMs, Size},
+    scene::capacity_full_for,
 };
-use liuli_settings::{PageId, SettingsApp, SettingsModel, TerminalApp, TerminalModel};
+use liuli_settings::{
+    PREVIEW_SIZE, PageId, SettingsApp, SettingsModel, TerminalApp, TerminalModel,
+};
 
 fn merge_full(a: FullDemand, b: FullDemand) -> FullDemand {
     FullDemand {
@@ -12,17 +14,17 @@ fn merge_full(a: FullDemand, b: FullDemand) -> FullDemand {
     }
 }
 
-fn settings_full() -> FullDemand {
+fn settings_full(size: Size) -> FullDemand {
     let base = SettingsModel::default();
     let mut modal = SettingsModel::default();
     modal.reset_modal_open = true;
     merge_full(
-        capacity_full::<SettingsApp>(&base).unwrap(),
-        capacity_full::<SettingsApp>(&modal).unwrap(),
+        capacity_full_for::<SettingsApp>(&base, size).unwrap(),
+        capacity_full_for::<SettingsApp>(&modal, size).unwrap(),
     )
 }
 
-fn terminal_full() -> FullDemand {
+fn terminal_full(size: Size) -> FullDemand {
     let mut peak: Option<FullDemand> = None;
     for &page in &[PageId::Dashboard, PageId::Settings, PageId::Diagnostics] {
         for modal in [false, true] {
@@ -33,7 +35,7 @@ fn terminal_full() -> FullDemand {
                 if toast {
                     m.show_toast("已恢复默认", InstantMs(0));
                 }
-                let d = capacity_full::<TerminalApp>(&m).unwrap();
+                let d = capacity_full_for::<TerminalApp>(&m, size).unwrap();
                 peak = Some(match peak {
                     Some(prev) => merge_full(prev, d),
                     None => d,
@@ -45,8 +47,9 @@ fn terminal_full() -> FullDemand {
 }
 
 fn main() {
-    let settings = settings_full();
-    let terminal = terminal_full();
+    let size = PREVIEW_SIZE;
+    let settings = settings_full(size);
+    let terminal = terminal_full(size);
     let full = match std::env::args().nth(1).as_deref() {
         Some("terminal") => terminal,
         Some("settings") => settings,
@@ -55,7 +58,7 @@ fn main() {
     };
     let d: Demand = full.tree;
     let aux: AuxDemand = full.aux;
-    println!("liuli-capacity-v1 {} {} {}", d.nodes, d.depth, d.text_slots);
+    println!("{}", full.report());
     if std::env::var_os("LIULI_PRINT_AUX_CAPACITY").as_deref() == Some(std::ffi::OsStr::new("1")) {
         let max_commands = (d.nodes * 4).clamp(64, 256);
         let max_text_bytes = (aux.text_bytes + 64).max(192).div_ceil(32) * 32;

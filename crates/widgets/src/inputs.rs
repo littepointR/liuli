@@ -411,6 +411,15 @@ impl DropdownState {
     }
 }
 
+pub(crate) fn dropdown_trigger(ui: &Children<'_, '_>, theme: &Theme) -> NodeProps {
+    let mut props = NodeProps::from(theme.button(crate::ButtonVariant::Surface));
+    props.parts = props.parts.with_icon_min_width(136);
+    if let (Length::Px(height), Some(line)) = (props.height, ui.font_line_height(props.font)) {
+        props.height = Length::Px(height.max(line.saturating_add(props.padding.vertical())));
+    }
+    props
+}
+
 pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
     ui: &mut Children<'_, '_>,
     list_key: Key,
@@ -423,28 +432,22 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
     theme: &Theme,
 ) -> Result<(), BuildError> {
     let micro = theme.density.control_height <= 18;
-    let font_line_h = match theme.font() {
-        FontId::Display28 => 30u16,
-        FontId::Title20 => 22u16,
-        FontId::Body16 => 18u16,
-        _ => 12u16,
-    };
-    let item_h = u32::from(if micro && font_line_h <= 14 {
+    let line_height = ui.font_line_height(theme.font()).unwrap_or(0);
+    let pad_y = if micro { 1 } else { 2 };
+    let minimum = if micro {
         12
     } else {
-        theme
-            .density
-            .control_height
-            .saturating_sub(2)
-            .max(font_line_h.saturating_add(4))
-            .max(22)
-    });
+        u32::from(theme.density.control_height.saturating_sub(2)).max(22)
+    };
+    let item_h = minimum.max(line_height.saturating_add(2 * u32::from(pad_y)));
     let gap = if micro { 1u16 } else { 2u16 };
     let count = options.len() as u32;
     let total_list_h = count
         .saturating_mul(item_h)
         .saturating_add(count.saturating_sub(1).saturating_mul(u32::from(gap)));
-    let trigger_reserve = u32::from(theme.density.control_height).saturating_add(8);
+    let trigger_reserve = u32::from(theme.density.control_height)
+        .max(line_height.saturating_add(2 * u32::from(theme.density.pad_y)))
+        .saturating_add(8);
     let max_list_h = if eff_vh > 0 {
         u32::from(eff_vh)
             .saturating_sub(trigger_reserve)
@@ -465,8 +468,9 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
             } else {
                 theme.surface_alt
             };
-            list.button(
+            list.leaf(
                 Key(item_base_key + i as u32),
+                NodeKind::Button,
                 NodeProps {
                     focus_color: theme.focus,
                     focus_ring: theme.interaction.focus,
@@ -476,10 +480,7 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
                     ..NodeProps::new()
                         .width(Length::Fill(1))
                         .height(Length::Px(item_h))
-                        .padding(EdgeInsets::symmetric(
-                            theme.density.pad_x,
-                            if micro { 1 } else { 2 },
-                        ))
+                        .padding(EdgeInsets::symmetric(theme.density.pad_x, pad_y))
                         .bg(bg)
                         .fg(if is_sel { theme.on_accent } else { theme.text })
                         .radius(theme.shape.radius_sm)
@@ -510,7 +511,7 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
             .border(theme.accent, theme.shape.border_width.max(1))
             .radius(theme.shape.radius_md);
     }
-    if scrollable {
+    if ui.variant(scrollable, &[false, true]) {
         let step = item_h.saturating_add(u32::from(gap));
         let sel_top =
             (state.selected.min(options.len().saturating_sub(1)) as u32).saturating_mul(step);
@@ -527,7 +528,12 @@ pub(crate) fn render_dropdown_list<O: Copy + Into<TextRef>>(
             populate,
         )
     } else {
-        ui.column(list_key, base_props.height(Length::Content), populate)
+        ui.container(
+            list_key,
+            NodeKind::Column,
+            base_props.height(Length::Content),
+            populate,
+        )
     }
 }
 
@@ -569,6 +575,7 @@ pub fn dropdown<O: Copy + Into<TextRef>>(
         let eff_vw = vp.width.min(u32::from(u16::MAX)) as u16;
         let eff_vh = vp.height.min(u32::from(u16::MAX)) as u16;
         let rtl = ui.is_rtl();
+        let trigger = dropdown_trigger(ui, theme);
         let current = options
             .get(state.selected)
             .copied()
@@ -576,24 +583,23 @@ pub fn dropdown<O: Copy + Into<TextRef>>(
             .map_or(TextRef::Static(""), Into::into);
         ui.column(
             keys[1],
-            NodeProps::new()
+            Props::new()
                 .width(Length::Fill(1))
                 .height(Length::Content)
                 .gap(4),
             |col| {
-                col.button(
+                col.leaf(
                     keys[0],
+                    NodeKind::Button,
                     NodeProps {
                         text: current,
-                        icon: if eff_vw > 0 && eff_vw < 136 {
-                            IconKind::None
-                        } else if rtl {
+                        icon: if rtl {
                             IconKind::ChevronLeft
                         } else {
                             IconKind::ChevronRight
                         },
                         text_align: TextAlign::Start,
-                        ..theme.button(crate::ButtonVariant::Surface)
+                        ..trigger
                     },
                 )?;
                 if col.optional(state.open) && !options.is_empty() {

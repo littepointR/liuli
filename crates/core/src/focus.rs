@@ -53,6 +53,16 @@ pub enum CaptureKind {
 }
 
 impl CaptureKind {
+    /// The captured control whose value follows the pointer without interpolation.
+    pub const fn direct_value_owner(self) -> Option<NodeId> {
+        match self {
+            Self::Slider { id } => Some(id),
+            #[cfg(feature = "interactions")]
+            Self::CustomPointer { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
     /// Human/replay tag name for the current pointer capture state.
     pub const fn kind_name(self) -> &'static str {
         match self {
@@ -3251,22 +3261,23 @@ fn adjust_ranged_by_steps(
     if n.kind == NodeKind::Slider && !crate::capacity::has_kind(NodeKind::Slider) {
         return (false, None);
     }
-    if n.props.min >= n.props.max || n.props.step <= 0 || steps == 0 {
+    let range = tree.numeric_range(usize::from(slot));
+    if range.min >= range.max || range.step <= 0 || steps == 0 {
         return (true, None);
     }
-    let min = i32::from(n.props.min);
-    let max = i32::from(n.props.max);
-    let step = i32::from(n.props.step);
-    let clamped = i32::from(n.props.value.clamp(n.props.min, n.props.max));
+    let min = i32::from(range.min);
+    let max = i32::from(range.max);
+    let step = i32::from(range.step);
+    let clamped = i32::from(n.props.value.clamp(range.min, range.max));
     let new_val = if wrap_at_bounds && steps > 0 && clamped >= max {
         min as i16
     } else if wrap_at_bounds && steps < 0 && clamped <= min {
         (min + ((max - min) / step) * step).clamp(min, max) as i16
     } else {
         crate::input::advance_stepped_value(
-            n.props.min,
-            n.props.max,
-            n.props.step,
+            range.min,
+            range.max,
+            range.step,
             n.props.value,
             i32::from(steps),
         )
@@ -3299,7 +3310,8 @@ fn update_slider_from_pos(
     if !n.occupied || !tree.is_effectively_enabled_and_visible(slot) {
         return (false, None);
     }
-    if n.props.min >= n.props.max || n.props.step <= 0 {
+    let range = tree.numeric_range(usize::from(slot));
+    if range.min >= range.max || range.step <= 0 {
         return (true, None);
     }
     let rect = n.layout_rect;
@@ -3317,12 +3329,12 @@ fn update_slider_from_pos(
     } else {
         (i64::from(pos.x) - i64::from(rect.x) - i64::from(knob_w / 2)).clamp(0, usable)
     };
-    let min = n.props.min as i64;
-    let max = n.props.max as i64;
+    let min = range.min as i64;
+    let max = range.max as i64;
     let span = (max - min).max(1);
     let raw_val = min + (rel_x * span + usable / 2) / usable;
     let snapped =
-        crate::input::snap_stepped_value(n.props.min, n.props.max, n.props.step, raw_val as i16);
+        crate::input::snap_stepped_value(range.min, range.max, range.step, raw_val as i16);
 
     if snapped == n.props.value {
         return (true, None);

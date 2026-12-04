@@ -10,7 +10,7 @@ use embedded_graphics_core::pixelcolor::{IntoStorage, Rgb565};
 use liuli::core::paint::{CommandList, PaintCmd};
 use liuli::prelude::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
 
 struct VecTarget {
     w: u32,
@@ -74,6 +74,7 @@ struct OverlayApp;
 
 impl App for OverlayApp {
     type Model = OverlayModel;
+    type ViewState = ();
     type Msg = UiAction;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -115,70 +116,59 @@ impl App for OverlayApp {
     fn view(model: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                bg: Some(Rgb565::new(2, 4, 8)),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 8)),
             move |root| {
                 root.button(
                     Key(10),
-                    NodeProps {
-                        width: Length::Px(80),
-                        height: Length::Px(32),
-                        text: TextRef::Static("Main"),
-                        bg: Some(Rgb565::new(6, 12, 20)),
-                        fg: Rgb565::new(31, 63, 31),
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Px(80))
+                        .height(Length::Px(32))
+                        .text(TextRef::Static("Main"))
+                        .fg(Rgb565::new(31, 63, 31))
+                        .focusable(true)
+                        .clickable(true)
+                        .bg(Rgb565::new(6, 12, 20)),
                 )?;
                 root.button(
                     Key(11),
-                    NodeProps {
-                        width: Length::Px(90),
-                        height: Length::Px(28),
-                        text: TextRef::Static("Anchor"),
-                        bg: Some(Rgb565::new(8, 16, 8)),
-                        fg: Rgb565::new(31, 63, 31),
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Px(90))
+                        .height(Length::Px(28))
+                        .text(TextRef::Static("Anchor"))
+                        .fg(Rgb565::new(31, 63, 31))
+                        .focusable(true)
+                        .clickable(true)
+                        .bg(Rgb565::new(8, 16, 8)),
                 )?;
                 root.set_offset(Key(11), 160, 200)?;
 
                 // Overlapping siblings inside stack with explicit z_index (Key(42) declared AFTER Key(41), lower z).
                 root.button(
                     Key(41),
-                    NodeProps {
-                        width: Length::Px(50),
-                        height: Length::Px(26),
-                        text: TextRef::Static("TopZ"),
-                        bg: Some(Rgb565::new(20, 10, 4)),
-                        fg: Rgb565::new(31, 63, 31),
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Px(50))
+                        .height(Length::Px(26))
+                        .text(TextRef::Static("TopZ"))
+                        .fg(Rgb565::new(31, 63, 31))
+                        .focusable(true)
+                        .clickable(true)
+                        .bg(Rgb565::new(20, 10, 4)),
                 )?;
                 root.set_offset(Key(41), 100, 20)?;
                 root.set_z_index(Key(41), 10)?;
 
                 root.button(
                     Key(42),
-                    NodeProps {
-                        width: Length::Px(50),
-                        height: Length::Px(26),
-                        text: TextRef::Static("LowZ"),
-                        bg: Some(Rgb565::new(4, 10, 20)),
-                        fg: Rgb565::new(31, 63, 31),
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Px(50))
+                        .height(Length::Px(26))
+                        .text(TextRef::Static("LowZ"))
+                        .fg(Rgb565::new(31, 63, 31))
+                        .focusable(true)
+                        .clickable(true)
+                        .bg(Rgb565::new(4, 10, 20)),
                 )?;
                 root.set_offset(Key(42), 100, 20)?;
                 root.set_z_index(Key(42), 1)?;
@@ -196,11 +186,9 @@ impl App for OverlayApp {
                         |ov| {
                             ov.label(
                                 Key(43),
-                                NodeProps {
-                                    text: TextRef::Static("HUD"),
-                                    fg: Rgb565::new(31, 63, 31),
-                                    ..NodeProps::new()
-                                },
+                                Props::new()
+                                    .text(TextRef::Static("HUD"))
+                                    .fg(Rgb565::new(31, 63, 31)),
                             )
                         },
                     )?;
@@ -220,15 +208,13 @@ impl App for OverlayApp {
                         |pop| {
                             pop.button(
                                 Key(31),
-                                NodeProps {
-                                    width: Length::Fill(1),
-                                    height: Length::Px(24),
-                                    text: TextRef::Static("Pop"),
-                                    fg: Rgb565::new(0, 0, 0),
-                                    focusable: true,
-                                    clickable: true,
-                                    ..NodeProps::new()
-                                },
+                                Props::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(24))
+                                    .text(TextRef::Static("Pop"))
+                                    .fg(Rgb565::new(0, 0, 0))
+                                    .focusable(true)
+                                    .clickable(true),
                             )
                         },
                     )?;
@@ -257,15 +243,13 @@ impl App for OverlayApp {
                         |m| {
                             m.button(
                                 Key(21),
-                                NodeProps {
-                                    width: Length::Px(60),
-                                    height: Length::Px(28),
-                                    text: TextRef::Static("M1"),
-                                    fg: Rgb565::new(31, 63, 31),
-                                    focusable: true,
-                                    clickable: true,
-                                    ..NodeProps::new()
-                                },
+                                Props::new()
+                                    .width(Length::Px(60))
+                                    .height(Length::Px(28))
+                                    .text(TextRef::Static("M1"))
+                                    .fg(Rgb565::new(31, 63, 31))
+                                    .focusable(true)
+                                    .clickable(true),
                             )
                         },
                     )?;
@@ -284,15 +268,13 @@ impl App for OverlayApp {
                         |m| {
                             m.button(
                                 Key(51),
-                                NodeProps {
-                                    width: Length::Px(60),
-                                    height: Length::Px(28),
-                                    text: TextRef::Static("M2"),
-                                    fg: Rgb565::new(31, 63, 31),
-                                    focusable: true,
-                                    clickable: true,
-                                    ..NodeProps::new()
-                                },
+                                Props::new()
+                                    .width(Length::Px(60))
+                                    .height(Length::Px(28))
+                                    .text(TextRef::Static("M2"))
+                                    .fg(Rgb565::new(31, 63, 31))
+                                    .focusable(true)
+                                    .clickable(true),
                             )
                         },
                     )?;
@@ -472,6 +454,7 @@ struct SurfacesApp;
 
 impl App for SurfacesApp {
     type Model = ();
+    type ViewState = ();
     type Msg = ();
 
     fn update(_: &mut (), _: (), _: InstantMs) -> Change {
@@ -507,12 +490,9 @@ impl App for SurfacesApp {
     fn view(_: &()) -> impl Scene {
         layout(
             Key(1),
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                bg: Some(Rgb565::new(2, 4, 6)),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 6)),
             |root| {
                 root.custom(
                     Key(20),
@@ -717,6 +697,7 @@ struct InteractionApp;
 
 impl App for InteractionApp {
     type Model = InteractionModel;
+    type ViewState = ();
     type Msg = Key;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -744,17 +725,15 @@ impl App for InteractionApp {
             .with_hovered_bg(Rgb565::new(12, 32, 30));
         layout(
             Key(1),
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                padding: EdgeInsets::all(20),
-                bg: Some(Rgb565::new(1, 2, 4)),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .padding(EdgeInsets::all(20))
+                .bg(Rgb565::new(1, 2, 4)),
             move |root| {
                 // Button 10: multi-channel animations + hover + slop + overflow
-                root.button(
+                root.leaf(
                     Key(10),
+                    NodeKind::Button,
                     NodeProps {
                         width: Length::Px(30),
                         height: Length::Px(24),
@@ -779,16 +758,14 @@ impl App for InteractionApp {
                 // Overlapping slop button B right beside A to verify nearest-center tiebreak
                 root.button(
                     Key(11),
-                    NodeProps {
-                        width: Length::Px(30),
-                        height: Length::Px(24),
-                        text: TextRef::Static("B"),
-                        bg: Some(Rgb565::new(8, 8, 12)),
-                        fg: Rgb565::new(31, 63, 31),
-                        focusable: true,
-                        clickable: true,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Px(30))
+                        .height(Length::Px(24))
+                        .text(TextRef::Static("B"))
+                        .fg(Rgb565::new(31, 63, 31))
+                        .focusable(true)
+                        .clickable(true)
+                        .bg(Rgb565::new(8, 8, 12)),
                 )?;
                 root.set_offset(Key(11), 38, 0)?;
                 root.set_hit_slop(Key(11), 12)?;
@@ -804,19 +781,17 @@ impl App for InteractionApp {
                     |cc| {
                         cc.button(
                             Key(21),
-                            NodeProps {
-                                width: Length::Px(30),
-                                height: Length::Px(20),
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .input(InputSpec::READ_ONLY)
+                                .width(Length::Px(30))
+                                .height(Length::Px(20)),
                         )?;
                         cc.button(
                             Key(22),
-                            NodeProps {
-                                width: Length::Px(30),
-                                height: Length::Px(20),
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .input(InputSpec::READ_ONLY)
+                                .width(Length::Px(30))
+                                .height(Length::Px(20)),
                         )
                     },
                 )?;
@@ -1012,6 +987,7 @@ struct LayoutApp;
 
 impl App for LayoutApp {
     type Model = LayoutModel;
+    type ViewState = ();
     type Msg = LayoutMsg;
 
     const ADAPTIVE_LAYOUT: bool = true;
@@ -1084,12 +1060,9 @@ impl App for LayoutApp {
         PRESENCE_MOUNTED_COUNT.store(u8::from(model.presence.is_mounted()), Ordering::Relaxed);
         layout(
             Key(1),
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                bg: Some(Rgb565::new(2, 4, 6)),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 6)),
             move |root| {
                 // Row with Align::Baseline
                 root.row(
@@ -1104,29 +1077,25 @@ impl App for LayoutApp {
                     |row| {
                         row.label(
                             Key(11),
-                            NodeProps {
-                                text: TextRef::Static("Tall"),
-                                height: Length::Px(36),
-                                fg: Rgb565::new(31, 63, 31),
-                                font: FontId::Body16,
-                                padding: EdgeInsets {
+                            Props::new()
+                                .text(TextRef::Static("Tall"))
+                                .height(Length::Px(36))
+                                .fg(Rgb565::new(31, 63, 31))
+                                .font(FontId::Body16)
+                                .padding(EdgeInsets {
                                     left: 0,
                                     top: 12,
                                     right: 0,
                                     bottom: 0,
-                                },
-                                ..NodeProps::new()
-                            },
+                                }),
                         )?;
                         row.label(
                             Key(12),
-                            NodeProps {
-                                text: TextRef::Static("Small"),
-                                height: Length::Px(16),
-                                fg: Rgb565::new(31, 63, 31),
-                                font: FontId::Body16,
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .text(TextRef::Static("Small"))
+                                .height(Length::Px(16))
+                                .fg(Rgb565::new(31, 63, 31))
+                                .font(FontId::Body16),
                         )
                     },
                 )?;
@@ -1134,12 +1103,10 @@ impl App for LayoutApp {
                 // AspectRatio 16:9 leaf
                 root.label(
                     Key(20),
-                    NodeProps {
-                        width: Length::Px(80),
-                        height: Length::Content,
-                        bg: Some(Rgb565::new(8, 16, 24)),
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Px(80))
+                        .height(Length::Content)
+                        .bg(Rgb565::new(8, 16, 24)),
                 )?;
                 root.set_aspect_ratio(Key(20), AspectRatio::new(16, 9))?;
 
@@ -1154,43 +1121,31 @@ impl App for LayoutApp {
                     |sc| {
                         sc.label(
                             Key(31),
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Px(24),
-                                text: TextRef::Static("Section 1"),
-                                bg: Some(Rgb565::new(10, 20, 30)),
-                                fg: Rgb565::new(31, 63, 31),
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Px(24))
+                                .text(TextRef::Static("Section 1"))
+                                .fg(Rgb565::new(31, 63, 31))
+                                .bg(Rgb565::new(10, 20, 30)),
                         )?;
                         sc.set_sticky(Key(31), true)?;
                         sc.label(
                             Key(32),
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Px(60),
-                                ..NodeProps::new()
-                            },
+                            Props::new().width(Length::Fill(1)).height(Length::Px(60)),
                         )?;
                         sc.label(
                             Key(33),
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Px(24),
-                                text: TextRef::Static("Section 2"),
-                                bg: Some(Rgb565::new(15, 25, 30)),
-                                fg: Rgb565::new(31, 63, 31),
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Px(24))
+                                .text(TextRef::Static("Section 2"))
+                                .fg(Rgb565::new(31, 63, 31))
+                                .bg(Rgb565::new(15, 25, 30)),
                         )?;
                         sc.set_sticky(Key(33), true)?;
                         sc.label(
                             Key(34),
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Px(120),
-                                ..NodeProps::new()
-                            },
+                            Props::new().width(Length::Fill(1)).height(Length::Px(120)),
                         )
                     },
                 )?;
@@ -1210,11 +1165,9 @@ impl App for LayoutApp {
                 // Hero layout motion target
                 root.label(
                     Key(50),
-                    NodeProps {
-                        width: Length::Px(if model.expanded_hero { 120 } else { 40 }),
-                        height: Length::Px(if model.expanded_hero { 48 } else { 20 }),
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Px(if model.expanded_hero { 120 } else { 40 }))
+                        .height(Length::Px(if model.expanded_hero { 48 } else { 20 })),
                 )?;
                 root.set_layout_motion(
                     Key(50),
@@ -1432,6 +1385,7 @@ struct Seam5App;
 
 impl App for Seam5App {
     type Model = Seam5Model;
+    type ViewState = ();
     type Msg = Seam5Msg;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -1481,21 +1435,16 @@ impl App for Seam5App {
         let morph_checked = model.morph_checked;
         layout(
             Key(1),
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                bg: Some(Rgb565::new(2, 4, 2)),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 2)),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Fill(1),
-                        gap: 6,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .gap(6),
                     move |c| {
                         // Edge-pan container wrapping an inner clickable button (top-left)
                         c.row(
@@ -1510,16 +1459,14 @@ impl App for Seam5App {
                             |p| {
                                 p.button(
                                     Key(71),
-                                    NodeProps {
-                                        width: Length::Px(100),
-                                        height: Length::Px(36),
-                                        text: TextRef::Static("Inner"),
-                                        bg: Some(Rgb565::new(4, 10, 12)),
-                                        fg: Rgb565::new(31, 63, 31),
-                                        clickable: true,
-                                        focusable: true,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(100))
+                                        .height(Length::Px(36))
+                                        .text(TextRef::Static("Inner"))
+                                        .fg(Rgb565::new(31, 63, 31))
+                                        .clickable(true)
+                                        .focusable(true)
+                                        .bg(Rgb565::new(4, 10, 12)),
                                 )?;
                                 // Radial gradient + gradient border test widget
                                 p.row(
@@ -1541,8 +1488,9 @@ impl App for Seam5App {
                         c.set_edge_pan(Key(70), EdgeMask::LEFT, 24)?;
 
                         // Corner-morphing checkable button
-                        c.button(
+                        c.leaf(
                             Key(21),
+                            NodeKind::Button,
                             NodeProps {
                                 width: Length::Px(80),
                                 height: Length::Px(40),
@@ -1580,16 +1528,14 @@ impl App for Seam5App {
                             |row| {
                                 row.button(
                                     Key(61),
-                                    NodeProps {
-                                        width: Length::Px(60),
-                                        height: Length::Px(36),
-                                        text: TextRef::Static("L"),
-                                        bg: Some(Rgb565::new(4, 8, 10)),
-                                        fg: Rgb565::new(31, 63, 31),
-                                        clickable: true,
-                                        focusable: true,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(60))
+                                        .height(Length::Px(36))
+                                        .text(TextRef::Static("L"))
+                                        .fg(Rgb565::new(31, 63, 31))
+                                        .clickable(true)
+                                        .focusable(true)
+                                        .bg(Rgb565::new(4, 8, 10)),
                                 )?;
                                 row.style_parts(
                                     Key(61),
@@ -1599,16 +1545,14 @@ impl App for Seam5App {
 
                                 row.button(
                                     Key(62),
-                                    NodeProps {
-                                        width: Length::Px(60),
-                                        height: Length::Px(36),
-                                        text: TextRef::Static("R"),
-                                        bg: Some(Rgb565::new(4, 8, 10)),
-                                        fg: Rgb565::new(31, 63, 31),
-                                        clickable: true,
-                                        focusable: true,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(60))
+                                        .height(Length::Px(36))
+                                        .text(TextRef::Static("R"))
+                                        .fg(Rgb565::new(31, 63, 31))
+                                        .clickable(true)
+                                        .focusable(true)
+                                        .bg(Rgb565::new(4, 8, 10)),
                                 )?;
                                 row.style_parts(
                                     Key(62),
@@ -1630,16 +1574,14 @@ impl App for Seam5App {
                             |p| {
                                 p.button(
                                     Key(11),
-                                    NodeProps {
-                                        width: Length::Px(100),
-                                        height: Length::Px(40),
-                                        text: TextRef::Static("Scaled"),
-                                        bg: Some(Rgb565::new(8, 16, 20)),
-                                        fg: Rgb565::new(31, 63, 31),
-                                        clickable: true,
-                                        focusable: true,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(100))
+                                        .height(Length::Px(40))
+                                        .text(TextRef::Static("Scaled"))
+                                        .fg(Rgb565::new(31, 63, 31))
+                                        .clickable(true)
+                                        .focusable(true)
+                                        .bg(Rgb565::new(8, 16, 20)),
                                 )
                             },
                         )?;
@@ -1946,6 +1888,7 @@ fn modal_with_isolating_layer_dims_pixels_outside_modal_bounds() {
     struct ModalScrimApp;
     impl App for ModalScrimApp {
         type Model = bool;
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
             Change::Unchanged
@@ -1957,12 +1900,9 @@ fn modal_with_isolating_layer_dims_pixels_outside_modal_bounds() {
             let open = *open;
             layout(
                 Key(1),
-                NodeProps {
-                    width: Length::Px(120),
-                    height: Length::Px(80),
-                    bg: Some(Rgb565::new(30, 60, 30)),
-                    ..NodeProps::new()
-                },
+                Props::new()
+                    .size(Length::Px(120), Length::Px(80))
+                    .bg(Rgb565::new(30, 60, 30)),
                 move |ui| {
                     if open {
                         ui.modal(

@@ -1,5 +1,6 @@
-use liuli::prelude::*;
+use device_ui::{Device, DeviceModel};
+
 fn main() {
-    let d = device_ui::Device::view(&false).static_demand().unwrap();
-    println!("liuli-capacity-v1 {} {} {}", d.nodes, d.depth, d.text_slots);
+    let d = liuli::scene::capacity_full::<Device>(&DeviceModel::default()).unwrap();
+    println!("{}", d.report());
 }

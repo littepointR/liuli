@@ -541,6 +541,11 @@ impl DatePickerState {
         }
     }
 
+    /// The three retained wheel animation channels, in declaration order.
+    pub fn wheel_targets(&self) -> [(i32, u16, bool); 3] {
+        core::array::from_fn(|col| self.col_target_and_ring(col))
+    }
+
     fn col_target_and_ring(&self, col: usize) -> (i32, u16, bool) {
         let w = self.wheels[col];
         match col {
@@ -1650,6 +1655,11 @@ impl TimePickerState {
         changed_col || stepped
     }
 
+    /// The three retained wheel animation channels, in declaration order.
+    pub fn wheel_targets(&self) -> [(i32, u16, bool); 3] {
+        core::array::from_fn(|col| self.col_target_and_ring(col))
+    }
+
     fn col_target_and_ring(&self, col: usize) -> (i32, u16, bool) {
         let w = self.wheels[col.min(2)];
         match col {
@@ -2194,6 +2204,11 @@ impl DurationPickerState {
         changed_col || stepped
     }
 
+    /// The three retained wheel animation channels, in declaration order.
+    pub fn wheel_targets(&self) -> [(i32, u16, bool); 3] {
+        core::array::from_fn(|col| self.col_target_and_ring(col))
+    }
+
     fn col_target_and_ring(&self, col: usize) -> (i32, u16, bool) {
         let w = self.wheels[col.min(2)];
         match col {
@@ -2562,6 +2577,11 @@ fn weekday_cell_layout(width: u32) -> (u32, u32) {
 }
 
 impl WeekdayRepeatState {
+    /// Selected weekday in the rendered control.
+    pub fn active_segment(&self) -> u8 {
+        self.cursor.min(6)
+    }
+
     #[inline]
     pub const fn new(mask: WeekdayRepeat) -> Self {
         Self {
@@ -2759,7 +2779,7 @@ pub fn weekday_repeat(
             .radius(theme.shape.radius_md)
             .font(theme.typography.caption)
             .input(InputSpec::SCRUB_X.with_segments(7))
-            .active_segment(Some(state.cursor.min(6)))
+            .active_segment(Some(state.active_segment()))
             .stay_editing_on_activate(true)
             .mirror_rtl_actions(!state.rtl)
     };

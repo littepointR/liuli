@@ -6,8 +6,8 @@ use embedded_graphics_core::geometry::{OriginDimensions, Size};
 use embedded_graphics_core::pixelcolor::{IntoStorage, Rgb565};
 use liuli::prelude::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
-const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
+const SMALL12_LF4: &[u8] = include_bytes!("assets/small12.lf4");
 
 struct BufferTarget {
     w: u32,
@@ -85,6 +85,7 @@ struct StreamApp;
 
 impl App for StreamApp {
     type Model = StreamModel;
+    type ViewState = ();
     type Msg = ();
 
     fn update(model: &mut Self::Model, _msg: Self::Msg, _now: InstantMs) -> Change {
@@ -93,34 +94,31 @@ impl App for StreamApp {
     }
 
     fn view(_model: &Self::Model) -> impl Scene {
-        let mut root = NodeProps::new();
-        root.bg = Some(Rgb565::new(2, 4, 2));
-        root.width = Length::Px(160);
-        root.height = Length::Px(96);
+        let root = Props::new()
+            .size(Length::Px(160), Length::Px(96))
+            .bg(Rgb565::new(2, 4, 2));
         layout(Key(1), root, move |out| {
-            let mut col = NodeProps::new();
-            col.width = Length::Fill(1);
-            col.height = Length::Fill(1);
-            col.padding = EdgeInsets::all(8);
-            col.gap = 8;
+            let col = Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .padding(EdgeInsets::all(8))
+                .gap(8);
             out.column(Key(2), col, |out| {
-                let mut p1 = NodeProps::new();
-                p1.width = Length::Px(144);
-                p1.height = Length::Px(24);
-                p1.font = FontId::Body16;
-                p1.text = TextRef::Static("设备设置 60%");
-                p1.fg = Rgb565::new(31, 63, 31);
-                out.leaf(Key(3), NodeKind::Label, p1)?;
-
-                let mut p2 = NodeProps::new();
-                p2.width = Length::Px(144);
-                p2.height = Length::Px(20);
-                p2.font = FontId::Small12;
-                p2.text = TextRef::Static("屏幕亮度 12:34");
-                p2.fg = Rgb565::new(20, 56, 31);
-                out.leaf(Key(4), NodeKind::Label, p2)?;
-
-                Ok(())
+                out.label(
+                    Key(3),
+                    Props::new()
+                        .size(Length::Px(144), Length::Px(24))
+                        .font(FontId::Body16)
+                        .text("设备设置 60%")
+                        .fg(Rgb565::new(31, 63, 31)),
+                )?;
+                out.label(
+                    Key(4),
+                    Props::new()
+                        .size(Length::Px(144), Length::Px(20))
+                        .font(FontId::Small12)
+                        .text("屏幕亮度 12:34")
+                        .fg(Rgb565::new(20, 56, 31)),
+                )
             })
         })
     }

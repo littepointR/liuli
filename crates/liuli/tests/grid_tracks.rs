@@ -62,6 +62,7 @@ enum Msg {
 struct Form;
 impl App for Form {
     type Model = Model;
+    type ViewState = ();
     type Msg = Msg;
     fn on_action(_: &Model, ev: UiAction) -> Option<Msg> {
         (ev.kind == ActionKind::Activate).then_some(Msg::Tap(ev.key))
@@ -83,45 +84,39 @@ impl App for Form {
         let fill = NodeProps::new()
             .width(Length::Fill(1))
             .height(Length::Fill(1));
-        layout(Key(1), fill, move |root| {
-            root.scroll_y(Key(2), fill.scroll_policy(ScrollPolicy::DIRECT), |scroll| {
-                let props = NodeProps {
-                    layout_dir: Some(if m.rtl {
-                        LayoutDir::Rtl
-                    } else {
-                        LayoutDir::Ltr
-                    }),
-                    ..NodeProps::new().width(Length::Fill(1)).gap(3)
-                };
-                scroll.grid_tracks(Key(3), m.table, props, |grid| {
-                    let props = [
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Px(50)),
-                        NodeProps::new()
-                            .width(Length::Px(18))
-                            .height(Length::Px(10)),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Px(12))
-                            .visible(false),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Px(15)),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Px(12)),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Fill(1)),
-                    ];
-                    for (i, p) in props.into_iter().take(m.count).enumerate() {
-                        grid.button(Key(10 + i as u32), p.focusable(true).clickable(true))?;
-                    }
-                    Ok(())
+        layout(
+            Key(1),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
+            move |root| {
+                root.scroll_y(Key(2), fill.scroll_policy(ScrollPolicy::DIRECT), |scroll| {
+                    let props = NodeProps {
+                        layout_dir: Some(if m.rtl {
+                            LayoutDir::Rtl
+                        } else {
+                            LayoutDir::Ltr
+                        }),
+                        ..NodeProps::new().width(Length::Fill(1)).gap(3)
+                    };
+                    scroll.grid_tracks(Key(3), m.table, props, |grid| {
+                        let props = [
+                            Props::new().width(Length::Fill(1)).height(Length::Px(50)),
+                            Props::new().width(Length::Px(18)).height(Length::Px(10)),
+                            Props::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Px(12))
+                                .visible(false),
+                            Props::new().width(Length::Fill(1)).height(Length::Px(15)),
+                            Props::new().width(Length::Fill(1)).height(Length::Px(12)),
+                            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
+                        ];
+                        for (i, p) in props.into_iter().take(m.count).enumerate() {
+                            grid.button(Key(10 + i as u32), p.focusable(true).clickable(true))?;
+                        }
+                        Ok(())
+                    })
                 })
-            })
-        })
+            },
+        )
     }
 }
 fn fonts() -> FontSet<'static> {
@@ -252,6 +247,7 @@ static PRODUCTS: GridTemplate = GridTemplate {
 };
 impl App for Catalog {
     type Model = u32;
+    type ViewState = ();
     type Msg = u32;
     fn on_action(_: &u32, _: UiAction) -> Option<u32> {
         None
@@ -261,7 +257,7 @@ impl App for Catalog {
         Change::View
     }
     fn view(width: &u32) -> impl Scene {
-        layout(Key(1), NodeProps::new(), move |r| {
+        layout(Key(1), Props::new(), move |r| {
             r.grid_tracks(
                 Key(3),
                 &PRODUCTS,
@@ -269,18 +265,13 @@ impl App for Catalog {
                 |grid| {
                     grid.label(
                         Key(4),
-                        NodeProps::new()
-                            .text("A moderately long product name".into())
+                        Props::new()
+                            .text("A moderately long product name")
                             .max_lines(6)
                             .width(Length::Fill(1)),
                     )?;
-                    grid.label(Key(5), NodeProps::new().text("$12".into()))?;
-                    grid.label(
-                        Key(6),
-                        NodeProps::new()
-                            .text("In stock".into())
-                            .width(Length::Fill(1)),
-                    )
+                    grid.label(Key(5), Props::new().text("$12"))?;
+                    grid.label(Key(6), Props::new().text("In stock").width(Length::Fill(1)))
                 },
             )
         })
@@ -341,6 +332,7 @@ mod container_width {
     struct Instruments;
     impl App for Instruments {
         type Model = (u32, bool, Option<Key>);
+        type ViewState = ();
         type Msg = Option<(u32, bool)>;
         fn on_action(_: &Self::Model, a: UiAction) -> Option<Self::Msg> {
             (a.kind == ActionKind::Activate && a.key == Key(31)).then_some(None)
@@ -356,8 +348,8 @@ mod container_width {
             }
         }
         fn view(m: &Self::Model) -> impl Scene {
-            layout(Key(1), NodeProps::new(), move |ui| {
-                ui.column(Key(2), NodeProps::new().width(Length::Px(m.0)), |ui| {
+            layout(Key(1), Props::new(), move |ui| {
+                ui.column(Key(2), Props::new().width(Length::Px(m.0)), |ui| {
                     let props = NodeProps {
                         padding: EdgeInsets::all(5),
                         ..NodeProps::new().width(Length::Fill(1)).gap(4)
@@ -366,7 +358,7 @@ mod container_width {
                         for key in if m.1 { [32, 31] } else { [31, 32] } {
                             cells.button(
                                 Key(key),
-                                NodeProps::new()
+                                Props::new()
                                     .width(Length::Fill(1))
                                     .height(Length::Px(24))
                                     .focusable(true)

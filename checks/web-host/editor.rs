@@ -9,11 +9,12 @@ const SECOND_EDITOR: Rgb565 = Rgb565::new(31, 0, 31);
 const NON_EDITOR: Rgb565 = Rgb565::new(31, 63, 31);
 impl App for Editor {
     type Model = Rgb565;
+    type ViewState = ();
     type Msg = Rgb565;
     fn view(model: &Rgb565) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(*model),
             |root| {
@@ -37,6 +38,10 @@ impl App for Editor {
         None
     }
     fn update(model: &mut Rgb565, color: Rgb565, _: InstantMs) -> Change {
+        if *model == color {
+            return Change::Unchanged;
+        }
+        // Root background also supplies the fallback surface color to descendants.
         *model = color;
         Change::View
     }
@@ -71,3 +76,8 @@ liuli_web::export_app!(|storage, bounds| Engine::<Editor>::new_in_place(
     bounds,
     InstantMs(0)
 ));
+
+#[cfg(feature = "scene-planner")]
+pub fn capacity() -> liuli::component::FullDemand {
+    liuli::scene::capacity_full::<Editor>(&Rgb565::default()).unwrap()
+}

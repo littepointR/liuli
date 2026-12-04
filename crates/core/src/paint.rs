@@ -1,3 +1,15 @@
+#[cfg(all(feature = "output-routing", liuli_output_behavior))]
+mod behavior;
+#[cfg(all(feature = "output-routing", liuli_output_animation_tail))]
+#[doc(hidden)]
+pub use behavior::AnimationTail;
+#[cfg(all(feature = "output-routing", liuli_output_behavior))]
+#[doc(hidden)]
+pub use behavior::BehaviorEdits;
+#[cfg(all(feature = "output-routing", liuli_output_widget))]
+pub use behavior::ModelPainter;
+#[cfg(feature = "output-routing")]
+mod palette;
 mod selection;
 use crate::capacity::{BuildError, MAX_COMMANDS, MAX_DEPTH, MAX_NODES};
 use crate::geometry::{Point, Rect, Rgb565, Size};
@@ -5,9 +17,12 @@ use crate::node::{RetainedNode, RetainedTree};
 use crate::part_style::{IconPosition, VisualState, WidgetPartStyle};
 use crate::time::{ANIM_SCALE, AnimPool, AnimProp};
 use crate::view::{
-    BUTTON_ICON_GAP, BUTTON_ICON_SIZE, EllipsisMode, FontId, IconKind, Key, NodeKind, PaintMode,
-    SlotLink, StoredProps, SubpixelOrder, TextAlign, TextGamma, TextStyleFlags, WrapMode,
+    EllipsisMode, FontId, IconKind, Key, NodeKind, NumericRange, PaintMode, SlotLink, StoredProps,
+    SubpixelOrder, TextAlign, TextGamma, TextStyleFlags, WrapMode,
 };
+#[cfg(feature = "output-routing")]
+#[doc(hidden)]
+pub use palette::PalettePatch;
 use selection::{
     paint_selection, paint_sliding_indicator, paint_sliding_invert_indicator, paint_tab,
     selection_progress,
@@ -357,7 +372,7 @@ pub const GRADIENT_VERTICAL: u8 = 1;
 pub const GRADIENT_DIAGONAL: u8 = 2;
 
 /// Sentinel alpha for `PaintCmd::Overlay` and `PaintCmd::RoundedOverlay` that performs
-/// bitwise 1-bit/RGB565 pixel inversion (`*px ^= 0xFFFF`, matching U545 `MonoInk::Invert`).
+/// bitwise 1-bit/RGB565 pixel inversion (`*px ^= 0xFFFF`).
 pub const INVERT_ALPHA: u8 = 0xFF;
 
 const _: () = assert!(core::mem::size_of::<PaintCmd>() <= 48);
@@ -835,6 +850,18 @@ impl<T> ResourceList<T> {
         }
     }
 }
+// Text updates retain their command and only replace bytes in the text pool.
+const CONTROL_SPANS: usize = if cfg!(any(
+    liuli_output_slider,
+    liuli_output_control,
+    liuli_output_behavior,
+    liuli_output_palette
+)) {
+    crate::scene::LOCAL_PROPERTIES
+} else {
+    0
+};
+
 pub struct CommandList {
     #[cfg(feature = "shaped-inline")]
     text_runs: ResourceList<u8>,
@@ -853,6 +880,8 @@ pub struct CommandList {
 
     #[cfg(feature = "owned-images")]
     surfaces: ResourceList<alloc::sync::Arc<crate::bitmap::OwnedBitmap>>,
+    control_spans: [(u16, u16); CONTROL_SPANS],
+    control_count: [u8; (CONTROL_SPANS != 0) as usize],
     pub cmds: [PaintCmd; MAX_COMMANDS],
     pub cmd_y_mask: [u32; MAX_COMMANDS],
     pub count: usize,
@@ -943,6 +972,8 @@ impl CommandList {
         layer_memory: None,
         #[cfg(feature = "layers")]
         used_layers: 0,
+        control_spans: [(0, 0); CONTROL_SPANS],
+        control_count: [0; (CONTROL_SPANS != 0) as usize],
         cmds: [PaintCmd::EMPTY; MAX_COMMANDS],
         cmd_y_mask: [0; MAX_COMMANDS],
         count: 0,
@@ -958,6 +989,12 @@ impl CommandList {
         self.has_masks.first().copied().unwrap_or(false)
     }
     pub fn reset(&mut self) {
+        let count = self.tracked_control_count();
+        for (_, first) in &mut self.control_spans[..count] {
+            if *first != ANIMATION_PENDING {
+                *first = u16::MAX;
+            }
+        }
         #[cfg(feature = "shaped-inline")]
         if let Some(text) = self.text_runs.as_mut() {
             text.clear();
@@ -1218,6 +1255,10 @@ impl PreflightState {
 
 pub(super) enum CmdSink<'a> {
     Write(&'a mut CommandList),
+    #[cfg(all(feature = "output-routing", liuli_output_palette))]
+    Palette(&'a palette::Capture<'a>),
+    #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+    Behavior(&'a behavior::Capture<'a>),
     #[cfg(not(feature = "layers"))]
     Preflight(&'a mut PreflightState),
 }
@@ -1235,7 +1276,15 @@ impl CmdSink<'_> {
         font: FontId,
         packed_style: u8,
     ) -> Result<(), BuildError> {
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        if let Self::Behavior(capture) = self {
+            return capture.text_run(pos, clip, text, color, wrap_width, font, packed_style);
+        }
         let used = match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => return Err(BuildError::Commands),
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(_) => return Err(BuildError::Commands),
             Self::Write(out) => out.text_runs.as_ref().map_or(0, |v| v.len()),
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => p.text_bytes,
@@ -1262,6 +1311,10 @@ impl CmdSink<'_> {
             len: (end - used) as u16,
         })?;
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => return Err(BuildError::Commands),
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(_) => return Err(BuildError::Commands),
             Self::Write(out) => out.text_runs.items().extend_from_slice(text.as_bytes()),
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => p.text_bytes = end,
@@ -1270,6 +1323,10 @@ impl CmdSink<'_> {
     }
     fn reborrow(&mut self) -> CmdSink<'_> {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(p) => CmdSink::Palette(p),
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(p) => CmdSink::Behavior(p),
             Self::Write(out) => CmdSink::Write(&mut **out),
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => CmdSink::Preflight(&mut **p),
@@ -1278,6 +1335,10 @@ impl CmdSink<'_> {
 
     fn reset(&mut self, screen: Rect) {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => {}
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(_) => {}
             Self::Write(out) => {
                 out.reset();
                 out.screen = screen;
@@ -1298,6 +1359,10 @@ impl CmdSink<'_> {
     #[inline]
     fn count(&self) -> usize {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(p) => usize::from(p.next.get()),
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(p) => usize::from(p.next.get()),
             Self::Write(out) => out.count,
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => p.count,
@@ -1307,6 +1372,10 @@ impl CmdSink<'_> {
     #[inline]
     fn root_bg(&self) -> Rgb565 {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(p) => p.root_bg,
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(p) => p.root_bg,
             Self::Write(out) => out.root_bg,
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => p.root_bg,
@@ -1316,6 +1385,10 @@ impl CmdSink<'_> {
     #[inline]
     fn set_root_bg(&mut self, root_bg: Rgb565) {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => {}
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(_) => {}
             Self::Write(out) => out.root_bg = root_bg,
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => p.root_bg = root_bg,
@@ -1325,6 +1398,10 @@ impl CmdSink<'_> {
     #[inline]
     fn set_effect_error_key(&mut self, key: Option<crate::view::Key>) {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => {}
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(_) => {}
             Self::Write(out) => out.effect_error_key = key,
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => p.effect_error_key = key,
@@ -1335,6 +1412,10 @@ impl CmdSink<'_> {
     #[inline]
     fn effect_error_key(&self) -> Option<crate::view::Key> {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => None,
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(_) => None,
             Self::Write(out) => out.effect_error_key,
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => p.effect_error_key,
@@ -1344,6 +1425,10 @@ impl CmdSink<'_> {
     #[inline]
     fn push(&mut self, cmd: PaintCmd) -> Result<(), BuildError> {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(p) => p.push(cmd),
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(p) => p.push(cmd),
             Self::Write(out) => out.push(cmd),
             #[cfg(not(feature = "layers"))]
             Self::Preflight(p) => {
@@ -1368,6 +1453,20 @@ impl CmdSink<'_> {
         alpha: u8,
     ) -> Result<(), BuildError> {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => return Err(BuildError::Commands),
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(capture) => {
+                #[cfg(liuli_output_widget)]
+                {
+                    capture.surface(rect, clip, source, angle, fit, alpha)
+                }
+                #[cfg(not(liuli_output_widget))]
+                {
+                    let _ = capture;
+                    Err(BuildError::Commands)
+                }
+            }
             Self::Write(out) => {
                 if out.count >= MAX_COMMANDS {
                     return Err(BuildError::Commands);
@@ -1406,6 +1505,10 @@ impl CmdSink<'_> {
 
     fn patch_group_end(&mut self, start: usize, end: u16) {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => {}
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(_) => {}
             Self::Write(out) => match &mut out.cmds[start] {
                 PaintCmd::Group { end: limit, .. } | PaintCmd::MaskGroup { end: limit, .. } => {
                     *limit = end;
@@ -1425,6 +1528,10 @@ impl CmdSink<'_> {
     #[inline]
     fn as_list_mut(&mut self) -> &mut CommandList {
         match self {
+            #[cfg(all(feature = "output-routing", liuli_output_palette))]
+            Self::Palette(_) => unreachable!("only scene emission accesses layer storage"),
+            #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+            Self::Behavior(_) => unreachable!("only scene emission accesses layer storage"),
             Self::Write(out) => out,
         }
     }
@@ -1822,16 +1929,20 @@ impl<'a> BuiltinPaintCtx<'a> {
                 bounds.w,
                 bounds.h,
             );
-            return (painter.0)(
-                PaintPart {
-                    role,
-                    bounds: local,
-                    color,
-                    alpha,
-                },
-                &self.node.props,
-                &mut self.canvas(origin, clip, out.reborrow()),
-            );
+            return self
+                .tree
+                .with_candidate_props(self.slot as usize, &self.node.props, |props| {
+                    (painter.0)(
+                        PaintPart {
+                            role,
+                            bounds: local,
+                            color,
+                            alpha,
+                        },
+                        props,
+                        &mut self.canvas(origin, clip, out.reborrow()),
+                    )
+                });
         }
         Ok(PaintOverride::Default)
     }
@@ -3629,6 +3740,12 @@ impl<'a> WidgetCanvas<'a> {
 
     /// Borrow the text stored on this widget node (`props.text()`).
     pub fn node_text_str(&self) -> &'a str {
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        if let CmdSink::Behavior(capture) = &self.commands
+            && let Some(text) = capture.text
+        {
+            return text;
+        }
         self.ctx.tree.text_str(self.ctx.node.props.text())
     }
 
@@ -3724,15 +3841,26 @@ impl<'a> WidgetCanvas<'a> {
     pub fn state_progress(&self, state: crate::view::MotionState) -> i32 {
         self.ctx
             .node
-            .state_progress_for(state, self.state.focused, self.ctx.anims)
+            .state_progress_for(state, self.state.focused, self.ctx.anims, || {
+                self.ctx
+                    .tree
+                    .candidate_range(self.slot as usize, &self.ctx.node.props)
+            })
     }
 
     /// Raw animation progress for one state channel without clamping `0..=1000`
     /// (preserving underdamped spring overshoot).
     pub fn state_progress_unclamped(&self, state: crate::view::MotionState) -> i32 {
-        self.ctx
-            .node
-            .state_progress_unclamped_for(state, self.state.focused, self.ctx.anims)
+        self.ctx.node.state_progress_unclamped_for(
+            state,
+            self.state.focused,
+            self.ctx.anims,
+            || {
+                self.ctx
+                    .tree
+                    .candidate_range(self.slot as usize, &self.ctx.node.props)
+            },
+        )
     }
 
     /// Widget-local cursor hover point relative to this node's layout origin (`interactions` feature).
@@ -4182,45 +4310,7 @@ fn emit_commands_inner(
             }
             let _ = composite_shadow;
             if visible || node.has_active_scrim() {
-                let anim_progress = if node.motion.state() != crate::view::MotionState::None {
-                    anims
-                        .cached_value(node.key, AnimProp::Style)
-                        .unwrap_or_else(|| node.motion_target(is_focused && focus.ring_visible))
-                        .clamp(0, ANIM_SCALE)
-                } else if node.kind == NodeKind::Toggle {
-                    anims
-                        .cached_value(node.key, AnimProp::ToggleKnob)
-                        .unwrap_or(if node.props.checked() { ANIM_SCALE } else { 0 })
-                        .clamp(0, ANIM_SCALE)
-                } else {
-                    anims.cached_value(node.key, AnimProp::Custom0).unwrap_or(0)
-                };
-                #[cfg(feature = "interactions")]
-                let is_hovered = focus.hovered_slot == Some(frame.slot);
-                #[cfg(feature = "interactions")]
-                let press_origin = if focus.press_origin_slot == Some(frame.slot) {
-                    Some(focus.press_origin_local)
-                } else {
-                    None
-                };
-                #[cfg(feature = "interactions")]
-                let hover_origin = node_hover_origin(tree, focus, frame.slot, node, rect);
-                let state = PaintState {
-                    pressed: node.pressed,
-                    focused: is_focused && focus.ring_visible,
-                    editing: is_focused && focus.editing,
-                    edit_segment: (is_focused && focus.editing && node.props.segments() > 1)
-                        .then_some(focus.edit_segment),
-                    checked: node.props.checked(),
-                    enabled: node.props.enabled(),
-                    #[cfg(feature = "interactions")]
-                    hovered: is_hovered,
-                    #[cfg(feature = "interactions")]
-                    press_origin,
-                    #[cfg(feature = "interactions")]
-                    hover_origin,
-                    anim_progress,
-                };
+                let state = leaf_paint_state(tree, node, frame.slot, focus, anims);
                 let root_bg = out.root_bg();
                 let ctx = BuiltinPaintCtx {
                     composition: effect.composition,
@@ -4242,6 +4332,8 @@ fn emit_commands_inner(
                             .is_some_and(|i| tree.nodes[i].kind == NodeKind::TabBar),
                 };
                 out.set_effect_error_key(Some(node.key));
+                #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+                let body_start = out.count();
                 let handled = ctx.paint_part(
                     crate::part_style::WidgetPart::Main,
                     rect,
@@ -4250,43 +4342,47 @@ fn emit_commands_inner(
                     15,
                     out,
                 )?;
-                if handled == PaintOverride::Handled {
-                    // The part renderer supplied the body. The strip decoration has its own hook.
-                } else if node.kind == NodeKind::Custom
-                    || node.props.paint_mode() == PaintMode::Override
-                {
-                    let mut canvas = ctx.canvas(rect, node.clip_rect, out.reborrow());
-                    if node.kind == NodeKind::Custom {
-                        let done = if crate::capacity::has_kind(NodeKind::Custom)
-                            && let Some(b_paint) =
-                                crate::part_style::effective_behavior(&node.props, &part)
+                if handled != PaintOverride::Handled {
+                    if node.kind == NodeKind::Custom
+                        || node.props.paint_mode() == PaintMode::Override
+                    {
+                        let mut canvas = ctx.canvas(rect, node.clip_rect, out.reborrow());
+                        let done = (node.kind != NodeKind::Custom
+                            || crate::capacity::has_kind(NodeKind::Custom))
+                            && if let Some(paint) =
+                                crate::part_style::effective_behavior(&node.props, part)
                                     .and_then(|b| b.paint)
-                        {
-                            b_paint(&node.props, state, &mut canvas)? == PaintOverride::Handled
-                        } else {
-                            false
-                        };
+                            {
+                                tree.with_props(frame.slot as usize, |props| {
+                                    paint(props, state, &mut canvas)
+                                })? == PaintOverride::Handled
+                            } else {
+                                false
+                            };
                         if !done {
-                            custom(node.key, &node.props, &mut canvas)?;
+                            if node.kind == NodeKind::Custom {
+                                tree.with_props(frame.slot as usize, |props| {
+                                    custom(node.key, props, &mut canvas)
+                                })?;
+                            } else if tree.with_props(frame.slot as usize, |props| {
+                                override_cb(node.key, node.kind, props, state, &mut canvas)
+                            })? == PaintOverride::Default
+                            {
+                                paint_builtin_node(ctx, out)?;
+                            }
                         }
                     } else {
-                        let done = if let Some(b_paint) =
-                            crate::part_style::effective_behavior(&node.props, &part)
-                                .and_then(|b| b.paint)
-                        {
-                            b_paint(&node.props, state, &mut canvas)? == PaintOverride::Handled
-                        } else {
-                            false
-                        };
-                        if !done
-                            && override_cb(node.key, node.kind, &node.props, state, &mut canvas)?
-                                == PaintOverride::Default
-                        {
-                            paint_builtin_node(ctx, out)?;
-                        }
+                        paint_builtin_node(ctx, out)?;
                     }
-                } else {
-                    paint_builtin_node(ctx, out)?;
+                }
+                #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+                if crate::capacity::has_output_behavior_kind(node.kind)
+                    && (!node.first_child.is_some()
+                        || (plain_box(node.kind)
+                            && node.props.paint_mode() == PaintMode::Default
+                            && !part.has_painter()))
+                {
+                    record_span(ctx, out, body_start, out.count() - body_start);
                 }
                 if crate::capacity::TAB_INDICATOR && node.kind == NodeKind::TabBar {
                     paint_sliding_indicator(tree, ctx, out)?;
@@ -4492,6 +4588,8 @@ fn emit_commands_inner(
                                 .unwrap_or(0),
                         },
                     };
+                    #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+                    let start = out.count();
                     fg_ctx.paint_part(
                         crate::part_style::WidgetPart::Foreground,
                         rect,
@@ -4500,6 +4598,13 @@ fn emit_commands_inner(
                         15,
                         out,
                     )?;
+                    #[cfg(all(feature = "output-routing", liuli_output_behavior))]
+                    if crate::capacity::has_output_behavior_kind(node.kind)
+                        && out.count() != start
+                        && let CmdSink::Write(list) = out
+                    {
+                        list.extend_behavior_span(frame.slot, start);
+                    }
                 }
             }
 
@@ -4618,6 +4723,61 @@ fn emit_commands_inner(
     Ok(())
 }
 
+fn leaf_paint_state(
+    tree: &RetainedTree,
+    node: &RetainedNode,
+    slot: u16,
+    focus: PaintFocusInfo,
+    anims: &AnimPool,
+) -> PaintState {
+    let is_focused = focus.focused_slot == Some(slot);
+    #[cfg(not(feature = "interactions"))]
+    let _ = tree;
+    let anim_progress = if node.motion.state() != crate::view::MotionState::None {
+        anims
+            .cached_value(node.key, AnimProp::Style)
+            .unwrap_or_else(|| {
+                node.motion_target_with_bounds(is_focused && focus.ring_visible, || {
+                    tree.candidate_range(slot as usize, &node.props)
+                })
+            })
+            .clamp(0, ANIM_SCALE)
+    } else if node.kind == NodeKind::Toggle {
+        anims
+            .cached_value(node.key, AnimProp::ToggleKnob)
+            .unwrap_or(if node.props.checked() { ANIM_SCALE } else { 0 })
+            .clamp(0, ANIM_SCALE)
+    } else {
+        anims.cached_value(node.key, AnimProp::Custom0).unwrap_or(0)
+    };
+    #[cfg(feature = "interactions")]
+    let is_hovered = focus.hovered_slot == Some(slot);
+    #[cfg(feature = "interactions")]
+    let press_origin = if focus.press_origin_slot == Some(slot) {
+        Some(focus.press_origin_local)
+    } else {
+        None
+    };
+    #[cfg(feature = "interactions")]
+    let hover_origin = node_hover_origin(tree, focus, slot, node, node.layout_rect);
+    PaintState {
+        pressed: node.pressed,
+        focused: is_focused && focus.ring_visible,
+        editing: is_focused && focus.editing,
+        edit_segment: (is_focused && focus.editing && node.props.segments() > 1)
+            .then_some(focus.edit_segment),
+        checked: node.props.checked(),
+        enabled: node.props.enabled(),
+        #[cfg(feature = "interactions")]
+        hovered: is_hovered,
+        #[cfg(feature = "interactions")]
+        press_origin,
+        #[cfg(feature = "interactions")]
+        hover_origin,
+        anim_progress,
+    }
+}
+
 fn color_state_with(node: &RetainedNode, pressed: bool, hovered: bool) -> VisualState {
     #[cfg(feature = "interactions")]
     let h = u8::from(hovered) * VisualState::HOVERED.0;
@@ -4671,7 +4831,23 @@ fn state_background_with(
     pressed: bool,
     hovered: bool,
 ) -> Option<Rgb565> {
-    if let Some(c) = part.background(color_state_with(node, pressed, hovered)) {
+    let state = color_state_with(node, pressed, hovered);
+    if let Some(c) = part.background(state) {
+        // A checked fill is the row's resting surface. Use the same press feedback
+        // as an ordinary fill unless an interaction explicitly supplies its color.
+        if pressed
+            && state.contains(VisualState::CHECKED)
+            && part.checked_bg().is_some()
+            && part
+                .background(VisualState(state.0 & !VisualState::CHECKED.0))
+                .is_none()
+        {
+            return Some(apply_press_feedback(
+                c,
+                node.props.accent,
+                node.props.press_feedback(),
+            ));
+        }
         return Some(c);
     }
     if pressed {
@@ -4686,6 +4862,14 @@ fn state_background_with(
     } else {
         node.props.bg()
     }
+}
+
+#[cfg(all(feature = "output-routing", liuli_output_behavior))]
+fn plain_box(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Row | NodeKind::Column | NodeKind::Stack | NodeKind::Grid | NodeKind::Wrap
+    )
 }
 
 fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
@@ -4719,80 +4903,7 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
         | NodeKind::CustomContainer => emit_box_bg_and_border(ctx, out),
         NodeKind::Modal if crate::capacity::MAX_MODALS > 0 => emit_box_bg_and_border(ctx, out),
         NodeKind::Modal => Ok(()),
-        NodeKind::Label => {
-            emit_box_bg_and_border(ctx, out)?;
-            let inner = rect.inset(
-                node.props.padding.left as u32,
-                node.props.padding.top as u32,
-                node.props.padding.right as u32,
-                node.props.padding.bottom as u32,
-            );
-            let Point {
-                x: text_x,
-                y: text_y,
-            } = crate::layout::label_text_origin(node, ctx.text, inner);
-            let align = node.props.effective_text_align();
-            let font = ctx
-                .text
-                .resolved_font(node.props.fit_font(), node.props.font());
-            let ellipsis = node.props.ellipsis();
-            let text_style = node
-                .props
-                .text_style()
-                .with_resolved_align(node.props.is_rtl());
-            let mut text_clip = clip;
-            if ctx.text.valid() {
-                let text_size = ctx.text.size();
-                if ctx.text.align() == align
-                    && (align == TextAlign::Start || ctx.text.wrap_width() == inner.w)
-                {
-                    let mut rel_ink = ctx.text.rel_ink();
-                    if text_style.underline() || text_style.strikethrough() {
-                        rel_ink = rel_ink.union(Rect::new(
-                            0,
-                            0,
-                            text_size.width.max(1),
-                            text_size.height.saturating_add(3),
-                        ));
-                    }
-                    text_clip = clip.intersect(rel_ink.translate(text_x, text_y));
-                }
-            }
-            if !text_clip.is_empty() {
-                let eff_max_lines =
-                    if ctx.text.valid() && node.props.max_lines == 0 && ellipsis.is_enabled() {
-                        let lines = u32::from(ctx.text.lines());
-                        if lines > 0 {
-                            let step = (ctx.text.size().height / lines).max(1);
-                            let trail = node.props.line_spacing.max(0) as u32;
-                            inner
-                                .h
-                                .saturating_add(trail)
-                                .saturating_div(step)
-                                .clamp(1, 255) as u8
-                        } else {
-                            1
-                        }
-                    } else {
-                        node.props.max_lines
-                    };
-                out.push(PaintCmd::text_full(
-                    Point::new(text_x, text_y),
-                    text_clip,
-                    TextId(ctx.slot),
-                    ctx.state_fg(),
-                    inner.w,
-                    eff_max_lines,
-                    ellipsis,
-                    font,
-                    align,
-                    text_style,
-                    node.props.letter_spacing,
-                    node.props.line_spacing,
-                ))?;
-            }
-            Ok(())
-        }
+        NodeKind::Label => paint_palette_leaf(ctx, out, paint_label_node),
         NodeKind::Tab if crate::capacity::has_kind(NodeKind::Tab) => {
             if crate::capacity::TAB_INDICATOR {
                 paint_tab(ctx, out)
@@ -4801,16 +4912,39 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             }
         }
         NodeKind::Button if crate::capacity::has_kind(NodeKind::Button) => {
-            paint_button_node(ctx, out)
+            paint_palette_leaf(ctx, out, paint_button_node)
         }
         NodeKind::Toggle if crate::capacity::has_kind(NodeKind::Toggle) => {
-            paint_toggle_parts(ctx, true, true, out)
+            #[cfg(feature = "output-routing")]
+            let start = out.count();
+            paint_toggle_parts(ctx, true, true, out)?;
+            #[cfg(feature = "output-routing")]
+            if crate::capacity::has_output_kind(NodeKind::Toggle) {
+                record_control_span(ctx, out, start, 2);
+            }
+            Ok(())
         }
         NodeKind::Slider if crate::capacity::has_kind(NodeKind::Slider) => {
-            paint_slider_parts(ctx, true, true, out)
+            let start = out.count();
+            paint_slider_parts(ctx, true, true, out)?;
+            if cfg!(liuli_output_palette)
+                && crate::capacity::has_output_palette_kind(NodeKind::Slider)
+            {
+                record_control_span(ctx, out, start, out.count() - start);
+            } else if cfg!(liuli_output_slider) {
+                record_control_span(ctx, out, start, 3);
+            }
+            Ok(())
         }
         NodeKind::ProgressBar if crate::capacity::has_kind(NodeKind::ProgressBar) => {
-            paint_progress_bar_node(ctx, out)
+            #[cfg(feature = "output-routing")]
+            let start = out.count();
+            paint_progress_bar_node(ctx, out)?;
+            #[cfg(feature = "output-routing")]
+            if crate::capacity::has_output_kind(NodeKind::ProgressBar) {
+                record_control_span(ctx, out, start, 2);
+            }
+            Ok(())
         }
         NodeKind::Sparkline
             if crate::capacity::MAX_SPARKLINES > 0
@@ -4825,13 +4959,14 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
             );
             let eff_clip = clip.intersect(inner);
             if !eff_clip.is_empty() {
+                let range = ctx.tree.candidate_range(ctx.slot as usize, &ctx.node.props);
                 out.push(PaintCmd::Sparkline {
                     rect: inner,
                     clip: eff_clip,
                     color: ctx.part.indicator_color().unwrap_or(node.props.accent),
                     series: node.props.series,
-                    min: node.props.min,
-                    max: node.props.max,
+                    min: range.min,
+                    max: range.max,
                     stroke_width: ctx.part.sparkline_width().unwrap_or(1).max(1),
                 })?;
             }
@@ -4844,6 +4979,105 @@ fn paint_builtin_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result
         | NodeKind::ProgressBar
         | NodeKind::Sparkline => Ok(()),
     }
+}
+
+fn paint_palette_leaf(
+    ctx: BuiltinPaintCtx<'_>,
+    out: &mut CmdSink<'_>,
+    paint: impl FnOnce(BuiltinPaintCtx<'_>, &mut CmdSink<'_>) -> Result<(), BuildError>,
+) -> Result<(), BuildError> {
+    #[cfg(all(feature = "output-routing", liuli_output_palette))]
+    let start = out.count();
+    paint(ctx, out)?;
+    #[cfg(all(feature = "output-routing", liuli_output_palette))]
+    if crate::capacity::has_output_palette_kind(ctx.node.kind) {
+        record_control_span(ctx, out, start, out.count() - start);
+    }
+    Ok(())
+}
+
+fn paint_label_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
+    let node = ctx.node;
+    let rect = node.layout_rect;
+    let clip = node.clip_rect;
+
+    emit_box_bg_and_border(ctx, out)?;
+    let (glyph, inner) = crate::layout::label_boxes(node, ctx.part, rect);
+    let clip = if crate::capacity::LABEL_ICONS
+        && let Some(glyph) = glyph
+    {
+        if !glyph.intersect(clip).is_empty() {
+            paint_content_icon(ctx, glyph, glyph.intersect(clip), ctx.state_fg(), out)?;
+        }
+        clip.intersect(inner)
+    } else {
+        clip
+    };
+    let Point {
+        x: text_x,
+        y: text_y,
+    } = crate::layout::label_text_origin(node, ctx.text, inner);
+    let align = node.props.effective_text_align();
+    let font = ctx
+        .text
+        .resolved_font(node.props.fit_font(), node.props.font());
+    let ellipsis = node.props.ellipsis();
+    let text_style = node
+        .props
+        .text_style()
+        .with_resolved_align(node.props.is_rtl());
+    let mut text_clip = clip;
+    if ctx.text.valid() {
+        let text_size = ctx.text.size();
+        if ctx.text.align() == align
+            && (align == TextAlign::Start || ctx.text.wrap_width() == inner.w)
+        {
+            let mut rel_ink = ctx.text.rel_ink();
+            if text_style.underline() || text_style.strikethrough() {
+                rel_ink = rel_ink.union(Rect::new(
+                    0,
+                    0,
+                    text_size.width.max(1),
+                    text_size.height.saturating_add(3),
+                ));
+            }
+            text_clip = clip.intersect(rel_ink.translate(text_x, text_y));
+        }
+    }
+    if !text_clip.is_empty() {
+        let eff_max_lines =
+            if ctx.text.valid() && node.props.max_lines == 0 && ellipsis.is_enabled() {
+                let lines = u32::from(ctx.text.lines());
+                if lines > 0 {
+                    let step = (ctx.text.size().height / lines).max(1);
+                    let trail = node.props.line_spacing.max(0) as u32;
+                    inner
+                        .h
+                        .saturating_add(trail)
+                        .saturating_div(step)
+                        .clamp(1, 255) as u8
+                } else {
+                    1
+                }
+            } else {
+                node.props.max_lines
+            };
+        out.push(PaintCmd::text_full(
+            Point::new(text_x, text_y),
+            text_clip,
+            TextId(ctx.slot),
+            ctx.state_fg(),
+            inner.w,
+            eff_max_lines,
+            ellipsis,
+            font,
+            align,
+            text_style,
+            node.props.letter_spacing,
+            node.props.line_spacing,
+        ))?;
+    }
+    Ok(())
 }
 
 fn paint_button_node(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>) -> Result<(), BuildError> {
@@ -4891,22 +5125,27 @@ fn control_content(
         node.props.padding.right as u32,
         node.props.padding.bottom as u32,
     );
-    let has_icon = node.props.icon != IconKind::None;
-    let icon_sz = if has_icon {
-        u32::from(part.icon_size().unwrap_or(BUTTON_ICON_SIZE as u8))
-    } else {
-        0
-    };
-    let gap_w = if has_icon {
-        u32::from(part.icon_gap().unwrap_or(BUTTON_ICON_GAP as u8))
-    } else {
-        0
-    };
     let rtl = node.props.is_rtl();
-    let icon_pos = part
-        .icon_pos()
-        .unwrap_or(IconPosition::Leading)
-        .resolve(rtl);
+    let icon = crate::part_style::ContentIcon::for_button_or_tab(
+        node.kind,
+        node.props.icon,
+        part,
+        rect.w,
+        rtl,
+    );
+    let has_icon = icon.is_some();
+    let (icon_sz, gap_w, icon_pos) = icon.map_or_else(
+        || {
+            (
+                0,
+                0,
+                part.icon_pos()
+                    .unwrap_or(IconPosition::Leading)
+                    .resolve(rtl),
+            )
+        },
+        |i| (i.size, i.gap, i.position),
+    );
     let icon_span = if has_icon { icon_sz + gap_w } else { 0 };
     let text_size = text.size();
     let text_w = if text.valid() { text_size.width } else { 0 };
@@ -5020,6 +5259,33 @@ fn paint_control_content(
     draw_control_content(ctx, control_content(ctx.node, ctx.part, ctx.text), out)
 }
 
+fn paint_content_icon(
+    ctx: BuiltinPaintCtx<'_>,
+    rect: Rect,
+    clip: Rect,
+    foreground: Rgb565,
+    out: &mut CmdSink<'_>,
+) -> Result<(), BuildError> {
+    let color = ctx.part.icon_color().unwrap_or(foreground);
+    if ctx.paint_part(
+        crate::part_style::WidgetPart::Icon,
+        rect,
+        clip,
+        color,
+        15,
+        out,
+    )? == PaintOverride::Default
+    {
+        out.push(PaintCmd::Icon {
+            rect,
+            clip,
+            kind: ctx.node.props.icon,
+            color,
+        })?;
+    }
+    Ok(())
+}
+
 fn draw_control_content(
     ctx: BuiltinPaintCtx<'_>,
     content: ControlContent,
@@ -5037,24 +5303,10 @@ fn draw_control_content(
     let font = ctx
         .text
         .resolved_font(node.props.fit_font(), node.props.font());
-    if let Some(rect) = content.icon {
-        let color = ctx.part.icon_color().unwrap_or(fg_col);
-        if ctx.paint_part(
-            crate::part_style::WidgetPart::Icon,
-            rect,
-            clip,
-            color,
-            15,
-            out,
-        )? == PaintOverride::Default
-        {
-            out.push(PaintCmd::Icon {
-                rect,
-                clip,
-                kind: node.props.icon,
-                color,
-            })?;
-        }
+    if crate::capacity::BUTTON_OR_TAB_ICONS
+        && let Some(rect) = content.icon
+    {
+        paint_content_icon(ctx, rect, clip, fg_col, out)?;
     }
     let text_style = node.props.text_style().with_resolved_align(true);
     let text_clip = if ctx.text.valid()
@@ -5094,6 +5346,59 @@ fn draw_control_content(
     Ok(())
 }
 
+fn toggle_track_color<const N: usize>(
+    props: &crate::view::PackedProps<N>,
+    part: &WidgetPartStyle,
+    progress: i32,
+) -> Rgb565 {
+    let track_off = part
+        .track_color()
+        .or_else(|| props.bg())
+        .unwrap_or(Rgb565::new(10, 20, 10));
+    let track_on = part
+        .indicator_color()
+        .or_else(|| part.checked_bg())
+        .unwrap_or(props.accent);
+    blend_rgb565_scale(track_off, track_on, progress, ANIM_SCALE)
+}
+
+fn toggle_knob_bounds(
+    rect: Rect,
+    track: Rect,
+    part: &WidgetPartStyle,
+    rtl: bool,
+    progress: i32,
+) -> Option<Rect> {
+    let (track_x, track_y, track_w, track_h) = (track.x, track.y, track.w, track.h);
+    let inset = u32::from(
+        part.indicator_inset()
+            .unwrap_or(((track_h / 4).min(2)) as u8),
+    );
+    let default_knob = track_h.saturating_sub(inset * 2).min(track_w);
+    let (kw, kh) = part
+        .knob_size()
+        .map(|(w, h)| {
+            (
+                rect.w.min(u32::from(w.max(2))),
+                rect.h.min(u32::from(h.max(2))),
+            )
+        })
+        .unwrap_or((default_knob, default_knob));
+    if kw > 0 && kh > 0 {
+        let travel = track_w.saturating_sub(kw.saturating_add(inset * 2)) as i32;
+        let off = (travel * progress + ANIM_SCALE / 2) / ANIM_SCALE;
+        let knob_x = if rtl {
+            track_x + inset as i32 + travel - off
+        } else {
+            track_x + inset as i32 + off
+        };
+        let knob_y = track_y + ((track_h as i32 - kh as i32) / 2);
+        Some(Rect::new(knob_x, knob_y, kw, kh))
+    } else {
+        None
+    }
+}
+
 fn paint_toggle_parts(
     ctx: BuiltinPaintCtx<'_>,
     draw_track: bool,
@@ -5108,11 +5413,6 @@ fn paint_toggle_parts(
         return Ok(());
     }
     let track_rect = crate::composition::PartBounds::ToggleTrack.resolve(rect, part);
-    let track_x = track_rect.x;
-    let track_y = track_rect.y;
-    let track_w = track_rect.w;
-    let track_h = track_rect.h;
-
     let default_progress = if node.props.checked() { ANIM_SCALE } else { 0 };
     let progress = ctx
         .anims
@@ -5128,16 +5428,8 @@ fn paint_toggle_parts(
         .clamp(0, ANIM_SCALE);
 
     if draw_track {
-        let track_off = part
-            .track_color()
-            .or_else(|| node.props.bg())
-            .unwrap_or(Rgb565::new(10, 20, 10));
-        let track_on = part
-            .indicator_color()
-            .or_else(|| part.checked_bg())
-            .unwrap_or(node.props.accent);
-        let track_color = blend_rgb565_scale(track_off, track_on, progress, ANIM_SCALE);
-        let r = part.track_radius().unwrap_or((track_h / 2) as u8);
+        let track_color = toggle_track_color(&node.props, part, progress);
+        let r = part.track_radius().unwrap_or((track_rect.h / 2) as u8);
         if ctx.paint_part(
             crate::part_style::WidgetPart::Track,
             track_rect,
@@ -5161,30 +5453,10 @@ fn paint_toggle_parts(
     }
 
     if draw_knob {
-        let inset = u32::from(
-            part.indicator_inset()
-                .unwrap_or(((track_h / 4).min(2)) as u8),
-        );
-        let default_knob = track_h.saturating_sub(inset * 2).min(track_w);
-        let (kw, kh) = part
-            .knob_size()
-            .map(|(w, h)| {
-                (
-                    rect.w.min(u32::from(w.max(2))),
-                    rect.h.min(u32::from(h.max(2))),
-                )
-            })
-            .unwrap_or((default_knob, default_knob));
-        if kw > 0 && kh > 0 {
-            let travel = track_w.saturating_sub(kw.saturating_add(inset * 2)) as i32;
-            let off = (travel * progress + ANIM_SCALE / 2) / ANIM_SCALE;
-            let knob_x = if node.props.is_rtl() {
-                track_x + inset as i32 + travel - off
-            } else {
-                track_x + inset as i32 + off
-            };
-            let knob_y = track_y + ((track_h as i32 - kh as i32) / 2);
-            let knob_rect = Rect::new(knob_x, knob_y, kw, kh);
+        if let Some(knob_rect) =
+            toggle_knob_bounds(rect, track_rect, part, node.props.is_rtl(), progress)
+        {
+            let kh = knob_rect.h;
             let knob_col = part.knob_color().unwrap_or_else(|| ctx.state_fg());
             if ctx.paint_part(
                 crate::part_style::WidgetPart::Knob,
@@ -5219,11 +5491,380 @@ fn animated_width(ctx: BuiltinPaintCtx<'_>, width: u32, final_width: u32) -> u32
     let node = ctx.node;
     if node.motion.state() == crate::view::MotionState::Value
         && let Some(p) = ctx.anims.cached_value(node.key, AnimProp::Style)
-        && p != node.motion_target(false)
+        && p != node.motion_target_with_bounds(false, || {
+            ctx.tree.candidate_range(ctx.slot as usize, &ctx.node.props)
+        })
     {
         return (u64::from(width) * p.clamp(0, ANIM_SCALE) as u64 / ANIM_SCALE as u64) as u32;
     }
     final_width
+}
+
+fn slider_fill(p: NumericRange, value: i16, width: u32) -> u32 {
+    let min = i64::from(p.min);
+    let span = (i64::from(p.max) - min).max(1);
+    let value = i64::from(value.clamp(p.min, p.max.max(p.min))) - min;
+    (i64::from(width) * value / span) as u32
+}
+
+// The node budget determines the number of slot bits. The remaining bits encode
+// a complete body length and hover state in the same two-word entry.
+const SPAN_SHIFT: u32 = usize::BITS - crate::capacity::MAX_NODES.saturating_sub(1).leading_zeros();
+const SPAN_SLOT_MASK: u16 = (1 << SPAN_SHIFT) - 1;
+// MAX_COMMANDS is at most 65534. Every nonempty paint range starts below this value.
+const ANIMATION_PENDING: u16 = u16::MAX - 1;
+const SPAN_HOVERED: u16 = 1 << 15;
+const MAX_SPAN: usize = (0x7fff >> SPAN_SHIFT) as usize;
+const _: () = assert!(crate::capacity::MAX_NODES <= SPAN_SLOT_MASK as usize + 1);
+
+fn record_control_span(
+    ctx: BuiltinPaintCtx<'_>,
+    out: &mut CmdSink<'_>,
+    start: usize,
+    expected: usize,
+) {
+    if ctx.node.props.paint_mode() == PaintMode::Default && !ctx.part.has_painter() {
+        record_span(ctx, out, start, expected);
+    }
+}
+
+fn record_span(ctx: BuiltinPaintCtx<'_>, out: &mut CmdSink<'_>, start: usize, expected: usize) {
+    #[allow(irrefutable_let_patterns)]
+    if let CmdSink::Write(list) = out
+        && expected <= MAX_SPAN
+        && list.count == start + expected
+    {
+        let count = list.tracked_control_count();
+        let stable = crate::capacity::MAX_ANIMATIONS == 0
+            || ctx.node.motion.state() == crate::view::MotionState::None
+            || ctx.node.has_value_motion();
+        let tag = ctx.slot
+            | ((expected as u16) << SPAN_SHIFT)
+            | if ctx.is_hovered() { SPAN_HOVERED } else { 0 };
+        for (slot, first) in &mut list.control_spans[..count] {
+            if (stable || *first == ANIMATION_PENDING) && *slot & SPAN_SLOT_MASK == ctx.slot {
+                *slot = tag;
+                *first = start as u16;
+            }
+        }
+    }
+}
+
+#[cfg(feature = "output-routing")]
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct ControlPatch {
+    first: u16,
+    part_rect: Rect,
+    track_color: Option<Rgb565>,
+    part_color: Option<Rgb565>,
+    part_radius: Option<u8>,
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct SliderPatch {
+    first: usize,
+    indicator: Rect,
+    knob: Rect,
+}
+
+impl CommandList {
+    fn tracked_control_count(&self) -> usize {
+        usize::from(self.control_count.first().copied().unwrap_or(0))
+    }
+
+    #[doc(hidden)]
+    pub fn track_controls(&mut self, slots: impl Iterator<Item = u16>) {
+        let Some(count) = self.control_count.first_mut() else {
+            return;
+        };
+        *count = 0;
+        for (entry, slot) in self.control_spans.iter_mut().zip(slots) {
+            *entry = (slot, u16::MAX);
+            *count += 1;
+        }
+    }
+
+    /// Reuse resource-only binding entries and spare capacity for animation owners.
+    /// Excess owners and bodies without a verified span use the full emitter.
+    #[cfg(all(feature = "output-routing", liuli_output_widget))]
+    #[doc(hidden)]
+    pub fn track_animation_slots(
+        &mut self,
+        slots: impl Iterator<Item = u16>,
+        reusable: impl Fn(usize) -> bool,
+    ) {
+        let mut n = self.tracked_control_count();
+        for slot in slots {
+            if self.control_spans[..n]
+                .iter()
+                .any(|&(tag, _)| tag & SPAN_SLOT_MASK == slot)
+            {
+                continue;
+            }
+            let free = (0..n).find(|&i| self.control_spans[i].1 == u16::MAX && reusable(i));
+            if let Some(i) = free {
+                self.control_spans[i] = (slot, ANIMATION_PENDING);
+            } else if n < self.control_spans.len() {
+                self.control_spans[n] = (slot, ANIMATION_PENDING);
+                n += 1;
+            } else {
+                break;
+            }
+        }
+        if let Some(count) = self.control_count.first_mut() {
+            *count = n as u8;
+        }
+    }
+
+    #[cfg(all(feature = "output-routing", liuli_output_widget))]
+    #[doc(hidden)]
+    pub fn animation_binding(&self, tree: &RetainedTree, key: Key) -> Option<(usize, u16)> {
+        self.control_spans[..self.tracked_control_count()]
+            .iter()
+            .enumerate()
+            .find_map(|(index, &(tag, first))| {
+                let slot = tag & SPAN_SLOT_MASK;
+                (first < ANIMATION_PENDING && tree.nodes[usize::from(slot)].key == key)
+                    .then_some((index, slot))
+            })
+    }
+
+    #[doc(hidden)]
+    pub fn track_sliders(&mut self, slots: impl Iterator<Item = u16>) {
+        self.track_controls(slots)
+    }
+
+    // The prepared binding index is identical in the routing table and command list.
+    fn control_span(&self, binding: usize, slot: u16) -> Option<(u16, usize, bool)> {
+        let &(tagged, start) = self.control_spans[..self.tracked_control_count()].get(binding)?;
+        (tagged & SPAN_SLOT_MASK == slot && start < ANIMATION_PENDING).then_some((
+            start,
+            usize::from((tagged & !SPAN_HOVERED) >> SPAN_SHIFT),
+            tagged & SPAN_HOVERED != 0,
+        ))
+    }
+
+    /// The default painter records only complete track/indicator/knob triples.
+    /// Validate before touching any of the live commands.
+    #[doc(hidden)]
+    #[cfg(not(liuli_page_ranges))]
+    pub fn slider_patch(&self, slot: u16, node: &RetainedNode, value: i16) -> Option<SliderPatch> {
+        let binding = self.control_spans[..self.tracked_control_count()]
+            .iter()
+            .position(|(s, _)| *s & SPAN_SLOT_MASK == slot)?;
+        self.slider_patch_at(binding, slot, node, value)
+    }
+
+    #[doc(hidden)]
+    #[cfg(not(liuli_page_ranges))]
+    pub fn slider_patch_at(
+        &self,
+        binding: usize,
+        slot: u16,
+        node: &RetainedNode,
+        value: i16,
+    ) -> Option<SliderPatch> {
+        self.slider_patch_with_bounds_at(binding, slot, node, node.props.numeric_range(), value)
+    }
+
+    #[doc(hidden)]
+    pub fn slider_patch_with_bounds_at(
+        &self,
+        binding: usize,
+        slot: u16,
+        node: &RetainedNode,
+        bounds: NumericRange,
+        value: i16,
+    ) -> Option<SliderPatch> {
+        if !cfg!(liuli_output_slider) {
+            return None;
+        }
+        let (first, 3, _) = self.control_span(binding, slot)? else {
+            return None;
+        };
+        let first = usize::from(first);
+        let [
+            PaintCmd::FillRoundedRect { rect: track, .. },
+            PaintCmd::FillRoundedRect {
+                rect: indicator, ..
+            },
+            PaintCmd::FillRoundedRect { rect: knob, .. },
+        ] = self.cmds[..self.count].get(first..first + 3)?
+        else {
+            return None;
+        };
+        let fill = slider_fill(bounds, value, track.w);
+        if fill == 0 {
+            return None;
+        }
+        let rtl = node.props.is_rtl();
+        let indicator = Rect {
+            x: track.x + if rtl { (track.w - fill) as i32 } else { 0 },
+            w: fill,
+            ..*indicator
+        };
+        let knob = Rect {
+            x: node.layout_rect.x + if rtl { track.w - fill } else { fill } as i32,
+            ..*knob
+        };
+        Some(SliderPatch {
+            first,
+            indicator,
+            knob,
+        })
+    }
+
+    /// Prepare a value change using the default painter's indicator geometry.
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn progress_patch_at(
+        &self,
+        binding: usize,
+        slot: u16,
+        tree: &RetainedTree,
+        value: i16,
+    ) -> Option<ControlPatch> {
+        if !crate::capacity::has_output_kind(NodeKind::ProgressBar) {
+            return None;
+        }
+        let (first, 2, _) = self.control_span(binding, slot)? else {
+            return None;
+        };
+        let node = &tree.nodes[usize::from(slot)];
+        if node.kind != NodeKind::ProgressBar {
+            return None;
+        }
+        let [
+            PaintCmd::FillRoundedRect {
+                radius,
+                border_color,
+                border_width,
+                ..
+            },
+            PaintCmd::FillRoundedRect { clip, .. },
+        ] = self.cmds[..self.count].get(usize::from(first)..usize::from(first) + 2)?
+        else {
+            return None;
+        };
+        let part = tree.part_styles.get(usize::from(slot));
+        let (rect, next_clip, radius) = progress_indicator(
+            node,
+            tree.numeric_range(slot as usize),
+            part,
+            value,
+            *radius,
+            *border_color,
+            *border_width,
+            |_, fill| fill,
+        )?;
+        if *clip != next_clip {
+            return None;
+        }
+        Some(ControlPatch {
+            first,
+            part_rect: rect,
+            track_color: None,
+            part_color: None,
+            part_radius: Some(radius),
+        })
+    }
+
+    /// An animated toggle needs the animation installed by normal reconciliation.
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn toggle_patch_at(
+        &self,
+        binding: usize,
+        slot: u16,
+        tree: &RetainedTree,
+        checked: bool,
+        #[cfg(liuli_output_toggle_motion)] progress: i32,
+    ) -> Option<ControlPatch> {
+        if !crate::capacity::has_output_kind(NodeKind::Toggle) {
+            return None;
+        }
+        let (first, 2, hovered) = self.control_span(binding, slot)? else {
+            return None;
+        };
+        let node = &tree.nodes[usize::from(slot)];
+        if node.kind != NodeKind::Toggle {
+            return None;
+        }
+        let [
+            PaintCmd::FillRoundedRect { rect: track, .. },
+            PaintCmd::FillRoundedRect { .. },
+        ] = self.cmds[..self.count].get(usize::from(first)..usize::from(first) + 2)?
+        else {
+            return None;
+        };
+        let part = tree.part_styles.get(usize::from(slot));
+        #[cfg(not(liuli_output_toggle_motion))]
+        let progress = if checked { ANIM_SCALE } else { 0 };
+        let rect = toggle_knob_bounds(
+            node.layout_rect,
+            *track,
+            part,
+            node.props.is_rtl(),
+            progress,
+        )?;
+        let track_color = toggle_track_color(&node.props, part, progress);
+        let mut state = color_state_with(node, node.pressed, hovered);
+        state.0 =
+            (state.0 & !VisualState::CHECKED.0) | (u8::from(checked) * VisualState::CHECKED.0);
+        let knob_color = part
+            .knob_color()
+            .unwrap_or_else(|| part.foreground(state, node.props.fg));
+        Some(ControlPatch {
+            first,
+            part_rect: rect,
+            track_color: Some(track_color),
+            part_color: Some(knob_color),
+            part_radius: None,
+        })
+    }
+
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn apply_control_patch(&mut self, patch: ControlPatch) {
+        let first = usize::from(patch.first);
+        if let Some(new_color) = patch.track_color
+            && let PaintCmd::FillRoundedRect { color, .. } = &mut self.cmds[first]
+        {
+            *color = new_color;
+        }
+        let index = first + 1;
+        if let PaintCmd::FillRoundedRect {
+            rect,
+            color,
+            radius,
+            ..
+        } = &mut self.cmds[index]
+        {
+            *rect = patch.part_rect;
+            if let Some(new) = patch.part_color {
+                *color = new;
+            }
+            if let Some(new) = patch.part_radius {
+                *radius = new;
+            }
+            self.cmd_y_mask[index] = cmd_strip_mask(&self.cmds[index]);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn apply_slider_patch(&mut self, patch: SliderPatch) {
+        for (index, next) in [
+            (patch.first + 1, patch.indicator),
+            (patch.first + 2, patch.knob),
+        ] {
+            if let PaintCmd::FillRoundedRect { rect, .. } = &mut self.cmds[index] {
+                *rect = next;
+                self.cmd_y_mask[index] = cmd_strip_mask(&self.cmds[index]);
+            }
+        }
+    }
 }
 
 fn slider_parts_geometry(ctx: BuiltinPaintCtx<'_>) -> (Rect, Rect, u32) {
@@ -5231,10 +5872,15 @@ fn slider_parts_geometry(ctx: BuiltinPaintCtx<'_>) -> (Rect, Rect, u32) {
     let (track, _) = ctx.part.slider_track_bounds(size);
     let (kw, kh) = ctx.part.slider_knob_size(size);
     let p = &ctx.node.props;
-    let min = i64::from(p.min);
-    let span = (i64::from(p.max) - min).max(1);
-    let value = i64::from(p.value.clamp(p.min, p.max.max(p.min))) - min;
-    let fill = animated_width(ctx, track.w, (i64::from(track.w) * value / span) as u32);
+    let fill = animated_width(
+        ctx,
+        track.w,
+        slider_fill(
+            ctx.tree.candidate_range(ctx.slot as usize, &ctx.node.props),
+            p.value,
+            track.w,
+        ),
+    );
     let x = if p.is_rtl() {
         track.w.saturating_sub(fill)
     } else {
@@ -5393,6 +6039,53 @@ fn paint_progress_bar_node(
         })?;
     }
 
+    if let Some((fill_rect, ind_clip, fill_r)) = progress_indicator(
+        node,
+        ctx.tree.candidate_range(ctx.slot as usize, &ctx.node.props),
+        part,
+        node.props.value,
+        radius,
+        border_color,
+        border_width,
+        |w, fill| animated_width(ctx, w, fill),
+    ) {
+        let ind_color = part.indicator_color().unwrap_or(node.props.accent);
+        if ctx.paint_part(
+            crate::part_style::WidgetPart::Indicator,
+            fill_rect,
+            ind_clip,
+            ind_color,
+            15,
+            out,
+        )? == PaintOverride::Default
+        {
+            out.push(PaintCmd::FillRoundedRect {
+                rect: fill_rect,
+                clip: ind_clip,
+                color: ind_color,
+                radius: fill_r,
+                border_color: None,
+                border_width: 0,
+            })?;
+        }
+    }
+    Ok(())
+}
+
+// The returned rectangle, clip and radius describe the optional indicator in both paths.
+fn progress_indicator(
+    node: &RetainedNode,
+    range: NumericRange,
+    part: &WidgetPartStyle,
+    value: i16,
+    radius: u8,
+    border_color: Option<Rgb565>,
+    border_width: u8,
+    animate: impl FnOnce(u32, u32) -> u32,
+) -> Option<(Rect, Rect, u8)> {
+    let rect = node.layout_rect;
+    let clip = node.clip_rect;
+    let props = &node.props;
     let bw = part.indicator_inset().map(u32::from).unwrap_or_else(|| {
         if border_color.is_some() && border_width > 0 {
             border_width as u32
@@ -5402,18 +6095,18 @@ fn paint_progress_bar_node(
     });
     let inner = rect.inset(bw, bw, bw, bw);
     if !inner.is_empty() {
-        let min = node.props.min as i64;
-        let max = node.props.max as i64;
+        let min = range.min as i64;
+        let max = range.max as i64;
         let fill_w = if min >= max {
             inner.w
         } else {
-            let clamped = (node.props.value as i64).clamp(min, max);
+            let clamped = i64::from(value).clamp(min, max);
             let span = max - min;
             (((inner.w as i64) * (clamped - min) + span / 2) / span).clamp(0, inner.w as i64) as u32
         };
-        let fill_w = animated_width(ctx, inner.w, fill_w);
+        let fill_w = animate(inner.w, fill_w);
         if fill_w > 0 {
-            let fill_x = if node.props.is_rtl() {
+            let fill_x = if props.is_rtl() {
                 inner.x + (inner.w.saturating_sub(fill_w)) as i32
             } else {
                 inner.x
@@ -5424,29 +6117,10 @@ fn paint_progress_bar_node(
                 .unwrap_or_else(|| radius.saturating_sub(bw as u8))
                 .min((fill_rect.h / 2).min(255) as u8)
                 .min((fill_rect.w / 2).min(255) as u8);
-            let ind_clip = clip.intersect(inner);
-            let ind_color = part.indicator_color().unwrap_or(node.props.accent);
-            if ctx.paint_part(
-                crate::part_style::WidgetPart::Indicator,
-                fill_rect,
-                ind_clip,
-                ind_color,
-                15,
-                out,
-            )? == PaintOverride::Default
-            {
-                out.push(PaintCmd::FillRoundedRect {
-                    rect: fill_rect,
-                    clip: ind_clip,
-                    color: ind_color,
-                    radius: fill_r,
-                    border_color: None,
-                    border_width: 0,
-                })?;
-            }
+            return Some((fill_rect, clip.intersect(inner), fill_r));
         }
     }
-    Ok(())
+    None
 }
 
 fn emit_path_stroke(
@@ -5903,15 +6577,23 @@ fn resolve_node_radii(
             target
         };
         if let Some(cr) = part.checked_radii() {
-            let t =
-                node.state_progress_for(crate::view::MotionState::Checked, is_focused_ring, anims);
+            let t = node.state_progress_for(
+                crate::view::MotionState::Checked,
+                is_focused_ring,
+                anims,
+                || NumericRange::DEFAULT,
+            );
             if t > 0 {
                 cur = lerp_corner_radii(cur, mask_seam(cr), t);
             }
         }
         if let Some(pr) = part.pressed_radii() {
-            let t =
-                node.state_progress_for(crate::view::MotionState::Pressed, is_focused_ring, anims);
+            let t = node.state_progress_for(
+                crate::view::MotionState::Pressed,
+                is_focused_ring,
+                anims,
+                || NumericRange::DEFAULT,
+            );
             if t > 0 {
                 cur = lerp_corner_radii(cur, mask_seam(pr), t);
             }

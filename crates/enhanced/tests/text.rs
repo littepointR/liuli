@@ -410,16 +410,8 @@ fn paragraph_mixed_script_continuity_rtl_align_and_ellipsis_clusters() {
 
     // Script-neutral digits/spaces stay on the active font (showcase.ttf, index 1) when covered by it
     // rather than ping-ponging back to fallback font 0 (example.ttf).
-    let showcase = ShapingFont::from_bytes(
-        include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"),
-        0,
-    )
-    .unwrap();
-    let example = ShapingFont::from_bytes(
-        include_bytes!("../../../apps/widget-demo/assets/example.ttf"),
-        0,
-    )
-    .unwrap();
+    let showcase = ShapingFont::from_bytes(include_bytes!("fonts/showcase.ttf"), 0).unwrap();
+    let example = ShapingFont::from_bytes(include_bytes!("fonts/example.ttf"), 0).unwrap();
     let fonts = [example, showcase];
     let mixed = "上 123 中";
     let mut shaped = Vec::new();
@@ -461,11 +453,7 @@ fn paragraph_mixed_script_continuity_rtl_align_and_ellipsis_clusters() {
 
     // Start and Middle ellipsis preserve valid byte offsets into original `text`.
     let sc = [&fonts[1]];
-    let sc_slice = [ShapingFont::from_bytes(
-        include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"),
-        0,
-    )
-    .unwrap()];
+    let sc_slice = [ShapingFont::from_bytes(include_bytes!("fonts/showcase.ttf"), 0).unwrap()];
     let _ = sc;
     for mode in [EllipsisMode::Start, EllipsisMode::Middle] {
         let mut ell = Vec::new();
@@ -555,11 +543,7 @@ fn shaped_font_set_uncacheable_fallback_trailing_nl_spacing_rtl_start_and_field_
     };
 
     let ar = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
-    let sc = ShapingFont::from_bytes(
-        include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"),
-        0,
-    )
-    .unwrap();
+    let sc = ShapingFont::from_bytes(include_bytes!("fonts/showcase.ttf"), 0).unwrap();
 
     // 1. Tiny cache_bytes=24 must still draw uncacheable glyphs via direct fallback in ShapedFontSet.
     let fs_tiny = ShapedFontSet::new(
@@ -714,11 +698,7 @@ fn round2_enhanced_bidi_wrap_single_line_word_and_descender_min_safe() {
     use liuli_enhanced::{ParagraphAlign, ParagraphOptions, shape_paragraph_wrapped};
 
     let ar = ShapingFont::from_bytes(include_bytes!("fonts/Arabic.ttf"), 0).unwrap();
-    let sc = ShapingFont::from_bytes(
-        include_bytes!("../../../apps/widget-demo/assets/showcase.ttf"),
-        0,
-    )
-    .unwrap();
+    let sc = ShapingFont::from_bytes(include_bytes!("fonts/showcase.ttf"), 0).unwrap();
     let fonts = [ar, sc];
 
     // 1. Continuation line starting with Latin inside RTL paragraph keeps RTL base level
@@ -914,7 +894,7 @@ fn preedit_taps_follow_the_displayed_graphemes_through_cancellation() {
 
     let make = |text: &str, width| {
         let fonts = [
-            &include_bytes!("../../../apps/widget-demo/assets/showcase.ttf")[..],
+            &include_bytes!("fonts/showcase.ttf")[..],
             &include_bytes!("fonts/Arabic.ttf")[..],
             &include_bytes!("fonts/Devanagari.ttf")[..],
         ]

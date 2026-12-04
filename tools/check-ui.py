@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,8 +26,8 @@ def check(screenshots):
     packaged = (ROOT / "vendor").is_dir() and (ROOT / "liuli-alarms").is_dir()
     alarms = ROOT / ("liuli-alarms" if packaged else "apps/alarms")
     catalog = ROOT / ("liuli-widget-demo" if packaged else "apps/widget-demo")
-    fixtures = alarms / "tests/fixtures"
     manifest = str(alarms / "Cargo.toml")
+    sim = next((ROOT / "vendor").glob("liuli-sim-*/Cargo.toml")) if packaged else ROOT / "host/sim/Cargo.toml"
     if packaged:
         exe = ".exe" if os.name == "nt" else ""
         demo = [str(ROOT / "tools/bin" / ("liuli-widget-demo" + exe))]
@@ -43,30 +42,25 @@ def check(screenshots):
     run(*demo, "--studio", "--size", "800x480", *landscape)
     run(*demo, "--size", "240x536", "--headless")
     run(*demo, "--showcase", *landscape)
-    for size, trace in (("800x480", "h743-widgets.trace"), ("240x536", "portrait-widgets.trace"),
+    for size, trace in (("800x480", "landscape-widgets.trace"), ("240x536", "portrait-widgets.trace"),
                         ("240x536", "portrait-catalog.trace"), ("240x536", "portrait-composition.trace"),
-                        ("800x480", "h743-strip-fling.trace"), ("800x480", "h743-composition.trace"),
-                        ("800x480", "h743-focus-shapes.trace")):
-        run(*demo, "--size", size, "--replay", str(catalog / "tests/fixtures" / trace))
+                        ("800x480", "landscape-strip-fling.trace"), ("800x480", "landscape-composition.trace"),
+                        ("800x480", "landscape-focus-shapes.trace")):
+        run(*demo, "--size", size, "--replay", str(catalog / "replays" / trace))
 
     run("cargo", "test", "--offline", "--locked", "--release", "--manifest-path",
         str(catalog / "Cargo.toml"), "--features", "desktop", "--test", "composition", "--test", "geometry")
     run("cargo", "test", "--offline", "--locked", "--release", "--manifest-path",
         str(catalog / "Cargo.toml"), "--features", "desktop,enhanced,layer-pool", "--test", "layer_allocations", "--test", "frame_profile", "--test", "effects",
         "--test", "showcase", "--test", "composition", "--test", "geometry")
+    run("cargo", "test", "--offline", "--locked", "--release", "--manifest-path", str(sim), "--test", "transform")
     run("cargo", "test", "--offline", "--locked", "--release", "--manifest-path", manifest,
         "--all-features", "--tests")
     run(*planned(alarms, "run", example="diagnostics"), "--example", "diagnostics")
     editor = [*planned(alarms, "run", "enhanced", "editor"), "--example", "editor", "--"]
-    run(*editor, str(catalog/"assets/Arabic.ttf"), str(catalog/"assets/Devanagari.ttf"), "--headless")
+    run(*editor, str(alarms/"examples/fonts/Arabic.ttf"), str(alarms/"examples/fonts/Devanagari.ttf"), "--headless")
     run(*editor, "--replay", str(ROOT/"docs/hardware/rc1-browser-ime.trace"))
-    with TemporaryDirectory() as directory:
-        exported = Path(directory) / "from-device.trace"
-        run(sys.executable, str(ROOT/"tools/export-touch-trace.py"), "--log",
-            str(fixtures/"s3-long-press.serial.gz"), "--out", str(exported))
-        if exported.read_text(encoding="ascii") != (fixtures/"s3-long-press.trace").read_text(encoding="ascii"):
-            raise ValueError("exported board trace differs from the regression fixture")
-        run(*planned(alarms, "run"), "--example", "preview", "--", str(alarms/"assets/body.lf4"), "--replay", str(exported))
+    run(sys.executable, ROOT / "boards/waveshare-s3-amoled/verify-recorded-touch.py")
     print("UI regressions passed", flush=True)
 
 

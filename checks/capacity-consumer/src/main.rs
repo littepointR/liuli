@@ -13,7 +13,7 @@ fn verify_stock_components() {
     use liuli_widgets::{DropdownState, TableColumn, Theme, components};
 
     fn check(children: impl Component, expected: usize) {
-        let declaration = scene(Key(0), NodeProps::new(), children);
+        let declaration = scene(Key(0), Props::new(), children);
         let capacity = declaration.static_demand().unwrap();
         let mut draft = liuli::core::view::DraftTree::new();
         let mut pools = liuli::core::node::ScenePools::new();

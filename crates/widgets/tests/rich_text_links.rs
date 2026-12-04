@@ -42,11 +42,12 @@ enum Msg {
 struct Consumer;
 impl App for Consumer {
     type Model = Model;
+    type ViewState = ();
     type Msg = Msg;
     fn view(model: &Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new().bg(Theme::LIGHT.background),
+            Props::new().bg(Theme::LIGHT.background),
             move |ui| {
                 let content = |ui: &mut Children<'_, '_>| {
                     if let Some(role) = model.input {
@@ -59,7 +60,12 @@ impl App for Consumer {
                 let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
                 match model.container {
                     Container::Direct => content(ui),
-                    Container::Pan => ui.column(Key(3), fill.input(InputSpec::PAN_X), content),
+                    Container::Pan => ui.container(
+                        Key(3),
+                        NodeKind::Column,
+                        fill.input(InputSpec::PAN_X),
+                        content,
+                    ),
                     Container::Scroll => {
                         ui.scroll_y(Key(3), fill.padding(EdgeInsets::all(4)), |ui| {
                             content(ui)?;

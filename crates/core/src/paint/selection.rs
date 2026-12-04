@@ -271,7 +271,9 @@ pub(super) fn paint_sliding_invert_indicator(
         target
     };
     let focused = ctx.focus.focused_slot == Some(i as u16);
-    let press_p = owner.state_progress_unclamped_for(MotionState::Pressed, focused, anims);
+    let press_p = owner.state_progress_unclamped_for(MotionState::Pressed, focused, anims, || {
+        crate::view::NumericRange::DEFAULT
+    });
     if press_p > 0 && bounds.w > 6 {
         let max_inset = ((bounds.w - 4) / 2).min(2) as i32;
         let inset_x =
@@ -371,6 +373,7 @@ pub(super) fn paint_selection(
             MotionState::Pressed,
             ctx.state.focused,
             ctx.anims,
+            || crate::view::NumericRange::DEFAULT,
         );
         if press_p > 0 {
             let max_inset = ((shape.w - 4) / 2).min(2) as i32;

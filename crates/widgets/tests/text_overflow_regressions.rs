@@ -78,6 +78,7 @@ struct OverflowWidgetsApp;
 
 impl App for OverflowWidgetsApp {
     type Model = OverflowWidgetsModel;
+    type ViewState = ();
     type Msg = OverflowWidgetsMsg;
 
     const ADAPTIVE_LAYOUT: bool = true;
@@ -174,19 +175,18 @@ impl App for OverflowWidgetsApp {
         t.typography.caption = FontId::Small12;
         layout(
             K_ROOT,
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(t.background)
                 .padding(EdgeInsets::all(4)),
             move |ui| {
                 ui.column(
                     Key(2),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .gap(3),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(3),
                     |c| {
-                        c.button(
+                        c.leaf(
                             Key(9),
+                            NodeKind::Button,
                             t.control()
                                 .size(Length::Px(48), Length::Px(14))
                                 .text(TextRef::Static("Init")),
@@ -490,6 +490,7 @@ fn mono_menu_preserves_right_value_and_retained_menu_uses_middle_ellipsis() {
     struct MenuApp;
     impl App for MenuApp {
         type Model = MenuModel;
+        type ViewState = ();
         type Msg = UiAction;
         fn update(_: &mut MenuModel, _: UiAction, _: InstantMs) -> Change {
             Change::Unchanged
@@ -499,7 +500,7 @@ fn mono_menu_preserves_right_value_and_retained_menu_uses_middle_ellipsis() {
         }
         fn view(m: &MenuModel) -> impl Scene {
             let menu = Menu::<(), 2, 40, 18>::new(Key(10), ITEMS, "<");
-            layout(Key(1), NodeProps::new(), move |ui| {
+            layout(Key(1), Props::new(), move |ui| {
                 ui.show(menu.component(&m.0, Theme::DARK))
             })
         }
@@ -527,7 +528,7 @@ fn mono_menu_preserves_right_value_and_retained_menu_uses_middle_ellipsis() {
 fn chart_scrubbing_keeps_stock_geometry_and_reserves_space_for_large_captions() {
     let size = Size::new(320, 120);
     let axis = ChartAxisSpec::DEFAULT.with_x_labels(&["0", "10"]);
-    let stock = telemetry_plot_rect(size, &axis, 2);
+    let stock = telemetry_plot_rect(size, &axis, 2, 16);
     assert_eq!(stock, Rect::new(32, 22, 282, 78));
     for height in [10, 12, 16] {
         assert_eq!(

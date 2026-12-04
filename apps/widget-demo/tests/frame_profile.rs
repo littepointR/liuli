@@ -5,11 +5,15 @@ use liuli_widget_demo::showcase::{ShowcaseApp, ShowcaseModel, showcase_fonts};
 #[test]
 fn graphics_drag_reports_path_gradient_and_shadow_visits() {
     for (width, height, trace) in [
-        (800, 480, include_str!("fixtures/h743-composition.trace")),
+        (
+            800,
+            480,
+            include_str!("../replays/landscape-composition.trace"),
+        ),
         (
             240,
             536,
-            include_str!("fixtures/portrait-composition.trace"),
+            include_str!("../replays/portrait-composition.trace"),
         ),
     ] {
         let size = Size::new(width, height);
@@ -55,11 +59,11 @@ fn bounded_layer_backends_match_the_reference_at_every_touch() {
     for (size, trace) in [
         (
             Size::new(240, 536),
-            include_str!("fixtures/portrait-composition.trace"),
+            include_str!("../replays/portrait-composition.trace"),
         ),
         (
             Size::new(800, 480),
-            include_str!("fixtures/h743-composition.trace"),
+            include_str!("../replays/landscape-composition.trace"),
         ),
     ] {
         for memory in [
@@ -120,7 +124,7 @@ fn portrait_replay_opens_a_translucent_dialog_after_dragging_the_graphic() {
     .unwrap();
     liuli_sim::preview::replay_trace(
         &mut app,
-        include_str!("fixtures/portrait-layer-blend.trace"),
+        include_str!("../replays/portrait-layer-blend.trace"),
     )
     .unwrap();
     assert_eq!(app.engine().model().active_modal(), ModalKind::Confirm);

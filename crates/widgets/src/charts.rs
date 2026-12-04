@@ -176,15 +176,10 @@ fn sample_x(plot: Rect, idx: usize, total: usize) -> i32 {
     (i64::from(plot.x) + i64::from(dx)).min(i64::from(i32::MAX)) as i32
 }
 
-/// Inner plot rectangle for the standard 16-pixel caption line used by the desktop showcase.
-/// Use [`telemetry_plot_rect_with_line_height`] when the `Small12` font slot has other metrics.
-#[inline]
-pub fn telemetry_plot_rect(sz: Size, axis: &ChartAxisSpec<'_>, series_count: usize) -> Rect {
-    telemetry_plot_rect_with_line_height(sz, axis, series_count, 16)
-}
+pub use telemetry_plot_rect as telemetry_plot_rect_with_line_height;
 
 /// Compute the plot rectangle for pointer scrubbing with the same `Small12` line height as painting.
-pub fn telemetry_plot_rect_with_line_height(
+pub fn telemetry_plot_rect(
     sz: Size,
     axis: &ChartAxisSpec<'_>,
     series_count: usize,
@@ -443,7 +438,7 @@ pub fn paint_telemetry_chart(
         || (series.len() > 1 && series.windows(2).all(|w| w[0].color == w[1].color));
     let (y_min, y_max) = axis.resolve_range(series);
     let line_height = canvas.line_height(FontId::Small12).max(1);
-    let plot = telemetry_plot_rect_with_line_height(sz, &axis, series.len(), line_height);
+    let plot = telemetry_plot_rect(sz, &axis, series.len(), line_height);
     if plot.w < 4 || plot.h < 4 {
         return Ok(());
     }
@@ -627,7 +622,7 @@ pub fn paint_area_chart(
     let mono = canvas.is_monochrome();
     let (y_min, y_max) = axis.resolve_range(&[series]);
     let line_height = canvas.line_height(FontId::Small12).max(1);
-    let plot = telemetry_plot_rect_with_line_height(sz, &axis, 1, line_height);
+    let plot = telemetry_plot_rect(sz, &axis, 1, line_height);
     if plot.w < 4 || plot.h < 4 {
         return Ok(());
     }
@@ -1194,6 +1189,20 @@ impl<const N: usize> WaveformBuffer<N> {
             self.peak_hold = next;
             self.rev = self.rev.wrapping_add(1).max(1);
         }
+    }
+
+    /// Copy the latest samples in chronological order into a caller's fixed buffer.
+    pub fn copy_ordered(&self, dest: &mut [i16]) -> usize {
+        let count = self.len().min(dest.len());
+        if count == 0 {
+            return 0;
+        }
+        let capacity = N.min(usize::from(u16::MAX));
+        let first = (capacity + usize::from(self.head) - count) % capacity;
+        let prefix = count.min(capacity - first);
+        dest[..prefix].copy_from_slice(&self.samples[first..first + prefix]);
+        dest[prefix..count].copy_from_slice(&self.samples[..count - prefix]);
+        count
     }
 
     pub fn sample_at(&self, oldest_index: usize) -> Option<i16> {

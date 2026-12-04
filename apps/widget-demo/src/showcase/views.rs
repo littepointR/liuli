@@ -3,7 +3,7 @@ use core::num::NonZeroU16;
 use liuli::prelude::*;
 use liuli_menu_demo::{PAGE, Values, with_menu};
 use liuli_widgets::{
-    BannerKind, ButtonVariant, TabLayout, TabPage, Tabs, Theme, TreeNodeSpec, banner, data_table,
+    BannerKind, ButtonVariant, TabLayout, TabPage, Tabs, Theme, TreeNodeSpec, banner,
     paint_overscroll_glow, paint_qr_code, qr_code, rgb8, softkey_bar, tree_row,
     virtual_list_with_policy, wizard_steps,
 };
@@ -27,7 +27,9 @@ impl ViewSub {
     ];
 }
 
-pub fn sub_pages(model: &ShowcaseModel) -> [TabPage<ViewSub, ShowcaseModel>; 4] {
+pub fn sub_pages<'m, 'a>(
+    model: &ShowcaseModel,
+) -> [TabPage<ViewSub, super::ShowcaseView<'m, 'a>>; 4] {
     let c = i18n::copy(model.locale);
     [
         TabPage::new(
@@ -58,7 +60,7 @@ pub fn sub_pages(model: &ShowcaseModel) -> [TabPage<ViewSub, ShowcaseModel>; 4] 
 }
 
 pub fn build(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -88,7 +90,7 @@ pub fn build(
 }
 
 fn build_list_snap(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -108,7 +110,7 @@ fn build_list_snap(
 }
 
 fn build_list_snap_inner(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -140,7 +142,7 @@ fn build_list_snap_inner(
             ))?;
             r.label(
                 Key(410),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text)
@@ -249,7 +251,7 @@ fn build_list_snap_inner(
                                     model.display_profile != super::DisplayProfile::FullColor;
                                 cards.label(
                                     Key(452 + i as u32),
-                                    NodeProps::new()
+                                    Props::new()
                                         .width(Length::Px(card_w.into()))
                                         .height(Length::Fill(1))
                                         .bg(model.adapt_color(theme, col))
@@ -285,7 +287,7 @@ fn build_list_snap_inner(
 }
 
 fn build_menu(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -303,11 +305,26 @@ fn build_menu(
     );
     with_menu(zh, val, model.menu_inverse, |menu| {
         PAGE.mount(ui, &values, menu, &model.menu.state, t)
-    })
+    })?;
+    if liuli_menu_demo::level_changes_only_header(&model.menu.state) {
+        use super::ControlField;
+        const TITLE: Output = text_output!(
+            [
+                locale = ControlField::Locale.source(),
+                v = ControlField::Level.source()
+            ],
+            "{} {}%",
+            if locale.0 == 1 { "数值" } else { "Level" },
+            v
+        );
+        const GAUGE: Output = Output::progress(ControlField::Level.source());
+        liuli_menu_demo::bind_level_header(ui, model.outputs, &TITLE, &GAUGE)?;
+    }
+    Ok(())
 }
 
 fn build_coord_scroll(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -341,7 +358,7 @@ fn build_coord_scroll(
                     ))?;
                     r.label(
                         Key(522),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Fill(1))
                             .height(Length::Content)
                             .fg(theme.text)
@@ -408,7 +425,7 @@ fn build_coord_scroll(
                             |card| {
                                 card.label(
                                     Key(base + 1),
-                                    NodeProps::new()
+                                    Props::new()
                                         .width(Length::Fill(1))
                                         .height(Length::Content)
                                         .fg(theme.text)
@@ -436,7 +453,7 @@ fn build_coord_scroll(
                     for (i, &title) in titles.iter().enumerate() {
                         list.label(
                             Key(537 + i as u32),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Fill(1))
                                 .height(Length::Px(44))
                                 .padding(EdgeInsets::symmetric(10, 8))
@@ -464,8 +481,14 @@ fn build_coord_scroll(
     )
 }
 
+pub(super) const TABLE: liuli_widgets::SelectableTable = liuli_widgets::selectable_table!(
+    560,
+    i18n::TABLE_COLS_EN.len(),
+    super::ViewsField::SelectedRow.source()
+);
+
 fn build_table_flex(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -485,7 +508,7 @@ fn build_table_flex(
 }
 
 fn build_table_flex_inner(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -554,7 +577,7 @@ fn build_table_flex_inner(
         &i18n::TABLE_ROWS_EN
     };
     let row_h = if model.viewport.height < 380 { 26 } else { 32 };
-    data_table(ui, 560, cols, rows, model.selected_row, row_h, theme)?;
+    TABLE.show(ui, model.outputs, cols, rows, row_h, theme)?;
 
     ui.row(
         Key(580),
@@ -609,7 +632,7 @@ fn build_table_flex_inner(
             for (i, col) in pad_cols.into_iter().enumerate() {
                 stage.label(
                     Key(587 + i as u32),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Px(pad_w))
                         .height(Length::Fill(1))
                         .bg(col)

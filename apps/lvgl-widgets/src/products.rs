@@ -106,9 +106,21 @@ pub fn product_rows(
                         .max_lines(0)
                         .ellipsis(EllipsisMode::None)
                 };
-                ui.label(Key(320 + n), label(t.paragraph(), product.name))?;
-                ui.label(Key(330 + n), label(t.caption(), product.category))?;
-                ui.label(Key(340 + n), label(t.paragraph(), product.price))
+                ui.raw().leaf(
+                    Key(320 + n),
+                    NodeKind::Label,
+                    label(t.paragraph(), product.name),
+                )?;
+                ui.raw().leaf(
+                    Key(330 + n),
+                    NodeKind::Label,
+                    label(t.caption(), product.category),
+                )?;
+                ui.raw().leaf(
+                    Key(340 + n),
+                    NodeKind::Label,
+                    label(t.paragraph(), product.price),
+                )
             },
         )?;
     }

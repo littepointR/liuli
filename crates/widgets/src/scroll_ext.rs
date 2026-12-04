@@ -149,8 +149,9 @@ impl CollapsingHeader {
         F: FnOnce(&mut Children<'_, '_>, u16) -> Result<(), BuildError>,
     {
         let p = self.progress_permille();
-        ui.column(
+        ui.container(
             key,
+            NodeKind::Column,
             NodeProps {
                 height: Length::Px(u32::from(self.current_height())),
                 ..props
@@ -382,16 +383,14 @@ impl PullToRefresh {
             |row| {
                 row.label(
                     label_key,
-                    NodeProps {
-                        text: if self.refreshing {
+                    Props::new()
+                        .text(if self.refreshing {
                             refreshing_text
                         } else {
                             idle_text
-                        },
-                        fg: theme.accent,
-                        font: theme.font(),
-                        ..NodeProps::new()
-                    },
+                        })
+                        .fg(theme.accent)
+                        .font(theme.font()),
                 )
             },
         )
@@ -819,11 +818,7 @@ pub fn variable_virtual_list<const N: usize>(
     }
 
     ui.scroll_y(keys[0], list_props, |list| {
-        let spacer = |height: u32| NodeProps {
-            width: Length::Px(1),
-            height: Length::Px(height),
-            ..NodeProps::new()
-        };
+        let spacer = |height| Props::new().size(Length::Px(1), Length::Px(height));
         list.label(keys[1], spacer(first_y))?;
         for idx in first..end {
             let rh = cache.row_height(idx);

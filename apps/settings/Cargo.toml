@@ -16,8 +16,8 @@ BITMAPS = false
 VECTORS = false
 
 [dependencies]
-liuli.workspace = true
-liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", default-features = false }
+liuli = { workspace = true, features = ["output-routing"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", default-features = false, features = ["output-routing"] }
 
 [[example]]
 name = "settings-capacity"

@@ -36,6 +36,7 @@ static ALLOC: Calls = Calls;
 struct ResizingLayer;
 impl App for ResizingLayer {
     type Model = u16;
+    type ViewState = ();
     type Msg = u16;
     fn update(m: &mut u16, width: u16, _: InstantMs) -> Change {
         *m = width;
@@ -45,23 +46,20 @@ impl App for ResizingLayer {
         None
     }
     fn view(width: &u16) -> impl Scene {
-        layout(
-            Key(1),
-            NodeProps::new().bg(Rgb565::new(3, 5, 6)),
-            move |root| {
-                root.button(
-                    Key(2),
-                    NodeProps::new()
-                        .size(Length::Px(u32::from(*width)), Length::Px(19))
-                        .bg(Rgb565::new(20, 40, 30)),
-                )?;
-                root.decorate(
-                    Key(2),
-                    SurfaceStyle::FLAT
-                        .with_layer(Layer::OPAQUE.with_opacity(9).with_backdrop_radius(2)),
-                )
-            },
-        )
+        layout(Key(1), Props::new().bg(Rgb565::new(3, 5, 6)), move |root| {
+            root.button(
+                Key(2),
+                Props::new()
+                    .input(InputSpec::READ_ONLY)
+                    .size(Length::Px(u32::from(*width)), Length::Px(19))
+                    .bg(Rgb565::new(20, 40, 30)),
+            )?;
+            root.decorate(
+                Key(2),
+                SurfaceStyle::FLAT
+                    .with_layer(Layer::OPAQUE.with_opacity(9).with_backdrop_radius(2)),
+            )
+        })
     }
 }
 fn allocations(memory: LayerMemory) -> usize {

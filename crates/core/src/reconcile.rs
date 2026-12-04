@@ -37,6 +37,37 @@ pub fn reconcile_into<M: TextMeasurer>(
     now: InstantMs,
     damage: &mut DamageSet,
 ) -> Result<ReconcileOutcome, BuildError> {
+    reconcile_with_sources(
+        draft,
+        active,
+        candidate,
+        screen,
+        measurer,
+        anims,
+        focused_slot,
+        captured_slot,
+        now,
+        damage,
+        |_| false,
+    )
+}
+
+/// Include custom widgets whose callbacks read changed model fields directly.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub fn reconcile_with_sources<M: TextMeasurer>(
+    draft: &DraftTree,
+    active: &RetainedTree,
+    candidate: &mut RetainedTree,
+    screen: Rect,
+    measurer: &M,
+    anims: &mut AnimPool,
+    focused_slot: Option<u16>,
+    captured_slot: Option<u16>,
+    now: InstantMs,
+    damage: &mut DamageSet,
+    custom_changed: impl Fn(crate::view::Key) -> bool,
+) -> Result<ReconcileOutcome, BuildError> {
     let mut matched_from_old = [NO_MAP; MAX_NODES];
     let (mut outcome, global_invalidate) = reconcile_prepare(
         draft,
@@ -50,6 +81,7 @@ pub fn reconcile_into<M: TextMeasurer>(
         now,
         damage,
         &mut matched_from_old,
+        custom_changed,
     )?;
 
     outcome.measured_nodes =
@@ -164,11 +196,25 @@ fn reconcile_prepare<M: TextMeasurer>(
     now: InstantMs,
     damage: &mut DamageSet,
     matched_from_old: &mut [crate::capacity::RawSlot; MAX_NODES],
+    custom_changed: impl Fn(crate::view::Key) -> bool,
 ) -> Result<(ReconcileOutcome, bool), BuildError> {
     let Some(draft_root) = draft.root.get() else {
         return Err(BuildError::NoRoot);
     };
     candidate.reset_nodes_preserving_pools();
+    #[cfg(liuli_page_ranges)]
+    {
+        candidate.fixed_page = draft.fixed_page();
+    }
+    // Each matched key has immutable bounds for the lifetime of its declaration.
+    #[cfg(liuli_page_ranges)]
+    let compare_ranges = match (active.fixed_page, candidate.fixed_page) {
+        (Some(a), Some(b)) => !core::ptr::eq(a, b),
+        (None, None) => false,
+        _ => true,
+    };
+    #[cfg(not(liuli_page_ranges))]
+    let compare_ranges = !cfg!(liuli_fixed_ranges);
     let has_active = active.root.is_some();
 
     candidate.generation_hwm = active.generation_hwm;
@@ -460,7 +506,33 @@ fn reconcile_prepare<M: TextMeasurer>(
         let np = &node.props;
         let old_behavior = crate::part_style::effective_behavior(op, &old_part);
         let new_behavior = crate::part_style::effective_behavior(np, &new_part);
-        let structural_changed = op.width_len() != np.width_len()
+        // A plain label does not read numeric bounds in layout or paint.
+        // A custom painter or a value animation can observe them on any ranged control.
+        #[cfg(liuli_page_ranges)]
+        let compare_here = compare_ranges
+            && (node
+                .kind
+                .uses_numeric_bounds(op.ranged_value() || np.ranged_value())
+                || np.paint_mode() != crate::view::PaintMode::Default
+                || new_part.has_painter()
+                || new_behavior.is_some()
+                || np.geometry.is_some()
+                || np.has_any_state_motion());
+        #[cfg(not(liuli_page_ranges))]
+        let compare_here = compare_ranges;
+        let (bounds_changed, min_changed) = if compare_here {
+            let old = active.numeric_range(old_slot as usize);
+            let new = candidate.numeric_range(c_idx);
+            (old != new, old.min != new.min)
+        } else {
+            (false, false)
+        };
+        let external_change = (matches!(node.kind, NodeKind::Custom | NodeKind::CustomContainer)
+            || np.paint_mode() != crate::view::PaintMode::Default
+            || new_part.has_painter())
+            && custom_changed(node.key);
+        let structural_changed = external_change
+            || op.width_len() != np.width_len()
             || (cfg!(feature = "controlled-scroll") && old.scroll_y != node.scroll_y)
             || op.height_len() != np.height_len()
             || op.padding != np.padding
@@ -487,7 +559,7 @@ fn reconcile_prepare<M: TextMeasurer>(
             || op.scroll_policy() != np.scroll_policy()
             || (node.kind == NodeKind::Grid && op.grid_cols() != np.grid_cols())
             || (node.kind == NodeKind::TabBar && op.tab_layout() != np.tab_layout())
-            || (node.kind == NodeKind::Tab && op.min != np.min)
+            || (node.kind == NodeKind::Tab && min_changed)
             || old_extra.offset_x != new_extra.offset_x
             || old_extra.offset_y != new_extra.offset_y
             || old_extra.motion != new_extra.motion
@@ -536,6 +608,9 @@ fn reconcile_prepare<M: TextMeasurer>(
             || button_part_measure
             || (matches!(node.kind, NodeKind::Custom | NodeKind::CustomContainer)
                 && (old_behavior != new_behavior
+                    || ((op != np || bounds_changed)
+                        && new_behavior
+                            .is_some_and(|b| b.measure.is_some() || b.layout.is_some()))
                     || (node.kind == NodeKind::Custom
                         && part_changed
                         && old_part.metrics() != new_part.metrics())))
@@ -720,8 +795,7 @@ fn reconcile_prepare<M: TextMeasurer>(
             || op.overlay_color != np.overlay_color
             || op.overlay_alpha != np.overlay_alpha
             || op.value != np.value
-            || op.min != np.min
-            || op.max != np.max
+            || bounds_changed
             || old.motion.state() != node.motion.state()
             || timing_changed
             || op.checked() != np.checked()
@@ -786,7 +860,7 @@ fn reconcile_prepare<M: TextMeasurer>(
             || (np
                 .geometry
                 .is_some_and(|g| !matches!(g.focus, crate::composition::FocusTarget::Main))
-                && (part_changed || op != np));
+                && (part_changed || op != np || bounds_changed));
         #[cfg(feature = "interactions")]
         let (old_mask, new_mask) = (op.state_motion_mask(), np.state_motion_mask());
         let c_node = &mut candidate.nodes[c_idx];

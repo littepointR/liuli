@@ -22,10 +22,11 @@ struct Consumer {
 
 impl App for Consumer {
     type Model = Self;
+    type ViewState = ();
     type Msg = PointerEvent;
 
     fn view(m: &Self) -> impl Scene {
-        layout(Key(1), NodeProps::new().dir(m.host), |ui| {
+        layout(Key(1), Props::new().dir(m.host), |ui| {
             rich_text_with_input(ui, LINK, Length::Fill(1), 32, InputSpec::TAP, Theme::LIGHT)
         })
     }

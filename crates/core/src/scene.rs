@@ -2,11 +2,40 @@
 use crate::{
     capacity::BuildError,
     component::{AuxDemand, Component, Demand, FullDemand},
-    view::{Children, Key, NodeProps, ViewBuilder},
+    props::{Props, Root},
+    view::{Children, Key, ViewBuilder},
 };
 
-pub trait Scene {
+// Exceeding the small patch journal always uses normal full reconciliation.
+#[doc(hidden)]
+pub const LOCAL_PROPERTIES: usize = crate::capacity::MAX_PROPERTY_BINDINGS;
+
+pub trait Scene<S = ()> {
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    fn output_owner(&self) -> Option<core::any::TypeId> {
+        None
+    }
+    #[doc(hidden)]
+    fn template(&self) -> usize {
+        0
+    }
+    #[doc(hidden)]
+    fn layout_state(&self) -> Option<&S> {
+        None
+    }
+    #[doc(hidden)]
+    fn properties(&self, _out: &mut dyn Properties) -> Result<(), BuildError> {
+        Ok(())
+    }
+
     fn build(self, out: &mut ViewBuilder<'_>) -> Result<(), BuildError>;
+
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    #[doc(hidden)]
+    fn planning_demand(&self) -> Option<FullDemand> {
+        self.static_full_demand()
+    }
     fn static_demand(&self) -> Option<Demand> {
         None
     }
@@ -18,33 +47,181 @@ pub trait Scene {
     }
 }
 
-struct Composed<C>(Key, NodeProps, C);
+// Each monomorphization has its own closure type. The closure captures no
+// data, so its TypeId is available even for an app with borrowed model data.
+#[cfg(feature = "output-routing")]
+pub(crate) fn app_owner<A: ?Sized>() -> core::any::TypeId {
+    core::any::Any::type_id(&|| core::marker::PhantomData::<*const A>)
+}
+
+#[cfg(feature = "output-routing")]
+#[doc(hidden)]
+pub fn owns_output<A: crate::view::App>(scene: &impl Scene<A::ViewState>) -> bool {
+    scene.output_owner() == Some(app_owner::<A>())
+}
+
+/// Values declared by a scene, keyed by their mounted controls. The same declaration
+/// initializes the full layout and supplies subsequent property transactions.
+pub trait Properties {
+    /// Capacity planning also visits the alternate pages declared by the layout.
+    fn planning(&self) -> bool {
+        false
+    }
+    fn text(&mut self, key: Key, value: core::fmt::Arguments<'_>) -> Result<(), BuildError>;
+    /// Text stored by a built-in text-bearing node. The renderer keeps its text slot.
+    fn text_for(
+        &mut self,
+        key: Key,
+        kind: crate::view::NodeKind,
+        text: core::fmt::Arguments<'_>,
+    ) -> Result<(), BuildError> {
+        if kind == crate::view::NodeKind::Label {
+            self.text(key, text)
+        } else {
+            Err(BuildError::InvalidKind)
+        }
+    }
+    fn slider(&mut self, key: Key, value: i16) -> Result<(), BuildError>;
+    #[cfg(feature = "output-routing")]
+    fn samples(
+        &mut self,
+        _key: Key,
+        _copy: &dyn Fn(&mut [i16]) -> usize,
+    ) -> Result<(), BuildError> {
+        Err(BuildError::InvalidKind)
+    }
+    #[cfg(feature = "output-routing")]
+    fn widget(
+        &mut self,
+        _key: Key,
+        _kind: crate::view::NodeKind,
+        _update: crate::output::LeafUpdate<'_>,
+    ) -> Result<(), BuildError> {
+        Err(BuildError::InvalidKind)
+    }
+    #[cfg(feature = "output-routing")]
+    fn value(
+        &mut self,
+        _key: Key,
+        _kind: crate::view::NodeKind,
+        _value: i16,
+    ) -> Result<(), BuildError> {
+        Err(BuildError::InvalidKind)
+    }
+    #[cfg(feature = "output-routing")]
+    fn checked(
+        &mut self,
+        _key: Key,
+        _kind: crate::view::NodeKind,
+        _value: bool,
+    ) -> Result<(), BuildError> {
+        Err(BuildError::InvalidKind)
+    }
+    #[cfg(feature = "output-routing")]
+    fn foreground(
+        &mut self,
+        _key: Key,
+        _kind: crate::view::NodeKind,
+        _value: crate::geometry::Rgb565,
+    ) -> Result<(), BuildError> {
+        Err(BuildError::InvalidKind)
+    }
+    #[cfg(feature = "output-routing")]
+    fn palette(
+        &mut self,
+        _key: Key,
+        _kind: crate::view::NodeKind,
+        _value: crate::output::Palette,
+    ) -> Result<(), BuildError> {
+        Err(BuildError::InvalidKind)
+    }
+    #[cfg(feature = "output-routing")]
+    fn progress(&mut self, _key: Key, _value: i16) -> Result<(), BuildError> {
+        Err(BuildError::InvalidKind)
+    }
+    #[cfg(feature = "output-routing")]
+    fn toggle(&mut self, _key: Key, _checked: bool) -> Result<(), BuildError> {
+        Err(BuildError::InvalidKind)
+    }
+}
+
+struct Bound<S, P> {
+    state: S,
+    layout: fn(&S, &mut ViewBuilder<'_>) -> Result<(), BuildError>,
+    properties: P,
+}
+
+/// The layout function receives only its comparable inputs. Include structural
+/// alternatives (including locale, style and viewport policy) in those inputs.
+/// Declare model-dependent label text and slider values in `properties`.
+pub fn property_scene<S, P>(
+    state: S,
+    layout: fn(&S, &mut ViewBuilder<'_>) -> Result<(), BuildError>,
+    properties: P,
+) -> impl Scene<S>
+where
+    P: Fn(&mut dyn Properties) -> Result<(), BuildError>,
+{
+    Bound {
+        state,
+        layout,
+        properties,
+    }
+}
+
+impl<S, P: Fn(&mut dyn Properties) -> Result<(), BuildError>> Scene<S> for Bound<S, P> {
+    fn template(&self) -> usize {
+        self.layout as usize
+    }
+    fn layout_state(&self) -> Option<&S> {
+        Some(&self.state)
+    }
+    fn properties(&self, out: &mut dyn Properties) -> Result<(), BuildError> {
+        (self.properties)(out)
+    }
+    fn build(self, out: &mut ViewBuilder<'_>) -> Result<(), BuildError> {
+        (self.layout)(&self.state, out)?;
+        (self.properties)(out)
+    }
+}
+
+struct Composed<C>(Key, Props<Root>, C);
 
 /// A root composed of bounded controls. Inactive branches participate through their types.
-pub fn scene<C: Component>(key: Key, props: NodeProps, children: C) -> impl Scene {
+pub fn scene<C: Component>(key: Key, props: Props<Root>, children: C) -> impl Scene {
     Composed(key, props, children)
 }
 
 impl<C: Component> Scene for Composed<C> {
     fn build(self, out: &mut ViewBuilder<'_>) -> Result<(), BuildError> {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        if out.choices.is_some() {
+            let full = out.component_demand::<C>().enclosed();
+            out.choices.as_deref_mut().unwrap().root_demand = Some(full);
+        }
         crate::component::root(out, self.0, self.1, self.2)
+    }
+    // The builder records the complete root bound for its actual viewport.
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    fn planning_demand(&self) -> Option<FullDemand> {
+        None
     }
     fn static_demand(&self) -> Option<Demand> {
         Some(C::DEMAND.enclosed())
     }
     fn static_full_demand(&self) -> Option<FullDemand> {
-        Some(FullDemand {
+        (C::AUX_DEMAND.text_bytes != usize::MAX).then_some(FullDemand {
             tree: C::DEMAND.enclosed(),
             aux: C::AUX_DEMAND,
         })
     }
 }
 
-struct Layout<F>(Key, NodeProps, F);
+struct Layout<F>(Key, Props<Root>, F);
 
 /// A scoped layout. Declare structural alternatives with `Children::variant` and
 /// additive optional content with `Children::optional`. Pure style choices need neither.
-pub fn layout<F>(key: Key, props: NodeProps, children: F) -> impl Scene
+pub fn layout<F>(key: Key, props: Props<Root>, children: F) -> impl Scene
 where
     F: FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 {
@@ -64,7 +241,7 @@ where
 mod planning {
     use super::*;
     use crate::node::ScenePools;
-    use crate::view::{App, DraftTree};
+    use crate::view::{App, DraftTree, NodeKind};
     use alloc::vec::Vec;
 
     /// Mixed-radix traversal of the alternatives encountered on this path.
@@ -73,6 +250,7 @@ mod planning {
     pub(crate) struct Choices {
         path: Vec<usize>,
         widths: Vec<usize>,
+        pub(crate) root_demand: Option<FullDemand>,
         pub(crate) reserved: Demand,
         pub(crate) reserved_aux: AuxDemand,
     }
@@ -97,39 +275,103 @@ mod planning {
         }
     }
 
-    /// Evaluate every declared structural alternative. Errors stop the build.
+    use crate::geometry::Size;
+
+    /// Evaluate every declared alternative of a viewport-independent scene.
     pub fn capacity<A: App>(model: &A::Model) -> Result<Demand, BuildError> {
         Ok(capacity_full::<A>(model)?.tree)
     }
 
-    /// Evaluate every declared structural alternative, returning both tree and auxiliary pool peaks.
+    /// Evaluate a viewport-independent scene. Responsive scenes require [`capacity_full_for`].
     pub fn capacity_full<A: App>(model: &A::Model) -> Result<FullDemand, BuildError> {
+        plan::<A>(model, None, None)
+    }
+
+    /// Evaluate all declared structural alternatives using the product viewport.
+    /// Combine the peaks across supported sizes and application modes.
+    pub fn capacity_full_for<A: App>(
+        model: &A::Model,
+        viewport: Size,
+    ) -> Result<FullDemand, BuildError> {
+        plan::<A>(model, Some(viewport), None)
+    }
+
+    /// Evaluate a scene whose structure also depends on the installed fonts.
+    pub fn capacity_full_with_fonts<A: App>(
+        model: &A::Model,
+        viewport: Size,
+        fonts: &(impl crate::layout::TextMeasurer + ?Sized),
+    ) -> Result<FullDemand, BuildError> {
+        plan::<A>(model, Some(viewport), Some(&|font| fonts.line_height(font)))
+    }
+
+    fn plan<A: App>(
+        model: &A::Model,
+        viewport: Option<Size>,
+        line_height: Option<&dyn Fn(crate::view::FontId) -> u32>,
+    ) -> Result<FullDemand, BuildError> {
         let mut choices = Choices::default();
         let mut draft = DraftTree::new();
         let mut pools = ScenePools::new();
-        let static_full = A::view(model).static_full_demand();
+        let scene = A::view(model);
+        let static_full = scene.planning_demand();
         let mut peak = static_full.map_or(Demand::EMPTY, |b| b.tree);
         let mut aux_peak = static_full.map_or(AuxDemand::EMPTY, |b| b.aux);
+        // Only the application declaration certifies a closed topology.
+        #[cfg(feature = "output-routing")]
+        let fixed_layout =
+            A::OUTPUT_VIEW.is_some_and(|p| p.is_fixed()) && super::owns_output::<A>(&scene);
+        #[cfg(not(feature = "output-routing"))]
+        let fixed_layout = false;
+        let mut ranges = if fixed_layout {
+            crate::component::RangePlan::DEFAULT
+        } else {
+            crate::component::RangePlan::Inline
+        };
         loop {
-            let mut out = ViewBuilder::new(&mut draft, &mut pools);
+            let mut out = ViewBuilder::new(&mut draft, &mut pools)
+                .with_viewport(viewport.unwrap_or_default());
+            if let Some(measure) = line_height {
+                out = out.with_font_line_height(measure);
+            }
+            out.extra_text = Some(0);
             out.choices = Some(&mut choices);
-            A::view(model).build(&mut out)?;
+            let result = A::view(model).build(&mut out);
+            if viewport.is_none() && out.viewport_read.get() {
+                return Err(BuildError::ViewportRequired);
+            }
+            if line_height.is_none() && out.fonts_read.get() {
+                return Err(BuildError::FontsRequired);
+            }
+            result?;
+            let output_sources = out.output_sources;
+            let output_kinds = out.output_kinds;
+            let output_palette_kinds = out.output_palette_kinds;
+            let output_behavior_kinds = out.output_behavior_kinds;
+            let output_widget_kinds = out.output_widget_kinds;
+            let output_selectors = out.output_selectors;
+            ranges = ranges.merge(out.ranges);
+            let extra_text = out.extra_text.unwrap();
             out.finish()?;
             let mut current = Demand {
                 nodes: usize::from(draft.count),
                 ..Demand::EMPTY
             };
             let mut node_kinds_mask = 0u32;
-            let mut uses_icons = false;
-            for node in &draft.nodes[..current.nodes] {
-                node_kinds_mask |= 1u32 << (node.kind as u8);
+            let mut content_icon_kinds = 0;
+            let mut animation_tail = choices.reserved_aux.animation_tail;
+            for (index, node) in draft.nodes[..current.nodes].iter().enumerate() {
+                animation_tail |= node.motion.state() != crate::view::MotionState::None
+                    && pools.part_styles.get(index).animation_tail;
+                let kind_bit = 1u32 << (node.kind as u8);
+                node_kinds_mask |= kind_bit;
                 if node.props.icon != crate::view::IconKind::None
-                    || matches!(
+                    && matches!(
                         node.kind,
-                        crate::view::NodeKind::Custom | crate::view::NodeKind::CustomContainer
+                        NodeKind::Label | NodeKind::Button | NodeKind::Tab
                     )
                 {
-                    uses_icons = true;
+                    content_icon_kinds |= kind_bit;
                 }
                 current.text_slots += usize::from(node.kind.uses_text_slot());
                 let mut depth = 1;
@@ -144,6 +386,34 @@ mod planning {
             current.text_slots += choices.reserved.text_slots;
             current.depth = current.depth.max(choices.reserved.depth);
             let current_aux = AuxDemand {
+                property_bindings: draft.property_count + choices.reserved_aux.property_bindings,
+                output_route_modes: {
+                    #[cfg(all(liuli_output_routes, liuli_fixed_routes))]
+                    let fixed = draft
+                        .fixed_page()
+                        .and_then(|p| p.active_sources())
+                        .is_some();
+                    #[cfg(not(all(liuli_output_routes, liuli_fixed_routes)))]
+                    let fixed = false;
+                    let mounted = if output_sources == 0 {
+                        0
+                    } else if fixed {
+                        1
+                    } else {
+                        2
+                    };
+                    mounted | choices.reserved_aux.output_route_modes
+                },
+                output_sources: output_sources | choices.reserved_aux.output_sources,
+                output_kinds: output_kinds | choices.reserved_aux.output_kinds,
+                output_behavior_kinds: output_behavior_kinds
+                    | choices.reserved_aux.output_behavior_kinds,
+                output_widget_kinds: output_widget_kinds | choices.reserved_aux.output_widget_kinds,
+                output_selectors: output_selectors | choices.reserved_aux.output_selectors,
+                ranges,
+                animation_tail,
+                output_palette_kinds: output_palette_kinds
+                    | choices.reserved_aux.output_palette_kinds,
                 effects: pools
                     .effects
                     .len()
@@ -159,18 +429,26 @@ mod planning {
                 overlays: draft
                     .overlay_count()
                     .saturating_add(choices.reserved_aux.overlays),
-                text_bytes: usize::from(pools.text_len)
-                    .saturating_add(choices.reserved_aux.text_bytes),
+                text_bytes: usize::from(pools.text_len).saturating_add(extra_text),
                 sparklines: usize::from(pools.sparklines.count())
                     .saturating_add(choices.reserved_aux.sparklines),
                 node_kinds_mask: node_kinds_mask | choices.reserved_aux.node_kinds_mask,
-                uses_icons: uses_icons || choices.reserved_aux.uses_icons,
+                fixed_node_kinds: fixed_layout,
+                content_icon_kinds: content_icon_kinds | choices.reserved_aux.content_icon_kinds,
             };
+            // A property scene can mount a typed component root inside its layout
+            // function. Its static bound may exceed the currently selected branch.
+            if let Some(declared) = choices.root_demand.take() {
+                peak = peak.alternative(declared.tree);
+                aux_peak = aux_peak.alternative(declared.aux);
+            }
             peak = peak.alternative(current);
             aux_peak = aux_peak.alternative(current_aux);
             choices.reserved = Demand::EMPTY;
             choices.reserved_aux = AuxDemand::EMPTY;
             if !choices.advance() {
+                aux_peak.ranges = ranges;
+                aux_peak.fixed_node_kinds = fixed_layout;
                 return Ok(FullDemand {
                     tree: peak,
                     aux: aux_peak,
@@ -183,4 +461,4 @@ mod planning {
 #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
 pub(crate) use planning::Choices;
 #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
-pub use planning::{capacity, capacity_full};
+pub use planning::{capacity, capacity_full, capacity_full_for, capacity_full_with_fonts};

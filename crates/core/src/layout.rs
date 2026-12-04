@@ -1,3 +1,4 @@
+pub mod flow;
 pub(crate) mod tabs;
 
 use crate::capacity::{MAX_DEPTH, has_kind};
@@ -12,11 +13,8 @@ const HAS_TAB_BAR: bool = has_kind(NodeKind::TabBar);
 const HAS_CUSTOM_CONTAINER: bool = has_kind(NodeKind::CustomContainer);
 use crate::geometry::{Point, Rect, Size};
 use crate::node::{RetainedNode, RetainedTree, TextCache};
-use crate::part_style::IconPosition;
-use crate::view::{
-    Align, BUTTON_ICON_GAP, BUTTON_ICON_SIZE, FontId, IconKind, Justify, Length, NodeKind,
-    SlotLink, StackAlign, TextAlign,
-};
+use crate::part_style::{ContentIcon, IconPosition};
+use crate::view::{Align, FontId, Justify, Length, NodeKind, SlotLink, StackAlign, TextAlign};
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Constraints {
@@ -846,7 +844,6 @@ fn measure_leaf<M: TextMeasurer>(
     let letter_spacing = n.props.letter_spacing;
     let line_spacing = n.props.line_spacing;
     let icon = n.props.icon;
-    let min_width = n.props.min.max(0) as u32;
 
     if !has_kind(kind) {
         return c.clamp_size(Size::new(pad_w, pad_h));
@@ -856,48 +853,87 @@ fn measure_leaf<M: TextMeasurer>(
         NodeKind::Label if has_kind(NodeKind::Label) => {
             let avail_w = resolve_axis_max(width_prop, c.max_w);
             let avail_h = resolve_axis_max(height_prop, c.max_h).saturating_sub(pad_h);
-            let wrap_w = avail_w.saturating_sub(pad_w);
             let text_str = tree.text_str(text_ref);
-            let mut eff_max_lines = resolve_effective_max_lines(
-                max_lines,
-                ellipsis,
-                avail_h,
-                measurer.line_height(font),
-                line_spacing,
-            );
-            let eff_font = resolve_fitted_font(
-                font,
-                fit_font,
-                text_str,
-                wrap_w,
-                eff_max_lines,
-                letter_spacing,
-                line_spacing,
-                measurer,
-            );
-            if eff_font != font {
-                eff_max_lines = resolve_effective_max_lines(
+            let inner_w = avail_w.saturating_sub(pad_w);
+            let icon = if crate::capacity::LABEL_ICONS && icon != crate::view::IconKind::None {
+                ContentIcon::resolve(
+                    icon,
+                    tree.part_styles.get(usize::from(slot)),
+                    avail_w,
+                    n.props.is_rtl(),
+                )
+                .map(|i| i.fit(inner_w, avail_h))
+            } else {
+                None
+            };
+            let measure = |icon: Option<ContentIcon>| {
+                let mut wrap_w = inner_w;
+                let mut text_avail_h = avail_h;
+                if let Some(i) = icon {
+                    if i.horizontal() {
+                        wrap_w = wrap_w.saturating_sub(i.size + i.gap);
+                    } else {
+                        text_avail_h = text_avail_h.saturating_sub(i.size + i.gap);
+                    }
+                }
+                let mut eff_max_lines = resolve_effective_max_lines(
                     max_lines,
                     ellipsis,
-                    avail_h,
-                    measurer.line_height(eff_font),
+                    text_avail_h,
+                    measurer.line_height(font),
                     line_spacing,
                 );
-            }
-            let tm = measurer.measure_with_resolved_align(
-                text_str,
-                TextMeasureSpec::new(eff_font, wrap_w)
-                    .max_lines(eff_max_lines)
-                    .ellipsis(ellipsis)
-                    .align(measure_align)
-                    .wrap(wrap)
-                    .letter_spacing(letter_spacing)
-                    .line_spacing(line_spacing),
-                n.props.is_rtl(),
-            );
-            tree.text_geometry.set(
-                slot as usize,
-                TextCache::new_with_font(
+                let eff_font = resolve_fitted_font(
+                    font,
+                    fit_font,
+                    text_str,
+                    wrap_w,
+                    eff_max_lines,
+                    letter_spacing,
+                    line_spacing,
+                    measurer,
+                );
+                if eff_font != font {
+                    eff_max_lines = resolve_effective_max_lines(
+                        max_lines,
+                        ellipsis,
+                        text_avail_h,
+                        measurer.line_height(eff_font),
+                        line_spacing,
+                    );
+                }
+                let tm = measurer.measure_with_resolved_align(
+                    text_str,
+                    TextMeasureSpec::new(eff_font, wrap_w)
+                        .max_lines(eff_max_lines)
+                        .ellipsis(ellipsis)
+                        .align(measure_align)
+                        .wrap(wrap)
+                        .letter_spacing(letter_spacing)
+                        .line_spacing(line_spacing),
+                    n.props.is_rtl(),
+                );
+                let mut content_w = tm.size.width.max(tm.ink.w);
+                let (_, mut block_height) =
+                    label_vertical_bounds(height_prop, tm.size.height, tm.ink);
+                if let Some(i) = icon {
+                    let (width, height) = if text_str.is_empty() {
+                        (i.size, i.size)
+                    } else if i.horizontal() {
+                        (
+                            content_w.saturating_add(i.size + i.gap),
+                            block_height.max(i.size),
+                        )
+                    } else {
+                        (
+                            content_w.max(i.size),
+                            block_height.saturating_add(i.size + i.gap),
+                        )
+                    };
+                    content_w = width;
+                    block_height = height;
+                }
+                let cache = TextCache::new_with_font(
                     wrap_w,
                     tm.size,
                     tm.ink,
@@ -905,14 +941,29 @@ fn measure_leaf<M: TextMeasurer>(
                     tm.cacheable,
                     measure_align,
                     eff_font,
-                ),
-            );
-
-            let content_w = tm.size.width.max(tm.ink.w);
-            let w = resolve_axis_size(width_prop, content_w.saturating_add(pad_w), c.max_w);
-            let (_, block_height) = label_vertical_bounds(height_prop, tm.size.height, tm.ink);
-            let h = resolve_axis_size(height_prop, block_height.saturating_add(pad_h), c.max_h);
-            c.clamp_size(Size::new(w, h))
+                );
+                let w = resolve_axis_size(width_prop, content_w.saturating_add(pad_w), c.max_w);
+                let h = resolve_axis_size(height_prop, block_height.saturating_add(pad_h), c.max_h);
+                (c.clamp_size(Size::new(w, h)), cache)
+            };
+            let (mut size, mut cache) = measure(icon);
+            if crate::capacity::LABEL_ICONS && icon.is_some() {
+                let part = tree.part_styles.get(usize::from(slot));
+                if !part.shows_icon_at_width(size.width) {
+                    // Omitting the glyph can change wrapping, fitted font and height.
+                    let (plain_size, plain_cache) = measure(None);
+                    if part.shows_icon_at_width(plain_size.width) {
+                        // The text alone would show the glyph again. Give the pair the
+                        // width at which it was measured, keeping layout and paint in sync.
+                        size.width = avail_w;
+                    } else {
+                        size = plain_size;
+                        cache = plain_cache;
+                    }
+                }
+            }
+            tree.text_geometry.set(usize::from(slot), cache);
+            size
         }
         NodeKind::Button | NodeKind::Tab
             if has_kind(NodeKind::Button) || has_kind(NodeKind::Tab) =>
@@ -920,23 +971,14 @@ fn measure_leaf<M: TextMeasurer>(
             let part = tree.part_styles.get(usize::from(slot));
             let avail_w = resolve_axis_max(width_prop, c.max_w);
             let rtl = tree.nodes[usize::from(slot)].props.is_rtl();
-            let (icon_w, icon_gap, icon_pos) = if icon != IconKind::None {
-                let sz = u32::from(part.icon_size().unwrap_or(BUTTON_ICON_SIZE as u8));
-                let gp = u32::from(part.icon_gap().unwrap_or(BUTTON_ICON_GAP as u8));
-                (
-                    sz,
-                    gp,
-                    part.icon_pos()
-                        .unwrap_or(IconPosition::Leading)
-                        .resolve(rtl),
-                )
-            } else {
-                (0, 0, IconPosition::Left)
-            };
-            let horiz_icon = icon != IconKind::None
-                && matches!(icon_pos, IconPosition::Left | IconPosition::Right);
-            let vert_icon = icon != IconKind::None
-                && matches!(icon_pos, IconPosition::Top | IconPosition::Bottom);
+            let icon = ContentIcon::for_button_or_tab(kind, icon, part, avail_w, rtl);
+            let has_icon = icon.is_some();
+            let (icon_w, icon_gap, icon_pos) =
+                icon.map_or((0, 0, IconPosition::Left), |i| (i.size, i.gap, i.position));
+            let horiz_icon =
+                has_icon && matches!(icon_pos, IconPosition::Left | IconPosition::Right);
+            let vert_icon =
+                has_icon && matches!(icon_pos, IconPosition::Top | IconPosition::Bottom);
             let icon_space = if horiz_icon { icon_w + icon_gap } else { 0 };
             let wrap_w = avail_w.saturating_sub(pad_w + icon_space);
             let eff_max_lines = max_lines.max(1);
@@ -962,10 +1004,33 @@ fn measure_leaf<M: TextMeasurer>(
                     .line_spacing(line_spacing),
                 true,
             );
+            let min_tab_width = if kind == NodeKind::Tab {
+                tree.numeric_range(usize::from(slot)).min.max(0) as u32
+            } else {
+                0
+            };
+            let content_w = if vert_icon {
+                tm.size.width.max(icon_w).saturating_add(pad_w)
+            } else {
+                tm.size.width.saturating_add(pad_w + icon_space)
+            };
+            let mut w = resolve_axis_size(width_prop, content_w.max(min_tab_width), c.max_w);
+            // A content-sized button can finish narrower than its parent's constraint.
+            // Its label already fits, so dropping the icon requires no second text measurement.
+            let omit_intrinsic_icon = has_icon
+                && matches!(width_prop, Length::Content)
+                && !part.shows_icon_at_width(w.max(c.min_w));
+            if omit_intrinsic_icon {
+                w = tm.size.width.saturating_add(pad_w).max(min_tab_width);
+            }
             tree.text_geometry.set(
                 slot as usize,
                 TextCache::new_with_font(
-                    wrap_w,
+                    if omit_intrinsic_icon {
+                        avail_w.saturating_sub(pad_w)
+                    } else {
+                        wrap_w
+                    },
                     tm.size,
                     tm.ink,
                     tm.lines,
@@ -974,25 +1039,17 @@ fn measure_leaf<M: TextMeasurer>(
                     eff_font,
                 ),
             );
-
-            let mut content_w = if vert_icon {
-                tm.size.width.max(icon_w).saturating_add(pad_w)
-            } else {
-                tm.size.width.saturating_add(pad_w + icon_space)
-            };
-            if kind == NodeKind::Tab {
-                content_w = content_w.max(min_width);
-            }
-            let content_h = if vert_icon {
+            let content_h = if omit_intrinsic_icon {
+                tm.size.height.max(14).saturating_add(pad_h)
+            } else if vert_icon {
                 tm.size.height.saturating_add(icon_w + icon_gap + pad_h)
             } else {
                 tm.size.height.max(icon_w.max(14)).saturating_add(pad_h)
             };
-            let w = resolve_axis_size(width_prop, content_w, c.max_w);
             let h = resolve_axis_size(
                 height_prop,
                 if kind == NodeKind::Tab {
-                    content_h.max(min_width)
+                    content_h.max(min_tab_width)
                 } else {
                     content_h
                 },
@@ -1031,7 +1088,9 @@ fn measure_leaf<M: TextMeasurer>(
             let content = if let Some(b) = crate::part_style::effective_behavior(&n.props, &part)
                 && let Some(measure_fn) = b.measure
             {
-                measure_fn(&n.props, part.metrics(), font, avail, measurer)
+                tree.with_props(usize::from(slot), |props| {
+                    measure_fn(props, part.metrics(), font, avail, measurer)
+                })
             } else {
                 measurer.custom_size(n.key, font, avail, part.metrics())
             };
@@ -1108,7 +1167,16 @@ fn child_baseline_in_outer(
                         12
                     }
                 });
-            let inner_h = cn.measured_size.height.saturating_sub(pad_v);
+            let (glyph, text_rect) = label_boxes(
+                cn,
+                tree.part_styles.get(usize::from(slot)),
+                Rect::from_point_size(Point::zero(), cn.measured_size),
+            );
+            let (top, inner_h) = if glyph.is_some() {
+                (text_rect.y.max(0) as u32, text_rect.h)
+            } else {
+                (pad_top, cn.measured_size.height.saturating_sub(pad_v))
+            };
             let text_top = if tc.valid() {
                 let text_h = tc.size().height;
                 match cn.props.align_cross() {
@@ -1119,7 +1187,7 @@ fn child_baseline_in_outer(
             } else {
                 0
             };
-            pad_top.saturating_add(text_top).saturating_add(asc)
+            top.saturating_add(text_top).saturating_add(asc)
         }
         NodeKind::Button | NodeKind::Tab
             if has_kind(NodeKind::Button) || has_kind(NodeKind::Tab) =>
@@ -2475,12 +2543,9 @@ fn finalize_custom_measure<M: TextMeasurer>(
             crate::part_style::effective_behavior(&tree.nodes[slot as usize].props, &part)
                 .and_then(|b| b.layout)
         {
-            layout_fn(
-                &tree.nodes[slot as usize].props,
-                &child_sizes[..count],
-                avail,
-                &mut out_rects[..count],
-            )
+            tree.with_props(usize::from(slot), |props| {
+                layout_fn(props, &child_sizes[..count], avail, &mut out_rects[..count])
+            })
         } else {
             measurer.layout_custom(key, &child_sizes[..count], avail, &mut out_rects[..count])
         }
@@ -2535,12 +2600,14 @@ fn arrange_custom_children(
         ch = next_visible_sibling(tree, idx);
     }
     if let Some(layout_fn) = behavior_layout {
-        let _ = layout_fn(
-            &tree.nodes[slot as usize].props,
-            &child_sizes[..count],
-            content.size(),
-            &mut out_rects[..count],
-        );
+        tree.with_props(usize::from(slot), |props| {
+            layout_fn(
+                props,
+                &child_sizes[..count],
+                content.size(),
+                &mut out_rects[..count],
+            )
+        });
     } else if let Some(m) = measurer {
         let _ = m.layout_custom(
             key,
@@ -3769,15 +3836,42 @@ fn reveal_delta(sv: &crate::node::RetainedNode, ink: Rect, body: Rect) -> i32 {
     delta
 }
 
-pub fn compute_text_origin(node: &RetainedNode, cache: &TextCache) -> Point {
-    let rect = node.layout_rect;
-    let inner = rect.inset(
-        node.props.padding.left as u32,
-        node.props.padding.top as u32,
-        node.props.padding.right as u32,
-        node.props.padding.bottom as u32,
+/// Return the painted text origin of a mounted label, including its resolved icon style.
+pub fn compute_text_origin(tree: &RetainedTree, key: crate::view::Key) -> Option<Point> {
+    let slot = usize::from(tree.find_slot_by_key(key)?);
+    let node = &tree.nodes[slot];
+    if node.kind != NodeKind::Label {
+        return None;
+    }
+    let (_, text) = label_boxes(node, tree.part_styles.get(slot), node.layout_rect);
+    Some(label_text_origin(node, tree.text_cache(slot), text))
+}
+
+pub(crate) fn label_boxes(
+    node: &RetainedNode,
+    part: &crate::part_style::WidgetPartStyle,
+    outer: Rect,
+) -> (Option<Rect>, Rect) {
+    let pad = node.props.padding;
+    let inner = outer.inset(
+        u32::from(pad.left),
+        u32::from(pad.top),
+        u32::from(pad.right),
+        u32::from(pad.bottom),
     );
-    label_text_origin(node, cache, inner)
+    if crate::capacity::LABEL_ICONS
+        && let Some(icon) =
+            ContentIcon::resolve(node.props.icon, part, outer.w, node.props.is_rtl())
+    {
+        let has_text = match node.props.text() {
+            crate::view::TextRef::Static(s) => !s.is_empty(),
+            crate::view::TextRef::Dynamic(r) => r.len != 0,
+        };
+        let (glyph, text) = icon.split_label(inner, has_text);
+        (Some(glyph), text)
+    } else {
+        (None, inner)
+    }
 }
 
 /// The font's logical lines and its rasterized accents or descenders can have different extents.
@@ -3846,8 +3940,12 @@ pub(crate) fn refresh_node_ink_rect_with(
 ) {
     let mut ink = node.layout_rect;
     if node.kind == NodeKind::Label && cache.valid() {
-        let origin = compute_text_origin(node, cache);
-        ink = ink.union(cache.rel_ink().translate(origin.x, origin.y));
+        let (glyph, text) = label_boxes(node, part, node.layout_rect);
+        // An icon-bearing label clips each part to its allocated area.
+        if glyph.is_none() {
+            let origin = label_text_origin(node, cache, text);
+            ink = ink.union(cache.rel_ink().translate(origin.x, origin.y));
+        }
     }
     if node.props.focusable() {
         let ring = node.props.focus_ring();

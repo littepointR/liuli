@@ -123,12 +123,10 @@ pub(super) fn page(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
             )?;
             stack.column(
                 Key(302),
-                NodeProps {
-                    padding: EdgeInsets::symmetric(18, 18),
-                    width: Length::Fill(1),
-                    height: Length::Fill(1),
-                    ..NodeProps::new()
-                },
+                Props::new()
+                    .padding(EdgeInsets::symmetric(18, 18))
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1)),
                 |inset| {
                     inset.surface_column(
                         Key(303),
@@ -146,12 +144,9 @@ pub(super) fn page(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
                             card.title(Key(304), text)?;
                             card.button_props(
                                 Key(305),
-                                ButtonVariant::Primary,
-                                NodeProps {
-                                    width: Length::Px(88),
-                                    text: TextRef::Static("Stamp"),
-                                    ..t.primary_button()
-                                },
+                                t.primary_button()
+                                    .width(Length::Px(88))
+                                    .text(TextRef::Static("Stamp")),
                             )
                         },
                     )
@@ -197,23 +192,9 @@ pub(super) fn page(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
     // Granular Theme & Effect capability controls (below fold inside ScrollY).
     ui.caption(Key(312), TextRef::Static("Sleeve finish"))?;
     let preset_lbl = ui.text_fmt(format_args!("Preset   /   {}", m.preset.name()))?;
-    ui.button_props(
-        Key(313),
-        ButtonVariant::Surface,
-        NodeProps {
-            text: preset_lbl,
-            ..t.control()
-        },
-    )?;
+    ui.button_props(Key(313), t.button(ButtonVariant::Surface).text(preset_lbl))?;
     let shape_lbl = ui.text_fmt(format_args!("Shape   /   {}", m.shape_name()))?;
-    ui.button_props(
-        Key(314),
-        ButtonVariant::Surface,
-        NodeProps {
-            text: shape_lbl,
-            ..t.control()
-        },
-    )?;
+    ui.button_props(Key(314), t.button(ButtonVariant::Surface).text(shape_lbl))?;
     ui.button(
         Key(315),
         if m.effects.shadows {

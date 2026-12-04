@@ -221,13 +221,13 @@ def main():
     p.add_argument("--flash",type=Path,help="write and verify the Widget Demo internal-flash binary")
     p.add_argument("--ram-writer", action="store_true", help="use the bundled ST HAL flash writer via pylink-square")
     p.add_argument("--diagnostics", action="store_true", help="verify the optional boot mailbox after flashing")
-    p.add_argument("--compare",type=Path,help="compare scanout with --panel-frames directory from a fresh boot")
+    p.add_argument("--compare",type=Path,help="compare scanout with a panel-frames example output directory from a fresh boot")
     p.add_argument("--raw-scanout", action="store_true", help="read uncompressed framebuffer memory during --compare")
     p.add_argument("--probe-api", action="store_true", help="poll frame acknowledgements and double-read snapshot blocks with pylink-square")
     p.add_argument("--depth-scroll", nargs=2, type=Path, metavar=("TRACE", "DEMO"),
                    help="replay the enhanced H743 depth-scroll fixture and compare with the desktop executable")
     p.add_argument("--motion-gallery", type=Path, metavar="SCANOUT",
-                   help="exercise the H743 showcase gallery against the desktop h743-motion.trace scanout")
+                   help="exercise the H743 showcase gallery against the desktop landscape-motion.trace scanout")
     p.add_argument("--themed-motion", nargs=2, type=Path, metavar=("TRACE","SCANOUT"), help="replay the Motion style fixture and compare its full content pane")
     p.add_argument("--full-scanout", action="store_true", help="compare all 480 rows of the widget sample replay")
     p.add_argument("--widget-samples", nargs=2, type=Path, metavar=("TRACE", "SCANOUT"),
@@ -235,7 +235,7 @@ def main():
     p.add_argument("--startup-focus", type=Path, metavar="DESKTOP_DEMO",
                    help="compare the cold-start, navigation and touch header against the desktop demo")
     p.add_argument("--strip-fling", nargs=2, type=Path, metavar=("TRACE", "SCANOUT"),
-                   help="replay h743-strip-fling.trace, sample the moving card after release and compare the settled pane")
+                   help="replay landscape-strip-fling.trace, sample the moving card after release and compare the settled pane")
     p.add_argument("--touch-wakeup", type=Path, metavar="ELF", help="verify idle I2C and EXTI3 wake with the installed IRQ firmware")
     args=p.parse_args()
     if args.speed <= 0:

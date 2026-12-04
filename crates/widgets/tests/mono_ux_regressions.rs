@@ -29,6 +29,7 @@ struct WidgetTestModel {
 
 impl App for WidgetTestModel {
     type Model = Self;
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -45,7 +46,7 @@ impl App for WidgetTestModel {
         let cal = m.cal;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(3))
                 .bg(t.background)
@@ -53,9 +54,7 @@ impl App for WidgetTestModel {
             move |ui| match kind {
                 Kind::FocusTokens => ui.column(
                     Key(10),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .gap(2),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(2),
                     |c| {
                         roller(
                             c,
@@ -368,6 +367,7 @@ struct FlushFocusModel {
 
 impl App for FlushFocusModel {
     type Model = Self;
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -382,15 +382,13 @@ impl App for FlushFocusModel {
         let t = m.theme;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(t.background),
             move |ui| {
                 ui.column(
                     Key(90),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .gap(1),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(1),
                     |c| {
                         tabs::tab_strip(
                             c,
@@ -412,19 +410,15 @@ impl App for FlushFocusModel {
                             |r| {
                                 r.button(
                                     Key(101),
-                                    NodeProps {
-                                        width: Length::Fill(1),
-                                        text: TextRef::Static("Pri"),
-                                        ..t.button(ButtonVariant::Primary)
-                                    },
+                                    t.button(ButtonVariant::Primary)
+                                        .width(Length::Fill(1))
+                                        .text(TextRef::Static("Pri")),
                                 )?;
                                 r.button(
                                     Key(102),
-                                    NodeProps {
-                                        width: Length::Fill(1),
-                                        text: TextRef::Static("Out"),
-                                        ..t.button(ButtonVariant::Outline)
-                                    },
+                                    t.button(ButtonVariant::Outline)
+                                        .width(Length::Fill(1))
+                                        .text(TextRef::Static("Out")),
                                 )?;
                                 r.toggle(Key(103), t.toggle(true))?;
                                 r.toggle(Key(104), t.toggle(false))
@@ -554,6 +548,7 @@ struct CircleParityModel {
 
 impl App for CircleParityModel {
     type Model = Self;
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -568,7 +563,7 @@ impl App for CircleParityModel {
         let t = m.theme;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(2))
                 .bg(t.background),
@@ -582,7 +577,7 @@ impl App for CircleParityModel {
                     |r| {
                         r.column(
                             Key(11),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Px(40))
                                 .height(Length::Content)
                                 .gap(4),
@@ -704,4 +699,86 @@ fn mono_circles_and_dials_match_bit_for_bit_across_oled_and_st7565() {
         top_lit >= 3,
         "radio circle top row should be continuous (>= 3 lit pixels), got {top_lit} at y={top_y}"
     );
+}
+
+#[test]
+fn direct_flow_reads_only_changed_fields_until_a_label_changes_width() {
+    use core::cell::Cell;
+    static PAGE: FlowLayout<5> = FlowLayout::new([
+        FlowItem::new(0, Key(1), Control::Column),
+        FlowItem::new(0, Key(2), Control::Title),
+        FlowItem::new(0, Key(3), Control::ProgressBar),
+        FlowItem::new(0, Key(4), Control::Menu),
+        FlowItem::new(0, Key(5), Control::Label),
+    ]);
+    static ITEMS: [MenuItem<'static, u8>; 1] = [MenuItem::action(1, "Settings", 1)];
+    struct Readout<'a> {
+        title: &'a str,
+        value: u8,
+        footer_reads: &'a Cell<usize>,
+    }
+    impl FlowValues for Readout<'_> {
+        fn text(&self, key: Key) -> &str {
+            if key == Key(2) {
+                self.title
+            } else {
+                assert_eq!(key, Key(5));
+                self.footer_reads.set(self.footer_reads.get() + 1);
+                "Hold to select"
+            }
+        }
+        fn percent(&self, key: Key) -> u8 {
+            assert_eq!(key, Key(3));
+            self.value
+        }
+    }
+    let make_page = || {
+        let mut page: MonoPage<'static, 5, 2, 1> = MonoPage::new(
+            &PAGE,
+            MonoStyle {
+                title: MonoFont::new(bold_8x13()).unwrap(),
+                body: MonoFont::new(medium_6x10()).unwrap(),
+                inset: 2,
+                gap: 3,
+                row_height: 13,
+                meter_height: 6,
+                title_leading: 1,
+            },
+            Rect::new(0, 0, 128, 64),
+        );
+        #[cfg(feature = "flow-motion")]
+        page.set_reduced_motion(true);
+        page.invert(true);
+        page
+    };
+    let mut local = make_page();
+    let mut full = make_page();
+    let mut actual = MonoFrame::<128, 8>::new();
+    let mut expected = MonoFrame::<128, 8>::new();
+    let menu: Menu<'_, u8, 1, 64, 13> = Menu::new(Key(4), &ITEMS, "<");
+    let footer_reads = Cell::new(0);
+    let values = |title, value| Readout {
+        title,
+        value,
+        footer_reads: &footer_reads,
+    };
+    let mut previous = values("25%", 25);
+    local.draw(&mut actual, &previous, menu, InstantMs(0));
+    for (title, value, must_arrange) in [("50%", 50, false), ("100%", 100, true), ("0%", 0, true)] {
+        footer_reads.set(0);
+        let current = values(title, value);
+        local.draw_updated(
+            &mut actual,
+            &previous,
+            &current,
+            &[Key(2), Key(3)],
+            menu,
+            InstantMs(16),
+        );
+        assert_eq!(footer_reads.get() != 0, must_arrange);
+        full.invalidate_values();
+        full.draw(&mut expected, &current, menu, InstantMs(16));
+        assert_eq!(actual.0, expected.0);
+        previous = current;
+    }
 }

@@ -17,6 +17,11 @@ liuli-widget-demo={path="../../../apps/widget-demo",optional=true}
 liuli-lvgl-widgets={path="../../../apps/lvgl-widgets",optional=true}
 embedded-graphics-core = "=0.4.1"
 
+[target.'cfg(not(target_os = "none"))'.dev-dependencies]
+liuli = { path = "../../../crates/liuli", version = "=1.0.0", features = ["host-testing"] }
+liuli-alarms = { path = "../../../apps/alarms", version = "=1.0.0" }
+liuli-sim = { path = "../../../host/sim", version = "=1.0.0", default-features = false, features = ["replay-reference"] }
+
 [build-dependencies]
 liuli-core = { path = "../../../crates/core", version = "=1.0.0", optional = true }
 

@@ -17,6 +17,7 @@ enum Event {
 }
 impl App for Notes {
     type Model = Note;
+    type ViewState = ();
     type Msg = Event;
     fn text_target_for_focus(_: &Note, focused: Key) -> Key {
         if focused == CLOSE { EDITOR } else { focused }
@@ -62,36 +63,48 @@ impl App for Notes {
         let fill = NodeProps::new()
             .width(Length::Fill(1))
             .height(Length::Fill(1));
-        layout(Key(1), fill, move |root| {
-            root.column(Key(2), fill, |page| {
-                page.scroll_y(Key(3), fill.scroll_policy(ScrollPolicy::DIRECT), |scroll| {
-                    scroll.column(Key(4), NodeProps::new().width(Length::Fill(1)), |list| {
-                        list.label(Key(8), NodeProps::new().height(Length::Px(45)))?;
-                        list.button(
-                            EDITOR,
-                            NodeProps::new()
-                                .width(Length::Fill(1))
-                                .height(Length::Px(20))
-                                .enabled(m.accepts_edits)
-                                .focusable(true)
-                                .clickable(true),
+        layout(
+            Key(1),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
+            move |root| {
+                root.column(
+                    Key(2),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)),
+                    |page| {
+                        page.scroll_y(
+                            Key(3),
+                            fill.scroll_policy(ScrollPolicy::DIRECT),
+                            |scroll| {
+                                scroll.column(Key(4), Props::new().width(Length::Fill(1)), |list| {
+                                    list.label(Key(8), Props::new().height(Length::Px(45)))?;
+                                    list.button(
+                                        EDITOR,
+                                        Props::new()
+                                            .width(Length::Fill(1))
+                                            .height(Length::Px(20))
+                                            .enabled(m.accepts_edits)
+                                            .focusable(true)
+                                            .clickable(true),
+                                    )?;
+                                    list.label(Key(9), Props::new().height(Length::Px(140)))
+                                })
+                            },
                         )?;
-                        list.label(Key(9), NodeProps::new().height(Length::Px(140)))
-                    })
-                })?;
-                if m.keyboard {
-                    page.button(
-                        CLOSE,
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Px(48))
-                            .focusable(true)
-                            .clickable(true),
-                    )?;
-                }
-                Ok(())
-            })
-        })
+                        if m.keyboard {
+                            page.button(
+                                CLOSE,
+                                Props::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(48))
+                                    .focusable(true)
+                                    .clickable(true),
+                            )?;
+                        }
+                        Ok(())
+                    },
+                )
+            },
+        )
     }
 }
 

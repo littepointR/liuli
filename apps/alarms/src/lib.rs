@@ -1,6 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
-use liuli::component::{Component, Either, container, leaf, text_leaf};
+use liuli::component::{Component, Either, bind, container, leaf, text_leaf};
 use liuli::prelude::*;
 use liuli_widgets::{DialogKeys, DialogOutcome, Navigator, Theme, VirtualRows};
 const LIST: Key = Key(10);
@@ -57,10 +57,26 @@ pub struct AlarmApp<const MAX_VIEWPORT: u16>;
 /// Maximum list viewport on the official 240 × 536 product.
 pub const LIST_VIEWPORT: u16 = 536 - 32;
 
-fn controls<const MAX_VIEWPORT: u16>(
+/// Body font used by the alarm application on firmware and preview hosts.
+pub const BODY_FONT: Lf4Font<'static> =
+    match Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")) {
+        Ok(font) => font,
+        Err(_) => panic!("invalid bundled alarm font"),
+    };
+
+output_sources! { struct Fields for Model { Draft: i16 => draft } }
+const METER_VALUE: Output = output!(
+    value(NodeKind::Custom),
+    [value = Fields::Draft.source()],
+    value
+);
+const EDIT_VALUE: Output = Output::slider(Fields::Draft.source());
+
+fn controls<'v, const MAX_VIEWPORT: u16>(
     m: &Model,
     t: &'static Theme,
-) -> impl Component + use<MAX_VIEWPORT> {
+    values: OutputValues<'v>,
+) -> impl Component + use<'v, MAX_VIEWPORT> {
     let button = move |key, text| {
         leaf(key, NodeKind::Button, move || NodeProps {
             text: TextRef::Static(text),
@@ -77,6 +93,8 @@ fn controls<const MAX_VIEWPORT: u16>(
                 m.viewport.min(MAX_VIEWPORT),
                 t.scroll_policy(ScrollPolicy::FREE),
                 move |id| {
+                    #[cfg(test)]
+                    tests::ROWS.set(tests::ROWS.get() + 1);
                     text_leaf(Key(FIRST + id), NodeKind::Button, move |buf| {
                         Ok(t.control()
                             .text(buf.format(format_args!("告警 {:04}", id + 1))?)
@@ -92,6 +110,7 @@ fn controls<const MAX_VIEWPORT: u16>(
         Page::Detail(id) | Page::Edit(id) => {
             let edit = matches!(m.routes.current(), Page::Edit(_));
             let value = if edit { m.draft } else { m.threshold };
+            let meter = liuli_widgets::meter_component(METER, 0..=100, value, t);
             Either::Second((
                 text_leaf(Key(4), NodeKind::Label, move |buf| {
                     Ok(NodeProps {
@@ -101,10 +120,19 @@ fn controls<const MAX_VIEWPORT: u16>(
                         ..NodeProps::new()
                     })
                 }),
-                liuli_widgets::meter_component(METER, 0..=100, value, t),
+                if edit {
+                    Either::First(bind!(meter, METER, values, &METER_VALUE))
+                } else {
+                    Either::Second(meter)
+                },
                 if edit {
                     Either::First((
-                        liuli_widgets::numeric_control(Key(5), 0..=100, value, 1, t),
+                        bind!(
+                            liuli_widgets::numeric_control(Key(5), 0..=100, value, 1, t),
+                            Key(5),
+                            values,
+                            &EDIT_VALUE,
+                        ),
                         button(Key(6), "保存"),
                     ))
                 } else {
@@ -143,6 +171,7 @@ fn fill(t: &Theme) -> NodeProps {
 }
 impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
     type Model = Model;
+    type ViewState = ();
     type Msg = Msg;
     fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
         match msg {
@@ -156,7 +185,7 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
                     let _ = m.routes.push(Page::Edit(id));
                 }
             }
-            Msg::Adjust(v) => m.draft = v.clamp(0, 100),
+            Msg::Adjust(v) => return Fields::Draft.set(m, v.clamp(0, 100)),
             Msg::Ask => m.confirm = true,
             Msg::Save if m.confirm => {
                 if let Ok(result) = m.routes.pop_with(m.draft)
@@ -181,8 +210,14 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
         Change::View
     }
     const ADAPTIVE_LAYOUT: bool = true;
+    fn custom_view_sources(_model: &Self::Model, key: Key) -> u32 {
+        // The meter's behavior draws only its retained value, size and theme.
+        if key == METER { 0 } else { u32::MAX }
+    }
 
     fn resolve_layout(m: &mut Model, layout: &mut LayoutContext<'_>) -> bool {
+        #[cfg(test)]
+        tests::LAYOUTS.set(tests::LAYOUTS.get() + 1);
         let (Some(page), Some(header)) = (layout.current_rect(Key(2)), layout.current_rect(Key(3)))
         else {
             return false;
@@ -194,10 +229,20 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
         changed
     }
 
-    fn view(m: &Model) -> impl Scene {
-        let theme = if m.light { &Theme::LIGHT } else { &Theme::DARK };
-        scene(Key(1), fill(theme), controls::<MAX_VIEWPORT>(m, theme))
-    }
+    const OUTPUT_VIEW: Option<OutputView<Model, ()>> =
+        Some(OutputView::model(Fields::read, |m, values, out| {
+            #[cfg(test)]
+            tests::BUILDS.set(tests::BUILDS.get() + 1);
+            let theme = if m.light { &Theme::LIGHT } else { &Theme::DARK };
+            scene(
+                Key(1),
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(theme.background),
+                controls::<MAX_VIEWPORT>(m, theme, values),
+            )
+            .build(out)
+        }));
     fn on_action(_: &Model, a: UiAction) -> Option<Msg> {
         if let Some(out) = CONFIRM_KEYS.resolve(a) {
             return Some(match out {
@@ -255,3 +300,6 @@ impl<const MAX_VIEWPORT: u16> App for AlarmApp<MAX_VIEWPORT> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

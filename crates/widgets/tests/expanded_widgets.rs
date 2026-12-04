@@ -93,6 +93,7 @@ struct InputConsumerApp;
 
 impl App for InputConsumerApp {
     type Model = InputConsumerModel;
+    type ViewState = ();
     type Msg = ConsumerMsg;
 
     fn on_pointer(_: &Self::Model, key: Key, event: PointerEvent) -> Option<Self::Msg> {
@@ -152,7 +153,7 @@ impl App for InputConsumerApp {
         let t = m.theme;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(if m.compact_128x64 { 2 } else { 6 }))
                 .bg(t.background)
@@ -161,9 +162,7 @@ impl App for InputConsumerApp {
                 if m.compact_128x64 {
                     ui.column(
                         Key(2),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .gap(4),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                         |col| {
                             date_picker(col, Key(16), m.date, Length::Fill(1), 24, t)?;
                             softkey_bar(col, 30, &["Prev", "Set", "Ok"], Some(1), t)
@@ -172,9 +171,7 @@ impl App for InputConsumerApp {
                 } else {
                     ui.column(
                         Key(2),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .gap(4),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                         |col| {
                             spin_box(col, Key(10), m.spin, Length::Fill(1), t)?;
                             pin_input(col, Key(11), &m.pin, Length::Fill(1), t)?;
@@ -590,6 +587,7 @@ struct DataConsumerApp;
 
 impl App for DataConsumerApp {
     type Model = DataConsumerModel;
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -604,7 +602,7 @@ impl App for DataConsumerApp {
         let t = m.theme;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(4))
                 .bg(t.background)
@@ -680,9 +678,7 @@ impl App for DataConsumerApp {
                 } else if m.mode == 3 {
                     ui.column(
                         Key(2),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .gap(4),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                         |col| {
                             form_row(
                                 col,
@@ -965,6 +961,32 @@ fn charts_hmi_and_iso_qr_v1_through_v4_render_cleanly_in_color_and_mono() {
                     theme.is_monochrome()
                 )
             });
+            if mode == 3 {
+                let badge = eng.active_tree().node_by_key(Key(202)).unwrap();
+                assert_eq!(badge.kind, NodeKind::Label);
+                assert_eq!((badge.layout_rect.w, badge.layout_rect.h), (14, 14));
+                let icon = eng
+                    .active_commands()
+                    .as_slice()
+                    .iter()
+                    .find_map(|command| match *command {
+                        liuli::core::paint::PaintCmd::Icon {
+                            kind: IconKind::Sliders,
+                            rect,
+                            clip,
+                            ..
+                        } if badge.layout_rect.intersects(rect) => Some(rect.intersect(clip)),
+                        _ => None,
+                    })
+                    .expect("compact form row is missing its status icon");
+                assert_eq!(badge.layout_rect.intersect(icon), icon);
+                let first = scr.pixel(icon.x as u32, icon.y as u32);
+                assert!(
+                    (icon.y..icon.bottom64() as i32).any(|y| (icon.x..icon.right64() as i32)
+                        .any(|x| scr.pixel(x as u32, y as u32) != first)),
+                    "no contrast in the form row icon at {icon:?}"
+                );
+            }
             if mode == 0 {
                 let line_height = fonts().line_height(FontId::Small12);
                 for (key, count) in [(Key(101), 2), (Key(102), 1)] {
@@ -1030,6 +1052,7 @@ struct ScrollArbitrationApp;
 
 impl App for ScrollArbitrationApp {
     type Model = ScrollArbitrationModel;
+    type ViewState = ();
     type Msg = ConsumerMsg;
 
     fn on_pointer(_: &Self::Model, key: Key, event: PointerEvent) -> Option<Self::Msg> {
@@ -1064,7 +1087,7 @@ impl App for ScrollArbitrationApp {
         let t = m.theme;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(4))
                 .bg(t.background)
@@ -1081,7 +1104,7 @@ impl App for ScrollArbitrationApp {
                         range_slider(col, Key(14), m.range, Length::Fill(1), t)?;
                         col.column(
                             Key(99),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Fill(1))
                                 .height(Length::Px(260))
                                 .bg(t.surface),
@@ -1311,7 +1334,7 @@ fn scroll_container_arbitrates_vertical_drag_vs_tap_and_horizontal_drag() {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Monochrome theme + NUCLEO-U545RE-Q spring cursor, XOR tabs, squeeze & bounce
+// 5. Monochrome theme + spring cursor, XOR tabs, squeeze & bounce
 // ---------------------------------------------------------------------------
 
 struct MonoConsumerModel {
@@ -1353,6 +1376,7 @@ struct MonoConsumerApp;
 
 impl App for MonoConsumerApp {
     type Model = MonoConsumerModel;
+    type ViewState = ();
     type Msg = MonoConsumerMsg;
 
     fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
@@ -1446,13 +1470,13 @@ impl App for MonoConsumerApp {
         let t = m.theme;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(t.background),
             move |ui| {
                 ui.column(
                     Key(2),
-                    NodeProps::new()
+                    Props::new()
                         .size(Length::Fill(1), Length::Fill(1))
                         .padding(EdgeInsets::all(4))
                         .gap(3),
@@ -1469,13 +1493,7 @@ impl App for MonoConsumerApp {
                             TabLayout::Columns(3),
                             t,
                         )?;
-                        col.button(
-                            Key(20),
-                            NodeProps {
-                                text: TextRef::Static("Trigger"),
-                                ..t.primary_button()
-                            },
-                        )?;
+                        col.button(Key(20), t.primary_button().text(TextRef::Static("Trigger")))?;
                         badge_button(
                             col,
                             [Key(21), Key(22), Key(23)],
@@ -1493,7 +1511,7 @@ impl App for MonoConsumerApp {
                                 .align_cross(Align::Center),
                             |row| {
                                 row.toggle(Key(30), t.toggle(m.toggle))?;
-                                row.slider(Key(40), t.slider(m.slider))
+                                ThemedUi::new(row, t).slider(Key(40), m.slider)
                             },
                         )?;
                         col.progress_bar(Key(50), t.progress_bar(m.progress))?;
@@ -1516,7 +1534,7 @@ impl App for MonoConsumerApp {
 }
 
 #[test]
-fn u545_spring_cursor_stretches_reverses_squeezes_and_settles() {
+fn monochrome_spring_cursor_stretches_reverses_squeezes_and_settles() {
     let mut cursor = SpringCursor::new(10, 40);
     assert_eq!(cursor.span(), (10, 40));
 
@@ -1612,7 +1630,7 @@ fn mono_compact_theme_xor_tabs_button_squeeze_toggle_stretch_and_ssd1306() {
         };
         present_and_verify(&mut engine, &mut screen);
 
-        // 1. Switch Tab 0 -> Tab 1: verify U545 IndicatorShape::Invert slides mid-flight and inverts glyphs.
+        // 1. Switch Tab 0 -> Tab 1: verify IndicatorShape::Invert slides mid-flight and inverts glyphs.
         let tab1_r = engine
             .active_tree()
             .node_by_key(Key(12))
@@ -1678,7 +1696,7 @@ fn mono_compact_theme_xor_tabs_button_squeeze_toggle_stretch_and_ssd1306() {
             "selected Invert tab must show inverted label"
         );
 
-        // 2. Press & release button -> U545 inward XOR squeeze changes interior pixels and settles back.
+        // 2. Press & release button -> inward XOR squeeze changes interior pixels and settles back.
         let btn_r = engine
             .active_tree()
             .node_by_key(Key(20))
@@ -1717,7 +1735,7 @@ fn mono_compact_theme_xor_tabs_button_squeeze_toggle_stretch_and_ssd1306() {
         engine.tick(InstantMs(now)).unwrap();
         present_and_verify(&mut engine, &mut screen);
 
-        // 3. Flip Toggle -> U545 dual-edge stretch & bounce intermediate frames differ from idle.
+        // 3. Flip Toggle -> dual-edge stretch & bounce intermediate frames differ from idle.
         let tog_r = engine
             .active_tree()
             .node_by_key(Key(30))
@@ -1757,7 +1775,7 @@ fn mono_compact_theme_xor_tabs_button_squeeze_toggle_stretch_and_ssd1306() {
         assert_ne!(mid_tog, screen.words());
         assert_eq!(engine.wakeup(InstantMs(now)), NextWakeup::OnEvent);
 
-        // 3b. Tap custom SpringCursor surface -> U545 dual-edge cursor slides across items and settles cleanly.
+        // 3b. Tap custom SpringCursor surface -> dual-edge cursor slides across items and settles cleanly.
         let cur_r = engine
             .active_tree()
             .node_by_key(Key(60))
@@ -1869,6 +1887,7 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
 
     impl App for WheelTestApp {
         type Model = WheelTestModel;
+        type ViewState = ();
         type Msg = WheelMsg;
 
         fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
@@ -1917,7 +1936,7 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
             let t = m.theme;
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .bg(t.background)
                     .monochrome(t.is_monochrome()),
@@ -1947,7 +1966,7 @@ fn roller_and_datetime_wheels_support_drag_inertia_wrap_and_reduced_motion() {
                             calendar(col, Key(18), m.cal, Length::Fill(1), 68, t)?;
                             col.column(
                                 Key(99),
-                                NodeProps::new()
+                                Props::new()
                                     .width(Length::Fill(1))
                                     .height(Length::Px(240))
                                     .bg(t.surface),
@@ -2651,6 +2670,7 @@ struct MultiDeviceFormApp;
 
 impl App for MultiDeviceFormApp {
     type Model = MultiDeviceFormModel;
+    type ViewState = ();
     type Msg = MultiFormMsg;
 
     fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
@@ -2695,29 +2715,21 @@ impl App for MultiDeviceFormApp {
         let t = Theme::DARK;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(8))
                 .bg(t.background),
             move |ui| {
                 ui.column(
                     Key(2),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .gap(6),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(6),
                     |col| {
                         date_picker(col, Key(10), m.date, Length::Fill(1), 64, t)?;
                         ipv4_input(col, Key(11), m.ipv4, Length::Fill(1), t)?;
                         range_slider(col, Key(12), m.range, Length::Fill(1), t)?;
                         spin_box(col, Key(13), m.spin, Length::Fill(1), t)?;
                         pin_input(col, Key(14), &m.pin, Length::Fill(1), t)?;
-                        col.button(
-                            Key(15),
-                            NodeProps {
-                                text: TextRef::Static("Save"),
-                                ..t.primary_button()
-                            },
-                        )
+                        col.button(Key(15), t.primary_button().text(TextRef::Static("Save")))
                     },
                 )
             },
@@ -2923,7 +2935,7 @@ fn same_composite_controls_operate_across_touch_encoder_keypad_and_single_button
         );
     }
 
-    // --- 3. Pure Capacitive Touch (`InputProfile::TOUCH_ONLY`) + 4. SingleButton (`B1`) ---
+    // --- 3. Pure Capacitive Touch (`InputProfile::TOUCH_ONLY`) + 4. SingleButton ---
     {
         let mut storage = Storage::new();
         let mut app = AppSession::<MultiDeviceFormApp>::with_profile(
@@ -2944,7 +2956,7 @@ fn same_composite_controls_operate_across_touch_encoder_keypad_and_single_button
 
         // Hot-plug switch to ENCODER + SingleButton raw waveform: short press (Next) x 5 -> Save, mid press (Activate) -> saved=2!
         app.engine_mut().set_input_profile(InputProfile::ENCODER);
-        let mut b1 = SingleButton::new();
+        let mut button = SingleButton::new();
         let mut pulse = |app: &mut AppSession<'_, 'static, MultiDeviceFormApp>,
                          now: &mut InstantMs,
                          hold_ms: u64| {
@@ -2952,7 +2964,7 @@ fn same_composite_controls_operate_across_touch_encoder_keypad_and_single_button
             for dt in [0u64, 35, hold_ms, hold_ms + 35] {
                 *now = InstantMs(start + dt);
                 let raw_down = dt < hold_ms;
-                let (_, ev) = b1.sample_transition(raw_down, *now);
+                let (_, ev) = button.sample_transition(raw_down, *now);
                 app.step(*now, ev, true).unwrap();
             }
         };
@@ -3000,6 +3012,7 @@ fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
     struct NarrowImeApp;
     impl App for NarrowImeApp {
         type Model = NarrowImeModel;
+        type ViewState = ();
         type Msg = (Key, Option<UiAction>, Option<PointerEvent>);
         fn on_action(_: &Self::Model, a: UiAction) -> Option<Self::Msg> {
             Some((a.key, Some(a), None))
@@ -3049,18 +3062,14 @@ fn r1_widgets_nav2d_ime_aux_demand_display28_narrow_40x20_and_rtl_contracts() {
             let t = Theme::DARK.with_font(FontId::Display28);
             layout(
                 Key(1),
-                NodeProps {
-                    layout_dir: Some(LayoutDir::Rtl),
-                    ..NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .bg(t.background)
-                },
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(t.background)
+                    .dir(LayoutDir::Rtl),
                 move |ui| {
                     ui.column(
                         Key(2),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .gap(2),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(2),
                         |col| {
                             soft_keyboard(col, Key(10), &m.ime, 96, t)?;
                             wizard_steps(col, Key(20), &["A", "B", "C", "D"], m.wiz, 28, t)?;
@@ -3286,6 +3295,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
     struct MonoSliderApp;
     impl App for MonoSliderApp {
         type Model = ();
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut (), _: (), _: InstantMs) -> Change {
             Change::Unchanged
@@ -3296,14 +3306,22 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
         fn view(_: &()) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                Props::new().size(Length::Fill(1), Length::Fill(1)),
                 |ui| {
                     ui.column(
                         Key(2),
-                        NodeProps::new().size(Length::Px(40), Length::Px(20)).gap(1),
+                        Props::new().size(Length::Px(40), Length::Px(20)).gap(1),
                         |col| {
-                            col.slider(Key(3), Theme::MONO_DARK.slider(50).height(Length::Px(6)))?;
-                            col.slider(Key(4), Theme::MONO_DARK.slider(75).height(Length::Px(7)))
+                            col.leaf(
+                                Key(3),
+                                NodeKind::Slider,
+                                Theme::MONO_DARK.slider(50).height(Length::Px(6)),
+                            )?;
+                            col.leaf(
+                                Key(4),
+                                NodeKind::Slider,
+                                Theme::MONO_DARK.slider(75).height(Length::Px(7)),
+                            )
                         },
                     )
                 },
@@ -3328,6 +3346,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
     struct TinyKbApp;
     impl App for TinyKbApp {
         type Model = (ImeState, Size);
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
             Change::Unchanged
@@ -3340,7 +3359,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
             let (kw, kh) = (kb_sz.width, kb_sz.height);
             layout(
                 Key(1),
-                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                Props::new().size(Length::Fill(1), Length::Fill(1)),
                 move |ui| {
                     ui.row(
                         Key(2),
@@ -3449,6 +3468,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
     struct DrawerApp;
     impl App for DrawerApp {
         type Model = NavigationDrawer;
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
             Change::Unchanged
@@ -3460,7 +3480,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
             let d = *d;
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .dir(LayoutDir::Rtl),
                 move |ui| {
@@ -3474,7 +3494,8 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
                         0,
                         Theme::DARK,
                         |body| {
-                            body.label(Key(20), Theme::DARK.caption().text(TextRef::Static("Body")))
+                            ThemedUi::new(body, Theme::DARK)
+                                .caption(Key(20), TextRef::Static("Body"))
                         },
                     )
                 },
@@ -3601,6 +3622,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
     struct MenuRtlApp;
     impl App for MenuRtlApp {
         type Model = ();
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut (), _: (), _: InstantMs) -> Change {
             Change::Unchanged
@@ -3611,7 +3633,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
         fn view(_: &()) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .dir(LayoutDir::Rtl),
                 |ui| {
@@ -3781,6 +3803,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
     struct BigRichApp;
     impl App for BigRichApp {
         type Model = ();
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
             Change::Unchanged
@@ -3792,7 +3815,7 @@ fn r2_widgets_regressions_slider_ime_rtl_wizard_and_aux_demand() {
             let h = BIG_H.load(std::sync::atomic::Ordering::Relaxed);
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Px(240))
                     .height(Length::Px(120))
                     .clip_children(true),
@@ -3896,6 +3919,7 @@ fn rich_text_ellipsis_matches_visible_bounds_and_link_hits() {
     struct RichPaintApp;
     impl App for RichPaintApp {
         type Model = (&'static [TextSpan<'static>], RichTextOptions);
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
             Change::Unchanged
@@ -3904,7 +3928,7 @@ fn rich_text_ellipsis_matches_visible_bounds_and_link_hits() {
             None
         }
         fn view(_: &Self::Model) -> impl Scene {
-            layout(Key(1), NodeProps::new().bg(rgb8(255, 255, 255)), |ui| {
+            layout(Key(1), Props::new().bg(rgb8(255, 255, 255)), |ui| {
                 ui.custom(
                     Key(2),
                     NodeProps::new()
@@ -4047,6 +4071,7 @@ fn coincident_range_slider_paints_active_thumb_last() {
     struct RangeFocusApp;
     impl App for RangeFocusApp {
         type Model = RangeSliderState;
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
             Change::Unchanged
@@ -4062,7 +4087,7 @@ fn coincident_range_slider_paints_active_thumb_last() {
             });
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Px(200))
                     .height(Length::Px(60))
                     .bg(theme.background)

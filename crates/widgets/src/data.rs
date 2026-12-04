@@ -31,6 +31,35 @@ impl TableColumn {
     }
 }
 
+/// The selectable row key. Cell keys follow immediately in column order.
+pub fn data_table_row_key(base: u32, columns: usize, row: usize) -> Option<Key> {
+    let cols = u32::try_from(columns).ok()?;
+    let offset = 10u32.checked_add(cols)?.max(100);
+    let stride = cols.checked_add(1)?.max(16);
+    let offset = u32::try_from(row)
+        .ok()?
+        .checked_mul(stride)?
+        .checked_add(offset)?;
+    Some(Key(base.checked_add(offset)?))
+}
+
+/// Background of a striped table row and foreground of its cell labels.
+pub fn data_table_colors(theme: &Theme, row: usize, selected: bool) -> (Rgb565, Rgb565) {
+    let bg = if selected {
+        theme.accent
+    } else if row.is_multiple_of(2) {
+        theme.surface
+    } else {
+        theme.surface_alt
+    };
+    let fg = if selected {
+        theme.on_accent
+    } else {
+        theme.text
+    };
+    (bg, fg)
+}
+
 /// Decode a row-click `UiAction` from [`data_table`] into its 0-based row index.
 #[inline]
 pub fn data_table_row_action(
@@ -43,14 +72,118 @@ pub fn data_table_row_action(
         return None;
     }
     let cols = u32::try_from(col_count).ok()?;
-    let first_row = 10u32.checked_add(cols)?.max(100);
+    let first_row = data_table_row_key(base_key, col_count, 0)?.0;
     let stride = cols.checked_add(1)?.max(16);
-    let rel = action.key.0.checked_sub(base_key)?.checked_sub(first_row)?;
+    let rel = action.key.0.checked_sub(first_row)?;
     if !rel.is_multiple_of(stride) {
         return None;
     }
     let idx = (rel / stride) as usize;
     (idx < row_count).then_some(idx)
+}
+
+/// A table whose stable row and cell keys all project one model selection.
+#[cfg(feature = "output-routing")]
+pub struct SelectableTable {
+    base: u32,
+    columns: usize,
+    row: &'static Output,
+    cell: &'static Output,
+}
+
+/// Declare the key range and selection field once. Adding a row uses the same source.
+#[macro_export]
+#[cfg(feature = "output-routing")]
+macro_rules! selectable_table {
+    ($base:expr, $cols:expr, $source:expr) => {
+        $crate::data::SelectableTable::new::<{ $base }, { $cols }, { ($source).address() }>($source)
+    };
+}
+
+#[cfg(feature = "output-routing")]
+struct Programs<const BASE: u32, const COLS: usize, const SOURCE: u16>;
+
+#[cfg(feature = "output-routing")]
+impl<const BASE: u32, const COLS: usize, const SOURCE: u16> Programs<BASE, COLS, SOURCE> {
+    const SOURCE: Source<Option<u16>> = Source::from_address(SOURCE);
+    // Key allocation is checked when mounting. For valid table leaves the quotient
+    // is the owning row for both its surface and each of its cell labels.
+    fn row(key: Key) -> Option<u16> {
+        let first = data_table_row_key(BASE, COLS, 0)?.0;
+        let stride = u32::try_from(COLS).ok()?.checked_add(1)?.max(16);
+        u16::try_from(key.0.checked_sub(first)? / stride).ok()
+    }
+    fn changed(key: Key, old: u64, new: u64) -> bool {
+        use liuli::core::output::ScalarKey;
+        let row = Self::row(key).key();
+        old == row || new == row
+    }
+    const fn program(kind: NodeKind) -> Output {
+        match kind {
+            NodeKind::Row => Output::new(kind, Self::SOURCE.mask(), |_, inputs, key, out| {
+                out.widget(
+                    key,
+                    NodeKind::Row,
+                    LeafUpdate::new().checked(inputs.get(Self::SOURCE)? == Self::row(key)),
+                )
+            })
+            .as_widget(),
+            _ => Output::new(kind, Self::SOURCE.mask(), |_, inputs, key, out| {
+                out.widget(
+                    key,
+                    NodeKind::Label,
+                    LeafUpdate::new().checked(inputs.get(Self::SOURCE)? == Self::row(key)),
+                )
+            })
+            .as_widget(),
+        }
+    }
+    const ROW: Output = Self::program(NodeKind::Row);
+    const CELL: Output = Self::program(NodeKind::Label);
+    const ROW_SELECTION: Output = Self::ROW.when_key_changes(Self::SOURCE, Self::changed);
+    const CELL_SELECTION: Output = Self::CELL.when_key_changes(Self::SOURCE, Self::changed);
+}
+
+#[cfg(feature = "output-routing")]
+impl SelectableTable {
+    #[doc(hidden)]
+    pub const fn new<const BASE: u32, const COLS: usize, const S: u16>(
+        source: Source<Option<u16>>,
+    ) -> Self {
+        assert!(source.address() == S);
+        Self {
+            base: BASE,
+            columns: COLS,
+            row: &Programs::<BASE, COLS, S>::ROW_SELECTION,
+            cell: &Programs::<BASE, COLS, S>::CELL_SELECTION,
+        }
+    }
+    pub fn row_action(&self, rows: usize, event: UiAction) -> Option<u16> {
+        u16::try_from(data_table_row_action(self.base, self.columns, rows, event)?).ok()
+    }
+    pub fn show<C: Copy + Into<TextRef>>(
+        &'static self,
+        ui: &mut Children<'_, '_>,
+        values: OutputValues<'_>,
+        cols: &[TableColumn],
+        rows: &[&[C]],
+        row_height: u16,
+        theme: impl core::borrow::Borrow<Theme>,
+    ) -> Result<(), BuildError> {
+        if cols.len() != self.columns || rows.len() > usize::from(u16::MAX) + 1 {
+            return Err(BuildError::InvalidRange);
+        }
+        table_body(
+            ui,
+            self.base,
+            cols,
+            rows,
+            None,
+            row_height,
+            theme.borrow(),
+            Some((self, values)),
+        )
+    }
 }
 
 /// Declare a structured fixed-column header + selectable striped rows table.
@@ -65,7 +198,33 @@ pub fn data_table<C: Copy + Into<TextRef>>(
     row_height: u16,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    let theme = theme.borrow();
+    table_body(
+        ui,
+        base_key,
+        cols,
+        rows,
+        selected_row,
+        row_height,
+        theme.borrow(),
+        #[cfg(feature = "output-routing")]
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn table_body<C: Copy + Into<TextRef>>(
+    ui: &mut Children<'_, '_>,
+    base_key: u32,
+    cols: &[TableColumn],
+    rows: &[&[C]],
+    selected_row: Option<usize>,
+    row_height: u16,
+    theme: &Theme,
+    #[cfg(feature = "output-routing")] binding: Option<(
+        &'static SelectableTable,
+        OutputValues<'_>,
+    )>,
+) -> Result<(), BuildError> {
     let columns = u32::try_from(cols.len()).map_err(|_| BuildError::InvalidRange)?;
     let header_end = 10u32.checked_add(columns).ok_or(BuildError::InvalidRange)?;
     let first_row = header_end.max(100);
@@ -96,7 +255,7 @@ pub fn data_table<C: Copy + Into<TextRef>>(
         .border(theme.border, bw)
         .radius(theme.shape.radius_md)
         .monochrome(theme.is_monochrome());
-    ui.column(Key(base_key), table_props, |tbl| {
+    ui.container(Key(base_key), NodeKind::Column, table_props, |tbl| {
         let mut hdr_props = NodeProps::new()
             .width(Length::Fill(1))
             .height(Length::Px(rh))
@@ -118,7 +277,7 @@ pub fn data_table<C: Copy + Into<TextRef>>(
             for (ci, col) in cols.iter().enumerate() {
                 hdr.label(
                     Key(base_key + 10 + ci as u32),
-                    NodeProps::new()
+                    Props::new()
                         .width(col.width)
                         .height(Length::Content)
                         .fg(theme.accent)
@@ -134,15 +293,10 @@ pub fn data_table<C: Copy + Into<TextRef>>(
 
         for (ri, row_cells) in rows.iter().enumerate() {
             let is_sel = selected_row == Some(ri);
-            let row_bg = if is_sel {
-                theme.accent
-            } else if !ri.is_multiple_of(2) {
-                theme.surface_alt
-            } else {
-                theme.surface
-            };
-            let row_fg = if is_sel { theme.on_accent } else { theme.text };
-            let rbase = base_key + first_row + (ri as u32) * stride;
+            let (row_bg, row_fg) = data_table_colors(theme, ri, is_sel);
+            let rbase = data_table_row_key(base_key, cols.len(), ri)
+                .ok_or(BuildError::InvalidRange)?
+                .0;
             let row_props = NodeProps {
                 focus_color: theme.focus,
                 focus_ring: theme.interaction.focus,
@@ -157,10 +311,18 @@ pub fn data_table<C: Copy + Into<TextRef>>(
                     .focusable(true)
                     .clickable(true)
             };
+            #[cfg(feature = "output-routing")]
+            let row_props = if binding.is_some() {
+                row_props.with_parts(WidgetPartStyle::new().with_checked_bg(theme.accent))
+            } else {
+                row_props
+            };
             #[cfg(feature = "surfaces")]
             let row_props = if ri + 1 == rows.len() && inner_r > 0 {
                 row_props.with_parts(
-                    WidgetPartStyle::new().with_corner_radii(CornerRadii::bottom(inner_r)),
+                    row_props
+                        .parts
+                        .with_corner_radii(CornerRadii::bottom(inner_r)),
                 )
             } else {
                 row_props
@@ -171,21 +333,31 @@ pub fn data_table<C: Copy + Into<TextRef>>(
                         .get(ci)
                         .copied()
                         .map_or(TextRef::Static(""), Into::into);
-                    r.label(
-                        Key(rbase + 1 + ci as u32),
-                        NodeProps::new()
-                            .width(col.width)
-                            .height(Length::Content)
-                            .fg(row_fg)
-                            .font(theme.font())
-                            .text(cell)
-                            .text_align(col.align)
-                            .max_lines(1)
-                            .ellipsis(EllipsisMode::End),
-                    )?;
+                    let key = Key(rbase + 1 + ci as u32);
+                    let props = NodeProps::new()
+                        .width(col.width)
+                        .height(Length::Content)
+                        .fg(row_fg)
+                        .font(theme.font())
+                        .text(cell)
+                        .text_align(col.align)
+                        .max_lines(1)
+                        .ellipsis(EllipsisMode::End);
+                    #[cfg(feature = "output-routing")]
+                    if let Some((table, values)) = binding {
+                        let props = props
+                            .with_parts(WidgetPartStyle::new().with_checked_fg(theme.on_accent));
+                        r.output(key, props, values, table.cell)?;
+                        continue;
+                    }
+                    r.leaf(key, NodeKind::Label, props)?;
                 }
                 Ok(())
             })?;
+            #[cfg(feature = "output-routing")]
+            if let Some((table, values)) = binding {
+                tbl.bind_output(Key(rbase), values, table.row)?;
+            }
         }
         Ok(())
     })
@@ -549,11 +721,7 @@ pub fn spinner(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    let (start, sweep) = if theme.motion.reduced {
-        (270i16, 240i16)
-    } else {
-        (spinner_start_deg(now) as i16, spinner_sweep_deg(now))
-    };
+    let (start, sweep) = spinner_arc(now, theme.motion.reduced);
     ui.custom(
         key,
         NodeProps {
@@ -569,6 +737,15 @@ pub fn spinner(
                 .accent(theme.accent)
         },
     )
+}
+
+/// Start and sweep in degrees for an animated or reduced-motion spinner.
+pub fn spinner_arc(now: InstantMs, reduced_motion: bool) -> (i16, i16) {
+    if reduced_motion {
+        (270, 240)
+    } else {
+        (spinner_start_deg(now) as i16, spinner_sweep_deg(now))
+    }
 }
 
 /// Smooth triangle-wave sweep angle (`60..=240` deg) over a 2.88 s period.

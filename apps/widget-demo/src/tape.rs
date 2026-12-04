@@ -52,6 +52,17 @@ pub(super) struct Deck {
     pub logged: u32,
     saved: [Option<Take>; 8],
 }
+output_sources! {
+    pub(super) struct Clock for Deck {
+        @start super::StudioField::END;
+        Position: u64 => position_ms,
+        Envelope: i16 => envelope,
+        Loaded: [Take] => loaded,
+        Playing: [Option<InstantMs>] => playing,
+        RecordingSeconds: u32 => recording_seconds,
+    }
+}
+
 impl Deck {
     pub fn new() -> Self {
         Self {
@@ -131,10 +142,10 @@ impl Deck {
         self.saved[slot] = Some(take);
         self.load(take.key);
     }
-    pub fn advance(&mut self, now: InstantMs) -> bool {
+    pub fn advance(&mut self, now: InstantMs) -> Change {
         if let Some(start) = self.recording {
             let sec = seconds_since(start, now);
-            return core::mem::replace(&mut self.recording_seconds, sec) != sec;
+            return Clock::RecordingSeconds.set(self, sec);
         }
         if let Some(start) = self.playing {
             let end = u64::from(self.loaded.seconds) * 1000;
@@ -144,11 +155,16 @@ impl Deck {
                 .saturating_add(now.saturating_sub(start))
                 .min(end);
             self.playing = (self.position_ms < end).then_some(now);
-            let level = self.fade.value(now) as i16;
-            let previous = core::mem::replace(&mut self.envelope, level);
-            return self.elapsed() != before || level != previous;
+            let mut change = Clock::Envelope.set(self, self.fade.value(now) as i16);
+            if self.elapsed() != before {
+                change = change.merge(Change::Sources(Clock::Position.source().mask()));
+            }
+            if self.playing.is_none() {
+                change = change.merge(Change::Sources(Clock::Playing.source().mask()));
+            }
+            return change;
         }
-        false
+        Change::Unchanged
     }
     pub fn deadline(&self, now: InstantMs) -> Option<InstantMs> {
         self.recording

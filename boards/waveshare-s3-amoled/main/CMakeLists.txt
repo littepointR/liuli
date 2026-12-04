@@ -2,7 +2,9 @@ set(blend_sources blend.c blend_s3.S)
 if(LIULI_SOFTWARE_BLEND)
   set(blend_sources)
 endif()
-idf_component_register(SRCS "board.c" "sleep_report.c" ${blend_sources} INCLUDE_DIRS "." REQUIRES driver spi_flash esp_partition esp_timer esp_psram nvs_flash esp_app_format)
+idf_component_register(SRCS "board.c" "sleep_report.c" ${blend_sources} INCLUDE_DIRS "."
+  REQUIRES esp_driver_gpio esp_driver_i2c esp_driver_spi spi_flash esp_partition
+           esp_timer esp_psram nvs_flash esp_app_format)
 if(NOT EXISTS "${LIULI_RUNTIME}")
   message(FATAL_ERROR "Set LIULI_RUNTIME to the absolute path of libliuli_s3_runtime.a")
 endif()

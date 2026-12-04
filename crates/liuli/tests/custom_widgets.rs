@@ -8,7 +8,7 @@ use embedded_graphics_core::pixelcolor::{IntoStorage, Rgb565};
 use liuli::core::paint::PaintCmd;
 use liuli::prelude::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
 
 struct VecTarget {
     w: u32,
@@ -81,6 +81,7 @@ struct PartsApp;
 
 impl App for PartsApp {
     type Model = PartsModel;
+    type ViewState = ();
     type Msg = PartsMsg;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -96,34 +97,27 @@ impl App for PartsApp {
     fn view(model: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps {
-                bg: Some(Rgb565::new(2, 4, 2)),
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                padding: EdgeInsets::all(6),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 2))
+                .padding(EdgeInsets::all(6)),
             move |ui| {
                 ui.column(
                     Key(2),
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Fill(1),
-                        gap: 6,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .gap(6),
                     |col| {
                         col.slider(
                             Key(10),
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Px(24),
-                                bg: Some(Rgb565::new(6, 12, 6)),
-                                accent: Rgb565::new(0, 63, 0),
-                                fg: Rgb565::new(31, 63, 31),
-                                value: 50,
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Px(24))
+                                .accent(Rgb565::new(0, 63, 0))
+                                .fg(Rgb565::new(31, 63, 31))
+                                .value(50)
+                                .bg(Rgb565::new(6, 12, 6)),
                         )?;
                         col.style_parts(
                             Key(10),
@@ -154,18 +148,16 @@ impl App for PartsApp {
 
                         col.button(
                             Key(12),
-                            NodeProps {
-                                width: Length::Px(140),
-                                height: Length::Px(32),
-                                text: TextRef::Static("Action"),
-                                icon: IconKind::Check,
-                                bg: Some(Rgb565::new(6, 16, 20)),
-                                fg: Rgb565::new(31, 63, 31),
-                                enabled: model.btn_enabled,
-                                clickable: true,
-                                focusable: true,
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .width(Length::Px(140))
+                                .height(Length::Px(32))
+                                .text(TextRef::Static("Action"))
+                                .icon(IconKind::Check)
+                                .fg(Rgb565::new(31, 63, 31))
+                                .enabled(model.btn_enabled)
+                                .clickable(true)
+                                .focusable(true)
+                                .bg(Rgb565::new(6, 16, 20)),
                         )?;
                         col.style_parts(
                             Key(12),
@@ -211,13 +203,11 @@ impl App for PartsApp {
                             |sc| {
                                 sc.label(
                                     Key(15),
-                                    NodeProps {
-                                        width: Length::Fill(1),
-                                        height: Length::Px(120),
-                                        text: TextRef::Static("Scrollable"),
-                                        fg: Rgb565::new(31, 63, 31),
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Fill(1))
+                                        .height(Length::Px(120))
+                                        .text(TextRef::Static("Scrollable"))
+                                        .fg(Rgb565::new(31, 63, 31)),
                                 )
                             },
                         )?;
@@ -397,6 +387,7 @@ struct OverrideApp;
 
 impl App for OverrideApp {
     type Model = OverrideModel;
+    type ViewState = ();
     type Msg = OverrideMsg;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -410,25 +401,21 @@ impl App for OverrideApp {
     fn view(model: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps {
-                bg: Some(Rgb565::new(2, 4, 2)),
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                padding: EdgeInsets::all(8),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 2))
+                .padding(EdgeInsets::all(8)),
             move |ui| {
                 ui.column(
                     Key(2),
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Fill(1),
-                        gap: 10,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .gap(10),
                     |col| {
-                        col.slider(
+                        col.leaf(
                             Key(20),
+                            NodeKind::Slider,
                             NodeProps {
                                 width: Length::Px(140),
                                 height: Length::Px(28),
@@ -653,6 +640,7 @@ struct CustomApp;
 
 impl App for CustomApp {
     type Model = CustomModel;
+    type ViewState = ();
     type Msg = CustomMsg;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -682,12 +670,9 @@ impl App for CustomApp {
     fn view(model: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps {
-                bg: Some(Rgb565::new(2, 4, 2)),
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 2)),
             move |ui| {
                 ui.scroll_y(
                     Key(30),
@@ -727,13 +712,11 @@ impl App for CustomApp {
                         )?;
                         sc.label(
                             Key(31),
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Px(140),
-                                text: TextRef::Static("Tail"),
-                                fg: Rgb565::new(31, 63, 31),
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Px(140))
+                                .text(TextRef::Static("Tail"))
+                                .fg(Rgb565::new(31, 63, 31)),
                         )
                     },
                 )
@@ -1047,6 +1030,7 @@ struct LayoutApp;
 
 impl App for LayoutApp {
     type Model = LayoutModel;
+    type ViewState = ();
     type Msg = Key;
 
     fn update(_model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -1057,21 +1041,16 @@ impl App for LayoutApp {
     fn view(_model: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps {
-                bg: Some(Rgb565::new(2, 4, 2)),
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(2, 4, 2)),
             move |ui| {
                 ui.column(
                     Key(2),
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Fill(1),
-                        gap: 4,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .gap(4),
                     |col| {
                         // A: Stack 200x70 with 9-grid & set_offset
                         col.stack(
@@ -1084,32 +1063,26 @@ impl App for LayoutApp {
                             |s| {
                                 s.label(
                                     Key(41),
-                                    NodeProps {
-                                        width: Length::Px(20),
-                                        height: Length::Px(10),
-                                        stack_align: StackAlign::TopStart,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(20))
+                                        .height(Length::Px(10))
+                                        .stack_align(StackAlign::TopStart),
                                 )?;
                                 s.label(
                                     Key(42),
-                                    NodeProps {
-                                        width: Length::Px(20),
-                                        height: Length::Px(10),
-                                        stack_align: StackAlign::BottomEnd,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(20))
+                                        .height(Length::Px(10))
+                                        .stack_align(StackAlign::BottomEnd),
                                 )?;
                                 s.button(
                                     Key(43),
-                                    NodeProps {
-                                        width: Length::Px(30),
-                                        height: Length::Px(20),
-                                        stack_align: StackAlign::Center,
-                                        clickable: true,
-                                        focusable: true,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(30))
+                                        .height(Length::Px(20))
+                                        .stack_align(StackAlign::Center)
+                                        .clickable(true)
+                                        .focusable(true),
                                 )?;
                                 s.set_offset(Key(43), 25, -10)
                             },
@@ -1129,11 +1102,7 @@ impl App for LayoutApp {
                                 for (k, cw) in [(51, 50), (52, 60), (53, 50), (54, 40)] {
                                     w.label(
                                         Key(k),
-                                        NodeProps {
-                                            width: Length::Px(cw),
-                                            height: Length::Px(24),
-                                            ..NodeProps::new()
-                                        },
+                                        Props::new().width(Length::Px(cw)).height(Length::Px(24)),
                                     )?;
                                 }
                                 Ok(())
@@ -1151,23 +1120,19 @@ impl App for LayoutApp {
                             |cc| {
                                 cc.button(
                                     Key(61),
-                                    NodeProps {
-                                        width: Length::Px(60),
-                                        height: Length::Px(24),
-                                        clickable: true,
-                                        focusable: true,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(60))
+                                        .height(Length::Px(24))
+                                        .clickable(true)
+                                        .focusable(true),
                                 )?;
                                 cc.button(
                                     Key(62),
-                                    NodeProps {
-                                        width: Length::Px(60),
-                                        height: Length::Px(24),
-                                        clickable: true,
-                                        focusable: true,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .width(Length::Px(60))
+                                        .height(Length::Px(24))
+                                        .clickable(true)
+                                        .focusable(true),
                                 )
                             },
                         )
@@ -1332,7 +1297,7 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
     assert_eq!(StoredProps::ZERO.ellipsis(), EllipsisMode::None);
     assert!(!StoredProps::ZERO.fit_font());
 
-    const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+    const SMALL12_LF4: &[u8] = include_bytes!("assets/small12.lf4");
     let big = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
     let small = Lf4Font::from_bytes(SMALL12_LF4).unwrap();
     let fonts = FontSet::single(big)
@@ -1351,6 +1316,7 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
     struct OverflowApp;
     impl App for OverflowApp {
         type Model = OverflowModel;
+        type ViewState = ();
         type Msg = OverflowMsg;
 
         fn update(m: &mut OverflowModel, msg: OverflowMsg, _: InstantMs) -> Change {
@@ -1387,16 +1353,16 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
         fn view(m: &OverflowModel) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                Props::new().size(Length::Fill(1), Length::Fill(1)),
                 move |ui| {
                     ui.column(
                         Key(2),
-                        NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)),
                         |c| {
                             // Fixed height Px(20) with max_lines = 0 -> auto line clamp to 1 line
                             c.label(
                                 Key(10),
-                                NodeProps::new()
+                                Props::new()
                                     .size(Length::Px(72), Length::Px(20))
                                     .font(FontId::Small12)
                                     .text(TextRef::Static("设备设置屏幕亮度提示音实时监测")),
@@ -1404,7 +1370,7 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
                             // fit_font stepping from Body16 down to Small12 when narrow
                             c.label(
                                 Key(11),
-                                NodeProps::new()
+                                Props::new()
                                     .size(Length::Px(m.tight_w), Length::Px(24))
                                     .font(FontId::Body16)
                                     .max_lines(1)
@@ -1414,7 +1380,7 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
                             // Content label expands height cleanly when updated dynamically
                             c.label(
                                 Key(12),
-                                NodeProps::new()
+                                Props::new()
                                     .size(Length::Px(72), Length::Content)
                                     .font(FontId::Small12)
                                     .text(TextRef::Static(m.long_text)),
@@ -1428,7 +1394,7 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
                                 |r| {
                                     r.label(
                                         Key(21),
-                                        NodeProps::new()
+                                        Props::new()
                                             .size(Length::Fill(1), Length::Content)
                                             .font(FontId::Small12)
                                             .max_lines(1)
@@ -1443,7 +1409,7 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
                                     );
                                     r.label(
                                         Key(22),
-                                        NodeProps::new()
+                                        Props::new()
                                             .size(Length::Content, Length::Content)
                                             .font(FontId::Small12)
                                             .max_lines(1)
@@ -1460,7 +1426,7 @@ fn overflow_props_auto_line_clamp_fit_font_inline_utf8_and_row_squeeze() {
                                 |sy| {
                                     sy.label(
                                         Key(31),
-                                        NodeProps::new()
+                                        Props::new()
                                             .width(Length::Fill(1))
                                             .font(FontId::Small12)
                                             .text(TextRef::Static(

@@ -100,6 +100,16 @@ impl DateField {
     pub const fn is_open(&self) -> bool {
         self.open
     }
+    /// State used to draw the day grid and the current year/month heading.
+    pub fn calendar(&self) -> &CalendarState {
+        &self.calendar
+    }
+
+    /// The mounted day grid; year/month choice pages have a different structure.
+    pub fn open_calendar(&self) -> Option<&CalendarState> {
+        (self.open && self.period == Period::Days).then_some(&self.calendar)
+    }
+
     pub fn calendar_key(&self) -> Key {
         self.key.sub(3)
     }
@@ -180,11 +190,10 @@ impl DateField {
                     ui.raw()
                         .button(
                             key.sub(id),
-                            NodeProps {
-                                text: label,
-                                width: Length::Content,
-                                ..theme.button(ButtonVariant::Secondary)
-                            },
+                            theme
+                                .button(ButtonVariant::Secondary)
+                                .text(label)
+                                .width(Length::Content),
                         )
                         .map(|_| ())
                 };
@@ -224,11 +233,10 @@ impl DateField {
                     let text = ui.raw().text_fmt(format_args!("{value:02}"))?;
                     ui.raw().button(
                         key.sub(3 + u32::from(index)),
-                        NodeProps {
-                            text,
-                            width: Length::Content,
-                            ..theme.button(ButtonVariant::Secondary)
-                        },
+                        theme
+                            .button(ButtonVariant::Secondary)
+                            .text(text)
+                            .width(Length::Content),
                     )?;
                 }
                 Ok(())
@@ -242,6 +250,17 @@ impl DateField {
         root: &mut Children<'_, '_>,
         theme: Theme,
         labels: &DateFieldLabels<'_>,
+    ) -> Result<(), BuildError> {
+        self.overlay_with_day_fields(root, theme, labels, |_, _| Ok(()))
+    }
+
+    /// Attach declarations to the calendar and month heading when their day page is mounted.
+    pub fn overlay_with_day_fields(
+        &self,
+        root: &mut Children<'_, '_>,
+        theme: Theme,
+        labels: &DateFieldLabels<'_>,
+        mut attach: impl FnMut(&mut Children<'_, '_>, Key) -> Result<(), BuildError>,
     ) -> Result<(), BuildError> {
         if !root.optional(self.open) {
             return Ok(());
@@ -291,6 +310,7 @@ impl DateField {
                                 calendar_height as u16,
                                 theme,
                             )?;
+                            attach(ui.raw(), self.calendar_key())?;
                         }
                         ui.wrap(
                             self.key.sub(4),
@@ -313,15 +333,14 @@ impl DateField {
                                     let label = ui.raw().text_dyn(text)?;
                                     ui.raw().button(
                                         self.key.sub(5 + idx as u32),
-                                        NodeProps {
-                                            text: label,
-                                            width: Length::Content,
-                                            ..theme.button(if idx == 3 {
+                                        theme
+                                            .button(if idx == 3 {
                                                 ButtonVariant::Primary
                                             } else {
                                                 ButtonVariant::Secondary
                                             })
-                                        },
+                                            .text(label)
+                                            .width(Length::Content),
                                     )?;
                                 }
                                 if let Some(key) = self.period_key
@@ -333,12 +352,12 @@ impl DateField {
                                     ))?;
                                     ui.raw().button(
                                         key,
-                                        NodeProps {
-                                            text,
-                                            width: Length::Content,
-                                            ..theme.button(ButtonVariant::Secondary)
-                                        },
+                                        theme
+                                            .button(ButtonVariant::Secondary)
+                                            .text(text)
+                                            .width(Length::Content),
                                     )?;
+                                    attach(ui.raw(), key)?;
                                 }
                                 Ok(())
                             },

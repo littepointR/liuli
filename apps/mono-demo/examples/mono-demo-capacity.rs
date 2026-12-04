@@ -2,12 +2,12 @@ use liuli::{
     Engine, Storage,
     component::{AuxDemand, Demand, FullDemand},
     prelude::{InitialFocusRing, InstantMs, Rect, Size},
-    scene::capacity_full,
+    scene::capacity_full_with_fonts,
 };
 use liuli_mono_demo::{MONO_FONTS, MonoDemoApp, MonoDemoModel, MonoPage};
 
 fn full_demand(model: &MonoDemoModel) -> FullDemand {
-    match capacity_full::<MonoDemoApp>(model) {
+    match capacity_full_with_fonts::<MonoDemoApp>(model, model.viewport, &MONO_FONTS) {
         Ok(d) => d,
         Err(e) => panic!(
             "mono-demo scene {:?} (page={:?} num={} clk={} vis={} nav={} kbd={} dd={} sheet={} drawer={} toast={}): {:?}",
@@ -44,7 +44,12 @@ fn measure_cmds(storage: &mut Storage, model: MonoDemoModel, size: Size) -> usiz
 }
 
 fn visit_models(mut visit: impl FnMut(MonoDemoModel, Size)) {
-    for size in [Size::new(128, 64), Size::new(240, 160), Size::new(320, 240)] {
+    for size in [
+        Size::new(96, 16),
+        Size::new(128, 64),
+        Size::new(240, 160),
+        Size::new(320, 240),
+    ] {
         for &page in &MonoPage::ALL {
             let mut m = MonoDemoModel::for_size(size);
             m.page = if page == MonoPage::Ctl {
@@ -135,10 +140,7 @@ fn print_plan(mut storage: Option<&mut Storage>) {
         }
     });
 
-    println!(
-        "liuli-capacity-v1 {} {} {}",
-        tree.nodes, tree.depth, tree.text_slots
-    );
+    println!("{}", FullDemand { tree, aux }.report());
     if storage.is_some() {
         let max_commands = (peak_cmds + 48).max(64);
         let max_text_bytes = (aux.text_bytes + 96).max(192).div_ceil(32) * 32;

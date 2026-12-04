@@ -14,11 +14,12 @@ const SCALE: RadialScale = RadialScale {
 struct Thermostat;
 impl App for Thermostat {
     type Model = i16;
+    type ViewState = ();
     type Msg = i16;
     fn view(m: &i16) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .width(Length::Fill(1))
                 .height(Length::Fill(1))
                 .bg(Rgb565::new(0, 0, 0)),

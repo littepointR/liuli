@@ -27,8 +27,8 @@ struct Model {
 fn declarations(m: &Model) -> [TabPage<u8, Model>; 3] {
     [
         TabPage::new(0, Key(10), TextRef::Static("A"), |_, _, p| {
-            p.button(Key(21), Theme::DARK.control())?;
-            p.button(Key(24), Theme::DARK.control())
+            p.leaf(Key(21), NodeKind::Button, Theme::DARK.control())?;
+            p.leaf(Key(24), NodeKind::Button, Theme::DARK.control())
         }),
         TabPage::new(
             1,
@@ -38,15 +38,16 @@ fn declarations(m: &Model) -> [TabPage<u8, Model>; 3] {
             } else {
                 "Recordings"
             }),
-            |_, _, p| p.button(Key(22), Theme::DARK.control()),
+            |_, _, p| p.leaf(Key(22), NodeKind::Button, Theme::DARK.control()),
         ),
         TabPage::new(2, Key(12), TextRef::Static("Mix"), |_, _, p| {
-            p.button(Key(23), Theme::DARK.control())
+            p.leaf(Key(23), NodeKind::Button, Theme::DARK.control())
         }),
     ]
 }
 impl App for Reader {
     type Model = Model;
+    type ViewState = ();
     type Msg = u8;
     fn update(m: &mut Model, id: u8, _: InstantMs) -> Change {
         m.active = id;
@@ -80,9 +81,9 @@ impl App for Reader {
         } else {
             t.typography.body = FontId::Small12;
         }
-        layout(Key(1), NodeProps::new().bg(t.background), move |root| {
+        layout(Key(1), Props::new().bg(t.background), move |root| {
             let tabs = Tabs::new(&pages, m.active)?;
-            root.column(Key(2), NodeProps::new().width(Length::Fill(1)), |col| {
+            root.column(Key(2), Props::new().width(Length::Fill(1)), |col| {
                 tabs.header_with(
                     col,
                     Key(3),
@@ -90,8 +91,9 @@ impl App for Reader {
                     t,
                     |bar| {
                         if m.tools {
-                            bar.label(
+                            bar.leaf(
                                 Key(4),
+                                NodeKind::Label,
                                 t.caption()
                                     .width(Length::Content)
                                     .text(TextRef::Static("Notes")),
@@ -563,7 +565,7 @@ fn theme_styles_share_capacity_across_widgets_and_local_overrides_are_isolated()
     let theme = Theme::DARK.map_parts(|p| p.with_progress(shared));
     let mut builder = ViewBuilder::new(&mut draft, &mut pools);
     builder
-        .root(Key(1), NodeProps::new(), |ui| {
+        .root(Key(1), Props::new(), |ui| {
             for k in 10..42 {
                 ui.progress_bar(Key(k), theme.progress_bar(50))?;
             }
@@ -586,7 +588,7 @@ fn theme_styles_share_capacity_across_widgets_and_local_overrides_are_isolated()
     assert_eq!(*draft.part_style(&pools, Key(41)), shared);
 
     let mut b = ViewBuilder::new(&mut draft, &mut pools);
-    let err = b.root(Key(1), NodeProps::new(), |ui| {
+    let err = b.root(Key(1), Props::new(), |ui| {
         for n in 0..=MAX_PART_STYLES {
             ui.custom(
                 Key(10 + n as u32),

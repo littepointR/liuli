@@ -36,23 +36,15 @@ fn tab_panel_controls(
 ) -> Result<(), BuildError> {
     ui.column(
         Key(20),
-        NodeProps::new()
-            .size(Length::Fill(1), Length::Fill(1))
-            .gap(4),
+        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
         |c| {
             c.button(
                 Key(21),
-                NodeProps {
-                    text: TextRef::Static("First"),
-                    ..theme.primary_button()
-                },
+                theme.primary_button().text(TextRef::Static("First")),
             )?;
             c.button(
                 Key(22),
-                NodeProps {
-                    text: TextRef::Static("Second"),
-                    ..theme.secondary_button()
-                },
+                theme.secondary_button().text(TextRef::Static("Second")),
             )
         },
     )
@@ -84,6 +76,7 @@ fn tab_pages() -> [TabPage<TabId, TabsPolicyModel>; 3] {
 struct TabsPolicyApp;
 impl App for TabsPolicyApp {
     type Model = TabsPolicyModel;
+    type ViewState = ();
     type Msg = TabId;
 
     fn on_action(m: &Self::Model, action: UiAction) -> Option<Self::Msg> {
@@ -104,16 +97,14 @@ impl App for TabsPolicyApp {
         let t = Theme::DARK;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(t.background)
                 .padding(EdgeInsets::all(4)),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .gap(4),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                     |col| {
                         let pages = tab_pages();
                         let tabs = Tabs::new(&pages, m.tab)?.with_policy(m.policy);
@@ -276,6 +267,7 @@ fn menu_controller_syncs_selected_without_layout_committed_and_pushes_pops() {
     struct MenuApp;
     impl App for MenuApp {
         type Model = MenuAppModel;
+        type ViewState = ();
         type Msg = MenuMsg;
 
         const ADAPTIVE_LAYOUT: bool = true;
@@ -317,7 +309,7 @@ fn menu_controller_syncs_selected_without_layout_committed_and_pushes_pops() {
             let t = Theme::MONO_DARK;
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .bg(t.background),
                 move |root| with_menu(|menu| m.ctrl.view(menu, t).render(root)),
@@ -489,6 +481,7 @@ fn dialog_overlay_slot_toast_and_15_option_dropdown_on_128x64() {
     struct OvApp;
     impl App for OvApp {
         type Model = OvModel;
+        type ViewState = ();
         type Msg = OvMsg;
 
         fn animations(m: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
@@ -532,16 +525,14 @@ fn dialog_overlay_slot_toast_and_15_option_dropdown_on_128x64() {
             let t = Theme::MONO_DARK;
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .bg(t.background)
                     .padding(EdgeInsets::all(2)),
                 move |root| {
                     root.column(
                         Key(2),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .gap(4),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                         |c| {
                             dropdown(
                                 c,
@@ -856,6 +847,7 @@ fn control_wrapper_dispatches_text_input_to_multiline() {
     struct EditorApp;
     impl App for EditorApp {
         type Model = EditorModel;
+        type ViewState = ();
         type Msg = EditorMsg;
 
         fn accepts_text(m: &Self::Model, key: Key) -> bool {
@@ -900,7 +892,7 @@ fn control_wrapper_dispatches_text_input_to_multiline() {
             let t = Theme::DARK;
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .bg(t.background)
                     .padding(EdgeInsets::all(4)),

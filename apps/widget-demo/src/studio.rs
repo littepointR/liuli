@@ -1,3 +1,4 @@
+use super::tape::Clock;
 use super::*;
 use liuli::core::bitmap::Bitmap;
 use liuli_widgets::{ButtonVariant as V, ThemedUi, tokens::rgb8};
@@ -88,68 +89,112 @@ pub(super) fn paint_tape(m: &Model, c: &mut WidgetCanvas<'_>) -> Result<(), Buil
         m.alpha as u8,
     )
 }
-fn artwork(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, height: u32) -> Result<(), BuildError> {
+pub(super) const ARTWORK: Output = output!(
+    widget(NodeKind::Custom),
+    [
+        angle = StudioField::Angle.source(),
+        scale = StudioField::Scale.source(),
+        alpha = StudioField::Alpha.source()
+    ],
+    LeafUpdate::new().revision(u32::from(angle) | (scale as u32) << 8 | (alpha as u32) << 16)
+);
+
+fn artwork(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    values: OutputValues<'_>,
+    height: u32,
+) -> Result<(), BuildError> {
     ui.custom(
         Key(450),
         NodeProps {
             height: Length::Px(height),
             width: Length::Fill(1),
-            theme_id: u16::from(m.angle) | ((m.scale as u16) << 8),
-            value: m.alpha,
             ..NodeProps::new()
         },
-    )
+    )?;
+    ui.raw().bind_output(Key(450), values, &ARTWORK)
 }
-pub(super) fn loaded(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), BuildError> {
-    artwork(ui, m, if m.landscape { 208 } else { 121 })?;
+pub(super) fn loaded(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    m: &Model,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
+    artwork(ui, values, if m.landscape { 208 } else { 121 })?;
     let name = ui.text_fmt(format_args!("{}", m.deck.loaded))?;
     ui.title(Key(451), name)?;
-    let time = ui.text_fmt(format_args!(
+    const TIME: Output = text_output!(
+        [
+            pos = Clock::Position.source(),
+            take = Clock::Loaded.source()
+        ],
         "{}:{:02}  /  {}:{:02}     Tape {:02}",
-        m.deck.elapsed() / 60,
-        m.deck.elapsed() % 60,
-        m.deck.loaded.seconds / 60,
-        m.deck.loaded.seconds % 60,
-        m.deck.loaded.number
-    ))?;
-    ui.caption(Key(452), time)?;
-    ui.progress_bar(
-        Key(453),
-        (100 * u64::from(m.deck.elapsed()) / u64::from(m.deck.loaded.seconds)) as i16,
-    )
+        pos / 60_000,
+        pos / 1000 % 60,
+        take.seconds / 60,
+        take.seconds % 60,
+        take.number
+    );
+    const PROGRESS: Output = output!(
+        progress,
+        [
+            pos = Clock::Position.source(),
+            take = Clock::Loaded.source()
+        ],
+        (100 * (pos / 1000) / u64::from(take.seconds)) as i16
+    );
+    let t = ui.theme();
+    ui.raw().output(Key(452), t.caption(), values, &TIME)?;
+    ui.raw()
+        .output(Key(453), t.progress_bar(0), values, &PROGRESS)
 }
-fn transport(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), BuildError> {
+fn transport(ui: &mut ThemedUi<'_, '_, '_>, values: OutputValues<'_>) -> Result<(), BuildError> {
     let t = ui.theme();
     ui.row(Key(454), row_props(t), |row| {
-        row.button(
-            Key(90),
-            if m.deck.playing.is_some() {
-                "Pause"
-            } else {
-                "Play"
-            },
-            IconKind::None,
-            V::Primary,
-        )?;
+        const PLAY: Output = output!(
+            widget(NodeKind::Button),
+            [state = Clock::Playing.source()],
+            LeafUpdate::new().text(format_args!(
+                "{}",
+                if state.is_some() { "Pause" } else { "Play" }
+            ))
+        );
+        row.raw()
+            .output(Key(90), t.button(V::Primary).into(), values, &PLAY)?;
         link(row, Page::Feedback, "New take", V::Secondary)
     })
 }
-fn deck_tools(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), BuildError> {
+fn deck_tools(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    m: &Model,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     let t = ui.theme();
-    let gain = ui.text_fmt(format_args!(
+    const DECK_GAIN: Output = text_output!(
+        [
+            input = StudioField::Input.source(),
+            gain = StudioField::Gain.source()
+        ],
         "{} input    /    Gain {}%",
-        source(m),
-        m.value
-    ))?;
-    ui.caption(Key(455), gain)?;
-    let position = (1000 * u64::from(m.deck.elapsed()) / u64::from(m.deck.loaded.seconds)) as i16;
+        source(input),
+        gain
+    );
+    ui.raw().output(Key(455), t.caption(), values, &DECK_GAIN)?;
+    const WAVEFORM: Output = output!(
+        widget(NodeKind::Custom),
+        [
+            pos = Clock::Position.source(),
+            take = Clock::Loaded.source(),
+            env = Clock::Envelope.source()
+        ],
+        LeafUpdate::new()
+            .value((1000 * (pos / 1000) / u64::from(take.seconds)) as i16)
+            .range(0, env)
+    );
     ui.custom(
         Key(456),
         NodeProps {
             width: Length::Fill(1),
             height: Length::Px(if m.landscape { 100 } else { 72 }),
-            value: position,
-            max: m.deck.envelope,
             theme_id: m.deck.loaded.key.0 as u16,
             fg: t.success,
             bg: Some(t.surface),
@@ -157,6 +202,7 @@ fn deck_tools(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), BuildError
             ..NodeProps::new()
         },
     )?;
+    ui.raw().bind_output(Key(456), values, &WAVEFORM)?;
     ui.row(Key(457), row_props(t), |r| {
         link(r, Page::Depth, "Sleeve", V::Surface)?;
         link(r, Page::Motion, "Fade", V::Surface)
@@ -199,20 +245,26 @@ pub(super) fn waveform(p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), 
     )
 }
 
-pub(super) fn deck(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), BuildError> {
+pub(super) fn deck(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    m: &Model,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     if m.landscape {
         let ui_panel = ui.theme().card();
         ui.row(Key(460), group(), |row| {
-            row.column(
+            row.container(
                 Key(461),
+                NodeKind::Column,
                 NodeProps {
                     width: Length::Fill(6),
                     ..group()
                 },
-                |left| loaded(left, m),
+                |left| loaded(left, m, values),
             )?;
-            row.column(
+            row.container(
                 Key(462),
+                NodeKind::Column,
                 NodeProps {
                     width: Length::Fill(4),
                     padding: EdgeInsets::all(12),
@@ -220,52 +272,75 @@ pub(super) fn deck(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Build
                 },
                 |right| {
                     right.title(Key(463), TextRef::Static("Transport"))?;
-                    transport(right, m)?;
-                    deck_tools(right, m)
+                    transport(right, values)?;
+                    deck_tools(right, m, values)
                 },
             )
         })?;
         ui.row(Key(466), row_props(ui.theme()), |line| {
-            let text = match m.last_cue {
-                Some((icon, sec)) => line.text_fmt(format_args!(
-                    "Last cue    {}    {}:{:02}",
-                    pages::ICONS[icon].1,
-                    sec / 60,
-                    sec % 60
-                ))?,
-                None => TextRef::Static("Cue sheet    /    No markers"),
-            };
-            line.caption(Key(464), text)?;
+            const LAST_CUE: Output =
+                text_output!([cue = StudioField::LastCue.source()], "{}", CueText(cue));
+            let caption = line.theme().caption();
+            line.raw().output(Key(464), caption, values, &LAST_CUE)?;
             line.button_props(
                 Key(30),
-                V::Outline,
-                NodeProps {
-                    width: Length::Px(140),
-                    text: TextRef::Static("Drop cue"),
-                    icon: pages::ICONS[m.icon].0,
-                    ..line.theme().button_state(V::Outline, m.enabled)
-                },
+                line.theme()
+                    .button_state(V::Outline, m.enabled)
+                    .width(Length::Px(140))
+                    .text(TextRef::Static("Drop cue"))
+                    .icon(pages::ICONS[m.icon].0),
             )
         })
     } else {
-        loaded(ui, m)?;
-        transport(ui, m)?;
-        deck_tools(ui, m)
+        loaded(ui, m, values)?;
+        transport(ui, values)?;
+        deck_tools(ui, m, values)
     }
 }
 
-pub(super) fn source(m: &Model) -> &'static str {
-    match m.choice.0 {
+struct CueText(Option<(usize, u32)>);
+impl core::fmt::Display for CueText {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some((icon, sec)) => write!(
+                f,
+                "Last cue    {}    {}:{:02}",
+                pages::ICONS[icon].1,
+                sec / 60,
+                sec % 60
+            ),
+            None => f.write_str("Cue sheet    /    No markers"),
+        }
+    }
+}
+
+pub(super) const GAIN_SLIDER: Output = Output::slider(StudioField::Gain.source());
+fn source(input: Key) -> &'static str {
+    match input.0 {
         54 => "Line",
         55 => "Aux",
         _ => "Mic",
     }
 }
-pub(super) fn mixer(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), BuildError> {
+pub(super) fn mixer(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    m: &Model,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     let strip = |ui: &mut ThemedUi<'_, '_, '_>| {
-        let gain = ui.text_fmt(format_args!("{} gain   {}%", source(m), m.value))?;
-        ui.title(Key(20), gain)?;
-        ui.slider(Key(32), m.value)?;
+        const MIX_GAIN: Output = text_output!(
+            [
+                input = StudioField::Input.source(),
+                gain = StudioField::Gain.source()
+            ],
+            "{} gain   {}%",
+            source(input),
+            gain
+        );
+        let t = ui.theme();
+        ui.raw().output(Key(20), t.title(), values, &MIX_GAIN)?;
+        ui.raw()
+            .output(Key(32), t.slider(0), values, &GAIN_SLIDER)?;
         ui.toggle_row(
             Key(33),
             Key(34),
@@ -273,12 +348,16 @@ pub(super) fn mixer(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Buil
             TextRef::Static("Cue markers"),
             m.enabled,
         )?;
-        let cues = ui.text_fmt(format_args!(
+        const CUES: Output = text_output!(
+            [
+                icon = StudioField::Stamp.source(),
+                count = StudioField::Count.source()
+            ],
             "{}   /   {} cues",
-            pages::ICONS[m.icon].1,
-            m.count
-        ))?;
-        ui.caption(Key(21), cues)?;
+            pages::ICONS[icon].1,
+            count
+        );
+        ui.raw().output(Key(21), t.caption(), values, &CUES)?;
         ui.button_enabled(
             Key(30),
             "Drop cue",
@@ -297,8 +376,8 @@ pub(super) fn mixer(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Buil
     };
     if m.landscape {
         ui.row(Key(460), group(), |row| {
-            row.column(Key(461), row.theme().card(), strip)?;
-            row.column(Key(462), row.theme().card(), patch)
+            row.container(Key(461), NodeKind::Column, row.theme().card(), strip)?;
+            row.container(Key(462), NodeKind::Column, row.theme().card(), patch)
         })
     } else {
         strip(ui)?;
@@ -306,7 +385,11 @@ pub(super) fn mixer(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Buil
     }
 }
 
-pub(super) fn capture(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), BuildError> {
+pub(super) fn capture(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    m: &Model,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     let recording = m.deck.recording.is_some();
     let sec = m.deck.recording_seconds;
     let label = ui.text_fmt(format_args!(
@@ -323,9 +406,20 @@ pub(super) fn capture(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Bu
     ))?;
     ui.title(Key(20), label)?;
     ui.sparkline_ring(Key(42), &m.samples)?;
-    let gain = ui.text_fmt(format_args!("{} input   /   Gain {}%", source(m), m.value))?;
-    ui.caption(Key(21), gain)?;
-    ui.slider(Key(32), m.value)?;
+    const RECORD_GAIN: Output = text_output!(
+        [
+            input = StudioField::Input.source(),
+            gain = StudioField::Gain.source()
+        ],
+        "{} input   /   Gain {}%",
+        source(input),
+        gain
+    );
+    let t = ui.theme();
+    ui.raw()
+        .output(Key(21), t.caption(), values, &RECORD_GAIN)?;
+    ui.raw()
+        .output(Key(32), t.slider(0), values, &GAIN_SLIDER)?;
     ui.button(
         Key(60),
         if recording {
@@ -340,12 +434,10 @@ pub(super) fn capture(ui: &mut ThemedUi<'_, '_, '_>, m: &Model) -> Result<(), Bu
         let cue = ui.text_fmt(format_args!("Drop cue    {}", m.count))?;
         ui.button_props(
             Key(65),
-            V::Surface,
-            NodeProps {
-                text: cue,
-                icon: pages::ICONS[m.icon].0,
-                ..ui.theme().button_state(V::Surface, m.enabled)
-            },
+            ui.theme()
+                .button_state(V::Surface, m.enabled)
+                .text(cue)
+                .icon(pages::ICONS[m.icon].0),
         )?;
     }
     if ui.raw().optional(m.toast_until.is_some()) {

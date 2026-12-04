@@ -30,12 +30,15 @@ pub mod layer_memory;
 pub mod layers;
 pub mod layout;
 pub mod node;
+#[cfg(feature = "output-routing")]
+pub mod output;
 pub mod paint;
 pub mod part_style;
 pub mod path;
 pub mod path_ring;
 #[cfg(feature = "raster-profile")]
 pub mod profile;
+pub mod props;
 pub mod reconcile;
 pub mod scene;
 pub mod style_source;
@@ -765,9 +768,10 @@ mod tests {
         // Second root fails with MultipleRoots
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-            vb.root(Key(1), NodeProps::new(), |_| Ok(())).unwrap();
+            vb.root(Key(1), crate::props::Props::new(), |_| Ok(()))
+                .unwrap();
             assert_eq!(
-                vb.root(Key(2), NodeProps::new(), |_| Ok(())),
+                vb.root(Key(2), crate::props::Props::new(), |_| Ok(())),
                 Err(BuildError::MultipleRoots)
             );
             assert_eq!(vb.finish(), Err(BuildError::MultipleRoots));
@@ -776,27 +780,25 @@ mod tests {
         // Slider range validation: min > max or step <= 0 rejected with InvalidRange
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-            let mut bad_range = NodeProps::new();
-            bad_range.min = 50;
-            bad_range.max = 10;
-            bad_range.step = 1;
-            let err = vb.root(Key(1), NodeProps::new(), |ui| ui.slider(Key(2), bad_range));
+            let bad_range = crate::props::Props::new().range(50, 10, 1);
+            let err = vb.root(Key(1), crate::props::Props::new(), |ui| {
+                ui.slider(Key(2), bad_range)
+            });
             assert_eq!(err, Err(BuildError::InvalidRange));
             assert_eq!(vb.finish(), Err(BuildError::InvalidRange));
 
             let mut vb2 = ViewBuilder::new(&mut draft, &mut pools);
-            let mut bad_step = NodeProps::new();
-            bad_step.min = 0;
-            bad_step.max = 100;
-            bad_step.step = 0;
+            let bad_step = crate::props::Props::new().range(0, 100, 0);
             assert_eq!(
-                vb2.root(Key(1), NodeProps::new(), |ui| ui.slider(Key(2), bad_step)),
+                vb2.root(Key(1), crate::props::Props::new(), |ui| ui
+                    .slider(Key(2), bad_step)),
                 Err(BuildError::InvalidRange)
             );
-            bad_step.step = -5;
+            let bad_step = crate::props::Props::new().range(0, 100, -5);
             let mut vb3 = ViewBuilder::new(&mut draft, &mut pools);
             assert_eq!(
-                vb3.root(Key(1), NodeProps::new(), |ui| ui.slider(Key(2), bad_step)),
+                vb3.root(Key(1), crate::props::Props::new(), |ui| ui
+                    .slider(Key(2), bad_step)),
                 Err(BuildError::InvalidRange)
             );
         }
@@ -804,9 +806,9 @@ mod tests {
         // Unwinding inside vb.root when inner closure fails keeps depth balanced
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-            let err = vb.root(Key(1), NodeProps::new(), |ui| {
-                ui.column(Key(2), NodeProps::new(), |ui| {
-                    ui.label(Key(1), NodeProps::new())
+            let err = vb.root(Key(1), crate::props::Props::new(), |ui| {
+                ui.column(Key(2), crate::props::Props::new(), |ui| {
+                    ui.label(Key(1), crate::props::Props::new())
                 })
             });
             assert_eq!(err, Err(BuildError::DuplicateKey));
@@ -834,11 +836,9 @@ mod tests {
                     let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
                     vb.root(
                         Key(1),
-                        NodeProps {
-                            width: Length::Px(w),
-                            height: Length::Px(h),
-                            ..NodeProps::new()
-                        },
+                        crate::props::Props::new()
+                            .width(Length::Px(w))
+                            .height(Length::Px(h)),
                         |ui| {
                             ui.toggle(
                                 Key(2),
@@ -876,23 +876,17 @@ mod tests {
                     let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
                     vb.root(
                         Key(1),
-                        NodeProps {
-                            width: Length::Px(w),
-                            height: Length::Px(h),
-                            ..NodeProps::new()
-                        },
+                        crate::props::Props::new()
+                            .width(Length::Px(w))
+                            .height(Length::Px(h)),
                         |ui| {
                             ui.slider(
                                 Key(3),
-                                NodeProps {
-                                    width: Length::Px(w),
-                                    height: Length::Px(h),
-                                    value: 50,
-                                    min: 0,
-                                    max: 100,
-                                    step: 5,
-                                    ..NodeProps::new()
-                                },
+                                crate::props::Props::new()
+                                    .width(Length::Px(w))
+                                    .height(Length::Px(h))
+                                    .value(50)
+                                    .range(0, 100, 5),
                             )
                         },
                     )
@@ -921,11 +915,9 @@ mod tests {
                     let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
                     vb.root(
                         Key(1),
-                        NodeProps {
-                            width: Length::Px(w),
-                            height: Length::Px(h),
-                            ..NodeProps::new()
-                        },
+                        crate::props::Props::new()
+                            .width(Length::Px(w))
+                            .height(Length::Px(h)),
                         |ui| {
                             ui.scroll_y(
                                 Key(4),
@@ -937,11 +929,9 @@ mod tests {
                                 |ui| {
                                     ui.label(
                                         Key(5),
-                                        NodeProps {
-                                            width: Length::Px(w),
-                                            height: Length::Px(50),
-                                            ..NodeProps::new()
-                                        },
+                                        crate::props::Props::new()
+                                            .width(Length::Px(w))
+                                            .height(Length::Px(50)),
                                     )
                                 },
                             )
@@ -986,24 +976,18 @@ mod tests {
             let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
             vb.root(
                 Key(1),
-                NodeProps {
-                    width: Length::Px(200),
-                    height: Length::Px(40),
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Px(200))
+                    .height(Length::Px(40)),
                 |ui| {
                     ui.slider(
                         Key(2),
-                        NodeProps {
-                            width: Length::Px(200),
-                            height: Length::Px(30),
-                            value: 0,
-                            min: i16::MIN,
-                            max: i16::MAX,
-                            step: 1,
-                            focusable: true,
-                            ..NodeProps::new()
-                        },
+                        crate::props::Props::new()
+                            .width(Length::Px(200))
+                            .height(Length::Px(30))
+                            .value(0)
+                            .focusable(true)
+                            .range(i16::MIN, i16::MAX, 1),
                     )
                 },
             )
@@ -1087,24 +1071,18 @@ mod tests {
         let mut vb2 = ViewBuilder::new(&mut draft, &mut tree.pools);
         vb2.root(
             Key(1),
-            NodeProps {
-                width: Length::Px(200),
-                height: Length::Px(40),
-                ..NodeProps::new()
-            },
+            crate::props::Props::new()
+                .width(Length::Px(200))
+                .height(Length::Px(40)),
             |ui| {
                 ui.slider(
                     Key(2),
-                    NodeProps {
-                        width: Length::Px(200),
-                        height: Length::Px(30),
-                        value: 42,
-                        min: 42,
-                        max: 42,
-                        step: 1,
-                        focusable: true,
-                        ..NodeProps::new()
-                    },
+                    crate::props::Props::new()
+                        .width(Length::Px(200))
+                        .height(Length::Px(30))
+                        .value(42)
+                        .focusable(true)
+                        .range(42, 42, 1),
                 )
             },
         )
@@ -1159,21 +1137,17 @@ mod tests {
             let mut vb = ViewBuilder::new(&mut draft, &mut t1.pools);
             vb.root(
                 Key(1),
-                NodeProps {
-                    width: Length::Px(120),
-                    height: Length::Px(80),
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Px(120))
+                    .height(Length::Px(80)),
                 |ui| {
                     ui.button(
                         Key(10),
-                        NodeProps {
-                            width: Length::Px(100),
-                            height: Length::Px(40),
-                            clickable: true,
-                            focusable: true,
-                            ..NodeProps::new()
-                        },
+                        crate::props::Props::new()
+                            .width(Length::Px(100))
+                            .height(Length::Px(40))
+                            .clickable(true)
+                            .focusable(true),
                     )
                 },
             )
@@ -1214,21 +1188,17 @@ mod tests {
             let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
             vb.root(
                 Key(1),
-                NodeProps {
-                    width: Length::Px(120),
-                    height: Length::Px(80),
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Px(120))
+                    .height(Length::Px(80)),
                 |ui| {
                     ui.button(
                         Key(20),
-                        NodeProps {
-                            width: Length::Px(100),
-                            height: Length::Px(40),
-                            clickable: true,
-                            focusable: true,
-                            ..NodeProps::new()
-                        },
+                        crate::props::Props::new()
+                            .width(Length::Px(100))
+                            .height(Length::Px(40))
+                            .clickable(true)
+                            .focusable(true),
                     )
                 },
             )
@@ -1293,21 +1263,17 @@ mod tests {
             let mut vb = ViewBuilder::new(&mut draft, &mut t_modal.pools);
             vb.root(
                 Key(1),
-                NodeProps {
-                    width: Length::Px(120),
-                    height: Length::Px(80),
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Px(120))
+                    .height(Length::Px(80)),
                 |ui| {
                     ui.button(
                         Key(10),
-                        NodeProps {
-                            width: Length::Px(100),
-                            height: Length::Px(40),
-                            clickable: true,
-                            focusable: true,
-                            ..NodeProps::new()
-                        },
+                        crate::props::Props::new()
+                            .width(Length::Px(100))
+                            .height(Length::Px(40))
+                            .clickable(true)
+                            .focusable(true),
                     )?;
                     ui.modal(
                         Key(99),
@@ -1316,7 +1282,7 @@ mod tests {
                             height: Length::Fill(1),
                             ..NodeProps::new()
                         },
-                        |ui| ui.label(Key(100), NodeProps::new()),
+                        |ui| ui.label(Key(100), crate::props::Props::new()),
                     )
                 },
             )
@@ -1375,7 +1341,8 @@ mod tests {
             bad.min = 50;
             bad.max = 10;
             assert_eq!(
-                vb.root(Key(1), NodeProps::new(), |ui| ui.progress_bar(Key(2), bad)),
+                vb.root(Key(1), crate::props::Props::new(), |ui| ui
+                    .progress_bar(Key(2), bad)),
                 Err(BuildError::InvalidRange)
             );
             assert_eq!(vb.finish(), Err(BuildError::InvalidRange));
@@ -1390,11 +1357,9 @@ mod tests {
             let mut vb = ViewBuilder::new(draft, pools);
             vb.root(
                 Key(1),
-                NodeProps {
-                    width: Length::Px(120),
-                    height: Length::Px(40),
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Px(120))
+                    .height(Length::Px(40)),
                 |ui| {
                     ui.progress_bar(
                         Key(2),
@@ -1532,7 +1497,7 @@ mod tests {
         let mut pools = ScenePools::new();
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-            let res = vb.root(Key(1), NodeProps::new(), |ui| {
+            let res = vb.root(Key(1), crate::props::Props::new(), |ui| {
                 for i in 0..MAX_SPARKLINES {
                     ui.sparkline_ring(Key(10 + i as u32), &ring, NodeProps::new())?;
                 }
@@ -1546,7 +1511,7 @@ mod tests {
             bad_p.min = 10;
             bad_p.max = 5;
             assert_eq!(
-                vb_rng.root(Key(1), NodeProps::new(), |ui| {
+                vb_rng.root(Key(1), crate::props::Props::new(), |ui| {
                     ui.sparkline(Key(2), &[7], bad_p)
                 }),
                 Err(BuildError::InvalidRange)
@@ -1566,11 +1531,9 @@ mod tests {
                 let mut vb = ViewBuilder::new(draft, pools);
                 vb.root(
                     Key(1),
-                    NodeProps {
-                        width: Length::Px(120),
-                        height: Length::Px(60),
-                        ..NodeProps::new()
-                    },
+                    crate::props::Props::new()
+                        .width(Length::Px(120))
+                        .height(Length::Px(60)),
                     |ui| {
                         ui.scroll_y(
                             Key(2),
@@ -1593,11 +1556,9 @@ mod tests {
                                 )?;
                                 ui.label(
                                     Key(11),
-                                    NodeProps {
-                                        width: Length::Px(100),
-                                        height: Length::Px(80),
-                                        ..NodeProps::new()
-                                    },
+                                    crate::props::Props::new()
+                                        .width(Length::Px(100))
+                                        .height(Length::Px(80)),
                                 )?;
                                 ui.sparkline(
                                     Key(12),
@@ -1822,12 +1783,12 @@ mod tests {
                 row_props.width = Length::Fill(1);
                 row_props.height = Length::Fill(1);
                 row_props.justify = justify;
-                vb.root(Key(1), NodeProps::new(), |ui| {
+                vb.root(Key(1), crate::props::Props::new(), |ui| {
                     ui.row(Key(2), row_props, |r| {
                         for id in 0..3u32 {
-                            let mut p = NodeProps::new();
-                            p.width = Length::Px(30);
-                            p.height = Length::Px(20);
+                            let p = crate::props::Props::new()
+                                .width(Length::Px(30))
+                                .height(Length::Px(20));
                             r.label(Key(10 + id), p)?;
                         }
                         Ok(())
@@ -1874,13 +1835,13 @@ mod tests {
             gprops.gap = 5;
             gprops.line_spacing = 4;
 
-            vb.root(Key(1), NodeProps::new(), |ui| {
+            vb.root(Key(1), crate::props::Props::new(), |ui| {
                 // 3 columns across 100px width, gap 5 => 2*5=10px gaps => 90px avail => 30px per col
                 ui.grid(Key(2), 3, gprops, |g| {
                     for i in 0..5u32 {
-                        let mut p = NodeProps::new();
-                        p.width = Length::Fill(1);
-                        p.height = Length::Px(if i == 1 { 24 } else { 16 });
+                        let p = crate::props::Props::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Px(if i == 1 { 24 } else { 16 }));
                         g.label(Key(20 + i), p)?;
                     }
                     Ok(())
@@ -1908,19 +1869,15 @@ mod tests {
         let mut draft = DraftTree::new();
         let mut pools = ScenePools::new();
         let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-        vb.root(Key(1), NodeProps::new(), |ui| {
+        vb.root(Key(1), crate::props::Props::new(), |ui| {
             ui.slider(
                 Key(2),
-                NodeProps {
-                    width: Length::Px(200),
-                    height: Length::Px(40),
-                    min: -5,
-                    max: 8,
-                    step: 4,
-                    value: 3,
-                    focusable: true,
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Px(200))
+                    .height(Length::Px(40))
+                    .value(3)
+                    .focusable(true)
+                    .range(-5, 8, 4),
             )?;
             ui.style_parts(
                 Key(2),
@@ -1975,14 +1932,14 @@ mod tests {
         let mut draft = DraftTree::new();
         let mut pools = ScenePools::new();
         let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-        vb.root(Key(1), NodeProps::new(), |ui| {
+        vb.root(Key(1), crate::props::Props::new(), |ui| {
             ui.scroll_y(
                 Key(2),
                 NodeProps::new()
                     .width(Length::Fill(1))
                     .height(Length::Fill(1)),
                 |outer| {
-                    outer.label(Key(3), NodeProps::new().height(Length::Px(40)))?;
+                    outer.label(Key(3), crate::props::Props::new().height(Length::Px(40)))?;
                     outer.scroll_x(
                         Key(4),
                         NodeProps::new()
@@ -1992,7 +1949,8 @@ mod tests {
                             for k in 5..8 {
                                 inner.button(
                                     Key(k),
-                                    NodeProps::new()
+                                    crate::props::Props::new()
+                                        .input(crate::input::InputSpec::READ_ONLY)
                                         .width(Length::Px(80))
                                         .height(Length::Px(34))
                                         .focusable(true),
@@ -2001,7 +1959,7 @@ mod tests {
                             Ok(())
                         },
                     )?;
-                    outer.label(Key(8), NodeProps::new().height(Length::Px(60)))
+                    outer.label(Key(8), crate::props::Props::new().height(Length::Px(60)))
                 },
             )
         })
@@ -2065,10 +2023,9 @@ mod tests {
         let mut vb = ViewBuilder::new(&mut bad_draft, &mut bad_pools);
         let mut sp = NodeProps::new();
         sp.width = Length::Fill(1);
-        let err = vb.root(Key(1), NodeProps::new(), |ui| {
+        let err = vb.root(Key(1), crate::props::Props::new(), |ui| {
             ui.scroll_x(Key(2), sp, |sx| {
-                let mut lp = NodeProps::new();
-                lp.width = Length::Fill(1);
+                let lp = crate::props::Props::new().width(Length::Fill(1));
                 sx.label(Key(3), lp)
             })
         });
@@ -2079,18 +2036,18 @@ mod tests {
         let mut pools = ScenePools::new();
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-            vb.root(Key(1), NodeProps::new(), |ui| {
+            vb.root(Key(1), crate::props::Props::new(), |ui| {
                 let mut sxp = NodeProps::new();
                 sxp.width = Length::Fill(1);
                 sxp.height = Length::Fill(1);
                 sxp.gap = 10;
                 ui.scroll_x(Key(2), sxp, |sx| {
                     for i in 0..3u32 {
-                        let mut bp = NodeProps::new();
-                        bp.width = Length::Px(60);
-                        bp.height = Length::Px(30);
-                        bp.focusable = true;
-                        bp.clickable = true;
+                        let bp = crate::props::Props::new()
+                            .width(Length::Px(60))
+                            .height(Length::Px(30))
+                            .focusable(true)
+                            .clickable(true);
                         sx.button(Key(10 + i), bp)?;
                     }
                     Ok(())
@@ -2162,13 +2119,12 @@ mod tests {
         let mut pools = ScenePools::new();
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-            vb.root(Key(1), NodeProps::new(), |ui| {
+            vb.root(Key(1), crate::props::Props::new(), |ui| {
                 let mut rp = NodeProps::new();
                 rp.width = Length::Fill(1);
                 rp.height = Length::Fill(1);
                 ui.row(Key(2), rp, |r| {
-                    let mut lp = NodeProps::new();
-                    lp.text = crate::view::TextRef::Static("A");
+                    let lp = crate::props::Props::new().text(crate::view::TextRef::Static("A"));
                     r.label(Key(10), lp)?;
                     r.set_layout_constraints(Key(10), Some(50), Some(80), Some(30), None)?;
                     r.set_margin(
@@ -2180,9 +2136,9 @@ mod tests {
                             left: 6,
                         },
                     )?;
-                    let mut np = NodeProps::new();
-                    np.width = Length::Px(20);
-                    np.height = Length::Px(20);
+                    let np = crate::props::Props::new()
+                        .width(Length::Px(20))
+                        .height(Length::Px(20));
                     r.label(Key(11), np)
                 })
             })
@@ -2206,17 +2162,17 @@ mod tests {
         let mut pools = ScenePools::new();
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-            vb.root(Key(1), NodeProps::new(), |ui| {
+            vb.root(Key(1), crate::props::Props::new(), |ui| {
                 let mut gp = NodeProps::new();
                 gp.width = Length::Fill(1);
                 gp.height = Length::Fill(1);
                 ui.grid(Key(2), 2, gp, |g| {
                     for k in 10..14u32 {
-                        let mut bp = NodeProps::new();
-                        bp.width = Length::Px(80);
-                        bp.height = Length::Px(40);
-                        bp.focusable = true;
-                        bp.clickable = true;
+                        let bp = crate::props::Props::new()
+                            .width(Length::Px(80))
+                            .height(Length::Px(40))
+                            .focusable(true)
+                            .clickable(true);
                         g.button(Key(k), bp)?;
                     }
                     Ok(())
@@ -2318,14 +2274,14 @@ mod tests {
         let mut pools = ScenePools::new();
         {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-            vb.root(Key(1), NodeProps::new(), |ui| {
-                let mut col_p = NodeProps::new();
-                col_p.width = Length::Fill(1);
-                col_p.height = Length::Fill(1);
+            vb.root(Key(1), crate::props::Props::new(), |ui| {
+                let col_p = crate::props::Props::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1));
                 ui.column(Key(2), col_p, |c| {
-                    let mut p = NodeProps::new();
-                    p.width = Length::Px(120);
-                    p.height = Length::Px(24);
+                    let p = crate::props::Props::new()
+                        .width(Length::Px(120))
+                        .height(Length::Px(24));
                     c.label(Key(10), p)?;
                     c.set_offset(Key(10), 14, 6)?;
 
@@ -2333,9 +2289,9 @@ mod tests {
                     rp.width = Length::Fill(1);
                     rp.height = Length::Px(30);
                     c.row(Key(20), rp, |r| {
-                        let mut lp = NodeProps::new();
-                        lp.width = Length::Px(40);
-                        lp.height = Length::Px(20);
+                        let lp = crate::props::Props::new()
+                            .width(Length::Px(40))
+                            .height(Length::Px(20));
                         r.label(Key(21), lp)?;
                         r.set_offset(Key(21), -8, 3)?;
                         // Verify zero overwrite clears previous offset on the same key.
@@ -2348,9 +2304,9 @@ mod tests {
                     sxp.width = Length::Px(100);
                     sxp.height = Length::Px(24);
                     c.scroll_x(Key(30), sxp, |sx| {
-                        let mut ip = NodeProps::new();
-                        ip.width = Length::Px(180);
-                        ip.height = Length::Px(20);
+                        let ip = crate::props::Props::new()
+                            .width(Length::Px(180))
+                            .height(Length::Px(20));
                         sx.label(Key(31), ip)?;
                         sx.set_offset(Key(31), -25, 0)
                     })?;
@@ -2359,9 +2315,9 @@ mod tests {
                     gp.width = Length::Fill(1);
                     gp.height = Length::Content;
                     c.grid(Key(40), 2, gp, |g| {
-                        let mut tp = NodeProps::new();
-                        tp.width = Length::Px(50);
-                        tp.height = Length::Px(20);
+                        let tp = crate::props::Props::new()
+                            .width(Length::Px(50))
+                            .height(Length::Px(20));
                         g.label(Key(41), tp)?;
                         g.set_offset(Key(41), 5, -2)
                     })?;
@@ -2370,9 +2326,9 @@ mod tests {
                     wp.width = Length::Fill(1);
                     wp.height = Length::Content;
                     c.wrap(Key(50), wp, |w| {
-                        let mut tp = NodeProps::new();
-                        tp.width = Length::Px(50);
-                        tp.height = Length::Px(20);
+                        let tp = crate::props::Props::new()
+                            .width(Length::Px(50))
+                            .height(Length::Px(20));
                         w.label(Key(51), tp)?;
                         w.set_offset(Key(51), 7, 4)
                     })
@@ -2468,11 +2424,9 @@ mod tests {
             let mut vb = ViewBuilder::new(&mut draft, &mut t.pools);
             vb.root(
                 Key(1),
-                NodeProps {
-                    width: Length::Px(200),
-                    height: Length::Px(60),
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Px(200))
+                    .height(Length::Px(60)),
                 |ui| {
                     ui.tab_bar(
                         Key(2),
@@ -2597,22 +2551,18 @@ mod tests {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(
                 Key(1),
-                NodeProps {
-                    width: Length::Px(240),
-                    height: Length::Px(240),
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Px(240))
+                    .height(Length::Px(240)),
                 |ui| {
                     ui.button(
                         Key(10),
-                        NodeProps {
-                            width: Length::Px(60),
-                            height: Length::Px(20),
-                            clickable: true,
-                            focusable: true,
-                            pointer_capture: PointerCaptureMode::LockY,
-                            ..NodeProps::new()
-                        },
+                        crate::props::Props::new()
+                            .size(Length::Px(60), Length::Px(20))
+                            .input(crate::input::InputSpec {
+                                pointer_capture: PointerCaptureMode::LockY,
+                                ..crate::input::InputSpec::TRIGGER
+                            }),
                     )
                 },
             )
@@ -2735,11 +2685,9 @@ mod tests {
             let mut vb = ViewBuilder::new(&mut draft, &mut pools);
             vb.root(
                 Key(1),
-                NodeProps {
-                    width: Length::Fill(1),
-                    height: Length::Fill(1),
-                    ..NodeProps::new()
-                },
+                crate::props::Props::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1)),
                 |ui| {
                     ui.overlay(
                         Key(99),
@@ -2756,22 +2704,18 @@ mod tests {
                         |ov| {
                             ov.column(
                                 Key(100),
-                                NodeProps {
-                                    width: Length::Fill(1),
-                                    height: Length::Px(100),
-                                    bg: Some(Rgb565::WHITE),
-                                    ..NodeProps::new()
-                                },
+                                crate::props::Props::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(100))
+                                    .bg(Rgb565::WHITE),
                                 |panel| {
                                     panel.label(
                                         Key(101),
-                                        NodeProps {
-                                            width: Length::Fill(1),
-                                            height: Length::Px(30),
-                                            text: TextRef::Static("Sheet heading"),
-                                            fg: Rgb565::BLACK,
-                                            ..NodeProps::new()
-                                        },
+                                        crate::props::Props::new()
+                                            .width(Length::Fill(1))
+                                            .height(Length::Px(30))
+                                            .text(TextRef::Static("Sheet heading"))
+                                            .fg(Rgb565::BLACK),
                                     )
                                 },
                             )

@@ -5,6 +5,9 @@ use std::{env, path::Path, process::Command};
 mod panel_trace;
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("none") {
+        return;
+    }
     println!("cargo:rerun-if-env-changed=FK743_BAND_HEIGHT");
     let band = env::var("FK743_BAND_HEIGHT").unwrap_or_else(|_| "32".into());
     let height: u32 = band.parse().expect("band height must be an integer");

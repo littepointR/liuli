@@ -92,7 +92,7 @@ impl BarLayout {
         let columns = u32::from(bar.props.grid_cols());
         let rows = if columns > 0 {
             tab_count.div_ceil(columns)
-        } else if flow.lines <= bar.props.max.max(1) as u32 {
+        } else if flow.lines <= tree.numeric_range(usize::from(slot)).max.max(1) as u32 {
             flow.lines
         } else {
             1

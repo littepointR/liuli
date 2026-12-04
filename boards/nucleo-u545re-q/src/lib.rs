@@ -4,20 +4,23 @@
 use liuli::prelude::*;
 
 pub mod animated;
-pub mod panel;
-pub const WIDTH: usize = 128;
-pub const HEIGHT: usize = 64;
-pub const SCREEN: Rect = Rect::new(0, 0, WIDTH as u32, HEIGHT as u32);
+pub use liuli_u545_panel as panel;
+pub use panel::{HEIGHT, SCREEN, WIDTH};
 /// B1 is active high. Classify exactly once on the debounced release so a
 /// two-second Back never sends an earlier Activate into a different level.
-#[derive(Default, Copy, Clone, Eq, PartialEq, Debug)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Button {
     inner: SingleButton,
+}
+impl Default for Button {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 impl Button {
     pub const fn new() -> Self {
         Self {
-            inner: SingleButton::new(),
+            inner: SingleButton::with_config(include!(concat!(env!("OUT_DIR"), "/b1.rs"))),
         }
     }
 
@@ -37,8 +40,10 @@ mod tests {
     fn b1_debounces_both_edges_and_classifies_once_on_release() {
         for (duration, expected) in [
             (20, None),
+            (575, Some(RawInput::Nav(NavDir::Next))),
             (599, Some(RawInput::Nav(NavDir::Next))),
             (600, Some(RawInput::Activate)),
+            (1900, Some(RawInput::Activate)),
             (1999, Some(RawInput::Activate)),
             (2000, Some(RawInput::Back)),
         ] {

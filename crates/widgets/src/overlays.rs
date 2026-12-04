@@ -125,19 +125,18 @@ pub(crate) fn dropdown_inner<O: Copy + Into<TextRef>>(
         .copied()
         .or_else(|| options.first().copied())
         .map_or(TextRef::Static(""), Into::into);
-    ui.button(
+    ui.leaf(
         keys[0],
+        NodeKind::Button,
         NodeProps {
             text: current,
-            icon: if eff_vw < 136 {
-                IconKind::None
-            } else if rtl {
+            icon: if rtl {
                 IconKind::ChevronLeft
             } else {
                 IconKind::ChevronRight
             },
             text_align: TextAlign::Start,
-            ..theme.button(crate::ButtonVariant::Surface)
+            ..crate::inputs::dropdown_trigger(ui, theme)
         },
     )?;
 
@@ -782,8 +781,9 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                 WidgetPartStyle::new().with_corner_radii(CornerRadii::top(theme.shape.radius_lg));
             #[cfg(not(feature = "surfaces"))]
             let sheet_parts = WidgetPartStyle::new();
-            ov.column(
+            ov.container(
                 keys[1],
+                NodeKind::Column,
                 NodeProps {
                     width: panel_w,
                     height: Length::Px(h),
@@ -798,8 +798,9 @@ impl<const DETENTS: usize> BottomSheet<DETENTS> {
                     ..NodeProps::new().input(InputSpec::PAN_Y)
                 },
                 |panel| {
-                    panel.button(
+                    panel.leaf(
                         keys[2],
+                        NodeKind::Button,
                         NodeProps {
                             width: Length::Px(handle_w),
                             height: Length::Px(if theme.is_monochrome() && h <= 54 {
@@ -1275,8 +1276,9 @@ impl NavigationDrawer {
         );
         for (i, &(key, label, icon)) in items.iter().enumerate() {
             let is_sel = i == self.selected;
-            list.button(
+            list.leaf(
                 key,
+                NodeKind::Button,
                 NodeProps {
                     width: Length::Fill(1),
                     height: Length::Px(item_h),
@@ -1407,8 +1409,9 @@ impl NavigationDrawer {
             ov_props = ov_props.dir(LayoutDir::Rtl);
         }
         ui.overlay(keys[0], policy, ov_props, |ov| {
-            ov.column(
+            ov.container(
                 keys[1],
+                NodeKind::Column,
                 NodeProps {
                     width: Length::Px(eff_panel_w),
                     height: Length::Fill(1),
@@ -1457,6 +1460,9 @@ impl NavigationDrawer {
 
     /// Render a responsive layout: side-by-side persistent drawer on wide viewports, or
     /// sliding `LightDismiss` modal drawer over full-width content on narrow viewports.
+    /// Pass zero for a full-screen drawer. For a nested drawer, pass the width assigned to
+    /// `keys[0]`. An adaptive app can read that node with `LayoutContext::current_rect`
+    /// in `App::resolve_layout` and request a rebuild when its allocated width changes.
     #[allow(clippy::too_many_arguments)]
     pub fn view<F>(
         &self,
@@ -1480,7 +1486,7 @@ impl NavigationDrawer {
         let panel_w = u32::from(self.effective_panel_width(eff_vw));
         let eff_rtl = ui.is_rtl() || self.is_rtl;
         let is_right = self.side.is_right(eff_rtl);
-        if self.is_wide(eff_vw) {
+        if ui.variant(self.is_wide(eff_vw), &[false, true]) {
             let mut row_props = NodeProps {
                 width: Length::Fill(1),
                 height: Length::Fill(1),
@@ -1509,15 +1515,15 @@ impl NavigationDrawer {
                     ..NodeProps::new()
                 };
                 if is_right != eff_rtl {
-                    row.column(keys[3], body_props, content)?;
-                    row.column(keys[2], rail_props, |drawer| {
+                    row.container(keys[3], NodeKind::Column, body_props, content)?;
+                    row.container(keys[2], NodeKind::Column, rail_props, |drawer| {
                         self.build_scrollable_items(drawer, scroll_key, items, theme)
                     })
                 } else {
-                    row.column(keys[2], rail_props, |drawer| {
+                    row.container(keys[2], NodeKind::Column, rail_props, |drawer| {
                         self.build_scrollable_items(drawer, scroll_key, items, theme)
                     })?;
-                    row.column(keys[3], body_props, content)
+                    row.container(keys[3], NodeKind::Column, body_props, content)
                 }
             })
         } else {
@@ -1532,12 +1538,10 @@ impl NavigationDrawer {
             ui.stack(keys[0], stack_props, |stack| {
                 stack.column(
                     keys[3],
-                    NodeProps {
-                        width: Length::Fill(1),
-                        height: Length::Fill(1),
-                        align_cross: Align::Stretch,
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Fill(1))
+                        .align_cross(Align::Stretch),
                     content,
                 )?;
                 self.modal_view(stack, [keys[1], keys[2]], panel_w, theme, |drawer| {
@@ -1620,7 +1624,7 @@ mod tests {
     use super::apply_modal_backdrop_scale;
     use liuli::core::node::ScenePools;
     use liuli::core::scene::Scene;
-    use liuli::core::view::{DraftTree, NodeProps, ViewBuilder};
+    use liuli::core::view::{DraftTree, ViewBuilder};
     use liuli::prelude::*;
 
     #[test]
@@ -1629,8 +1633,8 @@ mod tests {
         let mut pools = ScenePools::new();
         let mut vb = ViewBuilder::new(&mut draft, &mut pools).with_viewport(Size::new(240, 320));
         let res = Scene::build(
-            layout(Key(1), NodeProps::new(), |root| {
-                root.column(Key(2), NodeProps::new(), |_| Ok(()))?;
+            layout(Key(1), Props::new(), |root| {
+                root.column(Key(2), Props::new(), |_| Ok(()))?;
                 apply_modal_backdrop_scale(root, Key(2), 1000, 920)
             }),
             &mut vb,

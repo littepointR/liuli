@@ -15,8 +15,8 @@ SHADOWS = false
 PATHS = false
 
 [dependencies]
-liuli = { workspace = true, features = ["mono-design-system", "misc-fixed"] }
-liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["mono-design-system", "menu-motion"] }
+liuli = { workspace = true, features = ["mono-design-system", "misc-fixed", "output-routing"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["output-routing", "mono-design-system", "menu-motion"] }
 liuli-themes = { version = "=1.0.0", path = "../../crates/themes", default-features = false }
 liuli-sim = { version = "=1.0.0", path = "../../host/sim", optional = true, default-features = false }
 

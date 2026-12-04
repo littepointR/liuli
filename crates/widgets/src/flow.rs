@@ -43,6 +43,25 @@ impl FlowItem {
     }
 }
 
+#[cfg(feature = "mono")]
+impl liuli::core::layout::flow::FlowNode for FlowItem {
+    fn parent(&self) -> usize {
+        self.parent
+    }
+    fn axis(&self) -> Option<liuli::core::layout::flow::Axis> {
+        use liuli::core::layout::flow::Axis;
+        match self.control {
+            Control::Column => Some(Axis::Vertical),
+            Control::Row => Some(Axis::Horizontal),
+            _ => None,
+        }
+    }
+    fn grows(&self, axis: liuli::core::layout::flow::Axis) -> bool {
+        self.control
+            .grows(axis == liuli::core::layout::flow::Axis::Horizontal)
+    }
+}
+
 /// Live values are separate from the immutable layout, which can reside in flash.
 pub trait FlowValues {
     fn text(&self, key: Key) -> &str;
@@ -91,16 +110,32 @@ impl<const N: usize> FlowLayout<N> {
         state: &MenuState<D>,
         theme: impl core::borrow::Borrow<Theme>,
     ) -> Result<(), BuildError> {
-        self.mount_item(0, ui, values, menu, state, theme.borrow())
+        let theme = theme.borrow();
+        self.mount_with(ui, values, theme, |key, ui| {
+            if key != menu.key {
+                return Err(BuildError::InvalidRange);
+            }
+            ui.show(menu.component(state, theme))
+        })
     }
-    fn mount_item<A: Copy, const D: usize, const I: usize, const H: u16, const R: u16>(
+    /// Mount each declared menu by its stable key. A page without menus never calls the callback.
+    pub fn mount_with(
+        &self,
+        ui: &mut Children<'_, '_>,
+        values: &impl FlowValues,
+        theme: &Theme,
+        mut mount_menu: impl FnMut(Key, &mut Children<'_, '_>) -> Result<(), BuildError>,
+    ) -> Result<(), BuildError> {
+        self.mount_item(0, ui, values, theme, &mut mount_menu)
+    }
+
+    fn mount_item(
         &self,
         index: usize,
         ui: &mut Children<'_, '_>,
         values: &impl FlowValues,
-        menu: Menu<'_, A, I, H, R>,
-        state: &MenuState<D>,
         t: &Theme,
+        mount_menu: &mut impl FnMut(Key, &mut Children<'_, '_>) -> Result<(), BuildError>,
     ) -> Result<(), BuildError> {
         let item = self.items[index];
         let fill = Length::Fill(1);
@@ -109,7 +144,7 @@ impl<const N: usize> FlowLayout<N> {
                 let children = |group: &mut Children<'_, '_>| {
                     for i in index + 1..N {
                         if self.items[i].parent == index {
-                            self.mount_item(i, group, values, menu, state, t)?;
+                            self.mount_item(i, group, values, t, mount_menu)?;
                         }
                     }
                     Ok(())
@@ -127,7 +162,7 @@ impl<const N: usize> FlowLayout<N> {
                         .padding(EdgeInsets::symmetric(t.density.pad_x, 0));
                 }
                 if item.control == Control::Column {
-                    ui.column(item.key, props, children)
+                    ui.container(item.key, NodeKind::Column, props, children)
                 } else {
                     ui.row(
                         item.key,
@@ -143,7 +178,7 @@ impl<const N: usize> FlowLayout<N> {
                 } else {
                     t.caption()
                 };
-                ui.label(item.key, style.text(text))
+                ui.leaf(item.key, NodeKind::Label, style.text(text))
             }
             Control::ProgressBar => {
                 ui.progress_bar(
@@ -153,12 +188,7 @@ impl<const N: usize> FlowLayout<N> {
                 )?;
                 Ok(())
             }
-            Control::Menu => {
-                if item.key != menu.key {
-                    return Err(BuildError::InvalidRange);
-                }
-                ui.show(menu.component(state, t))
-            }
+            Control::Menu => mount_menu(item.key, ui),
         }?;
         #[cfg(feature = "flow-elevation")]
         {

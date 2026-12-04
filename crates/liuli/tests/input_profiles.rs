@@ -11,7 +11,7 @@ impl DisplaySink for NullSink {
     }
 }
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
 
 fn fonts() -> FontSet<'static> {
     FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).expect("valid font"))
@@ -45,6 +45,7 @@ struct ProfileApp;
 
 impl App for ProfileApp {
     type Model = ProfileModel;
+    type ViewState = ();
     type Msg = ProfileMsg;
 
     fn accepts_text(_: &Self::Model, key: Key) -> bool {
@@ -101,7 +102,7 @@ impl App for ProfileApp {
         let brightness = m.brightness;
         layout(
             KEY_ROOT,
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(Rgb565::new(2, 4, 6)),
             move |ui| {
@@ -114,7 +115,7 @@ impl App for ProfileApp {
                     |col| {
                         col.button(
                             KEY_OPEN_MODAL,
-                            NodeProps::new()
+                            Props::new()
                                 .size(Length::Fill(1), Length::Px(32))
                                 .bg(Rgb565::new(6, 12, 20))
                                 .fg(Rgb565::new(31, 63, 31))
@@ -123,7 +124,7 @@ impl App for ProfileApp {
                         )?;
                         col.button(
                             KEY_SAVE_BTN,
-                            NodeProps::new()
+                            Props::new()
                                 .size(Length::Fill(1), Length::Px(32))
                                 .bg(Rgb565::new(6, 12, 20))
                                 .fg(Rgb565::new(31, 63, 31))
@@ -142,10 +143,7 @@ impl App for ProfileApp {
                                         .with_pointer_capture(PointerCaptureMode::Free),
                                 ),
                         )?;
-                        col.label(
-                            Key(99),
-                            NodeProps::new().size(Length::Fill(1), Length::Px(120)),
-                        )
+                        col.label(Key(99), Props::new().size(Length::Fill(1), Length::Px(120)))
                     },
                 )?;
                 if ui.optional(modal_open) {
@@ -157,7 +155,7 @@ impl App for ProfileApp {
                         |ov| {
                             ov.column(
                                 KEY_MODAL_PANEL,
-                                NodeProps::new()
+                                Props::new()
                                     .size(Length::Px(180), Length::Content)
                                     .padding(EdgeInsets::all(8))
                                     .gap(6)
@@ -165,14 +163,14 @@ impl App for ProfileApp {
                                 |p| {
                                     p.label(
                                         KEY_MODAL_TITLE,
-                                        NodeProps::new()
+                                        Props::new()
                                             .size(Length::Fill(1), Length::Px(20))
                                             .fg(Rgb565::new(31, 63, 31))
                                             .text(TextRef::Static("Adjust")),
                                     )?;
                                     p.slider(
                                         KEY_MODAL_SLIDER,
-                                        NodeProps::new()
+                                        Props::new()
                                             .size(Length::Fill(1), Length::Px(28))
                                             .range(0, 100, 5)
                                             .value(brightness)

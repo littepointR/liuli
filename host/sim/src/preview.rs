@@ -10,11 +10,7 @@ use liuli::prelude::*;
 use liuli::text::FontProvider;
 
 use crate::clock::ClockController;
-use crate::session::{
-    AppSession, CompositionRoute, FrameLookupError, FrameSnapshot, TextFailure, rects_to_json,
-};
-#[cfg(feature = "demos")]
-use crate::sim::{SimScenario, SimSession};
+use crate::session::{AppSession, CompositionRoute, FrameLookupError, FrameSnapshot, TextFailure};
 use crate::trace::{Trace, parse_input_strict, parse_text};
 use liuli::core::node::RetainedTree;
 
@@ -96,29 +92,16 @@ pub struct PreviewServer {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
     watch_paths: Vec<PathBuf>,
-    #[cfg(feature = "demos")]
-    scenario: SimScenario,
 }
 
 impl PreviewServer {
-    pub fn bind(port: u16) -> Result<Self, String> {
-        Self::bind_socket(port)
-    }
-
-    #[cfg(feature = "demos")]
-    pub fn bind_scenario(port: u16, scenario: SimScenario) -> Result<Self, String> {
-        let mut server = Self::bind_socket(port)?;
-        server.scenario = scenario;
-        Ok(server)
-    }
-
     #[must_use]
     pub fn watch_path(mut self, path: impl Into<PathBuf>) -> Self {
         self.watch_paths.push(path.into());
         self
     }
 
-    fn bind_socket(port: u16) -> Result<Self, String> {
+    pub fn bind(port: u16) -> Result<Self, String> {
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         let listener =
             TcpListener::bind(addr).map_err(|e| format!("failed to bind {addr}: {e}"))?;
@@ -133,8 +116,6 @@ impl PreviewServer {
             addr: local_addr,
             stop: Arc::new(AtomicBool::new(false)),
             watch_paths: Vec::new(),
-            #[cfg(feature = "demos")]
-            scenario: SimScenario::Terminal,
         })
     }
 
@@ -142,27 +123,27 @@ impl PreviewServer {
         self.addr
     }
 
-    #[cfg(feature = "demos")]
-    pub fn scenario(&self) -> SimScenario {
-        self.scenario
-    }
-
     pub fn stop_handle(&self) -> Arc<AtomicBool> {
         self.stop.clone()
-    }
-
-    #[cfg(feature = "demos")]
-    pub fn serve(&self) -> Result<(), String> {
-        let mut storage = Box::new(Storage::new());
-        let mut session = SimSession::new(self.scenario, &mut storage, InstantMs(0), false)?;
-        self.serve_session(&mut session)
     }
 
     pub fn serve_app<A: App, F: FontProvider + TextMeasurer>(
         &self,
         session: &mut AppSession<'_, '_, A, F>,
     ) -> Result<(), String> {
-        self.serve_session(session)
+        self.serve_app_with_state(session, preview_state_json)
+    }
+
+    /// Serve an application with its own JSON object for the preview state endpoint.
+    pub fn serve_app_with_state<'s, 'f, A: App, F: FontProvider + TextMeasurer>(
+        &self,
+        session: &mut AppSession<'s, 'f, A, F>,
+        state_json: fn(&AppSession<'s, 'f, A, F>, bool, u32) -> String,
+    ) -> Result<(), String> {
+        self.serve_session(&mut AppPreview {
+            session,
+            state_json,
+        })
     }
 
     fn serve_session(&self, session: &mut impl PreviewSession) -> Result<(), String> {
@@ -247,19 +228,17 @@ fn format_focus_summary(focus: &liuli::core::focus::FocusState, tree: &RetainedT
         tree.overlay_slots().len(),
     )
 }
-#[cfg(feature = "demos")]
-impl PreviewSession for SimSession<'_> {
+struct AppPreview<'a, 's, 'f, A: App, F: FontProvider + TextMeasurer> {
+    session: &'a mut AppSession<'s, 'f, A, F>,
+    state_json: fn(&AppSession<'s, 'f, A, F>, bool, u32) -> String,
+}
+
+impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppPreview<'_, '_, '_, A, F> {
     fn text_owner(&self) -> Option<TextOwner> {
-        match self {
-            SimSession::Settings(s) => s.engine().text_owner(),
-            SimSession::Terminal(s) => s.engine().text_owner(),
-        }
+        self.session.engine().text_owner()
     }
     fn view_pending(&self) -> bool {
-        match self {
-            SimSession::Settings(s) => s.engine().view_pending(),
-            SimSession::Terminal(s) => s.engine().view_pending(),
-        }
+        self.session.engine().view_pending()
     }
     fn text(
         &mut self,
@@ -268,14 +247,8 @@ impl PreviewSession for SimSession<'_> {
         input: TextInput<'_>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure> {
-        match self {
-            SimSession::Settings(s) => {
-                s.text_for_with_receipt(now, owner, input, false, Some(trace))
-            }
-            SimSession::Terminal(s) => {
-                s.text_for_with_receipt(now, owner, input, false, Some(trace))
-            }
-        }
+        self.session
+            .text_for_with_receipt(now, owner, input, false, Some(trace))
     }
     fn composition_press(
         &mut self,
@@ -285,27 +258,22 @@ impl PreviewSession for SimSession<'_> {
         owner: Option<TextOwner>,
         trace: &mut Trace,
     ) -> Result<(), TextFailure> {
-        let route = CompositionRoute::Owner(owner);
-        match self {
-            SimSession::Settings(s) => s
-                .composition_press(now, id, pos, route, false, Some(trace))
-                .map(|_| ()),
-            SimSession::Terminal(s) => s
-                .composition_press(now, id, pos, route, false, Some(trace))
-                .map(|_| ()),
-        }
+        self.session
+            .composition_press(
+                now,
+                id,
+                pos,
+                CompositionRoute::Owner(owner),
+                false,
+                Some(trace),
+            )
+            .map(|_| ())
     }
     fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
-        match self {
-            SimSession::Settings(s) => s.engine().style_source(key),
-            SimSession::Terminal(s) => s.engine().style_source(key),
-        }
+        self.session.engine().style_source(key)
     }
     fn frame_report(&self, id: u64) -> Option<&str> {
-        match self {
-            SimSession::Settings(s) => s.frame_report(id),
-            SimSession::Terminal(s) => s.frame_report(id),
-        }
+        self.session.frame_report(id)
     }
     fn step(
         &mut self,
@@ -314,138 +282,75 @@ impl PreviewSession for SimSession<'_> {
         verify: bool,
         trace: Option<&mut Trace>,
     ) -> Result<&FrameSnapshot, String> {
-        match self {
-            SimSession::Settings(s) => s.step_recorded(now, input, verify, trace),
-            SimSession::Terminal(s) => s.step_recorded(now, input, verify, trace),
-        }
+        self.session.step_recorded(now, input, verify, trace)
     }
     fn png_for_frame(&self, id: Option<u64>) -> Result<(u64, &[u8]), FrameLookupError> {
-        self.png_for_frame(id)
+        self.session.png_for_frame(id)
     }
     fn snapshot(&self) -> &FrameSnapshot {
-        self.snapshot()
+        self.session.snapshot()
     }
     fn size(&self) -> (u32, u32) {
-        (self.screen().width(), self.screen().height())
+        (
+            self.session.screen().width(),
+            self.session.screen().height(),
+        )
     }
     fn tree(&self) -> &RetainedTree {
-        self.active_tree()
+        self.session.engine().active_tree()
     }
     fn focus_summary(&self) -> String {
-        format_focus_summary(self.focus(), self.active_tree())
+        format_focus_summary(
+            self.session.engine().focus(),
+            self.session.engine().active_tree(),
+        )
     }
     fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
-        self.next_wakeup(now)
+        self.session.engine().next_wakeup(now, false)
     }
     fn state_json(&self, paused: bool, rate: u32) -> String {
-        self.state_json(paused, rate)
+        (self.state_json)(self.session, paused, rate)
     }
     fn profile_json(&self) -> String {
-        self.profile_json()
+        self.session.profile_json()
     }
 }
-impl<A: App, F: FontProvider + TextMeasurer> PreviewSession for AppSession<'_, '_, A, F> {
-    fn text_owner(&self) -> Option<TextOwner> {
-        self.engine().text_owner()
-    }
-    fn view_pending(&self) -> bool {
-        self.engine().view_pending()
-    }
-    fn text(
-        &mut self,
-        now: InstantMs,
-        owner: Option<TextOwner>,
-        input: TextInput<'_>,
-        trace: &mut Trace,
-    ) -> Result<(), TextFailure> {
-        self.text_for_with_receipt(now, owner, input, false, Some(trace))
-    }
-    fn composition_press(
-        &mut self,
-        now: InstantMs,
-        id: PointerId,
-        pos: Point,
-        owner: Option<TextOwner>,
-        trace: &mut Trace,
-    ) -> Result<(), TextFailure> {
-        self.composition_press(
-            now,
-            id,
-            pos,
-            CompositionRoute::Owner(owner),
-            false,
-            Some(trace),
-        )
-        .map(|_| ())
-    }
-    fn source(&self, key: Key) -> Option<&liuli::core::style_source::StyleSource> {
-        self.engine().style_source(key)
-    }
-    fn frame_report(&self, id: u64) -> Option<&str> {
-        self.frame_report(id)
-    }
-    fn step(
-        &mut self,
-        now: InstantMs,
-        input: Option<RawInput>,
-        verify: bool,
-        trace: Option<&mut Trace>,
-    ) -> Result<&FrameSnapshot, String> {
-        self.step_recorded(now, input, verify, trace)
-    }
-    fn png_for_frame(&self, id: Option<u64>) -> Result<(u64, &[u8]), FrameLookupError> {
-        self.png_for_frame(id)
-    }
-    fn snapshot(&self) -> &FrameSnapshot {
-        self.snapshot()
-    }
-    fn size(&self) -> (u32, u32) {
-        (self.screen().width(), self.screen().height())
-    }
-    fn tree(&self) -> &RetainedTree {
-        self.engine().active_tree()
-    }
-    fn focus_summary(&self) -> String {
-        format_focus_summary(self.engine().focus(), self.engine().active_tree())
-    }
-    fn next_wakeup(&self, now: InstantMs) -> NextWakeup {
-        self.engine().next_wakeup(now, false)
-    }
-    fn state_json(&self, paused: bool, rate: u32) -> String {
-        let frame = self.snapshot();
-        let engine = self.engine();
-        let tree = engine.active_tree();
-        let focus = engine
-            .focus()
-            .focused_key()
-            .map_or("null".into(), |k| k.0.to_string());
-        let capture = engine
-            .pointer()
-            .captured_id()
-            .filter(|id| tree.is_id_valid(*id))
-            .map_or("null".into(), |id| {
-                tree.nodes[id.slot() as usize].key.0.to_string()
-            });
-        format!(
-            r#"{{"frame_id":{},"now_ms":{},"paused":{},"rate_x":{},"measured_nodes":{},"pixels_sent":{},"damage":{},"band_rects":{},"focus":{focus},"ring_visible":{},"capture":{capture},"text_input":{},"active_nodes":{},"commands":{},"text_bytes":{}}}"#,
-            frame.frame_id,
-            frame.now_ms,
-            paused,
-            rate,
-            frame.measured_nodes,
-            frame.pixels_sent,
-            rects_to_json(&frame.damage),
-            rects_to_json(&frame.band_rects),
-            engine.focus().ring_visible,
-            engine.text_owner().is_some(),
-            tree.active_count,
-            engine.active_commands().count,
-            tree.text_len
-        )
-    }
-    fn profile_json(&self) -> String {
-        self.profile_json()
-    }
+
+fn preview_state_json<A: App, F: FontProvider + TextMeasurer>(
+    session: &AppSession<'_, '_, A, F>,
+    paused: bool,
+    rate: u32,
+) -> String {
+    let frame = session.snapshot();
+    let engine = session.engine();
+    let tree = engine.active_tree();
+    let focus = engine
+        .focus()
+        .focused_key()
+        .map_or("null".into(), |k| k.0.to_string());
+    let capture = engine
+        .pointer()
+        .captured_id()
+        .filter(|id| tree.is_id_valid(*id))
+        .map_or("null".into(), |id| {
+            tree.nodes[id.slot() as usize].key.0.to_string()
+        });
+    format!(
+        r#"{{"frame_id":{},"now_ms":{},"paused":{},"rate_x":{},"measured_nodes":{},"pixels_sent":{},"damage":{},"band_rects":{},"focus":{focus},"ring_visible":{},"capture":{capture},"text_input":{},"active_nodes":{},"commands":{},"text_bytes":{}}}"#,
+        frame.frame_id,
+        frame.now_ms,
+        paused,
+        rate,
+        frame.measured_nodes,
+        frame.pixels_sent,
+        frame.damage_json(),
+        frame.band_rects_json(),
+        engine.focus().ring_visible,
+        engine.text_owner().is_some(),
+        tree.active_count,
+        engine.active_commands().count,
+        tree.text_len
+    )
 }
 
 struct ParsedRequest {

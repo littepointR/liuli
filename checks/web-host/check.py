@@ -37,13 +37,9 @@ def build(sdk, work, site):
     shutil.copytree(sdk / "web-alarms", app)
     product = sdk / "liuli-alarms"
     shutil.copyfile(HERE / "reference.rs", app / "examples/reference.rs")
-    shutil.copyfile(HERE / "editor.rs", app / "examples/editor.rs")
-    shutil.copyfile(HERE / "owner.rs", app / "examples/owner.rs")
     with (app / "Cargo.toml").open("a") as manifest:
         manifest.write('\n[target.\'cfg(not(target_arch = "wasm32"))\'.dev-dependencies]\n'
-                       'liuli-sim = {version="=1.0.0", default-features=false}\n'
-                       '[[example]]\nname="editor"\ncrate-type=["cdylib"]\n'
-                       '[[example]]\nname="owner"\ncrate-type=["cdylib"]\n')
+                       'liuli-sim = {version="=1.0.0", default-features=false, features = ["replay-reference"] }\n')
     config = app / ".cargo"
     config.mkdir()
     vendor = json.dumps((sdk / "vendor").as_posix())
@@ -52,31 +48,40 @@ def build(sdk, work, site):
     )
     target = work / "build"
     env = dict(os.environ, CARGO_HOME=str(work / "empty-cargo-home"), CARGO_TARGET_DIR=str(target))
-    plan = subprocess.check_output([sys.executable, sdk / "tools/build-ui.py", "--app",
-                                    app / "Cargo.toml", "--offline", "--plan-only"],
-                                   cwd=sdk, env=env, text=True)
-    header, nodes, depth, text = plan.splitlines()[0].split()
-    if header != "liuli-capacity-v1":
-        raise ValueError("invalid scene plan")
-    env.update(LIULI_PLANNED="1", LIULI_MAX_NODES=nodes, LIULI_MAX_DEPTH=depth,
-               LIULI_TEXT_SLOTS_LIMIT=text)
-    trace = (product / "tests/fixtures/touch-workflow.trace").read_text().rstrip()
+    cli = [sys.executable, sdk / "tools/build-ui.py", "--app", app / "Cargo.toml", "--offline"]
+    trace = (product / "replays/touch-workflow.trace").read_text().rstrip()
     extra = (HERE / "input.trace").read_text().splitlines()
     assert extra[0] == "liuli-trace 1"
     events = site / "events.trace"
     events.write_text("\n".join([trace, *extra[1:], ""]), encoding="ascii")
-    subprocess.run(["cargo", "run", "--release", "--offline", "--example", "reference", "--",
-                    events, site / "frames.rgba"], cwd=app, env=env, check=True)
-    subprocess.run([sys.executable, sdk / "tools/build-ui.py", "--app", app / "Cargo.toml",
-                    "--offline", "--locked", "--", "--lib", "--example", "editor", "--example", "owner", "--release",
-                    "--target", "wasm32-unknown-unknown"], cwd=sdk, env=env, check=True)
+    subprocess.run([*cli, "--action", "run", "--", "--release", "--example", "reference",
+                    "--", events, site / "frames.rgba"], cwd=sdk, env=env, check=True)
+    target_flags = ["--release", "--target", "wasm32-unknown-unknown"]
+    subprocess.run([*cli, "--locked", "--", "--lib", *target_flags], cwd=sdk, env=env, check=True)
+    for name in ("editor", "owner"):
+        # A separate application needs its own plan and must not instantiate AlarmApp
+        # against the much smaller editor-only storage limits.
+        fixture = work / name
+        (fixture / "src").mkdir(parents=True)
+        (fixture / "examples").mkdir()
+        shutil.copytree(config, fixture / ".cargo")
+        shutil.copy2(HERE / (name + ".rs"), fixture / "src/lib.rs")
+        shutil.copy2(HERE / "fonts/body.lf4", fixture / "body.lf4")
+        (fixture / "Cargo.toml").write_text(
+            f'[package]\nname="web-{name}"\nversion="0.1.0"\nedition="2024"\n[workspace]\n'
+            '[lib]\ncrate-type=["cdylib","rlib"]\n[dependencies]\nliuli="=1.0.0"\nliuli-web="=1.0.0"\n'
+            '[features]\nscene-planner=["liuli/scene-planner"]\n'
+            '[[example]]\nname="fixture-capacity"\nrequired-features=["scene-planner"]\n')
+        (fixture / "examples/fixture-capacity.rs").write_text(
+            'fn main() { println!("{}", web_' + name + '::capacity().report()); }\n')
+        subprocess.run([sys.executable, sdk / "tools/build-ui.py", "--offline", "--app", fixture / "Cargo.toml",
+                        "--plan-example", "fixture-capacity", "--", "--lib", *target_flags], cwd=fixture, env=env, check=True)
+        shutil.copyfile(target / "wasm32-unknown-unknown/release" / f"web_{name}.wasm", site / f"{name}.wasm")
     wasm = Path("wasm32-unknown-unknown/release/web_alarms.wasm")
     sample = site / "web-alarms"
     (sample / "build" / wasm.parent).mkdir(parents=True)
     shutil.copyfile(app / "index.html", sample / "index.html")
     shutil.copyfile(target / wasm, sample / "build" / wasm)
-    shutil.copyfile(target / "wasm32-unknown-unknown/release/examples/editor.wasm", site / "editor.wasm")
-    shutil.copyfile(target / "wasm32-unknown-unknown/release/examples/owner.wasm", site / "owner.wasm")
     (site / "tools").mkdir()
     shutil.copyfile(sdk / "tools/liuli-web.mjs", site / "tools/liuli-web.mjs")
     shutil.copyfile(HERE / "browser.mjs", site / "browser.mjs")

@@ -11,7 +11,7 @@ fn main() -> Result<(), String> {
     let mut storage = Storage::new();
     let mut session = AppSession::<Device>::new(
         &mut storage,
-        false,
+        device_ui::DeviceModel::default(),
         FontSet::single(font),
         Size::new(240, 536),
         InstantMs(0),
@@ -63,4 +63,115 @@ fn main() -> Result<(), String> {
     let server = PreviewServer::bind(7878)?;
     println!("http://{}", server.addr());
     server.serve_app(&mut session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use liuli_sim::trace::{Trace, compare_rebuilt_trace};
+
+    #[test]
+    fn brightness_drag_and_theme_change_match_full_rebuilds() {
+        let mount = |store| {
+            let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();
+            AppSession::<Device>::new(
+                store,
+                Default::default(),
+                FontSet::single(font),
+                Size::new(240, 536),
+                InstantMs(0),
+                true,
+            )
+            .unwrap()
+        };
+        let mut store = Box::new(Storage::new());
+        let mut full_store = Box::new(Storage::new());
+        let mut live = mount(&mut store);
+        let mut full = mount(&mut full_store);
+        let area = live
+            .engine()
+            .active_tree()
+            .node_by_key(Key(5))
+            .unwrap()
+            .layout_rect;
+        let at = |percent: i32| {
+            Point::new(
+                area.x + area.w as i32 * percent / 100,
+                area.y + area.h as i32 / 2,
+            )
+        };
+        let id = PointerId(1);
+        let mut trace = Trace::new();
+        for (index, event) in [
+            RawInput::PointerDown { id, pos: at(30) },
+            RawInput::PointerMove { id, pos: at(45) },
+            RawInput::PointerMove { id, pos: at(70) },
+            RawInput::PointerUp { id, pos: at(70) },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            trace.record_raw(InstantMs(16 * (index as u64 + 1)), event);
+        }
+        let reused = compare_rebuilt_trace(&mut live, &mut full, trace.as_str()).unwrap();
+        let value = live
+            .engine()
+            .active_tree()
+            .node_by_key(Key(5))
+            .unwrap()
+            .props
+            .value;
+        assert!(value > 50);
+        assert_eq!(
+            live.node_text(Key(4)),
+            Some(format!("{value:>3}%").as_str())
+        );
+        assert_eq!(
+            &reused[1..3],
+            &[true, true],
+            "stable drag rebuilt: {reused:?}"
+        );
+
+        let button = live
+            .engine()
+            .active_tree()
+            .node_by_key(Key(2))
+            .unwrap()
+            .layout_rect;
+        let pos = Point::new(
+            button.x + button.w as i32 / 2,
+            button.y + button.h as i32 / 2,
+        );
+        let mut theme = Trace::new();
+        theme.record_raw(InstantMs(80), RawInput::PointerDown { id, pos });
+        theme.record_raw(InstantMs(96), RawInput::PointerUp { id, pos });
+        compare_rebuilt_trace(&mut live, &mut full, theme.as_str()).unwrap();
+        let tree = live.engine().active_tree();
+        assert_eq!(
+            tree.node_by_key(Key(1)).unwrap().props.bg(),
+            Some(liuli_widgets::Theme::LIGHT.background)
+        );
+        assert_eq!(tree.node_by_key(Key(5)).unwrap().props.value, value);
+
+        let mut drag = Trace::new();
+        // Finish the theme button's release animation before measuring steady dragging.
+        drag.record_tick(InstantMs(400));
+        drag.record_raw(InstantMs(416), RawInput::PointerDown { id, pos: at(70) });
+        drag.record_raw(InstantMs(432), RawInput::PointerMove { id, pos: at(40) });
+        drag.record_raw(InstantMs(448), RawInput::PointerUp { id, pos: at(40) });
+        let reused = compare_rebuilt_trace(&mut live, &mut full, drag.as_str()).unwrap();
+        assert!(
+            reused[2],
+            "second drag rebuilt after theme change: {reused:?}"
+        );
+        let next = live
+            .engine()
+            .active_tree()
+            .node_by_key(Key(5))
+            .unwrap()
+            .props
+            .value;
+        assert!(next < value);
+        assert_eq!(live.node_text(Key(4)), Some(format!("{next:>3}%").as_str()));
+    }
 }

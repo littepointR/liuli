@@ -1,19 +1,23 @@
+use crate::{
+    ClockInputs, ControlInputs, Inputs, NavInputs, NumberInputs, SelectionInputs, TextInputs,
+    VisInputs,
+};
 use liuli::prelude::*;
 use liuli_themes::mono;
 use liuli_widgets::{
     BannerKind, ChartAxisSpec, ChartCursor, ChartSeries, DonutSlice, FormRowSpec, GaugeSpec,
-    HBarItem, RichTextOptions, TableColumn, TextSpan, Theme, ThresholdBand, TreeNodeSpec,
+    HBarItem, RichTextOptions, TableColumn, TextSpan, Theme, ThemedUi, ThresholdBand, TreeNodeSpec,
     WidgetClass, accordion_header, arc_knob, badge_button, banner, calendar, checkbox,
-    color_temp_slider, data_table, date_picker, dropdown, duration_picker, empty_state, form_row,
-    gauge, hex_input, ipv4_input, multi_line_editor, paint_area_chart, paint_bar_chart,
-    paint_calendar, paint_date_picker, paint_donut_chart, paint_duration_picker, paint_hex_input,
+    color_temp_slider, date_picker, dropdown, duration_picker, empty_state, form_row, gauge,
+    hex_input, ipv4_input, multi_line_editor, paint_area_chart, paint_bar_chart, paint_calendar,
+    paint_date_picker, paint_donut_chart, paint_duration_picker, paint_hex_input,
     paint_horizontal_bar_chart, paint_ipv4_input, paint_multi_line_chart, paint_multi_line_editor,
     paint_pin_input, paint_qr_code, paint_range_slider, paint_rich_text_with, paint_roller,
     paint_segmented_arc_gauge, paint_soft_keyboard, paint_spin_box, paint_stacked_bar_chart,
     paint_status_grid, paint_telemetry_chart, paint_text_box, paint_time_picker, paint_vu_meter,
     paint_waveform, paint_weekday_repeat, pin_input, qr_code, radio, range_slider, rich_text,
-    roller, soft_keyboard, softkey_bar, spin_box, spinner, tabs::tab_strip, text_box_with_focus,
-    ticked_slider, time_picker, tree_row, weekday_repeat, wizard_steps,
+    roller, soft_keyboard, softkey_bar, spin_box, spinner, tabs::tab_strip, ticked_slider,
+    time_picker, tree_row, weekday_repeat, wizard_steps,
 };
 
 use crate::{
@@ -42,6 +46,194 @@ use crate::{
 
 pub(crate) const ROLLER_MODES: &[&str] = &["Fast", "Crisp", "Eco", "Step"];
 const DROPDOWN_OPTS: &[&str] = &["Direct", "Spring", "Still"];
+const BADGE: Output = text_output!([n = ControlInputs::Badge.source()], "{n}");
+const STATUS: Output = text_output!(
+    [
+        n = ControlInputs::Taps.source(),
+        p = Inputs::Progress.source()
+    ],
+    "Tap:{n} {p}%"
+);
+const TOGGLE: Output = output!(
+    checked(NodeKind::Toggle),
+    [on = ControlInputs::Toggle.source()],
+    on
+);
+const PROGRESS: Output = output!(
+    value(NodeKind::ProgressBar),
+    [n = Inputs::Progress.source()],
+    n
+);
+const GAUGE: Output = output!(value(NodeKind::Custom), [n = Inputs::Progress.source()], n);
+const SPINNER: Output = output!(widget(NodeKind::Custom), [ref clock=Inputs::Spinner.source()], {
+    let (start, sweep) = liuli_widgets::data::spinner_arc(clock.phase_ms(), false);
+    LeafUpdate::new().value(start).range(0, sweep)
+});
+const CURSOR: Output = output!(
+    widget(NodeKind::Custom),
+    [n = ControlInputs::Cursor.source()],
+    LeafUpdate::new().revision(n as u32 + 1)
+);
+const SPIN: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = NumberInputs::Spin.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(state.active_segment())
+);
+const RANGE: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = NumberInputs::Range.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(Some(state.active_segment()))
+);
+const PIN: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = NumberInputs::Pin.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(Some(state.len().min(3) as u8))
+);
+const IP: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = NumberInputs::Ip.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(Some(state.active_segment()))
+);
+const HEX: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = NumberInputs::Hex.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(Some(state.active_nibble.min(state.nibbles.saturating_sub(1))))
+);
+const REPEAT: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = ClockInputs::Repeat.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(Some(state.active_segment()))
+);
+const CALENDAR: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = ClockInputs::Calendar.source()],
+    LeafUpdate::new().revision(state.revision())
+);
+const DATE: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = ClockInputs::Date.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(Some(state.active_field))
+);
+const TIME: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = ClockInputs::Time.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(Some(state.active_field))
+);
+const DURATION: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = ClockInputs::Duration.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .segment(Some(state.active_field))
+);
+const TEXTBOX: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = TextInputs::Ime.source()],
+    LeafUpdate::new()
+        .revision(state.editor.revision())
+        .text(format_args!("{}", state.editor.display_or("Type...")))
+);
+const KEYBOARD: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = TextInputs::Ime.source()],
+    LeafUpdate::new().revision(state.ime.revision())
+);
+const MULTILINE: Output = output!(
+    widget(NodeKind::Custom),
+    [ref state = TextInputs::Multi.source()],
+    LeafUpdate::new()
+        .revision(state.revision())
+        .text(format_args!("{}", state.text()))
+);
+const SLIDER: Output = output!(
+    value(NodeKind::Slider),
+    [n = ControlInputs::Slider.source()],
+    n
+);
+const TICKED: Output = output!(
+    value(NodeKind::Slider),
+    [n = ControlInputs::Ticked.source()],
+    n
+);
+const KNOB: Output = output!(
+    value(NodeKind::Custom),
+    [n = ControlInputs::Knob.source()],
+    n
+);
+const KELVIN: Output = output!(
+    value(NodeKind::Custom),
+    [n = NumberInputs::Kelvin.source()],
+    n
+);
+const CHECKED: Output = output!(
+    checked(NodeKind::Custom),
+    [x = SelectionInputs::Checked.source()],
+    x
+);
+const RADIO_A: Output = output!(
+    checked(NodeKind::Custom),
+    [n = SelectionInputs::Radio.source()],
+    n == 0
+);
+const RADIO_B: Output = output!(
+    checked(NodeKind::Custom),
+    [n = SelectionInputs::Radio.source()],
+    n == 1
+);
+fn nav_tree(expanded: bool) -> TreeNodeSpec {
+    TreeNodeSpec::new(TextRef::Static("SSD1306"), 1)
+        .with_children(true, expanded)
+        .with_selected(true)
+}
+const TREE: Output = output!(
+    widget(NodeKind::Custom),
+    [expanded = NavInputs::Tree.source()],
+    LeafUpdate::new().series(nav_tree(expanded).series())
+);
+const fn softkey<const I: usize>() -> Output {
+    output!(widget(NodeKind::Button), [which=NavInputs::Softkey.source(), ref theme=crate::ACTIVE_THEME], {
+        let active = I == which;
+        let (bg, fg) = liuli_widgets::hmi::softkey_colors(theme, active);
+        LeafUpdate::new().checked(active).palette(Palette{background:Some(bg), foreground:fg, accent: NodeProps::new().accent})
+    })
+}
+const SOFTKEYS: [&Output; 3] = [&softkey::<0>(), &softkey::<1>(), &softkey::<2>()];
+pub(super) const TABLE: liuli_widgets::SelectableTable =
+    liuli_widgets::selectable_table!(VIS_TABLE_BASE, 2, VisInputs::SelectedRow.source());
+const SAMPLES: Output =
+    output!(samples, [ref wave=VisInputs::Wave.source()], |dst: &mut [i16]|wave.copy_ordered(dst));
+const WAVE: Output = output!(
+    widget(NodeKind::Custom),
+    [ref wave = VisInputs::Wave.source()],
+    LeafUpdate::new().revision(wave.revision())
+);
+const FORM: Output = output!(
+    checked(NodeKind::Toggle),
+    [on = NavInputs::Form.source()],
+    on
+);
+const STEP: Output = output!(
+    value(NodeKind::Custom),
+    [n = NavInputs::Step.source()],
+    i16::from(n)
+);
+const SHEET_LEVEL: Output = text_output!([n = Inputs::Progress.source()], "Sheet Lvl {n}%");
 
 pub fn drawer_items() -> &'static [(Key, TextRef, IconKind)] {
     &[
@@ -72,31 +264,33 @@ fn compact_btn(
 ) -> Result<(), BuildError> {
     ui.button(
         key,
-        NodeProps {
-            width: Length::Fill(1),
-            text: TextRef::Static(label),
-            max_lines: 1,
-            ellipsis: EllipsisMode::End,
-            ..t.button(variant)
-        },
+        t.button(variant)
+            .width(Length::Fill(1))
+            .text(TextRef::Static(label))
+            .max_lines(1)
+            .ellipsis(EllipsisMode::End),
     )
 }
 
-pub fn build_view(m: &MonoDemoModel) -> impl Scene + '_ {
+pub fn build_view(
+    m: &MonoDemoModel,
+    values: OutputValues<'_>,
+    out: &mut ViewBuilder<'_>,
+) -> Result<(), BuildError> {
     let t = m.active_theme();
     let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
     let body_pad = if is_micro { 1 } else { 4 };
     let gap = if is_micro { 1 } else { t.spacing() };
     layout(
         KEY_ROOT,
-        NodeProps::new()
+        Props::new()
             .size(Length::Fill(1), Length::Fill(1))
             .bg(t.background)
             .monochrome(t.is_monochrome()),
         move |ui| {
             ui.column(
                 KEY_SHELL,
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .padding(EdgeInsets::symmetric(body_pad, 0))
                     .gap(gap)
@@ -119,13 +313,13 @@ pub fn build_view(m: &MonoDemoModel) -> impl Scene + '_ {
                         |body| match body
                             .variant_with(m.page, MonoPage::ALL.len(), |i| MonoPage::ALL[i])
                         {
-                            MonoPage::Ctl => build_ctl(body, m, t),
-                            MonoPage::Sel => build_sel(body, m, t),
-                            MonoPage::Num => build_num(body, m, t),
-                            MonoPage::Clk => build_clk(body, m, t),
-                            MonoPage::Txt => build_txt(body, m, t),
-                            MonoPage::Vis => build_vis(body, m, t),
-                            MonoPage::Nav => build_nav(body, m, t),
+                            MonoPage::Ctl => build_ctl(body, m, t, values),
+                            MonoPage::Sel => build_sel(body, m, t, values),
+                            MonoPage::Num => build_num(body, m, t, values),
+                            MonoPage::Clk => build_clk(body, m, t, values),
+                            MonoPage::Txt => build_txt(body, m, t, values),
+                            MonoPage::Vis => build_vis(body, m, t, values),
+                            MonoPage::Nav => build_nav(body, m, t, values),
                         },
                     )?;
                     if m.page_slide.offset_px != 0 {
@@ -136,6 +330,7 @@ pub fn build_view(m: &MonoDemoModel) -> impl Scene + '_ {
             )
         },
     )
+    .build(out)
 }
 
 fn page_scroll(
@@ -156,7 +351,7 @@ fn page_scroll(
         |sv| {
             sv.column(
                 KEY_PAGE_COL,
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .padding(EdgeInsets::symmetric(1, 1))
@@ -168,9 +363,12 @@ fn page_scroll(
     )
 }
 
-fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<(), BuildError> {
-    let badge_s = ui.text_fmt(format_args!("{}", m.badge_hits))?;
-    let status_s = ui.text_fmt(format_args!("Tap:{} {}%", m.taps, m.progress_val))?;
+fn build_ctl(
+    ui: &mut Children<'_, '_>,
+    m: &MonoDemoModel,
+    t: &Theme,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     let row_props = NodeProps::new()
         .width(Length::Fill(1))
         .height(Length::Content)
@@ -202,16 +400,18 @@ fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             )
         })?;
         col.row(KEY_CTL_ROW2, row_props, |r| {
-            r.toggle(KEY_CTL_TOGGLE, t.toggle(m.toggle_on))?;
-            r.slider(
+            r.output(KEY_CTL_TOGGLE, t.toggle(false), values, &TOGGLE)?;
+            r.output(
                 KEY_CTL_SLIDER,
                 NodeProps {
                     width: Length::Fill(1),
-                    ..t.slider(m.slider_val)
+                    ..t.slider(0)
                 },
+                values,
+                &SLIDER,
             )
         })?;
-        col.progress_bar(KEY_CTL_PROGRESS, t.progress_bar(m.progress_val))?;
+        col.output(KEY_CTL_PROGRESS, t.progress_bar(0), values, &PROGRESS)?;
         col.leaf(
             KEY_CTL_CURSOR,
             NodeKind::Custom,
@@ -225,49 +425,52 @@ fn build_ctl(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 .clickable(true)
                 .focusable(true),
         )?;
-        col.set_custom_rev(KEY_CTL_CURSOR, m.cursor_idx as u32 + 1)?;
+        col.bind_output(KEY_CTL_CURSOR, values, &CURSOR)?;
         badge_button(
             col,
             [KEY_CTL_BADGE_STACK, KEY_CTL_BADGE_BTN, KEY_CTL_BADGE_LBL],
             TextRef::Static("Hit Badge"),
-            badge_s,
+            TextRef::Static(""),
             t.accent,
             t,
         )?;
+        col.bind_output(KEY_CTL_BADGE_LBL, values, &BADGE)?;
         col.row(KEY_CTL_ROW3, row_props, |r| {
-            ticked_slider(r, KEY_CTL_TICKED, 0..=100, m.ticked_val, 10, 5, t)?;
-            arc_knob(
-                r,
-                KEY_CTL_KNOB,
-                28,
-                0..=100,
-                m.knob_val,
-                5,
-                TextRef::Static("K"),
-                t,
-            )
+            ticked_slider(r, KEY_CTL_TICKED, 0..=100, 0, 10, 5, t)?;
+            r.bind_output(KEY_CTL_TICKED, values, &TICKED)?;
+            arc_knob(r, KEY_CTL_KNOB, 28, 0..=100, 0, 5, TextRef::Static("K"), t)?;
+            r.bind_output(KEY_CTL_KNOB, values, &KNOB)
         })?;
         col.row(KEY_CTL_ROW4, row_props, |r| {
             spinner(r, KEY_CTL_SPINNER, 22, m.spinner_phase_ms(), t)?;
+            if !t.motion.reduced {
+                r.bind_output(KEY_CTL_SPINNER, values, &SPINNER)?;
+            }
             gauge(
                 r,
                 KEY_CTL_GAUGE,
                 GaugeSpec {
                     min: 0,
                     max: 100,
-                    value: m.progress_val,
+                    value: 0,
                     ticks: 5,
                     diameter: 30,
                     label: TextRef::Static("G"),
                 },
                 t,
             )?;
-            r.label(KEY_CTL_STATUS_LBL, t.caption().text(status_s))
+            r.bind_output(KEY_CTL_GAUGE, values, &GAUGE)?;
+            r.output(KEY_CTL_STATUS_LBL, t.caption(), values, &STATUS)
         })
     })
 }
 
-fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<(), BuildError> {
+fn build_sel(
+    ui: &mut Children<'_, '_>,
+    m: &MonoDemoModel,
+    t: &Theme,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     let hdr_s = ui.text_fmt(format_args!("Pulls:{}", m.refreshes))?;
     ui.stack(
         KEY_SEL_STACK,
@@ -288,7 +491,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 |sv| {
                     sv.column(
                         KEY_SEL_COL,
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Fill(1))
                             .height(Length::Content)
                             .padding(EdgeInsets::symmetric(1, 1))
@@ -312,16 +515,11 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                     .border(t.border, 1)
                                     .padding(EdgeInsets::symmetric(4, 1)),
                                 |hcol, _p| {
-                                    hcol.label(KEY_SEL_COLLAPSE_LBL, t.caption().text(hdr_s))
+                                    ThemedUi::new(hcol, t).caption(KEY_SEL_COLLAPSE_LBL, hdr_s)
                                 },
                             )?;
-                            checkbox(
-                                col,
-                                KEY_SEL_CHECK,
-                                TextRef::Static("1-bit Mode"),
-                                m.checked,
-                                t,
-                            )?;
+                            checkbox(col, KEY_SEL_CHECK, TextRef::Static("1-bit Mode"), false, t)?;
+                            col.bind_output(KEY_SEL_CHECK, values, &CHECKED)?;
                             col.row(
                                 KEY_SEL_RADIO_ROW,
                                 NodeProps::new()
@@ -331,32 +529,30 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                 |r| {
                                     r.column(
                                         Key(219),
-                                        NodeProps::new()
-                                            .width(Length::Fill(1))
-                                            .height(Length::Content),
+                                        Props::new().width(Length::Fill(1)).height(Length::Content),
                                         |c| {
                                             radio(
                                                 c,
                                                 KEY_SEL_RADIO_A,
                                                 TextRef::Static("R1"),
-                                                m.radio_idx == 0,
+                                                false,
                                                 t,
-                                            )
+                                            )?;
+                                            c.bind_output(KEY_SEL_RADIO_A, values, &RADIO_A)
                                         },
                                     )?;
                                     r.column(
                                         Key(218),
-                                        NodeProps::new()
-                                            .width(Length::Fill(1))
-                                            .height(Length::Content),
+                                        Props::new().width(Length::Fill(1)).height(Length::Content),
                                         |c| {
                                             radio(
                                                 c,
                                                 KEY_SEL_RADIO_B,
                                                 TextRef::Static("R2"),
-                                                m.radio_idx == 1,
+                                                false,
                                                 t,
-                                            )
+                                            )?;
+                                            c.bind_output(KEY_SEL_RADIO_B, values, &RADIO_B)
                                         },
                                     )
                                 },
@@ -386,10 +582,7 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                                 |card| {
                                     card.button(
                                         KEY_SEL_SWIPE_BTN,
-                                        NodeProps {
-                                            text: TextRef::Static("Swipe Card ->"),
-                                            ..t.ghost_button()
-                                        },
+                                        t.ghost_button().text(TextRef::Static("Swipe Card ->")),
                                     )
                                 },
                             )?;
@@ -413,7 +606,12 @@ fn build_sel(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
     )
 }
 
-fn build_num(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<(), BuildError> {
+fn build_num(
+    ui: &mut Children<'_, '_>,
+    m: &MonoDemoModel,
+    t: &Theme,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     page_scroll(ui, t, |col| {
         col.row(
             KEY_NUM_HDR,
@@ -440,17 +638,28 @@ fn build_num(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
         )?;
         if col.variant(m.num_sub == 0, &[true, false]) {
             spin_box(col, KEY_NUM_SPIN, m.spin, Length::Fill(1), t)?;
+            col.bind_output(KEY_NUM_SPIN, values, &SPIN)?;
             range_slider(col, KEY_NUM_RANGE, m.range, Length::Fill(1), t)?;
-            color_temp_slider(col, KEY_NUM_KELVIN, m.kelvin, 2700, 6500, t)
+            col.bind_output(KEY_NUM_RANGE, values, &RANGE)?;
+            color_temp_slider(col, KEY_NUM_KELVIN, 2700, 2700, 6500, t)?;
+            col.bind_output(KEY_NUM_KELVIN, values, &KELVIN)
         } else {
             pin_input(col, KEY_NUM_PIN, &m.pin, Length::Fill(1), t)?;
+            col.bind_output(KEY_NUM_PIN, values, &PIN)?;
             ipv4_input(col, KEY_NUM_IPV4, m.ipv4, Length::Fill(1), t)?;
-            hex_input(col, KEY_NUM_HEX, m.hex, Length::Fill(1), t)
+            col.bind_output(KEY_NUM_IPV4, values, &IP)?;
+            hex_input(col, KEY_NUM_HEX, m.hex, Length::Fill(1), t)?;
+            col.bind_output(KEY_NUM_HEX, values, &HEX)
         }
     })
 }
 
-fn build_clk(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<(), BuildError> {
+fn build_clk(
+    ui: &mut Children<'_, '_>,
+    m: &MonoDemoModel,
+    t: &Theme,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     let is_micro = liuli_widgets::ViewportClass::from_size(m.viewport).is_micro();
     let picker_h = if is_micro { 18 } else { 76 };
     let cal_h = if is_micro { 56 } else { 130 };
@@ -480,16 +689,26 @@ fn build_clk(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
         )?;
         if col.variant(m.clk_sub == 0, &[true, false]) {
             date_picker(col, KEY_CLK_DATE, m.date, Length::Fill(1), picker_h, t)?;
+            col.bind_output(KEY_CLK_DATE, values, &DATE)?;
             time_picker(col, KEY_CLK_TIME, m.time, Length::Fill(1), picker_h, t)?;
+            col.bind_output(KEY_CLK_TIME, values, &TIME)?;
             duration_picker(col, KEY_CLK_DUR, m.dur, Length::Fill(1), t)?;
-            weekday_repeat(col, KEY_CLK_REPEAT, m.repeat, Length::Fill(1), t)
+            col.bind_output(KEY_CLK_DUR, values, &DURATION)?;
+            weekday_repeat(col, KEY_CLK_REPEAT, m.repeat, Length::Fill(1), t)?;
+            col.bind_output(KEY_CLK_REPEAT, values, &REPEAT)
         } else {
-            calendar(col, KEY_CLK_CAL, m.cal, Length::Fill(1), cal_h, t)
+            calendar(col, KEY_CLK_CAL, m.cal, Length::Fill(1), cal_h, t)?;
+            col.bind_output(KEY_CLK_CAL, values, &CALENDAR)
         }
     })
 }
 
-fn build_txt(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<(), BuildError> {
+fn build_txt(
+    ui: &mut Children<'_, '_>,
+    m: &MonoDemoModel,
+    t: &Theme,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     page_scroll(ui, t, |col| {
         col.row(
             KEY_TXT_ROW,
@@ -501,28 +720,22 @@ fn build_txt(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
             |r| {
                 r.column(
                     Key(509),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content),
+                    Props::new().width(Length::Fill(1)).height(Length::Content),
                     |c| {
-                        text_box_with_focus(
-                            c,
+                        c.output(
                             KEY_TXT_BOX,
-                            &m.ime_ctrl.editor,
-                            "Type...",
-                            m.kbd_open,
-                            t,
+                            liuli_widgets::ime::text_box_props(t).checked(m.kbd_open),
+                            values,
+                            &TEXTBOX,
                         )?;
                         c.style_parts(KEY_TXT_BOX, mono::input_parts())
                     },
                 )?;
                 r.button(
                     KEY_TXT_KBD_BTN,
-                    NodeProps {
-                        width: Length::Px(34),
-                        text: TextRef::Static(if m.kbd_open { "Hide" } else { "Kbd" }),
-                        ..t.outline_button()
-                    },
+                    t.outline_button()
+                        .width(Length::Px(34))
+                        .text(TextRef::Static(if m.kbd_open { "Hide" } else { "Kbd" })),
                 )
             },
         )?;
@@ -534,13 +747,20 @@ fn build_txt(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 (m.viewport.height * 55 / 100).clamp(80, 140) as u16
             };
             soft_keyboard(col, KEY_TXT_KBD, &m.ime_ctrl.ime, kbd_h, t)?;
+            col.bind_output(KEY_TXT_KBD, values, &KEYBOARD)?;
         }
         multi_line_editor(col, KEY_TXT_MULTI, Length::Fill(1), 28, &m.multi, t)?;
+        col.bind_output(KEY_TXT_MULTI, values, &MULTILINE)?;
         rich_text(col, KEY_TXT_RICH, Length::Fill(1), 16, t)
     })
 }
 
-fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<(), BuildError> {
+fn build_vis(
+    ui: &mut Children<'_, '_>,
+    m: &MonoDemoModel,
+    t: &Theme,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     let mode_lbl = match m.vis_mode {
         0 => "0:Wave",
         1 => "1:Area",
@@ -576,14 +796,8 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
         )?;
         match col.variant_with(usize::from(m.vis_mode), 6, |i| i) {
             0 => {
-                let mut spark_samples = [0i16; 16];
-                let spark_len = m.wave.len().min(spark_samples.len());
-                for (i, slot) in spark_samples[..spark_len].iter_mut().enumerate() {
-                    *slot = m.wave.sample_at(i).unwrap_or(0);
-                }
-                col.sparkline(
+                col.output(
                     KEY_VIS_SPARK,
-                    &spark_samples[..spark_len],
                     NodeProps {
                         width: Length::Fill(1),
                         height: Length::Px(18),
@@ -594,6 +808,8 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         parts: t.parts.resolve(WidgetClass::SPARKLINE),
                         ..NodeProps::new()
                     },
+                    values,
+                    &SAMPLES,
                 )?;
                 col.custom(
                     KEY_VIS_WAVE,
@@ -605,7 +821,7 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         .accent(t.accent)
                         .border(t.border, 1),
                 )?;
-                col.set_custom_rev(KEY_VIS_WAVE, m.wave.revision())?;
+                col.bind_output(KEY_VIS_WAVE, values, &WAVE)?;
                 col.custom(
                     KEY_VIS_VU,
                     NodeProps::new()
@@ -728,15 +944,14 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         )
                     },
                 )?;
-                data_table(
+                TABLE.show(
                     col,
-                    VIS_TABLE_BASE,
+                    values,
                     &[
                         TableColumn::new("CH", Length::Fill(1), TextAlign::Start),
                         TableColumn::new("VAL", Length::Px(36), TextAlign::End),
                     ],
                     &[&["SPI1", "40MHz"], &["I2C1", "400k"]],
-                    m.table_sel,
                     14,
                     t,
                 )
@@ -750,8 +965,9 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                     .align_cross(Align::Center),
                 |r| {
                     qr_code(r, KEY_VIS_QR, &crate::U545_QR, 44, t)?;
-                    r.label(
+                    r.leaf(
                         KEY_VIS_QR_LBL,
+                        NodeKind::Label,
                         NodeProps {
                             width: Length::Fill(1),
                             wrap: WrapMode::Word,
@@ -765,7 +981,12 @@ fn build_vis(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
     })
 }
 
-fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<(), BuildError> {
+fn build_nav(
+    ui: &mut Children<'_, '_>,
+    m: &MonoDemoModel,
+    t: &Theme,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     m.drawer.view(
         ui,
         [
@@ -836,7 +1057,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         FORM_BASE,
                         FormRowSpec::new(TextRef::Static("Turbo")).with_compact(true),
                         t,
-                        |r| r.toggle(KEY_NAV_FORM_TOGGLE, t.toggle(m.form_opt)),
+                        |r| r.output(KEY_NAV_FORM_TOGGLE, t.toggle(false), values, &FORM),
                     )?;
                     accordion_header(
                         col,
@@ -847,20 +1068,13 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         t,
                     )?;
                     if col.optional(m.accordion_open) {
-                        col.label(
-                            KEY_NAV_ACCORDION_LBL,
-                            t.caption().text(TextRef::Static("SPI + I2C1")),
-                        )?;
+                        ThemedUi::new(col, t)
+                            .caption(KEY_NAV_ACCORDION_LBL, TextRef::Static("SPI + I2C1"))?;
                     }
-                    tree_row(
-                        col,
-                        KEY_NAV_TREE,
-                        TreeNodeSpec::new(TextRef::Static("SSD1306"), 1)
-                            .with_children(true, m.tree_expanded)
-                            .with_selected(true),
-                        t,
-                    )?;
-                    wizard_steps(col, KEY_NAV_WIZARD, &["1", "2", "3"], m.wizard_step, 18, t)?;
+                    tree_row(col, KEY_NAV_TREE, nav_tree(m.tree_expanded), t)?;
+                    col.bind_output(KEY_NAV_TREE, values, &TREE)?;
+                    wizard_steps(col, KEY_NAV_WIZARD, &["1", "2", "3"], 0, 18, t)?;
+                    col.bind_output(KEY_NAV_WIZARD, values, &STEP)?;
                     softkey_bar(
                         col,
                         SOFTKEY_BASE,
@@ -868,6 +1082,9 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                         Some(m.softkey_sel),
                         t,
                     )?;
+                    for (idx, out) in SOFTKEYS.iter().enumerate() {
+                        col.bind_output(Key(SOFTKEY_BASE + 1 + idx as u32), values, out)?;
+                    }
                     empty_state(
                         col,
                         EMPTY_BASE,
@@ -886,8 +1103,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                 m.viewport.width as u16,
                 t,
                 |panel| {
-                    let s = panel.text_fmt(format_args!("Sheet Lvl {}%", m.progress_val))?;
-                    panel.label(KEY_NAV_SHEET_VAL, t.caption().text(s))?;
+                    panel.output(KEY_NAV_SHEET_VAL, t.caption(), values, &SHEET_LEVEL)?;
                     compact_btn(
                         panel,
                         KEY_NAV_SHEET_CLOSE,
@@ -908,10 +1124,7 @@ fn build_nav(ui: &mut Children<'_, '_>, m: &MonoDemoModel, t: &Theme) -> Result<
                     |ov| {
                         ov.button(
                             KEY_NAV_TOAST_BTN,
-                            NodeProps {
-                                text: TextRef::Static("Saved! (Tap)"),
-                                ..t.primary_button()
-                            },
+                            t.primary_button().text(TextRef::Static("Saved! (Tap)")),
                         )?;
                         m.toast.apply_toast(ov, KEY_NAV_TOAST_BTN)
                     },

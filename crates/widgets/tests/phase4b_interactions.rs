@@ -94,6 +94,7 @@ enum SwipeMsg {
 #[cfg(feature = "mono-design-system")]
 impl App for SwipeApp {
     type Model = SwipeModel;
+    type ViewState = ();
     type Msg = SwipeMsg;
 
     fn view(m: &SwipeModel) -> impl Scene {
@@ -101,11 +102,11 @@ impl App for SwipeApp {
         let swipe = m.swipe;
         layout(
             Key(1),
-            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)),
                     |col| {
                         swipe.view(
                             col,
@@ -117,10 +118,7 @@ impl App for SwipeApp {
                             |card| {
                                 card.button(
                                     Key(11),
-                                    NodeProps {
-                                        text: TextRef::Static("Item"),
-                                        ..theme.secondary_button()
-                                    },
+                                    theme.secondary_button().text(TextRef::Static("Item")),
                                 )
                             },
                         )
@@ -297,6 +295,7 @@ enum OverlayPolicyMsg {
 #[cfg(feature = "mono-design-system")]
 impl App for OverlayPolicyApp {
     type Model = OverlayPolicyModel;
+    type ViewState = ();
     type Msg = OverlayPolicyMsg;
 
     const ADAPTIVE_LAYOUT: bool = true;
@@ -307,7 +306,7 @@ impl App for OverlayPolicyApp {
         let drawer = m.drawer;
         layout(
             Key(1),
-            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
             move |root| {
                 let items = [
                     (Key(210), TextRef::Static("A"), IconKind::None),
@@ -322,27 +321,18 @@ impl App for OverlayPolicyApp {
                     |content| {
                         content.column(
                             Key(220),
-                            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                            Props::new().size(Length::Fill(1), Length::Fill(1)),
                             |col| {
                                 col.button(
                                     Key(221),
-                                    NodeProps {
-                                        text: TextRef::Static("Main"),
-                                        ..theme.primary_button()
-                                    },
+                                    theme.primary_button().text(TextRef::Static("Main")),
                                 )
                             },
                         )
                     },
                 )?;
                 sheet.view(root, [Key(300), Key(301), Key(302)], 0, theme, |panel| {
-                    panel.label(
-                        Key(303),
-                        NodeProps {
-                            text: TextRef::Static("SheetBody"),
-                            ..theme.caption()
-                        },
-                    )
+                    ThemedUi::new(panel, theme).caption(Key(303), TextRef::Static("SheetBody"))
                 })
             },
         )
@@ -596,6 +586,7 @@ enum ImeAppMsg {
 
 impl App for ImeApp {
     type Model = ImeAppModel;
+    type ViewState = ();
     type Msg = ImeAppMsg;
 
     fn view(m: &ImeAppModel) -> impl Scene {
@@ -603,13 +594,11 @@ impl App for ImeApp {
         let ctl = m.ctl.clone();
         layout(
             Key(1),
-            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .gap(4),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                     |col| {
                         text_box(col, Key(410), &ctl.editor, "Input", theme)?;
                         soft_keyboard(col, Key(411), &ctl.ime, 136, theme)
@@ -972,6 +961,7 @@ struct MiscWidgetsApp;
 
 impl App for MiscWidgetsApp {
     type Model = MiscWidgetsModel;
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &MiscWidgetsModel, _: UiAction) -> Option<()> {
@@ -990,13 +980,11 @@ impl App for MiscWidgetsApp {
         let wizard_step = m.wizard_step;
         layout(
             Key(1),
-            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .gap(4),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                     |col| {
                         liuli_widgets::marquee_label(
                             col,
@@ -1204,6 +1192,7 @@ fn r2_themed_ui_proximity_hover_and_wizard_steps_keypad_actions() {
     struct ProxApp;
     impl App for ProxApp {
         type Model = u8;
+        type ViewState = ();
         type Msg = UiAction;
         fn update(step: &mut u8, msg: UiAction, _: InstantMs) -> Change {
             if msg.key == Key(20) && wizard_steps_on_action(msg, 4, step) {
@@ -1225,13 +1214,11 @@ fn r2_themed_ui_proximity_hover_and_wizard_steps_keypad_actions() {
             let s = *step;
             layout(
                 Key(1),
-                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                Props::new().size(Length::Fill(1), Length::Fill(1)),
                 move |ui| {
                     ui.column(
                         Key(2),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .gap(8),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(8),
                         move |col| {
                             let mut tui = ThemedUi::new(col, &theme);
                             tui.button(Key(10), "Prox", IconKind::None, ButtonVariant::Secondary)?;

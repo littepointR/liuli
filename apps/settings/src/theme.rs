@@ -1,4 +1,4 @@
-use liuli::prelude::{FocusRingStyle, NodeProps, Rgb565};
+use liuli::prelude::{Button, FocusRingStyle, InputSpec, NodeProps, Props, Rgb565};
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Theme {
@@ -31,6 +31,12 @@ impl Theme {
             },
             ..NodeProps::new()
         }
+    }
+
+    pub(crate) fn button(&self) -> Props<Button> {
+        Props::new()
+            .input(InputSpec::READ_ONLY)
+            .focus_ring(self.focus, self.control().focus_ring)
     }
 
     pub fn widget_theme(&self) -> liuli_widgets::Theme {

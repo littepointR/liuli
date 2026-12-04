@@ -323,8 +323,9 @@ pub fn ticked_slider(
     if min > max || step <= 0 {
         return Err(BuildError::InvalidRange);
     }
-    ui.slider(
+    ui.leaf(
         key,
+        NodeKind::Slider,
         NodeProps {
             geometry: Some(&TICKED_SLIDER_GEOMETRY),
             paint_mode: PaintMode::Override,
@@ -488,12 +489,11 @@ pub fn badge_button(
     ui.stack(keys[0], stack_p, |s| {
         s.button(
             keys[1],
-            NodeProps {
-                text: label,
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                ..theme.primary_button()
-            },
+            theme
+                .primary_button()
+                .text(label)
+                .width(Length::Fill(1))
+                .height(Length::Fill(1)),
         )?;
         let (eff_bg, eff_fg, border_color, border_width, radius) = if theme.is_monochrome() {
             (
@@ -521,8 +521,9 @@ pub fn badge_button(
             };
             (Some(badge_bg), badge_fg, None, 0, 6)
         };
-        s.label(
+        s.leaf(
             keys[2],
+            NodeKind::Label,
             NodeProps {
                 text: badge_text,
                 width: Length::Content,

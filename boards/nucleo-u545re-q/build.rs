@@ -1,6 +1,32 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
+fn write_button_config(out: &std::path::Path) {
+    let manifest: toml::Table = include_str!("Cargo.toml").parse().unwrap();
+    let button = &manifest["package"]["metadata"]["b1"];
+    let duration = |name: &str| u16::try_from(button[name].as_integer().unwrap()).unwrap();
+    let input = |name: &str| match button[name].as_str().unwrap() {
+        "next" => "RawInput::Nav(NavDir::Next)",
+        "previous" => "RawInput::Nav(NavDir::Prev)",
+        "activate" => "RawInput::Activate",
+        "back" => "RawInput::Back",
+        other => panic!("unsupported B1 input {other}"),
+    };
+    let config = format!(
+        "SingleButtonConfig {{ debounce_ms: {}, short_max_ms: {}, mid_max_ms: {},
+            short_input: {}, mid_input: {}, long_input: {} }}",
+        duration("debounce_ms"),
+        duration("short_max_ms"),
+        duration("mid_max_ms"),
+        input("short_input"),
+        input("mid_input"),
+        input("long_input"),
+    );
+    fs::write(out.join("b1.rs"), config).unwrap();
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    write_button_config(std::path::Path::new(&env::var_os("OUT_DIR").unwrap()));
     if env::var("CARGO_CFG_TARGET_OS").unwrap() != "none" {
         return;
     }

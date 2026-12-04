@@ -747,6 +747,7 @@ dependencies = [
  "liuli",
  "liuli-core",
  "liuli-lvgl-widgets",
+ "liuli-sim",
  "liuli-widget-demo",
 ]
 
@@ -773,6 +774,14 @@ dependencies = [
  "embedded-graphics",
  "liuli-core",
  "liuli-text",
+]
+
+[[package]]
+name = "liuli-sim"
+version = "1.0.0"
+dependencies = [
+ "embedded-graphics",
+ "liuli",
 ]
 
 [[package]]

@@ -4,3 +4,7 @@ __pycache__/
 *.pyc
 .idea/
 .vscode/
+.DS_Store
+
+# Measurement archives (ELFs, firmware, frame dumps) stay local; text evidence is tracked.
+checks/**/results*/**/*.gz

@@ -15,12 +15,44 @@ import tempfile
 import tomllib
 import zipfile
 import urllib.request
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
 
 def cargo(*args, cwd=ROOT, env=None):
     subprocess.run(["cargo", *args], cwd=cwd, env=env, check=True)
+
+def stage_nucleo_board(stage):
+    board = stage / "boards/nucleo-u545re-q"
+    shutil.copytree(ROOT / "boards/nucleo-u545re-q", board,
+                    ignore=shutil.ignore_patterns("target", "__pycache__", "Cargo.lock"))
+    manifest = board / "Cargo.toml"
+    contents = manifest.read_text()
+    for path in ("../../crates/liuli", "../../crates/widgets", "../../apps/menu-demo"):
+        contents = contents.replace(f'path = "{path}", ', "")
+    manifest.write_text(contents)
+    return board
+
+def stage_qemu_boards(stage):
+    boards = ROOT / "boards"
+    tools = stage / "tools/qemu"
+    checks = stage / "checks/qemu"
+    ignore = shutil.ignore_patterns("target", "__pycache__", "Cargo.lock")
+    shutil.copytree(ROOT / "tools/qemu", tools, ignore=ignore)
+    shutil.copytree(ROOT / "checks/qemu", checks, ignore=ignore)
+    manifest = checks / "Cargo.toml"
+    contents = re.sub(r'path = "\.\./\.\./(?:crates|apps)/[^"]+"', f'version = "={VERSION}"', manifest.read_text())
+    manifest.write_text(contents)
+    for manifest in sorted(boards.glob("*/board.toml")):
+        if tomllib.loads(manifest.read_text(encoding="utf8")).get("simulator") == "qemu":
+            shutil.copytree(manifest.parent, stage / "boards" / manifest.parent.name, ignore=ignore)
+    cmd = [sys.executable, "tools/qemu/board.py", "list"]
+    source = subprocess.check_output(cmd, cwd=ROOT)
+    if not source.strip() or subprocess.check_output(cmd, cwd=stage) != source:
+        raise ValueError("SDK QEMU board catalog differs from the checkout")
+    return checks
+
 
 def unpack_crate(archive, destination, expected=None):
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -76,13 +108,95 @@ def check_panel_traces(stage, scratch, env):
     cargo("test", "--manifest-path", str(consumer / "Cargo.toml"), "--offline", "--lib", cwd=stage, env=env)
 
 
+def prepare_sdk_markdown(stage):
+    # Cargo's archived sources keep their checksums. Prefer a top-level editable
+    # example when the SDK ships one, otherwise link to the actual vendored crate.
+    stage = stage.resolve()
+    origins = {
+        stage / "docs": ROOT / "docs",
+        stage / "boards": ROOT / "boards",
+        stage / "device-ui": ROOT / "templates/device-ui",
+        stage / "device-ui/board": ROOT / "boards/waveshare-s3-amoled",
+        stage / "web-alarms": ROOT / "checks/web-host/consumer",
+        stage / "checks/lvgl-reference": ROOT / "checks/lvgl-reference",
+        stage / "checks/qemu": ROOT / "checks/qemu",
+        stage / "tools/qemu": ROOT / "tools/qemu",
+        stage / "capacity-consumer": ROOT / "checks/capacity-consumer",
+    }
+    published = []
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf8"))["workspace"]
+    for member in workspace["members"]:
+        source = ROOT / member
+        package = tomllib.loads((source / "Cargo.toml").read_text(encoding="utf8"))["package"]
+        crate = stage / "vendor" / f"{package['name']}-{VERSION}"
+        origins[crate] = source
+        published.append(crate)
+        for editable in (stage / member, stage / package["name"]):
+            if editable.is_dir():
+                origins[editable] = source
+    documents = {doc for folder in stage.iterdir() if folder.name not in ("vendor", "api")
+                 for doc in ([folder] if folder.is_file() else folder.rglob("*.md"))
+                 if doc.suffix.lower() == ".md"}
+    documents.update(doc for crate in published for doc in crate.rglob("*.md"))
+    by_destination = sorted(origins, key=lambda p: len(p.parts), reverse=True)
+    by_source = sorted(origins, key=lambda p: (-len(origins[p].parts), p.is_relative_to(stage / "vendor")))
+
+    for document in sorted(documents):
+        owner = next((p for p in by_destination if document.is_relative_to(p)), stage)
+        original = origins.get(owner, ROOT) / document.relative_to(owner)
+
+        def resolve_link(match):
+            group = match.lastgroup
+            if group not in ("url", "html", "reference"):  # Code sample or inline code.
+                return match[0]
+            target = match[group]
+            url = urlsplit(target.strip("<>"))
+            if url.scheme or url.netloc or not url.path:
+                return match[0]
+            path = unquote(url.path)
+            dest = (document.parent / path).resolve()
+            if dest.is_relative_to(stage) and dest.exists():
+                return match[0]
+            source = (original.parent / path).resolve()
+            if document == stage / "README.md" or not source.is_relative_to(ROOT) or not source.exists():
+                raise ValueError(f"{document.relative_to(stage)}: broken local link {target}")
+            candidates = [folder / source.relative_to(origins[folder]) for folder in by_source
+                          if source.is_relative_to(origins[folder])]
+            dest = next((p for p in candidates if p.exists()), None)
+            if dest:
+                relative = Path(os.path.relpath(dest, document.parent)).as_posix()
+                url = urlunsplit(("", "", quote(relative), url.query, url.fragment))
+                start, end = match.span(group)
+                return match[0][:start - match.start()] + url + match[0][end - match.start():]
+            if candidates:
+                raise ValueError(f"{document.relative_to(stage)}: missing SDK file {candidates[0].relative_to(stage)}")
+            # Historical measurements and CI scripts belong to the source checkout.
+            # Keep their exact location readable offline without bundling test archives.
+            if match["label"] and not match["image"] and source.relative_to(ROOT).parts[0] in ("checks", ".github"):
+                return f"{match['label']}（源码检出中的 `{source.relative_to(ROOT).as_posix()}`）"
+            raise ValueError(f"{document.relative_to(stage)}: no packaged destination for {target}")
+
+        contents = document.read_text(encoding="utf8")
+        updated = SDK_MARKDOWN_LINK.sub(resolve_link, contents)
+        if updated != contents:
+            if document.is_relative_to(stage / "vendor"):
+                raise ValueError(f"published crate document requires rewriting: {document.relative_to(stage)}")
+            document.write_text(updated, encoding="utf8")
+
+
+# Preserve fenced examples and inline code. Resolve Markdown links, images,
+# reference definitions and the HTML image/link attributes used by the manuals.
+SDK_MARKDOWN_LINK = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}(?P=fence)[ \t]*$"
+    r"|(?P<ticks>`+)[^\n]*?(?P=ticks)"
+    r"|(?P<image>!?)\[(?P<label>(?:[^\[\]\n]|\[[^\]\n]*\])*)\]\("
+    r"(?P<url><[^>\n]+>|[^\s)]+)(?:[ \t]+[\"'][^)\n]*[\"'])?\)"
+    r"|<(?:a|img)\b[^>\n]*?\b(?:href|src)=[\"'](?P<html>[^\"']+)[\"']"
+    r"|^ {0,3}\[[^\]\n]+\]:[ \t]+(?P<reference><[^>\n]+>|[^\s]+)", re.MULTILINE)
+
+
 def check_sdk_readme(stage, env):
     readme = (stage / "README.md").read_text(encoding="utf8")
-    for target in re.findall(r"\[[^\]]+\]\(([^)\s]+)\)", readme):
-        path = target.split("#", 1)[0]
-        if path and "://" not in path and not (stage / path).is_file():
-            raise ValueError(f"missing SDK README link: {target}")
-
     # Keep the printed quick start and both mandatory clean-room checks in sync.
     commands = [
         "python tools/build-ui.py --offline --app device-ui/Cargo.toml "
@@ -136,7 +250,7 @@ def package(output, fetch=False, previous=None):
         vendor = stage / "vendor"
         cargo("vendor", "--locked", "--offline", "--sync", str(ROOT/"boards/fk743m2-iit6/Cargo.toml"),
               "--sync", str(ROOT/"boards/nucleo-u545re-q/Cargo.toml"),
-              "--sync", str(ROOT/"boards/qemu-m4/Cargo.toml"),
+              "--sync", str(ROOT/"checks/qemu/Cargo.toml"),
               "--sync", str(ROOT/"boards/waveshare-s3-amoled/rust/Cargo.toml"),
               "--versioned-dirs", str(vendor))
         lock = tomllib.loads((ROOT / "Cargo.lock").read_text())
@@ -159,7 +273,6 @@ def package(output, fetch=False, previous=None):
         shutil.copyfile(vendor / f"liuli-web-{VERSION}" / "canvas.mjs", stage / "tools/liuli-web.mjs")
         web_app = stage / "web-alarms"
         shutil.copytree(ROOT / "checks/web-host/consumer", web_app, ignore=shutil.ignore_patterns("target"))
-        shutil.copyfile(ROOT / "apps/alarms/assets/body.lf4", web_app / "body.lf4")
         for script in (
             "check-ui.py",
             "export-touch-trace.py",
@@ -169,15 +282,7 @@ def package(output, fetch=False, previous=None):
             "test-figma.py",
         ):
             shutil.copyfile(ROOT/"tools"/script, stage/"tools"/script)
-        nucleo = stage / "boards/nucleo-u545re-q"
-        shutil.copytree(ROOT / "boards/nucleo-u545re-q", nucleo, ignore=shutil.ignore_patterns("target", "__pycache__"))
-        nucleo_manifest = nucleo / "Cargo.toml"
-        contents = nucleo_manifest.read_text()
-        contents = contents.replace('path = "../../crates/liuli", ', "")
-        contents = contents.replace('path = "../../crates/widgets", ', "")
-        contents = contents.replace('path = "../../apps/menu-demo", ', "")
-        nucleo_manifest.write_text(contents)
-        (nucleo / "Cargo.lock").unlink()
+        nucleo = stage_nucleo_board(stage)
         shutil.copyfile(ROOT / "boards/panel_trace.rs", stage / "boards/panel_trace.rs")
         fk743 = stage / "boards/fk743m2-iit6"
         shutil.copytree(ROOT / "boards/fk743m2-iit6", fk743,
@@ -187,17 +292,18 @@ def package(output, fetch=False, previous=None):
         bundle_probe_wheels(fk743, fetch)
         fk_manifest = fk743 / "Cargo.toml"
         contents = fk_manifest.read_text()
-        for path in ("../../crates/core", "../../crates/liuli", "../../apps/widget-demo", "../../apps/lvgl-widgets"):
+        for path in ("../../crates/core", "../../crates/liuli", "../../apps/widget-demo", "../../apps/lvgl-widgets", "../../host/sim"):
             contents = contents.replace(f'path = "{path}", ', "")
         fk_manifest.write_text(contents)
         (fk743 / "Cargo.lock").unlink()
         board = stage / "boards/waveshare-s3-amoled"
         shutil.copytree(ROOT / "boards/waveshare-s3-amoled", board, ignore=shutil.ignore_patterns("target", "build", "sdkconfig"))
-        shutil.copytree(ROOT / "crates/enhanced/tests/fonts", board / "bench-fonts")
         board_tool = board / "build.py"
         board_tool.write_text(board_tool.read_text().replace("apps/alarms/Cargo.toml", "liuli-alarms/Cargo.toml").replace("apps/widget-demo/Cargo.toml", "liuli-widget-demo/Cargo.toml"))
         manifest = board / "rust/Cargo.toml"
-        text = manifest.read_text().replace('path = "../../../crates/core", ', "")
+        text = manifest.read_text()
+        for path in ("../../../crates/core", "../../../crates/liuli", "../../../apps/alarms", "../../../host/sim"):
+            text = text.replace(f'path = "{path}", ', "")
         for path in ("../../../crates/liuli", "../../../apps/alarms", "../../../apps/widget-demo", "../../../apps/lvgl-widgets"):
             text = text.replace(f'path="{path}"', f'version="={VERSION}"')
         manifest.write_text(text)
@@ -206,25 +312,18 @@ def package(output, fetch=False, previous=None):
         # The starter links the same application crate used by its desktop preview.
         shutil.copyfile(stage / "boards/panel_trace.rs", app / "panel_trace.rs")
         starter_board = app / "board"
-        shutil.copytree(board, starter_board, ignore=shutil.ignore_patterns("bench-fonts"))
+        shutil.copytree(board, starter_board)
         starter_tool = starter_board / "build.py"
         starter_tool.write_text(starter_tool.read_text().replace('BOARD.parents[1] / "liuli-alarms/Cargo.toml"', 'BOARD.parent / "Cargo.toml"').replace('("basic", "enhanced", "benchmark", "sleep-benchmark", "widget-demo")','("basic", "enhanced")'))
         starter_manifest = starter_board / "rust/Cargo.toml"
         starter_manifest.write_text(starter_manifest.read_text().replace(f'liuli-alarms={{version="={VERSION}"}}', 'device-ui={path="../.."}'))
         (starter_board / "rust/src/application.rs").write_text(
-            "pub use device_ui::Device as BoardApp;\npub fn model(_: u16) -> bool { false }\n"
+            "pub use device_ui::Device as BoardApp;\npub fn model(_: u16) -> device_ui::DeviceModel { Default::default() }\n"
         )
         product = stage / "liuli-alarms"
         shutil.copytree(vendor / f"liuli-alarms-{VERSION}", product)
         widgets = stage / "liuli-widgets"
         shutil.copytree(vendor / f"liuli-widgets-{VERSION}", widgets)
-        # Cargo omits the path-only test dependency when publishing: the simulator's
-        # optional settings app also uses widgets. Resolve public-API tests inside the SDK.
-        widgets_manifest = widgets / "Cargo.toml"
-        widgets_manifest.write_text(
-            widgets_manifest.read_text()
-            + f'\n[dev-dependencies.liuli-sim]\nversion = "={VERSION}"\ndefault-features = false\n'
-        )
         catalog = stage / "liuli-widget-demo"
         shutil.copytree(vendor / f"liuli-widget-demo-{VERSION}", catalog)
         settings = stage/"liuli-settings"
@@ -233,15 +332,9 @@ def package(output, fetch=False, previous=None):
         shutil.copytree(vendor / f"liuli-mono-demo-{VERSION}", mono_demo)
         comparison = stage / "apps/lvgl-widgets"
         shutil.copytree(vendor / f"liuli-lvgl-widgets-{VERSION}", comparison)
-        qemu = stage / "boards/qemu-m4"
-        shutil.copytree(ROOT / "boards/qemu-m4", qemu, ignore=shutil.ignore_patterns("target", "__pycache__", "Cargo.lock"))
+        qemu = stage_qemu_boards(stage)
         shutil.copytree(ROOT / "checks/lvgl-reference", stage / "checks/lvgl-reference",
                         ignore=shutil.ignore_patterns("__pycache__"))
-        manifest = qemu / "Cargo.toml"
-        published = re.sub(r'path = "\.\./\.\./(?:crates|apps)/[^"]+"', f'version = "={VERSION}"', manifest.read_text())
-        manifest.write_text(published)
-        source = qemu / "src/main.rs"
-        source.write_text(source.read_text().replace("../../../apps/alarms/assets/", "../../../liuli-alarms/assets/"))
         for consumer in (product, widgets, catalog, settings, mono_demo, comparison):
             with (consumer/"Cargo.toml").open("a") as manifest:
                 manifest.write("\n[workspace]\n")
@@ -257,6 +350,15 @@ def package(output, fetch=False, previous=None):
         cargo("test", "--release", "--offline", "--manifest-path", str(engine_tests / "Cargo.toml"),
               "--features", "responsive-grid", "--test", "grid_tracks", "--test", "editor_viewport",
               cwd=stage, env=env)
+        render_tests = Path(scratch) / "render-consumer"
+        shutil.copytree(vendor / f"liuli-render-{VERSION}", render_tests)
+        cargo("test", "--release", "--offline", "--manifest-path", str(render_tests / "Cargo.toml"),
+              "--lib", "--test", "band_equivalence", cwd=stage, env=env)
+        minimal = subprocess.check_output(
+            ["cargo", "tree", "--offline", "--manifest-path", str(engine_tests / "Cargo.toml"),
+             "--no-default-features", "--edges", "normal,features"], cwd=stage, env=env, text=True)
+        if 'liuli-render feature "drivers"' in minimal:
+            raise ValueError("liuli without default features enabled display drivers")
         cargo("generate-lockfile", "--offline", cwd=comparison, env=env)
         cargo("generate-lockfile", "--offline", cwd=qemu, env=env)
         cargo("test", "--release", "--locked", "--offline", "--tests", cwd=comparison, env=env)
@@ -266,11 +368,14 @@ def package(output, fetch=False, previous=None):
                        cwd=stage, env=env, check=True)
         cargo("generate-lockfile", "--offline", cwd=product, env=env)
         cargo("generate-lockfile", "--offline", cwd=catalog, env=env)
+        cargo("generate-lockfile", "--offline", cwd=board / "rust", env=env)
         cargo("generate-lockfile", "--offline", cwd=starter_board/"rust", env=env)
         cargo("generate-lockfile", "--offline", cwd=fk743, env=env)
+        cargo("run", "--locked", "--offline", "--release", "--example", "panel-frames", "--",
+              str(Path(scratch)/"fk743-panel-frames"), cwd=fk743, env=env)
         cargo("generate-lockfile", "--offline", cwd=mono_demo, env=env)
         cargo("generate-lockfile", "--offline", cwd=nucleo, env=env)
-        cargo("test", "--lib", "--locked", "--offline", cwd=nucleo, env=env)
+        cargo("test", "--workspace", "--lib", "--locked", "--offline", cwd=nucleo, env=env)
         fixed_fonts = vendor / f"liuli-text-{VERSION}" / "fonts/misc-fixed"
         subprocess.run([sys.executable, str(fixed_fonts/"generate.py"),
                         str(vendor/"embedded-graphics-0.8.2/fonts/src"), "--check"], check=True)
@@ -342,11 +447,11 @@ def package(output, fetch=False, previous=None):
                             k, v = item.split("=", 1)
                             planned_vars[f"LIULI_{k.upper()}"] = v
             return planned_vars
-        subprocess.run([*planner, "--action", "run", "--app", str(widgets/"Cargo.toml"), "--plan-example", "catalog",
+        subprocess.run([*planner, "--action", "run", "--app", str(widgets/"Cargo.toml"), "--app-features", "output-routing", "--plan-example", "catalog",
                         "--", "--example", "catalog", "--", str(app/"assets/body.lf4"), "--headless"], cwd=stage, env=env, check=True)
-        for name, binaries in (("liuli-fontpack",["--bin","liuli-fontpack"]),("liuli-sim",["--bins"])):
+        for name, binary in (("liuli-fontpack", "liuli-fontpack"), ("liuli-sim", "liuli-image"), ("liuli-settings-sim", "liuli-sim")):
             cargo("install","--offline","--root",str(stage/"tools"),"--path",str(vendor/f"{name}-{VERSION}"),
-                  *binaries,cwd=stage,env=planned_env(settings/"Cargo.toml") if name == "liuli-sim" else env)
+                  "--bin",binary,cwd=stage,env=planned_env(settings/"Cargo.toml") if name == "liuli-settings-sim" else env)
         cargo("install", "--offline", "--root", str(stage/"tools"), "--path", str(catalog),
               "--features", "desktop,enhanced", "--bin", "liuli-widget-demo", cwd=stage, env=planned_env(catalog/"Cargo.toml", ["--app-features", "enhanced"]))
         (stage/"tools/.crates2.json").unlink(missing_ok=True)
@@ -356,7 +461,7 @@ def package(output, fetch=False, previous=None):
                        cwd=stage, env=env, check=True)
         subprocess.run([str(stage/"tools"/"bin"/("liuli-fontpack"+exe_suffix)),
                         "verify","--project",str(app/"assets/fonts.toml")],cwd=stage,env=env,check=True)
-        packaged_sim = vendor / f"liuli-sim-{VERSION}"
+        packaged_sim = vendor / f"liuli-settings-sim-{VERSION}"
         replay_output = Path(scratch) / "migrated-app-screenshots"
         for scenario in ("settings", "terminal"):
             subprocess.run([str(stage/"tools/bin"/("liuli-sim"+exe_suffix)), "replay",
@@ -388,14 +493,47 @@ def package(output, fetch=False, previous=None):
             manifest.write_text(re.sub(r', path = "(?:\.\./)+crates/(?:liuli|widgets)"', "", manifest.read_text()))
         subprocess.run([sys.executable, str(stage/"tools/build-ui.py"), "--app", str(consumer/"Cargo.toml"),
                         "--offline", "--", "--release"], cwd=consumer, env=env, check=True)
+        cargo("test", "--offline", "--release", "--features", "liuli/host-testing,liuli/scene-planner",
+              "--test", "property_scene", "--test", "complex_outputs", "--test", "projection_keys",
+              "--test", "fixed_page", "--test", "range_storage", "--test", "widget_bindings",
+              "--test", "range_planning", "--test", "icon_planning", "--test", "binding_recovery", "--test", "page_sources",
+              cwd=consumer, env=env)
+        for capability in ({"LIULI_USED_CONTENT_ICON_KINDS": "0"}, {"LIULI_ICONS": "0"}):
+            cargo("test", "--offline", "--release", "--features", "liuli/host-testing,liuli/scene-planner",
+                  "--test", "icon_planning", cwd=consumer, env={**env, **capability})
+        sparse = consumer / "sparse-ranges"
+        # A previously built product used only root and label. The host planner
+        # must discover new slider kinds even with that Cargo configuration.
+        (sparse / ".cargo").mkdir(exist_ok=True)
+        config = sparse / ".cargo/config.toml"
+        config.write_text('[env]\nLIULI_USED_NODE_KINDS={value="3",force=true}\n'
+                          'LIULI_FIXED_RANGES={value="1",force=true}\n'
+                          'LIULI_DIRECT_RANGES={value="1",force=true}\n')
+        sparse_build = [sys.executable, str(stage/"tools/build-ui.py"), "--offline",
+                        "--app", str(sparse/"Cargo.toml")]
+        report = subprocess.check_output([*sparse_build, "--plan-only", "--plan-aux"],
+                                         cwd=sparse, env=env, text=True)
+        if not {"FONT_SLOTS=7", "FIXED_RANGES=1", "DIRECT_RANGES=0", "RANGE_COUNT=2"}.issubset(report.split()):
+            raise ValueError("board plan lost the sparse product's font limit or dictionary")
+        config.write_text('[env]\nLIULI_USED_NODE_KINDS="3"\n')
+        with tempfile.TemporaryDirectory() as caller:
+            subprocess.run([*sparse_build, "--action", "run", "--", "--release"],
+                           cwd=caller, env=env, check=True)
+            wide_build = [*sparse_build, "--app-features", "many-ranges"]
+            wide = subprocess.check_output([*wide_build, "--plan-only", "--plan-aux"],
+                                           cwd=caller, env=env, text=True).split()
+            if not {"FIXED_RANGES=1", "DIRECT_RANGES=1", "RANGE_COUNT=0"}.issubset(wide):
+                raise ValueError("large fixed range set lost page-local storage")
+            subprocess.run([*wide_build, "--action", "run", "--", "--release"],
+                           cwd=caller, env=env, check=True)
+        config.unlink()
         subprocess.run([str(Path(env["CARGO_TARGET_DIR"])/"release"/("planned-product"+exe_suffix)),
                         str(app/"assets/body.lf4")], cwd=consumer, env=env, check=True)
         cargo("test", "--offline", "--features", "menu", cwd=widgets, env=env)
         cargo("test", "--offline", "--features", "design-system", cwd=widgets, env=env)
         cargo("test", "--offline", "--release", "--features", "desktop,enhanced,part-painters,layer-pool",
-              "--test", "showcase", "--test", "composition", "--test", "effects",
+              "--test", "showcase", "--test", "theme_showcase", "--test", "composition", "--test", "effects",
               "--test", "frame_profile", "--test", "layer_allocations", cwd=catalog, env=env)
-        cargo("generate-lockfile", "--offline", cwd=board / "rust", env=env)
         def third_party_lock(file):
             return {(p["name"], p["version"], p["checksum"]) for p in tomllib.loads(file.read_text())["package"]
                     if "checksum" in p and p["name"] != "liuli" and not p["name"].startswith("liuli-")}
@@ -408,11 +546,12 @@ def package(output, fetch=False, previous=None):
               "-p","liuli-enhanced","-p","liuli-widgets",cwd=product,env=env)
         cargo("doc", "--offline", "--no-deps", "--lib", cwd=vendor/f"liuli-sim-{VERSION}", env=env)
         shutil.copytree(Path(env["CARGO_TARGET_DIR"]) / "doc", stage / "api")
+        prepare_sdk_markdown(stage)
         filename = f"liuli-sdk-{VERSION}-{platform.system().lower()}-{platform.machine().lower()}.zip"
         temporary = Path(scratch)/filename
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as bundle:
             for entry in sorted(stage.rglob("*")):
-                if entry.is_file():
+                if entry.is_file() and (entry.name != ".DS_Store" or entry.is_relative_to(vendor)):
                     bundle.write(entry, entry.relative_to(stage))
         shutil.copyfile(temporary,output/filename)
         print(output/filename)

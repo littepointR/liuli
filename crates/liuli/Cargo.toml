@@ -17,6 +17,7 @@ liuli-text = { workspace = true, features = ["misc-fixed"] }
 liuli-core = { workspace = true, features = ["host-testing"] }
 
 [features]
+output-routing = ["liuli-core/output-routing"]
 bitmap-pivot = ["liuli-core/bitmap-pivot"]
 layer-pool = ["layers", "liuli-render/layer-pool"]
 sparse-repair = ["liuli-core/sparse-repair"]
@@ -47,5 +48,6 @@ complex-text = ["dep:liuli-enhanced", "liuli-enhanced/text"]
 text-field = ["complex-text", "owned-images", "liuli-enhanced/field"]
 enhanced = ["layers", "multitouch", "text-field"]
 platform-blend = []
+replay-reference=[]
 inspector=["liuli-core/inspector"]
 input-trace=[]

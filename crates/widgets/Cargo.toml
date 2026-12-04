@@ -9,10 +9,11 @@ license.workspace = true
 liuli = { version = "=1.0.0", path = "../liuli", default-features = false }
 
 [dev-dependencies]
-liuli = { workspace = true, features = ["host-testing", "misc-fixed"] }
-liuli-sim = { path = "../../host/sim", default-features = false }
+liuli = { workspace = true, features = ["host-testing", "misc-fixed", "output-routing"] }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false, features = ["replay-reference"] }
 
 [features]
+output-routing = ["liuli/output-routing"]
 ime-zh-font = []
 default = ["widget-behaviors"]
 widget-behaviors = ["liuli/widget-behaviors"]
@@ -28,3 +29,7 @@ interactive-overlays = ["widget-behaviors", "liuli/overlays", "liuli/part-painte
 surfaces = ["interactive-overlays", "liuli/surfaces"]
 mono-design-system = ["interactive-overlays", "menu-motion", "mono"]
 design-system = ["mono-design-system", "surfaces"]
+
+[[example]]
+name = "catalog"
+required-features = ["output-routing"]

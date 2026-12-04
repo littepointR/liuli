@@ -75,24 +75,26 @@ impl TouchScroll {
                     .clamp(-b, limit.saturating_add(b));
                 if let Some(delta) = motion.observe_view_offset(node.scroll_y, offset) {
                     if let Some(msg) = A::on_scroll(model, node.key, offset) {
-                        A::update(model, msg, now);
+                        crate::engine::update_app::<A>(model, msg, now);
                     }
                     if A::NESTED_SCROLL {
                         let (axis, viewport_extent, content_extent) = Self::scroll_metrics(node);
-                        let _ = A::on_scroll_update(
-                            model,
-                            ScrollUpdate {
-                                key: node.key,
-                                axis,
-                                offset,
-                                max_offset: limit,
-                                viewport_extent,
-                                content_extent,
-                                delta,
-                                phase: ScrollPhase::Move,
-                            },
-                            now,
-                        );
+                        let _ = crate::engine::observe_app_change::<A, _>(model, |model| {
+                            A::on_scroll_update(
+                                model,
+                                ScrollUpdate {
+                                    key: node.key,
+                                    axis,
+                                    offset,
+                                    max_offset: limit,
+                                    viewport_extent,
+                                    content_extent,
+                                    delta,
+                                    phase: ScrollPhase::Move,
+                                },
+                                now,
+                            )
+                        });
                     }
                 }
             }
@@ -300,24 +302,28 @@ impl TouchScroll {
                 offset = motion.observed_view_offset().unwrap_or(offset);
                 motion.set_offset(offset - origin);
             }
-            if A::on_overscroll(model, node.key, 0, false, ScrollPhase::Cancel, now) == Change::View
+            if crate::engine::observe_app_change::<A, _>(model, |model| {
+                A::on_overscroll(model, node.key, 0, false, ScrollPhase::Cancel, now)
+            }) != Change::Unchanged
             {
                 self.pending_view = true;
             }
-            if A::on_scroll_update(
-                model,
-                ScrollUpdate {
-                    key: node.key,
-                    axis,
-                    offset,
-                    max_offset: limit,
-                    viewport_extent,
-                    content_extent,
-                    delta: 0,
-                    phase: ScrollPhase::Cancel,
-                },
-                now,
-            ) == Change::View
+            if crate::engine::observe_app_change::<A, _>(model, |model| {
+                A::on_scroll_update(
+                    model,
+                    ScrollUpdate {
+                        key: node.key,
+                        axis,
+                        offset,
+                        max_offset: limit,
+                        viewport_extent,
+                        content_extent,
+                        delta: 0,
+                        phase: ScrollPhase::Cancel,
+                    },
+                    now,
+                )
+            }) != Change::Unchanged
             {
                 self.pending_view = true;
             }
@@ -326,7 +332,7 @@ impl TouchScroll {
 
         let (raw_consumed, pre_chg) =
             A::on_pre_scroll(model, node.key, step_delta, gesture.phase, now);
-        if pre_chg == Change::View {
+        if pre_chg != Change::Unchanged {
             self.pending_view = true;
         }
         let consumed = if step_delta >= 0 {
@@ -370,26 +376,29 @@ impl TouchScroll {
             } else {
                 prev_off >= limit && limit > 0
             };
-            if A::on_overscroll(model, node.key, unconsumed, at_end, gesture.phase, now)
-                == Change::View
+            if crate::engine::observe_app_change::<A, _>(model, |model| {
+                A::on_overscroll(model, node.key, unconsumed, at_end, gesture.phase, now)
+            }) != Change::Unchanged
             {
                 self.pending_view = true;
             }
         }
-        if A::on_scroll_update(
-            model,
-            ScrollUpdate {
-                key: node.key,
-                axis,
-                offset: next_off,
-                max_offset: limit,
-                viewport_extent,
-                content_extent,
-                delta: next_off.saturating_sub(prev_off),
-                phase: gesture.phase,
-            },
-            now,
-        ) == Change::View
+        if crate::engine::observe_app_change::<A, _>(model, |model| {
+            A::on_scroll_update(
+                model,
+                ScrollUpdate {
+                    key: node.key,
+                    axis,
+                    offset: next_off,
+                    max_offset: limit,
+                    viewport_extent,
+                    content_extent,
+                    delta: next_off.saturating_sub(prev_off),
+                    phase: gesture.phase,
+                },
+                now,
+            )
+        }) != Change::Unchanged
         {
             self.pending_view = true;
         }
@@ -429,7 +438,7 @@ impl TouchScroll {
         let (axis, viewport_extent, content_extent) = Self::scroll_metrics(node);
         let (raw_consumed, pre_chg) =
             A::on_pre_scroll(model, node.key, step_delta, ScrollPhase::Move, now);
-        if pre_chg == Change::View {
+        if pre_chg != Change::Unchanged {
             self.pending_view = true;
         }
         let consumed = if step_delta >= 0 {
@@ -446,31 +455,35 @@ impl TouchScroll {
             controller.set_offset(next_off);
         }
         if unconsumed != 0
-            && A::on_overscroll(
-                model,
-                node.key,
-                unconsumed,
-                unclamped > limit,
-                ScrollPhase::Move,
-                now,
-            ) == Change::View
+            && crate::engine::observe_app_change::<A, _>(model, |model| {
+                A::on_overscroll(
+                    model,
+                    node.key,
+                    unconsumed,
+                    unclamped > limit,
+                    ScrollPhase::Move,
+                    now,
+                )
+            }) != Change::Unchanged
         {
             self.pending_view = true;
         }
-        if A::on_scroll_update(
-            model,
-            ScrollUpdate {
-                key: node.key,
-                axis,
-                offset: next_off,
-                max_offset: limit,
-                viewport_extent,
-                content_extent,
-                delta: next_off.saturating_sub(prev_off),
-                phase: ScrollPhase::Move,
-            },
-            now,
-        ) == Change::View
+        if crate::engine::observe_app_change::<A, _>(model, |model| {
+            A::on_scroll_update(
+                model,
+                ScrollUpdate {
+                    key: node.key,
+                    axis,
+                    offset: next_off,
+                    max_offset: limit,
+                    viewport_extent,
+                    content_extent,
+                    delta: next_off.saturating_sub(prev_off),
+                    phase: ScrollPhase::Move,
+                },
+                now,
+            )
+        }) != Change::Unchanged
         {
             self.pending_view = true;
         }

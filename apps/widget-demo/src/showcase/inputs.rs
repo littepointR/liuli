@@ -21,7 +21,9 @@ impl InputSub {
     pub const ALL: [Self; 3] = [Self::Keyboard, Self::Pickers, Self::Structured];
 }
 
-pub fn sub_pages(model: &ShowcaseModel) -> [TabPage<InputSub, ShowcaseModel>; 3] {
+pub fn sub_pages<'m, 'a>(
+    model: &ShowcaseModel,
+) -> [TabPage<InputSub, super::ShowcaseView<'m, 'a>>; 3] {
     let c = i18n::copy(model.locale);
     [
         TabPage::new(
@@ -46,7 +48,7 @@ pub fn sub_pages(model: &ShowcaseModel) -> [TabPage<InputSub, ShowcaseModel>; 3]
 }
 
 pub fn build(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -67,7 +69,7 @@ pub fn build(
 }
 
 fn build_keyboard(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -87,7 +89,7 @@ fn build_keyboard(
 }
 
 fn build_keyboard_inner(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -180,7 +182,7 @@ fn build_keyboard_inner(
 }
 
 fn build_pickers(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -200,7 +202,7 @@ fn build_pickers(
 }
 
 fn build_pickers_inner(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -224,7 +226,7 @@ fn build_pickers_inner(
         |r| {
             r.column(
                 Key(753),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .gap(6),
@@ -258,7 +260,7 @@ fn build_pickers_inner(
                     )?;
                     roll.column(
                         Key(763),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Px(58))
                             .height(Length::Content)
                             .gap(6),
@@ -324,7 +326,7 @@ fn build_pickers_inner(
 }
 
 fn build_structured(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
@@ -344,10 +346,27 @@ fn build_structured(
 }
 
 fn build_structured_inner(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
+    const SPIN: Output = output!(
+        widget(NodeKind::Custom), [ref s = super::EditorField::Spin.source()],
+        LeafUpdate::new().revision(s.revision()).segment(s.active_segment())
+    );
+    const IPV4: Output = output!(
+        widget(NodeKind::Custom), [ref s = super::EditorField::Ipv4.source()],
+        LeafUpdate::new().revision(s.revision()).segment(Some(s.active_segment()))
+    );
+    const DAYS: Output = output!(
+        widget(NodeKind::Custom), [ref s = super::EditorField::Weekdays.source()],
+        LeafUpdate::new().revision(s.revision()).segment(Some(s.active_segment()))
+    );
+    const RANGE: Output = output!(
+        widget(NodeKind::Custom), [ref s = super::EditorField::Range.source()],
+        LeafUpdate::new().revision(s.revision()).segment(Some(s.active_segment()))
+    );
+    let values = model.outputs;
     let picker_h = if model.viewport.height < 340 { 42 } else { 78 };
     super::sections(
         model,
@@ -359,7 +378,9 @@ fn build_structured_inner(
             .gap(8),
         |r| {
             spin_box(r, Key(772), model.spin_box, Length::Fill(1), theme)?;
-            ipv4_input(r, Key(773), model.ipv4_input, Length::Fill(1), theme)
+            r.bind_output(Key(772), values, &SPIN)?;
+            ipv4_input(r, Key(773), model.ipv4_input, Length::Fill(1), theme)?;
+            r.bind_output(Key(773), values, &IPV4)
         },
     )?;
 
@@ -392,6 +413,7 @@ fn build_structured_inner(
     )?;
 
     weekday_repeat(ui, Key(777), model.weekday_repeat, Length::Fill(1), theme)?;
+    ui.bind_output(Key(777), values, &DAYS)?;
 
     super::sections(
         model,
@@ -403,7 +425,14 @@ fn build_structured_inner(
             .gap(8),
         |r| {
             range_slider(r, Key(779), model.range_slider, Length::Fill(1), theme)?;
-            color_temp_slider(r, Key(780), model.kelvin, 2700, 6500, theme)
+            r.bind_output(Key(779), values, &RANGE)?;
+            const KELVIN: Output = output!(
+                value(NodeKind::Custom),
+                [v = super::EditorField::Kelvin.source()],
+                v
+            );
+            color_temp_slider(r, Key(780), 2700, 2700, 6500, theme)?;
+            r.bind_output(Key(780), values, &KELVIN)
         },
     )
 }

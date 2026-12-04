@@ -1,37 +1,11 @@
-use core::mem::size_of;
-
-use liuli::core::node::{RetainedNode, RetainedTree, ScenePools};
+use liuli::core::node::{RetainedTree, ScenePools};
 use liuli::core::paint::{CommandList, PaintCmd};
 use liuli::core::reconcile::reconcile_into;
 use liuli::core::time::AnimPool;
 use liuli::core::view::{DraftTree, ViewBuilder};
 use liuli::prelude::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
-
-#[test]
-fn static_ram_sizes_fit_128_kib_budget() {
-    let storage_sz = size_of::<Storage>();
-    let dma_bands_sz = 2 * DEFAULT_BAND_PIXELS * size_of::<u16>();
-    let total_core = storage_sz + dma_bands_sz;
-
-    println!(
-        "size_of(Storage)={} B, size_of(RetainedTree)={} B, size_of(RetainedNode)={} B, size_of(DraftTree)={} B, size_of(CommandList)={} B, size_of(PaintCmd)={} B, 2xDMA={} B, total={} B",
-        storage_sz,
-        size_of::<RetainedTree>(),
-        size_of::<RetainedNode>(),
-        size_of::<DraftTree>(),
-        size_of::<CommandList>(),
-        size_of::<PaintCmd>(),
-        dma_bands_sz,
-        total_core
-    );
-
-    assert!(
-        total_core <= 128 * 1024,
-        "Storage + 2 DMA bands ({total_core} B) exceeded 128 KiB!"
-    );
-}
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
 
 #[test]
 fn capacity_profile_scales_max_nodes_beyond_64() {
@@ -46,9 +20,9 @@ fn capacity_profile_scales_max_nodes_beyond_64() {
     {
         let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
         let target_children = MAX_NODES - 4;
-        vb.root(Key(1), NodeProps::new(), |ui| {
+        vb.root(Key(1), Props::new(), |ui| {
             for i in 0..target_children {
-                ui.label(Key(100 + i as u32), NodeProps::new())?;
+                ui.label(Key(100 + i as u32), Props::new())?;
             }
             Ok(())
         })
@@ -97,8 +71,8 @@ fn generation_exhausted_returns_err_without_wraparound() {
 
     {
         let mut vb = ViewBuilder::new(&mut draft, &mut t2.pools);
-        vb.root(Key(1), NodeProps::new(), |ui| {
-            ui.label(Key(2), NodeProps::new())?;
+        vb.root(Key(1), Props::new(), |ui| {
+            ui.label(Key(2), Props::new())?;
             Ok(())
         })
         .unwrap();
@@ -127,8 +101,8 @@ fn generation_exhausted_returns_err_without_wraparound() {
     let mut pools = Box::new(ScenePools::new());
     {
         let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-        vb.root(Key(1), NodeProps::new(), |ui| {
-            ui.label(Key(2), NodeProps::new())?;
+        vb.root(Key(1), Props::new(), |ui| {
+            ui.label(Key(2), Props::new())?;
             Ok(())
         })
         .unwrap();

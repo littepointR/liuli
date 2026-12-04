@@ -57,6 +57,73 @@ fn reading(s: &Session<'_>, bounds: Rect) -> String {
         })
         .unwrap_or_default()
 }
+
+#[test]
+fn profile_skill_switch_replays_the_same_frames_as_full_reconciliation() {
+    let size = Size::new(320, 840);
+    let mut allocations = [Box::new(Storage::new()), Box::new(Storage::new())];
+    let [candidate, reference] = &mut allocations;
+    let new = |storage| {
+        AppSession::<WidgetsApp>::new(storage, Model::new(size), fonts(), size, InstantMs(0), true)
+            .unwrap()
+    };
+    let mut routed = new(candidate);
+    let mut full = new(reference);
+    let key = Key(68);
+    let node = routed.engine().active_tree().node_by_key(key).unwrap();
+    let r = node.visible_rect;
+    assert!(!r.is_empty());
+    let pos = Point::new(r.x + r.w as i32 / 2, r.y + r.h as i32 / 2);
+    let id = PointerId(1);
+    let mut local_changes = 0;
+    for (time, event) in [
+        (20, Some(RawInput::PointerDown { id, pos })),
+        (50, Some(RawInput::PointerUp { id, pos })),
+        (120, None),
+        (240, None),
+        (260, Some(RawInput::Activate)),
+        (500, None),
+        (520, Some(RawInput::Activate)),
+        (760, None),
+    ] {
+        let before = routed.engine().active_tree() as *const _;
+        let old_checked = routed
+            .engine()
+            .active_tree()
+            .node_by_key(key)
+            .unwrap()
+            .props
+            .checked();
+        full.engine_mut().try_with_model(|_| ()).unwrap();
+        routed.step(InstantMs(time), event, true).unwrap();
+        full.step(InstantMs(time), event, true).unwrap();
+        assert_eq!(
+            routed.screen().words(),
+            full.screen().words(),
+            "frame {time}"
+        );
+        assert_eq!(
+            routed.engine().active_commands().as_slice(),
+            full.engine().active_commands().as_slice(),
+            "commands at {time}"
+        );
+        let checked = routed
+            .engine()
+            .active_tree()
+            .node_by_key(key)
+            .unwrap()
+            .props
+            .checked();
+        if matches!(time, 50 | 260 | 520) {
+            assert_ne!(old_checked, checked, "input at {time} did not toggle");
+            local_changes += usize::from(before == routed.engine().active_tree() as *const _);
+        }
+    }
+    if liuli::core::capacity::MAX_ANIMATIONS == 0 {
+        assert!(local_changes > 0, "all switch changes rebuilt the page");
+    }
+}
+
 #[test]
 fn profile_experience_bubble_tracks_touch_leaving_the_card_and_disappears_on_cancel() {
     let size = Size::new(320, 240);

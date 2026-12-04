@@ -20,6 +20,7 @@ static REORDERED: [Product; 2] = [STOCK[1], STOCK[0]];
 struct Shelf;
 impl App for Shelf {
     type Model = u32;
+    type ViewState = ();
     type Msg = u32;
     fn on_action(_: &u32, _: UiAction) -> Option<u32> {
         None
@@ -29,18 +30,14 @@ impl App for Shelf {
         Change::View
     }
     fn view(width: &u32) -> impl Scene {
-        layout(Key(1), NodeProps::new(), move |ui| {
-            ui.column(
-                Key(2),
-                NodeProps::new().width(Length::Px(*width)),
-                |children| {
-                    product_rows(
-                        &mut ThemedUi::new(children, Theme::LIGHT),
-                        &STOCK,
-                        Presentation::default(),
-                    )
-                },
-            )
+        layout(Key(1), Props::new(), move |ui| {
+            ui.column(Key(2), Props::new().width(Length::Px(*width)), |children| {
+                product_rows(
+                    &mut ThemedUi::new(children, Theme::LIGHT),
+                    &STOCK,
+                    Presentation::default(),
+                )
+            })
         })
     }
 }

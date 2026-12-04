@@ -50,7 +50,20 @@ impl PackFormat {
 #[serde(deny_unknown_fields)]
 struct Project {
     budget: usize,
+    #[serde(default)]
     font: Vec<Spec>,
+    #[serde(default)]
+    atlas: Vec<AtlasSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AtlasSpec {
+    bitmap: PathBuf,
+    metrics: PathBuf,
+    charset: PathBuf,
+    output: PathBuf,
+    required_antialias_range: Option<[u32; 2]>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -678,11 +691,30 @@ fn rasterize(root: &Path, spec: &Spec, budget: usize) -> Result<Vec<u8>, String>
     Ok(out)
 }
 
+fn pack_atlas(root: &Path, spec: &AtlasSpec) -> Result<Vec<u8>, String> {
+    let atlas = crate::atlas::Atlas::load(&root.join(&spec.bitmap), &root.join(&spec.metrics))?;
+    let charset = root.join(&spec.charset);
+    let chars = fs::read_to_string(&charset).map_err(|e| format!("{}: {e}", charset.display()))?;
+    let present: BTreeSet<_> = atlas.glyphs.iter().map(|g| g.unicode).collect();
+    for ch in chars.lines().flat_map(str::chars) {
+        if !present.contains(&(ch as u32)) {
+            return Err(format!(
+                "{}: missing U+{:04X}",
+                spec.metrics.display(),
+                ch as u32
+            ));
+        }
+    }
+    let bytes = crate::pack::pack_lf4(&atlas)?;
+    crate::pack::verify_lf4_invariants(&bytes, &atlas, spec.required_antialias_range)?;
+    Ok(bytes)
+}
+
 pub fn run(path: &Path, verify: bool) -> Result<(), String> {
     let config = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let project: Project = toml::from_str(&config).map_err(|e| e.to_string())?;
-    if project.font.is_empty() {
-        return Err("at least one [[font]] required".into());
+    if project.font.is_empty() && project.atlas.is_empty() {
+        return Err("at least one [[font]] or [[atlas]] required".into());
     }
     let root = path.parent().unwrap_or(Path::new("."));
     let mut staged = Vec::new();
@@ -695,6 +727,17 @@ pub fn run(path: &Path, verify: bool) -> Result<(), String> {
         }
         let data = rasterize(root, spec, remaining)?;
         remaining -= data.len();
+        staged.push((dest, data));
+    }
+    for spec in &project.atlas {
+        let dest = root.join(&spec.output);
+        if !outputs.insert(dest.clone()) {
+            return Err(format!("duplicate output {}", dest.display()));
+        }
+        let data = pack_atlas(root, spec)?;
+        remaining = remaining
+            .checked_sub(data.len())
+            .ok_or_else(|| format!("{} exceeds project font budget", dest.display()))?;
         staged.push((dest, data));
     }
     for (dest, data) in staged {
@@ -1028,8 +1071,7 @@ mod tests {
         let tmp = std::env::temp_dir().join("liuli-fontpack-v2-test");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
-        let font_src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../apps/widget-demo/assets/example.ttf");
+        let font_src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fonts/example.ttf");
         let charset = tmp.join("charset.txt");
         fs::write(&charset, " .01Aa\n").unwrap();
 

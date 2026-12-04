@@ -9,7 +9,7 @@ use crate::pinyin_dict::{DEFAULT_PHRASES, DEFAULT_SYLLABLES, PackedDictEntry};
 /// The 204,108-byte LF4 asset is shared with the IME example and lives in flash.
 #[cfg(feature = "ime-zh-font")]
 pub const ZH_BODY16: Lf4Font<'static> =
-    match Lf4Font::from_bytes(include_bytes!("../examples/assets/ime_body16.lf4")) {
+    match Lf4Font::from_bytes(include_bytes!("../fonts/ime/ime_body16.lf4")) {
         Ok(font) => font,
         Err(_) => panic!("invalid bundled Chinese IME font"),
     };
@@ -261,6 +261,18 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
             }
             ImeEvent::None => false,
         }
+    }
+
+    /// Text presented by a text box, including the placeholder, preedit and password masking.
+    pub fn display_or<'a>(&'a self, placeholder: &'a str) -> impl core::fmt::Display + 'a {
+        core::fmt::from_fn(move |f| {
+            if self.is_empty() {
+                f.write_str(placeholder)
+            } else {
+                let mut scratch = [0; MAX_DISPLAY_BYTES];
+                f.write_str(self.format_display(&mut scratch).0)
+            }
+        })
     }
 
     /// Format display string (inserting active preedit at `cursor`) into `out`.
@@ -1701,6 +1713,13 @@ pub fn text_box_with_focus<const CAP: usize>(
         let (disp, _, _, _) = editor.format_display(&mut tmp);
         ui.text_dyn(disp)?
     };
+    ui.custom(key, text_box_props(theme).text(text_ref).checked(active))?;
+    ui.set_custom_rev(key, editor.revision())
+}
+
+/// Geometry, interaction and appearance of a single-line text box.
+/// A model-backed output can supply text, caret visibility and revision on this leaf.
+pub fn text_box_props(theme: &Theme) -> NodeProps {
     let h = u32::from(theme.density.control_height.max(16).max(
         if theme.font() == FontId::Display28 {
             crate::font_min_line_height(FontId::Display28).saturating_add(4)
@@ -1708,8 +1727,7 @@ pub fn text_box_with_focus<const CAP: usize>(
             0
         },
     ));
-    let props = NodeProps {
-        text: text_ref,
+    NodeProps {
         bg: Some(theme.surface),
         fg: theme.text,
         accent: theme.accent,
@@ -1723,14 +1741,11 @@ pub fn text_box_with_focus<const CAP: usize>(
         font: theme.font(),
         width: Length::Fill(1),
         height: Length::Px(h),
-        checked: active,
         monochrome: Some(theme.is_monochrome()),
         style_source: theme.source.declared(),
         parts: theme.parts.resolve(crate::WidgetClass::TEXT_INPUT),
         ..NodeProps::new().input(InputSpec::TRIGGER.with_pointer_capture(PointerCaptureMode::Free))
-    };
-    ui.custom(key, props)?;
-    ui.set_custom_rev(key, editor.revision())
+    }
 }
 
 /// Paint a `TextBox` (border, scrolled display text, preedit underline, and 2 px focus caret).

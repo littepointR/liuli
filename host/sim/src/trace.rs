@@ -310,6 +310,74 @@ pub fn replay_trace<A: App, F: FontProvider + TextMeasurer>(
     trace: &str,
 ) -> Result<(), String> {
     let (meta, ops) = parse_trace_with_meta(trace)?;
+    prepare_session(session, &meta)?;
+    for (i, (time, op)) in ops.into_iter().enumerate() {
+        apply_trace_op(session, time, op, true).map_err(|e| format!("trace op {}: {e}", i + 1))?;
+    }
+    Ok(())
+}
+
+/// Compare an incremental session with a separate session rebuilt from its model after
+/// each recorded input. The result reports active-tree reuse for each input in order.
+#[cfg(feature = "replay-reference")]
+pub fn compare_rebuilt_trace<A: App, F: FontProvider + TextMeasurer>(
+    live: &mut AppSession<'_, '_, A, F>,
+    reference: &mut AppSession<'_, '_, A, F>,
+    trace: &str,
+) -> Result<Vec<bool>, String> {
+    let previous = reference.engine_mut().set_full_rebuilds(true);
+    let result = compare_frames(live, reference, trace);
+    reference.engine_mut().set_full_rebuilds(previous);
+    result
+}
+
+#[cfg(feature = "replay-reference")]
+fn compare_frames<A: App, F: FontProvider + TextMeasurer>(
+    live: &mut AppSession<'_, '_, A, F>,
+    reference: &mut AppSession<'_, '_, A, F>,
+    trace: &str,
+) -> Result<Vec<bool>, String> {
+    let (meta, ops) = parse_trace_with_meta(trace)?;
+    prepare_session(live, &meta)?;
+    prepare_session(reference, &meta)?;
+    let mut reused = Vec::with_capacity(ops.len());
+    for (i, (time, op)) in ops.into_iter().enumerate() {
+        let before = core::ptr::from_ref(live.engine().active_tree());
+        let at = |e: String| format!("trace op {} at {} ms: {e}", i + 1, time.0);
+        apply_trace_op(live, time, op.clone(), true).map_err(at)?;
+        apply_trace_op(reference, time, op, true).map_err(at)?;
+        reference
+            .engine_mut()
+            .commit_view(time)
+            .map_err(|e| at(format!("full view: {e:?}")))?;
+        reference
+            .engine_mut()
+            .invalidate_screen()
+            .map_err(|e| at(format!("invalidate: {e:?}")))?;
+        reference.present_and_record(time, true).map_err(at)?;
+        if (live.screen().width(), live.screen().height())
+            != (reference.screen().width(), reference.screen().height())
+        {
+            return Err(at("screen dimensions differ".into()));
+        }
+        if let Some(offset) = live
+            .screen()
+            .words()
+            .iter()
+            .zip(reference.screen().words())
+            .position(|(a, b)| a != b)
+        {
+            return Err(at(format!("full redraw differs at pixel {offset}")));
+        }
+        reused.push(core::ptr::eq(before, live.engine().active_tree()));
+    }
+    Ok(reused)
+}
+
+fn prepare_session<A: App, F: FontProvider + TextMeasurer>(
+    session: &mut AppSession<'_, '_, A, F>,
+    meta: &liuli::core::trace::TraceMeta,
+) -> Result<(), String> {
     if let Some(profile) = meta.profile {
         session
             .engine_mut()
@@ -321,38 +389,44 @@ pub fn replay_trace<A: App, F: FontProvider + TextMeasurer>(
             session.resize(InstantMs(0), sz.width, sz.height, true)?;
         }
     }
-    for (i, (time, op)) in ops.into_iter().enumerate() {
-        let res = match op {
-            TraceOp::CompositionPress {
+    Ok(())
+}
+
+/// Apply one decoded input, optionally comparing the result with a full redraw.
+pub fn apply_trace_op<'a, A: App, F: FontProvider + TextMeasurer>(
+    session: &'a mut AppSession<'_, '_, A, F>,
+    time: InstantMs,
+    op: TraceOp,
+    verify: bool,
+) -> Result<&'a crate::session::FrameSnapshot, String> {
+    match op {
+        TraceOp::CompositionPress {
+            id,
+            pos,
+            cancel_first,
+        } => session
+            .composition_press(
+                time,
                 id,
                 pos,
-                cancel_first,
-            } => session
-                .composition_press(
-                    time,
-                    id,
-                    pos,
-                    CompositionRoute::Recorded { cancel_first },
-                    true,
-                    None,
-                )
-                .map_err(|error| error.message),
-            TraceOp::Tick | TraceOp::Shot(_) => session.step(time, None, true),
-            TraceOp::Input(input) => session.step(time, Some(input), true),
-            TraceOp::Text(text) => session.text(time, text.as_text_input(), true),
-            TraceOp::FocusedPressed(pressed) => session.set_focused_pressed(time, pressed, true),
-            TraceOp::Resize { width, height } => session.resize(time, width, height, true),
-            TraceOp::Profile(p) => {
-                session
-                    .engine_mut()
-                    .try_set_input_profile(p, time)
-                    .map_err(|e| format!("trace op {} input profile: {e:?}", i + 1))?;
-                session.step(time, None, true)
-            }
-        };
-        res.map_err(|e| format!("trace op {}: {e}", i + 1))?;
+                CompositionRoute::Recorded { cancel_first },
+                verify,
+                None,
+            )
+            .map_err(|error| error.message),
+        TraceOp::Tick | TraceOp::Shot(_) => session.step(time, None, verify),
+        TraceOp::Input(input) => session.step(time, Some(input), verify),
+        TraceOp::Text(text) => session.text(time, text.as_text_input(), verify),
+        TraceOp::FocusedPressed(pressed) => session.set_focused_pressed(time, pressed, verify),
+        TraceOp::Resize { width, height } => session.resize(time, width, height, verify),
+        TraceOp::Profile(p) => {
+            session
+                .engine_mut()
+                .try_set_input_profile(p, time)
+                .map_err(|e| format!("input profile: {e:?}"))?;
+            session.step(time, None, verify)
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -379,22 +453,6 @@ mod tests {
             assert!(
                 matches!(ops.as_slice(), [(InstantMs(42), TraceOp::Profile(p))] if *p == tuned)
             );
-        }
-        #[cfg(feature = "demos")]
-        {
-            use crate::sim::{SimScenario, SimSession};
-            let mut storage = Box::new(Storage::new());
-            let SimSession::Settings(mut session) =
-                SimSession::new(SimScenario::Settings, &mut storage, InstantMs(0), true).unwrap()
-            else {
-                unreachable!()
-            };
-            let mut trace = Trace::with_metadata(session.engine().screen().size(), custom_bits);
-            replay_trace(&mut session, trace.as_str()).unwrap();
-            assert_eq!(session.engine().input_profile(), custom_bits);
-            trace.record_profile(InstantMs(42), tuned);
-            replay_trace(&mut session, trace.as_str()).unwrap();
-            assert_eq!(session.engine().input_profile(), tuned);
         }
         for invalid in ["35:1:2", "35:x:10:20", "35:0:10:20:30"] {
             assert!(liuli::core::trace::parse_profile_token(invalid).is_err());

@@ -16,6 +16,7 @@ pub mod ime;
 pub mod inputs;
 #[cfg(feature = "menu")]
 pub mod menu;
+pub mod value;
 #[cfg(feature = "menu")]
 pub use menu::{Menu, MenuController, MenuItem, MenuOutcome, MenuPresentation, MenuState};
 #[cfg(feature = "interactive-overlays")]
@@ -62,6 +63,8 @@ pub use controls::{
     arc_knob, arc_knob_from_pointer, badge_button, paint_arc_knob, paint_ticked_slider,
     ticked_slider,
 };
+#[cfg(feature = "output-routing")]
+pub use data::SelectableTable;
 pub use data::{
     AnimatedSeries, ChartSeries, GaugeSpec, RichTextLinkPress, RichTextOptions, TableColumn,
     TextSpan, data_table, data_table_row_action, gauge, hit_test_rich_text, measure_rich_text,
@@ -119,9 +122,9 @@ pub use style::{ButtonVariant, Compositor, Elevation, Material, ResolvedSurface,
 pub use theme::{Style, Theme, ThemePreset, font_min_line_height};
 pub use tokens::{
     ColorMode, ColorScheme, ComponentParts, Density, EffectTier, EffectsConfig, ElevationLevel,
-    ElevationScale, GlassStyle, InteractionStyle, MONO_SPRING_CURVE, Motion, PartRule, Shape,
-    Typography, U545_BOUNCY_CURVE, U545_BOUNCY_POINTS, U545_DEFAULT_CURVE, U545_DEFAULT_POINTS,
-    ViewportClass, WidgetClass, contrast_ratio_x10, rgb8,
+    ElevationScale, GlassStyle, InteractionStyle, MONO_BOUNCY_CURVE, MONO_BOUNCY_POINTS,
+    MONO_DEFAULT_CURVE, MONO_DEFAULT_POINTS, MONO_SPRING_CURVE, Motion, PartRule, Shape,
+    Typography, ViewportClass, WidgetClass, contrast_ratio_x10, rgb8,
 };
 pub use transition::{
     OverlayPresence, OverlaySlot, PageTransition, ToastController, TransitionFrame, TransitionKind,
@@ -316,11 +319,11 @@ fn virtual_window(
             width: Length::Px(1),
             ..NodeProps::new()
         };
-        list.label(keys[1], spacer(first * h))?;
+        list.leaf(keys[1], NodeKind::Label, spacer(first * h))?;
         for index in first..end {
             row(list, index)?;
         }
-        list.label(keys[2], spacer((count - end) * h))
+        list.leaf(keys[2], NodeKind::Label, spacer((count - end) * h))
     })
 }
 
@@ -440,6 +443,19 @@ struct VirtualComponent<const RECORDS: u32, const HEIGHT: u16, const VIEWPORT: u
     policy: ScrollPolicy,
     row: F,
 }
+impl<const RECORDS: u32, const HEIGHT: u16, const VIEWPORT: u16, F>
+    VirtualComponent<RECORDS, HEIGHT, VIEWPORT, F>
+{
+    const ROWS: usize = {
+        assert!(HEIGHT > 0);
+        let visible = (VIEWPORT as usize + HEIGHT as usize - 1).div_ceil(HEIGHT as usize) + 2;
+        if visible < RECORDS as usize {
+            visible
+        } else {
+            RECORDS as usize
+        }
+    };
+}
 impl<const RECORDS: u32, const HEIGHT: u16, const VIEWPORT: u16>
     VirtualRows<RECORDS, HEIGHT, VIEWPORT>
 {
@@ -467,30 +483,20 @@ where
     F: FnMut(u32) -> C,
     C: liuli::component::Component,
 {
-    const DEMAND: liuli::component::Demand = {
-        assert!(HEIGHT > 0);
-        // Worst sub-row alignment plus one overscan row on either side.
-        let visible = (VIEWPORT as usize + HEIGHT as usize - 1).div_ceil(HEIGHT as usize) + 2;
-        let rows = if visible < RECORDS as usize {
-            visible
-        } else {
-            RECORDS as usize
-        };
-        liuli::component::Demand::LEAF
+    const DEMAND: liuli::component::Demand = liuli::component::Demand::LEAF
+        .repeated(2)
+        .siblings(C::DEMAND.repeated(Self::ROWS))
+        .enclosed();
+    const AUX_DEMAND: liuli::component::AuxDemand = C::AUX_DEMAND.repeated(Self::ROWS);
+    const DEMAND_USES_VIEWPORT: bool = C::DEMAND_USES_VIEWPORT;
+    fn demand_for_viewport(viewport: Size) -> liuli::component::FullDemand {
+        let mut full = C::demand_for_viewport(viewport).repeated(Self::ROWS);
+        full.tree = liuli::component::Demand::LEAF
             .repeated(2)
-            .siblings(C::DEMAND.repeated(rows))
-            .enclosed()
-    };
-    const AUX_DEMAND: liuli::component::AuxDemand = {
-        assert!(HEIGHT > 0);
-        let visible = (VIEWPORT as usize + HEIGHT as usize - 1).div_ceil(HEIGHT as usize) + 2;
-        let rows = if visible < RECORDS as usize {
-            visible
-        } else {
-            RECORDS as usize
-        };
-        C::AUX_DEMAND.repeated(rows)
-    };
+            .siblings(full.tree)
+            .enclosed();
+        full
+    }
     fn render(mut self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         if self.count > RECORDS || self.viewport > VIEWPORT {
             return Err(ui.business_limit(self.keys[0]));
@@ -504,7 +510,7 @@ where
             self.offset,
             self.viewport,
             self.policy,
-            |ui, index| (self.row)(index).render(ui),
+            |ui, index| ui.render_component((self.row)(index)),
         )
     }
 }
@@ -629,14 +635,11 @@ pub fn number_editor(
     ui: &mut Children<'_, '_>,
     key: Key,
     range: core::ops::RangeInclusive<i16>,
-    value: i16,
+    value: impl value::WidgetValue<i16>,
     step: i16,
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
-    liuli::component::Component::render(
-        numeric_control(key, range, value, step, theme.borrow()),
-        ui,
-    )
+    value.mount(ui, key, numeric_props(range, step, theme.borrow())?)
 }
 pub fn numeric_control(
     key: Key,
@@ -646,18 +649,29 @@ pub fn numeric_control(
     theme: &Theme,
 ) -> impl liuli::component::Component {
     liuli::component::text_leaf(key, NodeKind::Slider, move |_| {
-        let (min, max) = range.into_inner();
-        if min > max || step <= 0 {
-            return Err(BuildError::InvalidRange);
-        }
-        Ok(NodeProps {
-            min,
-            max,
-            step,
-            ..theme.slider(value.clamp(min, max))
-        })
+        let mut props = numeric_props(range, step, theme)?;
+        props.value = value.clamp(props.min, props.max);
+        Ok(props)
     })
 }
+
+fn numeric_props(
+    range: core::ops::RangeInclusive<i16>,
+    step: i16,
+    theme: &Theme,
+) -> Result<NodeProps, BuildError> {
+    let (min, max) = range.into_inner();
+    if min > max || step <= 0 {
+        return Err(BuildError::InvalidRange);
+    }
+    Ok(NodeProps {
+        min,
+        max,
+        step,
+        ..theme.slider(min)
+    })
+}
+
 /// A mutually exclusive set of buttons. Each action uses the caller's stable key.
 pub fn selector(
     ui: &mut Children<'_, '_>,
@@ -669,11 +683,7 @@ pub fn selector(
     let theme = theme.borrow();
     ui.column(
         key,
-        NodeProps {
-            width: Length::Fill(1),
-            gap: theme.spacing(),
-            ..NodeProps::new()
-        },
+        Props::new().width(Length::Fill(1)).gap(theme.spacing()),
         |choices| choice_buttons(choices, items, selected, theme),
     )
 }
@@ -686,12 +696,13 @@ fn choice_buttons(
     for &(key, text) in items {
         let chosen = key == selected;
         let base = if chosen {
-            theme.primary_button()
+            NodeProps::from(theme.primary_button())
         } else {
             theme.control()
         };
-        ui.button(
+        ui.leaf(
             key,
+            NodeKind::Button,
             NodeProps {
                 text,
                 checked: chosen,
@@ -888,20 +899,11 @@ fn emit_dialog_button(
     fill_row: bool,
     theme: &Theme,
 ) -> Result<(), BuildError> {
-    let base = theme.button(variant);
-    let width = if fill_row {
-        Length::Fill(1)
-    } else {
-        base.width
-    };
-    container.button(
-        key,
-        NodeProps {
-            text,
-            width,
-            ..base
-        },
-    )
+    let mut props = theme.button(variant);
+    if fill_row {
+        props = props.width(Length::Fill(1));
+    }
+    container.button(key, props.text(text))
 }
 
 #[inline(never)]
@@ -986,10 +988,11 @@ fn emit_dialog_panel_content(
         },
     );
     let panel_effect = panel.effect;
-    modal.column(keys.panel, panel.props, |actions| {
+    modal.container(keys.panel, NodeKind::Column, panel.props, |actions| {
         if let Some(title) = spec.title {
-            actions.label(
+            actions.leaf(
                 keys.title,
+                NodeKind::Label,
                 NodeProps {
                     text: title,
                     width: Length::Fill(1),
@@ -999,8 +1002,9 @@ fn emit_dialog_panel_content(
             )?;
         }
         if let Some(body) = spec.body {
-            actions.label(
+            actions.leaf(
                 keys.body,
+                NodeKind::Label,
                 NodeProps {
                     text: body,
                     width: Length::Fill(1),
@@ -1132,8 +1136,9 @@ pub fn toast(
     theme: impl core::borrow::Borrow<Theme>,
 ) -> Result<(), BuildError> {
     let theme = theme.borrow();
-    ui.label(
+    ui.leaf(
         key,
+        NodeKind::Label,
         NodeProps {
             text,
             width: Length::Fill(1),
@@ -1174,7 +1179,7 @@ mod tests {
         let mut draft = liuli::core::view::DraftTree::new();
         let mut pools = liuli::core::node::ScenePools::new();
         let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-        vb.root(Key(1), NodeProps::new(), |root| {
+        vb.root(Key(1), Props::new(), |root| {
             let mut ui = ThemedUi::new(root, Theme::DARK);
             ui.slider(Key(2), 40)?;
             let custom_parts = ComponentParts::DEFAULT
@@ -1276,6 +1281,7 @@ mod tests {
 
     impl App for ControlsDemoApp {
         type Model = ControlsDemoModel;
+        type ViewState = ();
         type Msg = ControlsDemoMsg;
 
         fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -1294,23 +1300,17 @@ mod tests {
             let theme = Theme::DARK;
             layout(
                 Key(1),
-                NodeProps {
-                    bg: Some(theme.background),
-                    width: Length::Fill(1),
-                    height: Length::Fill(1),
-                    padding: EdgeInsets::all(8),
-                    gap: 8,
-                    ..NodeProps::new()
-                },
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(theme.background)
+                    .padding(EdgeInsets::all(8)),
                 move |ui| {
                     ui.column(
                         Key(2),
-                        NodeProps {
-                            width: Length::Fill(1),
-                            height: Length::Content,
-                            gap: 8,
-                            ..NodeProps::new()
-                        },
+                        Props::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Content)
+                            .gap(8),
                         |col| {
                             arc_knob(
                                 col,
@@ -1514,6 +1514,7 @@ mod tests {
         struct ImeTestApp;
         impl App for ImeTestApp {
             type Model = ImeTestModel;
+            type ViewState = ();
             type Msg = ImeTestMsg;
 
             fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -1563,22 +1564,17 @@ mod tests {
                 let theme = Theme::DARK;
                 layout(
                     Key(1),
-                    NodeProps {
-                        bg: Some(theme.background),
-                        width: Length::Fill(1),
-                        height: Length::Fill(1),
-                        padding: EdgeInsets::all(6),
-                        ..NodeProps::new()
-                    },
+                    Props::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .bg(theme.background)
+                        .padding(EdgeInsets::all(6)),
                     move |ui| {
                         ui.column(
                             Key(2),
-                            NodeProps {
-                                width: Length::Fill(1),
-                                height: Length::Fill(1),
-                                gap: 6,
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .width(Length::Fill(1))
+                                .height(Length::Fill(1))
+                                .gap(6),
                             |col| {
                                 text_box(col, Key(10), &model.editor, "Input...", theme)?;
                                 soft_keyboard(col, Key(20), &model.ime, 136, theme)
@@ -2031,7 +2027,7 @@ mod tests {
             .with_rounded_focus(true)
             .with_motion(Motion::SNAPPY);
         let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-        vb.root(Key(1), NodeProps::new(), |root| {
+        vb.root(Key(1), Props::new(), |root| {
             let mut ui = ThemedUi::new(root, theme);
             ui.card(Key(2), SurfaceSpec::RAISED, |card| {
                 card.button(Key(3), "Save", IconKind::Check, ButtonVariant::Primary)?;
@@ -2112,66 +2108,62 @@ mod tests {
         let mut draft = liuli::core::view::DraftTree::new();
         let mut tree = liuli::core::node::RetainedTree::new();
         let mut vb = ViewBuilder::new(&mut draft, &mut tree.pools);
-        vb.root(
-            Key(1),
-            NodeProps::new().bg(Theme::DARK.background).gap(4),
-            |root| {
-                let mut ui = ThemedUi::new(root, Theme::DARK);
-                ui.checkbox(Key(2), TextRef::Static("Enable"), true)?;
-                ui.radio(Key(3), TextRef::Static("Mode A"), true)?;
-                ui.roller(
-                    Key(4),
-                    Length::Px(120),
-                    60,
-                    RollerState::new(&["One", "Two", "Three"], roller.selected, roller.wrap),
-                )?;
-                ui.gauge(
-                    Key(5),
-                    GaugeSpec {
-                        min: 0,
-                        max: 100,
-                        value: 65,
-                        ticks: 5,
-                        diameter: 72,
-                        label: TextRef::Static("65%"),
-                    },
-                )?;
-                ui.spinner(Key(6), 32, InstantMs(250))?;
-                ui.rich_text(Key(7), Length::Px(120), 32)?;
-                ui.multi_line_editor(Key(8), Length::Px(140), 48, &ml)?;
-                ui.data_table(
-                    200,
-                    &[
-                        TableColumn::new("Col A", Length::Px(60), TextAlign::Start),
-                        TableColumn::new("Col B", Length::Px(60), TextAlign::End),
-                    ],
-                    &[&["10", "20"], &["30", "40"]],
-                    Some(1),
-                    24,
-                )?;
-                ui.dropdown(
-                    [Key(500), Key(501), Key(502)],
-                    510,
-                    &["Alpha", "Beta"],
-                    DropdownState {
-                        open: true,
-                        selected: 1,
-                    },
-                )?;
-                ui.custom(
-                    Key(400),
-                    NodeProps::new()
-                        .size(Length::Px(120), Length::Px(60))
-                        .bg(Theme::DARK.surface),
-                )?;
-                ui.custom(
-                    Key(401),
-                    NodeProps::new()
-                        .size(Length::Px(120), Length::Px(60))
-                        .bg(Theme::DARK.surface),
-                )
-            },
-        )
+        vb.root(Key(1), Props::new().bg(Theme::DARK.background), |root| {
+            let mut ui = ThemedUi::new(root, Theme::DARK);
+            ui.checkbox(Key(2), TextRef::Static("Enable"), true)?;
+            ui.radio(Key(3), TextRef::Static("Mode A"), true)?;
+            ui.roller(
+                Key(4),
+                Length::Px(120),
+                60,
+                RollerState::new(&["One", "Two", "Three"], roller.selected, roller.wrap),
+            )?;
+            ui.gauge(
+                Key(5),
+                GaugeSpec {
+                    min: 0,
+                    max: 100,
+                    value: 65,
+                    ticks: 5,
+                    diameter: 72,
+                    label: TextRef::Static("65%"),
+                },
+            )?;
+            ui.spinner(Key(6), 32, InstantMs(250))?;
+            ui.rich_text(Key(7), Length::Px(120), 32)?;
+            ui.multi_line_editor(Key(8), Length::Px(140), 48, &ml)?;
+            ui.data_table(
+                200,
+                &[
+                    TableColumn::new("Col A", Length::Px(60), TextAlign::Start),
+                    TableColumn::new("Col B", Length::Px(60), TextAlign::End),
+                ],
+                &[&["10", "20"], &["30", "40"]],
+                Some(1),
+                24,
+            )?;
+            ui.dropdown(
+                [Key(500), Key(501), Key(502)],
+                510,
+                &["Alpha", "Beta"],
+                DropdownState {
+                    open: true,
+                    selected: 1,
+                },
+            )?;
+            ui.custom(
+                Key(400),
+                NodeProps::new()
+                    .size(Length::Px(120), Length::Px(60))
+                    .bg(Theme::DARK.surface),
+            )?;
+            ui.custom(
+                Key(401),
+                NodeProps::new()
+                    .size(Length::Px(120), Length::Px(60))
+                    .bg(Theme::DARK.surface),
+            )
+        })
         .unwrap();
         vb.finish().unwrap();
 
@@ -2346,6 +2338,7 @@ mod tests {
         struct ValueAnimApp;
         impl App for ValueAnimApp {
             type Model = ValueAnimModel;
+            type ViewState = ();
             type Msg = ();
             fn on_action(_: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
                 (ev.key == Key(9) && ev.kind == ActionKind::Activate).then_some(())
@@ -2360,13 +2353,13 @@ mod tests {
                 let sel = m.sel;
                 layout(
                     Key(1),
-                    NodeProps::new()
+                    Props::new()
                         .bg(Theme::DARK.background)
                         .size(Length::Fill(1), Length::Fill(1)),
                     move |root| {
                         root.column(
                             Key(10),
-                            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                            Props::new().size(Length::Fill(1), Length::Fill(1)),
                             |col| {
                                 col.button(
                                     Key(9),
@@ -2395,8 +2388,9 @@ mod tests {
                                     TextRef::Static("K"),
                                     Theme::DARK,
                                 )?;
-                                col.slider(
+                                col.leaf(
                                     Key(4),
+                                    NodeKind::Slider,
                                     NodeProps {
                                         paint_mode: PaintMode::Override,
                                         ..Theme::DARK.slider(v)
@@ -2536,6 +2530,7 @@ mod tests {
         struct ConfirmPresenceApp;
         impl App for ConfirmPresenceApp {
             type Model = ConfirmPresenceModel;
+            type ViewState = ();
             type Msg = Msg;
 
             fn on_action(_: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
@@ -2577,17 +2572,14 @@ mod tests {
             fn view(m: &Self::Model) -> impl Scene {
                 layout(
                     Key(1),
-                    NodeProps::new()
+                    Props::new()
                         .bg(Theme::DARK.background)
                         .size(Length::Fill(1), Length::Fill(1))
-                        .padding(EdgeInsets::all(12))
-                        .gap(8),
+                        .padding(EdgeInsets::all(12)),
                     move |root| {
                         root.column(
                             Key(5),
-                            NodeProps::new()
-                                .size(Length::Fill(1), Length::Content)
-                                .gap(8),
+                            Props::new().size(Length::Fill(1), Length::Content).gap(8),
                             |col| {
                                 col.button(
                                     Key(2),

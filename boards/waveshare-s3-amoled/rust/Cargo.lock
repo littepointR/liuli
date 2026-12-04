@@ -198,7 +198,16 @@ dependencies = [
  "liuli-alarms",
  "liuli-core",
  "liuli-lvgl-widgets",
+ "liuli-sim",
  "liuli-widget-demo",
+]
+
+[[package]]
+name = "liuli-sim"
+version = "1.0.0"
+dependencies = [
+ "embedded-graphics",
+ "liuli",
 ]
 
 [[package]]

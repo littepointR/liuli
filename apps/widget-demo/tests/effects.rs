@@ -5,6 +5,7 @@ use liuli_sim::session::AppSession;
 struct MovingCard;
 impl App for MovingCard {
     type Model = Option<u32>;
+    type ViewState = ();
     type Msg = Option<u32>;
     fn update(model: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
         *model = msg;
@@ -14,36 +15,24 @@ impl App for MovingCard {
         None
     }
     fn view(y: &Self::Model) -> impl Scene {
-        let full = NodeProps {
-            width: Length::Fill(1),
-            height: Length::Fill(1),
-            ..NodeProps::new()
-        };
+        let full = Props::new().size(Length::Fill(1), Length::Fill(1));
         layout(
             Key(0),
-            NodeProps {
-                bg: Some(Rgb565::new(31, 63, 31)),
-                ..full
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(Rgb565::new(31, 63, 31)),
             move |root| {
                 root.column(Key(1), full, |ui| {
                     if let Some(y) = *y {
-                        ui.label(
-                            Key(2),
-                            NodeProps {
-                                height: Length::Px(y),
-                                ..NodeProps::new()
-                            },
-                        )?;
+                        ui.label(Key(2), Props::new().height(Length::Px(y)))?;
                         ui.button(
                             Key(3),
-                            NodeProps {
-                                width: Length::Px(20),
-                                height: Length::Px(12),
-                                bg: Some(Rgb565::new(1, 4, 7)),
-                                clickable: true,
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .input(InputSpec::READ_ONLY)
+                                .width(Length::Px(20))
+                                .height(Length::Px(12))
+                                .clickable(true)
+                                .bg(Rgb565::new(1, 4, 7)),
                         )?;
                         ui.decorate(
                             Key(3),
@@ -74,6 +63,7 @@ fn changing_focus_geometry_repaints_the_old_and_new_outline() {
     struct FocusButton;
     impl App for FocusButton {
         type Model = (FocusRingStyle, u8);
+        type ViewState = ();
         type Msg = Self::Model;
         fn update(model: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
             *model = msg;
@@ -82,19 +72,15 @@ fn changing_focus_geometry_repaints_the_old_and_new_outline() {
         fn view(&(ring, radius): &Self::Model) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new().padding(EdgeInsets::all(8)),
+                Props::new().padding(EdgeInsets::all(8)),
                 move |ui| {
                     ui.button(
                         Key(2),
-                        NodeProps {
-                            focus_ring: ring,
-                            focusable: true,
-                            width: Length::Px(32),
-                            height: Length::Px(20),
-                            radius,
-                            focus_color: Rgb565::new(31, 63, 31),
-                            ..NodeProps::new()
-                        },
+                        Props::new()
+                            .size(Length::Px(32), Length::Px(20))
+                            .radius(radius)
+                            .focus_ring(Rgb565::new(31, 63, 31), ring)
+                            .clickable(false),
                     )
                 },
             )
@@ -176,7 +162,7 @@ fn h743_scrolls_glass_card_out_and_back_without_changing_its_pixels() {
     let mut copied = 0u64;
     let mut by_position = std::collections::BTreeMap::<i32, Vec<u16>>::new();
     let mut heights = Vec::new();
-    for event in include_str!("fixtures/h743-depth-scroll.trace")
+    for event in include_str!("../replays/landscape-depth-scroll.trace")
         .lines()
         .skip(1)
     {
@@ -297,6 +283,7 @@ fn glass_tint_only_and_press_depth_off_and_rounded_focus_match_reference() {
     }
     impl App for ConfigurableSurface {
         type Model = Cfg;
+        type ViewState = ();
         type Msg = Cfg;
         fn update(m: &mut Cfg, msg: Cfg, _: InstantMs) -> Change {
             *m = msg;
@@ -313,34 +300,30 @@ fn glass_tint_only_and_press_depth_off_and_rounded_focus_match_reference() {
             };
             layout(
                 Key(1),
-                NodeProps {
-                    bg: Some(Rgb565::new(28, 58, 30)),
-                    ..full
-                },
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(Rgb565::new(28, 58, 30)),
                 move |root| {
                     root.stack(Key(2), full, |stack| {
                         stack.button(
                             Key(3),
-                            NodeProps {
-                                width: Length::Px(120),
-                                height: Length::Px(60),
-                                bg: Some(Rgb565::new(2, 20, 28)),
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .input(InputSpec::READ_ONLY)
+                                .width(Length::Px(120))
+                                .height(Length::Px(60))
+                                .bg(Rgb565::new(2, 20, 28)),
                         )?;
                         stack.column(
                             Key(4),
-                            NodeProps {
-                                width: Length::Px(100),
-                                height: Length::Px(48),
-                                radius: 10,
-                                border_color: Some(Rgb565::new(31, 63, 31)),
-                                border_width: 1,
-                                ..NodeProps::new()
-                            },
+                            Props::new()
+                                .width(Length::Px(100))
+                                .height(Length::Px(48))
+                                .radius(10)
+                                .border(Rgb565::new(31, 63, 31), 1),
                             |card| {
-                                card.button(
+                                card.leaf(
                                     Key(5),
+                                    NodeKind::Button,
                                     NodeProps {
                                         width: Length::Px(80),
                                         height: Length::Px(32),
@@ -591,6 +574,7 @@ fn rounded_glass_and_outline_button_have_no_square_or_black_corners() {
     struct GlassAndOutline;
     impl App for GlassAndOutline {
         type Model = ();
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut (), _: (), _: InstantMs) -> Change {
             Change::Unchanged
@@ -600,17 +584,12 @@ fn rounded_glass_and_outline_button_have_no_square_or_black_corners() {
         }
         fn view(_: &()) -> impl Scene {
             let t = Theme::DARK;
-            let full = NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                ..NodeProps::new()
-            };
+            let full = Props::new().size(Length::Fill(1), Length::Fill(1));
             layout(
                 Key(0),
-                NodeProps {
-                    bg: Some(t.background),
-                    ..full
-                },
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .bg(t.background),
                 move |root| {
                     let mut tui = ThemedUi::new(root, t.with_rounded_focus(true));
                     tui.column(Key(10), full, |col| {
@@ -625,21 +604,18 @@ fn rounded_glass_and_outline_button_have_no_square_or_black_corners() {
                                 // Bright blue backdrop behind the glass card
                                 stack.raw().button(
                                     Key(2),
-                                    NodeProps {
-                                        width: Length::Fill(1),
-                                        height: Length::Fill(1),
-                                        bg: Some(Rgb565::new(8, 36, 30)),
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .input(InputSpec::READ_ONLY)
+                                        .width(Length::Fill(1))
+                                        .height(Length::Fill(1))
+                                        .bg(Rgb565::new(8, 36, 30)),
                                 )?;
                                 stack.column(
                                     Key(3),
-                                    NodeProps {
-                                        padding: EdgeInsets::all(18),
-                                        width: Length::Fill(1),
-                                        height: Length::Fill(1),
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .padding(EdgeInsets::all(18))
+                                        .width(Length::Fill(1))
+                                        .height(Length::Fill(1)),
                                     |inset| {
                                         inset.card(
                                             Key(4),

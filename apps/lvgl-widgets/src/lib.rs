@@ -54,7 +54,8 @@ pub struct Model {
     editing: Option<Key>,
     return_to_editor: Option<Key>,
     pub experience: i16,
-    skills: [bool; 2],
+    team_player: bool,
+    hard_working: bool,
     gender: DropdownState,
     notices: [bool; 6],
     palette: usize,
@@ -65,7 +66,8 @@ pub struct Model {
     chart_sizes: [Size; 2],
     caption_height: u32,
     tick: u32,
-    chart_rev: u32,
+    revenue_rev: u32,
+    visitors_rev: u32,
 }
 impl Model {
     pub fn new(size: Size) -> Self {
@@ -105,7 +107,8 @@ impl Model {
             editing: None,
             return_to_editor: None,
             experience: 42,
-            skills: [true, false],
+            team_player: true,
+            hard_working: false,
             gender: DropdownState::new(2),
             notices: [false, false, true, false, true, false],
             palette: 0,
@@ -116,7 +119,8 @@ impl Model {
             chart_sizes: [Size::zero(); 2],
             caption_height: 0,
             tick: 0,
-            chart_rev: 0,
+            revenue_rev: 0,
+            visitors_rev: 0,
         }
     }
     pub fn start_slideshow(&mut self, now: InstantMs) {
@@ -156,6 +160,18 @@ impl Model {
             &mut self.password
         }
     }
+    fn field_change(&self, key: Key) -> Change {
+        #[cfg(feature = "international")]
+        if key == PROFILE_NAME && self.international.is_some() {
+            return Change::Sources(ProfileInputs::Name.source().mask() | SHAPED_REV.mask());
+        }
+        Change::Sources(if key == PROFILE_NAME {
+            ProfileInputs::Name.source().mask()
+        } else {
+            ProfileInputs::Password.source().mask()
+        })
+    }
+
     fn cancel_editor(&mut self, key: Key) -> bool {
         #[cfg(feature = "international")]
         if key == PROFILE_NAME
@@ -228,7 +244,7 @@ impl Model {
         self.return_to_editor = None;
         true
     }
-    fn chart_input(&mut self, key: Key, event: Message) -> bool {
+    fn chart_input(&mut self, key: Key, event: Message) -> Change {
         let accent = self.theme().accent;
         let index = usize::from(key == VISITORS);
         let nav = if index == 0 {
@@ -259,14 +275,73 @@ impl Model {
                 _ => false,
             }
         });
-        if changed {
-            self.chart_rev = self.chart_rev.wrapping_add(1);
+        if !changed {
+            return Change::Unchanged;
         }
-        changed
+        if key == REVENUE {
+            ProfileInputs::Revenue.set(self, self.revenue_rev.wrapping_add(1))
+        } else {
+            ProfileInputs::Visitors.set(self, self.visitors_rev.wrapping_add(1))
+        }
     }
 }
 
 pub struct WidgetsApp;
+output_sources! {
+    struct ProfileInputs for Model {
+        TeamPlayer: bool => team_player,
+        HardWorking: bool => hard_working,
+        Experience: i16 => experience,
+        Revenue: u32 => revenue_rev,
+        Visitors: u32 => visitors_rev,
+        Clock: u32 => tick,
+        Presentation: [Presentation] => presentation,
+        Name: [ImeController<48>] => name,
+        Password: [ImeController<48>] => password,
+        Birthday: [DateField] => birthday,
+    }
+}
+const fn notice_source(index: usize) -> Source<bool> {
+    Source::new(ProfileInputs::END + index as u8)
+}
+#[cfg(feature = "international")]
+const SHAPED_REV: Source<u16> = Source::new(ProfileInputs::END + 6);
+const BIRTH_PERIOD: Source<DateField> = Source::new(ProfileInputs::END + 7);
+fn birthday_month(model: &Model) -> Option<(u16, u8)> {
+    model
+        .birthday
+        .open_calendar()
+        .map(|state| (state.view_year, state.view_month))
+}
+fn birthday_change(model: &Model, previous: Option<(u16, u8)>) -> Change {
+    match (previous, birthday_month(model)) {
+        (Some(before), Some(after)) => Change::Sources(
+            ProfileInputs::Birthday.source().mask()
+                | if before != after {
+                    BIRTH_PERIOD.mask()
+                } else {
+                    0
+                },
+        ),
+        _ => Change::View,
+    }
+}
+fn read_output(m: &Model, source: Source) -> Option<SourceValue<'_>> {
+    #[cfg(feature = "international")]
+    if source.index() == SHAPED_REV.index() {
+        return m
+            .international
+            .as_ref()
+            .map(|state| SourceValue::scalar(state.name.revision_ref()));
+    }
+    if source.index() == BIRTH_PERIOD.index() {
+        return Some(SourceValue::borrowed(&m.birthday));
+    }
+    if let Some(i) = source.index().checked_sub(usize::from(ProfileInputs::END)) {
+        return m.notices.get(i).map(SourceValue::scalar);
+    }
+    ProfileInputs::read(m, source)
+}
 #[derive(Clone, Copy)]
 pub enum Message {
     Action(UiAction),
@@ -274,6 +349,7 @@ pub enum Message {
 }
 impl App for WidgetsApp {
     type Model = Model;
+    type ViewState = ();
     type Msg = Message;
     const ADAPTIVE_LAYOUT: bool = true;
     fn resolve_layout(m: &mut Model, ctx: &mut LayoutContext<'_>) -> bool {
@@ -326,8 +402,12 @@ impl App for WidgetsApp {
             },
         )
     }
-    fn view(m: &Model) -> impl Scene {
-        pages::view(m)
+    const OUTPUT_VIEW: Option<OutputView<Model, ()>> =
+        Some(OutputView::model(read_output, pages::view));
+    fn custom_view_sources(_model: &Self::Model, _: Key) -> u32 {
+        // Chart and dial readers subscribe on their own leaves. Editing and
+        // changes to page structure are committed through the full view.
+        0
     }
     fn page_id(m: &Model) -> u8 {
         m.page as u8
@@ -389,13 +469,13 @@ impl App for WidgetsApp {
                 && let Some(state) = &mut m.international
             {
                 return if state.input(input, &mut m.name.editor) {
-                    Change::View
+                    m.field_change(k)
                 } else {
                     Change::Unchanged
                 };
             }
             if m.editor(k).editor.apply(input) {
-                Change::View
+                m.field_change(k)
             } else {
                 Change::Unchanged
             }
@@ -413,22 +493,50 @@ impl App for WidgetsApp {
         let stopped = m.tour.take().is_some();
         let changed = match message {
             Message::Pointer(k, ev) if k == m.birthday.calendar_key() => {
-                m.birthday.on_pointer(k, ev)
+                let previous = birthday_month(m);
+                if m.birthday.on_pointer(k, ev) && !stopped {
+                    return birthday_change(m, previous);
+                }
+                stopped
             }
             Message::Pointer(k, ev) if matches!(k, PROFILE_NAME | PROFILE_PASSWORD) => {
                 let changed = m.field_pointer(k, ev);
-                (ev.phase == PointerPhase::Down && m.open_keyboard(k)) || changed
+                if ev.phase == PointerPhase::Down && m.open_keyboard(k) {
+                    true
+                } else if !stopped && changed {
+                    return m.field_change(k);
+                } else {
+                    changed
+                }
             }
             Message::Pointer(pages::KEYBOARD, _) if m.editing.is_some() => {
+                let key = m.editing.unwrap();
+                let rev = m.editor(key).ime.revision();
                 let (changed, done) = m.keyboard_input(message);
-                (done && m.finish_keyboard()) || changed
+                if done && m.finish_keyboard() {
+                    true
+                } else if !stopped && (changed || rev != m.editor(key).ime.revision()) {
+                    return m.field_change(key);
+                } else {
+                    changed
+                }
             }
-            Message::Pointer(k, _) if matches!(k, REVENUE | VISITORS) => m.chart_input(k, message),
+            Message::Pointer(k, _) if matches!(k, REVENUE | VISITORS) => {
+                let change = m.chart_input(k, message);
+                return if stopped { Change::View } else { change };
+            }
             Message::Pointer(_, _) => false,
             Message::Action(a) => {
-                if m.page == Page::Profile && m.birthday.on_action(a) != DateFieldEvent::Unhandled {
-                    m.close_keyboard();
-                    return Change::View;
+                if m.page == Page::Profile {
+                    let previous = birthday_month(m);
+                    if m.birthday.on_action(a) != DateFieldEvent::Unhandled {
+                        let closed = m.close_keyboard();
+                        return if stopped || closed {
+                            Change::View
+                        } else {
+                            birthday_change(m, previous)
+                        };
+                    }
                 }
                 if m.page == Page::Profile
                     && m.gender.on_action(a, Key(54), Key(55), 59, 3).0 == Change::View
@@ -456,22 +564,42 @@ impl App for WidgetsApp {
                     }
                     (pages::KEYBOARD, ActionKind::Dismiss) => m.finish_keyboard(),
                     (pages::KEYBOARD, _) if m.editing.is_some() => {
+                        let key = m.editing.unwrap();
+                        let rev = m.editor(key).ime.revision();
                         let (changed, done) = m.keyboard_input(message);
-                        (done && m.finish_keyboard()) || changed
+                        if done && m.finish_keyboard() {
+                            true
+                        } else if !stopped && (changed || rev != m.editor(key).ime.revision()) {
+                            return m.field_change(key);
+                        } else {
+                            changed
+                        }
                     }
                     (Key(67), ActionKind::SetValue(v)) => {
-                        m.experience = v;
-                        true
+                        let change = ProfileInputs::Experience.set(m, v);
+                        return if stopped { Change::View } else { change };
                     }
                     (Key(k @ 68..=69), ActionKind::Toggle | ActionKind::Activate) => {
-                        m.skills[(k - 68) as usize] ^= true;
-                        true
+                        let change = if k == 68 {
+                            ProfileInputs::TeamPlayer.set(m, !m.team_player)
+                        } else {
+                            ProfileInputs::HardWorking.set(m, !m.hard_working)
+                        };
+                        return if stopped { Change::View } else { change };
                     }
                     (Key(k @ (400..=402 | 405)), ActionKind::Activate | ActionKind::Toggle) => {
-                        m.notices[(k - 400) as usize] ^= true;
-                        true
+                        let i = (k - 400) as usize;
+                        m.notices[i] ^= true;
+                        return if stopped {
+                            Change::View
+                        } else {
+                            Change::Sources(notice_source(i).mask())
+                        };
                     }
-                    (k @ (REVENUE | VISITORS), _) => m.chart_input(k, message),
+                    (k @ (REVENUE | VISITORS), _) => {
+                        let change = m.chart_input(k, message);
+                        return if stopped { Change::View } else { change };
+                    }
                     _ => false,
                 }
             }
@@ -497,7 +625,11 @@ impl App for WidgetsApp {
     fn on_timer(m: &mut Model, now: InstantMs) -> Change {
         let tick = (now.0 / 100) as u32;
         let animated = m.page == Page::Analytics && m.tick != tick;
-        m.tick = tick;
+        let visitors_changed = m.tick / 10 != tick / 10;
+        let tick_change = ProfileInputs::Clock.set(m, tick);
+        if visitors_changed {
+            m.visitors_rev = m.visitors_rev.wrapping_add(1);
+        }
         let mut moved = false;
         if let Some(tour) = &mut m.tour {
             let old = tour.offset;
@@ -512,8 +644,12 @@ impl App for WidgetsApp {
                 moved = old != tour.offset;
             }
         }
-        if animated || moved {
+        if moved {
             Change::View
+        } else if animated && visitors_changed {
+            tick_change.merge(Change::Sources(ProfileInputs::Visitors.source().mask()))
+        } else if animated {
+            tick_change
         } else {
             Change::Unchanged
         }

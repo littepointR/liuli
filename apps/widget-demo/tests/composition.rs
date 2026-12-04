@@ -135,6 +135,7 @@ struct Model {
 }
 impl App for Consumer {
     type Model = Model;
+    type ViewState = ();
     type Msg = Model;
     fn update(m: &mut Model, next: Model, _: InstantMs) -> Change {
         *m = next;
@@ -144,7 +145,7 @@ impl App for Consumer {
         None
     }
     fn view(m: &Model) -> impl Scene {
-        layout(Key(0), NodeProps::new().bg(WHITE), move |root| {
+        layout(Key(0), Props::new().bg(WHITE), move |root| {
             root.stack(
                 Key(1),
                 NodeProps::new().size(Length::Px(52), Length::Px(44)),
@@ -334,7 +335,7 @@ fn graphics_card_scrolls_through_the_viewport_with_per_frame_pixel_checks() {
         true,
     )
     .unwrap();
-    let trace = include_str!("fixtures/h743-composition.trace");
+    let trace = include_str!("../replays/landscape-composition.trace");
     let (before, after) = trace.split_once("920 kind=down").unwrap();
     liuli_sim::preview::replay_trace(&mut app, before).unwrap();
     let card = |app: &AppSession<'_, '_, ShowcaseApp>| {
@@ -373,7 +374,7 @@ fn graphics_drag_reuses_card_pixels_and_keeps_footer_damage_separate() {
         true,
     )
     .unwrap();
-    for event in include_str!("fixtures/h743-composition.trace")
+    for event in include_str!("../replays/landscape-composition.trace")
         .lines()
         .skip(1)
     {
@@ -426,7 +427,7 @@ fn framebuffer_scroll_chooses_by_backend_cost_and_matches_full_render_on_every_e
             app.enable_framebuffer_copy();
         }
         let mut moves = Vec::new();
-        for event in include_str!("fixtures/h743-composition.trace")
+        for event in include_str!("../replays/landscape-composition.trace")
             .lines()
             .skip(1)
         {
@@ -474,7 +475,7 @@ fn portrait_mask_scroll_matches_with_and_without_pixel_cache() {
         .unwrap();
         app.engine_mut().set_layer_budget(budget).unwrap();
         let mut output = Vec::new();
-        for event in include_str!("fixtures/portrait-composition.trace")
+        for event in include_str!("../replays/portrait-composition.trace")
             .lines()
             .skip(1)
         {

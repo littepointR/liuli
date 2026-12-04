@@ -49,13 +49,14 @@ fn screen(m: &Model) -> impl Component + use<> {
 
 impl App for Product {
     type Model = Model;
+    type ViewState = ();
     type Msg = Model;
     fn update(model: &mut Model, msg: Model, _: InstantMs) -> Change {
         *model = msg;
         Change::View
     }
     fn view(m: &Model) -> impl Scene {
-        scene(Key(1), NodeProps::new(), screen(m))
+        scene(Key(1), Props::new(), screen(m))
     }
     fn on_action(_: &Model, _: UiAction) -> Option<Model> {
         None

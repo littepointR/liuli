@@ -1,15 +1,75 @@
-use super::{DemoTheme, ShowcaseModel, i18n};
+use super::{ControlField, DemoTheme, i18n};
 use liuli::prelude::*;
 #[cfg(feature = "enhanced")]
 use liuli_themes::fluent;
 use liuli_themes::{ios, md1, md2, md3, mono};
 use liuli_widgets::{ButtonVariant, Theme, rgb8, with_ink_ripple};
 
+#[cfg(test)]
+#[test]
+fn stage_actions_rebuild_only_when_the_current_skin_displays_the_state() {
+    use super::{DisplayProfile, ShowcaseApp, ShowcaseModel, ShowcaseMsg, ShowcaseTab};
+    let mut model = ShowcaseModel::new();
+    model.tab = ShowcaseTab::Themes;
+    for profile in [DisplayProfile::FullColor, DisplayProfile::Mono1BitDark] {
+        model.display_profile = profile;
+        for system in DemoTheme::ALL {
+            model.theme_style = system;
+            let mono = model.is_mono_profile();
+            let hits = model.theme_stage_hits;
+            let checked = model.theme_stage_checked;
+            let press = |model: &mut ShowcaseModel, key| {
+                ShowcaseApp::update(
+                    model,
+                    ShowcaseMsg::Action(UiAction {
+                        key: Key(key),
+                        kind: ActionKind::Activate,
+                    }),
+                    InstantMs(0),
+                )
+            };
+            let displays_hits = mono || matches!(system, DemoTheme::Liuli | DemoTheme::Md1);
+            let displays_checked = displays_hits || system == DemoTheme::Md3;
+            assert_eq!(
+                matches!(press(&mut model, 262), Change::Sources(_)),
+                displays_hits
+            );
+            assert_eq!(
+                press(&mut model, 263) != Change::Unchanged,
+                displays_checked
+            );
+            assert_eq!(model.theme_stage_hits, hits + 1);
+            assert_ne!(model.theme_stage_checked, checked);
+        }
+    }
+}
+
+macro_rules! stage_press_count {
+    ($zh:literal, $en:literal) => {
+        output!(
+            widget(NodeKind::Button),
+            [
+                locale = ControlField::Locale.source(),
+                count = super::ThemeField::StageHits.source()
+            ],
+            LeafUpdate::new().text(format_args!(
+                "{} #{}",
+                if locale.0 == 1 { $zh } else { $en },
+                count
+            ))
+        )
+    };
+}
+const MONO_HITS: Output = stage_press_count!("按动块", "XOR Press");
+const MD1_HITS: Output = stage_press_count!("动态按钮", "Ink Tap");
+const LIULI_HITS: Output = stage_press_count!("操作", "Action");
+
 pub fn build(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
+    let values = model.outputs;
     let zh = model.is_zh();
     let c = i18n::copy(model.locale);
     let variant = model.variant();
@@ -77,8 +137,10 @@ pub fn build(
                     .font(FontId::Small12)
                     .text(TextRef::Static(c.reveal_btn)),
             )?;
-            for (i, &(en_name, seed_col)) in md3::SEED_PRESETS.iter().enumerate() {
-                let active = model.theme_style == DemoTheme::Md3 && (model.md3_seed_idx % 4) == i;
+            let seeds = &crate::theme_showcase::SEED_PRESETS;
+            for (i, &(en_name, seed_col)) in seeds.iter().enumerate() {
+                let active =
+                    model.theme_style == DemoTheme::Md3 && (model.md3_seed_idx % seeds.len()) == i;
                 let label = if model.viewport.width < 460 {
                     &en_name[..1]
                 } else if zh {
@@ -104,8 +166,9 @@ pub fn build(
                     } else {
                         rgb8(255, 255, 255)
                     };
-                row.button(
+                row.leaf(
                     Key(212 + i as u32),
+                    NodeKind::Button,
                     NodeProps {
                         width: Length::Fill(1),
                         height: Length::Px(28),
@@ -144,7 +207,7 @@ pub fn build(
     } else {
         14
     };
-    let stage_props = NodeProps::new()
+    let stage_props = Props::new()
         .width(Length::Fill(1))
         .height(model.card_height())
         .padding(EdgeInsets::all(stage_pad))
@@ -183,15 +246,13 @@ pub fn build(
         };
         st.label(
             Key(261),
-            NodeProps {
-                wrap: WrapMode::Word,
-                ..NodeProps::new()
-            }
-            .width(Length::Fill(1))
-            .height(Length::Content)
-            .fg(theme.text)
-            .font(model.body_font())
-            .text(TextRef::Static(header_str)),
+            Props::new()
+                .wrap(WrapMode::Word)
+                .width(Length::Fill(1))
+                .height(Length::Content)
+                .fg(theme.text)
+                .font(model.body_font())
+                .text(TextRef::Static(header_str)),
         )?;
 
         if mono_mode {
@@ -202,12 +263,12 @@ pub fn build(
                     .height(Length::Content)
                     .gap(6),
                 |r| {
-                    let hits = r.text_fmt(format_args!(
-                        "{} #{}",
-                        if zh { "按动块" } else { "XOR Press" },
-                        model.theme_stage_hits
-                    ))?;
-                    r.button(Key(262), theme.button(ButtonVariant::Primary).text(hits))?;
+                    r.output(
+                        Key(262),
+                        theme.button(ButtonVariant::Primary).into(),
+                        values,
+                        &MONO_HITS,
+                    )?;
                     r.button(
                         Key(263),
                         theme
@@ -230,14 +291,18 @@ pub fn build(
                 DemoTheme::Liuli | DemoTheme::Md1 => {
                     let ink = theme.on_accent;
                     let p1 = if active_design == DemoTheme::Md1 {
-                        with_ink_ripple(theme.button(ButtonVariant::Primary), ink, 260)
+                        with_ink_ripple(theme.button(ButtonVariant::Primary).into(), ink, 260)
                     } else {
-                        theme.button(ButtonVariant::Primary)
+                        theme.button(ButtonVariant::Primary).into()
                     };
                     let p2 = if active_design == DemoTheme::Md1 {
-                        with_ink_ripple(theme.button(ButtonVariant::Secondary), theme.accent, 260)
+                        with_ink_ripple(
+                            theme.button(ButtonVariant::Secondary).into(),
+                            theme.accent,
+                            260,
+                        )
                     } else {
-                        theme.button(ButtonVariant::Secondary)
+                        theme.button(ButtonVariant::Secondary).into()
                     };
                     st.row(
                         Key(268),
@@ -246,23 +311,26 @@ pub fn build(
                             .height(Length::Content)
                             .gap(10),
                         |r| {
-                            let hits = r.text_fmt(format_args!(
-                                "{} #{}",
-                                if active_design == DemoTheme::Md1 {
-                                    if zh { "动态按钮" } else { "Ink Tap" }
-                                } else if zh {
-                                    "操作"
-                                } else {
-                                    "Action"
-                                },
-                                model.theme_stage_hits
-                            ))?;
-                            r.button(Key(262), p1.text(hits))?;
-                            r.button(
+                            const CHECK: Output = output!(
+                                widget(NodeKind::Button),
+                                [v = super::ThemeField::StageChecked.source()],
+                                LeafUpdate::new().checked(v)
+                            );
+                            let hits = if active_design == DemoTheme::Md1 {
+                                &MD1_HITS
+                            } else {
+                                &LIULI_HITS
+                            };
+                            r.output(Key(262), p1, values, hits)?;
+                            r.output(
                                 Key(263),
-                                p2.checked(model.theme_stage_checked).text(TextRef::Static(
-                                    if zh { "切换状态" } else { "Toggle State" },
-                                )),
+                                p2.text(TextRef::Static(if zh {
+                                    "切换状态"
+                                } else {
+                                    "Toggle State"
+                                })),
+                                values,
+                                &CHECK,
                             )
                         },
                     )?;
@@ -275,10 +343,11 @@ pub fn build(
                             .height(Length::Content)
                             .gap(10),
                         |r| {
-                            r.button(
+                            r.leaf(
                                 Key(262),
+                                NodeKind::Button,
                                 with_ink_ripple(
-                                    theme.button(ButtonVariant::Primary),
+                                    theme.button(ButtonVariant::Primary).into(),
                                     theme.on_accent,
                                     240,
                                 )
@@ -289,8 +358,9 @@ pub fn build(
                                 })),
                             )?;
                             r.decorate(Key(262), md2::cut_button_surface(variant))?;
-                            r.button(
+                            r.leaf(
                                 Key(263),
+                                NodeKind::Button,
                                 theme
                                     .control()
                                     .border(theme.border, 0)
@@ -306,10 +376,8 @@ pub fn build(
                 }
                 DemoTheme::Md3 => {
                     let pill = theme.button(ButtonVariant::Primary).radius(18);
-                    let chip = theme
-                        .button(ButtonVariant::Secondary)
+                    let chip = NodeProps::from(theme.button(ButtonVariant::Secondary))
                         .radius(12)
-                        .checked(model.theme_stage_checked)
                         .state_motion_channels(
                             StateMotionMask::PRESSED.union(StateMotionMask::CHECKED),
                             200,
@@ -331,16 +399,23 @@ pub fn build(
                                     "Morph Pill"
                                 })),
                             )?;
-                            r.button(
-                                Key(263),
-                                chip.text(TextRef::Static(if model.theme_stage_checked {
-                                    if zh { "已选" } else { "Checked" }
-                                } else if zh {
-                                    "选择色样"
-                                } else {
-                                    "Toggle Morph"
-                                })),
-                            )
+                            const CHIP: Output = output!(
+                                widget(NodeKind::Button),
+                                [
+                                    v = super::ThemeField::StageChecked.source(),
+                                    locale = ControlField::Locale.source()
+                                ],
+                                LeafUpdate::new().checked(v).text(format_args!(
+                                    "{}",
+                                    match (v, locale.0 == 1) {
+                                        (true, true) => "已选",
+                                        (true, false) => "Checked",
+                                        (false, true) => "选择色样",
+                                        (false, false) => "Toggle Morph",
+                                    }
+                                ))
+                            );
+                            r.output(Key(263), chip, values, &CHIP)
                         },
                     )?;
                 }

@@ -73,19 +73,31 @@ pub fn rich_text_link(model: &mut ShowcaseModel, ev: PointerEvent) -> Option<u16
         .on_pointer(Some(&fonts), &spans, model.body_font(), opts, ev)
 }
 
+pub(super) const CURSOR: Output = output!(
+    widget(NodeKind::Custom), [ref series = super::OverviewField::Series.source(), cursor = super::OverviewField::ChartCursor.source(), locale = super::ControlField::Locale.source()],
+    LeafUpdate::new().revision(series.revision().wrapping_mul(31).wrapping_add(cursor.map_or(0, |i| i as u32 + 1))
+        .wrapping_mul(7).wrapping_add(u32::from(locale.0) + 1).max(1))
+);
+pub(super) const CHART_MODE: Output = output!(
+    widget(NodeKind::Custom), [ref series = super::OverviewField::Series.source(), mode = super::OverviewField::ChartMode.source(), locale = super::ControlField::Locale.source()],
+    LeafUpdate::new().revision(series.revision().wrapping_mul(31).wrapping_add(u32::from(mode) + 1)
+        .wrapping_mul(7).wrapping_add(u32::from(locale.0) + 1).max(1))
+);
+
 pub fn build(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
+    let values = model.outputs;
     let zh = model.is_zh();
     let c = i18n::copy(model.locale);
     let w = model.viewport.width;
     let h = model.viewport.height;
     let inline_spark = w >= 480;
     let card_h = model.card_height();
-    let card_props = |gap: u16| -> NodeProps {
-        NodeProps::new()
+    let card_props = |gap: u16| {
+        Props::new()
             .width(Length::Fill(1))
             .height(card_h)
             .padding(EdgeInsets::all(model.pad()))
@@ -112,6 +124,17 @@ pub fn build(
             .smooth_corners(model.theme_style == DemoTheme::Ios),
         |top| {
             spinner(top, Key(102), spin_sz, model.spinner_ms(), theme)?;
+            if !model.effective_reduced() {
+                const SPINNER: Output = output!(
+                    widget(NodeKind::Custom),
+                    [now = super::OverviewField::Spinner.source()],
+                    {
+                        let (start, sweep) = liuli_widgets::data::spinner_arc(now, false);
+                        LeafUpdate::new().range(0, sweep).value(start)
+                    }
+                );
+                top.bind_output(Key(102), values, &SPINNER)?;
+            }
             rich_text_with_input(
                 top,
                 Key(103),
@@ -122,8 +145,6 @@ pub fn build(
             )?;
             let rev103 = model
                 .sample_rev
-                .wrapping_mul(31)
-                .wrapping_add(u32::from(model.overview_chart_mode) + 1)
                 .wrapping_mul(31)
                 .wrapping_add(u32::from(model.locale.0) + 1)
                 .max(1);
@@ -317,15 +338,7 @@ pub fn build(
                     .radius(theme.shape.radius_md.min(12))
                     .pointer_capture(PointerCaptureMode::LockX),
             )?;
-            let rev = model.overview_anim.revision();
-            let loc_bit = u32::from(model.locale.0).wrapping_add(1);
-            let rev120 = rev
-                .wrapping_mul(31)
-                .wrapping_add(model.chart_cursor.map_or(0, |i| i as u32 + 1))
-                .wrapping_mul(7)
-                .wrapping_add(loc_bit)
-                .max(1);
-            charts.set_custom_rev(Key(120), rev120)?;
+            charts.bind_output(Key(120), values, &CURSOR)?;
             charts.custom(
                 Key(121),
                 NodeProps::new()
@@ -339,13 +352,7 @@ pub fn build(
                     .radius(theme.shape.radius_md.min(12))
                     .clickable(true),
             )?;
-            let rev121 = rev
-                .wrapping_mul(31)
-                .wrapping_add(u32::from(model.overview_chart_mode) + 1)
-                .wrapping_mul(7)
-                .wrapping_add(loc_bit)
-                .max(1);
-            charts.set_custom_rev(Key(121), rev121)?;
+            charts.bind_output(Key(121), values, &CHART_MODE)?;
             let _ = zh;
             Ok(())
         },

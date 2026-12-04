@@ -6,7 +6,7 @@ use embedded_graphics_core::geometry::{OriginDimensions, Size};
 use embedded_graphics_core::pixelcolor::{IntoStorage, Rgb565};
 use liuli::prelude::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
 
 struct VecTarget {
     w: u32,
@@ -97,6 +97,7 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
 
     impl App for Editors {
         type Model = Self;
+        type ViewState = ();
         type Msg = Self;
 
         fn view(m: &Self) -> impl Scene {
@@ -105,7 +106,7 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
             } else {
                 ROOT
             };
-            layout(root, NodeProps::new(), move |ui| {
+            layout(root, Props::new(), move |ui| {
                 if m.invalid {
                     return Err(BuildError::InvalidRange);
                 }
@@ -116,7 +117,7 @@ fn text_owner_distinguishes_reused_keys_across_pages_and_modals() {
                 ui.custom(Key(5), NodeProps::new().size(Length::Px(1), Length::Px(1)))?;
                 match m.view {
                     EditorView::Field => ui.custom(EDITOR, editor),
-                    EditorView::Button => ui.button(EDITOR, editor),
+                    EditorView::Button => ui.leaf(EDITOR, NodeKind::Button, editor),
                     EditorView::Dialog | EditorView::DialogReusingRoot => {
                         let modal = if m.view == EditorView::Dialog {
                             DIALOG
@@ -258,10 +259,11 @@ fn paint_only_clock_updates_custom_pixels_without_rebuilding_and_recovers_after_
     }
     impl App for Dot {
         type Model = State;
+        type ViewState = ();
         type Msg = bool;
         fn view(m: &State) -> impl Scene {
             m.views.set(m.views.get() + 1);
-            layout(Key(1), NodeProps::new(), |v| {
+            layout(Key(1), Props::new(), |v| {
                 v.custom(
                     Key(2),
                     NodeProps::new().size(Length::Px(24), Length::Px(16)),
@@ -350,12 +352,13 @@ fn custom_animation_accepts_overdue_absolute_deadlines() {
     struct TimedApp;
     impl App for TimedApp {
         type Model = Alarm;
+        type ViewState = ();
         type Msg = ();
         fn animations(m: &mut Alarm, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
             bind(Key(1), m);
         }
         fn view(_: &Alarm) -> impl Scene {
-            layout(Key(1), NodeProps::new(), move |_| Ok(()))
+            layout(Key(1), Props::new(), move |_| Ok(()))
         }
         fn update(_: &mut Alarm, (): (), _: InstantMs) -> Change {
             Change::Unchanged
@@ -381,6 +384,7 @@ fn custom_animation_accepts_overdue_absolute_deadlines() {
 
 impl App for FaultApp {
     type Model = FaultModel;
+    type ViewState = ();
     type Msg = FaultMsg;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -804,6 +808,7 @@ struct RepeatApp;
 
 impl App for RepeatApp {
     type Model = RepeatModel;
+    type ViewState = ();
     type Msg = RepeatMsg;
 
     fn page_id(model: &Self::Model) -> u8 {
@@ -855,9 +860,7 @@ impl App for RepeatApp {
     }
 
     fn view(model: &Self::Model) -> impl Scene {
-        let mut root_p = NodeProps::new();
-        root_p.width = Length::Fill(1);
-        root_p.height = Length::Fill(1);
+        let root_p = Props::new().size(Length::Fill(1), Length::Fill(1));
         layout(Key(1), root_p, move |ui| {
             ui.stack(
                 Key(90),
@@ -868,22 +871,19 @@ impl App for RepeatApp {
                 },
                 |ui| {
                     if model.page == 1 && model.fail_page {
-                        ui.label(Key(1), NodeProps::new())?; // duplicate key triggers rollback
+                        ui.label(Key(1), Props::new())?; // duplicate key triggers rollback
                     }
                     ui.column(
                         Key(91),
-                        NodeProps {
-                            width: Length::Fill(1),
-                            height: Length::Fill(1),
-                            ..NodeProps::new()
-                        },
+                        Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
                         |ui| {
-                            let mut tab = NodeProps::new();
-                            tab.width = Length::Px(80);
-                            tab.height = Length::Px(20);
-                            tab.focusable = true;
-                            tab.text = TextRef::Static("Tab");
-                            ui.button(Key(200), tab)?;
+                            ui.button(
+                                Key(200),
+                                Props::new()
+                                    .size(Length::Px(80), Length::Px(20))
+                                    .clickable(false)
+                                    .text("Tab"),
+                            )?;
 
                             ui.scroll_y(
                                 Key(2),
@@ -894,43 +894,41 @@ impl App for RepeatApp {
                                 },
                                 |ui| {
                                     // Repeatable button at top of scroll (y=20..50)
-                                    let mut rp = NodeProps::new();
-                                    rp.width = Length::Px(100);
-                                    rp.height = Length::Px(30);
-                                    rp.focusable = true;
-                                    rp.enabled = model.btn_enabled;
-                                    rp.repeatable = true;
-                                    rp.text = TextRef::Static("+");
-                                    ui.button(Key(10), rp)?;
+                                    ui.button(
+                                        Key(10),
+                                        Props::new()
+                                            .size(Length::Px(100), Length::Px(30))
+                                            .input(InputSpec {
+                                                clickable: false,
+                                                ..InputSpec::STEPPER
+                                            })
+                                            .enabled(model.btn_enabled)
+                                            .text("+"),
+                                    )?;
 
                                     // Non-repeatable button (y=50..80)
-                                    let mut nrp = NodeProps::new();
-                                    nrp.width = Length::Px(100);
-                                    nrp.height = Length::Px(30);
-                                    nrp.focusable = true;
-                                    nrp.repeatable = false;
-                                    nrp.text = TextRef::Static("Once");
-                                    ui.button(Key(11), nrp)?;
+                                    ui.button(
+                                        Key(11),
+                                        Props::new()
+                                            .size(Length::Px(100), Length::Px(30))
+                                            .clickable(false)
+                                            .text("Once"),
+                                    )?;
 
                                     // Slider (y=80..104)
-                                    let mut sl = NodeProps::new();
-                                    sl.width = Length::Px(100);
-                                    sl.height = Length::Px(24);
-                                    sl.min = 0;
-                                    sl.max = 100;
-                                    sl.step = 5;
-                                    sl.value = model.slider;
-                                    sl.focusable = true;
-                                    ui.slider(Key(12), sl)?;
+                                    ui.slider(
+                                        Key(12),
+                                        Props::new()
+                                            .size(Length::Px(100), Length::Px(24))
+                                            .range(0, 100, 5)
+                                            .value(model.slider)
+                                            .focusable(true),
+                                    )?;
 
                                     // Tall spacer so ScrollY overflows
                                     ui.label(
                                         Key(13),
-                                        NodeProps {
-                                            width: Length::Px(100),
-                                            height: Length::Px(60),
-                                            ..NodeProps::new()
-                                        },
+                                        Props::new().width(Length::Px(100)).height(Length::Px(60)),
                                     )
                                 },
                             )
@@ -949,13 +947,12 @@ impl App for RepeatApp {
                             |ui| {
                                 ui.button(
                                     Key(301),
-                                    NodeProps {
-                                        width: Length::Px(60),
-                                        height: Length::Px(24),
-                                        focusable: true,
-                                        text: TextRef::Static("OK"),
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .input(InputSpec::READ_ONLY)
+                                        .width(Length::Px(60))
+                                        .height(Length::Px(24))
+                                        .focusable(true)
+                                        .text(TextRef::Static("OK")),
                                 )
                             },
                         )?;
@@ -1044,12 +1041,13 @@ fn disabled_key_input_and_stale_keyup_leave_pointer_holds_intact() {
     struct HoldApp;
     impl App for HoldApp {
         type Model = Vec<ActionKind>;
+        type ViewState = ();
         type Msg = ActionKind;
         fn view(_: &Self::Model) -> impl Scene {
-            layout(Key(1), NodeProps::new(), |ui| {
+            layout(Key(1), Props::new(), |ui| {
                 ui.button(
                     Key(2),
-                    NodeProps::new()
+                    Props::new()
                         .size(Length::Px(70), Length::Px(40))
                         .input(InputSpec::HOLD_CONFIRM),
                 )
@@ -1367,6 +1365,7 @@ fn nested_focus_notifies_each_viewport_and_restores_the_declared_key() {
     struct Pages;
     impl App for Pages {
         type Model = Model;
+        type ViewState = ();
         type Msg = Msg;
         fn page_id(m: &Model) -> u8 {
             m.page
@@ -1384,9 +1383,9 @@ fn nested_focus_notifies_each_viewport_and_restores_the_declared_key() {
             Change::View
         }
         fn view(m: &Model) -> impl Scene {
-            layout(Key(1), NodeProps::new(), move |ui| {
+            layout(Key(1), Props::new(), move |ui| {
                 if m.page == 1 {
-                    return ui.label(Key(9), NodeProps::new());
+                    return ui.label(Key(9), Props::new());
                 }
                 ui.scroll_y(
                     Key(2),
@@ -1407,7 +1406,8 @@ fn nested_focus_notifies_each_viewport_and_restores_the_declared_key() {
                                 for k in 5..8 {
                                     inner.button(
                                         Key(k),
-                                        NodeProps::new()
+                                        Props::new()
+                                            .input(InputSpec::READ_ONLY)
                                             .width(Length::Px(80))
                                             .height(Length::Px(34))
                                             .focusable(true),

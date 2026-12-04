@@ -107,24 +107,38 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         self.with_theme(next, f)
     }
 
+    /// Apply the current theme's monochrome default to an engine-level container.
+    #[inline]
+    pub fn container<F>(
+        &mut self,
+        key: Key,
+        kind: NodeKind,
+        props: NodeProps,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
+    {
+        let t = self.theme;
+        self.ui.container(key, kind, apply_mono(props, &t), |c| {
+            f(&mut ThemedUi::new(c, t))
+        })
+    }
+
     #[inline]
     pub fn row<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
     where
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
-        let t = self.theme;
-        self.ui
-            .row(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
+        self.container(key, NodeKind::Row, props, f)
     }
 
     #[inline]
-    pub fn column<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
+    pub fn column<F>(&mut self, key: Key, props: Props<Column>, f: F) -> Result<(), BuildError>
     where
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
-        let t = self.theme;
-        self.ui
-            .column(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
+        self.container(key, NodeKind::Column, props.into(), f)
     }
 
     #[inline]
@@ -132,9 +146,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     where
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
-        let t = self.theme;
-        self.ui
-            .stack(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
+        self.container(key, NodeKind::Stack, props, f)
     }
 
     #[inline]
@@ -240,9 +252,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     where
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
-        let t = self.theme;
-        self.ui
-            .wrap(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
+        self.container(key, NodeKind::Wrap, props, f)
     }
 
     #[inline]
@@ -255,9 +265,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     where
         F: FnOnce(&mut ThemedUi<'a, '_, '_>) -> Result<(), BuildError>,
     {
-        let t = self.theme;
-        self.ui
-            .custom_container(key, apply_mono(props, &t), |c| f(&mut ThemedUi::new(c, t)))
+        self.container(key, NodeKind::CustomContainer, props, f)
     }
 
     /// Declare a themed column container with resolved `SurfaceSpec` props & effects.
@@ -275,7 +283,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         let t = self.theme;
         let resolved = t.resolve_surface(spec, base);
         self.ui
-            .column(key, resolved.props, |c| f(&mut ThemedUi::new(c, t)))?;
+            .container(key, NodeKind::Column, resolved.props, |c| {
+                f(&mut ThemedUi::new(c, t))
+            })?;
         self.decorate_if_needed(key, resolved.effect)
     }
 
@@ -335,21 +345,10 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         icon: IconKind,
         variant: ButtonVariant,
     ) -> Result<(), BuildError> {
-        self.ui.button(
+        self.button_props(
             key,
-            NodeProps {
-                text: label.into(),
-                icon,
-                ..self.theme.button(variant)
-            },
-        )?;
-        #[cfg(feature = "interactive-overlays")]
-        if self.theme.interaction.proximity_radius > 0 {
-            let _ = self
-                .ui
-                .try_set_proximity_hover(key, self.theme.interaction.proximity_radius);
-        }
-        Ok(())
+            self.theme.button(variant).text(label.into()).icon(icon),
+        )
     }
 
     #[track_caller]
@@ -361,45 +360,28 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         variant: ButtonVariant,
         enabled: bool,
     ) -> Result<(), BuildError> {
-        self.ui.button(
-            key,
-            NodeProps {
-                text: label.into(),
-                icon,
-                ..self.theme.button_state(variant, enabled)
-            },
-        )?;
-        #[cfg(feature = "interactive-overlays")]
-        if enabled && self.theme.interaction.proximity_radius > 0 {
-            let _ = self
-                .ui
-                .try_set_proximity_hover(key, self.theme.interaction.proximity_radius);
+        let props = self
+            .theme
+            .button_state(variant, enabled)
+            .text(label.into())
+            .icon(icon);
+        if enabled {
+            self.button_props(key, props)
+        } else {
+            self.ui.button(key, props)
         }
-        Ok(())
     }
 
     #[track_caller]
-    pub fn button_props(
+    pub fn button_props<V, C>(
         &mut self,
         key: Key,
-        variant: ButtonVariant,
-        overrides: NodeProps,
-    ) -> Result<(), BuildError> {
-        let base = self.theme.button(variant);
-        let mut overrides = overrides;
-        if overrides.motion_state == MotionState::None {
-            overrides = overrides.state_motion(self.theme.motion.state(MotionState::Pressed, None));
-        } else if self.theme.motion.reduced {
-            overrides.motion_ms = 0;
-        }
-        self.ui.button(
-            key,
-            NodeProps {
-                style_source: base.style_source,
-                parts: base.parts.merge(overrides.parts),
-                ..overrides
-            },
-        )?;
+        props: Props<Button, V, C>,
+    ) -> Result<(), BuildError>
+    where
+        Props<Button, V, C>: liuli::core::props::LeafProps<Button>,
+    {
+        self.ui.button(key, props)?;
         #[cfg(feature = "interactive-overlays")]
         if self.theme.interaction.proximity_radius > 0 {
             let _ = self
@@ -437,8 +419,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     pub fn title(&mut self, key: Key, text: TextRef) -> Result<(), BuildError> {
-        self.ui.label(
+        self.ui.leaf(
             key,
+            NodeKind::Label,
             NodeProps {
                 text,
                 ..self.theme.title()
@@ -448,8 +431,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     pub fn display(&mut self, key: Key, text: TextRef) -> Result<(), BuildError> {
-        self.ui.label(
+        self.ui.leaf(
             key,
+            NodeKind::Label,
             NodeProps {
                 text,
                 ..self.theme.display()
@@ -459,8 +443,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     pub fn paragraph(&mut self, key: Key, text: TextRef) -> Result<(), BuildError> {
-        self.ui.label(
+        self.ui.leaf(
             key,
+            NodeKind::Label,
             NodeProps {
                 text,
                 ..self.theme.paragraph()
@@ -470,8 +455,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     pub fn caption(&mut self, key: Key, text: TextRef) -> Result<(), BuildError> {
-        self.ui.label(
+        self.ui.leaf(
             key,
+            NodeKind::Label,
             NodeProps {
                 text,
                 ..self.theme.caption()
@@ -495,13 +481,20 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     }
 
     #[track_caller]
-    pub fn label(&mut self, key: Key, props: NodeProps) -> Result<(), BuildError> {
+    pub fn label<V, C>(&mut self, key: Key, props: Props<Label, V, C>) -> Result<(), BuildError>
+    where
+        Props<Label, V, C>: liuli::core::props::LeafProps<Label>,
+    {
         self.ui.label(key, props)
     }
 
     #[track_caller]
-    pub fn toggle(&mut self, key: Key, checked: bool) -> Result<(), BuildError> {
-        self.ui.toggle(key, self.theme.toggle(checked))
+    pub fn toggle(
+        &mut self,
+        key: Key,
+        checked: impl crate::value::WidgetValue<bool>,
+    ) -> Result<(), BuildError> {
+        checked.mount(self.ui, key, self.theme.toggle(false))
     }
 
     #[track_caller]
@@ -523,7 +516,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         label_key: Key,
         toggle_key: Key,
         label: TextRef,
-        checked: bool,
+        checked: impl crate::value::WidgetValue<bool>,
     ) -> Result<(), BuildError> {
         let t = self.theme;
         let min_h =
@@ -542,8 +535,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
             ..t.card()
         };
         self.ui.row(row_key, row_props, |r| {
-            r.label(
+            r.leaf(
                 label_key,
+                NodeKind::Label,
                 NodeProps {
                     text: label,
                     fg: t.text,
@@ -560,7 +554,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
                     ..NodeProps::new()
                 },
             )?;
-            r.toggle(toggle_key, t.toggle(checked))
+            checked.mount(r, toggle_key, t.toggle(false))
         })?;
         #[cfg(feature = "interactive-overlays")]
         {
@@ -574,7 +568,8 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
 
     #[track_caller]
     pub fn slider(&mut self, key: Key, value: i16) -> Result<(), BuildError> {
-        self.ui.slider(key, self.theme.slider(value))
+        self.ui
+            .leaf(key, NodeKind::Slider, self.theme.slider(value))
     }
 
     #[track_caller]
@@ -584,17 +579,9 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         min: i16,
         max: i16,
         step: i16,
-        value: i16,
+        value: impl crate::value::WidgetValue<i16>,
     ) -> Result<(), BuildError> {
-        self.ui.slider(
-            key,
-            NodeProps {
-                min,
-                max,
-                step,
-                ..self.theme.slider(value.clamp(min, max))
-            },
-        )
+        number_editor(self.ui, key, min..=max, value, step, self.theme)
     }
 
     #[track_caller]
@@ -683,7 +670,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
         &mut self,
         key: Key,
         range: core::ops::RangeInclusive<i16>,
-        value: i16,
+        value: impl crate::value::WidgetValue<i16>,
         step: i16,
     ) -> Result<(), BuildError> {
         number_editor(self.ui, key, range, value, step, self.theme)

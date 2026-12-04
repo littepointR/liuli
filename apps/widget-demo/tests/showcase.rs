@@ -50,6 +50,33 @@ fn tap(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
     *clock = now.0;
 }
 
+fn tap_after_reveal(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
+    // A visible button can still move past the finger between down and up.
+    for _ in 0..32 {
+        let model = app.engine().model();
+        if [&model.modal_presence, &model.dropdown_presence]
+            .iter()
+            .all(|overlay| {
+                matches!(
+                    overlay.presence.phase(),
+                    PresencePhase::Hidden | PresencePhase::Visible
+                )
+            })
+        {
+            let pos = center(app, key);
+            let tree = app.engine().active_tree();
+            let hit = liuli::core::focus::hit_test_interactive(tree, pos)
+                .map(|slot| tree.nodes[usize::from(slot)].key);
+            assert_eq!(hit, Some(Key(key)), "tap at {pos:?}");
+            tap_pos(app, clock, pos);
+            return;
+        }
+        *clock += 16;
+        app.step(InstantMs(*clock), None, true).unwrap();
+    }
+    panic!("overlay transition for key {key} did not settle");
+}
+
 fn switch_tab(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, key: u32) {
     tap(app, clock, key);
     *clock += 220;
@@ -869,7 +896,7 @@ fn themes_modals_reveal_and_ink_ripple() {
     // 3. Top-bar ThemePicker & Confirm/Toast on badge clear.
     tap(&mut app, &mut now, 9);
     assert_eq!(app.engine().model().modal, ModalKind::ThemePicker);
-    tap(&mut app, &mut now, 914);
+    tap_after_reveal(&mut app, &mut now, 914);
     assert_eq!(app.engine().model().theme_style, DemoTheme::Ios);
     tap(&mut app, &mut now, 926);
     assert_eq!(app.engine().model().modal, ModalKind::None);
@@ -878,12 +905,12 @@ fn themes_modals_reveal_and_ink_ripple() {
     assert!(initial_badges > 0);
     tap(&mut app, &mut now, 316);
     assert_eq!(app.engine().model().modal, ModalKind::Confirm);
-    tap(&mut app, &mut now, 933);
+    tap_after_reveal(&mut app, &mut now, 933);
     assert_eq!(app.engine().model().modal, ModalKind::None);
     assert_eq!(app.engine().model().badge_count, initial_badges);
 
     tap(&mut app, &mut now, 316);
-    tap(&mut app, &mut now, 932);
+    tap_after_reveal(&mut app, &mut now, 932);
     assert_eq!(app.engine().model().modal, ModalKind::None);
     assert_eq!(app.engine().model().badge_count, 0);
     assert!(app.engine().active_tree().node_by_key(Key(51)).is_some());
@@ -1217,7 +1244,7 @@ fn settle_strip(app: &mut AppSession<'_, '_, ShowcaseApp>, clock: &mut u64, dire
 
 #[test]
 fn strip_continues_after_a_fast_finger_release_in_mid_content() {
-    let trace = include_str!("fixtures/h743-strip-fling.trace");
+    let trace = include_str!("../replays/landscape-strip-fling.trace");
     let purple = liuli::core::geometry::rgb565_to_u16(rgb8(116, 76, 176));
     let mut purple_xs = Vec::new();
     for reduced in [false, true] {
@@ -1386,11 +1413,11 @@ fn menu_gallery_opens_branches_applies_a_preset_and_returns() {
     for (size, trace) in [
         (
             Size::new(240, 536),
-            include_str!("fixtures/portrait-menu.trace"),
+            include_str!("../replays/portrait-menu.trace"),
         ),
         (
             Size::new(800, 480),
-            include_str!("fixtures/h743-menu.trace"),
+            include_str!("../replays/landscape-menu.trace"),
         ),
     ] {
         let mut storage = Storage::new();
@@ -1515,7 +1542,7 @@ fn inputs_ime_pinyin_complex_scripts_dropdown_roller_and_multiline() {
     assert_eq!(app.engine().model().input_sub, InputSub::Pickers);
     tap(&mut app, &mut now, 750);
     assert!(app.engine().model().dropdown.open);
-    tap(&mut app, &mut now, 756);
+    tap_after_reveal(&mut app, &mut now, 756);
     assert!(!app.engine().model().dropdown.open);
     assert_eq!(app.engine().model().dropdown.selected, 1);
 
@@ -1715,27 +1742,27 @@ fn graphics_projection_transitions_motion_and_trace_replays() {
     for (s, trace) in [
         (
             Size::new(800, 480),
-            include_str!("fixtures/h743-style.trace"),
+            include_str!("../replays/landscape-style.trace"),
         ),
         (
             Size::new(800, 480),
-            include_str!("fixtures/h743-motion.trace"),
+            include_str!("../replays/landscape-motion.trace"),
         ),
         (
             Size::new(800, 480),
-            include_str!("fixtures/h743-widgets.trace"),
+            include_str!("../replays/landscape-widgets.trace"),
         ),
         (
             Size::new(240, 536),
-            include_str!("fixtures/portrait-motion.trace"),
+            include_str!("../replays/portrait-motion.trace"),
         ),
         (
             Size::new(240, 536),
-            include_str!("fixtures/portrait-widgets.trace"),
+            include_str!("../replays/portrait-widgets.trace"),
         ),
         (
             Size::new(240, 536),
-            include_str!("fixtures/portrait-catalog.trace"),
+            include_str!("../replays/portrait-catalog.trace"),
         ),
     ] {
         let mut st = Storage::new();

@@ -82,8 +82,15 @@ struct Panel<C>(Key, Key, NodeProps, C);
 impl<C: Component> Component for Panel<C> {
     const DEMAND: Demand = C::DEMAND.enclosed();
     const AUX_DEMAND: AuxDemand = C::AUX_DEMAND;
+    const DEMAND_USES_VIEWPORT: bool = C::DEMAND_USES_VIEWPORT;
+    fn demand_for_viewport(viewport: Size) -> liuli::component::FullDemand {
+        C::demand_for_viewport(viewport).enclosed()
+    }
+    fn planned_text_bytes(&self, viewport: Size) -> Result<usize, BuildError> {
+        self.3.planned_text_bytes(viewport)
+    }
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
-        ui.tab_panel(self.0, self.1, self.2, |p| self.3.render(p))
+        ui.tab_panel(self.0, self.1, self.2, |p| p.render_component(self.3))
     }
 }
 pub fn tab_panel(

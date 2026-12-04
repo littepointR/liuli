@@ -1055,121 +1055,106 @@ impl Theme {
     }
 
     #[track_caller]
-    pub fn button(&self, variant: ButtonVariant) -> NodeProps {
-        let neutral_ink = self.interaction.ink_color.unwrap_or(self.accent);
-        let base = NodeProps {
-            parts: self.parts.resolve(crate::WidgetClass::BUTTON),
-            style_source: self.source.declared().with_variant(variant.name()),
-            overlay_color: neutral_ink,
-            ..self.control()
-        }
-        .state_motion(self.motion.state(MotionState::Pressed, None));
-        match variant {
-            ButtonVariant::Surface => base,
-            ButtonVariant::Primary => NodeProps {
-                bg: Some(self.accent),
-                fg: self.on_accent,
-                border_color: Some(self.accent),
-                border_width: self.shape.border_width,
-                overlay_color: self.on_accent,
-                press_feedback: self.interaction.press_accent,
-                ..base
-            },
-            ButtonVariant::Secondary => NodeProps {
-                bg: Some(self.surface_alt),
-                fg: self.text,
-                border_color: Some(self.border),
-                border_width: self.shape.border_width,
-                ..base
-            },
-            ButtonVariant::Outline => NodeProps {
-                bg: None,
-                fg: self.accent,
-                border_color: Some(self.accent),
-                border_width: self.shape.border_width.max(1),
-                overlay_color: self.accent,
-                press_feedback: if self.is_monochrome() {
-                    self.interaction.press_surface
-                } else {
-                    PressFeedback::AccentTint(4)
-                },
-                ..base
-            },
-            ButtonVariant::Ghost => NodeProps {
-                bg: None,
-                fg: self.text,
-                border_color: None,
-                border_width: 0,
-                overlay_color: self.accent,
-                press_feedback: if self.is_monochrome() {
-                    self.interaction.press_surface
-                } else {
-                    PressFeedback::AccentTint(3)
-                },
-                ..base
-            },
-            ButtonVariant::Danger => NodeProps {
-                bg: Some(self.danger),
-                fg: self.colors.on_danger,
-                border_color: Some(self.danger),
-                border_width: self.shape.border_width,
-                overlay_color: self.colors.on_danger,
-                press_feedback: self.interaction.press_accent,
-                ..base
-            },
-        }
+    pub fn button(&self, variant: ButtonVariant) -> Props<Button> {
+        self.button_state(variant, true)
     }
 
     #[track_caller]
-    pub fn button_state(&self, variant: ButtonVariant, enabled: bool) -> NodeProps {
-        if enabled {
-            self.button(variant)
-        } else {
-            NodeProps {
-                style_source: self.source.declared().with_variant("disabled"),
-                ..self.disabled_button()
+    pub fn button_state(&self, variant: ButtonVariant, enabled: bool) -> Props<Button> {
+        let mut props = Props::new().enabled(enabled);
+        self.style_button(&mut props.style(), variant);
+        props
+    }
+
+    /// Apply the theme to a button, preserving its content and input policy.
+    #[track_caller]
+    pub fn style_button(
+        &self,
+        target: &mut liuli::core::props::Style<'_, Button>,
+        variant: ButtonVariant,
+    ) {
+        let mut preset = self.control();
+        preset.parts = self.parts.resolve(crate::WidgetClass::BUTTON);
+        if target.enabled() {
+            preset.style_source = self.source.declared().with_variant(variant.name());
+            preset.overlay_color = self.interaction.ink_color.unwrap_or(self.accent);
+            preset = preset.state_motion(self.motion.state(MotionState::Pressed, None));
+            match variant {
+                ButtonVariant::Surface => {}
+                ButtonVariant::Primary => {
+                    preset.bg = Some(self.accent);
+                    preset.fg = self.on_accent;
+                    preset.border_color = Some(self.accent);
+                    preset.overlay_color = self.on_accent;
+                    preset.press_feedback = self.interaction.press_accent;
+                }
+                ButtonVariant::Secondary => {
+                    preset.bg = Some(self.surface_alt);
+                }
+                ButtonVariant::Outline => {
+                    preset.bg = None;
+                    preset.fg = self.accent;
+                    preset.border_color = Some(self.accent);
+                    preset.border_width = self.shape.border_width.max(1);
+                    preset.overlay_color = self.accent;
+                    if !self.is_monochrome() {
+                        preset.press_feedback = PressFeedback::AccentTint(4);
+                    }
+                }
+                ButtonVariant::Ghost => {
+                    preset.bg = None;
+                    preset.border_color = None;
+                    preset.border_width = 0;
+                    preset.overlay_color = self.accent;
+                    if !self.is_monochrome() {
+                        preset.press_feedback = PressFeedback::AccentTint(3);
+                    }
+                }
+                ButtonVariant::Danger => {
+                    preset.bg = Some(self.danger);
+                    preset.fg = self.colors.on_danger;
+                    preset.border_color = Some(self.danger);
+                    preset.overlay_color = self.colors.on_danger;
+                    preset.press_feedback = self.interaction.press_accent;
+                }
             }
+        } else {
+            preset.style_source = self.source.declared().with_variant("disabled");
+            preset.bg = Some(self.surface_alt);
+            preset.fg = self.text_muted;
+            preset.press_feedback = PressFeedback::None;
         }
+        preset.apply_button_appearance(target);
     }
 
     #[track_caller]
-    pub fn primary_button(&self) -> NodeProps {
+    pub fn primary_button(&self) -> Props<Button> {
         self.button(ButtonVariant::Primary)
     }
 
     #[track_caller]
-    pub fn secondary_button(&self) -> NodeProps {
+    pub fn secondary_button(&self) -> Props<Button> {
         self.button(ButtonVariant::Secondary)
     }
 
     #[track_caller]
-    pub fn outline_button(&self) -> NodeProps {
+    pub fn outline_button(&self) -> Props<Button> {
         self.button(ButtonVariant::Outline)
     }
 
     #[track_caller]
-    pub fn ghost_button(&self) -> NodeProps {
+    pub fn ghost_button(&self) -> Props<Button> {
         self.button(ButtonVariant::Ghost)
     }
 
     #[track_caller]
-    pub fn danger_button(&self) -> NodeProps {
+    pub fn danger_button(&self) -> Props<Button> {
         self.button(ButtonVariant::Danger)
     }
 
     #[track_caller]
-    pub fn disabled_button(&self) -> NodeProps {
-        NodeProps {
-            parts: self.parts.resolve(crate::WidgetClass::BUTTON),
-            style_source: self.source.declared().with_variant("disabled"),
-            bg: Some(self.surface_alt),
-            fg: self.text_muted,
-            border_color: Some(self.border),
-            border_width: self.shape.border_width,
-            press_feedback: PressFeedback::None,
-            enabled: false,
-            ..self.control()
-        }
+    pub fn disabled_button(&self) -> Props<Button> {
+        self.button_state(ButtonVariant::Surface, false)
     }
 
     #[track_caller]

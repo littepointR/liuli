@@ -1,8 +1,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 use liuli::prelude::Key;
+#[cfg(feature = "output-routing")]
+use liuli::prelude::{BuildError, Children, Output, OutputValues};
 use liuli_widgets::{
-    Menu, MenuItem,
+    Menu, MenuItem, MenuState,
     flow::{Control, FlowItem, FlowLayout, FlowValues},
 };
 
@@ -18,6 +20,32 @@ pub const PAGE: FlowLayout<6> = FlowLayout::new([
     FlowItem::new(0, MENU, Control::Menu),
     FlowItem::new(0, HELP, Control::Label),
 ]);
+
+/// The deepest menu contains preset rows whose check icons also depend on level.
+pub fn level_changes_only_header<const D: usize, T>(state: &MenuState<D, T>) -> bool {
+    state.depth() < 2
+}
+
+/// Include preset rows when their panel is visible in the direct framebuffer.
+pub fn level_readers<const D: usize, T>(state: &MenuState<D, T>) -> &'static [Key] {
+    if level_changes_only_header(state) {
+        &[TITLE, GAUGE]
+    } else {
+        &[TITLE, GAUGE, MENU]
+    }
+}
+
+/// Bind the two retained header leaves in the shared layout.
+#[cfg(feature = "output-routing")]
+pub fn bind_level_header(
+    ui: &mut Children<'_, '_>,
+    values: OutputValues<'_>,
+    title: &'static Output,
+    gauge: &'static Output,
+) -> Result<(), BuildError> {
+    ui.bind_output(TITLE, values, title)?;
+    ui.bind_output(GAUGE, values, gauge)
+}
 
 #[derive(Clone, Copy)]
 pub enum Setting {

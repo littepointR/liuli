@@ -118,8 +118,8 @@ fn complex_text(target: &mut Display<'_>) -> Result<(), ()> {
     use liuli::core::geometry::{rgb565_to_u16, u16_to_rgb565};
     use liuli::enhanced::{Editor, ShapingFont, glyphs::raster_glyph, shape_paragraph};
     let fonts = [
-        ShapingFont::from_bytes(include_bytes!(env!("LIULI_ARABIC")), 0).ok_or(())?,
-        ShapingFont::from_bytes(include_bytes!(env!("LIULI_INDIC")), 0).ok_or(())?,
+        ShapingFont::from_bytes(include_bytes!("../../bench-fonts/Arabic.ttf"), 0).ok_or(())?,
+        ShapingFont::from_bytes(include_bytes!("../../bench-fonts/Devanagari.ttf"), 0).ok_or(())?,
     ];
     let mut edit = Editor::new("سلام ".into());
     let mut pixels = alloc::vec![0u16;240*48];

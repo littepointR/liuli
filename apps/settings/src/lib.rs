@@ -1,6 +1,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+/// Default viewport for the Settings preview and its reference workload.
+pub const PREVIEW_SIZE: liuli::prelude::Size = liuli::prelude::Size::new(320, 240);
+
+pub const PREVIEW_BAND_PIXELS: usize =
+    PREVIEW_SIZE.width as usize * liuli::prelude::DEFAULT_BAND_HEIGHT;
+
 pub mod font;
 pub mod model;
 pub mod pages;

@@ -265,6 +265,12 @@ impl SpinBoxState {
         }
     }
 
+    /// Index of the focused digit in visual order, when digit editing is enabled.
+    pub fn active_segment(&self) -> Option<u8> {
+        self.cursor_digit
+            .map(|power| self.max_power_10().saturating_sub(power))
+    }
+
     #[inline]
     const fn segment_count(&self) -> u8 {
         match self.cursor_digit {
@@ -448,9 +454,6 @@ pub fn spin_box(
     let h = theme
         .control_height()
         .max(crate::font_min_line_height(theme.font()).saturating_add(4));
-    let active_seg = state
-        .cursor_digit
-        .map(|p| state.max_power_10().max(p).saturating_sub(p));
     let mut node_props = NodeProps {
         focus_color: theme.focus,
         focus_ring: theme.interaction.focus,
@@ -465,7 +468,7 @@ pub fn spin_box(
             .radius(theme.shape.radius_md)
             .font(theme.font())
             .input(InputSpec::SCRUB_X.with_segments(state.segment_count()))
-            .active_segment(active_seg)
+            .active_segment(state.active_segment())
             .mirror_rtl_actions(!state.rtl)
     };
     if state.rtl {
@@ -670,6 +673,11 @@ impl<const N: usize> Default for PinInputState<N> {
 }
 
 impl<const N: usize> PinInputState<N> {
+    /// Whether committing this digit keeps the control in editing mode.
+    pub fn stays_editing(&self) -> bool {
+        self.pending_digit >= 10 || self.len().saturating_add(1) < N
+    }
+
     #[inline]
     pub const fn new(masked: bool) -> Self {
         Self {
@@ -874,7 +882,6 @@ pub fn pin_input_sized<const N: usize>(
     let h = height.max(crate::font_min_line_height(theme.font()).saturating_add(4));
     let segs = N.clamp(1, 16) as u8;
     let active_seg = state.len().min(usize::from(segs.saturating_sub(1))) as u8;
-    let stay_editing = state.pending_digit >= 10 || state.len().saturating_add(1) < N;
     ui.custom(
         key,
         NodeProps {
@@ -892,7 +899,7 @@ pub fn pin_input_sized<const N: usize>(
                 .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(segs))
                 .active_segment(Some(active_seg))
-                .stay_editing_on_activate(stay_editing)
+                .stay_editing_on_activate(state.stays_editing())
         },
     )?;
     #[cfg(feature = "interactive-overlays")]
@@ -1050,6 +1057,11 @@ impl Default for Ipv4InputState {
 }
 
 impl Ipv4InputState {
+    /// Selected input segment in the rendered control.
+    pub fn active_segment(&self) -> u8 {
+        self.active_octet.min(3)
+    }
+
     #[inline]
     pub const fn new(octets: [u8; 4]) -> Self {
         Self {
@@ -1174,7 +1186,7 @@ pub fn ipv4_input(
                 .radius(theme.shape.radius_md)
                 .font(theme.font())
                 .input(InputSpec::SCRUB_X.with_segments(4))
-                .active_segment(Some(state.active_octet.min(3)))
+                .active_segment(Some(state.active_segment()))
         },
     )?;
     #[cfg(feature = "interactive-overlays")]
@@ -1552,6 +1564,11 @@ impl Default for RangeSliderState {
 }
 
 impl RangeSliderState {
+    /// Selected input segment in the rendered control.
+    pub fn active_segment(&self) -> u8 {
+        self.active_thumb.min(1)
+    }
+
     #[inline]
     pub const fn new(low: i16, high: i16, min: i16, max: i16, step: i16) -> Self {
         let lo_bound = if min <= max { min } else { max };
@@ -1779,7 +1796,7 @@ pub fn range_slider(
             .border(theme.border, theme.shape.border_width.max(1))
             .accent(theme.accent)
             .input(InputSpec::SCRUB_X.with_segments(2))
-            .active_segment(Some(state.active_thumb.min(1)))
+            .active_segment(Some(state.active_segment()))
             .mirror_rtl_actions(!state.rtl)
     };
     if state.rtl {

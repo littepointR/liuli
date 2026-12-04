@@ -9,14 +9,6 @@ use liuli_widgets::{
     rgb8,
 };
 
-/// Preset Material You seeds showcase users can cycle at runtime.
-pub const SEED_PRESETS: [(&str, Rgb565); 4] = [
-    ("Violet", rgb8(103, 80, 164)),
-    ("Emerald", rgb8(0, 110, 70)),
-    ("Coral", rgb8(216, 67, 21)),
-    ("Ocean", rgb8(0, 97, 164)),
-];
-
 /// Generated Material You color roles derived deterministically from an arbitrary RGB565 seed.
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct Md3Scheme {

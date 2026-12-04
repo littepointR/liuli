@@ -762,6 +762,15 @@ impl AnimPool {
     }
 
     pub fn advance(&mut self, now: InstantMs, mut on_dirty: impl FnMut(Rect)) -> bool {
+        self.advance_tracks(now, |_, _, rect| on_dirty(rect))
+    }
+
+    /// Visit the owner and damage of each track whose sampled output changed.
+    pub fn advance_tracks(
+        &mut self,
+        now: InstantMs,
+        mut on_dirty: impl FnMut(Key, AnimProp, Rect),
+    ) -> bool {
         let mut changed = false;
         for idx in 0..self.tracks.len() {
             if !self.tracks[idx].active {
@@ -772,7 +781,8 @@ impl AnimPool {
             self.tracks[idx].last_sample_ms = now;
             if next_val != self.tracks[idx].current_val || finished {
                 self.tracks[idx].current_val = next_val;
-                on_dirty(self.tracks[idx].dirty_rect.to_rect());
+                let track = &self.tracks[idx];
+                on_dirty(track.key, track.prop, track.dirty_rect.to_rect());
                 changed = true;
             }
             if finished {
@@ -793,6 +803,13 @@ impl AnimPool {
             }
         }
         changed
+    }
+
+    pub fn active_keys(&self) -> impl Iterator<Item = Key> + '_ {
+        self.tracks
+            .iter()
+            .filter(|track| track.active)
+            .map(|track| track.key)
     }
 
     pub fn has_active(&self) -> bool {

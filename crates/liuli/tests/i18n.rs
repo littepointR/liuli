@@ -19,6 +19,7 @@ struct I18nTestApp;
 
 impl App for I18nTestApp {
     type Model = I18nModel;
+    type ViewState = ();
     type Msg = LocaleId;
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -37,31 +38,27 @@ impl App for I18nTestApp {
             PluralForm::One => "item",
             _ => "items",
         };
-        layout(
-            Key(1),
-            NodeProps::new().bg(Rgb565::new(0, 0, 0)),
-            move |ui| {
-                let txt = ui.text_fmt(format_args!(
-                    "{} ({})",
-                    TemplateDisplay::new(greet_tmpl, &[&model.name]),
-                    plural_suffix
-                ))?;
-                ui.label(
-                    Key(2),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Px(24))
-                        .text(txt),
-                )?;
-                ui.label(
-                    Key(3),
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Px(24))
-                        .text(TextRef::Static(fallback)),
-                )
-            },
-        )
+        layout(Key(1), Props::new().bg(Rgb565::new(0, 0, 0)), move |ui| {
+            let txt = ui.text_fmt(format_args!(
+                "{} ({})",
+                TemplateDisplay::new(greet_tmpl, &[&model.name]),
+                plural_suffix
+            ))?;
+            ui.label(
+                Key(2),
+                Props::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Px(24))
+                    .text(txt),
+            )?;
+            ui.label(
+                Key(3),
+                Props::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Px(24))
+                    .text(TextRef::Static(fallback)),
+            )
+        })
     }
 }
 
@@ -84,7 +81,7 @@ fn locale_resolution_fallback_plurals_and_template_rendering() {
     );
     assert_eq!(LocaleTable::resolve(LOCALES, zh, TextKey(42)), "");
 
-    let lf4 = include_bytes!("../../../apps/alarms/assets/body.lf4");
+    let lf4 = include_bytes!("assets/alarm-body.lf4");
     let fonts = FontSet::single(Lf4Font::from_bytes(lf4).unwrap());
     let mut storage = Storage::new();
     let model = I18nModel {

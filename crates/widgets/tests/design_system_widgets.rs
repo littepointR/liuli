@@ -100,6 +100,7 @@ struct WidgetSuiteApp;
 
 impl App for WidgetSuiteApp {
     type Model = WidgetModel;
+    type ViewState = ();
     type Msg = WidgetMsg;
 
     const NESTED_SCROLL: bool = true;
@@ -262,12 +263,9 @@ impl App for WidgetSuiteApp {
         let list_vp = (model.viewport.height.saturating_sub(210)).clamp(100, 320) as u16;
         layout(
             KEY_ROOT,
-            NodeProps {
-                width: Length::Fill(1),
-                height: Length::Fill(1),
-                bg: Some(theme.background),
-                ..NodeProps::new()
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .bg(theme.background),
             move |root| {
                 model.drawer.view(
                     root,
@@ -297,12 +295,12 @@ impl App for WidgetSuiteApp {
                                         text: TextRef::Static("Ripple"),
                                         width: Length::Fill(1),
                                         height: Length::Px(32),
-                                        ..theme.primary_button()
+                                        ..theme.primary_button().into()
                                     },
                                     theme.on_accent,
                                     160,
                                 );
-                                hdr.button(KEY_RIPPLE_BTN, ripple_btn)
+                                hdr.leaf(KEY_RIPPLE_BTN, NodeKind::Button, ripple_btn)
                             },
                         )?;
 
@@ -326,12 +324,11 @@ impl App for WidgetSuiteApp {
 
                         content.button(
                             KEY_SHEET_BTN,
-                            NodeProps {
-                                text: TextRef::Static("Open Sheet"),
-                                width: Length::Fill(1),
-                                height: Length::Px(30),
-                                ..theme.secondary_button()
-                            },
+                            theme
+                                .secondary_button()
+                                .text(TextRef::Static("Open Sheet"))
+                                .width(Length::Fill(1))
+                                .height(Length::Px(30)),
                         )?;
 
                         model.swipe.view(
@@ -349,12 +346,10 @@ impl App for WidgetSuiteApp {
                             |card| {
                                 card.label(
                                     KEY_SWIPE_LBL,
-                                    NodeProps {
-                                        text: TextRef::Static("Swipe Item"),
-                                        fg: theme.text,
-                                        font: theme.font(),
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .text(TextRef::Static("Swipe Item"))
+                                        .fg(theme.text)
+                                        .font(theme.font()),
                                 )
                             },
                         )?;
@@ -370,21 +365,19 @@ impl App for WidgetSuiteApp {
                             |list, idx, rh| {
                                 list.button(
                                     Key(500 + idx),
-                                    NodeProps {
-                                        width: Length::Fill(1),
-                                        height: Length::Px(u32::from(rh)),
-                                        text: if idx % 2 == 0 {
+                                    Props::new()
+                                        .width(Length::Fill(1))
+                                        .height(Length::Px(u32::from(rh)))
+                                        .text(if idx % 2 == 0 {
                                             TextRef::Static("Item Row")
                                         } else {
                                             TextRef::Static("Tall Variable Row")
-                                        },
-                                        bg: Some(theme.surface),
-                                        fg: theme.text,
-                                        font: theme.font(),
-                                        focusable: true,
-                                        clickable: true,
-                                        ..NodeProps::new()
-                                    },
+                                        })
+                                        .fg(theme.text)
+                                        .font(theme.font())
+                                        .focusable(true)
+                                        .clickable(true)
+                                        .bg(theme.surface),
                                 )
                             },
                         )?;
@@ -397,12 +390,10 @@ impl App for WidgetSuiteApp {
                             |sheet_body| {
                                 sheet_body.label(
                                     Key(63),
-                                    NodeProps {
-                                        text: TextRef::Static("Sheet Content"),
-                                        fg: theme.text,
-                                        font: theme.font(),
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new()
+                                        .text(TextRef::Static("Sheet Content"))
+                                        .fg(theme.text)
+                                        .font(theme.font()),
                                 )
                             },
                         )
@@ -785,6 +776,7 @@ fn presence_dropdown_bottom_sheet_and_drawer_animate_close_without_blocking() {
     struct ExitApp;
     impl App for ExitApp {
         type Model = ExitModel;
+        type ViewState = ();
         type Msg = ExitMsg;
 
         fn on_action(_: &Self::Model, ev: UiAction) -> Option<Self::Msg> {
@@ -857,7 +849,7 @@ fn presence_dropdown_bottom_sheet_and_drawer_animate_close_without_blocking() {
             ];
             layout(
                 K_ROOT,
-                NodeProps::new()
+                Props::new()
                     .bg(Theme::DARK.background)
                     .size(Length::Fill(1), Length::Fill(1)),
                 move |root| {
@@ -909,7 +901,7 @@ fn presence_dropdown_bottom_sheet_and_drawer_animate_close_without_blocking() {
                         320,
                         Theme::DARK,
                         |panel| {
-                            panel.label(Key(60), Theme::DARK.caption().text(TextRef::Static("S")))
+                            ThemedUi::new(panel, Theme::DARK).caption(Key(60), TextRef::Static("S"))
                         },
                     )
                 },
@@ -1090,6 +1082,7 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
     struct ConsumerApp;
     impl App for ConsumerApp {
         type Model = ConsumerModel;
+        type ViewState = ();
         type Msg = ConsumerMsg;
 
         fn animations(model: &mut Self::Model, visit: &mut dyn FnMut(Key, &mut dyn Animation)) {
@@ -1159,23 +1152,17 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
 
             layout(
                 KEY_ROOT,
-                NodeProps {
-                    width: Length::Fill(1),
-                    height: Length::Fill(1),
-                    padding: EdgeInsets::all(8),
-                    gap: 8,
-                    bg: Some(pill_theme.background),
-                    ..NodeProps::new()
-                },
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .padding(EdgeInsets::all(8))
+                    .bg(pill_theme.background),
                 move |root| {
                     root.column(
                         Key(2),
-                        NodeProps {
-                            width: Length::Fill(1),
-                            height: Length::Fill(1),
-                            gap: 8,
-                            ..NodeProps::new()
-                        },
+                        Props::new()
+                            .width(Length::Fill(1))
+                            .height(Length::Fill(1))
+                            .gap(8),
                         move |col| {
                             tab_strip(
                                 col,
@@ -1209,14 +1196,12 @@ fn tabs_press_rounds_corners_and_sheet_handle_taps_vs_drags_without_panel_scrim_
                         |panel| {
                             panel.label(
                                 Key(63),
-                                NodeProps {
-                                    width: Length::Fill(1),
-                                    height: Length::Px(36),
-                                    text: TextRef::Static("Sheet Body"),
-                                    fg: pill_theme.text,
-                                    font: pill_theme.font(),
-                                    ..NodeProps::new()
-                                },
+                                Props::new()
+                                    .width(Length::Fill(1))
+                                    .height(Length::Px(36))
+                                    .text(TextRef::Static("Sheet Body"))
+                                    .fg(pill_theme.text)
+                                    .font(pill_theme.font()),
                             )
                         },
                     )
@@ -1555,6 +1540,7 @@ fn sheet_drawer_swipe_and_pull_support_midflight_grab_child_drag_arbitration_and
     struct GestureApp;
     impl App for GestureApp {
         type Model = GestureModel;
+        type ViewState = ();
         type Msg = GestureMsg;
         const NESTED_SCROLL: bool = true;
 
@@ -1668,7 +1654,7 @@ fn sheet_drawer_swipe_and_pull_support_midflight_grab_child_drag_arbitration_and
             let snap = *m;
             layout(
                 KEY_ROOT,
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .bg(Theme::DARK.background),
                 move |root| {
@@ -1717,8 +1703,9 @@ fn sheet_drawer_swipe_and_pull_support_midflight_grab_child_drag_arbitration_and
                                         },
                                     )?;
                                     for i in 0..8u32 {
-                                        sc.label(
+                                        sc.leaf(
                                             Key(200 + i),
+                                            NodeKind::Label,
                                             Theme::DARK
                                                 .caption()
                                                 .height(Length::Px(32))
@@ -1736,10 +1723,8 @@ fn sheet_drawer_swipe_and_pull_support_midflight_grab_child_drag_arbitration_and
                         280,
                         Theme::DARK,
                         |panel| {
-                            panel.label(
-                                Key(54),
-                                Theme::DARK.caption().text(TextRef::Static("Sheet Body")),
-                            )?;
+                            ThemedUi::new(panel, Theme::DARK)
+                                .caption(Key(54), TextRef::Static("Sheet Body"))?;
                             panel.button(
                                 K_SHEET_BTN,
                                 Theme::DARK

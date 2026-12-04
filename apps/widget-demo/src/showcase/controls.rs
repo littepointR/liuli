@@ -1,4 +1,4 @@
-use super::{ShowcaseModel, i18n, sections};
+use super::{ControlField, i18n, sections};
 use liuli::prelude::*;
 use liuli_widgets::{
     ButtonVariant, Theme, arc_knob, badge_button, checkbox, number_editor, radio, selector,
@@ -15,15 +15,15 @@ const VARIANTS: [(ButtonVariant, IconKind, &str); 6] = [
 ];
 
 pub fn build(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
-    let zh = model.is_zh();
+    let values = model.outputs;
     let c = i18n::copy(model.locale);
     let card_h = model.card_height();
     let pad = model.pad();
-    let card_props = NodeProps::new()
+    let card_props = Props::new()
         .width(Length::Fill(1))
         .height(card_h)
         .padding(EdgeInsets::all(pad))
@@ -54,13 +54,22 @@ pub fn build(
         |cols| {
             // Left/Top Card: All ButtonVariants, Disabled, IconKind cycle, Badge -> Confirm -> Toast
             cols.column(Key(301), card_props, |left| {
-                let status_str = left.text_fmt(format_args!(
+                const STATUS: Output = text_output!(
+                    [
+                        locale = ControlField::Locale.source(),
+                        last = super::ButtonField::LastButton.source(),
+                        hits = super::ButtonField::Hits.source()
+                    ],
                     "{}: {} (#{})",
-                    if zh { "最近操作" } else { "Button" },
-                    model.last_button.map_or("-", |i| VARIANTS[i].2),
-                    model.button_hits
-                ))?;
-                left.label(Key(302), theme.caption().text(status_str))?;
+                    if locale.0 == 1 {
+                        "最近操作"
+                    } else {
+                        "Button"
+                    },
+                    last.map_or("-", |i| VARIANTS[i].2),
+                    hits
+                );
+                left.output(Key(302), theme.caption(), values, &STATUS)?;
                 left.wrap(
                     Key(303),
                     NodeProps::new()
@@ -143,27 +152,48 @@ pub fn build(
                         .gap(8)
                         .align_cross(Align::Center),
                     |r| {
-                        let lvl = r.text_fmt(format_args!("{}", model.level))?;
+                        const DIAL: Output = output!(
+                            reading(NodeKind::Custom),
+                            [v = ControlField::Level.source()],
+                            v,
+                            "{}",
+                            v
+                        );
                         let knob_d = (model.viewport.width.min(model.viewport.height) / 8)
                             .clamp(48, 68) as u16;
-                        arc_knob(r, Key(710), knob_d, 0..=100, model.level, 5, lvl, theme)?;
+                        arc_knob(
+                            r,
+                            Key(710),
+                            knob_d,
+                            0..=100,
+                            0,
+                            5,
+                            TextRef::Static(""),
+                            theme,
+                        )?;
+                        r.bind_output(Key(710), values, &DIAL)?;
                         r.column(
                             Key(322),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Fill(1))
                                 .height(Length::Content)
                                 .gap(4),
                             |sliders| {
-                                ticked_slider(
+                                const TICKS: Output = output!(
+                                    value(NodeKind::Slider),
+                                    [v = ControlField::Level.source()],
+                                    v
+                                );
+                                ticked_slider(sliders, Key(712), 0..=100, 0, 5, 5, theme)?;
+                                sliders.bind_output(Key(712), values, &TICKS)?;
+                                number_editor(
                                     sliders,
-                                    Key(712),
+                                    Key(713),
                                     0..=100,
-                                    model.level,
-                                    5,
+                                    liuli_widgets::bind!(values, ControlField::Level),
                                     5,
                                     theme,
-                                )?;
-                                number_editor(sliders, Key(713), 0..=100, model.level, 5, theme)
+                                )
                             },
                         )
                     },
@@ -194,30 +224,37 @@ pub fn build(
                             model.high_contrast,
                             compact_t,
                         )?;
-                        radio(
-                            choices,
-                            Key(332),
-                            TextRef::Static(c.radio_labels[0]),
-                            model.radio_idx == 0,
-                            compact_t,
-                        )?;
-                        radio(
-                            choices,
-                            Key(333),
-                            TextRef::Static(c.radio_labels[1]),
-                            model.radio_idx == 1,
-                            compact_t,
-                        )
+                        const FIRST: Output = output!(
+                            checked(NodeKind::Custom),
+                            [index = super::ButtonField::Radio.source()],
+                            index == 0
+                        );
+                        const SECOND: Output = output!(
+                            checked(NodeKind::Custom),
+                            [index = super::ButtonField::Radio.source()],
+                            index == 1
+                        );
+                        for (key, label, output) in [
+                            (Key(332), c.radio_labels[0], &FIRST),
+                            (Key(333), c.radio_labels[1], &SECOND),
+                        ] {
+                            radio(choices, key, TextRef::Static(label), false, compact_t)?;
+                            choices.bind_output(key, values, output)?;
+                        }
+                        Ok(())
                     },
                 )?;
 
-                right.progress_bar(
+                const LEVEL: Output = Output::progress(ControlField::Level.source());
+                right.output(
                     Key(319),
                     NodeProps {
                         width: Length::Fill(1),
                         height: Length::Px(8),
-                        ..theme.progress_bar(model.level)
+                        ..theme.progress_bar(0)
                     },
+                    values,
+                    &LEVEL,
                 )
             })
         },

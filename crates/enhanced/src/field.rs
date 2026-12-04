@@ -132,6 +132,11 @@ impl<'a> TextField<'a> {
         self.revision
     }
 
+    /// Borrow the visual revision for a view that subscribes to this field.
+    pub fn revision_ref(&self) -> &u16 {
+        &self.revision
+    }
+
     pub fn gamma(&self) -> TextGamma {
         self.gamma
     }
@@ -396,6 +401,19 @@ impl<'a> TextField<'a> {
     }
 
     pub fn apply(&mut self, input: TextInput<'_>) -> Result<(), FieldError> {
+        // IME hosts may resend the current preedit, or cancel an already completed edit.
+        let same_preedit = match input {
+            TextInput::Compose(text) => self.editor.preedit() == Some(text),
+            TextInput::Cancel => self.editor.preedit().is_none(),
+            _ => false,
+        };
+        if same_preedit {
+            if self.focused && !self.cursor_visible {
+                self.cursor_visible = true;
+                self.revision = self.revision.wrapping_add(1);
+            }
+            return Ok(());
+        }
         let mut next = self.editor.clone();
         match input {
             TextInput::Compose(s) | TextInput::Commit(s) => {

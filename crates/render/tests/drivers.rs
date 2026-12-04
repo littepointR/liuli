@@ -292,7 +292,7 @@ fn paged_mono_chunks_narrow_page_buf_and_touch_decoders_filter_bad_packets() {
     use liuli_core::paint::{CommandList, SliceSceneResources};
     use liuli_text::{FontSet, Lf4Font};
 
-    let settings_lf4 = include_bytes!("../../../apps/settings/assets/settings.lf4");
+    let settings_lf4 = include_bytes!("assets/body16.lf4");
     let font = FontSet::single(Lf4Font::from_bytes(settings_lf4).unwrap());
 
     let mut oled = Ssd1306::new(MockCmdBus::default(), 32, 16);

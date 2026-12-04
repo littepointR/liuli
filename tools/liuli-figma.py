@@ -324,12 +324,13 @@ def escape_rs(s: str) -> str:
     )
 
 
-def props_expr(node: dict[str, Any], is_root: bool) -> str:
+def props_expr(node: dict[str, Any], widget: str) -> str:
     w, h = node_dimensions(node)
     h_sz = node.get("layoutSizingHorizontal")
     v_sz = node.get("layoutSizingVertical")
-    chain = ["NodeProps::new()"]
-    if not is_root:
+    typed = widget in ("root", "column", "label", "button")
+    chain = ["Props::new()" if typed else "NodeProps::new()"]
+    if widget != "root":
         chain.append(f".width({map_length(h_sz, w)})")
         chain.append(f".height({map_length(v_sz, h)})")
     else:
@@ -348,7 +349,7 @@ def props_expr(node: dict[str, Any], is_root: bool) -> str:
             )
 
     gap = int(round(float(node.get("itemSpacing", 0))))
-    if gap > 0:
+    if gap > 0 and widget in ("row", "column", "wrap"):
         chain.append(f".gap({gap})")
 
     p_align = node.get("primaryAxisAlignItems", "MIN")
@@ -357,17 +358,16 @@ def props_expr(node: dict[str, Any], is_root: bool) -> str:
         "MAX": "Justify::End",
         "SPACE_BETWEEN": "Justify::SpaceBetween",
     }
-    if p_align in justify_map:
+    if p_align in justify_map and widget in ("row", "column", "wrap"):
         chain.append(f".justify({justify_map[p_align]})")
 
     c_align = node.get("counterAxisAlignItems", "MIN")
     align_map = {"CENTER": "Align::Center", "MAX": "Align::End", "STRETCH": "Align::Stretch"}
-    if c_align in align_map:
+    if c_align in align_map and widget in ("row", "column", "wrap", "root", "stack"):
         chain.append(f".align_cross({align_map[c_align]})")
 
-    ntype = node.get("type", "FRAME")
     fill = solid_fill(node)
-    if ntype == "TEXT":
+    if widget == "label":
         if fill:
             chain.append(f".fg(rgb8({fill[0]}, {fill[1]}, {fill[2]}))")
         style = node.get("style") or {}
@@ -412,17 +412,17 @@ def emit_node(
     pad = " " * indent
     name = " ".join(str(node.get("name", "node")).splitlines())
     ntype = node.get("type", "FRAME")
-    props = props_expr(node, is_root)
 
     if is_root:
         lines.append(f"{pad}// Figma frame: {name}")
         children = [c for c in node.get("children", []) if c.get("visible", True)]
         if node.get("layoutMode") in ("HORIZONTAL", "VERTICAL") and children:
-            root_shell = "NodeProps::new().width(Length::Fill(1)).height(Length::Fill(1))"
+            root_shell = "Props::new().size(Length::Fill(1), Length::Fill(1))"
             lines.append(f"{pad}layout(Key({key_id}), {root_shell}, |root_ui| {{")
             emit_node(node, "root_ui", indent + 4, next_key, False, lines, "")
             lines.append(f"{pad}}})")
         else:
+            props = props_expr(node, "root")
             lines.append(f"{pad}layout(Key({key_id}), {props}, |ui| {{")
             if not children:
                 lines.append(f"{pad}    Ok(())")
@@ -442,6 +442,7 @@ def emit_node(
             method = "column"
         else:
             method = "stack"
+        props = props_expr(node, method)
         child_ui = f"c{key_id}"
         lines.append(f"{pad}// {name} ({ntype})")
         lines.append(f"{pad}{ui_var}.{method}(Key({key_id}), {props}, |{child_ui}| {{")
@@ -450,10 +451,13 @@ def emit_node(
             emit_node(ch, child_ui, indent + 4, next_key, False, lines, "" if is_last else "?;")
         lines.append(f"{pad}}}){sep}")
     elif ntype == "TEXT":
+        props = props_expr(node, "label")
         lines.append(f"{pad}{ui_var}.label(Key({key_id}), {props}){sep} // {name}")
     elif "button" in name.lower() or "btn" in name.lower():
-        lines.append(f"{pad}{ui_var}.button(Key({key_id}), {props}.clickable(true).focusable(true)){sep} // {name}")
+        props = props_expr(node, "button")
+        lines.append(f"{pad}{ui_var}.button(Key({key_id}), {props}){sep} // {name}")
     else:
+        props = props_expr(node, "custom")
         lines.append(f"{pad}{ui_var}.custom(Key({key_id}), {props}){sep} // {name} ({ntype})")
 
 

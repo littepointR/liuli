@@ -56,22 +56,10 @@ mod heap {
     }
 }
 
-struct Label;
-impl App for Label {
-    type Model = ();
-    type Msg = ();
-    fn update(_: &mut (), _: (), _: InstantMs) -> Change {
-        Change::Unchanged
-    }
-    fn on_action(_: &(), _: UiAction) -> Option<()> {
-        None
-    }
-    fn view(_: &()) -> impl Scene {
-        layout(Key(1), NodeProps::new(), move |ui| {
-            ui.label(Key(2), NodeProps::new().text(TextRef::Static("A")))
-        })
-    }
-}
+#[cfg_attr(feature = "routed-reading", path = "reading.rs")]
+mod label;
+use label::Label;
+
 struct Sink;
 impl DisplaySink for Sink {
     type Error = ();
@@ -83,13 +71,10 @@ impl DisplaySink for Sink {
 #[unsafe(no_mangle)]
 pub extern "C" fn Reset() -> ! {
     // Link-time footprint probe only. Use the reference firmware for runnable board startup.
-    let font = Lf4Font::from_bytes(black_box(include_bytes!(
-        "../../../apps/widget-demo/assets/heading.lf4"
-    )))
-    .unwrap();
+    let font = Lf4Font::from_bytes(black_box(include_bytes!("../assets/heading.lf4"))).unwrap();
     let mut e = Engine::<Label>::new_in_place_with_provider(
         unsafe { &mut *(&raw mut STORAGE) },
-        (),
+        Default::default(),
         FontSet::single(font),
         Rect::new(0, 0, 64, 32),
         InstantMs(0),

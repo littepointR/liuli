@@ -9,12 +9,12 @@ license.workspace = true
 capacity-example = "alarms-capacity"
 
 [dependencies]
-liuli.workspace = true
+liuli = { workspace = true, features = ["output-routing"] }
 liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets" }
 
 [dev-dependencies]
 liuli = { workspace = true, features = ["host-testing"] }
-liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false }
+liuli-sim = { version = "=1.0.0", path = "../../host/sim", default-features = false, features = ["replay-reference"] }
 
 [features]
 scene-planner = ["liuli/scene-planner"]
@@ -23,3 +23,7 @@ enhanced = ["liuli/enhanced"]
 [[example]]
 name = "editor"
 required-features = ["enhanced"]
+
+[[example]]
+name = "alarms-capacity"
+required-features = ["liuli/scene-planner"]

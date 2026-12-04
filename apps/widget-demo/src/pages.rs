@@ -23,17 +23,21 @@ fn wide(height: Length) -> NodeProps {
         ..NodeProps::new()
     }
 }
-pub(super) fn view(m: &Model) -> impl Scene {
+pub(super) fn build(
+    m: &Model,
+    values: OutputValues<'_>,
+    out: &mut ViewBuilder<'_>,
+) -> Result<(), BuildError> {
+    #[cfg(all(test, feature = "desktop"))]
+    crate::output_tests::count_build();
     let t = m.theme();
-    let full = wide(Length::Fill(1));
     let padding = EdgeInsets::all(10);
     let gap = t.spacing();
     layout(
         Key(1),
-        NodeProps {
-            bg: Some(t.background),
-            ..full
-        },
+        Props::new()
+            .size(Length::Fill(1), Length::Fill(1))
+            .bg(t.background),
         move |root| {
             let page = root.variant_with(m.page, PAGES.len() + 1, |i| {
                 if i == 0 { Page::Home } else { PAGES[i - 1].0 }
@@ -47,12 +51,11 @@ pub(super) fn view(m: &Model) -> impl Scene {
             let mut ui = ThemedUi::new(root, t);
             ui.column(
                 Key(2),
-                NodeProps {
-                    padding,
-                    gap: 8,
-                    align_cross: Align::Stretch,
-                    ..full
-                },
+                Props::new()
+                    .size(Length::Fill(1), Length::Fill(1))
+                    .padding(padding)
+                    .gap(8)
+                    .align_cross(Align::Stretch),
                 |ui| {
                     ui.row(
                         Key(7),
@@ -74,30 +77,22 @@ pub(super) fn view(m: &Model) -> impl Scene {
                             if m.landscape && page.is_tab() {
                                 bar.column(
                                     Key(95),
-                                    NodeProps {
-                                        width: Length::Px(280),
-                                        height: Length::Content,
-                                        ..NodeProps::new()
-                                    },
+                                    Props::new().width(Length::Px(280)).height(Length::Content),
                                     |nav| navigation(nav, page),
                                 )?;
                             }
                             let home = page == Page::Home;
                             bar.button_props(
                                 if home { Key(5) } else { Key(3) },
-                                ButtonVariant::Secondary,
-                                NodeProps {
-                                    text: TextRef::Static(if home {
+                                t.secondary_button()
+                                    .size(Length::Px(if home { 86 } else { 64 }), Length::Px(34))
+                                    .text(TextRef::Static(if home {
                                         if m.dark { "Day" } else { "Night" }
                                     } else {
                                         "Back"
-                                    }),
-                                    icon: if home { IconKind::Moon } else { IconKind::None },
-                                    height: Length::Px(34),
-                                    width: Length::Px(if home { 86 } else { 64 }),
-                                    padding: EdgeInsets::symmetric(8, 3),
-                                    ..t.secondary_button()
-                                },
+                                    }))
+                                    .icon(if home { IconKind::Moon } else { IconKind::None })
+                                    .padding(EdgeInsets::symmetric(8, 3)),
                             )
                         },
                     )?;
@@ -107,8 +102,9 @@ pub(super) fn view(m: &Model) -> impl Scene {
                     if page == Page::List {
                         return if m.landscape {
                             ui.row(Key(470), studio::group(), |columns| {
-                                columns.column(
+                                columns.container(
                                     Key(471),
+                                    NodeKind::Column,
                                     NodeProps {
                                         width: Length::Fill(3),
                                         gap: 8,
@@ -116,13 +112,14 @@ pub(super) fn view(m: &Model) -> impl Scene {
                                     },
                                     |left| tape_rows(left, m, viewport),
                                 )?;
-                                columns.column(
+                                columns.container(
                                     Key(472),
+                                    NodeKind::Column,
                                     NodeProps {
                                         width: Length::Fill(2),
                                         ..t.card()
                                     },
-                                    |right| studio::loaded(right, m),
+                                    |right| studio::loaded(right, m, values),
                                 )
                             })
                         } else {
@@ -138,35 +135,36 @@ pub(super) fn view(m: &Model) -> impl Scene {
                         |scroll| {
                             scroll.column(
                                 Key(10),
-                                NodeProps {
-                                    gap,
-                                    align_cross: Align::Stretch,
-                                    ..wide(Length::Content)
-                                },
+                                Props::new()
+                                    .size(Length::Fill(1), Length::Content)
+                                    .gap(gap)
+                                    .align_cross(Align::Stretch),
                                 |body| {
                                     if m.landscape
                                         && !matches!(page, Page::Home | Page::Inputs | Page::Depth)
                                     {
                                         body.row(Key(470), studio::group(), |columns| {
-                                            columns.column(
+                                            columns.container(
                                                 Key(471),
+                                                NodeKind::Column,
                                                 NodeProps {
                                                     width: Length::Fill(3),
                                                     ..t.card()
                                                 },
-                                                |left| contents(left, m, page),
+                                                |left| contents(left, m, page, values),
                                             )?;
-                                            columns.column(
+                                            columns.container(
                                                 Key(472),
+                                                NodeKind::Column,
                                                 NodeProps {
                                                     width: Length::Fill(2),
                                                     ..t.card()
                                                 },
-                                                |right| studio::loaded(right, m),
+                                                |right| studio::loaded(right, m, values),
                                             )
                                         })
                                     } else {
-                                        contents(body, m, page)
+                                        contents(body, m, page, values)
                                     }
                                 },
                             )
@@ -183,6 +181,7 @@ pub(super) fn view(m: &Model) -> impl Scene {
             Ok(())
         },
     )
+    .build(out)
 }
 fn navigation(ui: &mut ThemedUi<'_, '_, '_>, page: Page) -> Result<(), BuildError> {
     ui.tabs(
@@ -217,7 +216,7 @@ fn tape_rows(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, viewport: u16) -> Result<
             let selected = m.selected == Some(key);
             let text = rows.text_fmt(format_args!("{:02}   {}", take.number, take))?;
             let base = if selected {
-                t.secondary_button()
+                t.secondary_button().into()
             } else {
                 t.control()
             };
@@ -241,8 +240,9 @@ fn tape_rows(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, viewport: u16) -> Result<
                     ..base
                 },
                 |line| {
-                    line.label(
+                    line.leaf(
                         Key(3000 + 2 * key.0),
+                        NodeKind::Label,
                         NodeProps {
                             text,
                             fg: if selected { t.accent } else { t.text },
@@ -255,8 +255,9 @@ fn tape_rows(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, viewport: u16) -> Result<
                         take.seconds / 60,
                         take.seconds % 60
                     ))?;
-                    line.label(
+                    line.leaf(
                         Key(3001 + 2 * key.0),
+                        NodeKind::Label,
                         NodeProps {
                             text: duration,
                             text_align: TextAlign::End,
@@ -269,13 +270,18 @@ fn tape_rows(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, viewport: u16) -> Result<
         },
     )
 }
-fn contents(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, page: Page) -> Result<(), BuildError> {
+fn contents(
+    ui: &mut ThemedUi<'_, '_, '_>,
+    m: &Model,
+    page: Page,
+    values: OutputValues<'_>,
+) -> Result<(), BuildError> {
     let t = ui.theme();
     match page {
-        Page::Home => return studio::deck(ui, m),
+        Page::Home => return studio::deck(ui, m, values),
         Page::Depth => return depth::page(ui, m),
         Page::Motion => return m.motion.page(ui),
-        Page::Inputs => return studio::mixer(ui, m),
+        Page::Inputs => return studio::mixer(ui, m, values),
         Page::Data => {
             let level = ui.text_fmt(format_args!("Input level   /   {}%", m.level))?;
             ui.caption(Key(20), level)?;
@@ -321,12 +327,21 @@ fn contents(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, page: Page) -> Result<(), 
                     m.choice,
                 )?;
             } else {
-                let text = ui.text_fmt(format_args!("Input gain   /   {}%", m.value))?;
-                ui.caption(Key(21), text)?;
-                ui.number_editor(Key(57), 0..=100, m.value, 5)?;
+                const GAIN: Output = text_output!(
+                    [gain = StudioField::Gain.source()],
+                    "Input gain   /   {}%",
+                    gain
+                );
+                ui.raw().output(Key(21), t.caption(), values, &GAIN)?;
+                ui.number_editor(
+                    Key(57),
+                    0..=100,
+                    liuli_widgets::bind!(values, StudioField::Gain),
+                    5,
+                )?;
             }
         }
-        Page::Feedback => return studio::capture(ui, m),
+        Page::Feedback => return studio::capture(ui, m, values),
         Page::List => {}
         Page::Icons => {
             let selected = ui.text_fmt(format_args!("Current stamp   /   {}", ICONS[m.icon].1))?;
@@ -349,13 +364,10 @@ fn contents(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, page: Page) -> Result<(), 
                             };
                             r.button_props(
                                 Key(200 + i as u32),
-                                variant,
-                                NodeProps {
-                                    icon,
-                                    text: TextRef::Static(name),
-                                    padding: EdgeInsets::symmetric(6, 4),
-                                    ..t.button(variant)
-                                },
+                                t.button(variant)
+                                    .icon(icon)
+                                    .text(TextRef::Static(name))
+                                    .padding(EdgeInsets::symmetric(6, 4)),
                             )?;
                         }
                         Ok(())
@@ -375,20 +387,41 @@ fn contents(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, page: Page) -> Result<(), 
                     layers.custom(
                         Key(71),
                         NodeProps {
-                            theme_id: u16::from(m.angle) | ((m.scale as u16) << 8),
-                            value: m.alpha,
                             ..wide(Length::Fill(1))
                         },
-                    )
+                    )?;
+                    layers.raw().bind_output(Key(71), values, &studio::ARTWORK)
                 },
             )?;
             ui.button(Key(72), "Rotate", IconKind::Reset, ButtonVariant::Primary)?;
-            let scale = ui.text_fmt(format_args!("Scale   /   {}%", m.scale))?;
-            ui.caption(Key(21), scale)?;
-            ui.slider_range(Key(74), 20, 100, 1, m.scale)?;
-            let alpha = ui.text_fmt(format_args!("Opacity   /   {} of 15", m.alpha))?;
-            ui.caption(Key(20), alpha)?;
-            ui.slider_range(Key(73), 0, 15, 1, m.alpha)?;
+            const SCALE_LABEL: Output = text_output!(
+                [scale = StudioField::Scale.source()],
+                "Scale   /   {}%",
+                scale
+            );
+            const OPACITY_LABEL: Output = text_output!(
+                [alpha = StudioField::Alpha.source()],
+                "Opacity   /   {} of 15",
+                alpha
+            );
+            ui.raw()
+                .output(Key(21), t.caption(), values, &SCALE_LABEL)?;
+            ui.slider_range(
+                Key(74),
+                20,
+                100,
+                1,
+                liuli_widgets::bind!(values, StudioField::Scale),
+            )?;
+            ui.raw()
+                .output(Key(20), t.caption(), values, &OPACITY_LABEL)?;
+            ui.slider_range(
+                Key(73),
+                0,
+                15,
+                1,
+                liuli_widgets::bind!(values, StudioField::Alpha),
+            )?;
         }
         #[cfg(feature = "enhanced")]
         Page::Text => {
@@ -405,10 +438,14 @@ fn contents(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, page: Page) -> Result<(), 
                         NodeProps {
                             focusable: true,
                             clickable: true,
-                            theme_id: m.field.revision(),
                             ..wide(Length::Px(44))
                         },
-                    )
+                    )?;
+                    const EDITOR: Output = output!(
+                        widget(NodeKind::Custom), [ref field = super::StudioText::Editor.source()],
+                        LeafUpdate::new().revision(u32::from(field.revision()))
+                    );
+                    box_ui.raw().bind_output(Key(80), values, &EDITOR)
                 },
             )?;
             ui.row(Key(76), studio::row_props(t), |r| {
@@ -451,8 +488,9 @@ fn contents(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, page: Page) -> Result<(), 
                         TextRef::Static("Tone logged"),
                         m.room_tone_logged,
                     )?;
-                    card.label(
+                    card.raw().leaf(
                         Key(87),
+                        NodeKind::Label,
                         NodeProps {
                             text: TextRef::Static("Capture thirty seconds before the next take."),
                             line_spacing: 2,
@@ -460,8 +498,9 @@ fn contents(ui: &mut ThemedUi<'_, '_, '_>, m: &Model, page: Page) -> Result<(), 
                             ..t.paragraph()
                         },
                     )?;
-                    card.label(
+                    card.raw().leaf(
                         Key(89),
+                        NodeKind::Label,
                         NodeProps {
                             text: TextRef::Static("Log the room tone"),
                             underline: !m.room_tone_logged,

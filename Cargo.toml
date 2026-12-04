@@ -6,6 +6,7 @@ members = [
     "crates/render",
     "crates/liuli",
     "apps/settings",
+    "apps/settings-sim",
     "crates/widgets",
     "crates/themes",
     "crates/enhanced",
@@ -26,11 +27,14 @@ rust-version = "1.100"
 version = "1.0.0"
 license = "MIT"
 
+[workspace.metadata.liuli-fontpack]
+project = "apps/settings/fonts.toml"
+
 [workspace.dependencies]
 embedded-graphics-core = { version = "=0.4.1", default-features = false }
 embedded-graphics = { version = "=0.8.2", default-features = false }
 liuli-core = { version = "=1.0.0", path = "crates/core" }
 liuli-text = { version = "=1.0.0", path = "crates/text" }
-liuli-render = { version = "=1.0.0", path = "crates/render" }
+liuli-render = { version = "=1.0.0", path = "crates/render", default-features = false }
 liuli = { version = "=1.0.0", path = "crates/liuli" }
 liuli-settings = { version = "=1.0.0", path = "apps/settings" }

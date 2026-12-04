@@ -1,7 +1,7 @@
 use core::sync::atomic::{AtomicI32, Ordering};
 use liuli::prelude::*;
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
 
 fn fonts() -> FontSet<'static> {
     FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).expect("valid font"))
@@ -60,6 +60,7 @@ struct CustomScrollApp;
 
 impl App for CustomScrollApp {
     type Model = ();
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -87,9 +88,7 @@ impl App for CustomScrollApp {
     fn view(_: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1)),
+            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
             |root| {
                 root.scroll_y(
                     Key(2),
@@ -106,7 +105,7 @@ impl App for CustomScrollApp {
                             |cc| {
                                 cc.label(
                                     Key(10),
-                                    NodeProps::new()
+                                    Props::new()
                                         .width(Length::Px(60))
                                         .height(Length::Px(24))
                                         .text(TextRef::Static("Item")),
@@ -179,6 +178,7 @@ struct ClipApp;
 
 impl App for ClipApp {
     type Model = ();
+    type ViewState = ();
     type Msg = Key;
 
     fn on_action(_: &Self::Model, a: UiAction) -> Option<Self::Msg> {
@@ -195,20 +195,18 @@ impl App for ClipApp {
     fn view(_: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1)),
+            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
             |root| {
                 root.column(
                     Key(3),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Px(100))
                         .height(Length::Px(90))
                         .gap(8),
                     |col| {
                         col.button(
                             Key(10),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Px(100))
                                 .height(Length::Px(24))
                                 .focusable(true)
@@ -216,8 +214,9 @@ impl App for ClipApp {
                                 .text(TextRef::Static("Clipped")),
                         )?;
                         col.set_offset(Key(10), 20, 0)?;
-                        col.button(
+                        col.leaf(
                             Key(11),
+                            NodeKind::Button,
                             NodeProps::new()
                                 .width(Length::Px(100))
                                 .height(Length::Px(24))
@@ -227,8 +226,9 @@ impl App for ClipApp {
                                 .text(TextRef::Static("Escape")),
                         )?;
                         col.set_offset(Key(11), 20, 0)?;
-                        col.button(
+                        col.leaf(
                             Key(12),
+                            NodeKind::Button,
                             NodeProps {
                                 focus_ring: FocusRingStyle {
                                     offset: 4,
@@ -325,6 +325,7 @@ struct BounceApp;
 
 impl App for BounceApp {
     type Model = ();
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -338,9 +339,7 @@ impl App for BounceApp {
     fn view(_: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1)),
+            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
             |root| {
                 root.scroll_y(
                     Key(2),
@@ -351,7 +350,7 @@ impl App for BounceApp {
                     |sv| {
                         sv.label(
                             Key(10),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Fill(1))
                                 .height(Length::Px(220))
                                 .text(TextRef::Static("Tall")),
@@ -454,6 +453,7 @@ mod layer_test {
 
     impl App for ScaledApp {
         type Model = ();
+        type ViewState = ();
         type Msg = (Key, i32);
 
         fn on_pointer(_: &Self::Model, key: Key, ev: PointerEvent) -> Option<Self::Msg> {
@@ -487,21 +487,15 @@ mod layer_test {
         fn view(_: &Self::Model) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1)),
+                Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
                 |root| {
                     root.column(
                         Key(2),
-                        NodeProps::new()
-                            .width(Length::Px(200))
-                            .height(Length::Px(140)),
+                        Props::new().width(Length::Px(200)).height(Length::Px(140)),
                         |col| {
                             col.column(
                                 Key(3),
-                                NodeProps::new()
-                                    .width(Length::Px(120))
-                                    .height(Length::Px(80)),
+                                Props::new().width(Length::Px(120)).height(Length::Px(80)),
                                 |panel| {
                                     panel.custom(
                                         Key(10),
@@ -515,7 +509,7 @@ mod layer_test {
                             col.animate_layer_transform(Key(3), 15, 0, 500)?;
                             col.button(
                                 Key(20),
-                                NodeProps::new()
+                                Props::new()
                                     .width(Length::Px(60))
                                     .height(Length::Px(60))
                                     .focusable(true)
@@ -625,6 +619,7 @@ struct RtlApp;
 
 impl App for RtlApp {
     type Model = RtlModel;
+    type ViewState = ();
     type Msg = UiAction;
 
     fn on_action(_: &Self::Model, a: UiAction) -> Option<Self::Msg> {
@@ -650,14 +645,14 @@ impl App for RtlApp {
         let chk = m.toggled;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .width(Length::Fill(1))
                 .height(Length::Fill(1))
                 .dir(LayoutDir::Rtl),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Fill(1))
                         .height(Length::Fill(1))
                         .gap(6),
@@ -671,21 +666,24 @@ impl App for RtlApp {
                             |row| {
                                 row.button(
                                     Key(10),
-                                    NodeProps::new()
+                                    Props::new()
+                                        .input(InputSpec::READ_ONLY)
                                         .width(Length::Px(40))
                                         .height(Length::Px(24))
                                         .text(TextRef::Static("A")),
                                 )?;
                                 row.button(
                                     Key(11),
-                                    NodeProps::new()
+                                    Props::new()
+                                        .input(InputSpec::READ_ONLY)
                                         .width(Length::Px(40))
                                         .height(Length::Px(24))
                                         .text(TextRef::Static("B")),
                                 )?;
                                 row.button(
                                     Key(12),
-                                    NodeProps::new()
+                                    Props::new()
+                                        .input(InputSpec::READ_ONLY)
                                         .width(Length::Px(40))
                                         .height(Length::Px(24))
                                         .text(TextRef::Static("C")),
@@ -694,7 +692,7 @@ impl App for RtlApp {
                         )?;
                         col.slider(
                             Key(20),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Px(120))
                                 .height(Length::Px(24))
                                 .range(0, 100, 10)
@@ -860,6 +858,7 @@ fn rtl_scroll_x_wheel_and_tab_bar_reveal_work_across_clip_and_tools() {
     struct RtlScrollApp;
     impl App for RtlScrollApp {
         type Model = RtlScrollModel;
+        type ViewState = ();
         type Msg = u32;
 
         fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
@@ -877,7 +876,7 @@ fn rtl_scroll_x_wheel_and_tab_bar_reveal_work_across_clip_and_tools() {
         fn view(m: &Self::Model) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .size(Length::Fill(1), Length::Fill(1))
                     .dir(LayoutDir::Rtl),
                 |ui| {
@@ -910,7 +909,8 @@ fn rtl_scroll_x_wheel_and_tab_bar_reveal_work_across_clip_and_tools() {
                                     }
                                     bar.button(
                                         Key(29),
-                                        NodeProps::new()
+                                        Props::new()
+                                            .input(InputSpec::READ_ONLY)
                                             .size(Length::Px(32), Length::Px(24))
                                             .focusable(true),
                                     )
@@ -926,7 +926,7 @@ fn rtl_scroll_x_wheel_and_tab_bar_reveal_work_across_clip_and_tools() {
                                     for id in 31..=35u32 {
                                         sx.button(
                                             Key(id),
-                                            NodeProps::new()
+                                            Props::new()
                                                 .size(Length::Px(50), Length::Px(30))
                                                 .focusable(true)
                                                 .clickable(true),

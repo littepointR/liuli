@@ -1,8 +1,80 @@
+use crate::view::NodeKind;
+
 include!(concat!(env!("OUT_DIR"), "/capacity.rs"));
 
+/// Large fixed range sets store literal bounds beside their page-local control slots.
+pub const PAGE_LOCAL_RANGES: bool = cfg!(liuli_direct_ranges);
+
+/// A sampled leaf may change the length of its trailing feedback overlay.
+pub const HAS_ANIMATION_TAIL: bool =
+    cfg!(all(feature = "output-routing", liuli_output_animation_tail));
+
+// build.rs uses these stable mask bits before the library can be compiled.
+const _: () = {
+    assert!(NodeKind::Label as u8 == 0 && NodeKind::Button as u8 == 6);
+    assert!(
+        NodeKind::Toggle as u8 == 7
+            && NodeKind::Slider as u8 == 8
+            && NodeKind::ProgressBar as u8 == 10
+    );
+};
+
 #[inline(always)]
-pub const fn has_kind(kind: crate::view::NodeKind) -> bool {
+pub const fn has_kind(kind: NodeKind) -> bool {
     (USED_NODE_KINDS & (1u32 << (kind as u8))) != 0
+}
+
+pub(crate) const fn has_content_icon(kind: NodeKind) -> bool {
+    USED_CONTENT_ICON_KINDS & (1 << kind as u8) != 0
+}
+
+pub(crate) const LABEL_ICONS: bool = ICONS && has_content_icon(NodeKind::Label);
+pub(crate) const BUTTON_OR_TAB_ICONS: bool =
+    has_content_icon(NodeKind::Button) || has_content_icon(NodeKind::Tab);
+
+/// Index a reachable application source in the compact per-source cache.
+#[inline(always)]
+pub const fn output_source_slot(index: usize) -> Option<usize> {
+    if index >= u32::BITS as usize {
+        return None;
+    }
+    let bit = 1u32 << index;
+    if USED_OUTPUT_SOURCES & bit == 0 {
+        return None;
+    }
+    let slot = if USED_OUTPUT_SOURCES == u32::MAX {
+        // Without a host plan, keep the direct numbered slots.
+        index
+    } else {
+        (USED_OUTPUT_SOURCES & (bit - 1)).count_ones() as usize
+    };
+    if slot < MAX_OUTPUT_SOURCES {
+        Some(slot)
+    } else {
+        None
+    }
+}
+
+/// Whether any declared output can use this control's local command adapter.
+#[inline(always)]
+pub const fn has_output_kind(kind: crate::view::NodeKind) -> bool {
+    (USED_OUTPUT_KINDS & (1u32 << (kind as u8))) != 0
+}
+
+pub(crate) const PALETTE_PATCH_KINDS: u32 = (1 << crate::view::NodeKind::Label as u8)
+    | (1 << crate::view::NodeKind::Button as u8)
+    | (1 << crate::view::NodeKind::Slider as u8);
+
+/// Whether a bound property can invoke a painter supplied by this kind of widget.
+#[inline(always)]
+pub const fn has_output_behavior_kind(kind: crate::view::NodeKind) -> bool {
+    (USED_BEHAVIOR_KINDS | USED_WIDGET_KINDS) & (1u32 << kind as u8) != 0
+}
+
+/// Whether a palette binding needs this kind's local repaint adapter.
+#[inline(always)]
+pub const fn has_output_palette_kind(kind: crate::view::NodeKind) -> bool {
+    USED_PALETTE_KINDS & PALETTE_PATCH_KINDS & (1u32 << kind as u8) != 0
 }
 
 #[cfg(not(liuli_wide_slots))]
@@ -75,6 +147,14 @@ impl NodeMask {
         out
     }
 
+    pub fn changed(self, other: Self) -> Self {
+        let mut result = self;
+        for (word, previous) in result.words.iter_mut().zip(other.words) {
+            *word ^= previous;
+        }
+        result
+    }
+
     /// Removes and returns the lowest set node slot index, if any.
     #[inline]
     pub fn pop_first(&mut self) -> Option<usize> {
@@ -98,11 +178,7 @@ impl Default for NodeMask {
     }
 }
 
-pub const DEFAULT_SCREEN_WIDTH: u32 = 320;
-pub const DEFAULT_SCREEN_HEIGHT: u32 = 240;
-pub const DEFAULT_BAND_WIDTH: usize = 320;
 pub const DEFAULT_BAND_HEIGHT: usize = 8;
-pub const DEFAULT_BAND_PIXELS: usize = DEFAULT_BAND_WIDTH * DEFAULT_BAND_HEIGHT;
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum BuildError {
@@ -123,6 +199,12 @@ pub enum BuildError {
     MultipleRoots,
     InvalidKind,
     InvalidRange,
+    /// The planned scene reads viewport geometry. Supply it to capacity_full_for.
+    ViewportRequired,
+    /// The planned scene reads font metrics. Supply them to capacity_full_with_fonts.
+    FontsRequired,
+    /// An unmounted component needs a product text bound to plan its future data.
+    TextBudgetRequired,
     Sparklines,
     MotionCurves,
     PartStyles,

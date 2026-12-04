@@ -35,8 +35,8 @@ use liuli::text::{
     TextLayoutOptions, coverage::rgb565_luma, visit_layout_glyphs_provider,
 };
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
-const ALARMS_LF4: &[u8] = include_bytes!("../../../apps/alarms/assets/body.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
+const ALARMS_LF4: &[u8] = include_bytes!("assets/alarm-body.lf4");
 
 struct EmptyRes;
 impl SceneResources for EmptyRes {
@@ -138,6 +138,7 @@ fn mask_group_gamma_matches_across_band_heights() {
     struct ClippedTextApp;
     impl App for ClippedTextApp {
         type Model = ();
+        type ViewState = ();
         type Msg = ();
         fn on_action(_: &(), _: UiAction) -> Option<()> {
             None
@@ -148,21 +149,20 @@ fn mask_group_gamma_matches_across_band_heights() {
         fn view(_: &()) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
-                    .width(Length::Px(48))
-                    .height(Length::Px(32)),
+                Props::new().width(Length::Px(48)).height(Length::Px(32)),
                 |root| {
                     root.column(
                         Key(2),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Px(48))
                             .height(Length::Px(32))
                             .bg(Rgb565::new(30, 60, 30))
                             .radius(10)
                             .clip_children(true),
                         |c| {
-                            c.label(
+                            c.leaf(
                                 Key(3),
+                                NodeKind::Label,
                                 NodeProps::new()
                                     .text(TextRef::Static("Ag"))
                                     .fg(Rgb565::new(0, 0, 0))
@@ -205,6 +205,7 @@ fn nested_group_backdrop_captures_root_bg_and_clamps_blur_radius() {
     struct NestedBackdropApp;
     impl App for NestedBackdropApp {
         type Model = ();
+        type ViewState = ();
         type Msg = ();
         fn on_action(_: &(), _: UiAction) -> Option<()> {
             None
@@ -215,20 +216,18 @@ fn nested_group_backdrop_captures_root_bg_and_clamps_blur_radius() {
         fn view(_: &()) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Px(40))
                     .height(Length::Px(40))
                     .bg(Rgb565::new(0, 0, 31)),
                 |root| {
                     root.column(
                         Key(2),
-                        NodeProps::new()
-                            .width(Length::Px(40))
-                            .height(Length::Px(40)),
+                        Props::new().width(Length::Px(40)).height(Length::Px(40)),
                         |outer| {
                             outer.column(
                                 Key(3),
-                                NodeProps::new()
+                                Props::new()
                                     .width(Length::Px(24))
                                     .height(Length::Px(24))
                                     .bg(Rgb565::new(31, 63, 31)),

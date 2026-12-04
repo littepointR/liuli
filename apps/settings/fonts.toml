@@ -1,0 +1,15 @@
+budget = 32768
+
+[[atlas]]
+bitmap = "font-source/atlas.pbm"
+metrics = "font-source/glyphs.tsv"
+charset = "assets/charset.txt"
+output = "assets/settings.lf4"
+required_antialias_range = [0x4E00, 0x9FFF]
+
+[[atlas]]
+bitmap = "font-source/atlas_small12.pbm"
+metrics = "font-source/glyphs_small12.tsv"
+charset = "assets/charset_small12.txt"
+output = "assets/small12.lf4"
+required_antialias_range = [0x4E00, 0x9FFF]

@@ -4,7 +4,7 @@ use liuli::prelude::*;
 
 const VIEWPORT: Key = Key(2);
 const FOOTER: Key = Key(4);
-const FONT: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const FONT: &[u8] = include_bytes!("assets/body16.lf4");
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum Event {
@@ -49,47 +49,58 @@ struct Model {
 struct ScrollApp<const NESTED: bool>;
 impl<const NESTED: bool> App for ScrollApp<NESTED> {
     type Model = Model;
+    type ViewState = ();
     type Msg = Event;
     const NESTED_SCROLL: bool = NESTED;
 
     fn view(model: &Model) -> impl Scene {
-        let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
-        layout(Key(1), fill, move |root| {
-            root.column(Key(8), fill, |ui| {
-                ui.scroll_y(
-                    VIEWPORT,
-                    NodeProps::new().size(Length::Px(100), Length::Px(60)),
-                    |body| {
-                        let row = NodeProps::new().size(Length::Px(95), Length::Px(60));
-                        match model.child {
-                            Child::Button => body.button(Key(3), row)?,
-                            Child::Tap => body.custom(Key(3), row.input(InputSpec::TAP))?,
-                            Child::Behavior => {
-                                body.custom(Key(3), row.input(InputSpec::TAP).geometry(&GEOMETRY))?
-                            }
-                            Child::Rows => {
-                                for i in 0..6 {
-                                    body.custom(
-                                        Key(100 + i),
-                                        NodeProps::new()
-                                            .size(Length::Px(95), Length::Px(20))
-                                            .input(InputSpec::HOLD_CONFIRM),
-                                    )?;
+        let fill = Props::new().size(Length::Fill(1), Length::Fill(1));
+        layout(
+            Key(1),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
+            move |root| {
+                root.column(Key(8), fill, |ui| {
+                    ui.scroll_y(
+                        VIEWPORT,
+                        NodeProps::new().size(Length::Px(100), Length::Px(60)),
+                        |body| {
+                            let row = NodeProps::new().size(Length::Px(95), Length::Px(60));
+                            match model.child {
+                                Child::Button => body.button(
+                                    Key(3),
+                                    Props::new()
+                                        .input(InputSpec::READ_ONLY)
+                                        .size(Length::Px(95), Length::Px(60)),
+                                )?,
+                                Child::Tap => body.custom(Key(3), row.input(InputSpec::TAP))?,
+                                Child::Behavior => body.custom(
+                                    Key(3),
+                                    row.input(InputSpec::TAP).geometry(&GEOMETRY),
+                                )?,
+                                Child::Rows => {
+                                    for i in 0..6 {
+                                        body.custom(
+                                            Key(100 + i),
+                                            NodeProps::new()
+                                                .size(Length::Px(95), Length::Px(20))
+                                                .input(InputSpec::HOLD_CONFIRM),
+                                        )?;
+                                    }
                                 }
                             }
-                        }
-                        body.custom(
-                            Key(5),
-                            NodeProps::new().size(Length::Px(95), Length::Px(145)),
-                        )
-                    },
-                )?;
-                ui.custom(
-                    FOOTER,
-                    NodeProps::new().size(Length::Px(95), Length::Px(18)),
-                )
-            })
-        })
+                            body.custom(
+                                Key(5),
+                                NodeProps::new().size(Length::Px(95), Length::Px(145)),
+                            )
+                        },
+                    )?;
+                    ui.custom(
+                        FOOTER,
+                        NodeProps::new().size(Length::Px(95), Length::Px(18)),
+                    )
+                })
+            },
+        )
     }
 
     fn on_action(_: &Model, action: UiAction) -> Option<Event> {

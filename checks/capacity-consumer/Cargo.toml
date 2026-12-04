@@ -14,3 +14,16 @@ product-controls = { path = "controls" }
 [[example]]
 name="capacity"
 required-features=["liuli/scene-planner"]
+
+[dev-dependencies]
+liuli = { version = "=1.0.0", path = "../../crates/liuli", features = ["misc-fixed", "output-routing"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["output-routing"] }
+
+
+[[test]]
+name = "range_planning"
+required-features = ["liuli/scene-planner"]
+
+[[test]]
+name = "icon_planning"
+required-features = ["liuli/scene-planner"]

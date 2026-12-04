@@ -10,14 +10,15 @@ use liuli::text::misc_fixed::MEDIUM_6X10;
 use liuli_sim::screen::MemoryScreen;
 use liuli_sim::session::AppSession;
 use liuli_sim::window::{
-    B1Emulator, ClientHit, DisplayFilter, HudStatus, ViewportLayout, WindowCompositor,
-    WindowConfig, WindowFramebuffer,
+    ClientHit, DisplayFilter, HudStatus, ViewportLayout, WindowCompositor, WindowConfig,
+    WindowFramebuffer,
 };
 
 struct TinyTestApp;
 
 impl App for TinyTestApp {
     type Model = bool;
+    type ViewState = ();
     type Msg = ();
 
     fn update(active: &mut bool, _: (), _: InstantMs) -> Change {
@@ -31,7 +32,7 @@ impl App for TinyTestApp {
         let fg = Rgb565::WHITE;
         scene(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Px(128), Length::Px(64))
                 .padding(EdgeInsets::all(8))
                 .bg(bg),
@@ -215,7 +216,7 @@ fn display_filters_and_compositor_overlays() {
         let on = filter.map_word(0xFFFF);
         let off = filter.map_word(0x0000);
         assert_ne!(on, off);
-        // Dark noise below WHITE_LEVEL=48 stays off; mid-bright stays lit.
+        assert_eq!(filter.map_with_threshold(0x8410, 200), off);
         assert_eq!(filter.map_word(0x0841), off);
         assert_eq!(filter.map_word(0x8410), on);
     }
@@ -232,8 +233,8 @@ fn display_filters_and_compositor_overlays() {
         now_ms: 120,
         paused: false,
         rate: 4,
-        b1_hold_ms: Some(350),
-        b1_down: true,
+        button_hold_ms: Some(350),
+        button_down: true,
         focus_rect: Some(Rect::new(0, 0, 4, 4)),
         hover_rect: Some(Rect::new(2, 2, 2, 2)),
         damage: &damage,
@@ -264,46 +265,70 @@ fn display_filters_and_compositor_overlays() {
 }
 
 #[test]
-fn b1_emulator_debounce_and_hold_thresholds() {
-    let mut b1 = B1Emulator::new();
-    assert!(!b1.is_pressed());
-    assert_eq!(b1.next_deadline(), NextWakeup::OnEvent);
+fn button_emulator_debounce_and_hold_thresholds() {
+    let mut button = SingleButton::new();
+    assert!(!button.is_pressed());
+    assert_eq!(button.next_deadline(), NextWakeup::OnEvent);
 
     // Glitch shorter than 30ms debounce is ignored.
-    assert_eq!(b1.sample(true, InstantMs(0)), (None, None));
-    assert_eq!(b1.next_deadline(), NextWakeup::At(InstantMs(30)));
-    assert_eq!(b1.sample(false, InstantMs(15)), (None, None));
-    assert_eq!(b1.sample(false, InstantMs(60)), (None, None));
-    assert!(!b1.is_pressed());
+    assert_eq!(button.sample_transition(true, InstantMs(0)), (None, None));
+    assert_eq!(button.next_deadline(), NextWakeup::At(InstantMs(30)));
+    assert_eq!(button.sample_transition(false, InstantMs(15)), (None, None));
+    assert_eq!(button.sample_transition(false, InstantMs(60)), (None, None));
+    assert!(!button.is_pressed());
 
     // Short press (<600ms) -> Nav(Next) on release.
-    assert_eq!(b1.sample(true, InstantMs(100)), (None, None));
-    assert_eq!(b1.sample(true, InstantMs(130)), (Some(true), None));
-    assert!(b1.is_pressed());
-    assert_eq!(b1.hold_duration_ms(InstantMs(300)), Some(170));
-    assert_eq!(b1.sample(false, InstantMs(400)), (None, None));
+    assert_eq!(button.sample_transition(true, InstantMs(100)), (None, None));
     assert_eq!(
-        b1.sample(false, InstantMs(430)),
+        button.sample_transition(true, InstantMs(130)),
+        (Some(true), None)
+    );
+    assert!(button.is_pressed());
+    assert_eq!(button.hold_duration_ms(InstantMs(300)), Some(170));
+    assert_eq!(
+        button.sample_transition(false, InstantMs(400)),
+        (None, None)
+    );
+    assert_eq!(
+        button.sample_transition(false, InstantMs(430)),
         (Some(false), Some(RawInput::Nav(NavDir::Next)))
     );
-    assert!(!b1.is_pressed());
-    assert_eq!(b1.hold_duration_ms(InstantMs(500)), None);
+    assert!(!button.is_pressed());
+    assert_eq!(button.hold_duration_ms(InstantMs(500)), None);
 
     // Mid hold (600..2000ms) -> Activate on release.
-    assert_eq!(b1.sample(true, InstantMs(1000)), (None, None));
-    assert_eq!(b1.sample(true, InstantMs(1030)), (Some(true), None));
-    assert_eq!(b1.sample(false, InstantMs(1700)), (None, None));
     assert_eq!(
-        b1.sample(false, InstantMs(1730)),
+        button.sample_transition(true, InstantMs(1000)),
+        (None, None)
+    );
+    assert_eq!(
+        button.sample_transition(true, InstantMs(1030)),
+        (Some(true), None)
+    );
+    assert_eq!(
+        button.sample_transition(false, InstantMs(1700)),
+        (None, None)
+    );
+    assert_eq!(
+        button.sample_transition(false, InstantMs(1730)),
         (Some(false), Some(RawInput::Activate))
     );
 
     // Long hold (>=2000ms) -> Back on release.
-    assert_eq!(b1.sample(true, InstantMs(3000)), (None, None));
-    assert_eq!(b1.sample(true, InstantMs(3030)), (Some(true), None));
-    assert_eq!(b1.sample(false, InstantMs(5030)), (None, None));
     assert_eq!(
-        b1.sample(false, InstantMs(5060)),
+        button.sample_transition(true, InstantMs(3000)),
+        (None, None)
+    );
+    assert_eq!(
+        button.sample_transition(true, InstantMs(3030)),
+        (Some(true), None)
+    );
+    assert_eq!(
+        button.sample_transition(false, InstantMs(5030)),
+        (None, None)
+    );
+    assert_eq!(
+        button.sample_transition(false, InstantMs(5060)),
         (Some(false), Some(RawInput::Back))
     );
 }
@@ -331,8 +356,8 @@ fn hidpi_viewport_layout_and_band_overlays() {
         now_ms: 16,
         paused: false,
         rate: 1,
-        b1_hold_ms: None,
-        b1_down: false,
+        button_hold_ms: None,
+        button_down: false,
         focus_rect: None,
         hover_rect: None,
         damage: &damage,

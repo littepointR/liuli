@@ -25,6 +25,7 @@ enum Msg {
 }
 impl App for BookingApp {
     type Model = Booking;
+    type ViewState = ();
     type Msg = Msg;
     fn on_action(_: &Booking, a: UiAction) -> Option<Msg> {
         Some(Msg::Action(a))
@@ -51,7 +52,7 @@ impl App for BookingApp {
         }
     }
     fn view(m: &Booking) -> impl Scene {
-        layout(Key(1), NodeProps::new(), move |root| {
+        layout(Key(1), Props::new(), move |root| {
             m.date.field(&mut ThemedUi::new(root, Theme::LIGHT))?;
             m.date.overlay(root, Theme::LIGHT, &LABELS)
         })

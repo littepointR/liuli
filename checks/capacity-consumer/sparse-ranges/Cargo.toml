@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "sparse-range-product"
+version = "0.1.0"
+edition = "2024"
+
+[package.metadata.liuli.limits]
+font_slots = 7
+
+[features]
+many-ranges = []
+
+[dependencies]
+liuli = { version = "=1.0.0", path = "../../../crates/liuli", features = ["misc-fixed", "output-routing", "replay-reference"] }
+
+[[example]]
+name = "capacity"
+required-features = ["liuli/scene-planner"]

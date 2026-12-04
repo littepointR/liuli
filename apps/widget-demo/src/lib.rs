@@ -7,10 +7,13 @@ use liuli::prelude::*;
 use liuli_widgets::{Density, EffectsConfig, Shape, Theme, ThemePreset, paint_meter};
 mod depth;
 mod motion;
+#[cfg(all(test, feature = "desktop"))]
+mod output_tests;
 mod pages;
 pub mod showcase;
 mod studio;
 mod tape;
+pub mod theme_showcase;
 pub const FONT: &[u8] = include_bytes!("../assets/body.lf4");
 
 pub fn studio_fonts(body: Lf4Font<'_>) -> Result<FontSet<'_>, liuli::text::FontError> {
@@ -105,6 +108,34 @@ pub struct Model {
     #[cfg(feature = "enhanced")]
     field: liuli::enhanced::field::TextField<'static>,
 }
+output_sources! {
+    struct StudioField for Model {
+        Gain: i16 => value,
+        Input: [Key] => choice,
+        Count: u16 => count,
+        Stamp: usize => icon,
+        LastCue: [Option<(usize, u32)>] => last_cue,
+        Angle: u8 => angle,
+        Scale: i16 => scale,
+        Alpha: i16 => alpha,
+    }
+}
+
+#[cfg(feature = "enhanced")]
+output_sources! {
+    struct StudioText for Model {
+        @start tape::Clock::END;
+        Editor: [liuli::enhanced::field::TextField<'static>] => field,
+    }
+}
+
+fn read_studio(m: &Model, source: Source) -> Option<SourceValue<'_>> {
+    let value = StudioField::read(m, source).or_else(|| tape::Clock::read(&m.deck, source));
+    #[cfg(feature = "enhanced")]
+    let value = value.or_else(|| StudioText::read(m, source));
+    value
+}
+
 impl Model {
     pub fn new(height: u16) -> Self {
         Self::for_size(Size::new(240, height.into()))
@@ -187,9 +218,9 @@ impl Model {
         }
         t
     }
-    fn mark(&mut self) {
-        self.count = self.count.saturating_add(1);
-        self.last_cue = Some((
+    fn mark(&mut self) -> Change {
+        let count = self.count.saturating_add(1);
+        let cue = Some((
             self.icon,
             if self.deck.recording.is_some() {
                 self.deck.recording_seconds
@@ -197,12 +228,19 @@ impl Model {
                 self.deck.elapsed()
             },
         ));
+        StudioField::Count
+            .set(self, count)
+            .merge(StudioField::LastCue.set(self, cue))
     }
-    fn sample_input(&mut self, phase: u64) {
+    fn sample_input(&mut self, phase: u64) -> Change {
         const WAVE: [i16; 12] = [52, 77, 63, 93, 70, 44, 82, 96, 57, 71, 55, 83];
         let phase = (phase % WAVE.len() as u64) as usize + (self.choice.0 - 53) as usize;
         self.level = self.value * WAVE[phase % WAVE.len()] / 100;
         self.samples.push(self.level);
+        match self.page {
+            Page::Data | Page::Feedback => Change::View,
+            _ => Change::Unchanged,
+        }
     }
     pub fn shape_name(&self) -> &'static str {
         match self.shape_idx {
@@ -224,6 +262,7 @@ pub enum Message {
 pub struct Catalog;
 impl App for Catalog {
     type Model = Model;
+    type ViewState = ();
     type Msg = Message;
     const ADAPTIVE_LAYOUT: bool = true;
     fn resolve_layout(m: &mut Model, layout: &mut LayoutContext<'_>) -> bool {
@@ -255,8 +294,19 @@ impl App for Catalog {
         }
         changed
     }
-    fn view(m: &Model) -> impl Scene {
-        pages::view(m)
+    const OUTPUT_VIEW: Option<OutputView<Model, ()>> =
+        Some(OutputView::model(read_studio, pages::build));
+
+    fn custom_view_sources(_model: &Self::Model, key: Key) -> u32 {
+        // Native artwork, waveform, meter and editor use their own state and styles.
+        match key.0 {
+            43 => StudioField::Gain.source().mask() | StudioField::Input.source().mask(),
+            71 | 450 => studio::ARTWORK.sources(),
+            #[cfg(feature = "enhanced")]
+            80 => StudioText::Editor.source().mask(),
+            301 | 402 | 404 | 456 => 0,
+            _ => u32::MAX,
+        }
     }
     fn on_action(_: &Model, action: UiAction) -> Option<Message> {
         Some(Message::Action(action))
@@ -290,22 +340,19 @@ impl App for Catalog {
     }
     fn on_timer(m: &mut Model, now: InstantMs) -> Change {
         let seconds = (m.deck.elapsed(), m.deck.recording_seconds);
-        let transport_changed = m.confirm.is_none() && m.deck.advance(now);
+        let mut change = if m.confirm.is_none() {
+            m.deck.advance(now)
+        } else {
+            Change::Unchanged
+        };
         if seconds != (m.deck.elapsed(), m.deck.recording_seconds) {
-            m.sample_input(now.0 / 1000);
+            change = change.merge(m.sample_input(now.0 / 1000));
         }
         if m.toast_until.is_some_and(|end| now >= end) {
             m.toast_until = None;
             Change::View
-        } else if transport_changed
-            && matches!(
-                m.page,
-                Page::Home | Page::Feedback | Page::Data | Page::List
-            )
-        {
-            Change::View
         } else {
-            Change::Unchanged
+            change
         }
     }
     fn paint_model(
@@ -449,15 +496,13 @@ impl App for Catalog {
                 }
                 _ => return m.depth.action(action, now),
             },
-            (30, ActionKind::Activate) if m.enabled => m.mark(),
+            (30, ActionKind::Activate) if m.enabled => return m.mark(),
             (31, ActionKind::Toggle) => m.enabled = !m.enabled,
             (32 | 57, ActionKind::SetValue(value)) => {
-                m.value = value;
-                m.sample_input(now.0 / 1000);
+                let change = StudioField::Gain.set(m, value);
+                return change.merge(m.sample_input(now.0 / 1000));
             }
-            (44, ActionKind::Activate) => {
-                m.sample_input(now.0 / 16);
-            }
+            (44, ActionKind::Activate) => return m.sample_input(now.0 / 16),
             (50 | 51, ActionKind::Activate) => m.tab = action.key,
             (53..=55, ActionKind::Activate) => m.choice = action.key,
             (60, ActionKind::Activate) if m.deck.recording.is_some() => {
@@ -491,9 +536,11 @@ impl App for Catalog {
                 m.page = Page::Home;
             }
             (200..=210, ActionKind::Activate) => m.icon = action.key.0 as usize - 200,
-            (72, ActionKind::Activate) => m.angle = m.angle.wrapping_add(16),
-            (73, ActionKind::SetValue(a)) => m.alpha = a,
-            (74, ActionKind::SetValue(percent)) => m.scale = percent,
+            (72, ActionKind::Activate) => {
+                return StudioField::Angle.set(m, m.angle.wrapping_add(16));
+            }
+            (73, ActionKind::SetValue(a)) => return StudioField::Alpha.set(m, a),
+            (74, ActionKind::SetValue(percent)) => return StudioField::Scale.set(m, percent),
             #[cfg(feature = "enhanced")]
             (81, ActionKind::Activate) => return edit(m, TextInput::Compose(" wind")),
             #[cfg(feature = "enhanced")]
@@ -520,9 +567,5 @@ impl App for Catalog {
 }
 #[cfg(feature = "enhanced")]
 fn edit(m: &mut Model, input: TextInput<'_>) -> Change {
-    if m.field.apply(input).is_ok() {
-        Change::View
-    } else {
-        Change::Unchanged
-    }
+    StudioText::Editor.edit(m, |field| field.apply(input).is_ok())
 }

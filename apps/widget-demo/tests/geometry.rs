@@ -91,6 +91,7 @@ const CLIP: SurfaceComposition = SurfaceComposition {
 struct ThirdParty;
 impl App for ThirdParty {
     type Model = u8;
+    type ViewState = ();
     type Msg = u8;
     fn update(m: &mut u8, next: u8, _: InstantMs) -> Change {
         *m = next;
@@ -102,7 +103,7 @@ impl App for ThirdParty {
     fn view(m: &u8) -> impl Scene {
         layout(
             Key(0),
-            NodeProps::new().bg(WHITE).padding(EdgeInsets::all(10)),
+            Props::new().bg(WHITE).padding(EdgeInsets::all(10)),
             move |ui| {
                 let geom = match m {
                     0 | 3 => &TRIANGLE,
@@ -114,8 +115,9 @@ impl App for ThirdParty {
                     8 => &COLLAPSED,
                     _ => &BOX_HIT,
                 };
-                ui.button(
+                ui.leaf(
                     Key(1),
+                    NodeKind::Button,
                     NodeProps {
                         width: Length::Px(80),
                         height: Length::Px(40),
@@ -131,10 +133,9 @@ impl App for ThirdParty {
                 if (4..=6).contains(m) {
                     ui.button(
                         Key(2),
-                        NodeProps {
-                            focusable: true,
-                            ..NodeProps::new().size(Length::Px(20), Length::Px(12))
-                        },
+                        Props::new()
+                            .size(Length::Px(20), Length::Px(12))
+                            .clickable(false),
                     )?;
                 }
                 if *m == 3 {
@@ -287,6 +288,7 @@ fn widget_shapes_do_not_use_effect_slots() {
     struct Buttons;
     impl App for Buttons {
         type Model = ();
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut (), _: (), _: InstantMs) -> Change {
             Change::View
@@ -295,10 +297,11 @@ fn widget_shapes_do_not_use_effect_slots() {
             None
         }
         fn view(_: &()) -> impl Scene {
-            layout(Key(0), NodeProps::new(), move |ui| {
+            layout(Key(0), Props::new(), move |ui| {
                 for key in 1..=20 {
-                    ui.button(
+                    ui.leaf(
                         Key(key),
+                        NodeKind::Button,
                         NodeProps::new()
                             .size(Length::Px(10), Length::Px(8))
                             .geometry(&WidgetGeometry::DIAL),
@@ -337,7 +340,7 @@ fn startup_focus_follows_input_and_keeps_the_selected_tab_indicator() {
         let tab_key = Key(11);
         assert_eq!(app.engine().focus().focused_key(), Some(tab_key));
         assert!(!app.engine().focus().ring_visible);
-        let trace = include_str!("fixtures/startup-focus.trace");
+        let trace = include_str!("../replays/startup-focus.trace");
         let records: Vec<_> = trace.lines().skip(1).collect();
         let expected_visibility = [false, true, true, false, false];
         assert_eq!(records.len(), expected_visibility.len());
@@ -390,7 +393,7 @@ fn demo_dial_replay() {
         true,
     )
     .unwrap();
-    let trace = include_str!("fixtures/h743-focus-shapes.trace");
+    let trace = include_str!("../replays/landscape-focus-shapes.trace");
     let (before, after) = trace.split_once("1200 kind=prev").unwrap();
     liuli_sim::preview::replay_trace(&mut app, before).unwrap();
     assert_eq!(app.engine().focus().focused_key(), Some(Key(712)));

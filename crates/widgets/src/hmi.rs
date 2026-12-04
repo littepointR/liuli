@@ -88,7 +88,7 @@ pub fn form_row(
         .radius(theme.shape.radius_md)
         .align_cross(Align::Stretch);
 
-    ui.column(Key(base_key), root_props, |col| {
+    ui.container(Key(base_key), NodeKind::Column, root_props, |col| {
         if spec.compact {
             col.row(
                 Key(base_key + 1),
@@ -101,7 +101,7 @@ pub fn form_row(
                     if spec.icon != IconKind::None {
                         hdr.label(
                             Key(base_key + 2),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Px(14))
                                 .height(Length::Px(14))
                                 .icon(spec.icon)
@@ -110,7 +110,7 @@ pub fn form_row(
                     }
                     hdr.label(
                         Key(base_key + 3),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Fill(1))
                             .height(Length::Content)
                             .fg(theme.text)
@@ -123,7 +123,7 @@ pub fn form_row(
                         let val_ref = hdr.text_dyn(val)?;
                         hdr.label(
                             Key(base_key + 7),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Content)
                                 .height(Length::Content)
                                 .fg(theme.text_muted)
@@ -156,7 +156,7 @@ pub fn form_row(
                     if spec.icon != IconKind::None {
                         r.label(
                             Key(base_key + 2),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Px(16))
                                 .height(Length::Px(16))
                                 .icon(spec.icon)
@@ -165,14 +165,14 @@ pub fn form_row(
                     }
                     r.column(
                         Key(base_key + 3),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Fill(1))
                             .height(Length::Content)
                             .gap(1),
                         |meta| {
                             meta.label(
                                 Key(base_key + 4),
-                                NodeProps::new()
+                                Props::new()
                                     .width(Length::Fill(1))
                                     .height(Length::Content)
                                     .fg(theme.text)
@@ -184,7 +184,7 @@ pub fn form_row(
                             if let Some(sub) = spec.subtitle {
                                 meta.label(
                                     Key(base_key + 5),
-                                    NodeProps::new()
+                                    Props::new()
                                         .width(Length::Fill(1))
                                         .height(Length::Content)
                                         .fg(theme.text_muted)
@@ -201,7 +201,7 @@ pub fn form_row(
                         let val_ref = r.text_dyn(val)?;
                         r.label(
                             Key(base_key + 7),
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Content)
                                 .height(Length::Content)
                                 .fg(theme.text_muted)
@@ -219,7 +219,7 @@ pub fn form_row(
         if let Some(err) = spec.error {
             col.label(
                 Key(base_key + 6),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.danger)
@@ -282,10 +282,9 @@ pub fn accordion_header(
         },
         |r| {
             r.label(
-                Key(key.0.wrapping_add(1)),
-                NodeProps::new()
-                    .width(Length::Px(14))
-                    .height(Length::Px(14))
+                key.sub(1),
+                Props::new()
+                    .size(Length::Px(14), Length::Px(14))
                     .icon(icon)
                     .fg(if expanded {
                         theme.accent
@@ -296,7 +295,7 @@ pub fn accordion_header(
             let title_key = Key(key.0.wrapping_add(2));
             r.label(
                 title_key,
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(if summary.is_some() { 3 } else { 1 }))
                     .height(Length::Content)
                     .fg(theme.text)
@@ -308,7 +307,7 @@ pub fn accordion_header(
             if let Some(sum) = summary {
                 r.label(
                     Key(key.0.wrapping_add(3)),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Fill(2))
                         .height(Length::Content)
                         .fg(theme.text_muted)
@@ -337,6 +336,15 @@ pub struct TreeNodeSpec {
 }
 
 impl TreeNodeSpec {
+    /// Packed disclosure state consumed by the tree row's retained painter.
+    pub fn series(self) -> u8 {
+        (self.depth & 0x0F)
+            | (u8::from(self.has_children) << 4)
+            | (u8::from(self.expanded) << 5)
+            | (u8::from(self.selected) << 6)
+            | (u8::from(self.is_last_sibling) << 7)
+    }
+
     #[inline]
     pub const fn new(label: TextRef, depth: u8) -> Self {
         Self {
@@ -419,11 +427,7 @@ pub fn tree_row(
             34
         },
     );
-    let packed = (spec.depth & 0x0F)
-        | (u8::from(spec.has_children) << 4)
-        | (u8::from(spec.expanded) << 5)
-        | (u8::from(spec.selected) << 6)
-        | (u8::from(spec.is_last_sibling) << 7);
+    let packed = spec.series();
     ui.custom(
         key,
         NodeProps {
@@ -935,7 +939,7 @@ pub fn banner(
         |r| {
             r.label(
                 Key(base_key + 1),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Px(14))
                     .height(Length::Px(14))
                     .icon(kind.icon())
@@ -943,17 +947,14 @@ pub fn banner(
             )?;
             r.label(
                 Key(base_key + 2),
-                NodeProps {
-                    wrap: WrapMode::Word,
-                    ..NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Content)
-                        .fg(theme.text)
-                        .font(theme.font())
-                        .max_lines(2)
-                        .ellipsis(EllipsisMode::End)
-                        .text(message)
-                },
+                Props::new()
+                    .size(Length::Fill(1), Length::Content)
+                    .fg(theme.text)
+                    .font(theme.font())
+                    .wrap(WrapMode::Word)
+                    .max_lines(2)
+                    .ellipsis(EllipsisMode::End)
+                    .text(message),
             )?;
             if let Some(act) = action_label {
                 let act_key = Key(base_key + 3);
@@ -1000,7 +1001,7 @@ pub fn empty_state(
     let theme = theme.borrow();
     ui.column(
         Key(base_key),
-        NodeProps::new()
+        Props::new()
             .width(Length::Fill(1))
             .height(Length::Content)
             .padding(EdgeInsets::all(theme.density.card_pad))
@@ -1013,7 +1014,7 @@ pub fn empty_state(
             if icon != IconKind::None {
                 c.label(
                     Key(base_key + 1),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Px(22))
                         .height(Length::Px(22))
                         .icon(icon)
@@ -1022,7 +1023,7 @@ pub fn empty_state(
             }
             c.label(
                 Key(base_key + 2),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text)
@@ -1032,7 +1033,7 @@ pub fn empty_state(
             )?;
             c.label(
                 Key(base_key + 3),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text_muted)
@@ -1078,6 +1079,16 @@ pub fn softkey_bar_action(base_key: u32, count: usize, action: UiAction) -> Opti
     (idx < count.min(4)).then_some(idx)
 }
 
+/// Background and foreground for one hardware function-key legend.
+pub fn softkey_colors(theme: &Theme, active: bool) -> (Rgb565, Rgb565) {
+    let fill = if active {
+        theme.accent
+    } else {
+        theme.surface_alt
+    };
+    (fill, contrast_text_on(fill, theme.text, theme.background))
+}
+
 /// Hardware function-key legend strip (`F1..F4` or `Left / Center / Right` softkeys).
 #[track_caller]
 pub fn softkey_bar<L: Copy + Into<TextRef>>(
@@ -1109,14 +1120,10 @@ pub fn softkey_bar<L: Copy + Into<TextRef>>(
         |r| {
             for (i, &lbl) in labels.iter().take(4).enumerate() {
                 let active = active_idx == Some(i);
-                let fill = if active {
-                    theme.accent
-                } else {
-                    theme.surface_alt
-                };
-                let fg = contrast_text_on(fill, theme.text, theme.background);
-                r.button(
+                let (fill, fg) = softkey_colors(theme, active);
+                r.leaf(
                     Key(base_key + 1 + i as u32),
+                    NodeKind::Button,
                     NodeProps {
                         focus_color: theme.focus,
                         focus_ring: theme.interaction.focus,

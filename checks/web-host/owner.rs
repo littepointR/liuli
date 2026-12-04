@@ -20,13 +20,14 @@ struct Model {
 struct Editors;
 impl App for Editors {
     type Model = Model;
+    type ViewState = ();
     type Msg = ();
     fn view(m: &Model) -> impl Scene {
         let switched = m.page != 0;
         let modal = switched && m.replacement == Replacement::ModalRoot;
         layout(
             if modal { Key(4) } else { Key(1) },
-            NodeProps::new()
+            Props::new()
                 .bg(m.color)
                 .size(Length::Fill(1), Length::Fill(1)),
             move |ui| {
@@ -45,7 +46,7 @@ impl App for Editors {
                 if modal {
                     ui.modal(Key(1), NodeProps::new(), |ui| ui.custom(key, field))
                 } else if switched && m.replacement == Replacement::OtherKind {
-                    ui.button(key, field)
+                    ui.button(key, Props::new().size(Length::Px(8), Length::Px(8)))
                 } else {
                     ui.custom(key, field)
                 }
@@ -77,7 +78,7 @@ impl App for Editors {
         matches!(key, Key(2) | Key(3))
     }
     fn update_text(m: &mut Model, _: Key, op: TextInput<'_>, now: InstantMs) -> Option<Change> {
-        match op {
+        let color = match op {
             TextInput::Compose(s) if m.page == 0 => {
                 m.switch_at = Some(now.saturating_add(100));
                 m.replacement = match s {
@@ -87,11 +88,18 @@ impl App for Editors {
                     "modal" => Replacement::ModalRoot,
                     _ => Replacement::OtherKey,
                 };
+                // Scheduling a replacement leaves the mounted editor and its surface intact.
+                return Some(Change::Unchanged);
             }
-            TextInput::Commit("old") if m.page == 0 => m.color = Rgb565::new(0, 63, 0),
-            TextInput::Commit("new") => m.color = Rgb565::new(0, 63, 0),
-            _ => m.color = Rgb565::new(31, 0, 0), // Any stale edit is visible.
+            TextInput::Commit("old") if m.page == 0 => Rgb565::new(0, 63, 0),
+            TextInput::Commit("new") => Rgb565::new(0, 63, 0),
+            _ => Rgb565::new(31, 0, 0), // Any stale edit is visible.
+        };
+        if color == m.color {
+            return Some(Change::Unchanged);
         }
+        // Descendants inherit this surface when a control supplies no background.
+        m.color = color;
         Some(Change::View)
     }
 }
@@ -102,3 +110,25 @@ liuli_web::export_app!(|storage, bounds| Engine::<Editors>::new_in_place(
     bounds,
     InstantMs(0)
 ));
+
+#[cfg(feature = "scene-planner")]
+pub fn capacity() -> liuli::component::FullDemand {
+    let mut demand = liuli::scene::capacity_full::<Editors>(&Model::default()).unwrap();
+    for replacement in [
+        Replacement::OtherKey,
+        Replacement::ReuseKey,
+        Replacement::Remove,
+        Replacement::OtherKind,
+        Replacement::ModalRoot,
+    ] {
+        let state = Model {
+            page: 1,
+            replacement,
+            ..Model::default()
+        };
+        let page = liuli::scene::capacity_full::<Editors>(&state).unwrap();
+        demand.tree = demand.tree.alternative(page.tree);
+        demand.aux = demand.aux.alternative(page.aux);
+    }
+    demand
+}

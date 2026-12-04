@@ -3,6 +3,7 @@ use std::{hint::black_box, time::Instant};
 struct Label;
 impl App for Label {
     type Model = ();
+    type ViewState = ();
     type Msg = ();
     fn update(_: &mut (), _: (), _: InstantMs) -> Change {
         Change::Unchanged
@@ -11,8 +12,8 @@ impl App for Label {
         None
     }
     fn view(_: &()) -> impl Scene {
-        layout(Key(1), NodeProps::new(), move |ui| {
-            ui.label(Key(2), NodeProps::new().text(TextRef::Static("A")))
+        layout(Key(1), Props::new(), move |ui| {
+            ui.label(Key(2), Props::new().text(TextRef::Static("A")))
         })
     }
 }
@@ -25,10 +26,7 @@ impl DisplaySink for Sink {
     }
 }
 fn main() {
-    let font = Lf4Font::from_bytes(include_bytes!(
-        "../../../../apps/widget-demo/assets/heading.lf4"
-    ))
-    .unwrap();
+    let font = Lf4Font::from_bytes(include_bytes!("../../assets/heading.lf4")).unwrap();
     let mut storage = Box::new(Storage::ZERO);
     let mut e = Engine::<Label>::new_in_place_with_provider(
         &mut storage,

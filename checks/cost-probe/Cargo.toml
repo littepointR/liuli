@@ -14,6 +14,7 @@ layers = ["liuli/layers"]
 owned = ["liuli/owned-images"]
 enhanced = ["liuli/enhanced"]
 inspection = ["liuli/inspector"]
+routed-reading = ["liuli/output-routing", "widgets", "liuli/widget-behaviors"]
 dynamic-wire = []
 heap = []
 [dependencies.liuli-render]
@@ -25,3 +26,11 @@ opt-level = "s"
 lto = true
 panic = "abort"
 codegen-units = 1
+
+[[example]]
+name = "capacity"
+required-features = ["liuli/scene-planner"]
+
+[[example]]
+name = "sparse-source"
+required-features = ["routed-reading", "liuli/misc-fixed"]

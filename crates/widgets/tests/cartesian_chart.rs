@@ -123,13 +123,14 @@ struct Model {
 }
 impl App for EnergyMonitor {
     type Model = Model;
+    type ViewState = ();
     type Msg = Event;
 
     fn view(m: &Model) -> impl Scene {
         let rev = m.rev;
         layout(
             Key(1),
-            NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
             move |ui| {
                 ui.scroll_y(
                     Key(2),
@@ -146,7 +147,7 @@ impl App for EnergyMonitor {
                         content.set_custom_rev(CHART, rev)?;
                         content.column(
                             Key(4),
-                            NodeProps::new().size(Length::Fill(1), Length::Px(120)),
+                            Props::new().size(Length::Fill(1), Length::Px(120)),
                             |_| Ok(()),
                         )
                     },

@@ -15,9 +15,9 @@ max_layout_extras = 24
 max_text_bytes = 2048
 
 [dependencies]
-liuli-menu-demo = { path = "../menu-demo", version = "=1.0.0" }
-liuli = { workspace = true, features = ["design-system"] }
-liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["design-system", "menu-motion"] }
+liuli-menu-demo = { path = "../menu-demo", version = "=1.0.0", features = ["output-routing"] }
+liuli = { workspace = true, features = ["design-system", "output-routing"] }
+liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["output-routing", "design-system", "menu-motion"] }
 liuli-themes = { version = "=1.0.0", path = "../../crates/themes", default-features = false, features = ["surfaces"] }
 liuli-sim = { version = "=1.0.0", path = "../../host/sim", optional = true, default-features = false }
 
@@ -38,4 +38,4 @@ name = "widget-demo-capacity"
 required-features = ["liuli/scene-planner"]
 
 [dev-dependencies]
-liuli = { workspace = true, features = ["host-testing"] }
+liuli = { workspace = true, features = ["host-testing", "scene-planner"] }

@@ -945,6 +945,7 @@ mod tests {
         struct TrApp;
         impl App for TrApp {
             type Model = TransitionFrame;
+            type ViewState = ();
             type Msg = ();
             fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
                 Change::Unchanged
@@ -955,11 +956,11 @@ mod tests {
             fn view(frame: &Self::Model) -> impl Scene {
                 layout(
                     Key(1),
-                    NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)),
                     move |ui| {
                         ui.column(
                             Key(2),
-                            NodeProps::new().size(Length::Px(120), Length::Px(80)),
+                            Props::new().size(Length::Px(120), Length::Px(80)),
                             |_| Ok(()),
                         )?;
                         frame.apply(ui, Key(2))

@@ -1,5 +1,9 @@
 [workspace]
 resolver = "3"
+members = ["panel"]
+
+[workspace.dependencies]
+liuli = { path = "../../crates/liuli", version = "=1.0.0", default-features = false }
 
 [package]
 name = "liuli-nucleo-u545"
@@ -13,8 +17,19 @@ POINTER = false
 DMA = false
 METRICS = false
 
+[package.metadata.b1]
+debounce_ms = 30
+short_max_ms = 600
+mid_max_ms = 2000
+short_input = "next"
+mid_input = "activate"
+long_input = "back"
+
+[build-dependencies]
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 
 [dependencies]
+liuli-u545-panel = { path = "panel" }
 liuli-menu-demo = { path = "../../apps/menu-demo", version = "=1.0.0" }
 liuli-widgets = { path = "../../crates/widgets", version = "=1.0.0", features = ["mono"] }
 liuli = { path = "../../crates/liuli", version = "=1.0.0", features = ["misc-fixed"] }

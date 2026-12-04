@@ -9,10 +9,10 @@ use liuli_themes::ThemeVariant;
 use liuli_widgets::{
     BottomSheet, CalendarDate, CalendarState, CollapsingHeader, DatePickerState, DropdownState,
     DurationPickerState, FixedTextEditor, HexInputState, ImeController, InputMode, Ipv4InputState,
-    Menu, MenuController, MenuItem, MenuOutcome, Motion, MultiLineState, NavigationDrawer,
-    OverlayPresence, OverscrollGlow, PinInputState, PullToRefresh, QrCode, QrEcc, RangeSliderState,
-    RollerState, SpinBoxState, SpringCursor, SwipeDismiss, Theme, TimeOfDay, TimePickerState,
-    U545_BOUNCY_CURVE, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState,
+    MONO_BOUNCY_CURVE, Menu, MenuController, MenuItem, MenuOutcome, Motion, MultiLineState,
+    NavigationDrawer, OverlayPresence, OverscrollGlow, PinInputState, PullToRefresh, QrCode, QrEcc,
+    RangeSliderState, RollerState, SpinBoxState, SpringCursor, SwipeDismiss, Theme, TimeOfDay,
+    TimePickerState, WaveformBuffer, WeekdayRepeat, WeekdayRepeatState,
 };
 
 pub const KEY_ROOT: Key = Key(1);
@@ -255,7 +255,7 @@ impl Animation for PageSlide {
     fn advance(&mut self, now: InstantMs) -> bool {
         let prev = self.offset_px;
         let _ = self.playback.advance(now);
-        let p = i32::from(U545_BOUNCY_CURVE.sample(self.playback.progress()));
+        let p = i32::from(MONO_BOUNCY_CURVE.sample(self.playback.progress()));
         self.offset_px = ((i32::from(self.from_px) * (1000 - p)) / 1000) as i16;
         if self.playback.finished_at(now) {
             self.offset_px = 0;
@@ -406,7 +406,7 @@ pub struct MonoDemoModel {
     pub vis_mode: u8,
     pub wave: WaveformBuffer<16>,
     pub vis_tick: u16,
-    pub table_sel: Option<usize>,
+    pub table_sel: Option<u16>,
 
     // NAV state (`0` = Hierarchical Menu, `1` = Overlays & HMI)
     pub nav_sub: u8,
@@ -634,6 +634,90 @@ pub enum MonoMsg {
 
 pub struct MonoDemoApp;
 
+output_sources! {
+    struct Inputs for MonoDemoModel {
+        Progress: i16 => progress_val,
+        Spinner: [SpinClock] => spin_clock,
+    }
+}
+
+output_pages! {
+    struct PageInputs for MonoDemoModel {
+        @shared Inputs;
+        @reserve 1;
+        match |m| m.page {
+            MonoPage::Ctl => ControlInputs {
+                Slider: i16 => slider_val,
+                Ticked: i16 => ticked_val,
+                Knob: i16 => knob_val,
+                Taps: u16 => taps,
+                Badge: u16 => badge_hits,
+                Toggle: bool => toggle_on,
+                Cursor: usize => cursor_idx,
+            },
+            MonoPage::Sel => SelectionInputs {
+                Checked: bool => checked,
+                Radio: usize => radio_idx,
+            },
+            MonoPage::Num => NumberInputs {
+                Kelvin: i16 => kelvin,
+                Spin: [SpinBoxState] => spin,
+                Range: [RangeSliderState] => range,
+                Pin: [PinInputState<4>] => pin,
+                Ip: [Ipv4InputState] => ipv4,
+                Hex: [HexInputState] => hex,
+            },
+            MonoPage::Clk => ClockInputs {
+                Date: [DatePickerState] => date,
+                Time: [TimePickerState] => time,
+                Duration: [DurationPickerState] => dur,
+                Repeat: [WeekdayRepeatState] => repeat,
+                Calendar: [CalendarState] => cal,
+            },
+            MonoPage::Txt => TextInputs {
+                Multi: [MultiLineState<64>] => multi,
+                Ime: [ImeController<32>] => ime_ctrl,
+            },
+            MonoPage::Vis => VisInputs {
+                Wave: [WaveformBuffer<16>] => wave,
+                SelectedRow: Option<u16> => table_sel,
+            },
+            MonoPage::Nav => NavInputs {
+                Form: bool => form_opt,
+                Step: u8 => wizard_step,
+                Tree: bool => tree_expanded,
+                Softkey: usize => softkey_sel,
+            },
+        }
+    }
+}
+
+const ACTIVE_THEME: Source<Theme> = Source::new(Inputs::END);
+fn read_output(model: &MonoDemoModel, source: Source) -> Option<SourceValue<'_>> {
+    if source.index() == ACTIVE_THEME.index() {
+        Some(SourceValue::borrowed(model.active_theme()))
+    } else {
+        PageInputs::read(model, source)
+    }
+}
+
+/// The same control edit can change paint alone or require new input/animation configuration.
+fn edit_control<T, P: PartialEq>(
+    state: &mut T,
+    source: Source<T>,
+    policy: impl Fn(&T) -> P,
+    edit: impl FnOnce(&mut T) -> bool,
+) -> Change {
+    let previous = policy(state);
+    if !edit(state) {
+        Change::Unchanged
+    } else if previous == policy(state) {
+        Change::Sources(source.mask())
+    } else {
+        Change::View
+    }
+}
+
 impl MonoDemoApp {
     fn handle_nav_action(m: &mut MonoDemoModel, act: UiAction, now: InstantMs) -> Change {
         let t = m.active_theme();
@@ -680,6 +764,22 @@ impl MonoDemoApp {
         }
     }
 
+    fn editor_change(key: Key) -> Change {
+        let mask = match key {
+            KEY_NUM_SPIN => NumberInputs::Spin.source().mask(),
+            KEY_NUM_RANGE => NumberInputs::Range.source().mask(),
+            KEY_NUM_IPV4 => NumberInputs::Ip.source().mask(),
+            KEY_NUM_HEX => NumberInputs::Hex.source().mask(),
+            KEY_NUM_PIN => NumberInputs::Pin.source().mask(),
+            KEY_CLK_CAL => ClockInputs::Calendar.source().mask(),
+            KEY_CLK_REPEAT => ClockInputs::Repeat.source().mask(),
+            KEY_TXT_MULTI => TextInputs::Multi.source().mask(),
+            KEY_TXT_KBD | KEY_TXT_BOX => TextInputs::Ime.source().mask(),
+            _ => return Change::View,
+        };
+        Change::Sources(mask)
+    }
+
     fn handle_pointer(m: &mut MonoDemoModel, key: Key, ev: PointerEvent, now: InstantMs) -> Change {
         let mut changed = false;
         match key {
@@ -688,11 +788,39 @@ impl MonoDemoApp {
             KEY_NUM_SPIN => changed = m.spin.on_pointer(ev.size, ev),
             KEY_NUM_RANGE => changed = m.range.on_pointer(ev.size, ev),
             KEY_NUM_HEX => changed = m.hex.on_pointer(ev.size, ev),
-            KEY_NUM_PIN => changed = m.pin.on_pointer(ev.size, ev),
+            KEY_NUM_PIN => {
+                return edit_control(
+                    &mut m.pin,
+                    NumberInputs::Pin.source(),
+                    PinInputState::stays_editing,
+                    |s| s.on_pointer(ev.size, ev),
+                );
+            }
             KEY_NUM_IPV4 => changed = m.ipv4.on_pointer(ev.size, ev),
-            KEY_CLK_DATE => changed = m.date.on_pointer(ev.size, ev),
-            KEY_CLK_TIME => changed = m.time.on_pointer(ev.size, ev),
-            KEY_CLK_DUR => changed = m.dur.on_pointer(ev.size, ev),
+            KEY_CLK_DATE => {
+                return edit_control(
+                    &mut m.date,
+                    ClockInputs::Date.source(),
+                    DatePickerState::wheel_targets,
+                    |s| s.on_pointer(ev.size, ev),
+                );
+            }
+            KEY_CLK_TIME => {
+                return edit_control(
+                    &mut m.time,
+                    ClockInputs::Time.source(),
+                    TimePickerState::wheel_targets,
+                    |s| s.on_pointer(ev.size, ev),
+                );
+            }
+            KEY_CLK_DUR => {
+                return edit_control(
+                    &mut m.dur,
+                    ClockInputs::Duration.source(),
+                    DurationPickerState::wheel_targets,
+                    |s| s.on_pointer(ev.size, ev),
+                );
+            }
             KEY_CLK_REPEAT => changed = m.repeat.on_pointer(ev.size, ev),
             KEY_CLK_CAL => changed = m.cal.on_pointer(ev.size, ev),
             KEY_TXT_BOX => {
@@ -703,6 +831,7 @@ impl MonoDemoApp {
                 let (ch, done) = m.ime_ctrl.on_keyboard_pointer(&ACTIVE_IME_DICT, ev);
                 if done {
                     m.kbd_open = false;
+                    return Change::View;
                 }
                 changed = ch
                     || done
@@ -719,10 +848,10 @@ impl MonoDemoApp {
             KEY_NAV_DRAWER_WRAP | KEY_NAV_DRAWER_PANEL => return m.drawer.handle_pointer(ev, now),
             _ => {}
         }
-        if changed {
-            Change::View
-        } else {
+        if !changed {
             Change::Unchanged
+        } else {
+            Self::editor_change(key)
         }
     }
 
@@ -766,62 +895,55 @@ impl MonoDemoApp {
 
         match (act.key, act.kind) {
             (KEY_CTL_PRI | KEY_CTL_OUT | KEY_CTL_BADGE_BTN, ActionKind::Activate) => {
-                m.taps = m.taps.saturating_add(1);
+                let mut change = ControlInputs::Taps.set(m, m.taps.saturating_add(1));
                 if act.key == KEY_CTL_BADGE_BTN {
-                    m.badge_hits = m.badge_hits.saturating_add(1);
+                    change =
+                        change.merge(ControlInputs::Badge.set(m, m.badge_hits.saturating_add(1)));
                 }
-                m.progress_val = (m.progress_val + 20) % 120;
+                change = change.merge(Inputs::Progress.set(m, (m.progress_val + 20) % 120));
                 m.spin_clock.pulse(now);
-                Change::View
+                change.merge(Change::Sources(Inputs::Spinner.source().mask()))
             }
             (KEY_CTL_INV, ActionKind::Activate) => {
                 m.variant = m.variant.toggle();
                 Change::View
             }
             (KEY_CTL_TOGGLE, ActionKind::Toggle | ActionKind::Activate) => {
-                m.toggle_on = !m.toggle_on;
+                let change = ControlInputs::Toggle.set(m, !m.toggle_on);
                 m.spin_clock.pulse(now);
-                Change::View
+                change.merge(Change::Sources(Inputs::Spinner.source().mask()))
             }
             (KEY_CTL_SLIDER, ActionKind::SetValue(v)) => {
-                m.slider_val = v.clamp(0, 100);
-                Change::View
+                ControlInputs::Slider.set(m, v.clamp(0, 100))
             }
             (KEY_CTL_SLIDER, ActionKind::Adjust(d)) => {
-                m.slider_val = (m.slider_val + d * 10).clamp(0, 100);
-                Change::View
+                ControlInputs::Slider.set(m, (m.slider_val + d * 10).clamp(0, 100))
             }
             (KEY_CTL_TICKED, ActionKind::SetValue(v)) => {
-                m.ticked_val = v.clamp(0, 100);
-                Change::View
+                ControlInputs::Ticked.set(m, v.clamp(0, 100))
             }
             (KEY_CTL_TICKED, ActionKind::Adjust(d)) => {
-                m.ticked_val = (m.ticked_val + d * 10).clamp(0, 100);
-                Change::View
+                ControlInputs::Ticked.set(m, (m.ticked_val + d * 10).clamp(0, 100))
             }
-            (KEY_CTL_KNOB, ActionKind::SetValue(v)) => {
-                m.knob_val = v.clamp(0, 100);
-                Change::View
-            }
+            (KEY_CTL_KNOB, ActionKind::SetValue(v)) => ControlInputs::Knob.set(m, v.clamp(0, 100)),
             (KEY_CTL_CURSOR, ActionKind::Activate) => {
                 m.cursor_idx = (m.cursor_idx + 1) % 3;
                 let (cx, cw) = m.cursor_slot(m.cursor_idx);
                 m.cursor.aim(cx, cw, now);
                 m.spin_clock.pulse(now);
-                Change::View
+                Change::Sources(
+                    ControlInputs::Cursor.source().mask() | Inputs::Spinner.source().mask(),
+                )
             }
 
             (KEY_SEL_CHECK, ActionKind::Activate | ActionKind::Toggle) => {
-                m.checked = !m.checked;
-                Change::View
+                SelectionInputs::Checked.set(m, !m.checked)
             }
             (KEY_SEL_RADIO_A, ActionKind::Activate | ActionKind::Toggle) => {
-                m.radio_idx = 0;
-                Change::View
+                SelectionInputs::Radio.set(m, 0)
             }
             (KEY_SEL_RADIO_B, ActionKind::Activate | ActionKind::Toggle) => {
-                m.radio_idx = 1;
-                Change::View
+                SelectionInputs::Radio.set(m, 1)
             }
             (KEY_SEL_ROLLER, k) => {
                 if m.roller.handle_action(k) {
@@ -858,36 +980,40 @@ impl MonoDemoApp {
             (KEY_NUM_SEG, ActionKind::Activate) => {
                 if m.num_sub == 0 {
                     m.spin.cycle_digit_cursor(m.spin.max_power_10());
+                    Self::editor_change(KEY_NUM_SPIN)
                 } else {
                     m.ipv4.advance_octet();
                     let _ = m.hex.on_action(UiAction {
                         key: KEY_NUM_HEX,
                         kind: ActionKind::Activate,
                     });
+                    Self::editor_change(KEY_NUM_IPV4).merge(Self::editor_change(KEY_NUM_HEX))
                 }
-                Change::View
             }
-            (KEY_NUM_SPIN, _) if m.spin.on_action(act) => Change::View,
-            (KEY_NUM_RANGE, _) if m.range.on_action(act) => Change::View,
+            (KEY_NUM_SPIN, _) if m.spin.on_action(act) => Self::editor_change(act.key),
+            (KEY_NUM_RANGE, _) if m.range.on_action(act) => Self::editor_change(act.key),
             (KEY_NUM_KELVIN, ActionKind::SetValue(v)) => {
-                m.kelvin = v.clamp(2700, 6500);
-                Change::View
+                NumberInputs::Kelvin.set(m, v.clamp(2700, 6500))
             }
             (KEY_NUM_KELVIN, ActionKind::Adjust(d)) => {
-                m.kelvin = (m.kelvin + d * 200).clamp(2700, 6500);
-                Change::View
+                NumberInputs::Kelvin.set(m, (m.kelvin + d * 200).clamp(2700, 6500))
             }
             (KEY_NUM_KELVIN, ActionKind::Activate) => {
-                m.kelvin = if m.kelvin >= 6000 {
+                let next = if m.kelvin >= 6000 {
                     2700
                 } else {
                     m.kelvin + 800
                 };
-                Change::View
+                NumberInputs::Kelvin.set(m, next)
             }
-            (KEY_NUM_PIN, _) if m.pin.on_action(act) => Change::View,
-            (KEY_NUM_IPV4, _) if m.ipv4.on_action(act) => Change::View,
-            (KEY_NUM_HEX, _) if m.hex.on_action(act) => Change::View,
+            (KEY_NUM_PIN, _) => edit_control(
+                &mut m.pin,
+                NumberInputs::Pin.source(),
+                PinInputState::stays_editing,
+                |s| s.on_action(act),
+            ),
+            (KEY_NUM_IPV4, _) if m.ipv4.on_action(act) => Self::editor_change(act.key),
+            (KEY_NUM_HEX, _) if m.hex.on_action(act) => Self::editor_change(act.key),
 
             (KEY_CLK_MODE, ActionKind::Activate) => {
                 m.clk_sub = 1 - m.clk_sub;
@@ -906,13 +1032,32 @@ impl MonoDemoApp {
                     key: KEY_CLK_DUR,
                     kind: ActionKind::Activate,
                 });
-                Change::View
+                Change::Sources(
+                    ClockInputs::Date.source().mask()
+                        | ClockInputs::Time.source().mask()
+                        | ClockInputs::Duration.source().mask(),
+                )
             }
-            (KEY_CLK_DATE, _) if m.date.on_action(act) => Change::View,
-            (KEY_CLK_TIME, _) if m.time.on_action(act) => Change::View,
-            (KEY_CLK_DUR, _) if m.dur.on_action(act) => Change::View,
-            (KEY_CLK_REPEAT, _) if m.repeat.on_action(act) => Change::View,
-            (KEY_CLK_CAL, _) if m.cal.on_action(act) => Change::View,
+            (KEY_CLK_DATE, _) => edit_control(
+                &mut m.date,
+                ClockInputs::Date.source(),
+                DatePickerState::wheel_targets,
+                |s| s.on_action(act),
+            ),
+            (KEY_CLK_TIME, _) => edit_control(
+                &mut m.time,
+                ClockInputs::Time.source(),
+                TimePickerState::wheel_targets,
+                |s| s.on_action(act),
+            ),
+            (KEY_CLK_DUR, _) => edit_control(
+                &mut m.dur,
+                ClockInputs::Duration.source(),
+                DurationPickerState::wheel_targets,
+                |s| s.on_action(act),
+            ),
+            (KEY_CLK_REPEAT, _) if m.repeat.on_action(act) => Self::editor_change(act.key),
+            (KEY_CLK_CAL, _) if m.cal.on_action(act) => Self::editor_change(act.key),
 
             (KEY_TXT_KBD_BTN, ActionKind::Activate) => {
                 m.kbd_open = !m.kbd_open;
@@ -924,7 +1069,7 @@ impl MonoDemoApp {
             }
             (KEY_TXT_KBD, ActionKind::Nav(dir)) => {
                 if m.ime_ctrl.on_keyboard_nav(&ACTIVE_IME_DICT, dir) {
-                    Change::View
+                    Self::editor_change(act.key)
                 } else {
                     Change::Unchanged
                 }
@@ -935,17 +1080,22 @@ impl MonoDemoApp {
                 if done {
                     m.kbd_open = false;
                 }
-                if ch || done || m.ime_ctrl.ime.revision() != rev {
+                if done {
                     Change::View
+                } else if ch || m.ime_ctrl.ime.revision() != rev {
+                    Self::editor_change(act.key)
                 } else {
                     Change::Unchanged
                 }
             }
             (KEY_TXT_MULTI, ActionKind::Activate) => {
-                let _ = m.multi.insert_str("!");
-                Change::View
+                if m.multi.insert_str("!") {
+                    Self::editor_change(act.key)
+                } else {
+                    Change::Unchanged
+                }
             }
-            (KEY_TXT_MULTI, _) if m.multi.on_action(act) => Change::View,
+            (KEY_TXT_MULTI, _) if m.multi.on_action(act) => Self::editor_change(act.key),
 
             (KEY_VIS_MODE, ActionKind::Activate) => {
                 m.vis_mode = (m.vis_mode + 1) % 6;
@@ -955,11 +1105,14 @@ impl MonoDemoApp {
                 m.vis_tick = m.vis_tick.wrapping_add(1);
                 let sample = ((i32::from(m.vis_tick) * 37) % 180) - 90;
                 m.wave.push(sample as i16);
-                Change::View
+                if m.vis_mode == 0 {
+                    Change::Sources(VisInputs::Wave.source().mask())
+                } else {
+                    Change::Unchanged
+                }
             }
-            _ if liuli_widgets::data_table_row_action(VIS_TABLE_BASE, 2, 2, act).is_some() => {
-                m.table_sel = liuli_widgets::data_table_row_action(VIS_TABLE_BASE, 2, 2, act);
-                Change::View
+            _ if let Some(row) = pages::TABLE.row_action(2, act) => {
+                VisInputs::SelectedRow.set(m, Some(row))
             }
 
             (KEY_NAV_MODE, ActionKind::Activate) => {
@@ -985,38 +1138,34 @@ impl MonoDemoApp {
                 Change::View
             }
             (KEY_NAV_FORM_TOGGLE, ActionKind::Toggle | ActionKind::Activate) => {
-                m.form_opt = !m.form_opt;
-                Change::View
+                NavInputs::Form.set(m, !m.form_opt)
             }
             (KEY_NAV_ACCORDION, ActionKind::Activate) => {
                 m.accordion_open = !m.accordion_open;
                 Change::View
             }
-            (KEY_NAV_TREE, ActionKind::Activate) => {
-                m.tree_expanded = !m.tree_expanded;
-                Change::View
-            }
+            (KEY_NAV_TREE, ActionKind::Activate) => NavInputs::Tree.set(m, !m.tree_expanded),
             (KEY_NAV_WIZARD, ActionKind::SetValue(v)) => {
-                m.wizard_step = v.clamp(0, 2) as u8;
-                Change::View
+                NavInputs::Step.set(m, v.clamp(0, 2) as u8)
             }
             (KEY_NAV_WIZARD, ActionKind::Activate) => {
-                m.wizard_step = (m.wizard_step + 1) % 3;
-                Change::View
+                NavInputs::Step.set(m, (m.wizard_step + 1) % 3)
             }
-            _ if liuli_widgets::softkey_bar_action(SOFTKEY_BASE, 3, act).is_some() => {
-                if let Some(idx) = liuli_widgets::softkey_bar_action(SOFTKEY_BASE, 3, act) {
-                    m.softkey_sel = idx;
-                }
-                Change::View
+            _ if let Some(idx) = liuli_widgets::softkey_bar_action(SOFTKEY_BASE, 3, act) => {
+                NavInputs::Softkey.set(m, idx)
             }
             _ if liuli_widgets::empty_state_action_triggered(EMPTY_BASE, act) => {
-                m.wizard_step = 0;
-                Change::View
+                NavInputs::Step.set(m, 0)
             }
             _ if liuli_widgets::banner_action_triggered(BANNER_BASE, act) => {
-                m.progress_val = 100;
-                Change::View
+                // The banner lives in the Nav HMI, where the level only
+                // appears in the sheet. The menu and Controls read it during construction.
+                if m.page == MonoPage::Nav && m.nav_sub != 0 {
+                    Inputs::Progress.set(m, 100)
+                } else {
+                    m.progress_val = 100;
+                    Change::View
+                }
             }
             _ => {
                 if m.page == MonoPage::Nav && m.nav_sub == 0 {
@@ -1031,6 +1180,7 @@ impl MonoDemoApp {
 
 impl App for MonoDemoApp {
     type Model = MonoDemoModel;
+    type ViewState = (u8, ());
     type Msg = MonoMsg;
 
     const ADAPTIVE_LAYOUT: bool = true;
@@ -1159,11 +1309,16 @@ impl App for MonoDemoApp {
         if key == KEY_TXT_BOX {
             if m.ime_ctrl.editor.apply(input) {
                 let _ = m.ime_ctrl.ime.clear_composing();
-                return Some(Change::View);
+                return Some(Self::editor_change(key));
             }
         } else if key == KEY_TXT_MULTI {
+            let captures_vertical = m.multi.line_count() > 2;
             if m.multi.apply_text(input) {
-                return Some(Change::View);
+                return Some(if captures_vertical == (m.multi.line_count() > 2) {
+                    Self::editor_change(key)
+                } else {
+                    Change::View
+                });
             }
         }
         None
@@ -1236,12 +1391,25 @@ impl App for MonoDemoApp {
         m.menu.bind_animation(KEY_NAV_MENU, bind);
     }
 
+    fn animation_change(key: Key) -> Change {
+        if key == KEY_CTL_SPINNER {
+            Change::Sources(Inputs::Spinner.source().mask())
+        } else {
+            Change::View
+        }
+    }
+
     fn animation_paints_only(key: Key) -> bool {
         key == KEY_CTL_CURSOR
     }
 
-    fn view(m: &Self::Model) -> impl Scene {
-        pages::build_view(m)
+    const OUTPUT_VIEW: Option<OutputView<MonoDemoModel, Self::ViewState>> =
+        Some(OutputView::pages(read_output, pages::build_view));
+
+    fn custom_view_sources(_model: &Self::Model, _: Key) -> u32 {
+        // Every routed editor, chart and control supplies its dependencies on
+        // its own leaf. Scroll and overlay geometry is rebuilt on transitions.
+        0
     }
 
     fn paint_model(

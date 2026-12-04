@@ -1,4 +1,4 @@
-//! Embedded 1-bit Monochrome Design System (NUCLEO-U545RE-Q spring & XOR aesthetics):
+//! Embedded 1-bit Monochrome Design System with spring motion and XOR selection:
 //! crisp 0-2px radii, 1px structural borders & 1px cleared moats, post-children XOR
 //! highlight bars, dual-edge asymmetric spring cursors, and inward press squeeze.
 
@@ -110,7 +110,7 @@ pub const fn theme_ref(dark: bool, compact: bool) -> &'static Theme {
     }
 }
 
-/// Build the complete Monochrome `Theme` using compact metrics, U545 spring curves,
+/// Build the complete Monochrome `Theme` using compact metrics, spring curves,
 /// post-children XOR indicators, and 1-bit hardware painters.
 pub fn theme(variant: ThemeVariant, font: FontId) -> Theme {
     let dark = variant.is_dark();

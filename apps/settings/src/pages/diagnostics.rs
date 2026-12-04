@@ -1,10 +1,12 @@
 use liuli::prelude::*;
+use liuli_widgets::bind;
 
-use crate::terminal::{TerminalModel, terminal_keys as tk};
+use crate::terminal::{TerminalLayout, terminal_keys as tk};
 use crate::theme::Theme;
 
 pub fn build_diagnostics(
-    model: &TerminalModel,
+    model: &TerminalLayout,
+    values: OutputValues<'_>,
     ui: &mut Children<'_, '_>,
     t: &Theme,
 ) -> Result<(), BuildError> {
@@ -18,22 +20,15 @@ pub fn build_diagnostics(
     let d = model.displayed_diag;
 
     ui.scroll_y(tk::DIAG_SCROLL, scroll_p, |ui| {
-        let state_txt = ui.text_fmt(format_args!(
-            "{} · {}/32点",
-            if model.settings.live_monitoring {
-                "正常"
-            } else {
-                "暂停"
-            },
-            model.temp_history.len()
-        ))?;
+        const SAMPLE: Output = text_output!([ref history = crate::terminal::TerminalInput::History.source(), monitoring = crate::view::SettingsInput::Monitoring.source()],
+            "{} · {}/32点",if monitoring {"正常"} else {"暂停"},history.len());
         diag_row(
             ui,
             tk::DIAG_ROW_SAMPLE,
             tk::DIAG_LBL_SAMPLE,
             tk::DIAG_VAL_SAMPLE,
             "采样状态",
-            state_txt,
+            Value::Bound(values,&SAMPLE),
             t,
         )?;
 
@@ -75,16 +70,23 @@ pub fn build_diagnostics(
             t,
         )?;
 
-        let whole = model.settings.temp_deci_c / 10;
-        let frac = (model.settings.temp_deci_c % 10).abs();
-        let tv_txt = ui.text_fmt(format_args!("{whole}.{frac} °C · {}%", model.load_pct))?;
+        const TEMPERATURE_LOAD: Output = text_output!(
+            [
+                temp = crate::view::SettingsInput::Temperature.source(),
+                load = crate::terminal::LOAD
+            ],
+            "{}.{} °C · {}%",
+            temp / 10,
+            (temp % 10).abs(),
+            load
+        );
         diag_row(
             ui,
             tk::DIAG_ROW_TEMP,
             tk::DIAG_LBL_TEMP,
             tk::DIAG_VAL_TEMP,
             "温度负载",
-            tv_txt,
+            Value::Bound(values, &TEMPERATURE_LOAD),
             t,
         )?;
 
@@ -110,18 +112,7 @@ pub fn build_diagnostics(
         act.gap = 8;
         act.align_cross = Align::Center;
         ui.row(tk::DIAG_ACT_ROW, act, |ui| {
-            let mut ref_p = t.control();
-            ref_p.width = Length::Fill(1);
-            ref_p.height = Length::Px(28);
-            ref_p.padding = EdgeInsets::symmetric(10, 3);
-            ref_p.bg = Some(t.accent);
-            ref_p.radius = 6;
-            ref_p.fg = t.on_accent;
-            ref_p.accent = t.accent;
-            ref_p.icon = IconKind::Diagnostics;
-            ref_p.text = TextRef::Static("刷新");
-            ref_p.max_lines = 1;
-            ref_p.focusable = true;
+            let ref_p = t.button().size(Length::Fill(1), Length::Px(28)).padding(EdgeInsets::symmetric(10, 3)).bg(t.accent).radius(6).fg(t.on_accent).accent(t.accent).icon(IconKind::Diagnostics).text(TextRef::Static("刷新")).max_lines(1).focusable(true);
             ui.button(tk::DIAG_BTN_REFRESH, ref_p)?;
 
             let mut mon_p = t.control();
@@ -135,25 +126,32 @@ pub fn build_diagnostics(
             mon_p.fg = t.text;
             mon_p.accent = t.surface_alt;
             mon_p.icon = IconKind::Waveform;
-            mon_p.text = TextRef::Static(if model.settings.live_monitoring {
-                "暂停监测"
-            } else {
-                "开启监测"
-            });
+            const MONITOR: Output = output!(text(NodeKind::Button),[on=crate::view::SettingsInput::Monitoring.source()], "{}", if on {"暂停监测"} else {"开启监测"});
+
             mon_p.max_lines = 1;
             mon_p.focusable = true;
-            ui.button(tk::DIAG_BTN_MONITOR, mon_p)
+            ui.output(tk::DIAG_BTN_MONITOR, mon_p,values,&MONITOR)
         })
     })
 }
 
-fn diag_row(
+enum Value<'a> {
+    Text(TextRef),
+    Bound(OutputValues<'a>, &'static Output),
+}
+impl From<TextRef> for Value<'_> {
+    fn from(text: TextRef) -> Self {
+        Self::Text(text)
+    }
+}
+
+fn diag_row<'a>(
     ui: &mut Children<'_, '_>,
     row_key: Key,
     lbl_key: Key,
     val_key: Key,
     label: &'static str,
-    value: TextRef,
+    value: impl Into<Value<'a>>,
     t: &Theme,
 ) -> Result<(), BuildError> {
     let mut row_p = NodeProps::new();
@@ -167,23 +165,23 @@ fn diag_row(
     row_p.border_width = 1;
     row_p.radius = 6;
     ui.row(row_key, row_p, |ui| {
-        let mut lbl = NodeProps::new();
-        lbl.width = Length::Px(84);
-        lbl.height = Length::Content;
-        lbl.fg = t.text_muted;
-        lbl.font = FontId::Small12;
-        lbl.text = TextRef::Static(label);
-        lbl.max_lines = 1;
+        let lbl = Props::new()
+            .size(Length::Px(84), Length::Content)
+            .fg(t.text_muted)
+            .font(FontId::Small12)
+            .text(TextRef::Static(label))
+            .max_lines(1);
         ui.label(lbl_key, lbl)?;
 
-        let mut val = NodeProps::new();
-        val.width = Length::Fill(1);
-        val.height = Length::Content;
-        val.fg = t.text;
-        val.font = FontId::Small12;
-        val.text_align = TextAlign::End;
-        val.text = value;
-        val.max_lines = 1;
-        ui.label(val_key, val)
+        let val = Props::<Label>::new()
+            .size(Length::Fill(1), Length::Content)
+            .font(FontId::Small12)
+            .text_align(TextAlign::End)
+            .max_lines(1)
+            .fg(t.text);
+        match value.into() {
+            Value::Text(text) => ui.label(val_key, val.text(text)),
+            Value::Bound(values, program) => ui.label(val_key, val.text(bind!(values => program))),
+        }
     })
 }

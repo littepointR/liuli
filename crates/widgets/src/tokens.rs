@@ -495,15 +495,15 @@ pub struct Density {
     pub toggle_width: u16,
 }
 
-pub const U545_DEFAULT_POINTS: [i16; 17] = [
+pub const MONO_DEFAULT_POINTS: [i16; 17] = [
     0, 88, 248, 413, 558, 675, 765, 832, 881, 916, 942, 959, 972, 981, 987, 991, 1000,
 ];
-pub const U545_BOUNCY_POINTS: [i16; 17] = [
+pub const MONO_BOUNCY_POINTS: [i16; 17] = [
     0, 84, 260, 466, 661, 823, 944, 1023, 1067, 1083, 1082, 1070, 1053, 1036, 1021, 1009, 1000,
 ];
-pub static U545_DEFAULT_CURVE: StyleCurve = StyleCurve::Samples(&U545_DEFAULT_POINTS);
-pub static U545_BOUNCY_CURVE: StyleCurve = StyleCurve::Samples(&U545_BOUNCY_POINTS);
-pub const MONO_SPRING_CURVE: StyleCurve = StyleCurve::Samples(&U545_BOUNCY_POINTS);
+pub static MONO_DEFAULT_CURVE: StyleCurve = StyleCurve::Samples(&MONO_DEFAULT_POINTS);
+pub static MONO_BOUNCY_CURVE: StyleCurve = StyleCurve::Samples(&MONO_BOUNCY_POINTS);
+pub const MONO_SPRING_CURVE: StyleCurve = StyleCurve::Samples(&MONO_BOUNCY_POINTS);
 
 impl Density {
     pub const MICRO: Self = Self {
@@ -1253,16 +1253,16 @@ impl Motion {
     pub const MONO: Self = Self {
         reduced: false,
         state_ms: 220,
-        state_curve: Some(&U545_BOUNCY_CURVE),
+        state_curve: Some(&MONO_BOUNCY_CURVE),
         page: crate::transition::TransitionStyle {
             kind: crate::TransitionKind::SlideLeft,
             duration_ms: 210,
-            curve: Curve::Samples(&U545_BOUNCY_POINTS),
+            curve: Curve::Samples(&MONO_BOUNCY_POINTS),
         },
         entrance: crate::transition::TransitionStyle {
             kind: crate::TransitionKind::FloatUp,
             duration_ms: 190,
-            curve: Curve::Samples(&U545_BOUNCY_POINTS),
+            curve: Curve::Samples(&MONO_BOUNCY_POINTS),
         },
         exit: crate::transition::TransitionStyle::new(
             crate::TransitionKind::SlideDown,
@@ -1905,11 +1905,11 @@ pub static MONO_INPUT_PAINTER: PartPainter = PartPainter(paint_mono_reticle_inpu
 const MONO_NAV_RULES: &[PartRule] = &[
     PartRule {
         class: WidgetClass::NAV_ITEM,
-        parts: WidgetPartStyle::new().with_painter(Some(&MONO_BUTTON_PAINTER)),
+        parts: WidgetPartStyle::new().with_animated_overlay_painter(&MONO_BUTTON_PAINTER),
     },
     PartRule {
         class: WidgetClass::MENU_ITEM,
-        parts: WidgetPartStyle::new().with_painter(Some(&MONO_BUTTON_PAINTER)),
+        parts: WidgetPartStyle::new().with_animated_overlay_painter(&MONO_BUTTON_PAINTER),
     },
 ];
 
@@ -1926,7 +1926,7 @@ impl ComponentParts {
         text_input: WidgetPartStyle::ZERO,
     };
 
-    /// Compact, U545-inspired 1-bit monochrome part stylesheet and spring/XOR painters.
+    /// Compact 1-bit monochrome part stylesheet and spring/XOR painters.
     pub const fn mono_const(dark: bool) -> Self {
         let fg = if dark {
             rgb8(255, 255, 255)
@@ -1975,7 +1975,7 @@ impl ComponentParts {
         #[cfg(feature = "interactive-overlays")]
         let (rules, button, toggle, slider, progress, text_input) = (
             MONO_NAV_RULES,
-            button.with_painter(Some(&MONO_BUTTON_PAINTER)),
+            button.with_animated_overlay_painter(&MONO_BUTTON_PAINTER),
             toggle.with_painter(Some(&MONO_TOGGLE_PAINTER)),
             slider.with_painter(Some(&MONO_SLIDER_PAINTER)),
             progress.with_painter(Some(&MONO_PROGRESS_PAINTER)),

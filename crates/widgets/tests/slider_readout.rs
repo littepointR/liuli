@@ -14,11 +14,12 @@ struct Model {
 }
 impl App for Amplifier {
     type Model = Model;
+    type ViewState = ();
     type Msg = i16;
     fn view(m: &Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .dir(if m.rtl {
                     LayoutDir::Rtl
@@ -28,7 +29,7 @@ impl App for Amplifier {
             move |tree| {
                 let label = tree.text_fmt(format_args!("{} dB", m.value))?;
                 let mut ui = ThemedUi::new(tree, Theme::DARK);
-                slider_readout(&mut ui, GAIN, -20..=20, 2, m.value, label, &face())
+                slider_readout(&mut ui, GAIN, -20..=20, 2, (m.value, label), &face())
             },
         )
     }
@@ -138,5 +139,203 @@ fn amplifier_thumb_and_reading_follow_touch_in_both_directions_and_keyboard_edit
         send(&mut s, RawInput::Activate);
         send(&mut s, RawInput::Adjust(1));
         assert_attached(&s);
+    }
+}
+
+#[cfg(feature = "output-routing")]
+mod bound_readout {
+    use super::*;
+    use liuli_widgets::bind;
+
+    output_sources! {
+        struct Inputs for Model { Gain: i16 => value, Rtl: bool => rtl }
+    }
+    struct BoundAmplifier;
+    impl App for BoundAmplifier {
+        type Model = Model;
+        type ViewState = bool;
+        type Msg = i16;
+        const OUTPUT_VIEW: Option<OutputView<Model, bool>> = Some(OutputView::tracked(
+            layout_inputs!([rtl = Inputs::Rtl.source()], rtl),
+            Inputs::read,
+            |rtl, values, out| {
+                out.root(
+                    Key(1),
+                    Props::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .dir(if *rtl { LayoutDir::Rtl } else { LayoutDir::Ltr }),
+                    |tree| {
+                        let mut ui = ThemedUi::new(tree, Theme::DARK);
+                        slider_readout(
+                            &mut ui,
+                            GAIN,
+                            -20..=20,
+                            2,
+                            bind!(values, Inputs::Gain, "{} dB"),
+                            &face(),
+                        )
+                    },
+                )
+            },
+        ));
+        fn on_action(m: &Model, a: UiAction) -> Option<i16> {
+            Amplifier::on_action(m, a)
+        }
+        fn update(m: &mut Model, v: i16, _: InstantMs) -> Change {
+            Inputs::Gain.set(m, v)
+        }
+    }
+    #[test]
+    fn formatted_label_accepts_its_own_field_type_without_a_slider() {
+        struct LanguageFlag;
+        impl App for LanguageFlag {
+            type Model = Model;
+            type Msg = bool;
+            type ViewState = ();
+            const OUTPUT_VIEW: Option<OutputView<Model, ()>> = Some(OutputView::tracked(
+                layout_inputs!([], ()),
+                Inputs::read,
+                |_, values, out| {
+                    out.root(
+                        Key(1),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)),
+                        |ui| {
+                            ui.label(
+                                Key(2),
+                                Props::new().text(bind!(values, Inputs::Rtl, "RTL {}")),
+                            )
+                        },
+                    )
+                },
+            ));
+            fn on_action(_: &Model, _: UiAction) -> Option<bool> {
+                None
+            }
+            fn update(m: &mut Model, rhs: bool, _: InstantMs) -> Change {
+                Inputs::Rtl.set(m, rhs)
+            }
+        }
+        let mut storage = Box::new(Storage::new());
+        let mut s = AppSession::<LanguageFlag>::new(
+            &mut storage,
+            Model {
+                value: 19,
+                rtl: true,
+            },
+            face(),
+            Size::new(128, 64),
+            InstantMs(0),
+            true,
+        )
+        .unwrap();
+        assert_eq!(s.node_text(Key(2)), Some("RTL true"));
+        s.engine_mut()
+            .try_message(false, InstantMs(1), false)
+            .unwrap();
+        assert_eq!(s.node_text(Key(2)), Some("RTL false"));
+    }
+
+    #[test]
+    fn one_field_declaration_matches_immediate_value_and_pixels_at_mount_and_each_gesture() {
+        for (width, rtl, initial) in [(52, false, -12), (166, true, -12), (52, true, 36)] {
+            let size = Size::new(width, 96);
+            let mut a = Box::new(Storage::new());
+            let mut b = Box::new(Storage::new());
+            let mut full = AppSession::<Amplifier>::new(
+                &mut a,
+                Model {
+                    value: initial,
+                    rtl,
+                },
+                face(),
+                size,
+                InstantMs(0),
+                true,
+            )
+            .unwrap();
+            let mut live = AppSession::<BoundAmplifier>::new(
+                &mut b,
+                Model {
+                    value: initial,
+                    rtl,
+                },
+                face(),
+                size,
+                InstantMs(0),
+                true,
+            )
+            .unwrap();
+            let thumb = caps(&full).0;
+            let y = thumb.y + (thumb.h / 2) as i32;
+            let id = PointerId(4);
+            let center = thumb.x + (thumb.w / 2) as i32;
+            let events = [
+                None,
+                Some(RawInput::PointerDown {
+                    id,
+                    pos: Point::new(center, y),
+                }),
+                Some(RawInput::PointerMove {
+                    id,
+                    pos: Point::new(width as i32 / 2, y),
+                }),
+                Some(RawInput::PointerMove {
+                    id,
+                    pos: Point::new(-100, y),
+                }),
+                Some(RawInput::PointerUp {
+                    id,
+                    pos: Point::new(width as i32 + 100, y),
+                }),
+                Some(RawInput::Activate),
+                Some(RawInput::Adjust(-1)),
+            ];
+            for (i, event) in events.into_iter().enumerate() {
+                let now = InstantMs(16 * i as u64);
+                full.step(now, event, true).unwrap();
+                live.step(now, event, true).unwrap();
+                assert_eq!(full.engine().model().value, live.engine().model().value);
+                assert_eq!(live.node_text(GAIN), full.node_text(GAIN));
+                if i == 0 {
+                    assert_eq!(live.node_text(GAIN), Some(format!("{initial} dB").as_str()));
+                    assert_eq!(
+                        live.engine()
+                            .active_tree()
+                            .node_by_key(GAIN)
+                            .unwrap()
+                            .props
+                            .value,
+                        initial.clamp(-20, 20)
+                    );
+                }
+                assert_eq!(
+                    live.engine().active_commands().as_slice(),
+                    full.engine().active_commands().as_slice()
+                );
+                assert_eq!(
+                    live.screen().diff_first_mismatch(full.screen()),
+                    None,
+                    "width {width}, frame {i}"
+                );
+            }
+            for (i, value) in [12, 36, -36].into_iter().enumerate() {
+                let now = InstantMs(200 + i as u64);
+                full.engine_mut().try_message(value, now, false).unwrap();
+                live.engine_mut().try_message(value, now, false).unwrap();
+                full.step(now, None, true).unwrap();
+                live.step(now, None, true).unwrap();
+                assert_eq!(
+                    live.engine()
+                        .active_tree()
+                        .node_by_key(GAIN)
+                        .unwrap()
+                        .props
+                        .value,
+                    value.clamp(-20, 20)
+                );
+                assert_eq!(live.node_text(GAIN), full.node_text(GAIN));
+                assert_eq!(live.screen().diff_first_mismatch(full.screen()), None);
+            }
+        }
     }
 }

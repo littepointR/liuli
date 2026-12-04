@@ -6,14 +6,7 @@ pub const HEADER_SIZE: usize = 24;
 pub const ENTRY_SIZE: usize = 20;
 pub const FALLBACK_CODEPOINT: u32 = 0x25A1; // '□'
 
-#[derive(Debug, Clone)]
-pub struct PackStats {
-    pub glyph_count: usize,
-    pub total_bytes: usize,
-    pub cjk_with_intermediate_cov: usize,
-}
-
-pub fn pack_lf4(atlas: &Atlas) -> Result<(Vec<u8>, PackStats), String> {
+pub fn pack_lf4(atlas: &Atlas) -> Result<Vec<u8>, String> {
     let count_u16 = u16::try_from(atlas.glyphs.len())
         .map_err(|_| "glyph count exceeds u16::MAX".to_string())?;
     let fallback_index = atlas
@@ -30,7 +23,6 @@ pub fn pack_lf4(atlas: &Atlas) -> Result<(Vec<u8>, PackStats), String> {
 
     let mut table_bytes = Vec::with_capacity(atlas.glyphs.len() * ENTRY_SIZE);
     let mut bitmap_bytes = Vec::new();
-    let mut cjk_with_intermediate_cov = 0usize;
 
     for glyph in &atlas.glyphs {
         let data_offset = u32::try_from(bitmap_bytes.len())
@@ -39,7 +31,6 @@ pub fn pack_lf4(atlas: &Atlas) -> Result<(Vec<u8>, PackStats), String> {
         let w = usize::from(glyph.width_px);
         let h = usize::from(glyph.height_px);
         let row_bytes = w.div_ceil(2);
-        let mut has_intermediate = false;
 
         for ty in 0..h {
             let mut byte = 0u8;
@@ -55,9 +46,6 @@ pub fn pack_lf4(atlas: &Atlas) -> Result<(Vec<u8>, PackStats), String> {
                     }
                 }
                 let cov = ((15 * n + 8) / 16) as u8;
-                if (1..=14).contains(&cov) {
-                    has_intermediate = true;
-                }
                 if tx % 2 == 0 {
                     byte = cov << 4;
                 } else {
@@ -71,10 +59,6 @@ pub fn pack_lf4(atlas: &Atlas) -> Result<(Vec<u8>, PackStats), String> {
             }
         }
         debug_assert_eq!(bitmap_bytes.len() - (data_offset as usize), row_bytes * h);
-
-        if (0x4E00..=0x9FFF).contains(&glyph.unicode) && has_intermediate {
-            cjk_with_intermediate_cov += 1;
-        }
 
         table_bytes.extend_from_slice(&glyph.unicode.to_le_bytes());
         table_bytes.extend_from_slice(&glyph.advance.to_le_bytes());
@@ -101,12 +85,7 @@ pub fn pack_lf4(atlas: &Atlas) -> Result<(Vec<u8>, PackStats), String> {
     out.extend_from_slice(&table_bytes);
     out.extend_from_slice(&bitmap_bytes);
 
-    let stats = PackStats {
-        glyph_count: atlas.glyphs.len(),
-        total_bytes: out.len(),
-        cjk_with_intermediate_cov,
-    };
-    Ok((out, stats))
+    Ok(out)
 }
 
 #[inline]
@@ -119,7 +98,11 @@ fn read_u32_le(bytes: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
 }
 
-pub fn verify_lf4_invariants(bytes: &[u8], atlas: &Atlas) -> Result<(), String> {
+pub fn verify_lf4_invariants(
+    bytes: &[u8],
+    atlas: &Atlas,
+    required_antialias_range: Option<[u32; 2]>,
+) -> Result<(), String> {
     if bytes.len() < HEADER_SIZE {
         return Err(format!(
             "LF4 shorter than 24-byte header ({} bytes)",
@@ -160,7 +143,7 @@ pub fn verify_lf4_invariants(bytes: &[u8], atlas: &Atlas) -> Result<(), String> 
 
     let mut prev_unicode: Option<u32> = None;
     let mut sum_bmp_bytes = 0usize;
-    let mut cjk_intermediate = 0usize;
+    let mut antialias_requirement_met = required_antialias_range.is_none();
 
     for i in 0..count {
         let off = table_offset + i * ENTRY_SIZE;
@@ -214,8 +197,11 @@ pub fn verify_lf4_invariants(bytes: &[u8], atlas: &Atlas) -> Result<(), String> 
                 }
             }
         }
-        if (0x4E00..=0x9FFF).contains(&unicode) && has_mid {
-            cjk_intermediate += 1;
+        if has_mid
+            && required_antialias_range
+                .is_some_and(|[first, last]| (first..=last).contains(&unicode))
+        {
+            antialias_requirement_met = true;
         }
     }
 
@@ -226,8 +212,8 @@ pub fn verify_lf4_invariants(bytes: &[u8], atlas: &Atlas) -> Result<(), String> 
             bytes.len()
         ));
     }
-    if cjk_intermediate == 0 {
-        return Err("LF4 has zero CJK glyphs (U+4E00..=U+9FFF) with intermediate coverage".into());
+    if !antialias_requirement_met {
+        return Err("no glyph in the required range has intermediate coverage".into());
     }
     Ok(())
 }

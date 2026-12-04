@@ -29,7 +29,7 @@ use liuli_core::paint::emit_commands_with_measurer;
 #[cfg(not(feature = "layers"))]
 use liuli_core::paint::emit_or_preflight_commands_with_measurer;
 use liuli_core::paint::{CommandList, PaintFocusInfo};
-use liuli_core::reconcile::reconcile_into;
+use liuli_core::reconcile::reconcile_with_sources;
 #[cfg(liuli_repeat)]
 use liuli_core::time::MAX_REPEAT_STEPS_PER_ADVANCE;
 use liuli_core::time::{AnimProp, Easing, InstantMs, NextWakeup};
@@ -43,6 +43,34 @@ use crate::storage::Storage;
 use liuli_core::geometry::Size;
 use liuli_core::layout::TextMeasurer;
 use liuli_core::view::FontId;
+
+/// A page switch can accompany a setter that reports the same value. Observe
+/// the selector across the actual callback, including on pages without bindings.
+/// Apps without page-scoped outputs compile this down to the callback itself.
+#[inline]
+pub(crate) fn observe_app_change<A: App, R: From<Change>>(
+    model: &mut A::Model,
+    edit: impl FnOnce(&mut A::Model) -> R,
+) -> R {
+    #[cfg(feature = "output-routing")]
+    let scope = A::OUTPUT_VIEW
+        .as_ref()
+        .map_or(0, |view| view.active_scope(model));
+    let change = edit(model);
+    #[cfg(feature = "output-routing")]
+    if A::OUTPUT_VIEW
+        .as_ref()
+        .is_some_and(|view| view.active_scope(model) != scope)
+    {
+        return Change::View.into();
+    }
+    change
+}
+
+#[inline]
+pub(crate) fn update_app<A: App>(model: &mut A::Model, msg: A::Msg, now: InstantMs) -> Change {
+    observe_app_change::<A, _>(model, |model| A::update(model, msg, now))
+}
 
 struct AppMeasure<'a, A: App, F>(&'a F, &'a A::Model);
 impl<A: App, F: TextMeasurer> TextMeasurer for AppMeasure<'_, A, F> {
@@ -132,7 +160,7 @@ fn pointer_message<A: App>(
             &tree.part_styles.get(slot),
         )
         .and_then(|behavior| behavior.on_pointer)
-        && let Some(kind) = handler(&tree.nodes[slot].props, event)
+        && let Some(kind) = tree.with_props(slot, |props| handler(props, event))
     {
         A::on_action(model, UiAction { key, kind })
     } else {
@@ -249,6 +277,8 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
     #[cfg(feature = "platform-blend")]
     blend: fn(&mut [u16], Rgb565, u8),
     view_pending: bool,
+    #[cfg(feature = "replay-reference")]
+    full_rebuilds: bool,
     text_focus: TextFocus,
     timer_pending_after_dma: bool,
     animation_wake: [NextWakeup;
@@ -270,6 +300,11 @@ pub struct Engine<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> 
     active_dma: Option<ActiveDma>,
     #[cfg(all(feature = "multitouch", liuli_pointer))]
     pair: liuli_enhanced::gestures::TouchPair,
+    #[cfg(all(feature = "output-routing", liuli_output_routes))]
+    routes: crate::properties::routed::Routes,
+    #[cfg(all(feature = "output-routing", liuli_output_routes))]
+    model_borrowed: bool,
+    property_layout: Option<(usize, A::ViewState)>,
     has_committed_once: bool,
     invalidate_fonts_pending: bool,
     used_external_font: bool,
@@ -419,6 +454,8 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             blend: liuli_render::raster::blend_solid,
             band_height: DEFAULT_BAND_HEIGHT as u32,
             view_pending: false,
+            #[cfg(feature = "replay-reference")]
+            full_rebuilds: false,
             text_focus: TextFocus::Committed,
             pending_unbound_scroll: ScrollDeltaLog::new(),
             #[cfg(feature = "input-trace")]
@@ -437,6 +474,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             active_dma: None,
             #[cfg(all(feature = "multitouch", liuli_pointer))]
             pair: Default::default(),
+            #[cfg(all(feature = "output-routing", liuli_output_routes))]
+            routes: crate::properties::routed::Routes::EMPTY,
+            #[cfg(all(feature = "output-routing", liuli_output_routes))]
+            model_borrowed: false,
+            property_layout: None,
             has_committed_once: false,
             invalidate_fonts_pending: false,
             used_external_font: false,
@@ -498,7 +540,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 if let liuli_enhanced::gestures::Delivery::Gesture(id, event) = gesture
                     && let Some(node) = self.active_tree().node_by_id(id)
                     && let Some(msg) = A::on_transform(&self.model, node.key, event)
-                    && A::update(&mut self.model, msg, now) == Change::View
+                    && update_app::<A>(&mut self.model, msg, now) != Change::Unchanged
                 {
                     self.commit_view_inner(now)?;
                 }
@@ -557,8 +599,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             return Err(TransactionError::Build(err));
         }
         self.input_profile = profile;
-        if self.notify_focus_loss(self.active_page, previous_focus.focused_key(), now)
-            == Some(Change::View)
+        if self
+            .notify_focus_loss(self.active_page, previous_focus.focused_key(), now)
+            .is_some_and(|change| change != Change::Unchanged)
         {
             self.commit_view_inner(now)?;
         }
@@ -757,6 +800,10 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     pub fn try_model_mut(&mut self) -> Result<&mut A::Model, TransactionError<()>> {
         if self.is_dma_busy() {
             return Err(TransactionError::Busy(()));
+        }
+        #[cfg(all(feature = "output-routing", liuli_output_routes))]
+        {
+            self.model_borrowed = true;
         }
         Ok(&mut self.model)
     }
@@ -979,11 +1026,19 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.try_set_focused_pressed(pressed, now).unwrap_or(false)
     }
 
+    /// Require full scene reconciliation for model commits made by a replay reference.
+    /// Returns the previous setting so a replay can restore it even after a mismatch.
+    #[cfg(feature = "replay-reference")]
+    pub fn set_full_rebuilds(&mut self, enabled: bool) -> bool {
+        core::mem::replace(&mut self.full_rebuilds, enabled)
+    }
+
     pub fn commit_view(&mut self, now: InstantMs) -> Result<(), TransactionError<()>> {
         if self.is_dma_busy() {
             return Err(TransactionError::Busy(()));
         }
-        self.commit_view_inner(now).map_err(TransactionError::Build)
+        self.commit_model_view(now, Change::View)
+            .map_err(TransactionError::Build)
     }
 
     /// Page, attempted widget (or text container), and exhausted resource from the last transaction.
@@ -1017,10 +1072,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if old_page == self.active_page && next == Some(previous) {
             return None;
         }
-        A::on_focus_lost(&mut self.model, old_page, previous, next, now)
+        observe_app_change::<A, _>(&mut self.model, |model| {
+            A::on_focus_lost(model, old_page, previous, next, now)
+        })
     }
 
     fn commit_view_inner(&mut self, now: InstantMs) -> Result<(), BuildError> {
+        self.commit_full_change(now, Change::View)
+    }
+
+    fn commit_full_change(&mut self, now: InstantMs, change: Change) -> Result<(), BuildError> {
         // A jump or a kinetic step may change the materialized rows. Build the
         // candidate with the new window, just as for a direct drag.
         if self.has_committed_once && A::page_id(&self.model) == self.active_page {
@@ -1040,9 +1101,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let old_focus_page = self.active_page;
         let recovering = self.view_pending;
         let font_invalidated = self.invalidate_fonts_pending;
-        self.commit_view_once(now)?;
-        if self.notify_focus_loss(old_focus_page, old_focus, now) == Some(Change::View) {
-            self.commit_view_once(now)?;
+        self.commit_view_once(now, if recovering { Change::View } else { change })?;
+        if self
+            .notify_focus_loss(old_focus_page, old_focus, now)
+            .is_some_and(|change| change != Change::Unchanged)
+        {
+            self.commit_view_once(now, Change::View)?;
         }
         if recovering {
             // A failed model-driven paint may have left unchanged retained props.
@@ -1075,24 +1139,30 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             if !still_eligible
                 && let liuli_enhanced::gestures::Delivery::Gesture(_, cancel) = self.pair.cancel()
                 && let Some(msg) = A::on_transform(&self.model, key, cancel)
-                && A::update(&mut self.model, msg, now) == Change::View
+                && update_app::<A>(&mut self.model, msg, now) != Change::Unchanged
             {
                 // Cancellation already released the pair. A corrective view cannot cancel it twice.
-                self.commit_view_once(now)?;
+                self.commit_view_once(now, Change::View)?;
             }
         }
         self.sync_animations(now, false);
         Ok(())
     }
 
-    fn sync_animations(&mut self, now: InstantMs, advance: bool) -> (bool, Option<Rect>) {
+    fn sync_animations(&mut self, now: InstantMs, advance: bool) -> (Change, Option<Rect>) {
         let tree = &self.storage.trees[self.storage.active_tree_idx as usize];
         let focused_slot = self.storage.focus.focused_slot(tree);
         #[cfg(feature = "interactions")]
         let hovered_slot = self.storage.pointer_state().hovered_slot(tree);
         #[cfg(not(feature = "interactions"))]
         let hovered_slot: Option<u16> = None;
-        let (mut changed, mut wake) = self.scroll.sample::<A>(tree, &mut self.model, now, advance);
+        let (scroll_changed, mut wake) =
+            self.scroll.sample::<A>(tree, &mut self.model, now, advance);
+        let mut changed = if scroll_changed {
+            Change::View
+        } else {
+            Change::Unchanged
+        };
         let mut repaint: Option<Rect> = None;
         if liuli_core::capacity::MAX_ANIMATIONS != 0 {
             A::animations(&mut self.model, &mut |key, animation| {
@@ -1105,7 +1175,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             let vr = tree.screen_visible_rect(s as u16);
                             repaint = Some(repaint.map_or(vr, |old| old.union(vr)));
                         } else {
-                            changed = true;
+                            changed = changed.merge(A::animation_change(key));
                         }
                     }
                 }
@@ -1122,7 +1192,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                                 let vr = tree.screen_visible_rect(s as u16);
                                 repaint = Some(repaint.map_or(vr, |old| old.union(vr)));
                             } else {
-                                changed = true;
+                                changed = changed.merge(A::animation_change(key));
                             }
                         }
                         animation.next_wakeup(now)
@@ -1141,38 +1211,364 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
 
     // Keep the application's view-builder temporaries off the reconciliation stack.
     #[inline(never)]
-    fn build_draft(&mut self) -> Result<(), BuildError> {
+    fn build_draft(&mut self) -> Result<Option<(usize, A::ViewState)>, BuildError> {
+        self.property_layout = None;
         self.text_focus = TextFocus::Unresolved;
         let cand_t_idx = 1 - usize::from(self.storage.active_tree_idx);
+        let line_height = |font| TextMeasurer::line_height(&self.fonts, font);
         let mut vb = ViewBuilder::new(
             &mut self.storage.draft,
             &mut self.storage.trees[cand_t_idx].pools,
         )
-        .with_viewport(self.screen.size());
-        if let Err(err) = liuli_core::scene::Scene::build(A::view(&self.model), &mut vb) {
+        .with_viewport(self.screen.size())
+        .with_font_line_height(&line_height);
+        use liuli_core::scene::Scene;
+        let scene = A::view(&self.model);
+        let state = scene.layout_state().map(|s| (scene.template(), s.clone()));
+        #[cfg(feature = "output-routing")]
+        let state = state.filter(|_| match A::OUTPUT_VIEW {
+            Some(_) => liuli_core::scene::owns_output::<A>(&scene),
+            None => scene.output_owner().is_none(),
+        });
+        if let Err(err) = scene.build(&mut vb) {
             self.build_key = vb.operation_key();
             self.view_pending = true;
             self.last_build_error = Some(err);
             return Err(err);
         }
+        let operation_key = vb.operation_key();
         if let Err(err) = vb.finish() {
+            self.build_key = operation_key;
             self.view_pending = true;
             self.last_build_error = Some(err);
             return Err(err);
         }
         self.storage.draft.invalidate_text_measure = self.invalidate_fonts_pending;
-        Ok(())
+        Ok(state)
     }
 
-    fn commit_view_once(&mut self, now: InstantMs) -> Result<(), BuildError> {
-        self.build_key = None;
-        if !A::ADAPTIVE_LAYOUT {
-            self.build_draft()?;
-            return self.commit_draft(now).map(|_| ());
+    fn prepare_properties(&mut self, template: &mut usize) -> bool {
+        let tree = &self.storage.trees[self.storage.active_tree_idx as usize];
+        let draft = &mut self.storage.draft;
+        #[cfg(all(feature = "output-routing", liuli_output_routes))]
+        let routed = A::OUTPUT_VIEW.is_some();
+        #[cfg(not(all(feature = "output-routing", liuli_output_routes)))]
+        let routed = false;
+        if draft.property_count > draft.property_slots.len()
+            || (!routed && draft.property_count == 0)
+        {
+            return false;
         }
-        for _ in 0..4 {
-            self.build_draft()?;
-            if self.commit_draft(now)? {
+        let custom = |slot: usize, n: &liuli_core::node::RetainedNode| {
+            matches!(n.kind, NodeKind::Custom | NodeKind::CustomContainer)
+                || n.props.paint_mode() != liuli_core::view::PaintMode::Default
+                || tree.part_styles.get(slot).has_painter()
+        };
+        if !routed && (A::ADAPTIVE_LAYOUT || !tree.effects.is_empty() || tree.motion_nodes.any()) {
+            return false;
+        }
+        #[allow(unused_mut)]
+        let mut dependencies = 0u32;
+        for (slot, n) in tree.nodes.iter().enumerate() {
+            if n.occupied && custom(slot, n) {
+                if !routed {
+                    return false;
+                }
+                #[cfg(all(feature = "output-routing", liuli_output_routes))]
+                {
+                    #[allow(unused_mut)]
+                    let mut mask = A::custom_view_sources(&self.model, n.key);
+                    #[cfg(liuli_output_widget)]
+                    if !n.first_child.is_some()
+                        && (n.kind != NodeKind::Custom
+                            || (n.props.width_len() != liuli_core::view::Length::Content
+                                && n.props.height_len() != liuli_core::view::Length::Content))
+                    {
+                        for index in 0..draft.property_count {
+                            if let Some(decl) = draft.output_program(index)
+                                && decl.uses_widget()
+                                && draft.property_slots[index]
+                                    .get()
+                                    .is_some_and(|s| draft.nodes[s].key == n.key)
+                            {
+                                mask &= !decl.sources();
+                            }
+                        }
+                    }
+                    dependencies |= mask;
+                }
+            }
+        }
+        // Cold path: turn draft locations into retained slots and collect all reasons
+        // a field must go through full reconciliation. Steady frames test one mask.
+        for index in 0..draft.property_count {
+            let Some(slot) = draft.property_slots[index].get() else {
+                return false;
+            };
+            let Some(active) = tree.find_slot_with_hint(draft.nodes[slot].key, slot) else {
+                return false;
+            };
+            #[cfg(all(feature = "output-routing", liuli_output_routes))]
+            let slot = usize::from(active);
+            #[cfg(all(feature = "output-routing", liuli_output_routes))]
+            if routed {
+                let Some(program) = draft.output_program(index) else {
+                    return false;
+                };
+                let n = &tree.nodes[slot];
+                let visible = tree.screen_visible_rect(active);
+                let (effect_slots, styles) = tree.effects.slots_and_styles();
+                let composited = effect_slots.iter().zip(styles).any(|(&owner, style)| {
+                    let owner = u16::from(owner);
+                    tree.is_visual_descendant_of(active, owner)
+                        || style.layer().is_some_and(|layer| {
+                            layer.has_backdrop_filter()
+                                && !tree
+                                    .screen_visible_rect(owner)
+                                    .expand(u32::from(layer.backdrop_radius))
+                                    .intersect(visible)
+                                    .is_empty()
+                        })
+                });
+                if (custom(slot, n) && !program.uses_behavior())
+                    || (liuli_core::capacity::MAX_ANIMATIONS != 0
+                        && tree.motion_nodes.get(slot)
+                        && !n.has_value_motion())
+                    || composited
+                {
+                    dependencies |= program.sources();
+                }
+            }
+            let link = liuli_core::view::SlotLink::from_slot_u16(active).unwrap();
+            if !routed && draft.property_slots[..index].contains(&link) {
+                return false;
+            }
+            draft.property_slots[index] = link;
+        }
+        if routed {
+            // Routed and legacy declarations are mutually exclusive. Reuse the
+            // legacy template identity word for the mounted model dependencies.
+            *template = dependencies as usize;
+            #[cfg(all(feature = "output-routing", liuli_output_routes))]
+            {
+                self.model_borrowed = false;
+            }
+        }
+        true
+    }
+
+    fn try_property_view(
+        &mut self,
+        now: InstantMs,
+        _change: Change,
+        #[cfg(all(feature = "output-routing", liuli_output_widget))] pressed: NodeMask,
+    ) -> bool {
+        use liuli_core::scene::Scene;
+        #[cfg(feature = "replay-reference")]
+        if self.full_rebuilds {
+            return false;
+        }
+        if let Some((template, state)) = self.property_layout.as_ref()
+            && !self.view_pending
+            && !self.invalidate_fonts_pending
+            && (!self.storage.anims.has_active() || {
+                #[cfg(all(
+                    feature = "output-routing",
+                    any(liuli_output_widget, liuli_output_toggle_motion)
+                ))]
+                {
+                    matches!(_change, Change::Sources(_)) && A::OUTPUT_VIEW.is_some()
+                }
+                #[cfg(not(all(
+                    feature = "output-routing",
+                    any(liuli_output_widget, liuli_output_toggle_motion)
+                )))]
+                {
+                    false
+                }
+            })
+            && self.active_page == A::page_id(&self.model)
+            && self.scroll.active_key().is_none()
+            && !(cfg!(liuli_scroll)
+                && self.storage.active_tree().scroll_slots().any(|(_, n)| {
+                    A::scroll_controller(&mut self.model, n.key)
+                        .is_some_and(|s| s.is_active() || s.offset() != n.scroll_y)
+                }))
+        {
+            #[cfg(all(feature = "output-routing", liuli_output_routes))]
+            if let Some(plan) = A::OUTPUT_VIEW {
+                let change = if self.model_borrowed {
+                    Change::View
+                } else {
+                    _change
+                };
+                let Change::Sources(sources) = change else {
+                    return false;
+                };
+                if sources & (*template as u32) != 0 {
+                    return false;
+                }
+                if !plan.preserves_layout(state, &self.model, change) {
+                    return false;
+                }
+                #[cfg(all(
+                    feature = "output-routing",
+                    any(
+                        liuli_output_behavior,
+                        liuli_output_palette,
+                        liuli_output_toggle_motion
+                    )
+                ))]
+                let focus = Self::paint_focus_info_for(
+                    self.storage.active_tree(),
+                    &self.storage.focus,
+                    self.storage.pointer_state(),
+                );
+                let direct_value = self
+                    .storage
+                    .pointer_state()
+                    .capture
+                    .direct_value_owner()
+                    .filter(|id| {
+                        let tree = self.storage.active_tree();
+                        tree.is_id_valid(*id)
+                            && self
+                                .storage
+                                .anims
+                                .cached_value(
+                                    tree.nodes[usize::from(id.slot())].key,
+                                    liuli_core::time::AnimProp::Style,
+                                )
+                                .is_none()
+                    });
+                #[cfg(any(liuli_output_widget, liuli_output_toggle_motion))]
+                let mut motion_changed = false;
+                #[cfg(liuli_output_widget)]
+                let direct_owner = self.storage.pointer_state().capture.direct_value_owner();
+                let (left, right) = self.storage.trees.split_at_mut(1);
+                let (tree, scratch) = if self.storage.active_tree_idx == 0 {
+                    (&mut left[0], &mut right[0])
+                } else {
+                    (&mut right[0], &mut left[0])
+                };
+                if !self.routes.apply(
+                    plan.active_scope(&self.model),
+                    change,
+                    direct_value,
+                    #[cfg(liuli_output_widget)]
+                    (pressed, *template as u32),
+                    #[cfg(any(liuli_output_widget, liuli_output_toggle_motion))]
+                    crate::properties::MotionStage {
+                        candidate: &mut self.storage.cand_anims,
+                        changed: &mut motion_changed,
+                        now,
+                        #[cfg(liuli_output_widget)]
+                        direct: direct_owner,
+                    },
+                    #[cfg(liuli_output_widget)]
+                    &|key, kind, props, state, canvas| {
+                        if kind == NodeKind::Custom {
+                            A::paint_model(&self.model, key, props, canvas)?;
+                            Ok(liuli_core::paint::PaintOverride::Handled)
+                        } else {
+                            A::paint_override(&self.model, key, kind, props, state, canvas)
+                        }
+                    },
+                    |s| (plan.read)(&self.model, s),
+                    &self.storage.draft,
+                    tree,
+                    &mut self.storage.cmds[self.storage.active_cmd_idx as usize],
+                    &self.fonts,
+                    &mut scratch.pools,
+                    &mut self.storage.damage,
+                    self.screen,
+                    #[cfg(all(
+                        feature = "output-routing",
+                        any(
+                            liuli_output_behavior,
+                            liuli_output_palette,
+                            liuli_output_toggle_motion
+                        )
+                    ))]
+                    (&self.storage.anims, focus),
+                ) {
+                    return false;
+                }
+                #[cfg(any(liuli_output_widget, liuli_output_toggle_motion))]
+                if motion_changed {
+                    self.storage.anims.copy_from(&self.storage.cand_anims);
+                }
+                self.model_borrowed = false;
+                self.scene_version = self.scene_version.wrapping_add(1);
+                A::layout_committed(&mut self.model);
+                self.sync_animations(now, false);
+                return true;
+            }
+            #[cfg(all(feature = "output-routing", liuli_output_widget))]
+            if pressed.any() {
+                return false;
+            }
+            let scene = A::view(&self.model);
+            if *template == scene.template() && Some(state) == scene.layout_state() {
+                let (left, right) = self.storage.trees.split_at_mut(1);
+                let (tree, scratch) = if self.storage.active_tree_idx == 0 {
+                    (&mut left[0], &mut right[0])
+                } else {
+                    (&mut right[0], &mut left[0])
+                };
+                if crate::properties::apply(
+                    &scene,
+                    &self.storage.draft.property_slots[..self.storage.draft.property_count],
+                    tree,
+                    &mut self.storage.cmds[self.storage.active_cmd_idx as usize],
+                    &self.fonts,
+                    &mut scratch.pools,
+                    &mut self.storage.damage,
+                    self.screen,
+                ) {
+                    drop(scene);
+                    self.scene_version = self.scene_version.wrapping_add(1);
+                    A::layout_committed(&mut self.model);
+                    self.sync_animations(now, false);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn commit_model_view(&mut self, now: InstantMs, change: Change) -> Result<(), BuildError> {
+        if self.try_property_view(
+            now,
+            change,
+            #[cfg(all(feature = "output-routing", liuli_output_widget))]
+            NodeMask::ZERO,
+        ) {
+            Ok(())
+        } else {
+            self.commit_full_change(now, change)
+        }
+    }
+
+    fn commit_view_once(&mut self, now: InstantMs, change: Change) -> Result<(), BuildError> {
+        self.build_key = None;
+        for _ in 0..if A::ADAPTIVE_LAYOUT { 4 } else { 1 } {
+            let state = self.build_draft()?;
+            // Commit callbacks can edit the model. Snapshot the values which actually
+            // produced this candidate, including on each adaptive layout attempt.
+            #[cfg(all(feature = "output-routing", liuli_output_routes))]
+            let state = state.filter(|_| {
+                A::OUTPUT_VIEW.is_none_or(|plan| {
+                    let draft = &self.storage.draft;
+                    draft.property_count <= draft.property_slots.len()
+                        && self.routes.mount(draft, |s| (plan.read)(&self.model, s))
+                })
+            });
+            if self.commit_draft(now, change)? {
+                self.property_layout = state.and_then(|(mut template, state)| {
+                    self.prepare_properties(&mut template)
+                        .then_some((template, state))
+                });
                 return Ok(());
             }
         }
@@ -1185,7 +1581,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
     // The application view and reconciliation both need stack scratch. Run them
     // in separate frames so their peaks do not add up on small MCU targets.
     #[inline(never)]
-    fn commit_draft(&mut self, now: InstantMs) -> Result<bool, BuildError> {
+    fn commit_draft(&mut self, now: InstantMs, _change: Change) -> Result<bool, BuildError> {
         let old_page = self.active_page;
         let new_page = A::page_id(&self.model);
         let page_switched = self.has_committed_once && old_page != new_page;
@@ -1242,7 +1638,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let (active_tree, cand_tree) =
             Storage::tree_pair_mut(&mut self.storage.trees, self.storage.active_tree_idx);
 
-        let res = reconcile_into(
+        let res = reconcile_with_sources(
             &self.storage.draft,
             active_tree,
             cand_tree,
@@ -1253,6 +1649,22 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             captured_slot,
             now,
             &mut self.storage.cand_damage,
+            |_key| {
+                #[cfg(feature = "output-routing")]
+                if A::OUTPUT_VIEW.is_some() {
+                    #[cfg(liuli_output_routes)]
+                    if self.model_borrowed {
+                        return A::custom_view_sources(&self.model, _key) != 0;
+                    }
+                    let mask = match _change {
+                        Change::Sources(bits) => bits,
+                        Change::Unchanged => 0,
+                        _ => u32::MAX,
+                    };
+                    return A::custom_view_sources(&self.model, _key) & mask != 0;
+                }
+                false
+            },
         );
 
         let outcome = match res {
@@ -1592,6 +2004,30 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             cand_pointer.capture,
         );
         cand_tree.sync_press_depth(&mut self.storage.cand_anims, now);
+        let draft = &self.storage.draft;
+        self.storage.cmds[cand_c_idx].track_controls(
+            draft
+                .property_slots
+                .get(..draft.property_count)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|s| {
+                    let slot = s.get()?;
+                    cand_tree.find_slot_with_hint(draft.nodes[slot].key, slot)
+                }),
+        );
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        self.storage.cmds[cand_c_idx].track_animation_slots(
+            self.storage
+                .cand_anims
+                .active_keys()
+                .filter_map(|key| cand_tree.find_slot_by_key(key)),
+            |index| {
+                draft
+                    .output_program(index)
+                    .is_some_and(|p| p.repaint_uses_no_span())
+            },
+        );
         #[cfg(feature = "layers")]
         let paint = Self::emit_scene_commands(
             &self.fonts,
@@ -1697,7 +2133,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             && cand_pointer.pointer_recipient(self.active_tree()) != prev_recipient
             && let Some(msg) =
                 pointer_message::<A>(&self.model, &self.storage.trees[active_t_idx], event)
-            && A::update(&mut self.model, msg, now) == Change::View
+            && update_app::<A>(&mut self.model, msg, now) != Change::Unchanged
         {
             self.view_pending = true;
             self.text_focus = TextFocus::Unresolved;
@@ -1859,6 +2295,25 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             );
             tree.sync_press_depth(&mut self.storage.cand_anims, now);
         }
+        let draft = &self.storage.draft;
+        let bound = if self.property_layout.is_some() {
+            &draft.property_slots[..draft.property_count]
+        } else {
+            &[]
+        };
+        self.storage.cmds[cand_c_idx].track_controls(bound.iter().filter_map(|s| s.get_u16()));
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        self.storage.cmds[cand_c_idx].track_animation_slots(
+            self.storage
+                .cand_anims
+                .active_keys()
+                .filter_map(|key| tree.find_slot_by_key(key)),
+            |index| {
+                draft
+                    .output_program(index)
+                    .is_some_and(|p| p.repaint_uses_no_span())
+            },
+        );
         #[cfg(feature = "layers")]
         if let Err(err) = Self::emit_scene_commands(
             &self.fonts,
@@ -1928,14 +2383,20 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         self.storage.cand_damage.clear();
     }
 
-    fn capture_fast_path_tx(&self) -> FastPathTx {
-        let active_t_idx = self.storage.active_tree_idx as usize;
-        let mut pressed_mask = NodeMask::ZERO;
-        for (idx, n) in self.storage.trees[active_t_idx].nodes.iter().enumerate() {
-            if n.occupied && n.pressed {
-                pressed_mask.set(idx);
+    fn pressed_mask(tree: &RetainedTree) -> NodeMask {
+        let mut pressed = NodeMask::ZERO;
+        let mut occupied = tree.occupied_mask;
+        while let Some(slot) = occupied.pop_first() {
+            if tree.nodes[slot].pressed {
+                pressed.set(slot);
             }
         }
+        pressed
+    }
+
+    fn capture_fast_path_tx(&self) -> FastPathTx {
+        let active_t_idx = self.storage.active_tree_idx as usize;
+        let pressed_mask = Self::pressed_mask(&self.storage.trees[active_t_idx]);
         FastPathTx {
             notified: false,
             focus: self.storage.focus,
@@ -2102,9 +2563,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let Some(key) = self.text_target() else {
             return Ok(false);
         };
-        if let Some(change) = A::update_text(&mut self.model, key, input, now) {
-            if change == Change::View || self.view_pending {
-                self.commit_view_inner(now)?;
+        if let Some(change) = observe_app_change::<A, _>(&mut self.model, |model| {
+            A::update_text(model, key, input, now)
+        }) {
+            if change != Change::Unchanged || self.view_pending {
+                self.commit_model_view(now, change)?;
             } else {
                 self.sync_animations(now, false);
             }
@@ -2112,8 +2575,16 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         Ok(true)
     }
     fn commit_view_preserving_cand_damage(&mut self, now: InstantMs) -> Result<(), BuildError> {
+        self.commit_preserving_damage(now, Change::View)
+    }
+
+    fn commit_preserving_damage(
+        &mut self,
+        now: InstantMs,
+        change: Change,
+    ) -> Result<(), BuildError> {
         let prev = self.storage.cand_damage.clone();
-        match self.commit_view_inner(now) {
+        match self.commit_full_change(now, change) {
             Ok(()) => {
                 for &r in prev.as_slice() {
                     self.storage.damage.add(r, self.screen);
@@ -2132,10 +2603,42 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         tx: &FastPathTx,
         now: InstantMs,
         dirty: bool,
+        change: Change,
     ) -> Result<(), BuildError> {
         let version = self.scene_version;
         let pending = self.view_pending;
-        let Err(error) = self.commit_view_preserving_cand_damage(now) else {
+        let tree = self.storage.active_tree();
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        let pressed = if dirty {
+            tx.pressed_mask.changed(Self::pressed_mask(tree))
+        } else {
+            NodeMask::ZERO
+        };
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        let press_eligible = !pressed.any() || tree.effects.is_empty();
+        #[cfg(not(all(feature = "output-routing", liuli_output_widget)))]
+        let press_eligible = !dirty || tx.pressed_mask == Self::pressed_mask(tree);
+        let commit = if self.property_layout.is_some()
+            && tx.scroll_log.entries().0.is_empty()
+            && Self::paint_focus_info_for(tree, &tx.focus, &tx.pointer)
+                == Self::paint_focus_info_for(
+                    tree,
+                    &self.storage.focus,
+                    self.storage.pointer_state(),
+                )
+            && press_eligible
+            && self.try_property_view(
+                now,
+                change,
+                #[cfg(all(feature = "output-routing", liuli_output_widget))]
+                pressed,
+            ) {
+            self.flush_cand_damage();
+            Ok(())
+        } else {
+            self.commit_preserving_damage(now, change)
+        };
+        let Err(error) = commit else {
             return Ok(());
         };
         // A primary commit can succeed before a follow-up view fails. Its new
@@ -2206,7 +2709,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.storage.cand_damage.add(vis, self.screen);
             if let Some(msg) = A::on_scroll(&self.model, key, new_off) {
                 tx.notified = true;
-                rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+                rebuild |= update_app::<A>(&mut self.model, msg, now) != Change::Unchanged;
             }
         }
         #[cfg(feature = "input-trace")]
@@ -2214,7 +2717,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
             self.input_receipt.primary = tx.notified || new_off != prev_off;
         }
         if rebuild || self.view_pending {
-            self.commit_input_view(&tx, now, new_off != prev_off)?;
+            self.commit_input_view(&tx, now, new_off != prev_off, Change::View)?;
         } else if new_off != prev_off {
             if let Err(err) = self.commit_commands(true, Some(now)) {
                 self.recover_input_frame(&tx);
@@ -2265,12 +2768,12 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if let Some(msg) = cancel_event
             .and_then(|ev| pointer_message::<A>(&self.model, &self.storage.trees[active], ev))
         {
-            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+            rebuild |= update_app::<A>(&mut self.model, msg, now) != Change::Unchanged;
         }
         if let Some((key, event)) = gesture
             && let Some(msg) = A::on_transform(&self.model, key, event)
         {
-            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+            rebuild |= update_app::<A>(&mut self.model, msg, now) != Change::Unchanged;
         }
         // The recognizer has consumed the contact even when neither handler requests a rebuild.
         let result = if rebuild || self.view_pending {
@@ -2399,7 +2902,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         return self.take_over_for_pair(now, Some((key, gesture)));
                     }
                     if let Some(msg) = A::on_transform(&self.model, key, gesture) {
-                        if A::update(&mut self.model, msg, now) == Change::View {
+                        if update_app::<A>(&mut self.model, msg, now) != Change::Unchanged {
                             self.commit_view_inner(now)?;
                         } else {
                             self.sync_animations(now, false);
@@ -2466,7 +2969,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         tx.notified = interrupted_tap.is_some();
         let cancel_rebuild = interrupted_tap
             .and_then(|event| pointer_message::<A>(&self.model, tree, event))
-            .is_some_and(|msg| A::update(&mut self.model, msg, now) == Change::View);
+            .is_some_and(|msg| update_app::<A>(&mut self.model, msg, now) != Change::Unchanged);
         let pending_frame = self.view_pending;
         deliver_scroll_gesture(
             scroll_gesture,
@@ -2494,7 +2997,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                     && let Some(msg) = A::on_scroll(&self.model, node.key, offset)
                 {
                     tx.notified = true;
-                    A::update(&mut self.model, msg, now);
+                    update_app::<A>(&mut self.model, msg, now);
                 }
                 node.scroll_y
             },
@@ -2739,7 +3242,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         {
             tx.notified = true;
             if let Some(msg) = A::on_transform(&self.model, node.key, event) {
-                rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+                rebuild |= update_app::<A>(&mut self.model, msg, now) != Change::Unchanged;
             }
         }
         let (scroll_slots, scroll_prevs) = tx.scroll_log.entries();
@@ -2758,7 +3261,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 );
                 if let Some(msg) = A::on_scroll(&self.model, key, scroll_y) {
                     tx.notified = true;
-                    rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+                    rebuild |= update_app::<A>(&mut self.model, msg, now) != Change::Unchanged;
                 }
                 if A::NESTED_SCROLL && self.scroll.active_key() != Some(key) {
                     tx.notified = true;
@@ -2768,30 +3271,37 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         }
                         _ => (liuli_core::view::ScrollAxis::Vertical, rect.h),
                     };
-                    rebuild |= A::on_scroll_update(
-                        &mut self.model,
-                        liuli_core::view::ScrollUpdate {
-                            key,
-                            axis,
-                            offset: scroll_y,
-                            max_offset: limit,
-                            viewport_extent,
-                            content_extent: content_height,
-                            delta: scroll_y.saturating_sub(prev_y),
-                            phase: liuli_core::focus::ScrollPhase::Move,
-                        },
-                        now,
-                    ) == Change::View;
+                    rebuild |= observe_app_change::<A, _>(&mut self.model, |model| {
+                        A::on_scroll_update(
+                            model,
+                            liuli_core::view::ScrollUpdate {
+                                key,
+                                axis,
+                                offset: scroll_y,
+                                max_offset: limit,
+                                viewport_extent,
+                                content_extent: content_height,
+                                delta: scroll_y.saturating_sub(prev_y),
+                                phase: liuli_core::focus::ScrollPhase::Move,
+                            },
+                            now,
+                        )
+                    }) != Change::Unchanged;
                 }
             }
         }
         if let Some(change) = self.notify_focus_loss(self.active_page, tx.focus.focused_key(), now)
         {
             tx.notified = true;
-            rebuild |= change == Change::View;
+            rebuild |= change != Change::Unchanged;
         }
+        let mut change = Change::View;
         if let Some(msg) = message {
-            rebuild |= A::update(&mut self.model, msg, now) == Change::View;
+            let updated = update_app::<A>(&mut self.model, msg, now);
+            if !rebuild {
+                change = updated;
+            }
+            rebuild |= updated != Change::Unchanged;
         }
         if saved_pointer.active_id().is_some() && self.storage.pointer_state().active_id().is_none()
         {
@@ -2809,6 +3319,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             }
                         } else {
                             rebuild = true;
+                            change = Change::View;
                         }
                     }
                 });
@@ -2864,7 +3375,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         if rebuild || self.view_pending {
             self.sync_toggle_anim_rects(active_t_idx);
-            self.commit_input_view(&tx, now, had_local_damage)?;
+            self.commit_input_view(&tx, now, had_local_damage, change)?;
             return Ok(consumed);
         }
 
@@ -2914,8 +3425,9 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         if self.storage.clock.advance_to(now).is_err() {
             return Err(TransactionError::WentBackwards);
         }
-        if A::update(&mut self.model, msg, now) == Change::View || self.view_pending {
-            self.commit_view_inner(now)?;
+        let change = update_app::<A>(&mut self.model, msg, now);
+        if change != Change::Unchanged || self.view_pending {
+            self.commit_model_view(now, change)?;
         } else {
             self.sync_animations(now, false);
         }
@@ -2936,6 +3448,86 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
     }
 
+    #[cfg(all(feature = "output-routing", liuli_output_widget))]
+    fn repaint_sampled_leaves(&mut self, keys: &[Key]) -> bool {
+        #[cfg(feature = "replay-reference")]
+        if self.full_rebuilds {
+            return false;
+        }
+        if self.view_pending || self.property_layout.is_none() || A::OUTPUT_VIEW.is_none() {
+            return false;
+        }
+        let tree = &self.storage.trees[usize::from(self.storage.active_tree_idx)];
+        // Group caches and backdrop dependencies are updated by the complete emitter.
+        if !tree.effects.is_empty() {
+            return false;
+        }
+        let list = &self.storage.cmds[usize::from(self.storage.active_cmd_idx)];
+        let focus =
+            Self::paint_focus_info_for(tree, &self.storage.focus, self.storage.pointer_state());
+        let paint = |key,
+                     kind,
+                     props: &liuli_core::view::StoredProps,
+                     state,
+                     canvas: &mut liuli_core::paint::WidgetCanvas<'_>| {
+            if kind == NodeKind::Custom {
+                A::paint_model(&self.model, key, props, canvas)?;
+                Ok(liuli_core::paint::PaintOverride::Handled)
+            } else {
+                A::paint_override(&self.model, key, kind, props, state, canvas)
+            }
+        };
+        let edits = liuli_core::paint::BehaviorEdits::new();
+        #[cfg(liuli_output_animation_tail)]
+        let tail = liuli_core::paint::AnimationTail::default();
+        for &key in keys {
+            let Some((index, slot)) = list.animation_binding(tree, key) else {
+                return false;
+            };
+            let node = &tree.nodes[usize::from(slot)];
+            if node.first_child.is_some()
+                || !matches!(
+                    node.kind,
+                    NodeKind::Button
+                        | NodeKind::Label
+                        | NodeKind::Custom
+                        | NodeKind::Slider
+                        | NodeKind::Toggle
+                        | NodeKind::ProgressBar
+                )
+            {
+                return false;
+            }
+            if list
+                .stage_behavior(
+                    &edits,
+                    index,
+                    slot,
+                    tree,
+                    node.props,
+                    &self.storage.cand_anims,
+                    focus,
+                    &self.fonts,
+                    Some((&paint, None)),
+                    #[cfg(liuli_output_animation_tail)]
+                    Some(&tail),
+                )
+                .is_err()
+            {
+                return false;
+            }
+        }
+        let list = &mut self.storage.cmds[usize::from(self.storage.active_cmd_idx)];
+        #[cfg(liuli_output_animation_tail)]
+        tail.publish(edits, list);
+        #[cfg(not(liuli_output_animation_tail))]
+        edits.publish(list);
+        self.storage.anims.copy_from(&self.storage.cand_anims);
+        self.scene_version = self.scene_version.wrapping_add(1);
+        self.flush_cand_damage();
+        self.last_build_error = None;
+        true
+    }
     pub fn try_advance(
         &mut self,
         now: InstantMs,
@@ -2950,11 +3542,17 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
 
         let mut any_change = false;
         let mut build_err: Option<BuildError> = None;
-        let timer_changed = A::on_timer(&mut self.model, now) == Change::View;
-        let (animation_changed, repaint) = self.sync_animations(now, true);
-        if timer_changed || animation_changed || repaint.is_some() {
-            if timer_changed || animation_changed || self.view_pending {
-                match self.commit_view_inner(now) {
+        let change = observe_app_change::<A, _>(&mut self.model, |model| A::on_timer(model, now));
+        let (animation_change, repaint) = self.sync_animations(now, true);
+        let change = change.merge(animation_change);
+        if change != Change::Unchanged || repaint.is_some() {
+            if change != Change::Unchanged || self.view_pending {
+                let commit = if repaint.is_some() {
+                    self.commit_view_inner(now)
+                } else {
+                    self.commit_model_view(now, change)
+                };
+                match commit {
                     Ok(()) => {
                         any_change = true;
                         if let Some(dirty) = repaint {
@@ -3050,7 +3648,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                         };
                         if let Some(act) = act_opt
                             && let Some(msg) = A::on_action(&self.model, act)
-                            && A::update(&mut self.model, msg, now) == Change::View
+                            && update_app::<A>(&mut self.model, msg, now) != Change::Unchanged
                         {
                             let was_empty = self.storage.cand_damage.is_empty();
                             match self.commit_view_preserving_cand_damage(now) {
@@ -3141,13 +3739,13 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                             &self.storage.trees[active_t_idx],
                             event,
                         )
-                        && A::update(&mut self.model, msg, now) == Change::View
+                        && update_app::<A>(&mut self.model, msg, now) != Change::Unchanged
                     {
                         view_dirty = true;
                     }
                     for _ in 0..if is_hold { 1 } else { steps } {
                         if let Some(msg) = A::on_action(&self.model, act)
-                            && A::update(&mut self.model, msg, now) == Change::View
+                            && update_app::<A>(&mut self.model, msg, now) != Change::Unchanged
                         {
                             view_dirty = true;
                         }
@@ -3174,12 +3772,30 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         }
         self.storage.cand_anims.copy_from(&self.storage.anims);
         self.storage.cand_damage.clear();
-        let anim_changed = self.storage.cand_anims.advance(now, |dirty| {
-            self.storage.cand_damage.add(dirty, self.screen);
-        });
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        let mut owners = [Key(0); liuli_core::capacity::MAX_ANIMATIONS];
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        let mut owner_count = 0;
+        let anim_changed = self
+            .storage
+            .cand_anims
+            .advance_tracks(now, |_key, _prop, dirty| {
+                self.storage.cand_damage.add(dirty, self.screen);
+                #[cfg(all(feature = "output-routing", liuli_output_widget))]
+                if !owners[..owner_count].contains(&_key) {
+                    owners[owner_count] = _key;
+                    owner_count += 1;
+                }
+            });
         if anim_changed {
-            self.commit_commands(false, None)
-                .map_err(TransactionError::Build)?;
+            #[cfg(all(feature = "output-routing", liuli_output_widget))]
+            let local = self.repaint_sampled_leaves(&owners[..owner_count]);
+            #[cfg(not(all(feature = "output-routing", liuli_output_widget)))]
+            let local = false;
+            if !local {
+                self.commit_commands(false, None)
+                    .map_err(TransactionError::Build)?;
+            }
             any_change = true;
         } else {
             // Quantized and stepped curves may sample the same value for many frames.
@@ -3589,6 +4205,7 @@ mod tests {
     use liuli_core::capacity::{BuildError, TransactionError};
     use liuli_core::geometry::{Point, Rect};
     use liuli_core::input::{PointerId, RawInput, UiAction};
+    use liuli_core::props::Props;
     use liuli_core::scene::{Scene, layout};
     use liuli_core::time::{AnimPool, AnimProp, InstantMs, NextWakeup};
     use liuli_core::view::{App, Change, Key, Length, NodeProps, StoredProps};
@@ -3597,7 +4214,7 @@ mod tests {
     use super::Engine;
     use crate::storage::Storage;
 
-    const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+    const SETTINGS_LF4: &[u8] = include_bytes!("../tests/assets/body16.lf4");
 
     #[derive(Clone, Copy)]
     struct RollModel {
@@ -3609,6 +4226,7 @@ mod tests {
 
     impl App for RollApp {
         type Model = RollModel;
+        type ViewState = ();
         type Msg = bool;
 
         fn update(model: &mut Self::Model, msg: Self::Msg, _now: InstantMs) -> Change {
@@ -3617,24 +4235,22 @@ mod tests {
         }
 
         fn view(model: &Self::Model) -> impl Scene {
-            let mut root_p = NodeProps::new();
-            root_p.width = Length::Fill(1);
-            root_p.height = Length::Fill(1);
+            let root_p = Props::new().size(Length::Fill(1), Length::Fill(1));
 
             layout(Key(1), root_p, move |ui| {
                 let mut scroll_p = NodeProps::new();
                 scroll_p.width = Length::Fill(1);
                 scroll_p.height = Length::Px(60);
                 ui.scroll_y(Key(2), scroll_p, |ui| {
-                    let mut col_p = NodeProps::new();
-                    col_p.width = Length::Fill(1);
-                    col_p.height = Length::Content;
+                    let col_p = liuli_core::props::Props::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Content);
                     ui.column(Key(3), col_p, |ui| {
-                        let mut b1 = NodeProps::new();
-                        b1.width = Length::Px(100);
-                        b1.height = Length::Px(40);
-                        b1.focusable = true;
-                        b1.clickable = true;
+                        let b1 = liuli_core::props::Props::new()
+                            .width(Length::Px(100))
+                            .height(Length::Px(40))
+                            .focusable(true)
+                            .clickable(true);
                         ui.button(Key(10), b1)?;
 
                         let mut t = NodeProps::new();
@@ -3644,11 +4260,11 @@ mod tests {
                         t.focusable = true;
                         ui.toggle(Key(11), t)?;
 
-                        let mut b2 = NodeProps::new();
-                        b2.width = Length::Px(100);
-                        b2.height = Length::Px(40);
-                        b2.focusable = true;
-                        b2.clickable = true;
+                        let b2 = liuli_core::props::Props::new()
+                            .width(Length::Px(100))
+                            .height(Length::Px(40))
+                            .focusable(true)
+                            .clickable(true);
                         ui.button(Key(12), b2)?;
                         Ok(())
                     })
@@ -3898,11 +4514,12 @@ mod tests {
 
     #[test]
     fn reload_fonts_remeasures_content_label_and_rolls_back_on_error() {
-        const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+        const SMALL12_LF4: &[u8] = include_bytes!("../tests/assets/small12.lf4");
 
         struct ReloadApp;
         impl App for ReloadApp {
             type Model = bool;
+            type ViewState = ();
             type Msg = ();
             fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
                 Change::Unchanged
@@ -3914,13 +4531,12 @@ mod tests {
                 let fail = *fail_paint;
                 layout(
                     Key(1),
-                    NodeProps::new()
-                        .width(Length::Px(200))
-                        .height(Length::Px(80)),
+                    Props::new().width(Length::Px(200)).height(Length::Px(80)),
                     move |ui| {
                         ui.label(
                             Key(10),
-                            NodeProps::new().text(liuli_core::view::TextRef::Static("Hello 123")),
+                            liuli_core::props::Props::new()
+                                .text(liuli_core::view::TextRef::Static("Hello 123")),
                         )?;
                         if fail {
                             ui.custom(
@@ -4014,7 +4630,7 @@ mod tests {
 
     #[test]
     fn invalidate_fonts_persists_across_build_error_and_reload_rollback() {
-        const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+        const SMALL12_LF4: &[u8] = include_bytes!("../tests/assets/small12.lf4");
 
         struct SwitchableFonts<'f> {
             sets: [liuli_text::font::FontSet<'f>; 2],
@@ -4092,6 +4708,7 @@ mod tests {
         struct InvalidateApp;
         impl App for InvalidateApp {
             type Model = bool;
+            type ViewState = ();
             type Msg = bool;
             fn update(fail: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
                 *fail = msg;
@@ -4104,13 +4721,12 @@ mod tests {
                 let fail = *fail_paint;
                 layout(
                     Key(1),
-                    NodeProps::new()
-                        .width(Length::Px(200))
-                        .height(Length::Px(80)),
+                    Props::new().width(Length::Px(200)).height(Length::Px(80)),
                     move |ui| {
                         ui.label(
                             Key(10),
-                            NodeProps::new().text(liuli_core::view::TextRef::Static("Hello 123")),
+                            liuli_core::props::Props::new()
+                                .text(liuli_core::view::TextRef::Static("Hello 123")),
                         )?;
                         if fail {
                             ui.custom(

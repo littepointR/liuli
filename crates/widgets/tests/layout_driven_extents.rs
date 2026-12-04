@@ -103,6 +103,7 @@ struct ConsumerApp;
 
 impl App for ConsumerApp {
     type Model = ConsumerModel;
+    type ViewState = ();
     type Msg = ConsumerMsg;
 
     const ADAPTIVE_LAYOUT: bool = true;
@@ -205,7 +206,7 @@ impl App for ConsumerApp {
         let snap = *model;
         layout(
             KEY_ROOT,
-            NodeProps::new()
+            Props::new()
                 .width(Length::Fill(1))
                 .height(Length::Fill(1))
                 .bg(t.background),
@@ -224,7 +225,7 @@ impl App for ConsumerApp {
                     |body| {
                         body.column(
                             KEY_LIST,
-                            NodeProps::new()
+                            Props::new()
                                 .width(Length::Fill(1))
                                 .height(Length::Fill(1))
                                 .padding(EdgeInsets::all(6))
@@ -243,7 +244,7 @@ impl App for ConsumerApp {
                                     |card| {
                                         card.label(
                                             KEY_SWIPE_A_LBL,
-                                            NodeProps::new()
+                                            Props::new()
                                                 .width(Length::Fill(1))
                                                 .height(Length::Content)
                                                 .fg(t.text)
@@ -253,7 +254,7 @@ impl App for ConsumerApp {
                                 )?;
                                 col.label(
                                     KEY_ROW_B,
-                                    NodeProps::new()
+                                    Props::new()
                                         .width(Length::Fill(1))
                                         .height(Length::Px(36))
                                         .bg(t.surface_alt)
@@ -270,7 +271,7 @@ impl App for ConsumerApp {
                                         for k in [KEY_CURSOR_T0, KEY_CURSOR_T1, KEY_CURSOR_T2] {
                                             r.label(
                                                 k,
-                                                NodeProps::new()
+                                                Props::new()
                                                     .width(Length::Fill(1))
                                                     .height(Length::Fill(1))
                                                     .bg(t.surface)
@@ -298,7 +299,7 @@ impl App for ConsumerApp {
                             |panel| {
                                 panel.label(
                                     Key(53),
-                                    NodeProps::new()
+                                    Props::new()
                                         .width(Length::Fill(1))
                                         .height(Length::Content)
                                         .fg(t.text)
@@ -678,6 +679,7 @@ struct TabPeekModel {
 
 impl App for TabPeekConsumerApp {
     type Model = TabPeekModel;
+    type ViewState = ();
     type Msg = UiAction;
 
     fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
@@ -708,7 +710,7 @@ impl App for TabPeekConsumerApp {
         let t = Theme::DARK;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(t.background),
             move |root| {

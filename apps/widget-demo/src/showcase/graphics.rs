@@ -7,6 +7,20 @@ use liuli_widgets::{
 
 pub const ART: Key = Key(8803);
 pub const IMAGE: Key = Key(732);
+pub(super) const IMAGE_OUTPUT: Output = output!(
+    widget(NodeKind::Custom),
+    [
+        angle = super::GraphicsField::Angle.source(),
+        scale = super::GraphicsField::Scale.source(),
+        pan = super::GraphicsField::Pan.source()
+    ],
+    LeafUpdate::new().revision(
+        u32::from(angle)
+            | ((scale as u32 - 30) << 8)
+            | (((pan.x + 60) as u32) << 19)
+            | (((pan.y + 30) as u32) << 26)
+    )
+);
 
 const CARD_COMPOSITION: SurfaceComposition = SurfaceComposition {
     clip_content: true,
@@ -31,10 +45,12 @@ const HEART_CURVES: PreparedPath<64> = match PreparedPath::prepare(
 const HEART_PATH: Path<'static> = HEART_CURVES.path();
 
 pub fn build(
-    model: &ShowcaseModel,
+    model: &super::ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
 ) -> Result<(), BuildError> {
+    let values = model.outputs;
+
     let zh = model.is_zh();
     let c = i18n::copy(model.locale);
     let w = model.viewport.width;
@@ -67,7 +83,7 @@ pub fn build(
                     // Left: Retained Material::GLASS + Projection(12) RLE L565 Cassette Bitmap
                     hero.column(
                         Key(730),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Fill(1))
                             .height(if model.scrollable() {
                                 Length::Px((h * 42 / 100).clamp(156, 232))
@@ -108,7 +124,7 @@ pub fn build(
                                                 .size(Length::Fill(1), Length::Fill(1))
                                                 .clickable(true),
                                         )?;
-                                        inner.set_custom_rev(IMAGE, model.image_rev())
+                                        inner.raw().bind_output(IMAGE, values, &IMAGE_OUTPUT)
                                     },
                                 )?;
                             card.row(
@@ -151,7 +167,7 @@ pub fn build(
                     // Right: Single Unified PageTransition Stage (< / Replay / > across all 7 kinds)
                     hero.column(
                         Key(470),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Fill(1))
                             .height(if model.scrollable() {
                                 Length::Px((h * 30 / 100).clamp(124, 176))
@@ -214,7 +230,7 @@ pub fn build(
                                 |st| {
                                     st.label(
                                         Key(475),
-                                        NodeProps::new()
+                                        Props::new()
                                             .width(Length::Px((w * 195 / 1000).clamp(112, 220)))
                                             .height(Length::Px(40))
                                             .stack_align(StackAlign::Center)
@@ -251,7 +267,7 @@ pub fn build(
                 |bot| {
                     bot.column(
                         Key(600),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Fill(1))
                             .height(model.card_height())
                             .padding(EdgeInsets::all(if model.is_narrow() { 7 } else { 10 }))
@@ -331,7 +347,14 @@ pub fn build(
                                     .align_cross(Align::Center),
                                 |r| {
                                     let mut scope = ThemedUi::new(r, theme);
-                                    scope.toggle(Key(605), model.indicator_on)?;
+                                    const ON: Output =
+                                        Output::toggle(super::GraphicsField::Indicator.source());
+                                    scope.raw().output(
+                                        Key(605),
+                                        theme.toggle(false),
+                                        values,
+                                        &ON,
+                                    )?;
                                     let motion = model.local_slow.then_some(
                                         theme
                                             .motion
@@ -349,13 +372,18 @@ pub fn build(
                                                 Key(606),
                                                 t.control()
                                                     .size(Length::Fill(1), Length::Px(meter_h))
-                                                    .checked(model.indicator_on)
                                                     .clickable(true)
                                                     .focusable(true)
                                                     .state_motion(
                                                         t.motion.state(MotionState::Checked, None),
                                                     ),
-                                            )
+                                            )?;
+                                            const METER: Output = output!(
+                                                widget(NodeKind::Custom),
+                                                [v = super::GraphicsField::Indicator.source()],
+                                                LeafUpdate::new().checked(v)
+                                            );
+                                            local.raw().bind_output(Key(606), values, &METER)
                                         },
                                     )
                                 },
@@ -393,7 +421,16 @@ pub fn build(
                                             i18n::CURVE_NAMES[model.curve_preset as usize],
                                         )),
                                 )?;
-                                r.button(
+                                const MOTION: Output = output!(
+                                    widget(NodeKind::Button),
+                                    [index = super::GraphicsField::PageMotion.source()],
+                                    LeafUpdate::new().text(format_args!(
+                                        "{}",
+                                        i18n::PAGE_TRANS_NAMES
+                                            [index % i18n::PAGE_TRANS_NAMES.len()]
+                                    ))
+                                );
+                                r.output(
                                     Key(615),
                                     model
                                         .styled_button(ButtonVariant::Outline, theme)
@@ -401,10 +438,9 @@ pub fn build(
                                         .height(Length::Px(btn_h))
                                         .padding(EdgeInsets::symmetric(px, 0))
                                         .font(FontId::Small12)
-                                        .text(TextRef::Static(
-                                            i18n::PAGE_TRANS_NAMES[model.page_anim_idx
-                                                % i18n::PAGE_TRANS_NAMES.len()],
-                                        )),
+                                        .into(),
+                                    values,
+                                    &MOTION,
                                 )
                             };
                             if model.is_narrow() {
@@ -454,8 +490,9 @@ pub fn build(
                                     .size(Length::Fill(1), Length::Fill(1))
                                     .accent(theme.accent),
                             )?;
-                            card.label(
+                            card.raw().leaf(
                                 Key(8804),
+                                NodeKind::Label,
                                 theme.caption().text_align(TextAlign::Center).text(
                                     TextRef::Static(if zh {
                                         "图形淡出"

@@ -1,6 +1,5 @@
 [package]
 name = "liuli-sim"
-default-run = "liuli-sim"
 edition.workspace = true
 rust-version.workspace = true
 version.workspace = true
@@ -9,45 +8,10 @@ license.workspace = true
 [dependencies]
 embedded-graphics.workspace = true
 liuli = { workspace = true, features = ["overlays", "inspector", "input-trace", "raster-profile", "scroll-copy", "surfaces", "misc-fixed"] }
-liuli-settings = { workspace = true, optional = true }
 
 [features]
-layer-pool=["liuli/layer-pool"]
-default = ["demos"]
-demos = ["dep:liuli-settings"]
-
-[[bin]]
-name = "liuli-sim"
-path = "src/main.rs"
-required-features = ["demos"]
-
-[[example]]
-name = "headless"
-required-features = ["demos"]
-
-[[test]]
-name = "allocation"
-required-features = ["demos"]
-
-[[test]]
-name = "golden"
-required-features = ["demos"]
-
-[[test]]
-name = "incremental"
-required-features = ["demos"]
-
-[[test]]
-name = "preview"
-required-features = ["demos"]
-
-[[test]]
-name = "replay"
-required-features = ["demos"]
-
-[[test]]
-name = "window"
-path = "tests/window.rs"
+layer-pool = ["liuli/layer-pool"]
+replay-reference = ["liuli/replay-reference"]
 
 [dev-dependencies]
-liuli = { workspace = true, features = ["host-testing", "overlays", "layers"] }
+liuli = { workspace = true, features = ["host-testing", "overlays", "layers", "multitouch"] }

@@ -18,6 +18,7 @@ enum Event {
 }
 impl App for Terminal {
     type Model = TerminalModel;
+    type ViewState = ();
     type Msg = Event;
     fn on_pointer(_: &TerminalModel, key: Key, ev: PointerEvent) -> Option<Event> {
         (key == KEYS).then_some(Event::Touch(ev))
@@ -37,15 +38,15 @@ impl App for Terminal {
         }
     }
     fn view(m: &TerminalModel) -> impl Scene {
-        layout(Key(1), NodeProps::new(), move |root| {
+        layout(Key(1), Props::new(), move |root| {
             root.column(
                 Key(2),
-                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                Props::new().size(Length::Fill(1), Length::Fill(1)),
                 |c| {
                     let text = c.text_dyn(m.input.editor.text())?;
                     c.label(
                         Key(3),
-                        NodeProps::new()
+                        Props::new()
                             .size(Length::Fill(1), Length::Fill(1))
                             .text(text),
                     )?;

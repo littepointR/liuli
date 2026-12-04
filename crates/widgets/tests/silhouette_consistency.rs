@@ -39,6 +39,7 @@ struct SilhouetteConsumer;
 
 impl App for SilhouetteConsumer {
     type Model = ();
+    type ViewState = ();
     type Msg = ();
 
     fn update(_: &mut (), _: (), _: InstantMs) -> Change {
@@ -52,12 +53,13 @@ impl App for SilhouetteConsumer {
     fn view(_: &()) -> impl Scene {
         layout(
             Key(0),
-            NodeProps::new().bg(WHITE).padding(EdgeInsets::all(8)),
+            Props::new().bg(WHITE).padding(EdgeInsets::all(8)),
             |root| {
-                root.column(Key(100), NodeProps::new().gap(8), |ui| {
+                root.column(Key(100), Props::new().gap(8), |ui| {
                     // Key(1): Rounded button (`radius = 12`)
-                    ui.button(
+                    ui.leaf(
                         Key(1),
+                        NodeKind::Button,
                         with_ink_ripple(
                             NodeProps::new()
                                 .size(Length::Px(80), Length::Px(36))
@@ -70,8 +72,9 @@ impl App for SilhouetteConsumer {
                         ),
                     )?;
                     // Key(2): Capsule button (`Outline::Capsule`, `props.radius = 0`)
-                    ui.button(
+                    ui.leaf(
                         Key(2),
+                        NodeKind::Button,
                         with_ink_ripple(
                             NodeProps::new()
                                 .size(Length::Px(80), Length::Px(36))
@@ -84,8 +87,9 @@ impl App for SilhouetteConsumer {
                         ),
                     )?;
                     // Key(3): Circular dial button inside a non-square 80x36 box (`36x36` centered circle)
-                    ui.button(
+                    ui.leaf(
                         Key(3),
+                        NodeKind::Button,
                         with_ink_ripple(
                             NodeProps::new()
                                 .size(Length::Px(80), Length::Px(36))
@@ -99,8 +103,9 @@ impl App for SilhouetteConsumer {
                     )?;
                     // Key(4): Segmented left button (`Corners::left(12)` + `pressed_radius(6)`)
                     let seg_parts = WidgetPartStyle::new().with_pressed_radius(6);
-                    ui.button(
+                    ui.leaf(
                         Key(4),
+                        NodeKind::Button,
                         with_ink_ripple(
                             NodeProps::new()
                                 .size(Length::Px(80), Length::Px(36))
@@ -114,8 +119,9 @@ impl App for SilhouetteConsumer {
                         ),
                     )?;
                     // Key(5): Squircle button (`smooth_corners = true`, `radius = 14`)
-                    ui.button(
+                    ui.leaf(
                         Key(5),
+                        NodeKind::Button,
                         with_ink_ripple(
                             NodeProps::new()
                                 .size(Length::Px(80), Length::Px(36))
@@ -129,8 +135,9 @@ impl App for SilhouetteConsumer {
                         ),
                     )?;
                     // Key(6): Custom `Outline::Path` triangle button WITHOUT `clip_content`
-                    ui.button(
+                    ui.leaf(
                         Key(6),
+                        NodeKind::Button,
                         with_ink_ripple(
                             NodeProps::new()
                                 .size(Length::Px(80), Length::Px(36))
@@ -336,6 +343,7 @@ struct CompoundSilhouettesApp;
 
 impl App for CompoundSilhouettesApp {
     type Model = CompoundSilhouettesModel;
+    type ViewState = ();
     type Msg = ();
 
     fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
@@ -350,14 +358,14 @@ impl App for CompoundSilhouettesApp {
         let theme = Theme::LIGHT.with_shape(liuli_widgets::Shape::SOFT);
         layout(
             Key(0),
-            NodeProps::new().bg(WHITE).padding(EdgeInsets::all(8)),
+            Props::new().bg(WHITE).padding(EdgeInsets::all(8)),
             move |root| {
-                root.column(Key(100), NodeProps::new().gap(8), |ui| {
+                root.column(Key(100), Props::new().gap(8), |ui| {
                     ui.toggle(Key(10), theme.toggle(true))?;
-                    ui.button(
+                    ui.leaf(
                         Key(21),
-                        theme
-                            .button(ButtonVariant::Secondary)
+                        NodeKind::Button,
+                        NodeProps::from(theme.button(ButtonVariant::Secondary))
                             .geometry(&SEG_LEFT_GEOM),
                     )?;
                     pin_input(ui, Key(30), &m.pin, Length::Px(140), theme)?;

@@ -223,8 +223,8 @@ impl PartialEq for WidgetBehavior {
 impl Eq for WidgetBehavior {}
 
 #[inline]
-pub fn effective_behavior(
-    props: &crate::view::StoredProps,
+pub fn effective_behavior<const N: usize>(
+    props: &crate::view::PackedProps<N>,
     part: &WidgetPartStyle,
 ) -> Option<&'static WidgetBehavior> {
     #[cfg(feature = "part-painters")]
@@ -280,6 +280,84 @@ impl IconPosition {
     }
 }
 
+/// Resolved icon metrics shared by text controls during measurement and paint.
+#[derive(Copy, Clone)]
+pub(crate) struct ContentIcon {
+    pub size: u32,
+    pub gap: u32,
+    pub position: IconPosition,
+}
+
+impl ContentIcon {
+    #[inline]
+    pub fn for_button_or_tab(
+        node: crate::view::NodeKind,
+        icon: crate::view::IconKind,
+        part: &WidgetPartStyle,
+        width: u32,
+        rtl: bool,
+    ) -> Option<Self> {
+        if crate::capacity::BUTTON_OR_TAB_ICONS && crate::capacity::has_content_icon(node) {
+            Self::resolve(icon, part, width, rtl)
+        } else {
+            None
+        }
+    }
+
+    pub fn resolve(
+        kind: crate::view::IconKind,
+        part: &WidgetPartStyle,
+        width: u32,
+        rtl: bool,
+    ) -> Option<Self> {
+        if kind == crate::view::IconKind::None || !part.shows_icon_at_width(width) {
+            return None;
+        }
+        Some(Self {
+            size: part
+                .icon_size()
+                .map_or(crate::view::BUTTON_ICON_SIZE, u32::from),
+            gap: part
+                .icon_gap()
+                .map_or(crate::view::BUTTON_ICON_GAP, u32::from),
+            position: part
+                .icon_pos()
+                .unwrap_or(IconPosition::Leading)
+                .resolve(rtl),
+        })
+    }
+
+    pub fn horizontal(self) -> bool {
+        matches!(self.position, IconPosition::Left | IconPosition::Right)
+    }
+
+    /// Constrain the glyph to the actual label, including tiny icon-only labels.
+    pub fn fit(mut self, width: u32, height: u32) -> Self {
+        self.size = self.size.min(width).min(height);
+        self
+    }
+
+    pub fn split_label(self, inner: Rect, has_text: bool) -> (Rect, Rect) {
+        let icon = self.fit(inner.w, inner.h);
+        let size = icon.size;
+        let dx = inner.w - size;
+        let dy = inner.h - size;
+        let space = size + icon.gap;
+        let (x, y, text) = if !has_text {
+            (dx / 2, dy / 2, Rect::ZERO)
+        } else {
+            match icon.position {
+                IconPosition::Left => (0, dy / 2, inner.inset(space, 0, 0, 0)),
+                IconPosition::Right => (dx, dy / 2, inner.inset(0, 0, space, 0)),
+                IconPosition::Top => (dx / 2, 0, inner.inset(0, space, 0, 0)),
+                IconPosition::Bottom => (dx / 2, dy, inner.inset(0, 0, 0, space)),
+                IconPosition::Leading | IconPosition::Trailing => unreachable!(),
+            }
+        };
+        (inner.inset(x, y, dx - x, dy - y), text)
+    }
+}
+
 const HAS_TRACK_COLOR: u32 = 1 << 0;
 const HAS_TRACK_BORDER_COLOR: u32 = 1 << 1;
 const HAS_TRACK_BORDER_WIDTH: u32 = 1 << 2;
@@ -320,6 +398,7 @@ const HAS_HOVERED_COLORS: u32 = 1 << 31;
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub struct PartMetrics {
     pub icon_size: Option<u8>,
+    pub icon_min_width: u8,
     pub icon_gap: Option<u8>,
     pub icon_position: Option<IconPosition>,
     pub knob_size: Option<(u8, u8)>,
@@ -330,6 +409,8 @@ pub struct PartMetrics {
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub struct WidgetPartStyle {
     pub present: u32,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) animation_tail: bool,
     #[cfg(feature = "part-painters")]
     painter: Option<&'static crate::paint::PartPainter>,
     #[cfg(feature = "part-painters")]
@@ -363,6 +444,7 @@ pub struct WidgetPartStyle {
     pub knob_radius: u8,
     pub knob_border_width: u8,
     pub icon_size: u8,
+    icon_min_width: u8,
     pub icon_gap: u8,
     pub icon_pos: IconPosition,
     pub sparkline_width: u8,
@@ -401,6 +483,8 @@ const _: () = assert!(core::mem::size_of::<WidgetPartStyle>() <= 52);
 impl WidgetPartStyle {
     pub const ZERO: Self = Self {
         present: 0,
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        animation_tail: false,
         #[cfg(feature = "part-painters")]
         painter: None,
         #[cfg(feature = "part-painters")]
@@ -434,6 +518,7 @@ impl WidgetPartStyle {
         knob_radius: 0,
         knob_border_width: 0,
         icon_size: 0,
+        icon_min_width: 0,
         icon_gap: 0,
         icon_pos: IconPosition::Left,
         sparkline_width: 0,
@@ -640,7 +725,26 @@ impl WidgetPartStyle {
     ) -> Self {
         self.present |= 1 << 28;
         self.painter = painter;
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        {
+            self.animation_tail = false;
+        }
         self
+    }
+    /// Install a painter whose animation can append a final self-contained overlay.
+    /// The host capacity planner uses this declaration to select the leaf-splice code.
+    #[cfg(feature = "part-painters")]
+    pub const fn with_animated_overlay_painter(
+        self,
+        painter: &'static crate::paint::PartPainter,
+    ) -> Self {
+        #[allow(unused_mut)]
+        let mut style = self.with_painter(Some(painter));
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        {
+            style.animation_tail = true;
+        }
+        style
     }
     #[cfg(feature = "part-painters")]
     pub(crate) const fn painter(&self) -> Option<&'static crate::paint::PartPainter> {
@@ -675,6 +779,9 @@ impl WidgetPartStyle {
     }
 
     pub const fn is_empty(&self) -> bool {
+        if self.icon_min_width != 0 {
+            return false;
+        }
         #[cfg(feature = "surfaces")]
         {
             self.present == 0 && self.morph_flags == 0
@@ -688,6 +795,7 @@ impl WidgetPartStyle {
     pub const fn metrics(&self) -> PartMetrics {
         PartMetrics {
             icon_size: self.icon_size(),
+            icon_min_width: self.icon_min_width,
             icon_gap: self.icon_gap(),
             icon_position: self.icon_pos(),
             knob_size: self.knob_size(),
@@ -698,7 +806,8 @@ impl WidgetPartStyle {
     #[inline]
     pub const fn affects_button_measure(&self, other: &Self) -> bool {
         let m = HAS_ICON_SIZE | HAS_ICON_GAP | HAS_ICON_POS;
-        if (self.present & m) != (other.present & m) {
+        if self.icon_min_width != other.icon_min_width || (self.present & m) != (other.present & m)
+        {
             return true;
         }
         ((self.present & HAS_ICON_SIZE) != 0 && self.icon_size != other.icon_size)
@@ -816,6 +925,17 @@ impl WidgetPartStyle {
         self.present |= HAS_ICON_COLOR;
         self.icon_color = color;
         self
+    }
+
+    /// Show the button or tab icon from this allocated width in pixels.
+    /// A minimum of one makes it visible at any nonempty width.
+    pub const fn with_icon_min_width(mut self, pixels: u8) -> Self {
+        self.icon_min_width = if pixels == 0 { 1 } else { pixels };
+        self
+    }
+
+    pub(crate) const fn shows_icon_at_width(&self, width: u32) -> bool {
+        width >= self.icon_min_width as u32
     }
 
     #[inline]
@@ -1139,6 +1259,9 @@ impl WidgetPartStyle {
         let morph = over.morph_flags;
         #[cfg(not(feature = "surfaces"))]
         let morph = 0u8;
+        if over.icon_min_width != 0 {
+            self.icon_min_width = over.icon_min_width;
+        }
         if p == 0 && morph == 0 {
             return self;
         }
@@ -1156,6 +1279,10 @@ impl WidgetPartStyle {
         #[cfg(feature = "part-painters")]
         if p & (1 << 28) != 0 {
             self.painter = over.painter;
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            {
+                self.animation_tail = over.animation_tail;
+            }
         }
         #[cfg(feature = "part-painters")]
         if (p & HAS_BEHAVIOR) != 0 {
@@ -1950,6 +2077,26 @@ impl LayoutExtras {
     }
 
     fn upsert(&mut self, node: usize, f: impl FnOnce(&mut LayoutExtra)) -> Result<(), BuildError> {
+        self.upsert_inner(node, false, f)
+    }
+
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn has_bound_revision(&self, node: usize) -> bool {
+        self.id(node) != 0
+    }
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn set_bound_revision(&mut self, node: usize, revision: u32) -> Result<(), BuildError> {
+        self.upsert_inner(node, true, |extra| extra.custom_rev = revision)
+    }
+
+    fn upsert_inner(
+        &mut self,
+        node: usize,
+        reserve: bool,
+        f: impl FnOnce(&mut LayoutExtra),
+    ) -> Result<(), BuildError> {
         if let Some(idx) = self.id(node).checked_sub(1) {
             let i = usize::from(idx);
             let mut value = self.items[i].unpack();
@@ -1959,7 +2106,7 @@ impl LayoutExtras {
         }
         let mut next = LayoutExtra::ZERO;
         f(&mut next);
-        if next.is_zero() {
+        if !reserve && next.is_zero() {
             return Ok(());
         }
         let used = self.len();

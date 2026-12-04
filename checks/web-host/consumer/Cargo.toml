@@ -16,3 +16,7 @@ liuli-alarms = "=1.0.0"
 
 [profile.release]
 panic = "abort"
+
+[[example]]
+name = "capacity"
+required-features = ["liuli/scene-planner"]

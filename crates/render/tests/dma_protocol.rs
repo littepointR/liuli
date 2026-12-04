@@ -11,7 +11,7 @@ use liuli_render::{
 };
 use liuli_text::{FontSet, Lf4Font};
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 struct IrqEvent {

@@ -4,7 +4,7 @@ use liuli_alarms::{AlarmApp, LIST_VIEWPORT, Model};
 pub type App = AlarmApp<LIST_VIEWPORT>;
 
 pub fn font() -> Lf4Font<'static> {
-    Lf4Font::from_bytes(include_bytes!("../body.lf4")).unwrap()
+    liuli_alarms::BODY_FONT
 }
 
 pub fn create(storage: &mut Storage, screen: Rect) -> Result<Engine<'_, 'static, App>, BuildError> {

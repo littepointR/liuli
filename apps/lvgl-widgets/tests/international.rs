@@ -369,12 +369,16 @@ struct Departures;
 const DEPARTURES: [&str; 2] = ["محطة السلام A12", "محطة السوق B24"];
 impl App for Departures {
     type Model = (usize, LayoutDir);
+    type ViewState = ();
     type Msg = ();
     fn view(m: &Self::Model) -> impl Scene {
         let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
         layout(
             Key(1),
-            fill.dir(m.1).bg(Rgb565::new(0, 0, 0)),
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .dir(m.1)
+                .bg(Rgb565::new(0, 0, 0)),
             move |root| {
                 root.custom(Key(2), fill.input(InputSpec::TAP))?;
                 root.set_custom_rev(Key(2), m.0 as u32)
@@ -495,6 +499,7 @@ fn dispatch_desk_reserves_diacritics_and_wraps_its_large_product_shelf_in_a_wide
     struct DispatchDesk;
     impl App for DispatchDesk {
         type Model = (Presentation, &'static str);
+        type ViewState = ();
         type Msg = &'static str;
         fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
             None
@@ -504,18 +509,16 @@ fn dispatch_desk_reserves_diacritics_and_wraps_its_large_product_shelf_in_a_wide
             Change::View
         }
         fn view(m: &Self::Model) -> impl Scene {
-            layout(Key(1), NodeProps::new(), move |root| {
-                let props = NodeProps {
-                    bg: Some(Theme::LIGHT.surface),
-                    layout_dir: Some(m.0.locale.direction()),
-                    ..NodeProps::new()
-                        .width(Length::Px(248))
-                        .height(Length::Content)
-                        .gap(3)
-                };
+            layout(Key(1), Props::new(), move |root| {
+                let props = Props::new()
+                    .size(Length::Px(248), Length::Content)
+                    .dir(m.0.locale.direction())
+                    .bg(Theme::LIGHT.surface)
+                    .gap(3);
                 root.column(Key(2), props, |ui| {
-                    ui.label(Key(3), Theme::LIGHT.paragraph().text(m.1.into()))?;
-                    product_rows(&mut ThemedUi::new(ui, Theme::LIGHT), &CATALOG[..1], m.0)
+                    let mut ui = ThemedUi::new(ui, Theme::LIGHT);
+                    ui.paragraph(Key(3), m.1.into())?;
+                    product_rows(&mut ui, &CATALOG[..1], m.0)
                 })
             })
         }

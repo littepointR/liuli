@@ -1,9 +1,9 @@
 use liuli::{
     Engine, Storage,
-    component::{AuxDemand, Demand},
+    component::{AuxDemand, Demand, FullDemand},
     core::i18n::LocaleId,
     prelude::{Animation, InstantMs, Lf4Font, Rect, Size},
-    scene::capacity_full,
+    scene::capacity_full_with_fonts,
 };
 use liuli_widget_demo::{
     Catalog, FONT, Model, PAGES, Page,
@@ -21,11 +21,12 @@ fn plan_showcase(
     storage: Option<&mut Storage>,
     peak_cmds: &mut usize,
 ) {
-    let full = capacity_full::<ShowcaseApp>(m).expect("showcase layout must build");
+    let fonts = showcase_fonts().expect("showcase fonts");
+    let full = capacity_full_with_fonts::<ShowcaseApp>(m, m.viewport, &fonts)
+        .expect("showcase layout must build");
     *tree = tree.alternative(full.tree);
     *aux = aux.alternative(full.aux);
     if let Some(s) = storage {
-        let fonts = showcase_fonts().expect("showcase fonts");
         let mut engine = Engine::<ShowcaseApp, _>::new_in_place_with_fonts(
             s,
             m.clone(),
@@ -48,12 +49,13 @@ fn plan_studio(
     storage: Option<&mut Storage>,
     peak_cmds: &mut usize,
 ) {
-    let full = capacity_full::<Catalog>(&m).expect("studio layout must build");
+    let body = Lf4Font::from_bytes(FONT).expect("studio body font");
+    let fonts = studio_fonts(body).expect("studio fonts");
+    let full =
+        capacity_full_with_fonts::<Catalog>(&m, size, &fonts).expect("studio layout must build");
     *tree = tree.alternative(full.tree);
     *aux = aux.alternative(full.aux);
     if let Some(s) = storage {
-        let body = Lf4Font::from_bytes(FONT).expect("studio body font");
-        let fonts = studio_fonts(body).expect("studio fonts");
         let engine = Engine::<Catalog, _>::new_in_place_with_fonts(
             s,
             m,
@@ -231,10 +233,7 @@ fn print_plan(mut storage: Option<&mut Storage>) {
         _ => panic!("supply the view name, width and height together"),
     }
 
-    println!(
-        "liuli-capacity-v1 {} {} {}",
-        tree.nodes, tree.depth, tree.text_slots
-    );
+    println!("{}", FullDemand { tree, aux }.report());
     if storage.is_some() {
         let max_commands = (peak_cmds + 64).max(512);
         let max_text_bytes = (aux.text_bytes + 128).max(2048).div_ceil(32) * 32;

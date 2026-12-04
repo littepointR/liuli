@@ -595,8 +595,9 @@ impl SwipeDismiss {
             return Ok(());
         }
         let is_mono = props.monochrome == Some(true);
-        ui.column(
+        ui.container(
             key,
+            NodeKind::Column,
             NodeProps {
                 pointer_capture: InputSpec::PAN_X.pointer_capture,
                 ..props
@@ -697,7 +698,7 @@ impl Animation for SwipeDismiss {
     }
 }
 
-/// Dual-edge U545 spring selection cursor (`DEFAULT` trailing edge + `BOUNCY` leading edge + inward press squeeze).
+/// Dual-edge spring selection cursor (`DEFAULT` trailing edge + `BOUNCY` leading edge + inward press squeeze).
 ///
 /// Tracks `start` and `end` independently so moving the cursor stretches mid-flight,
 /// bounces softly at settle, and preserves both position and velocity on rapid reversal.

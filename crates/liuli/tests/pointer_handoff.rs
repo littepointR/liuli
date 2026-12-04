@@ -5,7 +5,7 @@ use liuli::prelude::*;
 
 const CHILD: Key = Key(3);
 const PARENT: Key = Key(2);
-const FONT: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const FONT: &[u8] = include_bytes!("assets/body16.lf4");
 
 static BEHAVIOR: WidgetBehavior = WidgetBehavior {
     on_pointer: Some(|_, event| match event.phase {
@@ -39,6 +39,7 @@ struct Handoff;
 
 impl App for Handoff {
     type Model = Model;
+    type ViewState = ();
     type Msg = Event;
 
     fn view(model: &Model) -> impl Scene {
@@ -54,12 +55,18 @@ impl App for Handoff {
         } else {
             InputSpec::READ_ONLY
         };
-        layout(Key(1), fill, move |root| {
-            if model.fail_next_build.replace(false) {
-                return Err(BuildError::InvalidRange);
-            }
-            root.column(PARENT, fill.input(parent), |ui| ui.custom(CHILD, child))
-        })
+        layout(
+            Key(1),
+            Props::new().size(Length::Fill(1), Length::Fill(1)),
+            move |root| {
+                if model.fail_next_build.replace(false) {
+                    return Err(BuildError::InvalidRange);
+                }
+                root.container(PARENT, NodeKind::Column, fill.input(parent), |ui| {
+                    ui.custom(CHILD, child)
+                })
+            },
+        )
     }
 
     fn on_action(_: &Model, act: UiAction) -> Option<Event> {

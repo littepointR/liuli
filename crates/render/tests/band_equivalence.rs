@@ -9,8 +9,8 @@ use liuli_core::view::{FontId, IconKind, TextAlign};
 use liuli_render::{BandTarget, render_band};
 use liuli_text::{FontSet, Lf4Font};
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
-const SMALL12_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/small12.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
+const SMALL12_LF4: &[u8] = include_bytes!("assets/small12.lf4");
 
 fn render_with_band_height(
     cmds: &CommandList,

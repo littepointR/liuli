@@ -7,6 +7,23 @@ import subprocess
 import tomllib
 
 
+def run_configs(project, cwd):
+    """Let Cargo see product configuration while the application runs in cwd."""
+    already_read = {cwd, *cwd.parents}
+    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
+    flags = []
+    # Later --config files override earlier files, as nested Cargo configs do.
+    for directory in reversed((project, *project.parents)):
+        config = directory / ".cargo"
+        if directory in already_read or config == cargo_home:
+            continue
+        for name in ("config", "config.toml"):
+            if (config / name).is_file():
+                flags.extend(("--config", str(config / name)))
+                break
+    return flags
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, default=Path("Cargo.toml"),
@@ -58,14 +75,16 @@ def main():
     host_env = os.environ.copy()
     host_env["LIULI_PRINT_CAPACITY"] = "1"
     host_env["LIULI_PRINT_AUX_CAPACITY"] = "1"
-    for name in ("PLANNED", "TEXT_SLOTS_LIMIT"):
-        host_env.pop("LIULI_" + name, None)
     for key in [k for k in host_env if k.startswith("LIULI_MAX_")]:
         host_env.pop(key, None)
     # Scratch space for analysing any supported tree, independent of the target.
-    scratch_nodes = os.environ.get("LIULI_PLAN_MAX_NODES", "250")
-    host_env.update(
+    scratch_nodes = os.environ.get("LIULI_PLAN_MAX_NODES", "4096")
+    scratch = dict(
         LIULI_PLANNED="1",
+        LIULI_OUTPUT_ROUTE_MODES="3",
+        LIULI_FIXED_RANGES="0",
+        LIULI_DIRECT_RANGES="0",
+        LIULI_RANGE_COUNT="0",
         LIULI_MAX_NODES=scratch_nodes,
         LIULI_MAX_DEPTH="250",
         LIULI_TEXT_SLOTS_LIMIT=scratch_nodes,
@@ -76,7 +95,26 @@ def main():
         LIULI_MAX_SPARKLINES="254",
         LIULI_MAX_TEXT_BYTES="65535",
         LIULI_MAX_COMMANDS="65534",
+        LIULI_MAX_PROPERTY_BINDINGS="254",
+        LIULI_MAX_OUTPUT_SOURCES="32",
+        # Cargo also reads the application's .cargo/config.toml. Set the host
+        # masks explicitly so a target-only mask cannot hide a reachable node.
+        LIULI_USED_NODE_KINDS="4294967295",
+        LIULI_USED_CONTENT_ICON_KINDS="4294967295",
+        LIULI_USED_OUTPUT_SOURCES="4294967295",
+        LIULI_USED_OUTPUT_KINDS="4294967295",
+        LIULI_USED_PALETTE_KINDS="4294967295",
+        LIULI_OUTPUT_PALETTE="1",
+        LIULI_FONT_SLOTS="256",
+        LIULI_OUTPUT_SELECTORS="1",
+        LIULI_OUTPUT_ANIMATION_TAIL="1",
+        LIULI_USED_BEHAVIOR_KINDS="4294967295",
+        LIULI_USED_WIDGET_KINDS="4294967295",
     )
+    host_env.update(scratch)
+    # Cargo [env] can force a firmware setting even over subprocess.env. The
+    # core build script reads these explicit host scratch values only for a probe.
+    host_env["LIULI_HOST_PLAN"] = " ".join(f"{k}={v}" for k, v in scratch.items())
     lines = subprocess.check_output(probe, cwd=app.parent, env=host_env, text=True).splitlines()
     output = lines[0].strip().split()
     if len(output) != 4 or output[0] != "liuli-capacity-v1":
@@ -93,12 +131,6 @@ def main():
                     parser.error(f"invalid aux capacity token: {item}")
                 k, v = item.split("=", 1)
                 aux_env[f"LIULI_{k.upper()}"] = str(int(v))
-    if args.plan_only or args.plan_aux:
-        print(*output)
-        if args.plan_aux:
-            for extra in lines[1:]:
-                print(extra)
-        return
     meta_env = {}
     merged_caps = {**metadata.get("capabilities", {}), **fw_metadata.get("capabilities", {})}
     for cap_name, enabled in merged_caps.items():
@@ -114,14 +146,27 @@ def main():
         env.setdefault(key, val)
     env.update(LIULI_MAX_NODES=str(nodes), LIULI_MAX_DEPTH=str(depth),
                LIULI_TEXT_SLOTS_LIMIT=str(text_slots), LIULI_PLANNED='1')
+    effective = {key[6:]: env[key] for key in (*aux_env, *meta_env)}
+    if args.plan_only or args.plan_aux:
+        print(*output)
+        if args.plan_aux:
+            # Board builds consume the same values as a direct product build,
+            # including capabilities specified only in product metadata.
+            if effective:
+                print("liuli-aux-v1", *(f"{key}={value}" for key, value in effective.items()))
+            for extra in lines[1:]:
+                if extra.split()[:1] != ["liuli-aux-v1"]:
+                    print(extra)
+        return
     aux_note = ""
-    if aux_env:
-        aux_parts = [f"{k[6:] if k.startswith('LIULI_') else k}={v}" for k, v in aux_env.items()]
-        aux_note = f" (aux: {', '.join(aux_parts)})"
+    if effective:
+        aux_note = " (aux: " + ", ".join(f"{k}={v}" for k, v in effective.items()) + ")"
     print(f"liuli capacity: {nodes} nodes, {depth} levels, {text_slots} text slots{aux_note}", flush=True)
-    subprocess.run(["cargo", args.action, "--manifest-path", str(firmware), *common,
+    cwd = Path.cwd() if args.action == "run" else firmware.parent
+    configs = run_configs(firmware.parent, cwd) if args.action == "run" else []
+    subprocess.run(["cargo", *configs, args.action, "--manifest-path", str(firmware), *common,
                     *(features if firmware == app else []), *target_args],
-                   cwd=Path.cwd() if args.action == "run" else firmware.parent, env=env, check=True)
+                   cwd=cwd, env=env, check=True)
 
 
 if __name__ == "__main__":

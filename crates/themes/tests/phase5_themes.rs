@@ -8,7 +8,14 @@ use liuli_widgets::{
     rgb8, text_box_with_focus,
 };
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
+
+const TEST_SEEDS: [(&str, Rgb565); 4] = [
+    ("Violet", rgb8(103, 80, 164)),
+    ("Emerald", rgb8(0, 110, 70)),
+    ("Coral", rgb8(216, 67, 21)),
+    ("Ocean", rgb8(0, 97, 164)),
+];
 
 fn font_set() -> FontSet<'static> {
     let f = Lf4Font::from_bytes(SETTINGS_LF4).unwrap();
@@ -19,7 +26,7 @@ fn font_set() -> FontSet<'static> {
 fn all_six_design_systems_define_parts_tokens_and_motion_gates() {
     for sys in DesignSystem::ALL {
         for variant in [ThemeVariant::Light, ThemeVariant::Dark] {
-            let t = build_theme(sys, variant, md3::SEED_PRESETS[0].1, FontId::Body16);
+            let t = build_theme(sys, variant, TEST_SEEDS[0].1, FontId::Body16);
             let tab = t.parts.resolve(WidgetClass::TAB);
             let input = t.parts.resolve(WidgetClass::TEXT_INPUT);
             assert!(
@@ -38,10 +45,10 @@ fn all_six_design_systems_define_parts_tokens_and_motion_gates() {
             }
 
             // High-contrast overlay ink on solid & outline/ghost buttons.
-            let primary = t.button(ButtonVariant::Primary);
-            let danger = t.button(ButtonVariant::Danger);
-            let outline = t.button(ButtonVariant::Outline);
-            let ghost = t.button(ButtonVariant::Ghost);
+            let primary = NodeProps::from(t.button(ButtonVariant::Primary));
+            let danger = NodeProps::from(t.button(ButtonVariant::Danger));
+            let outline = NodeProps::from(t.button(ButtonVariant::Outline));
+            let ghost = NodeProps::from(t.button(ButtonVariant::Ghost));
             assert_eq!(primary.overlay_color, t.on_accent);
             assert_eq!(danger.overlay_color, t.colors.on_danger);
             assert_ne!(outline.overlay_color, outline.bg.unwrap_or(t.surface));
@@ -100,6 +107,7 @@ struct FluentProbeApp;
 
 impl App for FluentProbeApp {
     type Model = (Theme, bool);
+    type ViewState = ();
     type Msg = bool;
 
     fn update(m: &mut Self::Model, msg: bool, _: InstantMs) -> Change {
@@ -116,35 +124,31 @@ impl App for FluentProbeApp {
         let use_nav_class = *use_nav_class;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(theme.background),
             move |ui| {
                 ui.column(
                     Key(100),
-                    NodeProps::new()
-                        .size(Length::Fill(1), Length::Fill(1))
-                        .gap(4),
+                    Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                     |col| {
                         // Key(99): initial focus sink so Key(2) Ghost button paints without focus ring.
                         col.button(
                             Key(99),
-                            NodeProps {
-                                text: TextRef::Static("Focus"),
-                                width: Length::Px(40),
-                                height: Length::Px(16),
-                                ..theme.button(ButtonVariant::Surface)
-                            },
+                            theme
+                                .button(ButtonVariant::Surface)
+                                .text(TextRef::Static("Focus"))
+                                .width(Length::Px(40))
+                                .height(Length::Px(16)),
                         )?;
                         // Key(2): Ghost button (`bg == None`) in Dark mode must not draw white top bevel.
                         col.button(
                             Key(2),
-                            NodeProps {
-                                text: TextRef::Static("Ghost"),
-                                width: Length::Px(120),
-                                height: Length::Px(36),
-                                ..theme.button(ButtonVariant::Ghost)
-                            },
+                            theme
+                                .button(ButtonVariant::Ghost)
+                                .text(TextRef::Static("Ghost"))
+                                .width(Length::Px(120))
+                                .height(Length::Px(36)),
                         )?;
                         // Key(3): Checked start-aligned Secondary button (NOT a NAV_ITEM).
                         let mut item_props = NodeProps {
@@ -153,12 +157,12 @@ impl App for FluentProbeApp {
                             height: Length::Px(36),
                             text_align: TextAlign::Start,
                             checked: true,
-                            ..theme.button(ButtonVariant::Secondary)
+                            ..theme.button(ButtonVariant::Secondary).into()
                         };
                         if use_nav_class {
                             item_props.parts = theme.parts.resolve(WidgetClass::NAV_ITEM);
                         }
-                        col.button(Key(3), item_props)
+                        col.leaf(Key(3), NodeKind::Button, item_props)
                     },
                 )
             },
@@ -209,6 +213,7 @@ struct InputProbeApp;
 
 impl App for InputProbeApp {
     type Model = (Theme, FixedTextEditor<32>, bool);
+    type ViewState = ();
     type Msg = ();
 
     fn update(_: &mut Self::Model, _: (), _: InstantMs) -> Change {
@@ -242,7 +247,7 @@ impl App for InputProbeApp {
         let focused = *focused;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .padding(EdgeInsets::all(8))
                 .bg(theme.background),
@@ -392,6 +397,7 @@ struct BackdropSwipeApp;
 #[cfg(feature = "surfaces")]
 impl App for BackdropSwipeApp {
     type Model = BackdropSwipeModel;
+    type ViewState = ();
     type Msg = BackdropSwipeMsg;
 
     fn animations(model: &mut Self::Model, bind: &mut dyn FnMut(Key, &mut dyn Animation)) {
@@ -432,7 +438,7 @@ impl App for BackdropSwipeApp {
         let swipe = model.swipe;
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .size(Length::Fill(1), Length::Fill(1))
                 .bg(rgb8(0, 0, 0)),
             move |root| {
@@ -442,12 +448,13 @@ impl App for BackdropSwipeApp {
                     |st| {
                         st.column(
                             Key(3),
-                            NodeProps::new()
+                            Props::new()
                                 .size(Length::Fill(1), Length::Fill(1))
                                 .bg(theme.background),
                             |col| {
-                                col.column(
+                                col.container(
                                     Key(10),
+                                    NodeKind::Column,
                                     NodeProps::new()
                                         .size(Length::Fill(1), Length::Fill(1))
                                         .pointer_capture(PointerCaptureMode::LockX),
@@ -464,7 +471,7 @@ impl App for BackdropSwipeApp {
                         sheet.apply_backdrop_scale(st, Key(3))?;
                         let _ = apply_modal_backdrop_scale;
                         sheet.view_with_base(st, Key(20), 240, theme, |body| {
-                            body.label(Key(25), NodeProps::new().text(TextRef::Static("Sheet")))
+                            body.label(Key(25), Props::new().text(TextRef::Static("Sheet")))
                         })
                     },
                 )
@@ -608,7 +615,7 @@ fn r1_all_six_design_systems_scrim_toggle_contrast_ios_tab_and_rules_contracts()
 
     for sys in DesignSystem::ALL {
         for variant in [ThemeVariant::Light, ThemeVariant::Dark] {
-            let t = build_theme(sys, variant, md3::SEED_PRESETS[0].1, FontId::Body16);
+            let t = build_theme(sys, variant, TEST_SEEDS[0].1, FontId::Body16);
 
             // 1. ColorScheme.overlay is a true dark scrim/shadow on chromatic themes (not white washout).
             if sys != DesignSystem::Mono {
@@ -658,7 +665,7 @@ fn r1_all_six_design_systems_scrim_toggle_contrast_ios_tab_and_rules_contracts()
 
             // 3. Outline button always has border_width >= 1.
             assert!(
-                t.button(ButtonVariant::Outline).border_width >= 1,
+                NodeProps::from(t.button(ButtonVariant::Outline)).border_width >= 1,
                 "{sys:?} {variant:?} outline_button missing border"
             );
 
@@ -686,7 +693,7 @@ fn r1_all_six_design_systems_scrim_toggle_contrast_ios_tab_and_rules_contracts()
         assert!(!md1::theme(variant, FontId::Body16).effects.glass_blur);
         assert!(!md2::theme(variant, FontId::Body16).effects.glass_blur);
         assert!(
-            !md3::theme(md3::SEED_PRESETS[0].1, variant, FontId::Body16)
+            !md3::theme(TEST_SEEDS[0].1, variant, FontId::Body16)
                 .effects
                 .glass_blur
         );
@@ -707,7 +714,7 @@ fn r1_all_six_design_systems_scrim_toggle_contrast_ios_tab_and_rules_contracts()
 }
 
 #[test]
-fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob_and_showcase() {
+fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob() {
     use liuli_widgets::contrast_ratio_x10;
 
     // 1. All 5 design systems place TOGGLE in ComponentParts::toggle so map_parts().with_toggle() overrides cleanly.
@@ -720,7 +727,7 @@ fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob_and_showcase() {
         DesignSystem::Fluent,
     ] {
         for variant in [ThemeVariant::Light, ThemeVariant::Dark] {
-            let t = build_theme(sys, variant, md3::SEED_PRESETS[0].1, FontId::Body16)
+            let t = build_theme(sys, variant, TEST_SEEDS[0].1, FontId::Body16)
                 .map_parts(|p| p.with_toggle(WidgetPartStyle::new().with_knob_color(custom_knob)));
             assert_eq!(
                 t.toggle(true).parts.knob_color(),
@@ -730,9 +737,9 @@ fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob_and_showcase() {
         }
     }
 
-    // 2. All MD3 SEED_PRESETS (including Emerald Light) meet WCAG AA accent/on_accent >= 4.5:1 and accent/surface >= 3.0:1,
+    // 2. Sampled MD3 seeds (including Emerald Light) meet WCAG AA accent/on_accent >= 4.5:1 and accent/surface >= 3.0:1,
     //    and Dark mode slider knob fill uses bright primary (>= 4.5:1 vs surface).
-    for (name, seed) in md3::SEED_PRESETS {
+    for (name, seed) in TEST_SEEDS {
         let light = md3::theme(seed, ThemeVariant::Light, FontId::Body16);
         assert!(
             contrast_ratio_x10(light.accent, light.on_accent) >= 45,
@@ -761,110 +768,6 @@ fn r2_themes_regressions_toggle_override_md3_emerald_dark_knob_and_showcase() {
             "MD3 {name} Dark slider knob border contrast insufficient"
         );
     }
-
-    // 3. ShowcaseModel regressions: ShowcasePage::Detail scene::capacity, Mono Dark snackbar OK contrast,
-    //    Display28 button height >= line height, Md2 cut-button ripple painter, KEY_SLIDER geometry.
-    #[cfg(feature = "showcase")]
-    {
-        use liuli_themes::showcase::{
-            KEY_HEADER, KEY_OPEN_SHEET_BTN, KEY_PRIMARY_BTN, KEY_SEED_BTN, KEY_SLIDER,
-            KEY_SNACKBAR_CLOSE, KEY_SUB_BAR, ShowcaseModel, ShowcasePage, ThemeShowcaseApp,
-        };
-
-        let mut m = ShowcaseModel::new(Size::new(800, 480), FontId::Display28);
-        m.page = ShowcasePage::Detail;
-        liuli::scene::capacity::<ThemeShowcaseApp>(&m)
-            .expect("ShowcasePage::Detail capacity must never fail with DuplicateKey");
-
-        let mut storage = Storage::new();
-        let mut mono_m = ShowcaseModel::new(Size::new(800, 480), FontId::Body16);
-        mono_m.system = DesignSystem::Mono;
-        mono_m.variant = ThemeVariant::Dark;
-        mono_m.snackbar_open = true;
-        let mono_s = AppSession::<ThemeShowcaseApp>::new(
-            &mut storage,
-            mono_m,
-            font_set(),
-            Size::new(800, 480),
-            InstantMs(0),
-            false,
-        )
-        .unwrap();
-        let ok_fg = mono_s
-            .engine()
-            .active_tree()
-            .node_by_key(KEY_SNACKBAR_CLOSE)
-            .unwrap()
-            .props
-            .fg;
-        assert!(
-            contrast_ratio_x10(ok_fg, rgb8(50, 50, 52)) >= 45,
-            "Mono Dark snackbar OK contrast {} < 45",
-            contrast_ratio_x10(ok_fg, rgb8(50, 50, 52))
-        );
-
-        let mut d28_m = ShowcaseModel::new(Size::new(800, 480), FontId::Display28);
-        d28_m.system = DesignSystem::Md3;
-        let d28_s = AppSession::<ThemeShowcaseApp>::new(
-            &mut storage,
-            d28_m,
-            font_set(),
-            Size::new(800, 480),
-            InstantMs(0),
-            false,
-        )
-        .unwrap();
-        let tree = d28_s.engine().active_tree();
-        for k in [KEY_HEADER, KEY_SUB_BAR, KEY_SEED_BTN, KEY_OPEN_SHEET_BTN] {
-            let h = tree.node_by_key(k).unwrap().layout_rect.h;
-            assert!(h >= 34, "Display28 node {:?} too short: h={h}", k);
-        }
-
-        let mut md2_m = ShowcaseModel::new(Size::new(800, 480), FontId::Body16);
-        md2_m.system = DesignSystem::Md2;
-        md2_m.page = ShowcasePage::Forms;
-        let md2_forms = AppSession::<ThemeShowcaseApp>::new(
-            &mut storage,
-            md2_m,
-            font_set(),
-            Size::new(800, 480),
-            InstantMs(0),
-            false,
-        )
-        .unwrap();
-        let sl_props = &md2_forms
-            .engine()
-            .active_tree()
-            .node_by_key(KEY_SLIDER)
-            .unwrap()
-            .props;
-        assert!(sl_props.geometry.is_some());
-        assert!(!sl_props.input_spec().repeatable);
-
-        md2_m.page = ShowcasePage::Overview;
-        let md2_over = AppSession::<ThemeShowcaseApp>::new(
-            &mut storage,
-            md2_m,
-            font_set(),
-            Size::new(800, 480),
-            InstantMs(0),
-            false,
-        )
-        .unwrap();
-        let pri_key = md2_over
-            .engine()
-            .active_tree()
-            .node_by_key(KEY_PRIMARY_BTN)
-            .unwrap()
-            .key;
-        assert!(
-            md2_over
-                .engine()
-                .active_tree()
-                .part_style(pri_key)
-                .has_painter()
-        );
-    }
 }
 
 #[test]
@@ -878,6 +781,7 @@ fn r4_ticked_slider_honors_md3_dark_parts_and_badge_button_contrasts() {
     }
     impl App for ControlsApp {
         type Model = ControlsApp;
+        type ViewState = ();
         type Msg = ();
         fn update(_: &mut Self::Model, _: Self::Msg, _: InstantMs) -> Change {
             Change::Unchanged
@@ -890,7 +794,7 @@ fn r4_ticked_slider_honors_md3_dark_parts_and_badge_button_contrasts() {
             let badge_bg = m.badge_bg;
             layout(
                 Key(1),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Px(240))
                     .height(Length::Px(120))
                     .bg(t.background),
@@ -910,7 +814,7 @@ fn r4_ticked_slider_honors_md3_dark_parts_and_badge_button_contrasts() {
     }
 
     let fonts = FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).unwrap());
-    let dark_md3 = md3::theme(md3::SEED_PRESETS[0].1, ThemeVariant::Dark, FontId::Body16);
+    let dark_md3 = md3::theme(TEST_SEEDS[0].1, ThemeVariant::Dark, FontId::Body16);
     let mut storage = Storage::new();
     let sess_dark = AppSession::<ControlsApp>::new(
         &mut storage,
@@ -932,7 +836,7 @@ fn r4_ticked_slider_honors_md3_dark_parts_and_badge_button_contrasts() {
         16,
         slider_n.layout_rect.h,
     );
-    let on_pri = md3::Md3Scheme::from_seed(md3::SEED_PRESETS[0].1, ThemeVariant::Dark).on_primary;
+    let on_pri = md3::Md3Scheme::from_seed(TEST_SEEDS[0].1, ThemeVariant::Dark).on_primary;
     let on_pri_u16 = liuli::core::geometry::rgb565_to_u16(on_pri);
     let mut has_border_px = false;
     for y in knob_r.y..(knob_r.y + knob_r.h as i32) {
@@ -982,7 +886,7 @@ fn r4_ticked_slider_honors_md3_dark_parts_and_badge_button_contrasts() {
 fn r5_md3_contrast_floors_and_tonal_hierarchy_across_seeds() {
     use liuli_widgets::contrast_ratio_x10;
 
-    let mut seeds: Vec<(&str, Rgb565)> = md3::SEED_PRESETS.to_vec();
+    let mut seeds: Vec<(&str, Rgb565)> = TEST_SEEDS.to_vec();
     seeds.extend_from_slice(&[
         ("BrightYellow", rgb8(240, 220, 0)),
         ("Cyan", rgb8(0, 255, 255)),

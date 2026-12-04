@@ -1,4 +1,4 @@
-use liuli::{component::FullDemand, prelude::*, scene::capacity_full};
+use liuli::{component::FullDemand, prelude::*, scene::capacity_full_with_fonts};
 use liuli_lvgl_widgets::{BIRTHDAY, Message, Model, Page, Presentation, WidgetsApp, fonts};
 use liuli_widgets::ChartCursor;
 
@@ -62,15 +62,29 @@ fn print_plan(storage: &mut Storage) {
             large_text: true,
         }),
     );
+    let base_fonts = fonts();
     for options in presentations {
+        let metrics: &dyn liuli::core::layout::TextMeasurer = &base_fonts;
+        #[cfg(feature = "international")]
+        let shaped = options.uses_shaping().then(|| options.shaped_fonts());
+        #[cfg(feature = "international")]
+        let metrics = shaped
+            .as_ref()
+            .map_or(metrics, |f| f as &dyn liuli::core::layout::TextMeasurer);
         for size in [
             Size::new(320, 240),
             Size::new(240, 536),
             Size::new(800, 480),
+            Size::new(480, 480),
+            Size::new(1024, 600),
         ] {
             let screen = Rect::new(0, 0, size.width, size.height);
-            let full = capacity_full::<WidgetsApp>(&Model::with_presentation(size, options))
-                .expect("enumerate widgets scenes");
+            let full = capacity_full_with_fonts::<WidgetsApp>(
+                &Model::with_presentation(size, options),
+                size,
+                metrics,
+            )
+            .expect("enumerate widgets scenes");
             peak.tree = peak.tree.alternative(full.tree);
             peak.aux = peak.aux.alternative(full.aux);
             for (page, action) in [
@@ -110,8 +124,7 @@ fn print_plan(storage: &mut Storage) {
             }
         }
     }
-    let d = peak.tree;
-    println!("liuli-capacity-v1 {} {} {}", d.nodes, d.depth, d.text_slots);
+    println!("{}", peak.report());
     if std::env::var_os("LIULI_PRINT_AUX_CAPACITY").is_some() {
         let a = peak.aux;
         println!(

@@ -21,7 +21,7 @@ use liuli_widgets::{
     QrEcc, RangeSliderState, RollerState, SpinBoxState, SwipeDismiss, TabLayout, TabPage, Tabs,
     Theme, TimeOfDay, TimePickerState, TransitionFrame, TransitionKind, WaveformBuffer,
     WeekdayRepeat, WeekdayRepeatState, banner_action_triggered, chart_index_from_x,
-    data_table_row_action, softkey_bar_action, telemetry_plot_rect_with_line_height,
+    softkey_bar_action, telemetry_plot_rect_with_line_height,
 };
 
 pub const SHOWCASE_BODY_LF4: &[u8] = include_bytes!("../assets/showcase_body.lf4");
@@ -530,7 +530,7 @@ pub struct ShowcaseModel {
     pub collapsing: CollapsingHeader,
     pub scroll_anim: ScrollDemoAnim,
     pub refresh_count: u16,
-    pub selected_row: Option<usize>,
+    pub selected_row: Option<u16>,
     pub justify: Justify,
     pub flex_pads: FlexPadsAnim,
     pub pending_flex_flip: bool,
@@ -1125,7 +1125,8 @@ impl ShowcaseModel {
             DemoTheme::Md1 => liuli_themes::md1::theme(variant, FontId::Body16),
             DemoTheme::Md2 => liuli_themes::md2::theme(variant, FontId::Body16),
             DemoTheme::Md3 => {
-                let seed = liuli_themes::md3::SEED_PRESETS[self.md3_seed_idx % 4].1;
+                let seeds = &crate::theme_showcase::SEED_PRESETS;
+                let seed = seeds[self.md3_seed_idx % seeds.len()].1;
                 liuli_themes::md3::theme(seed, variant, FontId::Body16)
             }
             DemoTheme::Ios => liuli_themes::ios::theme(variant, FontId::Body16),
@@ -1177,12 +1178,12 @@ impl ShowcaseModel {
         }
     }
 
-    pub(crate) fn styled_button(&self, variant: ButtonVariant, theme: Theme) -> NodeProps {
+    pub(crate) fn styled_button(&self, variant: ButtonVariant, theme: Theme) -> Props<Button> {
         theme.button(variant)
     }
 
-    fn set_level(&mut self, value: i16) {
-        self.level = value.clamp(0, 100);
+    fn set_level(&mut self, value: i16) -> Change {
+        ControlField::Level.set(self, value.clamp(0, 100))
     }
 
     fn push_sample(&mut self, now: InstantMs) {
@@ -1264,13 +1265,6 @@ impl ShowcaseModel {
         }
     }
 
-    pub(crate) fn image_rev(&self) -> u32 {
-        u32::from(self.gfx_angle)
-            | ((self.gfx_scale as u32 - 30) << 8)
-            | (((self.gfx_pan.x + 60) as u32) << 19)
-            | (((self.gfx_pan.y + 30) as u32) << 26)
-    }
-
     fn leave_tab(&mut self, now: InstantMs) {
         if self.active_modal() == ModalKind::Confirm {
             self.close_modal(now);
@@ -1318,7 +1312,7 @@ impl ShowcaseModel {
                 Some(liuli_widgets::TransitionStyle {
                     kind,
                     duration_ms: self.scale_ms(190),
-                    curve: Curve::Samples(&liuli_widgets::U545_BOUNCY_POINTS),
+                    curve: Curve::Samples(&liuli_widgets::MONO_BOUNCY_POINTS),
                 }),
                 now,
             );
@@ -1352,6 +1346,66 @@ pub enum ShowcaseMsg {
 }
 
 pub struct ShowcaseApp;
+
+output_sources! {
+    struct ControlField for ShowcaseModel {
+        Level: i16 => level,
+        Locale: [LocaleId] => locale,
+    }
+}
+
+output_pages! {
+    struct TabFields for ShowcaseModel {
+        @shared ControlField;
+        match |m| m.tab {
+            ShowcaseTab::Overview => OverviewField {
+                Spinner: [InstantMs] => last_spinner_ms,
+                ChartCursor: [Option<usize>] => chart_cursor,
+                ChartMode: u8 => overview_chart_mode,
+                Series: [OverviewAnim] => overview_anim,
+            },
+            ShowcaseTab::Themes => ThemeField {
+                StageHits: u16 => theme_stage_hits,
+                StageChecked: bool => theme_stage_checked,
+            },
+            ShowcaseTab::Controls => ButtonField {
+                LastButton: [Option<usize>] => last_button,
+                Hits: u16 => button_hits,
+                Radio: u8 => radio_idx,
+            },
+            ShowcaseTab::Views => ViewsField {
+                SelectedRow: Option<u16> => selected_row,
+            },
+            ShowcaseTab::Inputs => EditorField {
+                Kelvin: i16 => kelvin,
+                Spin: [SpinBoxState] => spin_box,
+                Ipv4: [Ipv4InputState] => ipv4_input,
+                Weekdays: [WeekdayRepeatState] => weekday_repeat,
+                Range: [RangeSliderState] => range_slider,
+            },
+            ShowcaseTab::Graphics => GraphicsField {
+                Angle: u8 => gfx_angle,
+                Scale: i16 => gfx_scale,
+                Pan: [Point] => gfx_pan,
+                Indicator: bool => indicator_on,
+                PageMotion: usize => page_anim_idx,
+            },
+        }
+    }
+}
+
+/// Values from the current declaration travel through the tab builder, including
+/// when the planner visits an alternative tab for the same model.
+pub struct ShowcaseView<'m, 'a> {
+    pub model: &'m ShowcaseModel,
+    pub outputs: OutputValues<'a>,
+}
+impl core::ops::Deref for ShowcaseView<'_, '_> {
+    type Target = ShowcaseModel;
+    fn deref(&self) -> &ShowcaseModel {
+        self.model
+    }
+}
 
 pub(crate) fn subtab_theme(theme: Theme) -> Theme {
     let base = tab_theme(theme, if theme.is_monochrome() { 24 } else { 28 });
@@ -1395,11 +1449,11 @@ fn tab_theme(theme: Theme, height: u16) -> Theme {
 }
 
 fn page_body(
-    model: &ShowcaseModel,
+    model: &ShowcaseView<'_, '_>,
     theme: Theme,
     ui: &mut Children<'_, '_>,
     scroll_key: Key,
-    build: fn(&ShowcaseModel, Theme, &mut Children<'_, '_>) -> Result<(), BuildError>,
+    build: fn(&ShowcaseView<'_, '_>, Theme, &mut Children<'_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     if model.scrollable() {
         ui.scroll_y(
@@ -1416,7 +1470,9 @@ fn page_body(
     }
 }
 
-fn page_declarations(model: &ShowcaseModel) -> [TabPage<ShowcaseTab, ShowcaseModel>; 6] {
+fn page_declarations<'m, 'a>(
+    model: &ShowcaseModel,
+) -> [TabPage<ShowcaseTab, ShowcaseView<'m, 'a>>; 6] {
     let c = i18n::copy(model.locale);
     [
         TabPage::new(
@@ -1503,7 +1559,7 @@ pub(crate) fn sections(
     build: impl FnOnce(&mut Children<'_, '_>) -> Result<(), BuildError>,
 ) -> Result<(), BuildError> {
     if model.is_narrow() {
-        ui.column(key, props.height(Length::Content), build)
+        ui.container(key, NodeKind::Column, props.height(Length::Content), build)
     } else {
         ui.row(key, props, build)
     }
@@ -1599,7 +1655,7 @@ fn build_utility_buttons(
 }
 
 fn build_topbar(
-    tabs: &Tabs<'_, ShowcaseTab, ShowcaseModel>,
+    tabs: &Tabs<'_, ShowcaseTab, ShowcaseView<'_, '_>>,
     model: &ShowcaseModel,
     theme: Theme,
     ui: &mut Children<'_, '_>,
@@ -1653,7 +1709,7 @@ fn build_topbar(
         };
         ui.column(
             Key(3),
-            NodeProps::new()
+            Props::new()
                 .width(Length::Fill(1))
                 .height(Length::Content)
                 .gap(4),
@@ -1739,7 +1795,7 @@ fn build_status_bar(
         |row| {
             row.label(
                 Key(21),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text)
@@ -1775,19 +1831,16 @@ fn build_theme_picker_modal(
         |ov| {
             ov.column(
                 Key(901),
-                NodeProps {
-                    width: Length::Px(card_w),
-                    height: Length::Content,
-                    padding: EdgeInsets::all(12),
-                    gap: 8,
-                    align_cross: Align::Stretch,
-                    bg: Some(theme.colors.surface_floating),
-                    border_color: Some(theme.border),
-                    border_width: theme.shape.border_width.max(1),
-                    radius: theme.shape.radius_lg.max(8),
-                    smooth_corners: model.theme_style == DemoTheme::Ios,
-                    ..NodeProps::new()
-                },
+                Props::new()
+                    .width(Length::Px(card_w))
+                    .height(Length::Content)
+                    .padding(EdgeInsets::all(12))
+                    .gap(8)
+                    .align_cross(Align::Stretch)
+                    .radius(theme.shape.radius_lg.max(8))
+                    .smooth_corners(model.theme_style == DemoTheme::Ios)
+                    .border(theme.border, theme.shape.border_width.max(1))
+                    .bg(theme.colors.surface_floating),
                 |col| {
                     col.grid(
                         Key(905),
@@ -1913,7 +1966,7 @@ fn build_bottom_sheet_modal(
         .view(ui, [Key(940), Key(941), Key(942)], vw, theme, |panel| {
             panel.label(
                 Key(943),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.text)
@@ -1921,8 +1974,9 @@ fn build_bottom_sheet_modal(
                     .text_align(TextAlign::Center)
                     .text(TextRef::Static(c.sheet_title)),
             )?;
-            panel.label(
+            panel.leaf(
                 Key(944),
+                NodeKind::Label,
                 theme
                     .caption()
                     .text_align(TextAlign::Center)
@@ -1978,7 +2032,7 @@ fn build_nav_drawer_modal(
         .modal_view(ui, [Key(950), Key(951)], panel_w, theme, |drawer| {
             drawer.label(
                 Key(959),
-                NodeProps::new()
+                Props::new()
                     .width(Length::Fill(1))
                     .height(Length::Content)
                     .fg(theme.accent)
@@ -2021,10 +2075,32 @@ fn build_nav_drawer_modal(
 
 impl App for ShowcaseApp {
     type Model = ShowcaseModel;
+    type ViewState = (u8, ());
     type Msg = ShowcaseMsg;
 
     const ADAPTIVE_LAYOUT: bool = true;
     const NESTED_SCROLL: bool = true;
+    const OUTPUT_VIEW: Option<OutputView<ShowcaseModel, Self::ViewState>> =
+        Some(OutputView::pages(TabFields::read, |model, outputs, out| {
+            showcase_view(&ShowcaseView { model, outputs }).build(out)
+        }));
+
+    fn custom_view_sources(_model: &Self::Model, key: Key) -> u32 {
+        // Knob and ticked slider use level. Checkbox and radio also use localized labels.
+        match key.0 {
+            102 | 110 | 115 | 710 | 712 | 775 | 776 | 780 | 8803 | 606 => 0,
+            103 => ControlField::Locale.source().mask(),
+            120 => overview::CURSOR.sources(),
+            121 => overview::CHART_MODE.sources(),
+            732 => graphics::IMAGE_OUTPUT.sources(),
+            772 => EditorField::Spin.source().mask(),
+            773 => EditorField::Ipv4.source().mask(),
+            777 => EditorField::Weekdays.source().mask(),
+            779 => EditorField::Range.source().mask(),
+            331..=333 => ControlField::Locale.source().mask(),
+            _ => u32::MAX,
+        }
+    }
 
     fn resolve_layout(model: &mut Self::Model, layout: &mut LayoutContext<'_>) -> bool {
         if let Some(root) = layout.current_rect(Key(1))
@@ -2400,34 +2476,33 @@ impl App for ShowcaseApp {
                     }
                 }
                 ShowcaseMsg::Transform(g) => {
-                    match g.phase {
+                    let (angle, scale, pan) = match g.phase {
                         GesturePhase::Begin => {
                             model.gfx_origin = (model.gfx_angle, model.gfx_scale, model.gfx_pan);
+                            return Change::Unchanged;
                         }
-                        GesturePhase::Update => {
-                            model.gfx_angle = model.gfx_origin.0.wrapping_add(
+                        GesturePhase::Update => (
+                            model.gfx_origin.0.wrapping_add(
                                 (g.radians * (128.0 / core::f32::consts::PI)) as i16 as u8,
-                            );
-                            model.gfx_scale =
-                                (f32::from(model.gfx_origin.1) * g.scale).clamp(40.0, 125.0) as i16;
-                            model.gfx_pan = Point::new(
+                            ),
+                            (f32::from(model.gfx_origin.1) * g.scale).clamp(40.0, 125.0) as i16,
+                            Point::new(
                                 (model.gfx_origin.2.x + g.translation.x).clamp(-50, 50),
                                 (model.gfx_origin.2.y + g.translation.y).clamp(-25, 25),
-                            );
-                        }
-                        GesturePhase::Cancel => {
-                            (model.gfx_angle, model.gfx_scale, model.gfx_pan) = model.gfx_origin;
-                        }
+                            ),
+                        ),
+                        GesturePhase::Cancel => model.gfx_origin,
                         GesturePhase::End => return Change::Unchanged,
-                    }
-                    Change::View
+                    };
+                    GraphicsField::Angle
+                        .set(model, angle)
+                        .merge(GraphicsField::Scale.set(model, scale))
+                        .merge(GraphicsField::Pan.set(model, pan))
                 }
                 ShowcaseMsg::Pointer(key, ev) => match key.0 {
                     103 => {
                         if overview::rich_text_link(model, ev) == Some(1) {
-                            model.overview_chart_mode = (model.overview_chart_mode + 1) % 4;
-                            model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
-                            Change::View
+                            OverviewField::ChartMode.set(model, (model.overview_chart_mode + 1) % 4)
                         } else {
                             Change::Unchanged
                         }
@@ -2448,13 +2523,7 @@ impl App for ShowcaseApp {
                             SHOWCASE_SMALL_FONT.line_height(),
                         );
                         let idx = chart_index_from_x(plot, model.chart_a.len(), ev.local.x);
-                        if idx != model.chart_cursor {
-                            model.chart_cursor = idx;
-                            model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
-                            Change::View
-                        } else {
-                            Change::Unchanged
-                        }
+                        OverviewField::ChartCursor.set(model, idx)
                     }
                     740 => {
                         model.bidi_focused = false;
@@ -2541,12 +2610,12 @@ impl App for ShowcaseApp {
                     }
                     760 if model.roller.on_pointer(ev.size, ev) => Change::View,
                     240 if model.editor.on_pointer(ev.size, ev) => Change::View,
-                    772 if model.spin_box.on_pointer(ev.size, ev) => Change::View,
-                    773 if model.ipv4_input.on_pointer(ev.size, ev) => Change::View,
+                    772 => EditorField::Spin.edit(model, |s| s.on_pointer(ev.size, ev)),
+                    773 => EditorField::Ipv4.edit(model, |s| s.on_pointer(ev.size, ev)),
                     775 if model.date_picker.on_pointer(ev.size, ev) => Change::View,
                     776 if model.time_picker.on_pointer(ev.size, ev) => Change::View,
-                    777 if model.weekday_repeat.on_pointer(ev.size, ev) => Change::View,
-                    779 if model.range_slider.on_pointer(ev.size, ev) => Change::View,
+                    777 => EditorField::Weekdays.edit(model, |s| s.on_pointer(ev.size, ev)),
+                    779 => EditorField::Range.edit(model, |s| s.on_pointer(ev.size, ev)),
                     941 | 942 => {
                         let ch = model.bottom_sheet.handle_pointer(ev, now);
                         if model.bottom_sheet.open {
@@ -2775,11 +2844,8 @@ impl App for ShowcaseApp {
                                 model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
                                 Change::View
                             }
-                            121 if ev.kind == ActionKind::Activate => {
-                                model.overview_chart_mode = (model.overview_chart_mode + 1) % 4;
-                                model.sample_rev = model.sample_rev.wrapping_add(1).max(1);
-                                Change::View
-                            }
+                            121 if ev.kind == ActionKind::Activate => OverviewField::ChartMode
+                                .set(model, (model.overview_chart_mode + 1) % 4),
                             _ => Change::Unchanged,
                         },
                         ShowcaseTab::Themes => match ev.key.0 {
@@ -2808,12 +2874,33 @@ impl App for ShowcaseApp {
                                 Change::View
                             }
                             262 => {
-                                model.theme_stage_hits = model.theme_stage_hits.wrapping_add(1);
-                                Change::View
+                                let change = ThemeField::StageHits
+                                    .set(model, model.theme_stage_hits.wrapping_add(1));
+                                if model.is_mono_profile()
+                                    || matches!(
+                                        model.theme_style,
+                                        DemoTheme::Liuli | DemoTheme::Md1
+                                    )
+                                {
+                                    change
+                                } else {
+                                    Change::Unchanged
+                                }
                             }
                             263 => {
-                                model.theme_stage_checked = !model.theme_stage_checked;
-                                Change::View
+                                let change =
+                                    ThemeField::StageChecked.set(model, !model.theme_stage_checked);
+                                if model.is_mono_profile() {
+                                    // The Mono button switches its entire visual variant.
+                                    Change::View
+                                } else if matches!(
+                                    model.theme_style,
+                                    DemoTheme::Liuli | DemoTheme::Md1 | DemoTheme::Md3
+                                ) {
+                                    change
+                                } else {
+                                    Change::Unchanged
+                                }
                             }
                             282..=285 => {
                                 model.display_profile =
@@ -2829,9 +2916,10 @@ impl App for ShowcaseApp {
                         },
                         ShowcaseTab::Controls => match (ev.key.0, ev.kind) {
                             (304..=309, ActionKind::Activate) => {
-                                model.last_button = Some((ev.key.0 - 304) as usize);
-                                model.button_hits = model.button_hits.wrapping_add(1);
-                                Change::View
+                                let hits = model.button_hits.wrapping_add(1);
+                                ButtonField::LastButton
+                                    .set(model, Some((ev.key.0 - 304) as usize))
+                                    .merge(ButtonField::Hits.set(model, hits))
                             }
                             (312, ActionKind::Activate) => {
                                 model.icon_idx = (model.icon_idx + 1) % i18n::DEMO_ICONS.len();
@@ -2841,13 +2929,9 @@ impl App for ShowcaseApp {
                                 model.open_modal(ModalKind::Confirm, now);
                                 Change::View
                             }
-                            (710 | 712 | 713, ActionKind::SetValue(v)) => {
-                                model.set_level(v);
-                                Change::View
-                            }
+                            (710 | 712 | 713, ActionKind::SetValue(v)) => model.set_level(v),
                             (710 | 712 | 713, ActionKind::Adjust(d)) => {
-                                model.set_level(model.level.saturating_add(d.saturating_mul(5)));
-                                Change::View
+                                model.set_level(model.level.saturating_add(d.saturating_mul(5)))
                             }
                             (326..=328, ActionKind::Activate) => {
                                 model.choice_key = ev.key;
@@ -2863,8 +2947,7 @@ impl App for ShowcaseApp {
                                 Change::View
                             }
                             (332 | 333, ActionKind::Activate) => {
-                                model.radio_idx = u8::from(ev.key.0 == 333);
-                                Change::View
+                                ButtonField::Radio.set(model, u8::from(ev.key.0 == 333))
                             }
                             _ => Change::Unchanged,
                         },
@@ -2938,14 +3021,26 @@ impl App for ShowcaseApp {
                                     );
                                     match res {
                                         MenuOutcome::Action(liuli_menu_demo::Setting::Level(v)) => {
-                                            model.set_level(i16::from(v));
-                                            Change::View
+                                            let changed = model.set_level(i16::from(v));
+                                            if changed == Change::Unchanged
+                                                || liuli_menu_demo::level_changes_only_header(
+                                                    &model.menu.state,
+                                                )
+                                            {
+                                                changed
+                                            } else {
+                                                Change::View
+                                            }
                                         }
                                         MenuOutcome::Action(liuli_menu_demo::Setting::Invert(
                                             inv,
                                         )) => {
-                                            model.menu_inverse = inv;
-                                            Change::View
+                                            if model.menu_inverse == inv {
+                                                Change::Unchanged
+                                            } else {
+                                                model.menu_inverse = inv;
+                                                Change::View
+                                            }
                                         }
                                         MenuOutcome::Navigated => Change::View,
                                         _ => Change::Unchanged,
@@ -2967,14 +3062,10 @@ impl App for ShowcaseApp {
                                     Change::Unchanged
                                 }
                                 ViewSub::TableFlex => {
-                                    if let Some(row) = data_table_row_action(
-                                        560,
-                                        i18n::TABLE_COLS_ZH.len(),
-                                        i18n::TABLE_ROWS_ZH.len(),
-                                        ev,
-                                    ) {
-                                        model.selected_row = Some(row);
-                                        return Change::View;
+                                    if let Some(row) =
+                                        views::TABLE.row_action(i18n::TABLE_ROWS_ZH.len(), ev)
+                                    {
+                                        return ViewsField::SelectedRow.set(model, Some(row));
                                     }
                                     if banner_action_triggered(592, ev) {
                                         model.set_wizard_step(model.wizard_step + 1);
@@ -3194,56 +3285,34 @@ impl App for ShowcaseApp {
                                     }
                                 }
                                 InputSub::Structured => match ev.key.0 {
-                                    772 if model.spin_box.on_action(ev) => Change::View,
-                                    773 if model.ipv4_input.on_action(ev) => Change::View,
+                                    772 => EditorField::Spin.edit(model, |s| s.on_action(ev)),
+                                    773 => EditorField::Ipv4.edit(model, |s| s.on_action(ev)),
                                     775 if model.date_picker.on_action(ev) => Change::View,
                                     776 if model.time_picker.on_action(ev) => Change::View,
-                                    777 if model.weekday_repeat.on_action(ev) => Change::View,
-                                    779 if model.range_slider.on_action(ev) => Change::View,
-                                    780 => match ev.kind {
-                                        ActionKind::SetValue(next) => {
-                                            let next = next.clamp(2700, 6500);
-                                            if next != model.kelvin {
-                                                model.kelvin = next;
-                                                Change::View
-                                            } else {
-                                                Change::Unchanged
+                                    777 => EditorField::Weekdays.edit(model, |s| s.on_action(ev)),
+                                    779 => EditorField::Range.edit(model, |s| s.on_action(ev)),
+                                    780 => {
+                                        let delta = match ev.kind {
+                                            ActionKind::SetValue(next) => {
+                                                return EditorField::Kelvin
+                                                    .set(model, next.clamp(2700, 6500));
                                             }
-                                        }
-                                        ActionKind::Adjust(d) => {
-                                            let next = (model.kelvin + d.saturating_mul(100))
-                                                .clamp(2700, 6500);
-                                            if next != model.kelvin {
-                                                model.kelvin = next;
-                                                Change::View
-                                            } else {
-                                                Change::Unchanged
-                                            }
-                                        }
-                                        ActionKind::SwipeLeft | ActionKind::SwipeRight => {
-                                            let delta = if ev.kind == ActionKind::SwipeLeft {
-                                                -200
-                                            } else {
-                                                200
-                                            };
-                                            let next = (model.kelvin + delta).clamp(2700, 6500);
-                                            if next != model.kelvin {
-                                                model.kelvin = next;
-                                                Change::View
-                                            } else {
-                                                Change::Unchanged
-                                            }
-                                        }
-                                        _ => Change::Unchanged,
-                                    },
+                                            ActionKind::Adjust(d) => d.saturating_mul(100),
+                                            ActionKind::SwipeLeft => -200,
+                                            ActionKind::SwipeRight => 200,
+                                            _ => return Change::Unchanged,
+                                        };
+                                        let next =
+                                            model.kelvin.saturating_add(delta).clamp(2700, 6500);
+                                        EditorField::Kelvin.set(model, next)
+                                    }
                                     _ => Change::Unchanged,
                                 },
                             }
                         }
                         ShowcaseTab::Graphics => match ev.key.0 {
                             734 => {
-                                model.gfx_angle = model.gfx_angle.wrapping_add(16);
-                                Change::View
+                                GraphicsField::Angle.set(model, model.gfx_angle.wrapping_add(16))
                             }
                             735 => {
                                 model.gfx_glass = !model.gfx_glass;
@@ -3274,19 +3343,15 @@ impl App for ShowcaseApp {
                                 model.apply_motion_settings(now);
                                 Change::View
                             }
-                            615 => {
-                                model.page_anim_idx =
-                                    (model.page_anim_idx + 1) % i18n::PAGE_TRANS_NAMES.len();
-                                Change::View
-                            }
+                            615 => GraphicsField::PageMotion.set(
+                                model,
+                                (model.page_anim_idx + 1) % i18n::PAGE_TRANS_NAMES.len(),
+                            ),
                             604 => {
                                 model.local_slow = !model.local_slow;
                                 Change::View
                             }
-                            605 | 606 => {
-                                model.indicator_on = !model.indicator_on;
-                                Change::View
-                            }
+                            605 | 606 => GraphicsField::Indicator.set(model, !model.indicator_on),
                             471 | 472 | 473 => {
                                 let len = TransitionKind::ALL.len();
                                 if ev.key.0 == 471 {
@@ -3357,9 +3422,11 @@ impl App for ShowcaseApp {
                 model.last_sample_ms = now;
                 model.last_spinner_ms = now;
                 dirty = true;
+            } else if spinner_due && !dirty {
+                model.now = now;
+                return OverviewField::Spinner.set(model, now);
             } else if spinner_due {
                 model.last_spinner_ms = now;
-                dirty = true;
             }
         }
         model.sync_modal_state();
@@ -3369,76 +3436,6 @@ impl App for ShowcaseApp {
         } else {
             Change::Unchanged
         }
-    }
-
-    fn view(model: &Self::Model) -> impl Scene {
-        let theme = model.theme();
-        let root_props = NodeProps::new()
-            .width(Length::Fill(1))
-            .height(Length::Fill(1))
-            .padding(EdgeInsets::all(model.pad()))
-            .bg(theme.background)
-            .monochrome(theme.is_monochrome());
-
-        layout(Key(1), root_props, move |ui| {
-            ui.column(
-                Key(2),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1))
-                    .gap(6),
-                |col| {
-                    let pages = page_declarations(model);
-                    let tabs = Tabs::new(&pages, model.tab)?;
-                    build_topbar(&tabs, model, theme, col)?;
-                    let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
-                    col.stack(Key(49), fill, |vp| {
-                        tabs.panel(vp, Key(50), fill.gap(6), model, theme)?;
-                        model.transition.frame().apply(vp, Key(50))
-                    })?;
-                    if model.show_status_bar() {
-                        build_status_bar(model, theme, col)?;
-                    }
-                    Ok(())
-                },
-            )?;
-
-            if ui.optional(model.toast_until.is_some() || model.toast_presence.is_mounted()) {
-                ui.overlay(
-                    Key(52),
-                    OverlayPolicy::Modeless,
-                    NodeProps::new()
-                        .width(Length::Fill(1))
-                        .height(Length::Fill(1))
-                        .stack_align(StackAlign::BottomCenter)
-                        .padding(EdgeInsets::all(10)),
-                    |ov| {
-                        liuli_widgets::toast(
-                            ov,
-                            Key(51),
-                            TextRef::Static(i18n::copy(model.locale).toast_reset),
-                            theme,
-                        )?;
-                        model.toast_presence.apply_toast(ov, Key(51))
-                    },
-                )?;
-            }
-
-            let c = i18n::copy(model.locale);
-            match ui.variant_with(model.rendered_modal(), 5, ModalKind::from_idx) {
-                ModalKind::None => ui.set_edge_pan(Key(1), EdgeMask::LEFT, 7),
-                ModalKind::ThemePicker => build_theme_picker_modal(model, theme, ui),
-                ModalKind::Confirm => liuli_widgets::dialog_with_presence(
-                    ui,
-                    DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]),
-                    DialogSpec::confirm(c.confirm_yes, c.confirm_no),
-                    &model.modal_presence,
-                    theme,
-                ),
-                ModalKind::BottomSheet => build_bottom_sheet_modal(model, theme, ui),
-                ModalKind::NavDrawer => build_nav_drawer_modal(model, theme, ui),
-            }
-        })
     }
 
     fn paint_model(
@@ -3457,4 +3454,76 @@ impl App for ShowcaseApp {
             ShowcaseTab::Themes => Ok(()),
         }
     }
+}
+
+fn showcase_view(model: &ShowcaseView<'_, '_>) -> impl Scene {
+    #[cfg(all(test, feature = "desktop"))]
+    crate::output_tests::count_build();
+    let theme = model.theme();
+    let root_props = Props::new()
+        .width(Length::Fill(1))
+        .height(Length::Fill(1))
+        .padding(EdgeInsets::all(model.pad()))
+        .bg(theme.background)
+        .monochrome(theme.is_monochrome());
+
+    layout(Key(1), root_props, move |ui| {
+        ui.column(
+            Key(2),
+            Props::new()
+                .width(Length::Fill(1))
+                .height(Length::Fill(1))
+                .gap(6),
+            |col| {
+                let pages = page_declarations(model);
+                let tabs = Tabs::new(&pages, model.tab)?;
+                build_topbar(&tabs, model, theme, col)?;
+                let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
+                col.stack(Key(49), fill, |vp| {
+                    tabs.panel(vp, Key(50), fill.gap(6), model, theme)?;
+                    model.transition.frame().apply(vp, Key(50))
+                })?;
+                if model.show_status_bar() {
+                    build_status_bar(model, theme, col)?;
+                }
+                Ok(())
+            },
+        )?;
+
+        if ui.optional(model.toast_until.is_some() || model.toast_presence.is_mounted()) {
+            ui.overlay(
+                Key(52),
+                OverlayPolicy::Modeless,
+                NodeProps::new()
+                    .width(Length::Fill(1))
+                    .height(Length::Fill(1))
+                    .stack_align(StackAlign::BottomCenter)
+                    .padding(EdgeInsets::all(10)),
+                |ov| {
+                    liuli_widgets::toast(
+                        ov,
+                        Key(51),
+                        TextRef::Static(i18n::copy(model.locale).toast_reset),
+                        theme,
+                    )?;
+                    model.toast_presence.apply_toast(ov, Key(51))
+                },
+            )?;
+        }
+
+        let c = i18n::copy(model.locale);
+        match ui.variant_with(model.rendered_modal(), 5, ModalKind::from_idx) {
+            ModalKind::None => ui.set_edge_pan(Key(1), EdgeMask::LEFT, 7),
+            ModalKind::ThemePicker => build_theme_picker_modal(model, theme, ui),
+            ModalKind::Confirm => liuli_widgets::dialog_with_presence(
+                ui,
+                DialogKeys::new([Key(930), Key(931), Key(932), Key(933)]),
+                DialogSpec::confirm(c.confirm_yes, c.confirm_no),
+                &model.modal_presence,
+                theme,
+            ),
+            ModalKind::BottomSheet => build_bottom_sheet_modal(model, theme, ui),
+            ModalKind::NavDrawer => build_nav_drawer_modal(model, theme, ui),
+        }
+    })
 }

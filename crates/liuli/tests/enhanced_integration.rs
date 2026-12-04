@@ -12,8 +12,8 @@ use liuli::enhanced::ShapingFont;
 use liuli::prelude::*;
 use liuli::render::DisplaySink;
 
-const ARABIC_TTF: &[u8] = include_bytes!("../../enhanced/tests/fonts/Arabic.ttf");
-const DEVANAGARI_TTF: &[u8] = include_bytes!("../../enhanced/tests/fonts/Devanagari.ttf");
+const ARABIC_TTF: &[u8] = include_bytes!("fonts/Arabic.ttf");
+const DEVANAGARI_TTF: &[u8] = include_bytes!("fonts/Devanagari.ttf");
 
 struct FrameSink {
     w: usize,
@@ -53,6 +53,7 @@ struct ShapedWidgetApp;
 
 impl App for ShapedWidgetApp {
     type Model = ();
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -69,17 +70,16 @@ impl App for ShapedWidgetApp {
         let fg = Rgb565::new(31, 63, 31);
         layout(
             Key(1),
-            NodeProps::new()
+            Props::new()
                 .width(Length::Fill(1))
                 .height(Length::Fill(1))
                 .padding(EdgeInsets::all(8))
-                .gap(8)
                 .bg(root_bg)
                 .dir(LayoutDir::Rtl),
             move |root| {
                 root.label(
                     Key(10),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Fill(1))
                         .height(Length::Content)
                         .max_lines(2)
@@ -92,7 +92,8 @@ impl App for ShapedWidgetApp {
                 )?;
                 root.button(
                     Key(11),
-                    NodeProps::new()
+                    Props::new()
+                        .input(InputSpec::READ_ONLY)
                         .width(Length::Fill(1))
                         .height(Length::Px(36))
                         .bg(btn_bg)
@@ -209,14 +210,13 @@ struct DragCancelApp;
 
 impl App for DragCancelApp {
     type Model = DragModel;
+    type ViewState = ();
     type Msg = DragMsg;
 
     fn view(_: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1)),
+            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
             |root| {
                 root.custom(
                     Key(10),
@@ -282,10 +282,7 @@ fn pointer_detach_cancels_drags_and_transforms_and_ignores_other_contacts() {
     let mut engine = Engine::<DragCancelApp>::new_in_place_with_profile(
         &mut storage,
         DragModel::default(),
-        FontSet::single(
-            Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
-                .unwrap(),
-        ),
+        FontSet::single(Lf4Font::from_bytes(include_bytes!("assets/body16.lf4")).unwrap()),
         Rect::new(0, 0, 200, 120),
         InstantMs(0),
         InputProfile::ENCODER,
@@ -326,14 +323,16 @@ fn retrying_device_detach_or_focus_loss_publishes_failed_gesture_cancel_view_onc
     }
     impl App for PairApp {
         type Model = PairModel;
+        type ViewState = ();
         type Msg = ();
         fn view(model: &PairModel) -> impl Scene {
-            layout(Key(1), NodeProps::new(), move |ui| {
+            layout(Key(1), Props::new(), move |ui| {
                 if model.cancels != 0 && model.fail_once.replace(false) {
                     return Err(BuildError::Commands);
                 }
-                ui.button(
+                ui.leaf(
                     Key(2),
+                    NodeKind::Button,
                     NodeProps::new()
                         .size(Length::Px(70), Length::Px(40))
                         .value(model.cancels),
@@ -362,10 +361,7 @@ fn retrying_device_detach_or_focus_loss_publishes_failed_gesture_cancel_view_onc
                 cancels: 0,
                 fail_once: true.into(),
             },
-            FontSet::single(
-                Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
-                    .unwrap(),
-            ),
+            FontSet::single(Lf4Font::from_bytes(include_bytes!("assets/body16.lf4")).unwrap()),
             Rect::new(0, 0, 100, 80),
             InstantMs(0),
             InputProfile::HYBRID,
@@ -427,10 +423,7 @@ fn multitouch_takeover_sends_pointer_cancel_to_active_custom_drag() {
     let mut engine = Engine::<DragCancelApp>::new_in_place_with_profile(
         &mut storage,
         DragModel::default(),
-        FontSet::single(
-            Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
-                .unwrap(),
-        ),
+        FontSet::single(Lf4Font::from_bytes(include_bytes!("assets/body16.lf4")).unwrap()),
         Rect::new(0, 0, 200, 120),
         InstantMs(0),
         InputProfile::TOUCH_ONLY,
@@ -526,6 +519,7 @@ fn multitouch_second_finger_cancel_emits_unpress_damage() {
     struct PairBtnApp;
     impl App for PairBtnApp {
         type Model = M;
+        type ViewState = ();
         type Msg = Msg;
         fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
             None
@@ -539,19 +533,15 @@ fn multitouch_second_finger_cancel_emits_unpress_damage() {
         fn view(_: &Self::Model) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1)),
+                Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
                 |root| {
                     root.column(
                         Key(10),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Fill(1)),
+                        Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
                         |c| {
                             c.button(
                                 Key(11),
-                                NodeProps::new()
+                                Props::new()
                                     .width(Length::Px(80))
                                     .height(Length::Px(32))
                                     .input(InputSpec::TRIGGER)
@@ -616,6 +606,7 @@ fn rtl_container_aligns_shaped_labels_to_the_same_edge_for_mixed_paragraphs() {
     struct Labels;
     impl App for Labels {
         type Model = ();
+        type ViewState = ();
         type Msg = ();
         fn on_action(_: &(), _: UiAction) -> Option<()> {
             None
@@ -626,20 +617,16 @@ fn rtl_container_aligns_shaped_labels_to_the_same_edge_for_mixed_paragraphs() {
         fn view(_: &()) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
-                    .dir(LayoutDir::Rtl)
-                    .bg(Rgb565::new(0, 0, 0)),
+                Props::new().dir(LayoutDir::Rtl).bg(Rgb565::new(0, 0, 0)),
                 |root| {
                     root.column(
                         Key(4),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Fill(1)),
+                        Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
                         |column| {
                             for (key, align) in [(2, TextAlign::Start), (3, TextAlign::End)] {
                                 column.label(
                                     Key(key),
-                                    NodeProps::new()
+                                    Props::new()
                                         .width(Length::Px(120))
                                         .height(Length::Content)
                                         .max_lines(2)
@@ -702,6 +689,7 @@ fn fitted_rtl_label_keeps_the_glyphs_at_their_aligned_positions() {
     struct Label;
     impl App for Label {
         type Model = (bool, FontId);
+        type ViewState = ();
         type Msg = ();
         fn on_action(_: &Self::Model, _: UiAction) -> Option<()> {
             None
@@ -710,24 +698,20 @@ fn fitted_rtl_label_keeps_the_glyphs_at_their_aligned_positions() {
             Change::Unchanged
         }
         fn view(&(fit, font): &Self::Model) -> impl Scene {
-            layout(
-                Key(1),
-                NodeProps::new().bg(Rgb565::new(0, 0, 0)),
-                move |root| {
-                    root.label(
-                        Key(2),
-                        NodeProps::new()
-                            .width(Length::Fill(1))
-                            .height(Length::Px(50))
-                            .font(font)
-                            .fit_font(fit)
-                            .max_lines(1)
-                            .text_align(TextAlign::Start)
-                            .fg(Rgb565::new(31, 63, 31))
-                            .text(TextRef::Static("مرحبا")),
-                    )
-                },
-            )
+            layout(Key(1), Props::new().bg(Rgb565::new(0, 0, 0)), move |root| {
+                root.label(
+                    Key(2),
+                    Props::new()
+                        .width(Length::Fill(1))
+                        .height(Length::Px(50))
+                        .font(font)
+                        .fit_font(fit)
+                        .max_lines(1)
+                        .text_align(TextAlign::Start)
+                        .fg(Rgb565::new(31, 63, 31))
+                        .text(TextRef::Static("مرحبا")),
+                )
+            })
         }
     }
     let render = |fit, font, width: usize| {

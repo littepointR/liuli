@@ -1,6 +1,9 @@
 use crate::capacity::{MAX_NODES, MAX_TEXT_BYTES};
 use crate::geometry::{Rect, Size};
-use crate::view::{Key, NodeKind, SlotLink, SparklinePool, StoredProps, TextAlign, TextRef};
+use crate::view::{
+    Key, MountedProps, NodeKind, NumericRange, SlotLink, SparklinePool, StoredProps, TextAlign,
+    TextRef,
+};
 
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
 pub struct NodeId {
@@ -204,7 +207,7 @@ pub struct RetainedNode {
     pub generation: u32,
     pub key: Key,
     pub kind: NodeKind,
-    pub props: StoredProps,
+    pub props: MountedProps,
     pub parent: SlotLink,
     pub first_child: SlotLink,
     pub last_child: SlotLink,
@@ -310,7 +313,7 @@ impl RetainedNode {
         generation: 0,
         key: Key(0),
         kind: NodeKind::Label,
-        props: StoredProps::ZERO,
+        props: MountedProps::ZERO,
         parent: SlotLink::NONE,
         first_child: SlotLink::NONE,
         last_child: SlotLink::NONE,
@@ -338,7 +341,7 @@ impl RetainedNode {
         self.generation = generation;
         self.key = Key(0);
         self.kind = NodeKind::Label;
-        self.props = StoredProps::ZERO;
+        self.props = MountedProps::ZERO;
         self.parent = SlotLink::NONE;
         self.first_child = SlotLink::NONE;
         self.last_child = SlotLink::NONE;
@@ -370,11 +373,54 @@ impl RetainedNode {
             && !self.layout_rect.is_empty()
     }
 
-    pub fn motion_target(&self, focused: bool) -> i32 {
-        self.state_channel_target(focused, self.motion.state())
+    #[doc(hidden)]
+    pub fn has_style_target(&self, target: i32) -> bool {
+        self.style_target == 1 + target as u16
     }
 
+    pub fn has_value_motion(&self) -> bool {
+        self.motion.state() == crate::view::MotionState::Value
+            && self.props.state_motion_mask().is_empty()
+    }
+
+    fn direct_value_target(&self, bounds: impl FnOnce() -> NumericRange) -> Option<u16> {
+        (crate::capacity::MAX_ANIMATIONS != 0 && self.has_value_motion())
+            .then(|| 1 + self.motion_target_with_bounds(false, bounds) as u16)
+    }
+
+    #[doc(hidden)]
+    #[cfg(not(liuli_page_ranges))]
+    pub fn accept_direct_value(&mut self) {
+        if let Some(target) = self.direct_value_target(|| self.props.numeric_range()) {
+            self.style_target = target;
+        }
+    }
+
+    #[cfg(not(liuli_page_ranges))]
+    pub fn motion_target(&self, focused: bool) -> i32 {
+        self.motion_target_with_bounds(focused, || self.props.numeric_range())
+    }
+
+    #[cfg(not(liuli_page_ranges))]
     pub fn state_channel_target(&self, focused: bool, state: crate::view::MotionState) -> i32 {
+        self.state_channel_target_with_bounds(focused, state, || self.props.numeric_range())
+    }
+
+    #[doc(hidden)]
+    pub fn motion_target_with_bounds(
+        &self,
+        focused: bool,
+        bounds: impl FnOnce() -> NumericRange,
+    ) -> i32 {
+        self.state_channel_target_with_bounds(focused, self.motion.state(), bounds)
+    }
+
+    fn state_channel_target_with_bounds(
+        &self,
+        focused: bool,
+        state: crate::view::MotionState,
+        bounds: impl FnOnce() -> NumericRange,
+    ) -> i32 {
         use crate::view::MotionState::*;
         match state {
             None => 0,
@@ -382,8 +428,9 @@ impl RetainedNode {
             Pressed => i32::from(self.pressed) * 1000,
             Focused => i32::from(focused) * 1000,
             Value => {
-                let lo = i32::from(self.props.min);
-                let range = i32::from(self.props.max) - lo;
+                let bounds = bounds();
+                let lo = i32::from(bounds.min);
+                let range = i32::from(bounds.max) - lo;
                 if range <= 0 {
                     0
                 } else {
@@ -399,6 +446,7 @@ impl RetainedNode {
         state: crate::view::MotionState,
         focused: bool,
         anims: &crate::time::AnimPool,
+        bounds: impl FnOnce() -> NumericRange,
     ) -> i32 {
         use crate::time::{ANIM_SCALE, AnimProp};
         #[cfg(feature = "interactions")]
@@ -420,7 +468,7 @@ impl RetainedNode {
         {
             return v.clamp(0, ANIM_SCALE);
         }
-        self.state_channel_target(focused, state)
+        self.state_channel_target_with_bounds(focused, state, bounds)
     }
 
     /// Resolve raw animation progress for `state` without clamping `0..=1000`
@@ -430,6 +478,7 @@ impl RetainedNode {
         state: crate::view::MotionState,
         focused: bool,
         anims: &crate::time::AnimPool,
+        bounds: impl FnOnce() -> NumericRange,
     ) -> i32 {
         use crate::time::AnimProp;
         #[cfg(feature = "interactions")]
@@ -451,7 +500,7 @@ impl RetainedNode {
         {
             return v;
         }
-        self.state_channel_target(focused, state)
+        self.state_channel_target_with_bounds(focused, state, bounds)
     }
 
     pub(crate) fn reset_style_target(&mut self) {
@@ -679,6 +728,8 @@ impl Default for ScenePools {
 }
 
 pub struct RetainedTree {
+    #[cfg(liuli_page_ranges)]
+    pub(crate) fixed_page: Option<&'static dyn crate::view::FixedPageInfo>,
     pub pools: ScenePools,
     pub(crate) text_geometry: TextGeometry,
     pub nodes: [RetainedNode; MAX_NODES],
@@ -714,6 +765,94 @@ impl core::ops::DerefMut for RetainedTree {
 }
 
 impl RetainedTree {
+    /// Numeric bounds of an occupied slot, resolved against this tree's page.
+    #[inline]
+    pub fn numeric_range(&self, slot: usize) -> NumericRange {
+        self.candidate_range(slot, &self.nodes[slot].props)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn candidate_range(&self, _slot: usize, _candidate: &MountedProps) -> NumericRange {
+        #[cfg(liuli_page_ranges)]
+        {
+            let node = &self.nodes[_slot];
+            if !node.occupied {
+                return NumericRange::ZERO;
+            }
+            if node.kind.allows_numeric_bounds()
+                && let Some(page) = self.fixed_page
+            {
+                return page.numeric_range(node.key, _slot);
+            }
+            NumericRange::DEFAULT
+        }
+        #[cfg(not(liuli_page_ranges))]
+        {
+            _candidate.numeric_range()
+        }
+    }
+
+    /// Keep a captured value as the baseline for the next animated transition.
+    #[doc(hidden)]
+    pub fn accept_direct_value(&mut self, slot: usize) {
+        let node = &self.nodes[slot];
+        if let Some(target) = node.direct_value_target(|| self.numeric_range(slot)) {
+            self.nodes[slot].style_target = target;
+        }
+    }
+
+    /// Validate a candidate against this node's actual numeric bounds.
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn apply_candidate_fields(
+        &self,
+        slot: usize,
+        candidate: &mut MountedProps,
+        fields: crate::output::LeafFields,
+    ) -> Result<(), crate::capacity::BuildError> {
+        let kind = self.nodes[slot].kind;
+        let range = fields.bounds_for_update(kind, || self.candidate_range(slot, candidate));
+        fields.apply_with_range(kind, candidate, range)
+    }
+
+    #[cfg(feature = "output-routing")]
+    #[doc(hidden)]
+    pub fn apply_fields(
+        &mut self,
+        slot: usize,
+        fields: crate::output::LeafFields,
+    ) -> Result<(), crate::capacity::BuildError> {
+        let kind = self.nodes[slot].kind;
+        let range = fields.bounds_for_update(kind, || self.numeric_range(slot));
+        fields.apply_with_range(kind, &mut self.nodes[slot].props, range)
+    }
+
+    /// Supply a standalone value only at custom drawing and layout boundaries.
+    #[inline]
+    pub fn with_props<T>(&self, slot: usize, visit: impl FnOnce(&StoredProps) -> T) -> T {
+        self.with_candidate_props(slot, &self.nodes[slot].props, visit)
+    }
+    #[inline]
+    pub(crate) fn with_candidate_props<T>(
+        &self,
+        _slot: usize,
+        candidate: &MountedProps,
+        visit: impl FnOnce(&StoredProps) -> T,
+    ) -> T {
+        #[cfg(liuli_page_ranges)]
+        {
+            if !self.nodes[_slot].occupied {
+                return visit(&StoredProps::ZERO);
+            }
+            visit(&candidate.snapshot(self.numeric_range(_slot)))
+        }
+        #[cfg(not(liuli_page_ranges))]
+        {
+            visit(candidate)
+        }
+    }
+
     #[inline]
     pub fn child_effective_z(&self, parent_kind: NodeKind, slot: usize) -> i16 {
         #[cfg(feature = "overlays")]
@@ -994,6 +1133,7 @@ impl RetainedTree {
             return;
         }
         use crate::focus::CaptureKind;
+        #[cfg(any(feature = "interactions", feature = "widget-behaviors"))]
         use crate::time::AnimProp;
         use crate::view::MotionState;
         let mut mask = self.motion_nodes;
@@ -1016,14 +1156,11 @@ impl RetainedTree {
             let has_custom_channels = false;
 
             if n.motion.state() != MotionState::None && !has_custom_channels {
-                let target = n.motion_target(focused == Some(i as u16));
+                let target = n
+                    .motion_target_with_bounds(focused == Some(i as u16), || self.numeric_range(i));
                 // Once a drag wins, the slider must track the finger and losing buttons must release immediately.
                 let direct = match (capture, n.motion.state()) {
-                    (CaptureKind::Slider { id }, MotionState::Value) => id == n.id(i as u16),
-                    #[cfg(feature = "interactions")]
-                    (CaptureKind::CustomPointer { id, .. }, MotionState::Value) => {
-                        id == n.id(i as u16)
-                    }
+                    (_, MotionState::Value) => capture.direct_value_owner() == Some(n.id(i as u16)),
                     (CaptureKind::Scrolling { scroll, .. }, MotionState::Pressed) => {
                         self.is_visual_descendant_of(i as u16, scroll.slot())
                     }
@@ -1033,26 +1170,7 @@ impl RetainedTree {
                     }
                     _ => false,
                 };
-                let damage = self.projected_style_bounds(i);
-                let instant = n.kind == NodeKind::Tab
-                    && self.part_styles.get(i).indicator_transition
-                        == crate::part_style::IndicatorMotion::Instant;
-                if n.motion_ms == 0 || n.style_target == 0 || direct || instant {
-                    anims.clear_property(n.key, AnimProp::Style);
-                } else if i32::from(n.style_target) - 1 != target {
-                    anims.start_with_curve(
-                        n.key,
-                        AnimProp::Style,
-                        i32::from(n.style_target) - 1,
-                        target,
-                        now,
-                        n.motion_ms.into(),
-                        damage,
-                        n.props.anim_easing(),
-                        n.motion.curve(&self.curves),
-                    );
-                }
-                anims.update_rect(n.key, AnimProp::Style, damage);
+                self.sync_leaf_target(i, n, target, direct, now, anims);
             }
             #[cfg(feature = "interactions")]
             {
@@ -1061,17 +1179,7 @@ impl RetainedTree {
                     use crate::view::StateMotionMask;
                     let focused_i = focused == Some(i as u16);
                     let damage = self.projected_style_bounds(i);
-                    let slider_direct = matches!(capture, CaptureKind::Slider { id } if id == n.id(i as u16))
-                        || {
-                            #[cfg(feature = "interactions")]
-                            {
-                                matches!(capture, CaptureKind::CustomPointer { id, .. } if id == n.id(i as u16))
-                            }
-                            #[cfg(not(feature = "interactions"))]
-                            {
-                                false
-                            }
-                        };
+                    let slider_direct = capture.direct_value_owner() == Some(n.id(i as u16));
                     let scroll_direct = matches!(capture, CaptureKind::Scrolling { scroll, .. } if self.is_visual_descendant_of(i as u16, scroll.slot()))
                         || {
                             #[cfg(feature = "interactions")]
@@ -1106,7 +1214,9 @@ impl RetainedTree {
                         if !mask.contains(flag) {
                             continue;
                         }
-                        let target = n.state_channel_target(focused_i, state);
+                        let target = n.state_channel_target_with_bounds(focused_i, state, || {
+                            self.numeric_range(i)
+                        });
                         let direct = state == MotionState::Pressed && scroll_direct;
                         let prev = self.state_bit_target(i, shift);
                         if n.motion_ms == 0 || prev.is_none() || direct {
@@ -1129,7 +1239,11 @@ impl RetainedTree {
                         anims.update_rect(n.key, prop, damage);
                     }
                     if mask.contains(StateMotionMask::VALUE) {
-                        let target = n.state_channel_target(focused_i, MotionState::Value);
+                        let target = n.state_channel_target_with_bounds(
+                            focused_i,
+                            MotionState::Value,
+                            || self.numeric_range(i),
+                        );
                         let prev_raw = self.state_val_targets[i];
                         if n.motion_ms == 0 || prev_raw == 0 || slider_direct {
                             anims.clear_property(n.key, AnimProp::StateValue);
@@ -1153,6 +1267,39 @@ impl RetainedTree {
         }
     }
 
+    #[doc(hidden)]
+    pub fn sync_leaf_target(
+        &self,
+        i: usize,
+        n: &RetainedNode,
+        target: i32,
+        direct: bool,
+        now: crate::time::InstantMs,
+        anims: &mut crate::time::AnimPool,
+    ) {
+        use crate::time::AnimProp;
+        let damage = self.projected_style_bounds(i);
+        let instant = n.kind == NodeKind::Tab
+            && self.part_styles.get(i).indicator_transition
+                == crate::part_style::IndicatorMotion::Instant;
+        if n.motion_ms == 0 || n.style_target == 0 || direct || instant {
+            anims.clear_property(n.key, AnimProp::Style);
+        } else if i32::from(n.style_target) - 1 != target {
+            anims.start_with_curve(
+                n.key,
+                AnimProp::Style,
+                i32::from(n.style_target) - 1,
+                target,
+                now,
+                n.motion_ms.into(),
+                damage,
+                n.props.anim_easing(),
+                n.motion.curve(&self.curves),
+            );
+        }
+        anims.update_rect(n.key, AnimProp::Style, damage);
+    }
+
     pub fn accept_style_targets(&mut self, focused: Option<u16>) {
         let mut mask = self.motion_nodes;
         while let Some(i) = mask.pop_first() {
@@ -1160,7 +1307,8 @@ impl RetainedTree {
                 continue;
             }
             if self.nodes[i].motion.state() != crate::view::MotionState::None {
-                let target = self.nodes[i].motion_target(focused == Some(i as u16));
+                let target = self.nodes[i]
+                    .motion_target_with_bounds(focused == Some(i as u16), || self.numeric_range(i));
                 self.nodes[i].style_target = 1 + target as u16;
             }
             #[cfg(feature = "interactions")]
@@ -1175,15 +1323,22 @@ impl RetainedTree {
                         (StateMotionMask::FOCUSED, MotionState::Focused, 4u8),
                     ] {
                         if mask.contains(flag) {
-                            let target = self.nodes[i].state_channel_target(focused_i, state);
+                            let target = self.nodes[i].state_channel_target_with_bounds(
+                                focused_i,
+                                state,
+                                || self.numeric_range(i),
+                            );
                             self.set_state_bit_target(i, shift, target);
                         } else {
                             self.state_bits[i] &= !(0x03u8 << shift);
                         }
                     }
                     if mask.contains(StateMotionMask::VALUE) {
-                        let target =
-                            self.nodes[i].state_channel_target(focused_i, MotionState::Value);
+                        let target = self.nodes[i].state_channel_target_with_bounds(
+                            focused_i,
+                            MotionState::Value,
+                            || self.numeric_range(i),
+                        );
                         self.state_val_targets[i] = 1 + target as u16;
                     } else {
                         self.state_val_targets[i] = 0;
@@ -1197,6 +1352,8 @@ impl RetainedTree {
     }
 
     pub const ZERO: Self = Self {
+        #[cfg(liuli_page_ranges)]
+        fixed_page: None,
         pools: ScenePools::ZERO,
         text_geometry: TextGeometry::EMPTY,
         nodes: [RetainedNode::EMPTY; MAX_NODES],
@@ -1224,6 +1381,10 @@ impl RetainedTree {
     }
 
     pub fn reset_nodes_preserving_pools(&mut self) {
+        #[cfg(liuli_page_ranges)]
+        {
+            self.fixed_page = None;
+        }
         let mut mask = self.occupied_mask;
         while let Some(idx) = mask.pop_first() {
             let slot = &mut self.nodes[idx];
@@ -1256,6 +1417,16 @@ impl RetainedTree {
     pub fn reset(&mut self) {
         self.reset_pools();
         self.reset_nodes_preserving_pools();
+    }
+
+    /// A reconciled fixed tree normally keeps its preorder slots. Verify the
+    /// hint before falling back to a key search after insertions or reordering.
+    pub fn find_slot_with_hint(&self, key: Key, hint: usize) -> Option<u16> {
+        if self.occupied_mask.get(hint) && self.nodes[hint].key == key {
+            Some(hint as u16)
+        } else {
+            self.find_slot_by_key(key)
+        }
     }
 
     pub fn find_slot_by_key(&self, key: Key) -> Option<u16> {

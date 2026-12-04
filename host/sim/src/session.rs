@@ -232,6 +232,16 @@ pub struct FrameSnapshot {
     pub last_completed_metrics: FrameMetrics,
 }
 
+impl FrameSnapshot {
+    pub fn damage_json(&self) -> String {
+        rects_to_json(&self.damage)
+    }
+
+    pub fn band_rects_json(&self) -> String {
+        rects_to_json(&self.band_rects)
+    }
+}
+
 /// Headless or interactive host for an application, using its own resources and display size.
 pub struct AppSession<'s, 'f, A: App, F: FontProvider + TextMeasurer = FontSet<'f>> {
     engine: Engine<'s, 'f, A, F>,
@@ -943,7 +953,11 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         self.present_and_record(now, true)?;
         Ok(&self.snapshot)
     }
-    fn present_and_record(&mut self, now: InstantMs, verify_ref: bool) -> Result<(), String> {
+    pub(crate) fn present_and_record(
+        &mut self,
+        now: InstantMs,
+        verify_ref: bool,
+    ) -> Result<(), String> {
         let invalidated = self.engine.damage().as_slice().to_vec();
         let cost = liuli::prelude::PresentCost::default();
         let mut band_rects = Vec::new();
@@ -1174,7 +1188,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> AppSession<'s, 'f, A, F> {
         }
     }
 }
-pub(crate) fn rects_to_json(rects: &[Rect]) -> String {
+fn rects_to_json(rects: &[Rect]) -> String {
     let mut out = String::from("[");
     for (i, r) in rects.iter().enumerate() {
         if i > 0 {

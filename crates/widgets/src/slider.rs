@@ -13,8 +13,7 @@ pub fn slider_readout(
     key: Key,
     range: RangeInclusive<i16>,
     step: i16,
-    value: i16,
-    reading: TextRef,
+    reading: impl crate::value::WidgetValue<(i16, TextRef)>,
     fonts: &dyn liuli::core::layout::TextMeasurer,
 ) -> Result<(), BuildError> {
     let (min, max) = range.into_inner();
@@ -22,7 +21,7 @@ pub fn slider_readout(
         return Err(BuildError::InvalidRange);
     }
     let theme = ui.theme();
-    let mut props = theme.slider(value.clamp(min, max));
+    let mut props = theme.slider(min);
     let font = theme.typography.caption;
     let knob_height = props.parts.knob_size().map_or(20, |(_, h)| h.max(2));
     let reading_height = fonts.line_height(font).saturating_add(6);
@@ -36,11 +35,10 @@ pub fn slider_readout(
     props.geometry = Some(&GEOMETRY);
     props.paint_mode = PaintMode::Override;
     props.font = font;
-    props.text = reading;
     props.min = min;
     props.max = max;
     props.step = step;
-    ui.raw().slider(key, props)
+    reading.mount(ui.raw(), key, props)
 }
 
 static GEOMETRY: WidgetGeometry = WidgetGeometry::SURFACE.with_behavior(&WidgetBehavior {

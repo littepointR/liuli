@@ -1,5 +1,16 @@
 use core::fmt::{self, Write};
 
+#[cfg(feature = "output-routing")]
+mod fixed;
+#[cfg(feature = "output-routing")]
+mod fixed_page;
+#[cfg(feature = "output-routing")]
+use fixed::{FixedNode, FixedTree};
+#[cfg(feature = "output-routing")]
+pub(crate) use fixed_page::MountFixedPage;
+#[cfg(feature = "output-routing")]
+pub use fixed_page::{FixedPage, PageDefinition, PageNode};
+
 use crate::capacity::{BuildError, MAX_DEPTH, MAX_NODES, MAX_SPARKLINE_SAMPLES, MAX_SPARKLINES};
 
 pub const BUTTON_ICON_SIZE: u32 = 14;
@@ -8,12 +19,26 @@ pub const BUTTON_ICON_SPAN: u32 = BUTTON_ICON_SIZE + BUTTON_ICON_GAP;
 use crate::geometry::{Rect, Rgb565, Size};
 use crate::input::{InputSpec, PointerCaptureMode, PointerEvent, UiAction};
 use crate::paint::{PaintOverride, PaintState};
+use crate::props::{Button, Column, Label, LeafProps, Props, Root, Slider};
 use crate::time::{Easing, InstantMs};
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum Change {
     Unchanged,
     View,
+    #[cfg(feature = "output-routing")]
+    Sources(u32),
+}
+impl Change {
+    /// Combine ordered changes within one input batch. Structural invalidation dominates.
+    pub fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Unchanged, x) | (x, Self::Unchanged) => x,
+            #[cfg(feature = "output-routing")]
+            (Self::Sources(a), Self::Sources(b)) => Self::Sources(a | b),
+            _ => Self::View,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug, Default)]
@@ -82,11 +107,28 @@ pub struct ScrollUpdate {
 
 pub trait App {
     type Model;
+    /// The complete inputs to a cached layout. Use `()` with an ordinary scene.
+    type ViewState: PartialEq + Clone;
     type Msg;
 
     fn update(model: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change;
-    fn view(model: &Self::Model) -> impl crate::scene::Scene;
+    #[cfg(not(feature = "output-routing"))]
+    fn view(model: &Self::Model) -> impl crate::scene::Scene<Self::ViewState>;
+    #[cfg(feature = "output-routing")]
+    const OUTPUT_VIEW: Option<crate::output::OutputView<Self::Model, Self::ViewState>> = None;
+    #[cfg(feature = "output-routing")]
+    fn view(model: &Self::Model) -> impl crate::scene::Scene<Self::ViewState> {
+        crate::output::declared_view::<Self>(model)
+    }
     fn on_action(model: &Self::Model, event: UiAction) -> Option<Self::Msg>;
+
+    /// Fields read directly by this custom node's model-dependent measurement, layout or
+    /// paint callbacks. Unspecified custom nodes conservatively depend on every field.
+    /// Return zero for a node whose model resources are fixed between structural commits.
+    #[cfg(feature = "output-routing")]
+    fn custom_view_sources(_model: &Self::Model, _key: Key) -> u32 {
+        u32::MAX
+    }
 
     /// Opt in when mounting components that depend on their allocated viewport.
     const ADAPTIVE_LAYOUT: bool = false;
@@ -114,6 +156,11 @@ pub trait App {
     /// inside its mounted node. Geometry, hit testing and retained properties stay fixed.
     fn animation_paints_only(_key: Key) -> bool {
         false
+    }
+
+    /// State affected by advancing this model animation. Routed controls can declare their sources.
+    fn animation_change(_key: Key) -> Change {
+        Change::View
     }
 
     /// End a control's edit session when its logical focus leaves. Called before an input
@@ -177,8 +224,9 @@ pub trait App {
         Ok(())
     }
 
-    /// Paint immutable resources held by the current model. Update the custom node's theme_id
-    /// (or another retained visual property) whenever its resource changes.
+    /// Paint resources held by the model. With an output view, declare their dependencies
+    /// in `custom_view_sources`. Ordinary scenes track resource changes via retained
+    /// properties such as the custom revision.
     fn paint_model(
         _model: &Self::Model,
         key: Key,
@@ -892,6 +940,37 @@ pub enum NodeKind {
     TabPanel = 19,
 }
 
+#[cfg(any(
+    liuli_page_ranges,
+    all(
+        feature = "output-routing",
+        any(
+            liuli_fixed_ranges,
+            all(feature = "scene-planner", not(target_os = "none"))
+        )
+    )
+))]
+impl NodeKind {
+    // Tabs and viewports carry keys, layout values or scroll offsets in these fields.
+    pub(crate) const fn allows_numeric_bounds(self) -> bool {
+        !matches!(
+            self,
+            Self::Tab | Self::TabBar | Self::TabPanel | Self::ScrollX | Self::ScrollY
+        )
+    }
+
+    pub(crate) const fn uses_numeric_bounds(self, explicitly_ranged: bool) -> bool {
+        matches!(
+            self,
+            Self::Slider
+                | Self::ProgressBar
+                | Self::Sparkline
+                | Self::Custom
+                | Self::CustomContainer
+        ) || (explicitly_ranged && self.allows_numeric_bounds())
+    }
+}
+
 impl NodeKind {
     pub(crate) const fn uses_text_slot(self) -> bool {
         matches!(self, Self::Label | Self::Button | Self::Tab)
@@ -1309,8 +1388,50 @@ impl ScrollPolicy {
     }
 }
 
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub struct NodeProps {
+// The field declaration also drives fixed-page literal projection. Each field gets a
+// constant column; the compiler folds uniform values instead of linking N full records.
+#[cfg(feature = "output-routing")]
+macro_rules! literal_column {
+    (min, $range:ident, $slot:ident) => {
+        $range.min
+    };
+    (max, $range:ident, $slot:ident) => {
+        $range.max
+    };
+    (step, $range:ident, $slot:ident) => {
+        $range.step
+    };
+    ($field:ident, $range:ident, $slot:ident) => {
+        const {
+            let mut column = [D::NODES[0].base().$field; N];
+            let mut i = 1;
+            while i < N {
+                column[i] = D::NODES[i].base().$field;
+                i += 1;
+            }
+            column
+        }
+        [$slot]
+    };
+}
+
+macro_rules! node_props {
+    ($( $(#[$attr:meta])* pub $field:ident : $ty:ty, )*) => {
+        #[derive(Copy, Clone, Eq, PartialEq, Debug)]
+        pub struct NodeProps {
+            $( $(#[$attr])* pub $field: $ty, )*
+        }
+
+        #[cfg(feature = "output-routing")]
+        impl NodeProps {
+            fn page_literal<const N: usize, D: PageDefinition<N>>(slot: usize, range: NumericRange) -> Self {
+                Self { $($field: literal_column!($field, range, slot),)* }
+            }
+        }
+    };
+}
+
+node_props! {
     pub geometry: Option<&'static crate::composition::WidgetGeometry>,
     pub scroll: Option<ScrollPolicy>,
     pub style_source: crate::style_source::StyleSource,
@@ -1431,9 +1552,9 @@ impl NodeProps {
             letter_spacing: 0,
             line_spacing: 0,
             value: 0,
-            min: 0,
-            max: 100,
-            step: 1,
+            min: NumericRange::DEFAULT.min,
+            max: NumericRange::DEFAULT.max,
+            step: NumericRange::DEFAULT.step,
             checked: false,
             focusable: false,
             enabled: true,
@@ -1709,6 +1830,16 @@ impl NodeProps {
         self
     }
 
+    /// The raw numeric payload, including the bounds and step of a slider.
+    #[inline]
+    pub const fn numeric_range(&self) -> NumericRange {
+        NumericRange {
+            min: self.min,
+            max: self.max,
+            step: self.step,
+        }
+    }
+
     #[inline]
     pub const fn range(mut self, min: i16, max: i16, step: i16) -> Self {
         self.min = min;
@@ -1925,8 +2056,35 @@ const ALIGN_CROSS_MASK: u8 = 0x07;
 const ALIGN_MONOCHROME_BIT: u8 = 0x08;
 const ALIGN_SEGMENTS_SHIFT: u8 = 4;
 
-#[derive(Copy, Clone, Eq, PartialEq, Debug)]
-pub struct StoredProps {
+// Only standalone fixed-page props carry an independent range representation.
+#[cfg(all(liuli_fixed_ranges, not(liuli_direct_ranges)))]
+type StandaloneRange = u8;
+#[cfg(liuli_direct_ranges)]
+type StandaloneRange = NumericRange;
+
+/// An independently owned property value for drawing or application callbacks.
+pub type StoredProps = PackedProps<{ cfg!(liuli_page_ranges) as usize }>;
+/// Attached nodes read immutable numeric bounds from their page declaration.
+pub type MountedProps = PackedProps<0>;
+
+macro_rules! packed_props {
+    ($( $(#[$meta:meta])* $vis:vis $field:ident: $ty:ty, )*) => {
+        #[derive(Copy, Clone, Eq, PartialEq, Debug)]
+        pub struct PackedProps<const N: usize> {
+            $( $(#[$meta])* $vis $field: $ty, )*
+            #[cfg(liuli_fixed_ranges)]
+            standalone_range: [StandaloneRange; N],
+        }
+        #[cfg(liuli_page_ranges)]
+        impl<const N: usize> PackedProps<N> {
+            #[inline]
+            fn with_standalone_range<const M: usize>(&self, range: [StandaloneRange; M]) -> PackedProps<M> {
+                PackedProps { $( $(#[$meta])* $field: self.$field, )* standalone_range: range }
+            }
+        }
+    };
+}
+packed_props! {
     pub width: PackedLength,
     pub height: PackedLength,
     pub padding: EdgeInsets,
@@ -1953,8 +2111,11 @@ pub struct StoredProps {
     text: TextRef,
     pub max_lines: u8,
     pub value: i16,
+    #[cfg(not(liuli_fixed_ranges))]
     pub min: i16,
+    #[cfg(not(liuli_fixed_ranges))]
     pub max: i16,
+    #[cfg(not(liuli_fixed_ranges))]
     pub step: i16,
     pub icon: IconKind,
     pub series: u8,
@@ -1963,7 +2124,102 @@ pub struct StoredProps {
     pub ext_flags: u16,
 }
 
+/// Numeric bounds and quantization step used by a range-bearing control.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct NumericRange {
+    pub min: i16,
+    pub max: i16,
+    pub step: i16,
+}
+
+impl NumericRange {
+    pub const ZERO: Self = Self {
+        min: 0,
+        max: 0,
+        step: 0,
+    };
+    pub const DEFAULT: Self = Self {
+        min: 0,
+        max: 100,
+        step: 1,
+    };
+
+    pub const fn same(self, other: Self) -> bool {
+        self.min == other.min && self.max == other.max && self.step == other.step
+    }
+
+    #[cfg(all(liuli_fixed_ranges, not(liuli_direct_ranges)))]
+    pub(super) const fn table_index(self) -> Option<u8> {
+        if self.same(Self::DEFAULT) {
+            return Some(0);
+        }
+        let ranges = &crate::capacity::FIXED_SLIDER_RANGES;
+        let mut low = 0;
+        let mut high = ranges.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let r = ranges[mid];
+            if r.same(self) {
+                return Some((mid + 1) as u8);
+            }
+            if r.min < self.min
+                || (r.min == self.min
+                    && (r.max < self.max || (r.max == self.max && r.step < self.step)))
+            {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        None
+    }
+}
+
+#[cfg(liuli_fixed_ranges)]
+impl<const N: usize> PackedProps<N> {
+    #[inline]
+    fn own_range(&self) -> &NumericRange {
+        if self.align_raw == 0 {
+            return &NumericRange::ZERO;
+        }
+        #[cfg(liuli_direct_ranges)]
+        {
+            self.standalone_range
+                .first()
+                .unwrap_or(&NumericRange::DEFAULT)
+        }
+        #[cfg(not(liuli_direct_ranges))]
+        match self.standalone_range.first().copied() {
+            Some(tag @ 1..) => &crate::capacity::FIXED_SLIDER_RANGES[tag as usize - 1],
+            _ => &NumericRange::DEFAULT,
+        }
+    }
+}
+
+#[cfg(liuli_fixed_ranges)]
+impl core::ops::Deref for StoredProps {
+    type Target = NumericRange;
+    fn deref(&self) -> &NumericRange {
+        self.own_range()
+    }
+}
+
 impl StoredProps {
+    pub fn clamped_value(&self, value: i16) -> i16 {
+        value.clamp(self.min, self.max)
+    }
+
+    /// Numeric payload of an independently owned property value.
+    pub fn numeric_range(&self) -> NumericRange {
+        NumericRange {
+            min: self.min,
+            max: self.max,
+            step: self.step,
+        }
+    }
+}
+
+impl<const N: usize> PackedProps<N> {
     /// Viewports reuse the value and line-count payloads, which only leaves consume.
     pub fn scroll_policy(&self) -> Option<ScrollPolicy> {
         (self.max_lines != 0).then_some(ScrollPolicy {
@@ -2000,8 +2256,15 @@ impl StoredProps {
         text: TextRef::Dynamic(TextRange { start: 0, len: 0 }),
         max_lines: 0,
         value: 0,
+        #[cfg(all(liuli_fixed_ranges, not(liuli_direct_ranges)))]
+        standalone_range: [0; N],
+        #[cfg(liuli_direct_ranges)]
+        standalone_range: [NumericRange::ZERO; N],
+        #[cfg(not(liuli_fixed_ranges))]
         min: 0,
+        #[cfg(not(liuli_fixed_ranges))]
         max: 0,
+        #[cfg(not(liuli_fixed_ranges))]
         step: 0,
         icon: IconKind::None,
         series: 0,
@@ -2009,8 +2272,23 @@ impl StoredProps {
         flags: 0,
         ext_flags: 0,
     };
+}
 
+impl StoredProps {
+    /// Pack standalone drawing properties. In a fixed-range firmware use
+    /// `try_from_props` when the range is determined at run time.
     pub fn from_props(p: NodeProps) -> Self {
+        Self::try_from_props(p).expect("numeric payload exceeds the fixed range plan")
+    }
+
+    pub fn try_from_props(p: NodeProps) -> Result<Self, BuildError> {
+        #[cfg(all(liuli_fixed_ranges, not(liuli_direct_ranges)))]
+        let range = p
+            .numeric_range()
+            .table_index()
+            .ok_or(BuildError::InvalidRange)?;
+        #[cfg(liuli_direct_ranges)]
+        let range = p.numeric_range();
         let kind = if p.grid_cols > 0 {
             NodeKind::Grid
         } else if p.series > 0 && !p.editable {
@@ -2018,9 +2296,25 @@ impl StoredProps {
         } else {
             NodeKind::Custom
         };
-        Self::pack(&p, kind, false, false)
+        Ok(Self::pack(
+            &p,
+            kind,
+            false,
+            false,
+            #[cfg(liuli_fixed_ranges)]
+            [range; cfg!(liuli_page_ranges) as usize],
+        ))
     }
-    fn pack(p: &NodeProps, kind: NodeKind, inherited_mono: bool, inherited_rtl: bool) -> Self {
+}
+
+impl<const N: usize> PackedProps<N> {
+    fn pack(
+        p: &NodeProps,
+        kind: NodeKind,
+        inherited_mono: bool,
+        inherited_rtl: bool,
+        #[cfg(liuli_fixed_ranges)] standalone_range: [StandaloneRange; N],
+    ) -> Self {
         let scroll_view = kind.is_scroll_view();
         let mut flags = if p.motion_state == MotionState::None {
             0
@@ -2121,6 +2415,11 @@ impl StoredProps {
         let align_raw = ((p.align_cross as u8) & ALIGN_CROSS_MASK)
             | if mono { ALIGN_MONOCHROME_BIT } else { 0 }
             | (seg_minus_one << ALIGN_SEGMENTS_SHIFT);
+        // Align uses codes 0..=4. Invert its three bits to keep every live
+        // slot distinct from the all-zero sentinel while leaving the other
+        // packed properties directly readable.
+        #[cfg(liuli_fixed_ranges)]
+        let align_raw = align_raw ^ ALIGN_CROSS_MASK;
         Self {
             width: PackedLength::pack(p.width).with_aux4(scope_policy_raw & 0x0F),
             height: PackedLength::pack(p.height).with_aux4(scope_policy_raw >> 4),
@@ -2164,8 +2463,13 @@ impl StoredProps {
             } else {
                 p.value
             },
+            #[cfg(liuli_fixed_ranges)]
+            standalone_range,
+            #[cfg(not(liuli_fixed_ranges))]
             min: p.min,
+            #[cfg(not(liuli_fixed_ranges))]
             max: p.max,
+            #[cfg(not(liuli_fixed_ranges))]
             step: p.step,
             icon: p.icon,
             series: match kind {
@@ -2190,7 +2494,10 @@ impl StoredProps {
 
     #[inline]
     pub const fn align_cross(&self) -> Align {
-        Align::from_raw(self.align_raw & ALIGN_CROSS_MASK)
+        let bits = self.align_raw;
+        #[cfg(liuli_fixed_ranges)]
+        let bits = bits ^ ALIGN_CROSS_MASK;
+        Align::from_raw(bits & ALIGN_CROSS_MASK)
     }
 
     #[inline]
@@ -2214,6 +2521,24 @@ impl StoredProps {
     }
 
     #[inline]
+    #[cfg(feature = "output-routing")]
+    pub(crate) fn set_active_segment(&mut self, segment: Option<u8>) {
+        let other = self.series & 0x90;
+        self.series = if let Some(s) = segment {
+            other | 0x60 | s.min(15)
+        } else if other != 0 {
+            other | 0x20
+        } else {
+            0
+        };
+    }
+    #[doc(hidden)]
+    #[cfg(feature = "output-routing")]
+    pub fn set_output_text(&mut self, range: TextRange) {
+        self.text = TextRef::Dynamic(range);
+        self.flags |= FLAG_TEXT_DYN;
+    }
+
     pub const fn active_segment(&self) -> Option<u8> {
         if self.editable() && (self.series & 0x60) == 0x60 {
             Some(self.series & 0x0F)
@@ -2286,6 +2611,21 @@ impl StoredProps {
     }
 
     #[inline]
+    #[cfg(feature = "output-routing")]
+    pub fn set_palette(&mut self, p: crate::output::Palette) {
+        self.fg = p.foreground;
+        self.accent = p.accent;
+        self.flags = (self.flags & !FLAG_HAS_BG) | u16::from(p.background.is_some()) * FLAG_HAS_BG;
+        self.bg_raw = p.background.unwrap_or_else(|| Rgb565::new(0, 0, 0));
+    }
+    /// Constrain a value to the validated inclusive range of this control.
+
+    #[cfg(feature = "output-routing")]
+    #[inline]
+    pub fn set_checked(&mut self, checked: bool) {
+        self.flags = (self.flags & !FLAG_CHECKED) | (u16::from(checked) * FLAG_CHECKED);
+    }
+
     pub const fn checked(&self) -> bool {
         (self.flags & FLAG_CHECKED) != 0
     }
@@ -2557,12 +2897,26 @@ impl StoredProps {
     }
 
     #[inline]
+    fn aux_range(&self) -> NumericRange {
+        #[cfg(liuli_fixed_ranges)]
+        {
+            *self.own_range()
+        }
+        #[cfg(not(liuli_fixed_ranges))]
+        {
+            NumericRange {
+                min: self.min,
+                max: self.max,
+                step: self.step,
+            }
+        }
+    }
     pub(crate) fn key_payload(&self) -> Key {
-        Key(unpack_payload(self.min, self.max))
+        Key(unpack_payload(self.aux_range().min, self.aux_range().max))
     }
     pub(crate) fn initial_scroll(&self) -> i32 {
-        if self.step == SCROLL_OFFSET_PRESENT || self.controls_scroll() {
-            unpack_payload(self.min, self.max) as i32
+        if self.aux_range().step == SCROLL_OFFSET_PRESENT || self.controls_scroll() {
+            unpack_payload(self.aux_range().min, self.aux_range().max) as i32
         } else {
             0
         }
@@ -2570,7 +2924,7 @@ impl StoredProps {
     pub(crate) fn controls_scroll(&self) -> bool {
         #[cfg(feature = "controlled-scroll")]
         {
-            self.step == SCROLL_OFFSET_CONTROLLED
+            self.aux_range().step == SCROLL_OFFSET_CONTROLLED
         }
         #[cfg(not(feature = "controlled-scroll"))]
         {
@@ -2580,9 +2934,9 @@ impl StoredProps {
     pub fn tab_layout(&self) -> TabLayout {
         if self.grid_cols() > 0 {
             TabLayout::Columns(self.grid_cols())
-        } else if self.max > 1 {
+        } else if self.aux_range().max > 1 {
             TabLayout::Wrap {
-                max_rows: self.max as u8,
+                max_rows: self.aux_range().max as u8,
             }
         } else {
             TabLayout::Scroll
@@ -2758,7 +3112,7 @@ pub struct DraftNode {
     pub(crate) motion_ms: u16,
     pub key: Key,
     pub kind: NodeKind,
-    pub props: StoredProps,
+    pub props: MountedProps,
     pub parent: SlotLink,
     pub first_child: SlotLink,
     pub last_child: SlotLink,
@@ -2771,12 +3125,32 @@ impl DraftNode {
         motion_ms: 0,
         key: Key(0),
         kind: NodeKind::Label,
-        props: StoredProps::ZERO,
+        props: MountedProps::ZERO,
         parent: SlotLink::NONE,
         first_child: SlotLink::NONE,
         last_child: SlotLink::NONE,
         next_sibling: SlotLink::NONE,
     };
+}
+
+#[cfg(liuli_output_routes)]
+const DYNAMIC_PROGRAMS: usize = if cfg!(liuli_dynamic_routes) {
+    crate::scene::LOCAL_PROPERTIES
+} else {
+    0
+};
+
+/// Immutable metadata of the mounted fixed declaration, shared by all its nodes.
+#[doc(hidden)]
+pub trait FixedPageInfo {
+    #[cfg(liuli_page_ranges)]
+    fn numeric_range(&self, key: Key, slot: usize) -> NumericRange;
+    #[cfg(all(liuli_output_routes, liuli_fixed_routes))]
+    fn active_sources(&self) -> Option<u32>;
+    #[cfg(all(liuli_output_routes, liuli_fixed_routes))]
+    fn program(&self, index: usize) -> Option<&'static crate::output::Output>;
+    #[cfg(all(liuli_output_routes, liuli_fixed_routes))]
+    fn subscribers(&self, source: usize) -> Option<&[u32]>;
 }
 
 pub struct DraftTree {
@@ -2788,10 +3162,104 @@ pub struct DraftTree {
     pub modal: SlotLink,
     pub(crate) overlays: [SlotLink; crate::node::OVERLAY_POOL],
     overlay_count: [u8; crate::node::HAS_OVERLAY_POOL as usize],
+    // Draft slots of the properties installed by the last full declaration.
+    pub property_slots: [SlotLink; crate::scene::LOCAL_PROPERTIES],
+    pub property_count: usize,
+    /// Backing for dynamically registered programs. Use `output_program` for any page.
+    #[cfg(liuli_output_routes)]
+    pub output_programs: [Option<&'static crate::output::Output>; DYNAMIC_PROGRAMS],
+    #[cfg(any(liuli_page_ranges, all(liuli_output_routes, liuli_fixed_routes)))]
+    fixed_page: Option<&'static dyn FixedPageInfo>,
+    #[cfg(all(feature = "output-routing", liuli_output_widget))]
+    pub widget_field_masks: [u16; crate::scene::LOCAL_PROPERTIES],
     pub invalidate_text_measure: bool,
 }
 
+#[cfg(liuli_page_ranges)]
+impl MountedProps {
+    pub(crate) fn snapshot(&self, range: NumericRange) -> StoredProps {
+        #[cfg(liuli_indexed_ranges)]
+        let range = range
+            .table_index()
+            .expect("mounted range checked against the product plan");
+        self.with_standalone_range([range])
+    }
+}
 impl DraftTree {
+    #[doc(hidden)]
+    pub fn fixed_page(&self) -> Option<&'static dyn FixedPageInfo> {
+        #[cfg(any(liuli_page_ranges, all(liuli_output_routes, liuli_fixed_routes)))]
+        {
+            self.fixed_page
+        }
+        #[cfg(not(any(liuli_page_ranges, all(liuli_output_routes, liuli_fixed_routes))))]
+        {
+            None
+        }
+    }
+
+    #[cfg(liuli_fixed_ranges)]
+    fn declared_range(&self, _key: Key, _kind: NodeKind, _slot: usize) -> NumericRange {
+        #[cfg(liuli_page_ranges)]
+        if _kind.allows_numeric_bounds()
+            && let Some(page) = self.fixed_page()
+        {
+            return page.numeric_range(_key, _slot);
+        }
+        NumericRange::DEFAULT
+    }
+    /// Numeric bounds for a mounted draft node.
+    pub fn numeric_range(&self, slot: usize) -> NumericRange {
+        let node = &self.nodes[slot];
+        #[cfg(liuli_fixed_ranges)]
+        {
+            self.declared_range(node.key, node.kind, slot)
+        }
+        #[cfg(not(liuli_fixed_ranges))]
+        {
+            node.props.numeric_range()
+        }
+    }
+    #[cfg(feature = "output-routing")]
+    pub fn apply_fields(
+        &mut self,
+        slot: usize,
+        fields: crate::output::LeafFields,
+    ) -> Result<(), BuildError> {
+        let kind = self.nodes[slot].kind;
+        let range = fields.bounds_for_update(kind, || self.numeric_range(slot));
+        fields.apply_with_range(kind, &mut self.nodes[slot].props, range)
+    }
+
+    /// Read a mounted output within the local transaction budget.
+    #[cfg(feature = "output-routing")]
+    pub fn output_program(&self, index: usize) -> Option<&'static crate::output::Output> {
+        if index >= self.property_count || index >= self.property_slots.len() {
+            return None;
+        }
+        #[cfg(all(liuli_output_routes, liuli_fixed_routes))]
+        if let Some(page) = self.fixed_page() {
+            return page.program(index);
+        }
+        #[cfg(liuli_output_routes)]
+        {
+            self.output_programs.get(index).copied().flatten()
+        }
+        #[cfg(not(liuli_output_routes))]
+        {
+            None
+        }
+    }
+
+    #[cfg(all(liuli_output_routes, liuli_dynamic_routes))]
+    fn dynamic_programs_mut(&mut self) -> &mut [Option<&'static crate::output::Output>] {
+        #[cfg(liuli_fixed_routes)]
+        if self.fixed_page.is_some() {
+            return &mut [];
+        }
+        &mut self.output_programs
+    }
+
     #[inline]
     pub fn overlay_count(&self) -> usize {
         if crate::node::HAS_OVERLAY_POOL {
@@ -2835,6 +3303,14 @@ impl DraftTree {
         modal: SlotLink::NONE,
         overlays: [SlotLink::NONE; crate::node::OVERLAY_POOL],
         overlay_count: [0; crate::node::HAS_OVERLAY_POOL as usize],
+        property_slots: [SlotLink::NONE; crate::scene::LOCAL_PROPERTIES],
+        property_count: 0,
+        #[cfg(liuli_output_routes)]
+        output_programs: [None; DYNAMIC_PROGRAMS],
+        #[cfg(any(liuli_page_ranges, all(liuli_output_routes, liuli_fixed_routes)))]
+        fixed_page: None,
+        #[cfg(all(feature = "output-routing", liuli_output_widget))]
+        widget_field_masks: [0; crate::scene::LOCAL_PROPERTIES],
         invalidate_text_measure: false,
     };
 
@@ -2852,6 +3328,18 @@ impl DraftTree {
         self.modal = SlotLink::NONE;
         self.overlays.fill(SlotLink::NONE);
         self.overlay_count.fill(0);
+        #[cfg(all(liuli_output_routes, liuli_dynamic_routes))]
+        {
+            let count = self.property_count;
+            let programs = self.dynamic_programs_mut();
+            let used = count.min(programs.len());
+            programs[..used].fill(None);
+        }
+        self.property_count = 0;
+        #[cfg(any(liuli_page_ranges, all(liuli_output_routes, liuli_fixed_routes)))]
+        {
+            self.fixed_page = None;
+        }
         self.invalidate_text_measure = false;
     }
 }
@@ -2892,7 +3380,6 @@ struct PoolCheckpoint {
     part_styles: usize,
     layout_extras: usize,
     overlays: usize,
-    text_bytes: u16,
     sparklines: u8,
 }
 
@@ -2905,7 +3392,6 @@ impl PoolCheckpoint {
             part_styles: pools.part_styles.used_count(),
             layout_extras: pools.layout_extras.len(),
             overlays: draft.overlay_count(),
-            text_bytes: pools.text_len,
             sparklines: pools.sparklines.count(),
         }
     }
@@ -2914,6 +3400,23 @@ impl PoolCheckpoint {
 pub struct ViewBuilder<'a> {
     #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
     pub(crate) choices: Option<&'a mut crate::scene::Choices>,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) extra_text: Option<usize>,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) output_sources: u32,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) output_kinds: u32,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) output_palette_kinds: u32,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) output_behavior_kinds: u32,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) output_widget_kinds: u32,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) output_selectors: bool,
+    /// Set only by a fixed page whose build contract checks every numeric payload.
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) ranges: crate::component::RangePlan,
     draft: &'a mut DraftTree,
     pools: &'a mut crate::node::ScenePools,
     stack: [SlotLink; MAX_DEPTH],
@@ -2922,20 +3425,25 @@ pub struct ViewBuilder<'a> {
     first_error: Option<BuildError>,
     operation_key: Option<Key>,
     viewport: Size,
+    line_height: Option<&'a dyn Fn(FontId) -> u32>,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) viewport_read: core::cell::Cell<bool>,
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) fonts_read: core::cell::Cell<bool>,
 }
 
 /// Scoped child builder passed into container closures.
 ///
 /// ```
 /// use liuli_core::node::ScenePools;
-/// use liuli_core::view::{DraftTree, Key, NodeProps, ViewBuilder};
+/// use liuli_core::{props::Props, view::{DraftTree, Key, ViewBuilder}};
 ///
 /// let mut draft = DraftTree::new();
 /// let mut pools = ScenePools::new();
 /// let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-/// vb.root(Key(1), NodeProps::new(), |ui| {
-///     ui.column(Key(2), NodeProps::new(), |ui| {
-///         ui.label(Key(3), NodeProps::new())?;
+/// vb.root(Key(1), Props::new(), |ui| {
+///     ui.column(Key(2), Props::new(), |ui| {
+///         ui.label(Key(3), Props::new())?;
 ///         Ok(())
 ///     })
 /// }).unwrap();
@@ -2944,24 +3452,24 @@ pub struct ViewBuilder<'a> {
 ///
 /// ```compile_fail
 /// use liuli_core::node::ScenePools;
-/// use liuli_core::view::{DraftTree, Key, NodeProps, ViewBuilder};
+/// use liuli_core::{props::Props, view::{DraftTree, Key, ViewBuilder}};
 ///
 /// let mut draft = DraftTree::new();
 /// let mut pools = ScenePools::new();
 /// let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-/// let _ = vb.root(Key(1), NodeProps::new(), |ui| {
+/// let _ = vb.root(Key(1), Props::new(), |ui| {
 ///     ui.end()
 /// });
 /// ```
 ///
 /// ```compile_fail
 /// use liuli_core::node::ScenePools;
-/// use liuli_core::view::{DraftTree, Key, NodeProps, ViewBuilder};
+/// use liuli_core::{props::Props, view::{DraftTree, Key, ViewBuilder}};
 ///
 /// let mut draft = DraftTree::new();
 /// let mut pools = ScenePools::new();
 /// let mut vb = ViewBuilder::new(&mut draft, &mut pools);
-/// let _ = vb.root(Key(1), NodeProps::new(), |ui| {
+/// let _ = vb.root(Key(1), Props::new(), |ui| {
 ///     ui.finish()
 /// });
 /// ```
@@ -2972,8 +3480,18 @@ pub struct Children<'a, 'b> {
 impl<'a, 'b> Children<'a, 'b> {
     /// Logical screen viewport size configured on the active [`ViewBuilder`].
     #[inline]
-    pub const fn viewport_size(&self) -> Size {
+    pub fn viewport_size(&self) -> Size {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        self.builder.viewport_read.set(true);
         self.builder.viewport
+    }
+
+    /// Line height supplied by the runtime's active font provider. A capacity
+    /// plan for a scene reading this metric must supply the product's fonts.
+    pub fn font_line_height(&self, font: FontId) -> Option<u32> {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        self.builder.fonts_read.set(true);
+        self.builder.line_height.map(|measure| measure(font))
     }
 
     /// Whether the enclosing container resolves horizontal layout right-to-left.
@@ -2985,21 +3503,68 @@ impl<'a, 'b> Children<'a, 'b> {
                 .is_some_and(|p| self.builder.draft.nodes[p].props.is_rtl())
     }
 
+    pub(crate) fn used_text_bytes(&self) -> usize {
+        self.builder.pools.text_len.into()
+    }
+
+    /// Render a child of a typed composite. Its peak text and its siblings'
+    /// live text are accounted for independently during host planning.
+    #[inline]
+    pub fn render_component<C: crate::component::Component>(
+        &mut self,
+        child: C,
+    ) -> Result<(), BuildError> {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        if let Some(before_extra) = self.builder.extra_text {
+            let expected = child.planned_text_bytes(self.builder.viewport)?;
+            let start = self.used_text_bytes();
+            child.render(self)?;
+            let extra = self.builder.extra_text.unwrap();
+            let accounted = (self.used_text_bytes() - start).saturating_add(extra - before_extra);
+            self.builder.extra_text =
+                Some(extra.saturating_add(expected.saturating_sub(accounted)));
+            return Ok(());
+        }
+        child.render(self)
+    }
+
+    pub(crate) fn render_with_text_limit<C: crate::component::Component>(
+        &mut self,
+        child: C,
+        bytes: usize,
+    ) -> Result<(), BuildError> {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        let outer = self.builder.extra_text.take();
+        let start = self.used_text_bytes();
+        let result = child.render(self);
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        {
+            self.builder.extra_text = outer;
+        }
+        result?;
+        if self.used_text_bytes() - start > bytes {
+            return Err(self.builder.fail(BuildError::TextBytes));
+        }
+        Ok(())
+    }
+
     /// Mount a bounded component in a scoped layout. Its entire declared shape
     /// contributes to the plan even when no rows are currently mounted.
     pub fn show<C: crate::component::Component>(&mut self, child: C) -> Result<(), BuildError> {
         #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
         if self.builder.choices.is_some() {
+            let full = self.builder.component_demand::<C>();
             let start = PoolCheckpoint::capture(self.builder.draft, self.builder.pools);
+            let start_bindings = self.builder.draft.property_count;
             let choices = self.builder.choices.take();
-            let result = child.render(self);
+            let result = self.render_component(child);
             self.builder.choices = choices;
             result?;
             let added =
                 &self.builder.draft.nodes[start.nodes..usize::from(self.builder.draft.count)];
             let texts = added.iter().filter(|n| n.kind.uses_text_slot()).count();
-            let bound = C::DEMAND;
-            let aux = C::AUX_DEMAND;
+            let bound = full.tree;
+            let aux = full.aux;
             let added_eff = self
                 .builder
                 .pools
@@ -3023,7 +3588,6 @@ impl<'a, 'b> Children<'a, 'b> {
                 .draft
                 .overlay_count()
                 .saturating_sub(start.overlays);
-            let added_text_bytes = self.builder.pools.text_len.saturating_sub(start.text_bytes);
             let added_sparklines = self
                 .builder
                 .pools
@@ -3042,15 +3606,25 @@ impl<'a, 'b> Children<'a, 'b> {
                 .expect("component exceeded its text declaration");
             extra.depth = extra.depth.max(self.builder.depth + bound.depth);
             let extra_aux = &mut ch_mut.reserved_aux;
+            let built_bindings = self.builder.draft.property_count - start_bindings;
+            extra_aux.property_bindings += aux.property_bindings.saturating_sub(built_bindings);
+            extra_aux.output_sources |= aux.output_sources;
+            extra_aux.output_kinds |= aux.output_kinds;
+            extra_aux.output_palette_kinds |= aux.output_palette_kinds;
+            extra_aux.output_behavior_kinds |= aux.output_behavior_kinds;
+            extra_aux.output_widget_kinds |= aux.output_widget_kinds;
+            extra_aux.output_selectors |= aux.output_selectors;
+            extra_aux.animation_tail |= aux.animation_tail;
+            extra_aux.node_kinds_mask |= aux.node_kinds_mask;
+            extra_aux.content_icon_kinds |= aux.content_icon_kinds;
             extra_aux.effects += aux.effects.saturating_sub(added_eff);
             extra_aux.part_styles += aux.part_styles.saturating_sub(added_parts);
             extra_aux.layout_extras += aux.layout_extras.saturating_sub(added_extras);
             extra_aux.overlays += aux.overlays.saturating_sub(added_overlays);
-            extra_aux.text_bytes += aux.text_bytes.saturating_sub(usize::from(added_text_bytes));
             extra_aux.sparklines += aux.sparklines.saturating_sub(usize::from(added_sparklines));
             return Ok(());
         }
-        child.render(self)
+        self.render_component(child)
     }
     /// Select from a finite set of layout variants. The host planner visits each variant.
     #[inline]
@@ -3457,6 +4031,21 @@ impl<'a, 'b> Children<'a, 'b> {
             .scoped_container(key, NodeKind::CustomContainer, props, f)
     }
 
+    /// Mount an engine-level container with raw properties, for custom widget authors.
+    #[inline]
+    pub fn container<F>(
+        &mut self,
+        key: Key,
+        kind: NodeKind,
+        props: NodeProps,
+        f: F,
+    ) -> Result<(), BuildError>
+    where
+        F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
+    {
+        self.builder.scoped_container(key, kind, props, f)
+    }
+
     #[inline]
     pub fn row<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
     where
@@ -3466,12 +4055,12 @@ impl<'a, 'b> Children<'a, 'b> {
     }
 
     #[inline]
-    pub fn column<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
+    pub fn column<F>(&mut self, key: Key, props: Props<Column>, f: F) -> Result<(), BuildError>
     where
         F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
     {
         self.builder
-            .scoped_container(key, NodeKind::Column, props, f)
+            .scoped_container(key, NodeKind::Column, props.container_props(), f)
     }
 
     #[inline]
@@ -3657,13 +4246,19 @@ impl<'a, 'b> Children<'a, 'b> {
         self.builder.leaf(key, NodeKind::Custom, props)
     }
 
-    pub fn label(&mut self, key: Key, props: NodeProps) -> Result<(), BuildError> {
-        self.builder.leaf(key, NodeKind::Label, props)
+    pub fn label<V, C>(&mut self, key: Key, props: Props<Label, V, C>) -> Result<(), BuildError>
+    where
+        Props<Label, V, C>: LeafProps<Label>,
+    {
+        props.mount(self, key)
     }
 
     #[inline]
-    pub fn button(&mut self, key: Key, props: NodeProps) -> Result<(), BuildError> {
-        self.builder.leaf(key, NodeKind::Button, props)
+    pub fn button<V, C>(&mut self, key: Key, props: Props<Button, V, C>) -> Result<(), BuildError>
+    where
+        Props<Button, V, C>: LeafProps<Button>,
+    {
+        props.mount(self, key)
     }
 
     #[inline]
@@ -3672,8 +4267,43 @@ impl<'a, 'b> Children<'a, 'b> {
     }
 
     #[inline]
-    pub fn slider(&mut self, key: Key, props: NodeProps) -> Result<(), BuildError> {
-        self.builder.leaf(key, NodeKind::Slider, props)
+    pub fn slider<V, C>(&mut self, key: Key, props: Props<Slider, V, C>) -> Result<(), BuildError>
+    where
+        Props<Slider, V, C>: LeafProps<Slider>,
+    {
+        props.mount(self, key)
+    }
+
+    #[cfg(feature = "output-routing")]
+    pub(crate) fn property_error(&mut self, key: Key, error: BuildError) -> BuildError {
+        if let Some(previous) = self.builder.first_error {
+            return previous;
+        }
+        self.builder.operation_key = Some(key);
+        self.builder.fail(error)
+    }
+
+    #[cfg(feature = "output-routing")]
+    #[inline]
+    pub(crate) fn typed_leaf<'model>(
+        &mut self,
+        key: Key,
+        kind: NodeKind,
+        props: NodeProps,
+        body: Option<crate::props::BindingInput<'model>>,
+        colors: Option<crate::props::BindingInput<'model>>,
+    ) -> Result<(), BuildError> {
+        if body.is_some_and(|(_, p)| !crate::props::valid_program(kind, false, p))
+            || colors.is_some_and(|(_, p)| !crate::props::valid_program(kind, true, p))
+        {
+            return Err(self.property_error(key, BuildError::InvalidKind));
+        }
+        self.leaf(key, kind, props)?;
+        let slot = usize::from(self.builder.draft.count) - 1;
+        for (values, program) in [body, colors].into_iter().flatten() {
+            self.mount_output(slot, key, values, program)?;
+        }
+        Ok(())
     }
 
     #[inline]
@@ -3707,6 +4337,150 @@ impl<'a, 'b> Children<'a, 'b> {
     }
 
     #[inline]
+    #[cfg(feature = "output-routing")]
+    pub fn output(
+        &mut self,
+        key: Key,
+        props: NodeProps,
+        values: crate::output::OutputValues<'_>,
+        program: &'static crate::output::Output,
+    ) -> Result<(), BuildError> {
+        self.leaf(key, program.kind(), props)?;
+        self.mount_output(
+            usize::from(self.builder.draft.count) - 1,
+            key,
+            values,
+            program,
+        )
+    }
+
+    /// Mount independent properties on the same leaf. Each property has one owner.
+    #[cfg(feature = "output-routing")]
+    pub fn outputs(
+        &mut self,
+        key: Key,
+        props: NodeProps,
+        values: crate::output::OutputValues<'_>,
+        programs: &[&'static crate::output::Output],
+    ) -> Result<(), BuildError> {
+        let Some(first) = programs.first() else {
+            return Err(self.property_error(key, BuildError::InvalidKind));
+        };
+        let kind = first.kind();
+        let mut seen = 0u8;
+        for program in programs {
+            // A composite painter owns the entire body, including its colors.
+            let role = if program.uses_widget() {
+                3
+            } else {
+                1u8 << u8::from(program.uses_palette())
+            };
+            if kind != program.kind() || seen & role != 0 {
+                return Err(self.property_error(key, BuildError::InvalidKind));
+            }
+            seen |= role;
+        }
+        self.leaf(key, kind, props)?;
+        for program in programs {
+            self.mount_output(
+                usize::from(self.builder.draft.count) - 1,
+                key,
+                values,
+                program,
+            )?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "output-routing")]
+    pub fn bind_output(
+        &mut self,
+        key: Key,
+        values: crate::output::OutputValues<'_>,
+        program: &'static crate::output::Output,
+    ) -> Result<(), BuildError> {
+        if let Some(previous) = self.builder.first_error {
+            return Err(previous);
+        }
+        self.builder.operation_key = Some(key);
+        let draft = &self.builder.draft;
+        let parent = self.builder.stack[self.builder.depth - 1].get().unwrap();
+        // Each scoped builder appends its subtree in preorder before returning.
+        let Some(relative) = draft.nodes[parent + 1..usize::from(draft.count)]
+            .iter()
+            .position(|n| n.key == key && n.kind == program.kind())
+        else {
+            return Err(self.builder.fail(BuildError::InvalidKind));
+        };
+        let slot = parent + 1 + relative;
+        #[cfg(liuli_output_routes)]
+        if draft
+            .property_slots
+            .iter()
+            .zip(&draft.output_programs)
+            .take(draft.property_count)
+            .any(|(entry, previous)| {
+                entry.get() == Some(slot)
+                    && previous.is_none_or(|p| {
+                        p.uses_widget()
+                            || program.uses_widget()
+                            || p.uses_palette() == program.uses_palette()
+                    })
+            })
+        {
+            return Err(self.builder.fail(BuildError::InvalidKind));
+        }
+        self.mount_output(slot, key, values, program)
+    }
+
+    #[cfg(feature = "output-routing")]
+    fn mount_output(
+        &mut self,
+        slot: usize,
+        key: Key,
+        values: crate::output::OutputValues<'_>,
+        program: &'static crate::output::Output,
+    ) -> Result<(), BuildError> {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        {
+            self.builder.output_sources |= program.sources();
+            self.builder.output_selectors |= program.has_selector();
+            if program.uses_widget() {
+                self.builder.output_widget_kinds |= 1 << program.kind() as u8;
+            } else if program.uses_behavior() {
+                self.builder.output_behavior_kinds |= 1 << program.kind() as u8;
+            }
+        }
+        if let Some(error) = self.builder.first_error {
+            return Err(error);
+        }
+        let index = self.builder.draft.property_count;
+        let result = program.emit(
+            values,
+            key,
+            &mut MountedProperty {
+                builder: self.builder,
+                slot,
+            },
+        );
+        let result = match result {
+            Ok(()) if self.builder.draft.property_count != index + 1 => {
+                Err(BuildError::InvalidKind)
+            }
+            result => result,
+        };
+        if let Err(error) = result {
+            self.builder.draft.property_count = index;
+            return Err(self.property_error(key, error));
+        }
+        #[cfg(all(liuli_output_routes, liuli_dynamic_routes))]
+        if let Some(entry) = self.builder.draft.dynamic_programs_mut().get_mut(index) {
+            *entry = Some(program);
+        }
+        Ok(())
+    }
+
+    #[inline]
     pub fn text_dyn(&mut self, s: &str) -> Result<TextRef, BuildError> {
         self.builder.text_dyn(s)
     }
@@ -3717,13 +4491,230 @@ impl<'a, 'b> Children<'a, 'b> {
     }
 }
 
+impl crate::scene::Properties for ViewBuilder<'_> {
+    fn planning(&self) -> bool {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        {
+            return self.choices.is_some();
+        }
+        #[cfg(not(all(feature = "scene-planner", not(target_os = "none"))))]
+        {
+            false
+        }
+    }
+
+    fn text(&mut self, key: Key, value: fmt::Arguments<'_>) -> Result<(), BuildError> {
+        let Some(i) = self.draft.nodes[..usize::from(self.draft.count)]
+            .iter()
+            .position(|n| n.key == key)
+        else {
+            return Ok(());
+        };
+        self.set_label(i, key, value)
+    }
+    fn slider(&mut self, key: Key, value: i16) -> Result<(), BuildError> {
+        if let Some(i) = self.draft.nodes[..usize::from(self.draft.count)]
+            .iter()
+            .position(|n| n.key == key)
+        {
+            self.record_property(i);
+            let bounds = self.draft.numeric_range(i);
+            let node = &mut self.draft.nodes[i];
+            self.operation_key = Some(key);
+            if node.kind != NodeKind::Slider {
+                return Err(BuildError::InvalidKind);
+            }
+            node.props.value = value.clamp(bounds.min, bounds.max);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "output-routing")]
+struct MountedProperty<'b, 'a> {
+    builder: &'b mut ViewBuilder<'a>,
+    slot: usize,
+}
+
+#[cfg(feature = "output-routing")]
+impl crate::scene::Properties for MountedProperty<'_, '_> {
+    fn samples(&mut self, _: Key, copy: &dyn Fn(&mut [i16]) -> usize) -> Result<(), BuildError> {
+        self.builder.record_property(self.slot);
+        let series = self.builder.pools.sparklines.push_slice(&[])?;
+        let entry = &mut self.builder.pools.sparklines.slots[usize::from(series)];
+        entry.len = u8::try_from(copy(&mut entry.samples))
+            .ok()
+            .filter(|n| usize::from(*n) <= entry.samples.len())
+            .ok_or(BuildError::Sparklines)?;
+        self.builder.draft.nodes[self.slot].props.series = series;
+        Ok(())
+    }
+    fn widget(
+        &mut self,
+        key: Key,
+        kind: NodeKind,
+        update: crate::output::LeafUpdate<'_>,
+    ) -> Result<(), BuildError> {
+        if self.builder.draft.nodes[self.slot].kind != kind {
+            return Err(BuildError::InvalidKind);
+        }
+        #[cfg(liuli_output_widget)]
+        if let Some(mask) = self
+            .builder
+            .draft
+            .widget_field_masks
+            .get_mut(self.builder.draft.property_count)
+        {
+            *mask = update.field_mask();
+        }
+        self.builder.record_property_slot(self.slot);
+        self.builder.draft.apply_fields(self.slot, update.fields)?;
+        if let Some(rev) = update.fields.revision {
+            self.builder
+                .pools
+                .layout_extras
+                .set_bound_revision(self.slot, rev)?;
+        }
+        if let Some(text) = update.text {
+            self.builder.set_bound_text(self.slot, key, text)?;
+        }
+        Ok(())
+    }
+    fn text(&mut self, key: Key, value: fmt::Arguments<'_>) -> Result<(), BuildError> {
+        self.builder.set_label(self.slot, key, value)
+    }
+    fn text_for(
+        &mut self,
+        key: Key,
+        kind: NodeKind,
+        args: fmt::Arguments<'_>,
+    ) -> Result<(), BuildError> {
+        if !kind.uses_text_slot() {
+            return Err(BuildError::InvalidKind);
+        }
+        self.builder.record_property(self.slot);
+        self.builder.set_bound_text(self.slot, key, args)
+    }
+    fn slider(&mut self, _: Key, value: i16) -> Result<(), BuildError> {
+        self.builder.record_property(self.slot);
+        let bounds = self.builder.draft.numeric_range(self.slot);
+        let props = &mut self.builder.draft.nodes[self.slot].props;
+        props.value = value.clamp(bounds.min, bounds.max);
+        Ok(())
+    }
+    fn value(&mut self, _: Key, _: NodeKind, value: i16) -> Result<(), BuildError> {
+        self.builder.record_property_slot(self.slot);
+        self.builder.draft.nodes[self.slot].props.value = value;
+        Ok(())
+    }
+    fn checked(&mut self, _: Key, _: NodeKind, value: bool) -> Result<(), BuildError> {
+        self.builder.record_property_slot(self.slot);
+        self.builder.draft.nodes[self.slot].props.set_checked(value);
+        Ok(())
+    }
+    fn foreground(&mut self, key: Key, kind: NodeKind, color: Rgb565) -> Result<(), BuildError> {
+        let props = &self.builder.draft.nodes[self.slot].props;
+        self.palette(
+            key,
+            kind,
+            crate::output::Palette {
+                foreground: color,
+                background: props.bg(),
+                accent: props.accent,
+            },
+        )
+    }
+    fn palette(
+        &mut self,
+        _key: Key,
+        _kind: NodeKind,
+        value: crate::output::Palette,
+    ) -> Result<(), BuildError> {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        {
+            self.builder.output_palette_kinds |=
+                1 << self.builder.draft.nodes[self.slot].kind as u8;
+        }
+        self.builder.record_property_slot(self.slot);
+        self.builder.draft.nodes[self.slot].props.set_palette(value);
+        Ok(())
+    }
+    fn progress(&mut self, key: Key, value: i16) -> Result<(), BuildError> {
+        self.slider(key, value)
+    }
+    fn toggle(&mut self, _: Key, checked: bool) -> Result<(), BuildError> {
+        self.builder.record_property(self.slot);
+        self.builder.draft.nodes[self.slot]
+            .props
+            .set_checked(checked);
+        Ok(())
+    }
+}
+
 impl<'a> ViewBuilder<'a> {
+    fn set_label(
+        &mut self,
+        i: usize,
+        key: Key,
+        value: fmt::Arguments<'_>,
+    ) -> Result<(), BuildError> {
+        self.operation_key = Some(key);
+        if self.draft.nodes[i].kind != NodeKind::Label {
+            return Err(BuildError::InvalidKind);
+        }
+        self.record_property(i);
+        self.set_bound_text(i, key, value)
+    }
+    fn set_bound_text(
+        &mut self,
+        i: usize,
+        key: Key,
+        value: fmt::Arguments<'_>,
+    ) -> Result<(), BuildError> {
+        let text = self.text_fmt(value);
+        self.operation_key = Some(key);
+        let text = text?;
+        let props = &mut self.draft.nodes[i].props;
+        props.text = text;
+        props.flags |= FLAG_TEXT_DYN;
+        Ok(())
+    }
+    fn record_property(&mut self, slot: usize) {
+        #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+        {
+            self.output_kinds |= 1 << self.draft.nodes[slot].kind as u8;
+        }
+        self.record_property_slot(slot);
+    }
+    fn record_property_slot(&mut self, slot: usize) {
+        if let Some(entry) = self.draft.property_slots.get_mut(self.draft.property_count) {
+            *entry = SlotLink::from_slot(slot).unwrap();
+        }
+        self.draft.property_count += 1;
+    }
+
     pub fn new(draft: &'a mut DraftTree, pools: &'a mut crate::node::ScenePools) -> Self {
         draft.reset();
         pools.reset();
         Self {
             #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
             choices: None,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            extra_text: None,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            output_sources: 0,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            output_kinds: 0,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            output_palette_kinds: 0,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            output_behavior_kinds: 0,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            output_widget_kinds: 0,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            output_selectors: false,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            ranges: crate::component::RangePlan::Inline,
             draft,
             pools,
             stack: [SlotLink::NONE; MAX_DEPTH],
@@ -3731,10 +4722,12 @@ impl<'a> ViewBuilder<'a> {
             text_count: 0,
             first_error: None,
             operation_key: None,
-            viewport: Size::new(
-                crate::capacity::DEFAULT_SCREEN_WIDTH,
-                crate::capacity::DEFAULT_SCREEN_HEIGHT,
-            ),
+            viewport: Size::zero(),
+            line_height: None,
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            viewport_read: core::cell::Cell::new(false),
+            #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+            fonts_read: core::cell::Cell::new(false),
         }
     }
 
@@ -3742,6 +4735,24 @@ impl<'a> ViewBuilder<'a> {
     #[inline]
     pub const fn with_viewport(mut self, viewport: Size) -> Self {
         self.viewport = viewport;
+        self
+    }
+
+    #[cfg(all(feature = "scene-planner", not(target_os = "none")))]
+    pub(crate) fn component_demand<C: crate::component::Component>(
+        &self,
+    ) -> crate::component::FullDemand {
+        if C::DEMAND_USES_VIEWPORT {
+            self.viewport_read.set(true);
+        }
+        let mut demand = C::demand_for_viewport(self.viewport);
+        // render_component accounts for overlapping and inactive text windows.
+        demand.aux.text_bytes = 0;
+        demand
+    }
+    /// Supply the line heights used by this scene's layout engine.
+    pub const fn with_font_line_height(mut self, measure: &'a dyn Fn(FontId) -> u32) -> Self {
+        self.line_height = Some(measure);
         self
     }
 
@@ -3764,11 +4775,11 @@ impl<'a> ViewBuilder<'a> {
     }
 
     #[inline]
-    pub fn root<F>(&mut self, key: Key, props: NodeProps, f: F) -> Result<(), BuildError>
+    pub fn root<F>(&mut self, key: Key, props: Props<Root>, f: F) -> Result<(), BuildError>
     where
         F: FnOnce(&mut Children<'a, '_>) -> Result<(), BuildError>,
     {
-        self.scoped_container(key, NodeKind::Root, props, f)
+        self.scoped_container(key, NodeKind::Root, props.container_props(), f)
     }
 
     #[inline(never)]
@@ -3867,6 +4878,9 @@ impl<'a> ViewBuilder<'a> {
         if !kind.is_container() {
             return Err(self.fail(BuildError::InvalidKind));
         }
+        if kind == NodeKind::Root && self.depth != 0 {
+            return Err(self.fail(BuildError::MultipleRoots));
+        }
         let idx = self.push_node(key, kind, &props)?;
         self.stack[self.depth] = idx;
         self.depth += 1;
@@ -3953,26 +4967,58 @@ impl<'a> ViewBuilder<'a> {
         kind: NodeKind,
         props: &NodeProps,
     ) -> Result<SlotLink, BuildError> {
+        let parent = self
+            .depth
+            .checked_sub(1)
+            .map_or(SlotLink::NONE, |d| self.stack[d]);
+        let previous = parent
+            .get()
+            .map_or(SlotLink::NONE, |p| self.draft.nodes[p].last_child);
+        #[cfg(liuli_fixed_ranges)]
+        if !props.numeric_range().same(NumericRange::DEFAULT) {
+            return Err(self.fail(BuildError::InvalidRange));
+        }
+        self.insert_node(
+            key,
+            kind,
+            props,
+            parent,
+            previous,
+            self.depth < MAX_DEPTH,
+            false,
+        )
+    }
+
+    // Fixed pages call this with links resolved by const evaluation. Dynamic
+    // builders resolve the same links against their open container stack.
+    #[allow(clippy::too_many_arguments)]
+    fn insert_node(
+        &mut self,
+        key: Key,
+        kind: NodeKind,
+        props: &NodeProps,
+        parent_link: SlotLink,
+        previous: SlotLink,
+        within_depth: bool,
+        keys_validated: bool,
+    ) -> Result<SlotLink, BuildError> {
         if crate::capacity::FONT_SLOTS <= 4 && props.font.0 >= 4 {
             return Err(self.fail(BuildError::InvalidRange));
         }
-        if self.depth >= MAX_DEPTH {
+        if !within_depth {
             return Err(self.fail(BuildError::Depth));
         }
-        let count = self.draft.count as usize;
+        let count = usize::from(self.draft.count);
         if count >= MAX_NODES {
             return Err(self.fail(BuildError::Nodes));
         }
-        for i in 0..count {
-            if self.draft.nodes[i].key == key {
-                return Err(self.fail(BuildError::DuplicateKey));
-            }
+        if !keys_validated && self.draft.nodes[..count].iter().any(|node| node.key == key) {
+            return Err(self.fail(BuildError::DuplicateKey));
         }
-
         if !crate::capacity::has_kind(kind) {
             return Err(self.fail(BuildError::InvalidKind));
         }
-        if self.depth == 0 && self.draft.root.is_some() {
+        if parent_link.is_none() && self.draft.root.is_some() {
             return Err(self.fail(BuildError::MultipleRoots));
         }
 
@@ -4001,36 +5047,29 @@ impl<'a> ViewBuilder<'a> {
             }
             self.text_count += 1;
         }
-        let parent_link = if self.depth > 0 {
-            let p_link = self.stack[self.depth - 1];
-            if let Some(p_idx) = p_link.get() {
-                let pk = self.draft.nodes[p_idx].kind;
-                let is_portal = crate::node::HAS_OVERLAY_POOL && kind == NodeKind::Modal;
-                if pk == NodeKind::CustomContainer && !is_portal {
-                    let mut child = self.draft.nodes[p_idx].first_child;
-                    let mut count = 0;
-                    while let Some(i) = child.get() {
-                        let cn = &self.draft.nodes[i];
-                        let child_portal =
-                            crate::node::HAS_OVERLAY_POOL && cn.kind == NodeKind::Modal;
-                        count += usize::from(!child_portal && cn.props.visible());
-                        child = cn.next_sibling;
-                    }
-                    if props.visible && count >= crate::capacity::MAX_CUSTOM_CHILDREN {
-                        return Err(self.fail(BuildError::CustomChildren));
-                    }
+        if let Some(p_idx) = parent_link.get() {
+            let pk = self.draft.nodes[p_idx].kind;
+            let is_portal = crate::node::HAS_OVERLAY_POOL && kind == NodeKind::Modal;
+            if pk == NodeKind::CustomContainer && !is_portal {
+                let mut child = self.draft.nodes[p_idx].first_child;
+                let mut count = 0;
+                while let Some(i) = child.get() {
+                    let cn = &self.draft.nodes[i];
+                    let child_portal = crate::node::HAS_OVERLAY_POOL && cn.kind == NodeKind::Modal;
+                    count += usize::from(!child_portal && cn.props.visible());
+                    child = cn.next_sibling;
                 }
-                if !is_portal
-                    && ((pk == NodeKind::ScrollY && matches!(props.height, Length::Fill(_)))
-                        || (pk == NodeKind::ScrollX && matches!(props.width, Length::Fill(_))))
-                {
-                    return Err(self.fail(BuildError::InvalidScrollFill));
+                if props.visible && count >= crate::capacity::MAX_CUSTOM_CHILDREN {
+                    return Err(self.fail(BuildError::CustomChildren));
                 }
             }
-            p_link
-        } else {
-            SlotLink::NONE
-        };
+            if !is_portal
+                && ((pk == NodeKind::ScrollY && matches!(props.height, Length::Fill(_)))
+                    || (pk == NodeKind::ScrollX && matches!(props.width, Length::Fill(_))))
+            {
+                return Err(self.fail(BuildError::InvalidScrollFill));
+            }
+        }
 
         let Some(link) = SlotLink::from_slot(count) else {
             return Err(self.fail(BuildError::Nodes));
@@ -4065,7 +5104,14 @@ impl<'a> ViewBuilder<'a> {
             .get()
             .is_some_and(|p| self.draft.nodes[p].props.is_rtl());
         let node = &mut self.draft.nodes[count];
-        node.props = StoredProps::pack(props, kind, inherited_mono, inherited_rtl);
+        node.props = MountedProps::pack(
+            props,
+            kind,
+            inherited_mono,
+            inherited_rtl,
+            #[cfg(liuli_fixed_ranges)]
+            [],
+        );
         node.motion = MotionBinding::new(props.motion_state, curve_slot);
         node.motion_ms = props.motion_ms;
         node.key = key;
@@ -4081,8 +5127,7 @@ impl<'a> ViewBuilder<'a> {
         self.draft.count += 1;
 
         if let Some(p) = parent_link.get() {
-            let prev_last = self.draft.nodes[p].last_child;
-            if let Some(pl) = prev_last.get() {
+            if let Some(pl) = previous.get() {
                 self.draft.nodes[pl].next_sibling = link;
             } else {
                 self.draft.nodes[p].first_child = link;

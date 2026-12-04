@@ -56,15 +56,14 @@ enum Msg {
 struct Consumer;
 impl App for Consumer {
     type Model = Model;
+    type ViewState = ();
     type Msg = Msg;
     const ADAPTIVE_LAYOUT: bool = true;
     fn view(m: &Model) -> impl Scene {
-        layout(Key(1), NodeProps::new(), move |root| {
-            root.column(
-                Key(2),
-                NodeProps::new().size(m.width, Length::Fill(1)),
-                |ui| ui.show(menu(&m.items, m.policy).component(&m.nav, theme())),
-            )?;
+        layout(Key(1), Props::new(), move |root| {
+            root.column(Key(2), Props::new().size(m.width, Length::Fill(1)), |ui| {
+                ui.show(menu(&m.items, m.policy).component(&m.nav, theme()))
+            })?;
             if m.modal {
                 root.modal(Key(8), NodeProps::new(), |ui| {
                     ui.button(Key(9), theme().primary_button())
@@ -377,4 +376,172 @@ fn bottom_of_a_nested_list_keeps_its_offset_while_its_child_is_open() {
     step(&mut app, &mut now, RawInput::Back);
     assert_eq!(app.engine().model().nav.offset(), offset);
     assert_eq!(app.engine().focus().focused_key(), Some(key(11)));
+}
+
+#[test]
+fn default_menu_virtualizes_in_a_tall_container() {
+    let mut m = model(Length::Fill(1), MenuPresentation::SinglePane);
+    m.items = (0..100).map(|id| Item::action(id, "A", id)).collect();
+    let mut storage = Storage::new();
+    let mut app = AppSession::<Consumer>::new(
+        &mut storage,
+        m,
+        FontSet::single(liuli::text::misc_fixed::medium_6x10()),
+        Size::new(160, 624),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let mut now = 0;
+    tap(&mut app, &mut now, key(36));
+    assert_eq!(app.engine().model().last, Some(36));
+    assert!(app.engine().active_tree().node_by_key(key(99)).is_none());
+}
+
+#[cfg(feature = "scene-planner")]
+#[test]
+fn a_thousand_item_menu_plans_only_rows_that_fit_the_viewport() {
+    let mut m = model(Length::Fill(1), MenuPresentation::Auto);
+    const LONG: &str = "网络设备校准和认证的详细信息";
+    const VALUE: &str = "长选项值";
+    m.items = (0..1000)
+        .map(|id| Item {
+            value: (id >= 30).then_some(VALUE),
+            ..Item::action(id, if id < 30 { "A" } else { LONG }, id)
+        })
+        .collect();
+    let plan =
+        |height| liuli::scene::capacity_full_for::<Consumer>(&m, Size::new(160, height)).unwrap();
+    let short = plan(64);
+    let tall = plan(624);
+    struct Typed;
+    impl App for Typed {
+        type Model = Model;
+        type Msg = ();
+        type ViewState = ();
+        fn update(_: &mut Model, _: (), _: InstantMs) -> Change {
+            Change::Unchanged
+        }
+        fn on_action(_: &Model, _: UiAction) -> Option<()> {
+            None
+        }
+        fn view(m: &Model) -> impl Scene {
+            let children = (
+                Some(menu(&m.items, m.policy).component(&m.nav, theme())),
+                liuli::component::text_leaf(Key(6), NodeKind::Label, |text| {
+                    Ok(NodeProps::new().text(text.copy("其他实时文字")?))
+                }),
+            );
+            scene(
+                Key(1),
+                Props::new(),
+                liuli::component::container(Key(2), NodeKind::Column, NodeProps::new, children),
+            )
+        }
+    }
+    let typed = liuli::scene::capacity_full_for::<Typed>(&m, Size::new(160, 624)).unwrap();
+    assert_eq!(typed.tree.nodes, tall.tree.nodes + 1);
+    assert_eq!(
+        typed.aux.text_bytes,
+        tall.aux.text_bytes + "其他实时文字".len()
+    );
+    assert!(
+        short.tree.nodes < tall.tree.nodes && tall.tree.nodes < 110,
+        "{tall:?}"
+    );
+    let item_bytes = LONG.len() + 2 + VALUE.len();
+    assert_eq!(short.aux.text_bytes, 7 * item_bytes);
+    assert_eq!(tall.aux.text_bytes, 42 * item_bytes);
+    for kind in [NodeKind::Button, NodeKind::Label, NodeKind::ScrollY] {
+        assert_ne!(tall.aux.node_kinds_mask & (1 << kind as u8), 0);
+    }
+}
+
+#[cfg(feature = "scene-planner")]
+#[test]
+fn split_menu_plans_both_panes_headers_and_optional_values() {
+    use liuli::component::{Component, with_text_budget};
+    const LEAVES: &[Item] = &[Item {
+        value: Some("密钥✅"),
+        ..Item::action(30, "服务器🔒", 30)
+    }];
+    const PARENT: &[Item] = &[Item::branch(20, "无线网络", LEAVES)];
+    const ROOT: &[Item] = &[Item::branch(10, "系统", PARENT)];
+    let menu = Menu::<_, 3>::new(Key(32), ROOT, "返回上级");
+    let state = MenuState::<3>::default();
+    let size = Size::new(800, 480);
+    let make_view = || menu.component(&state, theme());
+    let expected =
+        "系统".len() + "无线网络".len() + "返回上级 无线网络".len() + "服务器🔒  密钥✅".len();
+    assert_eq!(make_view().planned_text_bytes(size), Ok(expected));
+    let single = Menu {
+        presentation: MenuPresentation::SinglePane,
+        ..menu
+    };
+    assert_eq!(
+        single.component(&state, theme()).planned_text_bytes(size),
+        Ok("返回上级 无线网络".len() + "服务器🔒  密钥✅".len())
+    );
+
+    let hidden = false.then(make_view);
+    assert_eq!(
+        hidden.planned_text_bytes(size),
+        Err(BuildError::TextBudgetRequired)
+    );
+    let bounded = || with_text_budget::<128, _>(make_view());
+    assert_eq!(false.then(bounded).planned_text_bytes(size), Ok(128));
+    assert_eq!(bounded().planned_text_bytes(size), Ok(128));
+    assert_eq!(
+        with_text_budget::<12, _>(make_view()).planned_text_bytes(size),
+        Err(BuildError::TextBytes)
+    );
+}
+
+#[test]
+fn a_product_text_budget_rejects_changed_menu_data_before_the_frame_commits() {
+    struct Budgeted;
+    impl App for Budgeted {
+        type Model = bool;
+        type Msg = ();
+        type ViewState = ();
+        fn update(long: &mut bool, _: (), _: InstantMs) -> Change {
+            *long = true;
+            Change::View
+        }
+        fn on_action(_: &bool, _: UiAction) -> Option<()> {
+            None
+        }
+        fn view(long: &bool) -> impl Scene {
+            layout(Key(1), Props::new(), move |ui| {
+                let items = [Item::action(
+                    1,
+                    if *long {
+                        "这个中文标题超过预算"
+                    } else {
+                        "OK"
+                    },
+                    1,
+                )];
+                let menu = Menu::<_, 1>::new(Key(32), &items, "返回");
+                let state = MenuState::<1>::default();
+                ui.show(liuli::component::with_text_budget::<8, _>(
+                    menu.component(&state, theme()),
+                ))
+            })
+        }
+    }
+    let mut storage = Storage::new();
+    let mut app = AppSession::<Budgeted>::new(
+        &mut storage,
+        false,
+        menu_fonts(),
+        Size::new(160, 64),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let pixels = app.screen().words().to_vec();
+    let err = app.message(InstantMs(16), (), true).unwrap_err();
+    assert!(err.contains("TextBytes"), "{err}");
+    assert_eq!(app.screen().words(), pixels);
 }

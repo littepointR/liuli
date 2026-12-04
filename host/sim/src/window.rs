@@ -19,16 +19,12 @@ use crate::clock::ClockController;
 use crate::image::rgb565_to_rgb8;
 use crate::screen::MemoryScreen;
 use crate::session::{AppSession, CompositionRoute};
-#[cfg(feature = "demos")]
-use crate::sim::{SimScenario, SimSession};
 use crate::trace::Trace;
 use crate::window_os::{ImeRect, NativeWindow, OsEvent, OsKey, is_text_input_char};
 
 const HUD_HEIGHT_PX: u32 = 28;
 const MIN_WINDOW_WIDTH: u32 = 440;
-const B1_SHORT_MAX_MS: u64 = SingleButtonConfig::DEFAULT.short_max_ms as u64;
-const B1_MID_MAX_MS: u64 = SingleButtonConfig::DEFAULT.mid_max_ms as u64;
-const WHITE_LEVEL: u8 = 48;
+const DEFAULT_LUMA_THRESHOLD: u8 = 128;
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
 pub enum DisplayFilter {
@@ -93,6 +89,10 @@ impl DisplayFilter {
 
     #[inline]
     pub fn map_word(self, raw: u16) -> u32 {
+        self.map_with_threshold(raw, DEFAULT_LUMA_THRESHOLD)
+    }
+
+    pub fn map_with_threshold(self, raw: u16, threshold: u8) -> u32 {
         let (on, off) = match self {
             Self::Rgb565 => {
                 let [r, g, b] = rgb565_to_rgb8(raw);
@@ -104,7 +104,7 @@ impl DisplayFilter {
             Self::LcdReflective => (0x00D5_E2C8, 0x0018_261B),
             Self::EInkPaper => (0x00EC_E9E0, 0x0016_1616),
         };
-        if rgb565_to_gray8(Rgb565::from(RawU16::new(raw))).0 >= WHITE_LEVEL {
+        if rgb565_to_gray8(Rgb565::from(RawU16::new(raw))).0 >= threshold {
             on
         } else {
             off
@@ -117,6 +117,8 @@ pub struct WindowConfig {
     pub title: String,
     pub scale: u32,
     pub filter: DisplayFilter,
+    pub luma_threshold: u8,
+    pub single_button: SingleButtonConfig,
     pub show_hud: bool,
     pub show_damage: bool,
     pub show_inspector: bool,
@@ -135,6 +137,8 @@ impl WindowConfig {
             title: title.into(),
             scale: 0,
             filter: DisplayFilter::Rgb565,
+            luma_threshold: DEFAULT_LUMA_THRESHOLD,
+            single_button: SingleButtonConfig::DEFAULT,
             show_hud: true,
             show_damage: false,
             show_inspector: false,
@@ -149,6 +153,16 @@ impl WindowConfig {
 
     pub const fn with_filter(mut self, filter: DisplayFilter) -> Self {
         self.filter = filter;
+        self
+    }
+
+    pub const fn with_luma_threshold(mut self, threshold: u8) -> Self {
+        self.luma_threshold = threshold;
+        self
+    }
+
+    pub const fn with_single_button(mut self, mapping: SingleButtonConfig) -> Self {
+        self.single_button = mapping;
         self
     }
 
@@ -194,45 +208,6 @@ impl WindowConfig {
         let w = (panel_w.max(1) * scale).max(min_w);
         let h = panel_h.max(1) * scale + if self.show_hud { HUD_HEIGHT_PX } else { 0 };
         (w, h)
-    }
-}
-
-/// Hardware-faithful emulator of a single momentary button (matching STM32U545 PC13 B1).
-#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
-pub struct B1Emulator {
-    inner: SingleButton,
-}
-
-impl B1Emulator {
-    pub const fn new() -> Self {
-        Self {
-            inner: SingleButton::new(),
-        }
-    }
-
-    pub const fn is_pressed(&self) -> bool {
-        self.inner.is_pressed()
-    }
-
-    pub const fn is_debouncing(&self) -> bool {
-        self.inner.is_debouncing()
-    }
-
-    /// Sample raw button level at `now`. Returns `(debounced_pressed_changed, release_action)`.
-    pub fn sample(
-        &mut self,
-        raw_pressed: bool,
-        now: InstantMs,
-    ) -> (Option<bool>, Option<RawInput>) {
-        self.inner.sample_transition(raw_pressed, now)
-    }
-
-    pub fn next_deadline(&self) -> NextWakeup {
-        self.inner.next_deadline()
-    }
-
-    pub fn hold_duration_ms(&self, now: InstantMs) -> Option<u64> {
-        self.inner.hold_duration_ms(now)
     }
 }
 
@@ -314,7 +289,7 @@ impl DisplaySink for WindowFramebuffer {
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub enum HudButton {
-    B1,
+    Button,
     Prev,
     Ok,
     Next,
@@ -399,20 +374,20 @@ impl ViewportLayout {
 
     pub fn hud_buttons(&self) -> [(HudButton, Rect, &'static str); 6] {
         let Some(hud) = self.hud else {
-            return [(HudButton::B1, Rect::ZERO, ""); 6];
+            return [(HudButton::Button, Rect::ZERO, ""); 6];
         };
         let hs = self.hud_scale.max(1);
         let y = hud.y + (4 * hs) as i32;
         let h = hud.h.saturating_sub(8 * hs);
         let defs = [
-            (HudButton::B1, 34u32, "B1"),
+            (HudButton::Button, 34u32, "Key"),
             (HudButton::Prev, 22, "<"),
             (HudButton::Ok, 26, "OK"),
             (HudButton::Next, 22, ">"),
             (HudButton::Back, 28, "Bk"),
             (HudButton::Filter, 46, "Mode"),
         ];
-        let mut out = [(HudButton::B1, Rect::ZERO, ""); 6];
+        let mut out = [(HudButton::Button, Rect::ZERO, ""); 6];
         let mut x = (6 * hs) as i32;
         for (i, (id, w, label)) in defs.into_iter().enumerate() {
             let bw = w * hs;
@@ -450,8 +425,8 @@ pub struct HudStatus<'a> {
     pub now_ms: u64,
     pub paused: bool,
     pub rate: u32,
-    pub b1_hold_ms: Option<u64>,
-    pub b1_down: bool,
+    pub button_hold_ms: Option<u64>,
+    pub button_down: bool,
     pub focus_rect: Option<Rect>,
     pub hover_rect: Option<Rect>,
     pub damage: &'a [Rect],
@@ -460,6 +435,7 @@ pub struct HudStatus<'a> {
 pub struct WindowCompositor {
     buf: Vec<u32>,
     mapped: Vec<u32>,
+    luma_threshold: u8,
 }
 
 impl Default for WindowCompositor {
@@ -473,7 +449,13 @@ impl WindowCompositor {
         Self {
             buf: Vec::new(),
             mapped: Vec::new(),
+            luma_threshold: DEFAULT_LUMA_THRESHOLD,
         }
+    }
+
+    pub const fn with_luma_threshold(mut self, threshold: u8) -> Self {
+        self.luma_threshold = threshold;
+        self
     }
 
     pub fn pixels(&self) -> &[u32] {
@@ -506,7 +488,7 @@ impl WindowCompositor {
 
         self.mapped.resize(pw * ph, 0);
         for (dst, &w) in self.mapped.iter_mut().zip(words.iter()) {
-            *dst = status.filter.map_word(w);
+            *dst = status.filter.map_with_threshold(w, self.luma_threshold);
         }
 
         // Crisp bezel around the emulated physical panel.
@@ -626,7 +608,7 @@ impl WindowCompositor {
             let mut right_edge = 6 * hs;
             for (btn, rect, text) in layout.hud_buttons() {
                 right_edge = rect.x + rect.w as i32;
-                let active = btn == HudButton::B1 && status.b1_down;
+                let active = btn == HudButton::Button && status.button_down;
                 let bg = if active {
                     0x003B_82F6
                 } else if btn == HudButton::Filter {
@@ -657,18 +639,8 @@ impl WindowCompositor {
                 self.draw_text_clipped_scaled(tx, ty, label, cw, ch, cw as i32, hs, 0x00E6_EDF5);
             }
 
-            let info = if let Some(held) = status.b1_hold_ms {
-                let kind = if held < B1_SHORT_MAX_MS {
-                    "Next"
-                } else if held < B1_MID_MAX_MS {
-                    "Act"
-                } else {
-                    "Back"
-                };
-                format!(
-                    "B1 {held}ms->{kind} | #{} {}x",
-                    status.frame_id, status.rate
-                )
+            let info = if let Some(held) = status.button_hold_ms {
+                format!("Key {held}ms | #{} {}x", status.frame_id, status.rate)
             } else if status.paused {
                 format!(
                     "{}x{} | PAUSE {}x | #{}",
@@ -676,7 +648,7 @@ impl WindowCompositor {
                 )
             } else {
                 format!(
-                    "{}x{} {}x | #{} {}ms | F1:HUD F2:Mode F3:Dmg F4:Insp F6:B1 F8:Trace",
+                    "{}x{} {}x | #{} {}ms | F1:HUD F2:Mode F3:Dmg F4:Insp F6:Key F8:Trace",
                     layout.panel_w,
                     layout.panel_h,
                     layout.scale.max(1),
@@ -817,8 +789,8 @@ fn scale_panel_rect(layout: &ViewportLayout, r: Rect) -> Rect {
 enum WindowAction {
     Input(RawInput),
     Text(NativeText),
-    B1Raw(bool),
-    CancelB1,
+    ButtonRaw(bool),
+    CancelButton,
     FocusLostReset,
     ToggleHud,
     CycleFilter,
@@ -897,16 +869,6 @@ impl DesktopWindow {
     ) -> Result<(), String> {
         run_session(session, config)
     }
-
-    #[cfg(feature = "demos")]
-    pub fn run_scenario(scenario: SimScenario, config: WindowConfig) -> Result<(), String> {
-        let mut storage = Box::new(Storage::new());
-        let mut session = SimSession::new(scenario, &mut storage, InstantMs(0), false)?;
-        match &mut session {
-            SimSession::Settings(s) => Self::run_app(s, config),
-            SimSession::Terminal(s) => Self::run_app(s, config),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -932,31 +894,31 @@ impl NativeIme {
 
 struct InteractionTracker {
     left_down_panel: bool,
-    b1_hud_down: bool,
+    button_hud_down: bool,
     f6_down: bool,
     enter_down: bool,
     space_down: bool,
     ime: NativeIme,
-    b1: B1Emulator,
+    button: SingleButton,
     hover_pos: Option<Point>,
 }
 
 impl InteractionTracker {
-    const fn new() -> Self {
+    const fn new(mapping: SingleButtonConfig) -> Self {
         Self {
             left_down_panel: false,
-            b1_hud_down: false,
+            button_hud_down: false,
             f6_down: false,
             enter_down: false,
             space_down: false,
             ime: NativeIme::Idle,
-            b1: B1Emulator::new(),
+            button: SingleButton::with_config(mapping),
             hover_pos: None,
         }
     }
 
-    fn b1_raw_down(&self) -> bool {
-        self.b1_hud_down || self.f6_down
+    fn button_raw_down(&self) -> bool {
+        self.button_hud_down || self.f6_down
     }
 }
 
@@ -1015,12 +977,12 @@ fn translate_os_events(
                         id: PointerId(1),
                     }));
                 }
-                if std::mem::take(&mut tracker.b1_hud_down) && !tracker.f6_down {
-                    out.push(WindowAction::CancelB1);
+                if std::mem::take(&mut tracker.button_hud_down) && !tracker.f6_down {
+                    out.push(WindowAction::CancelButton);
                 }
             }
             OsEvent::FocusLost => {
-                tracker.b1_hud_down = false;
+                tracker.button_hud_down = false;
                 tracker.f6_down = false;
                 let cancel_ime = matches!(tracker.ime, NativeIme::Composing(_));
                 if cancel_ime {
@@ -1046,9 +1008,9 @@ fn translate_os_events(
                     }));
                 }
                 ClientHit::Hud(btn) => match btn {
-                    HudButton::B1 => {
-                        tracker.b1_hud_down = true;
-                        out.push(WindowAction::B1Raw(tracker.b1_raw_down()));
+                    HudButton::Button => {
+                        tracker.button_hud_down = true;
+                        out.push(WindowAction::ButtonRaw(tracker.button_raw_down()));
                     }
                     HudButton::Prev => out.push(WindowAction::Input(RawInput::Nav(NavDir::Prev))),
                     HudButton::Ok => out.push(WindowAction::Input(RawInput::Activate)),
@@ -1081,9 +1043,9 @@ fn translate_os_events(
                 }
             }
             OsEvent::PointerUp { x, y } => {
-                if tracker.b1_hud_down {
-                    tracker.b1_hud_down = false;
-                    out.push(WindowAction::B1Raw(tracker.b1_raw_down()));
+                if tracker.button_hud_down {
+                    tracker.button_hud_down = false;
+                    out.push(WindowAction::ButtonRaw(tracker.button_raw_down()));
                 }
                 if tracker.left_down_panel {
                     tracker.left_down_panel = false;
@@ -1121,7 +1083,7 @@ fn translate_os_events(
                 OsKey::F(5) if !*repeat => out.push(WindowAction::TogglePause),
                 OsKey::F(6) if !*repeat => {
                     tracker.f6_down = true;
-                    out.push(WindowAction::B1Raw(tracker.b1_raw_down()));
+                    out.push(WindowAction::ButtonRaw(tracker.button_raw_down()));
                 }
                 OsKey::F(8) if !*repeat => out.push(WindowAction::SaveTrace),
                 OsKey::F(9) => out.push(WindowAction::StepFrame),
@@ -1197,7 +1159,7 @@ fn translate_os_events(
                 OsKey::F(6) => {
                     if tracker.f6_down {
                         tracker.f6_down = false;
-                        out.push(WindowAction::B1Raw(tracker.b1_raw_down()));
+                        out.push(WindowAction::ButtonRaw(tracker.button_raw_down()));
                     }
                 }
                 OsKey::Enter => {
@@ -1289,10 +1251,10 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
     let mut dpi_scale = native.dpi_scale();
     let mut layout =
         ViewportLayout::compute_with_dpi(cw, ch, panel_w, panel_h, config.show_hud, dpi_scale);
-    let mut compositor = WindowCompositor::new();
+    let mut compositor = WindowCompositor::new().with_luma_threshold(config.luma_threshold);
     let wall_start = Instant::now();
     let mut clock = ClockController::new(InstantMs(session.snapshot().now_ms), wall_start);
-    let mut tracker = InteractionTracker::new();
+    let mut tracker = InteractionTracker::new(config.single_button);
     let mut trace = Trace::with_metadata(
         Size::new(panel_w, panel_h),
         session.engine().input_profile(),
@@ -1302,7 +1264,7 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
     let mut dirty_overlay = session.snapshot().damage.clone();
     let mut bands_overlay = session.snapshot().band_rects.clone();
     let mut needs_redraw = true;
-    let mut last_b1_tick = wall_start;
+    let mut last_button_tick = wall_start;
     let mut last_text_enabled = false;
     let mut last_ime_area: Option<ImeRect> = None;
 
@@ -1352,7 +1314,8 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
         os_events.clear();
         native.poll_events(&mut os_events);
         let wall_now = Instant::now();
-        let b1_now = InstantMs(wall_now.saturating_duration_since(wall_start).as_millis() as u64);
+        let button_now =
+            InstantMs(wall_now.saturating_duration_since(wall_start).as_millis() as u64);
         let mut now = clock.sample_wall(wall_now);
 
         for event in &os_events {
@@ -1384,8 +1347,8 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
             for action in actions.drain(..) {
                 match action {
                     WindowAction::Close => return Ok(()),
-                    WindowAction::FocusLostReset | WindowAction::CancelB1 => {
-                        tracker.b1 = B1Emulator::new();
+                    WindowAction::FocusLostReset | WindowAction::CancelButton => {
+                        tracker.button = SingleButton::with_config(config.single_button);
                         let prev_frame = session.snapshot().frame_id;
                         session.set_focused_pressed(now, false, false)?;
                         if session.snapshot().frame_id != prev_frame {
@@ -1471,8 +1434,8 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                             .map_err(|e| e.to_string())?;
                         native.set_title(&format!("{} [Saved {}]", config.title, path.display()));
                     }
-                    WindowAction::B1Raw(raw) => {
-                        let (changed, ev) = tracker.b1.sample(raw, b1_now);
+                    WindowAction::ButtonRaw(raw) => {
+                        let (changed, ev) = tracker.button.sample_transition(raw, button_now);
                         if let Some(p) = changed {
                             session.set_focused_pressed(now, p, false)?;
                             trace.record_focused_pressed(now, p);
@@ -1516,20 +1479,22 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
             }
         }
 
-        let (b1_changed, b1_ev) = tracker.b1.sample(tracker.b1_raw_down(), b1_now);
-        if let Some(p) = b1_changed {
+        let (button_changed, button_ev) = tracker
+            .button
+            .sample_transition(tracker.button_raw_down(), button_now);
+        if let Some(p) = button_changed {
             session.set_focused_pressed(now, p, false)?;
             trace.record_focused_pressed(now, p);
             refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
             needs_redraw = true;
         }
-        if let Some(input) = b1_ev {
+        if let Some(input) = button_ev {
             session.step_recorded(now, Some(input), false, Some(&mut trace))?;
             refresh_overlays(session, &mut dirty_overlay, &mut bands_overlay);
             needs_redraw = true;
         }
-        if tracker.b1.is_pressed() && last_b1_tick.elapsed() >= Duration::from_millis(45) {
-            last_b1_tick = wall_now;
+        if tracker.button.is_pressed() && last_button_tick.elapsed() >= Duration::from_millis(45) {
+            last_button_tick = wall_now;
             needs_redraw = true;
         }
 
@@ -1553,8 +1518,8 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                 now_ms: now.0,
                 paused: clock.is_paused(),
                 rate: clock.rate(),
-                b1_hold_ms: tracker.b1.hold_duration_ms(b1_now),
-                b1_down: tracker.b1.is_pressed() || tracker.b1.is_debouncing(),
+                button_hold_ms: tracker.button.hold_duration_ms(button_now),
+                button_down: tracker.button.is_pressed() || tracker.button.is_debouncing(),
                 focus_rect,
                 hover_rect,
                 damage: if config.show_damage {
@@ -1575,14 +1540,16 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
         }
 
         let wake = session.engine().wakeup(now);
-        let b1_wake = tracker.b1.next_deadline();
-        let b1_wait = match b1_wake {
+        let button_wake = tracker.button.next_deadline();
+        let button_wait = match button_wake {
             NextWakeup::Now => Some(Duration::ZERO),
-            NextWakeup::At(t) => Some(Duration::from_millis(t.0.saturating_sub(b1_now.0).max(1))),
+            NextWakeup::At(t) => Some(Duration::from_millis(
+                t.0.saturating_sub(button_now.0).max(1),
+            )),
             NextWakeup::OnEvent => None,
         };
         let mut wait = if clock.is_paused() {
-            b1_wait
+            button_wait
         } else {
             let eng_wait = match wake {
                 NextWakeup::Now => Some(Duration::ZERO),
@@ -1593,14 +1560,14 @@ fn run_session<A: App, F: FontProvider + TextMeasurer>(
                 }
                 NextWakeup::OnEvent => None,
             };
-            match (eng_wait, b1_wait) {
+            match (eng_wait, button_wait) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (Some(a), None) => Some(a),
                 (None, Some(b)) => Some(b),
                 (None, None) => None,
             }
         };
-        if tracker.b1.is_pressed() {
+        if tracker.button.is_pressed() {
             wait = Some(wait.map_or(Duration::from_millis(40), |d| {
                 d.min(Duration::from_millis(40))
             }));
@@ -1624,10 +1591,11 @@ mod tests {
     }
     impl App for Editors {
         type Model = Self;
+        type ViewState = ();
         type Msg = ();
         fn view(m: &Self) -> impl Scene {
             let color = Rgb565::new(m.page, (m.edits.len() * 4) as u8, 10);
-            layout(Key(1), NodeProps::new().bg(color), |ui| {
+            layout(Key(1), Props::new().bg(color), |ui| {
                 ui.custom(
                     Key(2),
                     NodeProps::new()
@@ -1662,9 +1630,7 @@ mod tests {
         }
     }
     fn editor_session(storage: &mut Storage) -> AppSession<'_, 'static, Editors, Lf4Font<'static>> {
-        let font =
-            Lf4Font::from_bytes(include_bytes!("../../../apps/settings/assets/settings.lf4"))
-                .unwrap();
+        let font = Lf4Font::from_bytes(include_bytes!("../tests/assets/body16.lf4")).unwrap();
         AppSession::new(
             storage,
             Editors::default(),
@@ -1683,7 +1649,7 @@ mod tests {
             for old_returns in [false, true] {
                 let mut storage = Storage::new();
                 let mut live = editor_session(&mut storage);
-                let mut tracker = InteractionTracker::new();
+                let mut tracker = InteractionTracker::new(SingleButtonConfig::DEFAULT);
                 let mut trace =
                     Trace::with_metadata(Size::new(24, 16), live.engine().input_profile());
                 let mut events = vec![
@@ -1758,7 +1724,7 @@ mod tests {
         let layout = ViewportLayout::compute(440, 200, 128, 64, true);
         let (x, y) = (layout.dest.x + 10, layout.dest.y + 10);
         for released in [false, true] {
-            let mut tracker = InteractionTracker::new();
+            let mut tracker = InteractionTracker::new(SingleButtonConfig::DEFAULT);
             tracker.ime = NativeIme::Composing(editor);
             tracker.enter_down = true;
             let mut events = vec![OsEvent::PointerDown { x, y }];
@@ -1798,7 +1764,7 @@ mod tests {
         let mut storage = Storage::new();
         let editor = editor_session(&mut storage).engine().text_owner().unwrap();
         let layout = ViewportLayout::compute(440, 200, 128, 64, true);
-        let mut tracker = InteractionTracker::new();
+        let mut tracker = InteractionTracker::new(SingleButtonConfig::DEFAULT);
         let mut actions = Vec::new();
         let mut resized = None;
         let mut redraw = false;
@@ -1970,7 +1936,7 @@ mod tests {
     #[test]
     fn unclamped_drag_release_right_click_noop_and_space_hold() {
         let layout = ViewportLayout::compute(440, 200, 128, 64, true);
-        let mut tracker = InteractionTracker::new();
+        let mut tracker = InteractionTracker::new(SingleButtonConfig::DEFAULT);
         let mut actions = Vec::new();
         let mut resized = None;
         let mut redraw = false;
@@ -1989,7 +1955,7 @@ mod tests {
                 x: layout.dest.x - 12,
                 y: layout.dest.y + layout.dest.h as i32 + 9,
             },
-            // Right click must never synthesize B1Raw.
+            // Right click must never synthesize ButtonRaw.
             OsEvent::RightDown,
             OsEvent::RightUp,
             // Space holds/releases HoldKey::Activate cleanly.
@@ -2019,8 +1985,10 @@ mod tests {
         };
         assert_eq!(drag_up, drag_move);
         assert!(
-            !actions.iter().any(|a| matches!(a, WindowAction::B1Raw(_))),
-            "right click must not trigger B1Raw: {actions:?}"
+            !actions
+                .iter()
+                .any(|a| matches!(a, WindowAction::ButtonRaw(_))),
+            "right click must not trigger ButtonRaw: {actions:?}"
         );
         assert_eq!(
             actions[3..],
@@ -2067,8 +2035,8 @@ mod tests {
             now_ms: 1280,
             paused: false,
             rate: 1,
-            b1_hold_ms: None,
-            b1_down: false,
+            button_hold_ms: None,
+            button_down: false,
             focus_rect: None,
             hover_rect: None,
             damage: &[],

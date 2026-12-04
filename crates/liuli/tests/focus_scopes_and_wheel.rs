@@ -35,7 +35,7 @@ impl DrawTarget for NullSink {
     }
 }
 
-const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/settings/assets/settings.lf4");
+const SETTINGS_LF4: &[u8] = include_bytes!("assets/body16.lf4");
 
 fn fonts() -> FontSet<'static> {
     FontSet::single(Lf4Font::from_bytes(SETTINGS_LF4).expect("valid font"))
@@ -54,6 +54,7 @@ struct ScopeApp;
 
 impl App for ScopeApp {
     type Model = ScopeModel;
+    type ViewState = ();
     type Msg = u8;
 
     fn is_tab_key(key: Key) -> bool {
@@ -82,13 +83,11 @@ impl App for ScopeApp {
         let active_tab = m.active_tab;
         layout(
             Key(1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1)),
+            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Fill(1))
                         .height(Length::Fill(1))
                         .gap(4),
@@ -142,7 +141,8 @@ impl App for ScopeApp {
                                         for i in 0..20u32 {
                                             list.button(
                                                 Key(100 + i),
-                                                NodeProps::new()
+                                                Props::new()
+                                                    .input(InputSpec::READ_ONLY)
                                                     .width(Length::Fill(1))
                                                     .height(Length::Px(28))
                                                     .focusable(true)
@@ -156,7 +156,8 @@ impl App for ScopeApp {
                         )?;
                         col.button(
                             Key(200),
-                            NodeProps::new()
+                            Props::new()
+                                .input(InputSpec::READ_ONLY)
                                 .width(Length::Fill(1))
                                 .height(Length::Px(28))
                                 .focusable(true)
@@ -309,6 +310,7 @@ struct GroupApp;
 
 impl App for GroupApp {
     type Model = GroupModel;
+    type ViewState = ();
     type Msg = Key;
 
     fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
@@ -335,20 +337,19 @@ impl App for GroupApp {
         let ws = m.wrap_sel;
         layout(
             Key(1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1)),
+            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Fill(1))
                         .height(Length::Fill(1))
                         .gap(6),
                     |col| {
                         col.button(
                             Key(5),
-                            NodeProps::new()
+                            Props::new()
+                                .input(InputSpec::READ_ONLY)
                                 .width(Length::Fill(1))
                                 .height(Length::Px(28))
                                 .focusable(true),
@@ -362,8 +363,9 @@ impl App for GroupApp {
                                 .focus_scope(FocusScope::GroupImmediateClamp),
                             |row| {
                                 for i in 0..3u8 {
-                                    row.button(
+                                    row.leaf(
                                         Key(11 + u32::from(i)),
+                                        NodeKind::Button,
                                         NodeProps::new()
                                             .width(Length::Px(70))
                                             .height(Length::Px(28))
@@ -383,8 +385,9 @@ impl App for GroupApp {
                                 .focus_scope(FocusScope::GroupDeferredWrap),
                             |row| {
                                 for i in 0..3u8 {
-                                    row.button(
+                                    row.leaf(
                                         Key(21 + u32::from(i)),
+                                        NodeKind::Button,
                                         NodeProps::new()
                                             .width(Length::Px(70))
                                             .height(Length::Px(28))
@@ -469,6 +472,7 @@ struct WheelApp;
 
 impl App for WheelApp {
     type Model = ();
+    type ViewState = ();
     type Msg = ();
 
     fn on_action(_: &Self::Model, _: UiAction) -> Option<Self::Msg> {
@@ -482,9 +486,7 @@ impl App for WheelApp {
     fn view(_: &Self::Model) -> impl Scene {
         layout(
             Key(1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1)),
+            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
             |root| {
                 root.scroll_y(
                     Key(10),
@@ -503,7 +505,7 @@ impl App for WheelApp {
                                 for i in 0..5u32 {
                                     inner.label(
                                         Key(30 + i),
-                                        NodeProps::new()
+                                        Props::new()
                                             .width(Length::Fill(1))
                                             .height(Length::Px(24))
                                             .text(TextRef::Static("Row")),
@@ -515,7 +517,8 @@ impl App for WheelApp {
                         for i in 0..8u32 {
                             outer.button(
                                 Key(50 + i),
-                                NodeProps::new()
+                                Props::new()
+                                    .input(InputSpec::READ_ONLY)
                                     .width(Length::Fill(1))
                                     .height(Length::Px(28))
                                     .focusable(true)
@@ -633,6 +636,7 @@ struct MultiApp;
 
 impl App for MultiApp {
     type Model = MultiModel;
+    type ViewState = ();
     type Msg = UiAction;
 
     fn on_action(_: &Self::Model, a: UiAction) -> Option<Self::Msg> {
@@ -681,19 +685,18 @@ impl App for MultiApp {
         let ranged = m.ranged;
         layout(
             Key(1),
-            NodeProps::new()
-                .width(Length::Fill(1))
-                .height(Length::Fill(1)),
+            Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
             move |root| {
                 root.column(
                     Key(2),
-                    NodeProps::new()
+                    Props::new()
                         .width(Length::Fill(1))
                         .height(Length::Fill(1))
                         .gap(4),
                     |col| {
-                        col.button(
+                        col.leaf(
                             Key(10),
+                            NodeKind::Button,
                             NodeProps::new()
                                 .width(Length::Fill(1))
                                 .height(Length::Px(28))
@@ -811,6 +814,7 @@ fn nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel() {
     struct R1App;
     impl App for R1App {
         type Model = R1Model;
+        type ViewState = ();
         type Msg = R1Msg;
 
         fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
@@ -854,15 +858,11 @@ fn nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel() {
         fn view(m: &Self::Model) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
-                    .size(Length::Fill(1), Length::Fill(1))
-                    .gap(4),
+                Props::new().size(Length::Fill(1), Length::Fill(1)),
                 |ui| {
                     ui.column(
                         Key(2),
-                        NodeProps::new()
-                            .size(Length::Fill(1), Length::Fill(1))
-                            .gap(4),
+                        Props::new().size(Length::Fill(1), Length::Fill(1)).gap(4),
                         |col| {
                             col.custom(
                                 Key(10),
@@ -895,7 +895,9 @@ fn nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel() {
                                 |ov| {
                                     ov.button(
                                         Key(21),
-                                        NodeProps::new().size(Length::Px(40), Length::Px(20)),
+                                        Props::new()
+                                            .input(InputSpec::READ_ONLY)
+                                            .size(Length::Px(40), Length::Px(20)),
                                     )
                                 },
                             )?;
@@ -906,7 +908,7 @@ fn nav_2d_single_button_wrap_modeless_focus_and_modal_capture_cancel() {
                                 |ov| {
                                     ov.button(
                                         Key(31),
-                                        NodeProps::new()
+                                        Props::new()
                                             .size(Length::Px(60), Length::Px(20))
                                             .focusable(true)
                                             .clickable(true),
@@ -1036,6 +1038,7 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
     struct PackApp;
     impl App for PackApp {
         type Model = PackModel;
+        type ViewState = ();
         type Msg = PackMsg;
         const ADAPTIVE_LAYOUT: bool = true;
 
@@ -1075,13 +1078,11 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
         fn view(m: &Self::Model) -> impl Scene {
             layout(
                 Key(1),
-                NodeProps::new()
-                    .width(Length::Fill(1))
-                    .height(Length::Fill(1)),
+                Props::new().width(Length::Fill(1)).height(Length::Fill(1)),
                 |root| {
                     root.column(
                         Key(2),
-                        NodeProps::new()
+                        Props::new()
                             .width(Length::Fill(1))
                             .height(Length::Fill(1))
                             .gap(2),
@@ -1135,7 +1136,8 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
                                     if sv.optional(!m.anchor_hidden) {
                                         sv.button(
                                             Key(41),
-                                            NodeProps::new()
+                                            Props::new()
+                                                .input(InputSpec::READ_ONLY)
                                                 .width(Length::Px(80))
                                                 .height(Length::Px(30))
                                                 .text(TextRef::Static("Anc")),
@@ -1143,7 +1145,7 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
                                     }
                                     sv.label(
                                         Key(42),
-                                        NodeProps::new()
+                                        Props::new()
                                             .width(Length::Px(80))
                                             .height(Length::Px(140))
                                             .text(TextRef::Static("Tall")),
@@ -1163,7 +1165,7 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
                                             |m_ui| {
                                                 m_ui.button(
                                                     Key(51),
-                                                    NodeProps::new()
+                                                    Props::new()
                                                         .width(Length::Px(60))
                                                         .height(Length::Px(24))
                                                         .focusable(true)
@@ -1188,7 +1190,7 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
                             // HOLD_CONFIRM button + SINGLE_BUTTON ranged slider
                             col.button(
                                 Key(60),
-                                NodeProps::new()
+                                Props::new()
                                     .width(Length::Px(60))
                                     .height(Length::Px(24))
                                     .input(InputSpec::HOLD_CONFIRM)
@@ -1196,16 +1198,11 @@ fn round2_core_seams_bitfields_portals_hold_and_wheel_work() {
                             )?;
                             col.slider(
                                 Key(61),
-                                NodeProps {
-                                    min: 0,
-                                    max: 10,
-                                    step: 5,
-                                    ..NodeProps::new()
-                                        .width(Length::Px(60))
-                                        .height(Length::Px(24))
-                                        .focusable(true)
-                                        .value(m.ranged)
-                                },
+                                Props::new()
+                                    .size(Length::Px(60), Length::Px(24))
+                                    .range(0, 10, 5)
+                                    .focusable(true)
+                                    .value(m.ranged),
                             )?;
                             let _ = (m.scaled, LayoutDir::Rtl);
                             Ok(())

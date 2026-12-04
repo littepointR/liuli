@@ -6,6 +6,9 @@ version.workspace = true
 license.workspace = true
 description = "Shared settings page declaration for the Liuli reference displays"
 
+[features]
+output-routing = ["liuli/output-routing"]
+
 [dependencies]
 liuli.workspace = true
 liuli-widgets = { version = "=1.0.0", path = "../../crates/widgets", features = ["menu"] }

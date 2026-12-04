@@ -1,0 +1,19 @@
+[package]
+name = "liuli-settings-sim"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "liuli-sim"
+path = "src/main.rs"
+
+[dependencies]
+liuli.workspace = true
+liuli-settings.workspace = true
+liuli-sim = { version = "=1.0.0", path = "../../host/sim" }
+
+[dev-dependencies]
+embedded-graphics.workspace = true
+liuli = { workspace = true, features = ["host-testing", "layers"] }

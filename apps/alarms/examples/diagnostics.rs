@@ -19,11 +19,14 @@ struct Model {
 
 impl App for Fixture {
     type Model = Model;
+    type ViewState = ();
     type Msg = Message;
 
     fn update(model: &mut Model, msg: Message, _: InstantMs) -> Change {
         match msg {
+            // This fixture deliberately invalidates the root without changing its pixels.
             Message::Redraw => model.revision += 1,
+            // The inspector must report the bounded list failing to construct its new rows.
             Message::Overflow => model.extra_rows = 64,
         }
         Change::View
@@ -37,16 +40,16 @@ impl App for Fixture {
         };
         layout(
             Key(1),
-            NodeProps {
-                theme_id: model.revision,
-                ..fill
-            },
+            Props::new()
+                .size(Length::Fill(1), Length::Fill(1))
+                .theme_id(model.revision),
             move |ui| {
                 ui.stack(Key(2), fill, |layers| {
-                    layers.button(Key(11), Theme::DARK.control())?;
+                    layers.leaf(Key(11), NodeKind::Button, Theme::DARK.control())?;
                     // A transparent overlay mistakenly claims hits meant for button 11.
-                    layers.label(
+                    layers.leaf(
                         Key(12),
+                        NodeKind::Label,
                         NodeProps {
                             clickable: true,
                             ..fill
@@ -75,9 +78,9 @@ impl App for Fixture {
 fn main() -> Result<(), String> {
     #[cfg(feature = "scene-planner")]
     if std::env::var_os("LIULI_PRINT_CAPACITY").is_some() {
-        let d =
-            liuli::scene::capacity::<Fixture>(&Model::default()).map_err(|e| format!("{e:?}"))?;
-        println!("liuli-capacity-v1 {} {} {}", d.nodes, d.depth, d.text_slots);
+        let d = liuli::scene::capacity_full_for::<Fixture>(&Model::default(), Size::new(96, 48))
+            .map_err(|e| format!("{e:?}"))?;
+        println!("{}", d.report());
         return Ok(());
     }
     run_diagnostics()

@@ -7,7 +7,7 @@ pub(crate) mod direct;
 use crate::{PageTransition, TransitionRole, TransitionStyle};
 use core::borrow::Borrow;
 use core::num::NonZeroU16;
-use liuli::component::{AuxDemand, Component, Demand};
+use liuli::component::{AuxDemand, Component, Demand, FullDemand};
 use liuli::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -132,9 +132,16 @@ impl<const D: usize> MenuState<D> {
 }
 
 /// ITEMS bounds siblings per level. HEIGHT and MIN_ROW bound materialized rows on
-/// large datasets. A menu reserves eight keys per item ID, starting at base + 8.
+/// large datasets. The default height covers every representable viewport. Set a
+/// product-specific maximum to tighten the static pool budget. A menu reserves eight keys per item ID, starting at base + 8.
 #[derive(Clone, Copy)]
-pub struct Menu<'a, A, const ITEMS: usize, const HEIGHT: u16 = 536, const MIN_ROW: u16 = 16> {
+pub struct Menu<
+    'a,
+    A,
+    const ITEMS: usize,
+    const HEIGHT: u16 = { u16::MAX },
+    const MIN_ROW: u16 = 16,
+> {
     pub key: Key,
     pub items: &'a [MenuItem<'a, A>],
     pub back_label: &'a str,
@@ -236,7 +243,12 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
         let row = u32::from(t.density.control_height)
             .max(line + 2 * u32::from(t.density.pad_y))
             .clamp(R.into(), u16::MAX.into()) as u16;
-        let height = size.height.min(u16::MAX.into()) as u16;
+        let screen_height = cx
+            .tree
+            .root
+            .get()
+            .map_or(size.height, |root| cx.tree.nodes[root].layout_rect.h);
+        let height = size.height.min(screen_height).min(u16::MAX.into()) as u16;
         let min_width = self
             .pane_width
             .map(u32::from)
@@ -717,33 +729,131 @@ const fn window_bound(viewport: u16, row: u16) -> usize {
     (viewport as usize + row as usize - 1).div_ceil(row as usize) + 2
 }
 
+const fn menu_demand(items: usize, height: u16, row: u16, depth: usize) -> FullDemand {
+    let visible = window_bound(height, row);
+    let rows = if visible < items { visible } else { items };
+    let list = Demand::LEAF.repeated(rows + 2).enclosed();
+    let pane = list.siblings(Demand::LEAF).enclosed();
+    let panes = if depth > 1 { 2 } else { 1 };
+    let mut aux = AuxDemand::EMPTY
+        .with_text_bytes(usize::MAX)
+        .with_part_styles(3);
+    aux.node_kinds_mask = (1 << NodeKind::Row as u8)
+        | (1 << NodeKind::Column as u8)
+        | (1 << NodeKind::ScrollY as u8)
+        | (1 << NodeKind::Label as u8)
+        | (1 << NodeKind::Button as u8);
+    aux.content_icon_kinds = 1 << NodeKind::Button as u8;
+    if cfg!(feature = "menu-motion") {
+        aux = aux.with_layout_extras(1).with_effects(1);
+    }
+    FullDemand {
+        tree: pane.repeated(panes).enclosed(),
+        aux,
+    }
+}
+
+fn item_text_bytes<A>(item: &MenuItem<'_, A>) -> usize {
+    item.title.len().saturating_add(
+        item.value
+            .map_or(0, |value| 2usize.saturating_add(value.len())),
+    )
+}
+
+/// Check all contiguous virtual windows and reachable levels. A split view
+/// retains its parent's window and its title alongside the current back button.
+fn menu_text_bytes<A>(
+    items: &[MenuItem<'_, A>],
+    rows: usize,
+    levels: usize,
+    back_label: &str,
+    title: Option<&str>,
+    parent_bytes: usize,
+    split: bool,
+) -> usize {
+    let mut window = 0usize;
+    let mut peak_rows = 0usize;
+    for (i, item) in items.iter().enumerate() {
+        if i >= rows {
+            window -= item_text_bytes(&items[i - rows]);
+        }
+        window = window.saturating_add(item_text_bytes(item));
+        if window > usize::from(u16::MAX) {
+            return window;
+        }
+        peak_rows = peak_rows.max(window);
+    }
+    let header = title.map_or(0, |title| {
+        back_label
+            .len()
+            .saturating_add(1)
+            .saturating_add(title.len())
+    });
+    let mut peak = parent_bytes
+        .saturating_add(peak_rows)
+        .saturating_add(header);
+    if levels > 1 {
+        let parent = if split {
+            peak_rows.saturating_add(title.map_or(0, str::len))
+        } else {
+            0
+        };
+        for item in items {
+            if let MenuTarget::Branch(children) = item.target {
+                peak = peak.max(menu_text_bytes(
+                    children,
+                    rows,
+                    levels - 1,
+                    back_label,
+                    Some(item.title),
+                    parent,
+                    split,
+                ));
+            }
+        }
+    }
+    peak
+}
+
 impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, const D: usize>
     Component for MenuView<'_, '_, A, T, N, H, R, D>
 {
-    const DEMAND: Demand = {
-        let visible = window_bound(H, R);
-        let rows = if visible < N { visible } else { N };
-        let list = Demand::LEAF.repeated(rows + 2).enclosed();
-        let pane = list.siblings(Demand::LEAF).enclosed();
-        pane.repeated(if D > 1 { 2 } else { 1 }).enclosed()
-    };
-    const AUX_DEMAND: AuxDemand = {
-        let visible = window_bound(H, R);
-        let rows = if visible < N { visible } else { N };
-        let panes = if D > 1 { 2 } else { 1 };
-        let base = AuxDemand::EMPTY
-            .with_text_bytes((rows * panes + 2) * 64)
-            .with_part_styles(3);
-        if cfg!(feature = "menu-motion") {
-            base.with_layout_extras(1).with_effects(1)
+    const DEMAND: Demand = menu_demand(N, H, R, D).tree;
+    const AUX_DEMAND: AuxDemand = menu_demand(N, H, R, D).aux;
+    const DEMAND_USES_VIEWPORT: bool = N > window_bound(0, R);
+    fn demand_for_viewport(viewport: Size) -> FullDemand {
+        menu_demand(N, viewport.height.min(u32::from(H)) as u16, R, D)
+    }
+    fn planned_text_bytes(&self, viewport: Size) -> Result<usize, BuildError> {
+        let height = if Self::DEMAND_USES_VIEWPORT {
+            viewport.height.min(u32::from(H)) as u16
         } else {
-            base
+            H
+        };
+        let rows = N.min(window_bound(height, R)).max(1);
+        let bytes = menu_text_bytes(
+            self.menu.items,
+            rows,
+            D,
+            self.menu.back_label,
+            None,
+            0,
+            self.menu.presentation != MenuPresentation::SinglePane,
+        );
+        if bytes > u16::MAX.into() {
+            return Err(BuildError::TextBytes);
         }
-    };
+        Ok(bytes)
+    }
     fn render(self, ui: &mut Children<'_, '_>) -> Result<(), BuildError> {
         let Self { menu, state, theme } = self;
         let t = theme.borrow();
         let fill = NodeProps::new().size(Length::Fill(1), Length::Fill(1));
+        let screen_h = if Self::DEMAND_USES_VIEWPORT {
+            ui.viewport_size().height.min(u16::MAX.into()) as u16
+        } else {
+            u16::MAX
+        };
         ui.row(menu.key, fill.gap(t.spacing()), |panes| {
             for d in menu.displayed(state) {
                 let items = menu.level(state, d).unwrap_or(&[]);
@@ -751,7 +861,7 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                     return Err(panes.business_limit(menu.key));
                 }
                 let mounted_bound = window_bound(H, R);
-                let viewport = menu.body_height(state, d);
+                let viewport = menu.body_height(state, d).min(screen_h);
                 if viewport > H
                     && items.len() > mounted_bound
                     && window_bound(viewport, state.row) > mounted_bound
@@ -760,7 +870,7 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                 }
                 let scroll = menu.scroll_key(state, d);
                 let panel = Key(scroll.0 + 3);
-                panes.column(panel, fill, |pane| {
+                panes.container(panel, NodeKind::Column, fill, |pane| {
                     if d > 0 {
                         let title = menu
                             .level(state, d - 1)
@@ -779,7 +889,11 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                             )?;
                         } else {
                             let text = pane.text_dyn(title)?;
-                            pane.label(Key(panel.0 + 1), t.caption().height(height).text(text))?;
+                            pane.leaf(
+                                Key(panel.0 + 1),
+                                NodeKind::Label,
+                                t.caption().height(height).text(text),
+                            )?;
                         }
                     }
                     let level = state.levels[d];
@@ -792,7 +906,7 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                             .map_err(|_| BuildError::InvalidRange)?,
                         NonZeroU16::new(state.row.max(R)).unwrap(),
                         level.offset,
-                        menu.body_height(state, d),
+                        viewport,
                         t.scroll_policy(ScrollPolicy::FREE),
                         |p, y| NodeProps {
                             accent: t.accent,
@@ -830,21 +944,19 @@ impl<A: Copy, T: Borrow<Theme>, const N: usize, const H: u16, const R: u16, cons
                             };
                             list.button(
                                 menu.item_key(item.id),
-                                NodeProps {
-                                    height: Length::Px(state.row.max(R).into()),
-                                    text,
-                                    icon,
-                                    checked: selected || item.checked,
-                                    enabled: item.enabled,
-                                    max_lines: 1,
-                                    ellipsis: if item.value.is_some() {
+                                style
+                                    .height(Length::Px(state.row.max(R).into()))
+                                    .text(text)
+                                    .icon(icon)
+                                    .checked(selected || item.checked)
+                                    .enabled(item.enabled)
+                                    .max_lines(1)
+                                    .ellipsis(if item.value.is_some() {
                                         EllipsisMode::Middle
                                     } else {
                                         EllipsisMode::End
-                                    },
-                                    text_align: TextAlign::Start,
-                                    ..style
-                                },
+                                    })
+                                    .text_align(TextAlign::Start),
                             )
                         },
                     )

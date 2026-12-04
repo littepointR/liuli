@@ -68,7 +68,7 @@ mod tests {
         render_band_with_accel,
     };
 
-    const SETTINGS_LF4: &[u8] = include_bytes!("../../../apps/alarms/assets/body.lf4");
+    const SETTINGS_LF4: &[u8] = include_bytes!("../tests/assets/alarm-body.lf4");
 
     #[derive(Default)]
     struct MockSink {

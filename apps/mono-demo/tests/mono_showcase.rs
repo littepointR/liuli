@@ -33,6 +33,70 @@ impl DisplayCmdBus for SpyMonoBus {
     fn delay_ms(&mut self, _ms: u32) {}
 }
 
+#[test]
+fn routed_control_drag_matches_full_reconciliation_at_every_sample() {
+    let size = Size::new(320, 240);
+    let mut allocations = [Box::new(Storage::new()), Box::new(Storage::new())];
+    let [candidate, reference] = &mut allocations;
+    let new = |storage| {
+        AppSession::<MonoDemoApp>::new(
+            storage,
+            MonoDemoModel::for_size(size),
+            mono_fonts().unwrap(),
+            size,
+            InstantMs(0),
+            true,
+        )
+        .unwrap()
+    };
+    let mut routed = new(candidate);
+    let mut full = new(reference);
+    let r = routed
+        .engine()
+        .active_tree()
+        .node_by_key(KEY_CTL_SLIDER)
+        .unwrap()
+        .visible_rect;
+    assert!(r.w > 20 && r.h > 0);
+    let pos = |fraction| Point::new(r.x + r.w as i32 * fraction / 10, r.y + r.h as i32 / 2);
+    let id = PointerId(1);
+    let mut local_changes = 0;
+    for (time, event) in [
+        (20, Some(RawInput::PointerDown { id, pos: pos(3) })),
+        (36, Some(RawInput::PointerMove { id, pos: pos(5) })),
+        (52, Some(RawInput::PointerMove { id, pos: pos(8) })),
+        (68, Some(RawInput::PointerUp { id, pos: pos(8) })),
+        (350, None),
+    ] {
+        let before = routed.engine().active_tree() as *const _;
+        let old = routed.engine().model().slider_val;
+        full.engine_mut().try_with_model(|_| ()).unwrap();
+        routed.step(InstantMs(time), event, true).unwrap();
+        full.step(InstantMs(time), event, true).unwrap();
+        assert_eq!(
+            routed.screen().words(),
+            full.screen().words(),
+            "frame {time}"
+        );
+        assert_eq!(
+            routed.engine().active_commands().as_slice(),
+            full.engine().active_commands().as_slice(),
+            "commands at {time}"
+        );
+        assert_eq!(
+            routed.engine().model().slider_val,
+            full.engine().model().slider_val
+        );
+        if routed.engine().model().slider_val != old
+            && before == routed.engine().active_tree() as *const _
+        {
+            local_changes += 1;
+        }
+    }
+    assert!(routed.engine().model().slider_val > 60);
+    assert!(local_changes >= 2, "changed drag samples rebuilt the page");
+}
+
 fn assert_neutral_mono(app: &AppSession<'_, '_, MonoDemoApp>, ctx: &str) {
     assert!(
         app.engine().build_failure().is_none(),

@@ -2,8 +2,8 @@ use core::convert::Infallible;
 
 use liuli::prelude::*;
 use liuli_settings::{
-    PageId, TOAST_DURATION_MS, TerminalApp, TerminalModel, TerminalMsg, app_fonts,
-    terminal_keys as tk,
+    PREVIEW_BAND_PIXELS, PREVIEW_SIZE, PageId, TOAST_DURATION_MS, TerminalApp, TerminalModel,
+    TerminalMsg, app_fonts, terminal_keys as tk,
 };
 
 struct MemSpiBus {
@@ -31,7 +31,7 @@ impl SpiWindowBus for MemSpiBus {
 
 #[test]
 fn terminal_three_pages_memory_restore_toast_and_diagnostics_loop_free() {
-    let screen = Rect::new(0, 0, DEFAULT_SCREEN_WIDTH, DEFAULT_SCREEN_HEIGHT);
+    let screen = Rect::from_point_size(Point::zero(), PREVIEW_SIZE);
     let mut storage = Box::new(Storage::new());
     let mut spi_chunk = [0u8; RECOMMENDED_SPI_CHUNK_BYTES];
     let mut target = SpiWindowTarget::new(
@@ -41,7 +41,7 @@ fn terminal_three_pages_memory_restore_toast_and_diagnostics_loop_free() {
         &mut spi_chunk,
     )
     .unwrap();
-    let mut scratch = [0u16; DEFAULT_BAND_PIXELS];
+    let mut scratch = [0u16; PREVIEW_BAND_PIXELS];
 
     let mut engine = Engine::<TerminalApp>::new_in_place_with_fonts(
         &mut storage,

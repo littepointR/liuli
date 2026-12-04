@@ -140,8 +140,8 @@ def test_tokens_compile_lint_and_diff() -> None:
         assert "pub fn build_dash() -> impl Scene" in view_rs
         assert ".justify(Justify::SpaceBetween)" in view_rs
         assert ".align_cross(Align::Stretch)" in view_rs
-        assert "c2.label(Key(3)," in view_rs
-        assert "c2.button(Key(4)," in view_rs
+        assert "c2.label(Key(3), Props::new()" in view_rs
+        assert "c2.button(Key(4), Props::new()" in view_rs
         assert "// Figma frame: Dashboard Screen" in view_rs
         assert "// Header Title" in view_rs and "// Primary Btn" in view_rs
         assert r'TextRef::Static("System\r\nReady\nNext")' in view_rs

@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod engine;
+mod properties;
 mod scroll;
 pub mod storage;
 #[cfg(any(feature = "complex-text", feature = "multitouch"))]
@@ -20,8 +21,19 @@ pub mod prelude {
     pub use embedded_graphics_core::geometry::{Point, Size};
     pub use embedded_graphics_core::pixelcolor::{PixelColor, Rgb565};
     pub use embedded_graphics_core::primitives::Rectangle;
-    pub use liuli_core::scene::{Scene, layout, scene};
+    pub use liuli_core::scene::{Properties, Scene, layout, property_scene, scene};
     pub use liuli_core::view::LayoutContext;
+    #[cfg(feature = "output-routing")]
+    pub use liuli_core::view::{FixedPage, PageNode};
+    #[cfg(feature = "output-routing")]
+    pub use liuli_core::{
+        fixed_page, layout_inputs, output,
+        output::{
+            LayoutInputs, LeafUpdate, Output, OutputValues, OutputView, Palette, ScalarKey, Source,
+            SourceValue,
+        },
+        output_pages, output_sources, text_output,
+    };
     #[cfg(feature = "scroll-copy")]
     pub use liuli_render::scroll_copy::{ScrollCopyCost, ScrollHistory};
 
@@ -34,11 +46,10 @@ pub mod prelude {
         L565_FLAG_INDEXED4, L565_FLAG_INDEXED8, L565_FLAG_MASK_A4, L565_FLAG_RLE,
     };
     pub use liuli_core::capacity::{
-        BuildError, DEFAULT_BAND_HEIGHT, DEFAULT_BAND_PIXELS, DEFAULT_BAND_WIDTH,
-        DEFAULT_SCREEN_HEIGHT, DEFAULT_SCREEN_WIDTH, DispatchError, FrameMetrics, LayoutError,
-        MAX_ANIMATIONS, MAX_COMMANDS, MAX_DAMAGE, MAX_DEPTH, MAX_MODALS, MAX_NODES,
-        MAX_SPARKLINE_SAMPLES, MAX_SPARKLINES, MAX_TEXT_BYTES, NodeMask, PresentError,
-        PresentStatus, TimeError, TransactionError,
+        BuildError, DEFAULT_BAND_HEIGHT, DispatchError, FrameMetrics, LayoutError, MAX_ANIMATIONS,
+        MAX_COMMANDS, MAX_DAMAGE, MAX_DEPTH, MAX_MODALS, MAX_NODES, MAX_SPARKLINE_SAMPLES,
+        MAX_SPARKLINES, MAX_TEXT_BYTES, NodeMask, PresentError, PresentStatus, TimeError,
+        TransactionError,
     };
     pub use liuli_core::color::{
         Gray8, Hsl, Hsv, PixelFormat, Rgb888, Rgba8888, contrast_ratio_x10, darken_rgb565,
@@ -93,6 +104,9 @@ pub mod prelude {
         WidgetPart, WidgetPartStyle,
     };
     pub use liuli_core::path::{FillRule, Path, PathPaint, PathVerb, PreparedPath};
+    pub use liuli_core::props::{Button, Column, Label, Props, Root, Slider};
+    #[cfg(feature = "output-routing")]
+    pub use liuli_core::props::{FixedLeaf, PageStyle};
     pub use liuli_core::time::{
         AnimProp, ClockTracker, Easing, InstantMs, MAX_REPEAT_STEPS_PER_ADVANCE, MonotonicClock32,
         NextWakeup, REPEAT_DELAY_MS, REPEAT_PERIOD_MS, ScrollPhysics, Tween,

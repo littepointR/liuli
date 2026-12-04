@@ -1,10 +1,8 @@
-use liuli::prelude::*;
 fn main() {
-    let demand = <web_alarms::App as App>::view(&liuli_alarms::Model::new(536))
-        .static_demand()
-        .unwrap();
-    println!(
-        "liuli-capacity-v1 {} {} {}",
-        demand.nodes, demand.depth, demand.text_slots
-    );
+    let demand = liuli::scene::capacity_full_for::<web_alarms::App>(
+        &liuli_alarms::Model::new(536),
+        liuli::prelude::Size::new(240, 536),
+    )
+    .unwrap();
+    println!("{}", demand.report());
 }

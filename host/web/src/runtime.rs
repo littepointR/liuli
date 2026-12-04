@@ -467,6 +467,7 @@ mod tests {
     struct WebTestApp;
     impl App for WebTestApp {
         type Model = WebTestModel;
+        type ViewState = ();
         type Msg = ActionKind;
         fn update(m: &mut WebTestModel, action: ActionKind, _: InstantMs) -> Change {
             m.actions.borrow_mut().push(action);
@@ -475,7 +476,7 @@ mod tests {
         fn view(_: &WebTestModel) -> impl liuli::scene::Scene {
             liuli::scene::scene(
                 Key(1),
-                NodeProps::new().size(Length::Fill(1), Length::Fill(1)),
+                Props::new().size(Length::Fill(1), Length::Fill(1)),
                 (
                     liuli::component::leaf(Key(2), NodeKind::Button, || {
                         NodeProps::new()
