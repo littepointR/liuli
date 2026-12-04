@@ -612,7 +612,22 @@
         return window.LiuliWeb.mount(stage.hwCanvas, wasmMod, {
           width: prof.w,
           height: prof.h,
-          imports: buildDocImports(stage)
+          imports: buildDocImports(stage),
+          buttonConfig: isMonoPageStage(stage)
+            ? Object.assign({}, B1_PROFILE, { routeToEngine: false })
+            : undefined,
+          onButton: function (ev) {
+            if (!isMonoPageStage(stage) || !stage.host || stage.needsMount) return;
+            if (ev.pressedChanged) {
+              stage.cmdQueue.push([91, ev.pressed ? 1 : 0]);
+            }
+            if (ev.action) {
+              stage.cmdQueue.push([92, ev.actionCode]);
+            }
+            if (ev.pressedChanged || ev.action) {
+              stage.host.tick();
+            }
+          }
         }).then(function (host) {
           if (stage.mountSeq !== seq || (stage.hostEl && !document.body.contains(stage.hostEl))) {
             host.dispose();
@@ -666,21 +681,34 @@
     btn.title = "U545 板载 B1：短按" + B1_LABELS[cfg.short_input] + " · 按住 " +
       (cfg.short_max_ms / 1000) + "s " + B1_LABELS[cfg.mid_input] + " · 按住 " +
       (cfg.mid_max_ms / 1000) + "s " + B1_LABELS[cfg.long_input];
-    let pressed = false;
-    function showPress() {
-      if (stage.host && !stage.needsMount && isMonoPageStage(stage)) {
-        stage.cmdQueue.push([91, pressed ? 1 : 0]);
-        stage.host.tick();
+    const pendingEdges = [];
+    function flushPending(host) {
+      if (!host || !pendingEdges.length) return;
+      for (const item of pendingEdges.splice(0)) {
+        if (item.cancel) host.buttonCancel(item.time);
+        else host.buttonEdge(item.pressed, item.time);
       }
     }
-    attachB1(btn, cfg, down => {
-      pressed = down;
-      if (!stage.host || stage.needsMount) {
-        if (down) activateStage(stage, true).then(host => { if (host && pressed) showPress(); });
-      } else {
-        showPress();
+    attachB1(btn, {
+      onEdge: function (pressed, time) {
+        if (stage.host && !stage.needsMount) {
+          stage.host.buttonEdge(pressed, time);
+        } else if (pressed || pendingEdges.length) {
+          pendingEdges.push({ cancel: false, pressed: pressed, time: time });
+          if (pressed) activateStage(stage, true).then(flushPending);
+        }
+      },
+      onCancel: function (time) {
+        if (stage.host && !stage.needsMount) {
+          stage.host.buttonCancel(time);
+        } else if (pendingEdges.length) {
+          pendingEdges.push({ cancel: true, time: time });
+        }
+      },
+      onClick: function () {
+        dispatchStageKey(stage, B1_KEYS[cfg.short_input]);
       }
-    }, action => dispatchStageKey(stage, B1_KEYS[action]));
+    });
   }
 
   /* =========================================================================

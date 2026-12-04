@@ -274,6 +274,7 @@ def package(output, fetch=False, previous=None):
         shutil.copyfile(ROOT / "checks/package-firmware.py", stage / "package-firmware.py")
         (stage/"tools").mkdir()
         shutil.copyfile(vendor / f"liuli-web-{VERSION}" / "canvas.mjs", stage / "tools/liuli-web.mjs")
+        shutil.copyfile(vendor / f"liuli-web-{VERSION}" / "liuli-web.js", stage / "tools/liuli-web.js")
         web_app = stage / "web-alarms"
         shutil.copytree(ROOT / "checks/web-host/consumer", web_app, ignore=shutil.ignore_patterns("target"))
         for script in (

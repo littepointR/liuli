@@ -8,6 +8,7 @@ description = "Shared settings page declaration for the Liuli reference displays
 
 [features]
 output-routing = ["liuli/output-routing"]
+mono = ["liuli/misc-fixed", "liuli-widgets/mono"]
 
 [dependencies]
 liuli.workspace = true

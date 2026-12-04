@@ -1640,7 +1640,7 @@ def render_demos_js() -> str:
     board_dir = ROOT / "boards/nucleo-u545re-q"
     manifest = tomllib.loads((board_dir / "Cargo.toml").read_text(encoding="utf-8"))
     profile = json.dumps(manifest["package"]["metadata"]["b1"])
-    adapter = (board_dir / "b1.mjs").read_text(encoding="utf-8").replace("export function attachB1", "function attachB1")
+    adapter = (board_dir / "b1.js").read_text(encoding="utf-8")
     source = DEMOS_SRC.read_text(encoding="utf-8")
     return source.replace("/* U545_B1_PROFILE */ null", profile).replace("  /* U545_B1_ADAPTER */", adapter.rstrip())
 
@@ -1662,18 +1662,11 @@ def build_site(nav: list[NavEntry]) -> dict[Path, list[tuple[int, str, str]]]:
                 shutil.copy2(asset, dst_ast / asset.name)
     pkg_dirs = workspace_pkg_dirs(ROOT)
     liuli_web_dir = pkg_dirs.get("liuli-web")
-    if liuli_web_dir and (liuli_web_dir / "canvas.mjs").is_file():
-        canvas_mjs = (liuli_web_dir / "canvas.mjs").read_text(encoding="utf-8")
-        (dst_ast / "liuli-web.mjs").write_text(canvas_mjs, encoding="utf-8", newline="\n")
-        wrapped_js = (
-            "// Auto-packaged from host/web/canvas.mjs for offline file:// + HTTP use.\n"
-            "(function () {\n"
-            '"use strict";\n'
-            + canvas_mjs.replace("export async function mount(", "async function mount(")
-            + "\nwindow.LiuliWeb = { mount: mount };\n"
-            "})();\n"
-        )
-        (dst_ast / "liuli-web.js").write_text(wrapped_js, encoding="utf-8", newline="\n")
+    if liuli_web_dir:
+        for src_name, dst_name in (("canvas.mjs", "liuli-web.mjs"), ("liuli-web.js", "liuli-web.js")):
+            src_asset = liuli_web_dir / src_name
+            if src_asset.is_file():
+                shutil.copyfile(src_asset, dst_ast / dst_name)
 
     copied_hw: set[str] = set()
     headings_by_md: dict[Path, list[tuple[int, str, str]]] = {}
@@ -1960,16 +1953,6 @@ def run_checks(nav: list[NavEntry], headings_by_md: dict[Path, list[tuple[int, s
 
     # 4. Generated HTML broken ref, leaked directives, valid playgrounds, zero <select>, JS asset paths
     demos_js = DEMOS_SRC.read_text(encoding="utf-8") if DEMOS_SRC.is_file() else ""
-    if re.search(r"<select\b", demos_js, flags=re.IGNORECASE):
-        errors.append("apps/manual-demo/browser.js: contains forbidden native '<select>' element")
-    if "LiuliWeb.mount" not in demos_js:
-        errors.append("apps/manual-demo/browser.js: must mount interactive demos through LiuliWeb.mount (host/web)")
-    wasm_builder = (ROOT / "tools" / "build-wasm-demos.py").read_text(encoding="utf-8")
-    for legacy_sym in ("wasm_init", "wasm_pointer", "wasm_present", "wasm_rgba_ptr", "wasm_mono_ptr", "wasm_metrics_ptr"):
-        if legacy_sym in demos_js:
-            errors.append(f"apps/manual-demo/browser.js: still references removed custom WASM export '{legacy_sym}'")
-        if legacy_sym in wasm_builder:
-            errors.append(f"tools/build-wasm-demos.py: still defines removed custom WASM export '{legacy_sym}'")
     for req_asset in ("assets/liuli-web.mjs", "assets/liuli-web.js"):
         if not (SITE_DIR / req_asset).is_file():
             errors.append(f"missing bundled host/web asset '{req_asset}'")

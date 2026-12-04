@@ -612,7 +612,22 @@
         return window.LiuliWeb.mount(stage.hwCanvas, wasmMod, {
           width: prof.w,
           height: prof.h,
-          imports: buildDocImports(stage)
+          imports: buildDocImports(stage),
+          buttonConfig: isMonoPageStage(stage)
+            ? Object.assign({}, B1_PROFILE, { routeToEngine: false })
+            : undefined,
+          onButton: function (ev) {
+            if (!isMonoPageStage(stage) || !stage.host || stage.needsMount) return;
+            if (ev.pressedChanged) {
+              stage.cmdQueue.push([91, ev.pressed ? 1 : 0]);
+            }
+            if (ev.action) {
+              stage.cmdQueue.push([92, ev.actionCode]);
+            }
+            if (ev.pressedChanged || ev.action) {
+              stage.host.tick();
+            }
+          }
         }).then(function (host) {
           if (stage.mountSeq !== seq || (stage.hostEl && !document.body.contains(stage.hostEl))) {
             host.dispose();
@@ -658,77 +673,71 @@
   const B1_KEYS = { next: 0, previous: 1, activate: 2, back: 3 };
   const B1_LABELS = { next: "切项", previous: "上一项", activate: "确认", back: "返回" };
 
-// DOM edges for the active-high B1 input. Edge times and debounce use the page's monotonic clock.
-function attachB1(btn, cfg, showPress, sendAction) {
+// DOM edges for the active-high B1 input. Raw edges and timestamps route to WASM SingleButton.
+function attachB1(btn, handlers) {
   let owner = null;
-  let stable = false;
-  let edgeAt = null;
-  let pressAt = 0;
-  let timer = null;
-  function settle(now) {
-    if (edgeAt === null || now - edgeAt < cfg.debounce_ms) return;
-    const at = edgeAt;
-    edgeAt = null;
-    const down = owner !== null;
-    if (down === stable) return;
-    stable = down;
-    showPress(down);
-    if (down) {
-      pressAt = at;
-    } else {
-      const held = at - pressAt;
-      const action = held < cfg.short_max_ms ? cfg.short_input :
-        held < cfg.mid_max_ms ? cfg.mid_input : cfg.long_input;
-      sendAction(action);
+  let suppressClick = false;
+  function emitEdge(pressed, time) {
+    if (handlers && typeof handlers.onEdge === "function") {
+      handlers.onEdge(pressed, time);
     }
   }
-  function debounce() {
-    const now = Math.floor(performance.now());
-    settle(now);
-    if (edgeAt !== null) timer = setTimeout(debounce, edgeAt + cfg.debounce_ms - now);
-  }
-  function edge(nextOwner, time) {
-    const now = Math.floor(time);
-    // A busy event loop can deliver an edge before the previous debounce timer runs.
-    settle(now);
-    owner = nextOwner;
-    edgeAt = now;
-    clearTimeout(timer);
-    timer = setTimeout(debounce, Math.max(0, now + cfg.debounce_ms - Math.floor(performance.now())));
-  }
-  function cancel() {
-    clearTimeout(timer);
-    owner = edgeAt = null;
-    if (stable) showPress(false);
-    stable = false;
+  function emitCancel(time) {
+    if (handlers && typeof handlers.onCancel === "function") {
+      handlers.onCancel(time);
+    }
   }
   function start(input, time) {
     if (owner !== null) return false;
-    edge(input, time);
+    owner = input;
+    emitEdge(true, time);
+    return true;
+  }
+  function finish(input, time) {
+    if (owner !== input) return false;
+    owner = null;
+    emitEdge(false, time);
+    return true;
+  }
+  function cancel(time) {
+    if (owner === null) return false;
+    owner = null;
+    emitCancel(time);
     return true;
   }
   btn.addEventListener("pointerdown", e => {
     if (e.button === 0 && start(e.pointerId, e.timeStamp)) btn.setPointerCapture(e.pointerId);
   });
-  btn.addEventListener("pointerup", e => { if (owner === e.pointerId) edge(null, e.timeStamp); });
-  btn.addEventListener("pointercancel", e => { if (owner === e.pointerId) cancel(); });
-  btn.addEventListener("lostpointercapture", e => { if (owner === e.pointerId) cancel(); });
+  btn.addEventListener("pointerup", e => { finish(e.pointerId, e.timeStamp); });
+  btn.addEventListener("pointercancel", e => { if (owner === e.pointerId) cancel(e.timeStamp); });
+  btn.addEventListener("lostpointercapture", e => { if (owner === e.pointerId) cancel(e.timeStamp); });
   btn.addEventListener("keydown", e => {
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
+    suppressClick = true;
     if (!e.repeat) start(e.key, e.timeStamp);
   });
   btn.addEventListener("keyup", e => {
     if (owner !== e.key) return;
     e.preventDefault();
-    edge(null, e.timeStamp);
+    suppressClick = true;
+    finish(e.key, e.timeStamp);
   });
-  btn.addEventListener("blur", () => { if (owner !== null) cancel(); });
+  btn.addEventListener("blur", e => {
+    cancel(e && typeof e.timeStamp === "number" ? e.timeStamp : performance.now());
+  });
   btn.addEventListener("click", e => {
-    if (e.detail === 0 && owner === null && edgeAt === null) {
-      sendAction(cfg.short_input);
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
+    if (e.detail === 0 && owner === null && handlers && typeof handlers.onClick === "function") {
+      handlers.onClick();
     }
   });
+}
+if (typeof module === "object" && module.exports) {
+  module.exports = { attachB1 };
 }
 
   function wireB1Button(btn, stage) {
@@ -737,21 +746,34 @@ function attachB1(btn, cfg, showPress, sendAction) {
     btn.title = "U545 板载 B1：短按" + B1_LABELS[cfg.short_input] + " · 按住 " +
       (cfg.short_max_ms / 1000) + "s " + B1_LABELS[cfg.mid_input] + " · 按住 " +
       (cfg.mid_max_ms / 1000) + "s " + B1_LABELS[cfg.long_input];
-    let pressed = false;
-    function showPress() {
-      if (stage.host && !stage.needsMount && isMonoPageStage(stage)) {
-        stage.cmdQueue.push([91, pressed ? 1 : 0]);
-        stage.host.tick();
+    const pendingEdges = [];
+    function flushPending(host) {
+      if (!host || !pendingEdges.length) return;
+      for (const item of pendingEdges.splice(0)) {
+        if (item.cancel) host.buttonCancel(item.time);
+        else host.buttonEdge(item.pressed, item.time);
       }
     }
-    attachB1(btn, cfg, down => {
-      pressed = down;
-      if (!stage.host || stage.needsMount) {
-        if (down) activateStage(stage, true).then(host => { if (host && pressed) showPress(); });
-      } else {
-        showPress();
+    attachB1(btn, {
+      onEdge: function (pressed, time) {
+        if (stage.host && !stage.needsMount) {
+          stage.host.buttonEdge(pressed, time);
+        } else if (pressed || pendingEdges.length) {
+          pendingEdges.push({ cancel: false, pressed: pressed, time: time });
+          if (pressed) activateStage(stage, true).then(flushPending);
+        }
+      },
+      onCancel: function (time) {
+        if (stage.host && !stage.needsMount) {
+          stage.host.buttonCancel(time);
+        } else if (pendingEdges.length) {
+          pendingEdges.push({ cancel: true, time: time });
+        }
+      },
+      onClick: function () {
+        dispatchStageKey(stage, B1_KEYS[cfg.short_input]);
       }
-    }, action => dispatchStageKey(stage, B1_KEYS[action]));
+    });
   }
 
   /* =========================================================================
