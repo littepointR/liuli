@@ -54,10 +54,10 @@ pub use canvas_ext::{
 };
 pub use charts::{
     CartesianChart, ChartAxisSpec, ChartCursor, ChartGeometry, ChartKind, ChartNavigation,
-    ChartReading, DonutSlice, HBarItem, ThresholdBand, WaveformBuffer, chart_index_from_x,
-    paint_area_chart, paint_donut_chart, paint_horizontal_bar_chart, paint_segmented_arc_gauge,
-    paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart, paint_vu_meter,
-    paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
+    ChartReading, DonutSlice, HBarItem, TelemetryInteraction, ThresholdBand, WaveformBuffer,
+    chart_index_from_x, paint_area_chart, paint_donut_chart, paint_horizontal_bar_chart,
+    paint_segmented_arc_gauge, paint_stacked_bar_chart, paint_status_grid, paint_telemetry_chart,
+    paint_vu_meter, paint_waveform, telemetry_plot_rect, telemetry_plot_rect_with_line_height,
 };
 pub use control::{Control, InputDispatch, PaintDispatch, WidgetControl};
 pub use controls::{
@@ -67,10 +67,10 @@ pub use controls::{
 #[cfg(feature = "output-routing")]
 pub use data::SelectableTable;
 pub use data::{
-    AnimatedSeries, ChartSeries, GaugeSpec, RichTextLinkPress, RichTextOptions, TableColumn,
-    TextSpan, data_table, data_table_row_action, gauge, hit_test_rich_text, measure_rich_text,
-    paint_bar_chart, paint_gauge, paint_multi_line_chart, paint_rich_text, paint_rich_text_with,
-    paint_spinner, rich_text, rich_text_with_input, spinner,
+    AnimatedSeries, ChartSeries, GaugeSpec, RichTextInteraction, RichTextLinkPress,
+    RichTextOptions, TableColumn, TextSpan, data_table, data_table_row_action, gauge,
+    hit_test_rich_text, measure_rich_text, paint_bar_chart, paint_gauge, paint_multi_line_chart,
+    paint_rich_text, paint_rich_text_with, paint_spinner, rich_text, rich_text_with_input, spinner,
 };
 pub use datetime::{
     CalendarDate, CalendarParts, CalendarState, DatePickerState, DurationPickerState, TimeOfDay,

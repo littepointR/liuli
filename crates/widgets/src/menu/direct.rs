@@ -30,9 +30,15 @@ impl RowMotion {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PointerHit {
+    Back,
+    Item(u16),
+}
+
 /// Single-pane keyboard/encoder presenter. Owns only the open path, per-level cursors
 /// and the most recent outgoing path. Storage is independent of the number of siblings.
-pub(crate) struct MenuPainter<const DEPTH: usize> {
+pub struct MenuPainter<const DEPTH: usize> {
     state: MenuState<DEPTH, ()>,
     #[cfg(feature = "flow-motion")]
     outgoing: MenuState<DEPTH, ()>,
@@ -43,6 +49,9 @@ pub(crate) struct MenuPainter<const DEPTH: usize> {
     #[cfg(feature = "flow-motion")]
     press: SpringDetents<1>,
     bounds: Rect,
+    inset: u16,
+    rtl: bool,
+    pointer_hit: Option<PointerHit>,
     #[cfg(feature = "flow-motion")]
     reduced: bool,
     held: bool,
@@ -65,10 +74,43 @@ impl<const D: usize> MenuPainter<D> {
             #[cfg(feature = "flow-motion")]
             press: SpringDetents::new([0], 0),
             bounds,
+            inset: 2,
+            rtl: false,
+            pointer_hit: None,
             #[cfg(feature = "flow-motion")]
             reduced: false,
             held: false,
         }
+    }
+    #[inline]
+    pub fn with_inset(mut self, inset: u16) -> Self {
+        self.inset = inset;
+        self
+    }
+    #[inline]
+    pub fn set_inset(&mut self, inset: u16) {
+        self.inset = inset;
+    }
+    #[inline]
+    pub fn with_rtl(mut self, rtl: bool) -> Self {
+        self.rtl = rtl;
+        self
+    }
+    #[inline]
+    pub fn set_rtl(&mut self, rtl: bool) {
+        self.rtl = rtl;
+    }
+    #[inline]
+    pub fn is_rtl(&self) -> bool {
+        self.rtl
+    }
+    #[inline]
+    pub fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    #[inline]
+    pub(crate) fn is_held(&self) -> bool {
+        self.held
     }
     #[cfg(feature = "flow-motion")]
     pub fn moving(&self) -> bool {
@@ -166,6 +208,184 @@ impl<const D: usize> MenuPainter<D> {
         }
         result
     }
+    /// Laid-out header rectangle when inside a submenu (`depth > 0`).
+    pub fn header_rect<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &self,
+        menu: &Menu<'_, A, N, H, R>,
+    ) -> Option<Rect> {
+        if self.state.depth == 0 || self.bounds.is_empty() {
+            return None;
+        }
+        let header = u32::from(menu.header_height(&self.state));
+        (header > 0).then(|| Rect::new(self.bounds.x, self.bounds.y, self.bounds.w, header))
+    }
+    /// Laid-out visible rectangle of row `id` on the active depth.
+    pub fn row_rect<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &self,
+        menu: &Menu<'_, A, N, H, R>,
+        id: u16,
+    ) -> Option<Rect> {
+        if self.bounds.is_empty() {
+            return None;
+        }
+        let depth = self.state.depth;
+        let header = if depth > 0 {
+            u32::from(menu.header_height(&self.state))
+        } else {
+            0
+        };
+        let body = Rect::new(
+            self.bounds.x,
+            self.bounds.y + header as i32,
+            self.bounds.w,
+            self.bounds.h.saturating_sub(header),
+        );
+        if body.is_empty() {
+            return None;
+        }
+        let items = menu.level(&self.state, depth)?;
+        let idx = items.iter().position(|item| item.id == id)?;
+        let row = i32::from(self.state.row.max(1));
+        let offset = self.state.levels[depth].offset;
+        let y = body.y - offset + (idx as i32).saturating_mul(row);
+        let rect = Rect::new(body.x, y, body.w, row as u32).intersect(body);
+        (!rect.is_empty()).then_some(rect)
+    }
+    fn hit_test<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &self,
+        menu: &Menu<'_, A, N, H, R>,
+        pos: Point,
+    ) -> Option<PointerHit> {
+        if !self.bounds.contains_point(pos) {
+            return None;
+        }
+        if let Some(hdr) = self.header_rect(menu)
+            && hdr.contains_point(pos)
+        {
+            return Some(PointerHit::Back);
+        }
+        let depth = self.state.depth;
+        let header = if depth > 0 {
+            i32::from(menu.header_height(&self.state))
+        } else {
+            0
+        };
+        let body = Rect::new(
+            self.bounds.x,
+            self.bounds.y + header,
+            self.bounds.w,
+            self.bounds.h.saturating_sub(header.max(0) as u32),
+        );
+        if !body.contains_point(pos) {
+            return None;
+        }
+        let items = menu.level(&self.state, depth)?;
+        let row = i32::from(self.state.row.max(1));
+        let offset = self.state.levels[depth].offset;
+        let rel_y = pos.y - body.y + offset;
+        if rel_y < 0 {
+            return None;
+        }
+        let idx = (rel_y / row) as usize;
+        let item = items.get(idx)?;
+        item.enabled.then_some(PointerHit::Item(item.id))
+    }
+    /// Select an enabled item by its stable `id` on the current level without `Nav` stepping.
+    pub fn select_item_by_id<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &mut self,
+        menu: &Menu<'_, A, N, H, R>,
+        id: u16,
+        now: InstantMs,
+    ) -> bool {
+        let depth = self.state.depth;
+        let prev = (
+            self.state.levels[depth].selected,
+            self.state.levels[depth].offset,
+        );
+        if !menu.select_item_by_id(&mut self.state, id) {
+            return false;
+        }
+        if prev
+            != (
+                self.state.levels[depth].selected,
+                self.state.levels[depth].offset,
+            )
+        {
+            self.aim(now);
+        }
+        true
+    }
+    /// Handle a pointer sample inside `self.bounds` using the actual header and row geometry.
+    pub fn on_pointer<A: Copy, const N: usize, const H: u16, const R: u16>(
+        &mut self,
+        menu: &Menu<'_, A, N, H, R>,
+        pos: Point,
+        phase: PointerPhase,
+        now: InstantMs,
+    ) -> MenuOutcome<A> {
+        match phase {
+            PointerPhase::Cancel => {
+                self.pointer_hit = None;
+                if self.held {
+                    self.set_pressed(false, now);
+                }
+                MenuOutcome::Ignored
+            }
+            PointerPhase::Down => {
+                let Some(hit) = self.hit_test(menu, pos) else {
+                    self.pointer_hit = None;
+                    return MenuOutcome::Ignored;
+                };
+                self.pointer_hit = Some(hit);
+                match hit {
+                    PointerHit::Back => MenuOutcome::Ignored,
+                    PointerHit::Item(id) => {
+                        let changed = self.state.selected() != Some(id);
+                        let _ = self.select_item_by_id(menu, id, now);
+                        self.set_pressed(true, now);
+                        if changed {
+                            MenuOutcome::Navigated
+                        } else {
+                            MenuOutcome::Ignored
+                        }
+                    }
+                }
+            }
+            PointerPhase::Move => {
+                if let Some(expected) = self.pointer_hit
+                    && self.hit_test(menu, pos) != Some(expected)
+                {
+                    self.pointer_hit = None;
+                    if self.held {
+                        self.set_pressed(false, now);
+                    }
+                }
+                MenuOutcome::Ignored
+            }
+            PointerPhase::Up => {
+                let pressed = self.pointer_hit.take();
+                if self.held {
+                    self.set_pressed(false, now);
+                }
+                let Some(hit) = self.hit_test(menu, pos) else {
+                    return MenuOutcome::Ignored;
+                };
+                if pressed != Some(hit) {
+                    return MenuOutcome::Ignored;
+                }
+                match hit {
+                    PointerHit::Back => self.input(menu, RawInput::Back, now),
+                    PointerHit::Item(id) => {
+                        if self.select_item_by_id(menu, id, now) {
+                            self.input(menu, RawInput::Activate, now)
+                        } else {
+                            MenuOutcome::Ignored
+                        }
+                    }
+                }
+            }
+        }
+    }
     /// Paint the visible parts of pages and cursor using the caller's packed surface.
     pub fn paint<
         A: Copy,
@@ -189,6 +409,12 @@ impl<const D: usize> MenuPainter<D> {
         let deepest = self.state.depth.max(self.outgoing.depth);
         let row = i32::from(self.state.row);
         let w = b.w as i32;
+        let hdr_pad = i32::from(self.inset);
+        let pad_x = u32::from(self.inset).saturating_add(1);
+        let mark_w = font.width("*").max(font.width(">")).max(font.width("<"));
+        let mark_pad = mark_w.saturating_add(pad_x);
+        let avail_w =
+            b.w.saturating_sub(pad_x.saturating_add(2).saturating_add(mark_pad));
         #[cfg(feature = "flow-motion")]
         let first_depth = 0;
         #[cfg(not(feature = "flow-motion"))]
@@ -203,9 +429,13 @@ impl<const D: usize> MenuPainter<D> {
                 &self.outgoing
             };
             #[cfg(feature = "flow-motion")]
-            let x =
+            let x = if self.rtl {
+                b.x.saturating_sub((depth as i32).saturating_mul(w))
+                    .saturating_add(self.page.value())
+            } else {
                 b.x.saturating_add((depth as i32).saturating_mul(w))
-                    .saturating_sub(self.page.value());
+                    .saturating_sub(self.page.value())
+            };
             let page = Rect::new(x, b.y, b.w, b.h).intersect(b);
             if page.is_empty() {
                 continue;
@@ -228,9 +458,24 @@ impl<const D: usize> MenuPainter<D> {
                     .unwrap_or("");
                 let header_bounds = Rect::new(x, b.y, b.w, header as u32);
                 let mut h = page_canvas.clipped(header_bounds);
-                let pen = h.text(x + 2, b.y, menu.back_label, font);
-                let title_w = (header_bounds.right64() - i64::from(pen + 2)).max(0) as u32;
-                h.text_truncated(pen + 2, b.y, title_w, title, font);
+                if self.rtl {
+                    let back_w = font.width(menu.back_label);
+                    let back_x =
+                        (header_bounds.right64() - i64::from(hdr_pad) - i64::from(back_w)) as i32;
+                    h.text(back_x, b.y, menu.back_label, font);
+                    let title_x = x + hdr_pad;
+                    let title_max = (i64::from(back_x - 2) - i64::from(title_x)).max(0) as u32;
+                    let tw = font.width(title);
+                    if tw <= title_max {
+                        h.text(back_x - 2 - tw as i32, b.y, title, font);
+                    } else {
+                        h.text_truncated(title_x, b.y, title_max, title, font);
+                    }
+                } else {
+                    let pen = h.text(x + hdr_pad, b.y, menu.back_label, font);
+                    let title_w = (header_bounds.right64() - i64::from(pen + 2)).max(0) as u32;
+                    h.text_truncated(pen + 2, b.y, title_w, title, font);
+                }
             }
             let body = Rect::new(x, b.y + header, b.w, b.h.saturating_sub(header as u32));
             let mut area = page_canvas.clipped(body);
@@ -243,35 +488,69 @@ impl<const D: usize> MenuPainter<D> {
             let origin = body.y - offset;
             let first = (offset / row) as usize;
             let count = (body.h as usize).div_ceil(row as usize) + 1;
-            let avail_w = b.w.saturating_sub(14);
             for (i, item) in items.iter().enumerate().skip(first).take(count) {
                 let y = origin + (i as i32).saturating_mul(row);
                 let dy = (row - i32::from(font.line_height())).max(0) / 2;
-                let mut label = area.clipped(Rect::new(x + 3, y, avail_w, row as u32));
-                if let Some(value) = item.value {
-                    let title_w = font.width(item.title);
-                    let val_full_w = font.width(value);
-                    if title_w.saturating_add(3).saturating_add(val_full_w) <= avail_w {
-                        let pen = label.text(x + 3, y + dy, item.title, font);
-                        label.text(pen + 3, y + dy, value, font);
-                    } else {
-                        let val_w = val_full_w.min(avail_w / 2);
-                        let title_max = avail_w.saturating_sub(val_w.saturating_add(3));
-                        label.text_truncated(x + 3, y + dy, title_max, item.title, font);
-                        let vx = x + 3 + avail_w.saturating_sub(val_w) as i32;
-                        label.text_truncated(vx, y + dy, val_w, value, font);
-                    }
-                } else {
-                    label.text_truncated(x + 3, y + dy, avail_w, item.title, font);
-                }
                 let mark = if item.checked {
                     "*"
                 } else if matches!(item.target, MenuTarget::Branch(_)) {
-                    ">"
+                    if self.rtl { "<" } else { ">" }
                 } else {
                     ""
                 };
-                area.text(x + w - 9, y + dy, mark, font);
+                if self.rtl {
+                    area.text(x + pad_x as i32, y + dy, mark, font);
+                    let label_x = x + pad_x as i32 + mark_w as i32 + 2;
+                    let mut label = area.clipped(Rect::new(label_x, y, avail_w, row as u32));
+                    let label_right = label_x + avail_w as i32;
+                    if let Some(value) = item.value {
+                        let title_w = font.width(item.title);
+                        let val_full_w = font.width(value);
+                        if title_w.saturating_add(3).saturating_add(val_full_w) <= avail_w {
+                            let title_x = label_right - title_w as i32;
+                            let val_x = title_x - 3 - val_full_w as i32;
+                            label.text(title_x, y + dy, item.title, font);
+                            label.text(val_x, y + dy, value, font);
+                        } else {
+                            let val_w = val_full_w.min(avail_w / 2);
+                            let title_max = avail_w.saturating_sub(val_w.saturating_add(3));
+                            label.text_truncated(label_x, y + dy, val_w, value, font);
+                            let title_x = if title_w <= title_max {
+                                label_right - title_w as i32
+                            } else {
+                                label_x + val_w as i32 + 3
+                            };
+                            label.text_truncated(title_x, y + dy, title_max, item.title, font);
+                        }
+                    } else {
+                        let title_w = font.width(item.title);
+                        if title_w <= avail_w {
+                            label.text(label_right - title_w as i32, y + dy, item.title, font);
+                        } else {
+                            label.text_truncated(label_x, y + dy, avail_w, item.title, font);
+                        }
+                    }
+                } else {
+                    let lx = x + pad_x as i32;
+                    let mut label = area.clipped(Rect::new(lx, y, avail_w, row as u32));
+                    if let Some(value) = item.value {
+                        let title_w = font.width(item.title);
+                        let val_full_w = font.width(value);
+                        if title_w.saturating_add(3).saturating_add(val_full_w) <= avail_w {
+                            let pen = label.text(lx, y + dy, item.title, font);
+                            label.text(pen + 3, y + dy, value, font);
+                        } else {
+                            let val_w = val_full_w.min(avail_w / 2);
+                            let title_max = avail_w.saturating_sub(val_w.saturating_add(3));
+                            label.text_truncated(lx, y + dy, title_max, item.title, font);
+                            let vx = lx + avail_w.saturating_sub(val_w) as i32;
+                            label.text_truncated(vx, y + dy, val_w, value, font);
+                        }
+                    } else {
+                        label.text_truncated(lx, y + dy, avail_w, item.title, font);
+                    }
+                    area.text(x + w - mark_pad as i32, y + dy, mark, font);
+                }
             }
             if path.levels[depth].selected.is_some() {
                 #[cfg(not(feature = "flow-motion"))]

@@ -13,6 +13,13 @@ pub struct MonoStyle<'a> {
     pub meter_height: u16,
     pub title_leading: u16,
 }
+/// Pointer outcome returned by [`MonoPage::on_pointer_with_softkeys`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MonoPagePointer<A> {
+    Menu(crate::MenuOutcome<A>),
+    Softkey(usize),
+}
+
 /// MENUS bounds the number of menu presenters, each with D levels. Set both to
 /// zero for a status page that reserves no menu storage.
 pub struct MonoPage<'a, const N: usize, const D: usize, const METERS: usize, const MENUS: usize = 1>
@@ -25,6 +32,8 @@ pub struct MonoPage<'a, const N: usize, const D: usize, const METERS: usize, con
     layout_dirty: bool,
     menu_dirty: [bool; MENUS],
     inverted: bool,
+    rtl: bool,
+    softkey_pressed: Option<usize>,
     #[cfg(feature = "flow-motion")]
     meters: [SpringDetents<1>; METERS],
     #[cfg(feature = "flow-motion")]
@@ -65,7 +74,8 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> MonoPag
             "menu capacity is smaller than the declaration"
         );
         let menus = core::array::from_fn(|index| {
-            (index < menu_count).then(|| MenuPainter::new(Rect::ZERO, style.row_height))
+            (index < menu_count)
+                .then(|| MenuPainter::new(Rect::ZERO, style.row_height).with_inset(style.inset))
         });
         Self {
             layout,
@@ -76,6 +86,8 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> MonoPag
             layout_dirty: true,
             menu_dirty: [false; Q],
             inverted: false,
+            rtl: false,
+            softkey_pressed: None,
             #[cfg(feature = "flow-motion")]
             meters: [SpringDetents::new([0], 0); M],
             #[cfg(feature = "flow-motion")]
@@ -118,6 +130,42 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> MonoPag
             self.invalidate_values();
         }
     }
+    pub fn with_rtl(mut self, rtl: bool) -> Self {
+        self.set_rtl(rtl);
+        self
+    }
+    pub fn set_rtl(&mut self, rtl: bool) {
+        if self.rtl != rtl {
+            self.rtl = rtl;
+            for menu in self.menus.iter_mut().flatten() {
+                menu.set_rtl(rtl);
+            }
+            self.invalidate_values();
+        }
+    }
+    pub fn is_rtl(&self) -> bool {
+        self.rtl
+    }
+    pub fn item_rect(&self, key: Key) -> Option<Rect> {
+        let idx = self.layout.items.iter().position(|item| item.key == key)?;
+        let rect = self.rects[idx];
+        (!rect.is_empty()).then_some(rect)
+    }
+    pub fn menu_header_rect<A: Copy, const I: usize, const H: u16, const R: u16>(
+        &self,
+        menu: Menu<'_, A, I, H, R>,
+    ) -> Option<Rect> {
+        let slot = self.menu_slot(menu.key)?;
+        self.menus[slot].as_ref()?.header_rect(&menu)
+    }
+    pub fn menu_row_rect<A: Copy, const I: usize, const H: u16, const R: u16>(
+        &self,
+        menu: Menu<'_, A, I, H, R>,
+        id: u16,
+    ) -> Option<Rect> {
+        let slot = self.menu_slot(menu.key)?;
+        self.menus[slot].as_ref()?.row_rect(&menu, id)
+    }
     pub fn set_menu_pressed(&mut self, key: Key, value: bool, now: InstantMs) {
         if let Some(slot) = self.menu_slot(key) {
             self.menus[slot].as_mut().unwrap().set_pressed(value, now);
@@ -144,6 +192,148 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> MonoPag
         let result = self.menus[slot].as_mut().unwrap().input(&menu, input, now);
         self.menu_dirty[slot] |= !matches!(result, crate::MenuOutcome::Ignored);
         result
+    }
+    /// Select an enabled menu item by its stable `id` on the active depth.
+    pub fn select_item_by_id<A: Copy, const I: usize, const H: u16, const R: u16>(
+        &mut self,
+        menu: Menu<'_, A, I, H, R>,
+        id: u16,
+        now: InstantMs,
+    ) -> bool {
+        let Some(slot) = self.menu_slot(menu.key) else {
+            return false;
+        };
+        let painter = self.menus[slot].as_mut().unwrap();
+        let before = (
+            painter.state().selected(),
+            painter.state().offset(),
+            painter.state().depth(),
+        );
+        let found = painter.select_item_by_id(&menu, id, now);
+        let after = (
+            painter.state().selected(),
+            painter.state().offset(),
+            painter.state().depth(),
+        );
+        self.menu_dirty[slot] |= found && before != after;
+        found
+    }
+    /// Route a pointer sample to `menu` using the laid-out header and row rectangles.
+    pub fn on_pointer<A: Copy, const I: usize, const H: u16, const R: u16>(
+        &mut self,
+        menu: Menu<'_, A, I, H, R>,
+        pos: Point,
+        phase: PointerPhase,
+        now: InstantMs,
+    ) -> crate::MenuOutcome<A> {
+        let Some(slot) = self.menu_slot(menu.key) else {
+            return crate::MenuOutcome::Ignored;
+        };
+        let painter = self.menus[slot].as_mut().unwrap();
+        let was_held = painter.is_held();
+        let result = painter.on_pointer(&menu, pos, phase, now);
+        self.menu_dirty[slot] |=
+            !matches!(result, crate::MenuOutcome::Ignored) || was_held != painter.is_held();
+        result
+    }
+    fn softkey_hit(&self, softkey_key: Key, softkey_count: usize, pos: Point) -> Option<usize> {
+        if softkey_count == 0 {
+            return None;
+        }
+        let idx = self
+            .layout
+            .items
+            .iter()
+            .position(|item| item.key == softkey_key)?;
+        let rect = self.rects[idx];
+        if rect.is_empty() {
+            return None;
+        }
+        if self.layout.items[idx].control == Control::Row {
+            let mut child_idx = 0usize;
+            for (i, item) in self.layout.items.iter().enumerate().skip(idx + 1) {
+                if item.parent != idx {
+                    continue;
+                }
+                if child_idx >= softkey_count {
+                    break;
+                }
+                if self.rects[i].contains_point(pos) {
+                    return Some(if self.rtl {
+                        softkey_count - 1 - child_idx
+                    } else {
+                        child_idx
+                    });
+                }
+                child_idx += 1;
+            }
+            if child_idx > 0 {
+                return None;
+            }
+        }
+        let inset = u32::from(self.style.inset).min(self.bounds.w / 2);
+        let bar = Rect::new(
+            self.bounds.x.saturating_add(inset as i32),
+            rect.y,
+            self.bounds.w - 2 * inset,
+            rect.h,
+        );
+        if !bar.contains_point(pos) {
+            return None;
+        }
+        let rel_x = (pos.x - bar.x) as u64;
+        let seg = ((rel_x * softkey_count as u64) / u64::from(bar.w.max(1))) as usize;
+        let clamped = seg.min(softkey_count - 1);
+        Some(if self.rtl {
+            softkey_count - 1 - clamped
+        } else {
+            clamped
+        })
+    }
+    /// Route a pointer sample to either a laid-out softkey bar (`softkey_key`) or `menu`.
+    pub fn on_pointer_with_softkeys<A: Copy, const I: usize, const H: u16, const R: u16>(
+        &mut self,
+        menu: Menu<'_, A, I, H, R>,
+        softkey_key: Key,
+        softkey_count: usize,
+        pos: Point,
+        phase: PointerPhase,
+        now: InstantMs,
+    ) -> MonoPagePointer<A> {
+        match phase {
+            PointerPhase::Cancel => {
+                self.softkey_pressed = None;
+                MonoPagePointer::Menu(self.on_pointer(menu, pos, phase, now))
+            }
+            PointerPhase::Down => {
+                if let Some(idx) = self.softkey_hit(softkey_key, softkey_count, pos) {
+                    self.softkey_pressed = Some(idx);
+                    MonoPagePointer::Menu(crate::MenuOutcome::Ignored)
+                } else {
+                    self.softkey_pressed = None;
+                    MonoPagePointer::Menu(self.on_pointer(menu, pos, phase, now))
+                }
+            }
+            PointerPhase::Move => {
+                if let Some(pressed) = self.softkey_pressed {
+                    if self.softkey_hit(softkey_key, softkey_count, pos) != Some(pressed) {
+                        self.softkey_pressed = None;
+                    }
+                    MonoPagePointer::Menu(crate::MenuOutcome::Ignored)
+                } else {
+                    MonoPagePointer::Menu(self.on_pointer(menu, pos, phase, now))
+                }
+            }
+            PointerPhase::Up => {
+                if let Some(pressed) = self.softkey_pressed.take() {
+                    if self.softkey_hit(softkey_key, softkey_count, pos) == Some(pressed) {
+                        return MonoPagePointer::Softkey(pressed);
+                    }
+                    return MonoPagePointer::Menu(crate::MenuOutcome::Ignored);
+                }
+                MonoPagePointer::Menu(self.on_pointer(menu, pos, phase, now))
+            }
+        }
     }
     #[inline(never)]
     fn arrange(&mut self, values: &impl FlowValues) {
@@ -292,7 +482,17 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> MonoPag
                     };
                     let mut c = canvas.clipped(rect);
                     c.fill(rect, MonoInk::Clear);
-                    c.text_truncated(rect.x, rect.y, rect.w, values.text(item.key), font);
+                    let text = values.text(item.key);
+                    if self.rtl {
+                        let tw = font.width(text);
+                        if tw <= rect.w {
+                            c.text(rect.x + (rect.w - tw) as i32, rect.y, text, font);
+                        } else {
+                            c.text_truncated(rect.x, rect.y, rect.w, text, font);
+                        }
+                    } else {
+                        c.text_truncated(rect.x, rect.y, rect.w, text, font);
+                    }
                     if self.inverted {
                         c.fill(rect, MonoInk::Invert);
                     }
@@ -346,15 +546,13 @@ impl<'a, const N: usize, const D: usize, const M: usize, const Q: usize> MonoPag
                             body.h.saturating_sub(2),
                         );
                         canvas.fill(inner, MonoInk::Clear);
-                        canvas.fill(
-                            Rect::new(
-                                inner.x,
-                                inner.y,
-                                inner.w.saturating_mul(value as u32) / 100,
-                                inner.h,
-                            ),
-                            MonoInk::Set,
-                        );
+                        let fill_w = inner.w.saturating_mul(value as u32) / 100;
+                        let fill_x = if self.rtl {
+                            inner.x + inner.w.saturating_sub(fill_w) as i32
+                        } else {
+                            inner.x
+                        };
+                        canvas.fill(Rect::new(fill_x, inner.y, fill_w, inner.h), MonoInk::Set);
                         if elevated {
                             canvas.fill(
                                 Rect::new(rect.x + 1, rect.y + rect.h as i32 - 1, rect.w - 1, 1),

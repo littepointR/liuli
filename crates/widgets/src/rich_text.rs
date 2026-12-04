@@ -214,6 +214,138 @@ impl RichTextLinkPress {
     }
 }
 
+struct LinkSliceParts<'a>(&'a [PartRect]);
+
+impl WidgetParts for LinkSliceParts<'_> {
+    fn resolve_parts(&self, _size: Size, _rtl: bool, out: &mut PartSlots<'_>) {
+        for part in self.0 {
+            if !out.push(part.id, part.rect) {
+                break;
+            }
+        }
+    }
+}
+
+/// Stateful pointer link hit-test cache for [`paint_rich_text`] and [`paint_rich_text_with`].
+/// Caches resolved link hit rectangles during paint so pointer handling requires no span
+/// reformatting or [`TextMeasurer`] lookup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RichTextInteraction<const LINKS: usize = 16> {
+    links: core::cell::Cell<PartMap<LINKS>>,
+    size: core::cell::Cell<Size>,
+    pressed: Option<u16>,
+}
+
+impl<const LINKS: usize> Default for RichTextInteraction<LINKS> {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            links: core::cell::Cell::new(PartMap::default()),
+            size: core::cell::Cell::new(Size::zero()),
+            pressed: None,
+        }
+    }
+}
+
+impl RichTextInteraction<16> {
+    #[inline]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl<const LINKS: usize> RichTextInteraction<LINKS> {
+    #[inline]
+    pub fn cached_size(&self) -> Size {
+        self.size.get()
+    }
+
+    #[inline]
+    pub fn link_count(&self) -> usize {
+        self.links.get().len()
+    }
+
+    #[inline]
+    pub fn links(&self) -> PartMap<LINKS> {
+        self.links.get()
+    }
+
+    /// Paint default-option rich text and cache all painted link hit rectangles.
+    pub fn paint(
+        &self,
+        spans: &[TextSpan<'_>],
+        props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        self.paint_with(spans, RichTextOptions::DEFAULT, props, canvas)
+    }
+
+    /// Paint rich text with explicit options and cache all painted link hit rectangles.
+    pub fn paint_with(
+        &self,
+        spans: &[TextSpan<'_>],
+        opts: RichTextOptions,
+        props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        let sz = canvas.size();
+        let mut buf = [PartRect::ZERO; LINKS];
+        let mut slots = PartSlots::new(&mut buf);
+        let res = paint_rich_text_inner(spans, opts, props, canvas, Some(&mut slots));
+        self.size.set(sz);
+        self.links.set(PartMap::resolve(
+            &LinkSliceParts(slots.as_slice()),
+            sz,
+            opts.with_host_direction(props.is_rtl()).rtl,
+        ));
+        res
+    }
+
+    /// Hit-test a local point against the cached link rectangles for `size`.
+    #[inline]
+    pub fn hit_test(&self, size: Size, point: Point) -> Option<u16> {
+        if size != self.size.get()
+            || !Rect::from_point_size(Point::zero(), size).contains_point(point)
+        {
+            return None;
+        }
+        self.links.get().hit(point).map(|PartId(id)| id)
+    }
+
+    /// Return the activated link ID on release using the cached painted link rectangles.
+    pub fn on_pointer(&mut self, ev: PointerEvent) -> Option<u16> {
+        if ev.phase == PointerPhase::Cancel {
+            self.pressed = None;
+            return None;
+        }
+        if ev.phase != PointerPhase::Down && self.pressed.is_none() {
+            return None;
+        }
+        let hit = self.hit_test(ev.size, ev.local);
+        match ev.phase {
+            PointerPhase::Down => self.pressed = hit,
+            PointerPhase::Move if self.pressed != hit => self.pressed = None,
+            PointerPhase::Up => return self.pressed.take().filter(|old| Some(*old) == hit),
+            _ => {}
+        }
+        None
+    }
+}
+
+impl<const LINKS: usize> WidgetParts for RichTextInteraction<LINKS> {
+    fn resolve_parts(&self, size: Size, _rtl: bool, out: &mut PartSlots<'_>) {
+        if self.size.get() != size {
+            return;
+        }
+        let map = self.links.get();
+        for part in map.as_slice() {
+            if !out.push(part.id, part.rect) {
+                break;
+            }
+        }
+    }
+}
+
 /// Declare a rich-text custom container rendered with [`paint_rich_text`].
 #[track_caller]
 pub fn rich_text(
@@ -975,6 +1107,16 @@ pub fn paint_rich_text_with(
     props: &StoredProps,
     canvas: &mut WidgetCanvas<'_>,
 ) -> Result<(), BuildError> {
+    paint_rich_text_inner(spans, opts, props, canvas, None)
+}
+
+fn paint_rich_text_inner(
+    spans: &[TextSpan<'_>],
+    opts: RichTextOptions,
+    props: &StoredProps,
+    canvas: &mut WidgetCanvas<'_>,
+    mut link_slots: Option<&mut PartSlots<'_>>,
+) -> Result<(), BuildError> {
     let sz = canvas.size();
     if sz.width == 0 || sz.height == 0 || spans.is_empty() {
         return Ok(());
@@ -1001,6 +1143,11 @@ pub fn paint_rich_text_with(
         let mut pieces = line.pieces();
         while let Some(p) = line.next_piece(&mut pieces, &layout, &*canvas) {
             let span = spans[p.span_idx];
+            if let Some(link_id) = span.link_id
+                && let Some(slots) = link_slots.as_deref_mut()
+            {
+                let _ = slots.push(PartId(link_id), Rect::new(x, y, p.width, lh));
+            }
             let font = span.font.unwrap_or(default_font);
             let span_fg = if mono {
                 props.fg

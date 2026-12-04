@@ -130,6 +130,138 @@ pub struct ChartCursor {
     pub sample_index: Option<usize>,
 }
 
+/// Stateful pointer interaction cache for [`paint_telemetry_chart`].
+/// Caches the painted plot rectangle, size, line height, and sample/series counts during paint
+/// so pointer handlers can update [`Self::cursor`] via [`Self::on_pointer`] without
+/// reconstructing [`ChartAxisSpec`] or re-measuring fonts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TelemetryInteraction {
+    pub cursor: ChartCursor,
+    plot_rect: core::cell::Cell<Rect>,
+    size: core::cell::Cell<Size>,
+    line_height: core::cell::Cell<u32>,
+    series_count: core::cell::Cell<usize>,
+    sample_count: core::cell::Cell<usize>,
+}
+
+impl Default for TelemetryInteraction {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TelemetryInteraction {
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            cursor: ChartCursor { sample_index: None },
+            plot_rect: core::cell::Cell::new(Rect::ZERO),
+            size: core::cell::Cell::new(Size::zero()),
+            line_height: core::cell::Cell::new(0),
+            series_count: core::cell::Cell::new(0),
+            sample_count: core::cell::Cell::new(0),
+        }
+    }
+
+    #[inline]
+    pub const fn sample_index(&self) -> Option<usize> {
+        self.cursor.sample_index
+    }
+
+    #[inline]
+    pub fn plot_rect(&self) -> Rect {
+        self.plot_rect.get()
+    }
+
+    #[inline]
+    pub fn cached_size(&self) -> Size {
+        self.size.get()
+    }
+
+    #[inline]
+    pub fn line_height(&self) -> u32 {
+        self.line_height.get()
+    }
+
+    #[inline]
+    pub fn series_count(&self) -> usize {
+        self.series_count.get()
+    }
+
+    #[inline]
+    pub fn sample_count(&self) -> usize {
+        self.sample_count.get()
+    }
+
+    /// Paint the telemetry chart using `self.cursor` and cache the resolved plot geometry.
+    pub fn paint(
+        &self,
+        series: &[ChartSeries<'_>],
+        axis: ChartAxisSpec<'_>,
+        threshold: Option<ThresholdBand>,
+        props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        self.paint_with_cursor(series, axis, threshold, self.cursor, props, canvas)
+    }
+
+    /// Paint the telemetry chart with an explicit cursor and cache the resolved plot geometry.
+    pub fn paint_with_cursor(
+        &self,
+        series: &[ChartSeries<'_>],
+        axis: ChartAxisSpec<'_>,
+        threshold: Option<ThresholdBand>,
+        cursor: ChartCursor,
+        props: &StoredProps,
+        canvas: &mut WidgetCanvas<'_>,
+    ) -> Result<(), BuildError> {
+        let sz = canvas.size();
+        let line_height = canvas.line_height(FontId::Small12).max(1);
+        let plot = if sz.width >= 32 && sz.height >= 24 && !series.is_empty() {
+            let r = telemetry_plot_rect(sz, &axis, series.len(), line_height);
+            if r.w >= 4 && r.h >= 4 { r } else { Rect::ZERO }
+        } else {
+            Rect::ZERO
+        };
+        self.size.set(sz);
+        self.line_height.set(line_height);
+        self.series_count.set(series.len());
+        self.sample_count
+            .set(series.iter().map(|s| s.values.len()).max().unwrap_or(0));
+        self.plot_rect.set(plot);
+        paint_telemetry_chart(series, axis, threshold, cursor, props, canvas)
+    }
+
+    /// Update [`Self::cursor`] from `ev` using the cached painted plot geometry.
+    /// Returns `true` when `cursor.sample_index` changes.
+    pub fn on_pointer(&mut self, ev: PointerEvent) -> bool {
+        if !matches!(
+            ev.phase,
+            PointerPhase::Down | PointerPhase::Move | PointerPhase::Up
+        ) {
+            return false;
+        }
+        let plot = self.plot_rect.get();
+        let count = self.sample_count.get();
+        if ev.size != self.size.get() || plot.is_empty() || count == 0 {
+            return false;
+        }
+        if ev.phase == PointerPhase::Down
+            && !Rect::from_point_size(Point::zero(), ev.size).contains_point(ev.local)
+        {
+            return false;
+        }
+        let next = chart_index_from_x(plot, count, ev.local.x);
+        if next != self.cursor.sample_index {
+            self.cursor.sample_index = next;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Map a local X coordinate inside `plot` to the nearest sample index in `0..count`.
 #[inline]
 pub fn chart_index_from_x(plot: Rect, count: usize, local_x: i32) -> Option<usize> {

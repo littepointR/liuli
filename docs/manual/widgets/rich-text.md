@@ -89,6 +89,7 @@ paint_marquee_label(&marquee, props, state, canvas)?;
 | `RichTextOptions` | 折行、对齐与省略号策略 | `with_max_lines` / `with_align` / `with_wrap`（单色自动继承） |
 | `rich_text` / `rich_text_with_input` | 挂载纯展示文本或显式指定输入角色 | 触摸链接使用 `InputSpec::TAP`。加上 `.with_focusable(true)` 可同时接收键盘或旋钮的 `Activate`；应用选择默认链接。整块确认可用 `InputSpec::TRIGGER` |
 | `RichTextLinkPress::on_pointer` | 接收按下、移动、释放及取消，在同一链接完成点击时返回编号 | 每个控件保存独立状态，按事件携带的方向和实际尺寸命中当前排版 |
+| `RichTextInteraction` | 绘制时缓存所有链接矩形并在点击时直接命中（支持 `WidgetParts`） | 无需在指针回调中重建 `TextSpan` 与 `FontSet` |
 | `paint_rich_text` / `paint_rich_text_with` | 片段绘制 | 动态变化时调 `ui.set_custom_rev` 触发增量脏区 |
 | `measure_rich_text` / `hit_test_rich_text` | 包围盒预测量与链接点击坐标命中（传入控件实际宽高） | `Option<&dyn TextMeasurer>` 传入与绘制相同的字体、字号和排版选项 |
 | `Marquee` / `MarqueeMode` / `marquee_label` / `paint_marquee_label` | 聚焦或常驻跑马灯动画标签 | 空闲与未溢出时零唤醒休眠，聚焦停顿后往返平移 |

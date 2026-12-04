@@ -499,3 +499,125 @@ fn changing_pointer_roles_ends_the_contact_before_it_can_activate_the_new_role()
         }
     }
 }
+
+#[test]
+fn rich_text_interaction_hits_cached_painted_links_without_rebuilding_spans() {
+    use liuli_widgets::RichTextInteraction;
+    struct CachedModel {
+        interaction: RichTextInteraction,
+        opened: Option<u16>,
+    }
+    #[derive(Debug)]
+    enum CachedMsg {
+        Pointer(PointerEvent),
+    }
+    struct CachedConsumer;
+    impl App for CachedConsumer {
+        type Model = CachedModel;
+        type ViewState = ();
+        type Msg = CachedMsg;
+        fn view(_: &CachedModel) -> impl Scene {
+            layout(Key(1), Props::new().bg(Theme::LIGHT.background), |ui| {
+                rich_text_with_input(
+                    ui,
+                    WIDGET,
+                    Length::Fill(1),
+                    64,
+                    InputSpec::TAP,
+                    Theme::LIGHT,
+                )
+            })
+        }
+        fn paint_model(
+            m: &CachedModel,
+            key: Key,
+            props: &StoredProps,
+            c: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == WIDGET {
+                let spans = [
+                    TextSpan::new("Prefix "),
+                    TextSpan::new("First").with_link(11),
+                    TextSpan::new(" middle "),
+                    TextSpan::new("Second").with_link(22),
+                ];
+                m.interaction.paint(&spans, props, c)?;
+            }
+            Ok(())
+        }
+        fn on_pointer(_: &CachedModel, key: Key, ev: PointerEvent) -> Option<CachedMsg> {
+            (key == WIDGET).then_some(CachedMsg::Pointer(ev))
+        }
+        fn on_action(_: &CachedModel, _: UiAction) -> Option<CachedMsg> {
+            None
+        }
+        fn update(m: &mut CachedModel, msg: CachedMsg, _: InstantMs) -> Change {
+            match msg {
+                CachedMsg::Pointer(ev) => {
+                    if let Some(id) = m.interaction.on_pointer(ev) {
+                        m.opened = Some(id);
+                    }
+                    Change::Unchanged
+                }
+            }
+        }
+    }
+
+    let mut store = Storage::new();
+    let mut app: AppSession<'_, '_, CachedConsumer> = AppSession::new(
+        &mut store,
+        CachedModel {
+            interaction: RichTextInteraction::new(),
+            opened: None,
+        },
+        fonts(),
+        Size::new(160, 64),
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let links = app.engine().model().interaction.links();
+    let rect_11 = links.rect(PartId(11)).expect("link 11 rect cached");
+    let rect_22 = links.rect(PartId(22)).expect("link 22 rect cached");
+    assert_eq!(app.engine().model().interaction.link_count(), 2);
+
+    let id = PointerId(1);
+    let p22 = Point::new(rect_22.x + 2, rect_22.y + 2);
+    app.step(
+        InstantMs(1),
+        Some(RawInput::PointerDown { id, pos: p22 }),
+        true,
+    )
+    .unwrap();
+    app.step(
+        InstantMs(2),
+        Some(RawInput::PointerUp { id, pos: p22 }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(app.engine().model().opened, Some(22));
+
+    let p11 = Point::new(rect_11.x + 2, rect_11.y + 2);
+    app.step(
+        InstantMs(3),
+        Some(RawInput::PointerDown { id, pos: p11 }),
+        true,
+    )
+    .unwrap();
+    app.step(
+        InstantMs(4),
+        Some(RawInput::PointerUp { id, pos: p11 }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(app.engine().model().opened, Some(11));
+
+    // Also verify WidgetParts reflects cached link rectangles.
+    let resolved = PartMap::<8>::resolve(
+        &app.engine().model().interaction,
+        app.engine().model().interaction.cached_size(),
+        false,
+    );
+    assert_eq!(resolved.rect(PartId(11)), Some(rect_11));
+    assert_eq!(resolved.rect(PartId(22)), Some(rect_22));
+}

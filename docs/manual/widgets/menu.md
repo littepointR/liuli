@@ -80,4 +80,5 @@ model.menu_state.bind_animation(MENU.key, bind);
 | `MenuItem::branch` / `MenuItem::action` | 声明只读菜单节点 | 每条 `u16` 标识必须在整棵菜单内唯一 |
 | `Menu` / `MenuState::<DEPTH>` / `MenuController::<DEPTH>` / `MenuPresentation` | 虚拟化分层菜单控制与状态打包控制器 | 每个节点预留 `8` 个连续 `Key` (`key + (id + 1) * 8`)；自动同步引擎焦点与选中项并支持 `handle`/`input`/`scroll`/`local_back`/`bind_animation` |
 | `MenuOutcome<A>` | `Navigated` / `Action(A)` / `DepthLimit` / `Ignored` | 分离导航切换与业务叶子回调 |
+| `MenuPainter` / `MonoPage` / `MonoPagePointer` | 单色直出菜单绘制器与流式单色页（支持 LTR/RTL 镜像与布局驱动指针命中） | `select_item_by_id` 与 `on_pointer` / `on_pointer_with_softkeys` 基于实际布局矩形命中 |
 | `FlowLayout` / `FlowItem` / `Control` / `FlowValues` / `PageTransition` / `MonoFrame` | 流式页定义与单色同源输出 | 兼顾彩屏保留树与极简硬件直出 |

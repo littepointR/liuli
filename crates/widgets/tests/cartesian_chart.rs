@@ -494,3 +494,108 @@ fn replacing_samples_clamps_scroll_and_does_not_commit_the_previous_contact() {
     assert!(nav.step(g, 1));
     assert_eq!(nav.cursor.sample_index, Some(0));
 }
+
+#[test]
+fn telemetry_interaction_hits_exact_painted_plot_without_rebuilding_axis() {
+    struct TelemetryApp;
+    struct TelemetryModel {
+        interaction: liuli_widgets::TelemetryInteraction,
+        samples: [i16; 5],
+    }
+    #[derive(Debug)]
+    enum Msg {
+        Pointer(PointerEvent),
+    }
+    impl App for TelemetryApp {
+        type Model = TelemetryModel;
+        type ViewState = ();
+        type Msg = Msg;
+        fn view(_: &TelemetryModel) -> impl Scene {
+            layout(Key(1), Props::new(), |ui| {
+                ui.custom(
+                    Key(2),
+                    NodeProps::new()
+                        .size(Length::Fill(1), Length::Fill(1))
+                        .input(InputSpec::SCRUB_X)
+                        .fg(rgb8(255, 255, 255))
+                        .bg(rgb8(0, 0, 0))
+                        .accent(rgb8(32, 128, 255)),
+                )
+            })
+        }
+        fn paint_model(
+            m: &TelemetryModel,
+            key: Key,
+            props: &StoredProps,
+            canvas: &mut WidgetCanvas<'_>,
+        ) -> Result<(), BuildError> {
+            if key == Key(2) {
+                let mut axis = ChartAxisSpec::DEFAULT
+                    .with_range(0, 100)
+                    .with_x_labels(&["T0", "T4"])
+                    .with_unit("%");
+                axis.y_ticks = 2;
+                let series = [ChartSeries {
+                    name: "Load",
+                    color: props.accent,
+                    values: &m.samples,
+                }];
+                m.interaction.paint(&series, axis, None, props, canvas)?;
+            }
+            Ok(())
+        }
+        fn on_pointer(_: &TelemetryModel, key: Key, ev: PointerEvent) -> Option<Msg> {
+            (key == Key(2)).then_some(Msg::Pointer(ev))
+        }
+        fn on_action(_: &TelemetryModel, _: UiAction) -> Option<Msg> {
+            None
+        }
+        fn update(m: &mut TelemetryModel, msg: Msg, _: InstantMs) -> Change {
+            match msg {
+                Msg::Pointer(ev) if m.interaction.on_pointer(ev) => Change::View,
+                _ => Change::Unchanged,
+            }
+        }
+    }
+
+    let font = fonts();
+    let size = Size::new(240, 110);
+    let mut store = Storage::new();
+    let mut s: AppSession<'_, '_, TelemetryApp> = AppSession::new(
+        &mut store,
+        TelemetryModel {
+            interaction: liuli_widgets::TelemetryInteraction::new(),
+            samples: [10, 35, 60, 85, 45],
+        },
+        font,
+        size,
+        InstantMs(0),
+        true,
+    )
+    .unwrap();
+    let plot = s.engine().model().interaction.plot_rect();
+    assert!(!plot.is_empty());
+    assert_eq!(s.engine().model().interaction.cached_size(), size);
+    assert_eq!(s.engine().model().interaction.sample_count(), 5);
+    assert_eq!(s.engine().model().interaction.series_count(), 1);
+
+    // Click center of plot -> hits middle sample (index 2) without reconstructing ChartAxisSpec.
+    let mid = Point::new(plot.x + plot.w as i32 / 2, plot.y + plot.h as i32 / 2);
+    let id = PointerId(1);
+    s.step(
+        InstantMs(1),
+        Some(RawInput::PointerDown { id, pos: mid }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(s.engine().model().interaction.sample_index(), Some(2));
+    // Drag to right edge of plot -> hits last sample (index 4).
+    let right = Point::new(plot.x + plot.w as i32 - 1, mid.y);
+    s.step(
+        InstantMs(2),
+        Some(RawInput::PointerMove { id, pos: right }),
+        true,
+    )
+    .unwrap();
+    assert_eq!(s.engine().model().interaction.sample_index(), Some(4));
+}

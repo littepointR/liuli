@@ -2,7 +2,7 @@
 //! Every item has a stable, menu-wide ID. Only the open path is stored in RAM.
 use crate::{ButtonVariant, Theme};
 #[cfg(feature = "mono")]
-pub(crate) mod direct;
+pub mod direct;
 #[cfg(feature = "menu-motion")]
 use crate::{PageTransition, TransitionRole, TransitionStyle};
 use core::borrow::Borrow;
@@ -549,6 +549,25 @@ impl<'a, A: Copy, const N: usize, const H: u16, const R: u16> Menu<'a, A, N, H, 
             state.levels[depth].index = i;
         }
         self.restore(state, items);
+    }
+
+    /// Select an enabled item by its stable `id` on the currently open level.
+    /// Returns `true` when `id` exists and is enabled on the current level.
+    pub fn select_item_by_id<const D: usize, T>(
+        &self,
+        state: &mut MenuState<D, T>,
+        id: u16,
+    ) -> bool {
+        let depth = state.depth;
+        let Some(items) = self.level(state, depth) else {
+            return false;
+        };
+        let Some(idx) = items.iter().position(|item| item.id == id && item.enabled) else {
+            return false;
+        };
+        state.levels[depth].index = idx;
+        self.restore(state, items);
+        true
     }
 
     fn navigate<const D: usize, T>(

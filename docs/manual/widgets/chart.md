@@ -82,6 +82,7 @@ paint_donut_chart(&slices, 56, "78%", props, canvas)?;
 | `paint_bar_chart` / `paint_stacked_bar_chart` | 分组竖柱与堆叠柱状图 | 支持固定量程或总值归一 |
 | `paint_horizontal_bar_chart` / `paint_donut_chart` | 横向排行条 (`HBarItem`) 与环形图 (`DonutSlice`) | 中心文字可标注总占比或关键读数 |
 | `AnimatedSeries` / `chart_index_from_x` | 系列平滑插值与触控索引反算 | 无堆运行 |
+| `TelemetryInteraction` | 绘制时缓存实际绘图区域与行高并直接处理触控游标 | 无需在 `on_pointer` 中重复构造 `ChartAxisSpec` |
 | `telemetry_plot_rect` / `telemetry_plot_rect_with_line_height` | 按绘制使用的字幕行高计算命中区域 | 传入已绑定的 `Small12` 字体的实际行高 |
 | `CartesianChart` / `ChartKind` / `ChartGeometry` | 从系列和视口计算折线或柱形图的绘制与命中几何 | 排版和命中共用同一份几何数据 |
 | `ChartNavigation` / `ChartReading` | 指针拖动、逐项导航与选中位置的读数 | 读数提供系列、样本与屏幕锚点 |
