@@ -190,6 +190,77 @@ pub trait TextMeasurer {
                 .align(align),
         )
     }
+
+    /// Single-line pixel X position of the caret at `byte_index` (clamped to a UTF-8 char boundary).
+    fn caret_x(&self, text: &str, byte_index: usize, spec: TextMeasureSpec) -> i32 {
+        let bytes = text.as_bytes();
+        let mut idx = byte_index.min(bytes.len());
+        while idx > 0 && (bytes.get(idx).copied().unwrap_or(0) as i8) < -0x40 {
+            idx -= 1;
+        }
+        let mut single = spec
+            .max_lines(1)
+            .ellipsis(crate::view::EllipsisMode::None)
+            .wrap(crate::view::WrapMode::None);
+        single.max_width = u32::MAX / 4;
+        self.measure(text.get(..idx).unwrap_or(""), single)
+            .size
+            .width as i32
+    }
+
+    /// Find the UTF-8 char boundary in `text` whose `caret_x` is closest to `target_x`.
+    fn hit_byte_index(&self, text: &str, target_x: i32, spec: TextMeasureSpec) -> usize {
+        if text.is_empty() || target_x <= 0 {
+            return 0;
+        }
+        let end_x = self.caret_x(text, text.len(), spec);
+        if target_x >= end_x {
+            return text.len();
+        }
+        let bytes = text.as_bytes();
+        let mut lo = 0usize;
+        let mut hi = bytes.len();
+        let mut x_lo = 0i32;
+        let mut x_hi = end_x;
+        while lo < hi {
+            let b0 = bytes.get(lo).copied().unwrap_or(0);
+            let step = if b0 < 0x80 {
+                1
+            } else if b0 < 0xE0 {
+                2
+            } else if b0 < 0xF0 {
+                3
+            } else {
+                4
+            };
+            let next_after_lo = (lo + step).min(bytes.len());
+            if next_after_lo >= hi {
+                break;
+            }
+            let mut mid = lo + (hi - lo) / 2;
+            while mid > lo && (bytes.get(mid).copied().unwrap_or(0) as i8) < -0x40 {
+                mid -= 1;
+            }
+            if mid == lo {
+                mid = next_after_lo;
+            }
+            let mx = self.caret_x(text, mid, spec);
+            if mx <= target_x {
+                lo = mid;
+                x_lo = mx;
+            } else {
+                hi = mid;
+                x_hi = mx;
+            }
+        }
+        let dist_lo = (target_x - x_lo).abs();
+        let dist_hi = (x_hi - target_x).abs();
+        if dist_lo < dist_hi || (dist_lo == dist_hi && hi < bytes.len()) {
+            lo
+        } else {
+            hi
+        }
+    }
 }
 
 impl<T: TextMeasurer + ?Sized> TextMeasurer for &T {
@@ -242,6 +313,16 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for &T {
     ) -> TextMeasureOut {
         (**self).measure_with_resolved_align(text, spec, resolved)
     }
+
+    #[inline]
+    fn caret_x(&self, text: &str, byte_index: usize, spec: TextMeasureSpec) -> i32 {
+        (**self).caret_x(text, byte_index, spec)
+    }
+
+    #[inline]
+    fn hit_byte_index(&self, text: &str, target_x: i32, spec: TextMeasureSpec) -> usize {
+        (**self).hit_byte_index(text, target_x, spec)
+    }
 }
 
 /// Returns the intrinsic pixel height for `lines` lines of `font` plus `vertical_padding`.
@@ -256,6 +337,58 @@ pub fn intrinsic_text_height(
         .line_height(font)
         .saturating_mul(lines)
         .saturating_add(vertical_padding)
+}
+
+/// Adjust `current_scroll_x` so a caret at `caret_x` (plus a 3 px caret/margin allowance) stays
+/// inside `[scroll, scroll + viewport_width)`.
+#[inline]
+pub fn ensure_caret_visible_scroll(
+    caret_x: i32,
+    text_width: i32,
+    viewport_width: i32,
+    current_scroll_x: i32,
+) -> i32 {
+    let vp = viewport_width.max(0);
+    if vp <= 0 {
+        return 0;
+    }
+    let max_scroll = text_width
+        .max(caret_x)
+        .saturating_add(3)
+        .saturating_sub(vp)
+        .max(0);
+    let mut scroll = current_scroll_x.clamp(0, max_scroll);
+    if caret_x < scroll {
+        scroll = caret_x.max(0);
+    } else if caret_x.saturating_add(3) > scroll.saturating_add(vp) {
+        scroll = caret_x.saturating_add(3).saturating_sub(vp).max(0);
+    }
+    scroll.clamp(0, max_scroll)
+}
+
+/// Hit-test a single-line padded text box at widget-local `local_x`, accounting for `scroll_x` and `rtl`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn caret_hit_with_padding(
+    measurer: &impl TextMeasurer,
+    text: &str,
+    local_x: i32,
+    box_width: u32,
+    pad_x: i32,
+    scroll_x: i32,
+    spec: TextMeasureSpec,
+    rtl: bool,
+) -> usize {
+    let effective_x = if rtl {
+        (box_width.min(i32::MAX as u32) as i32).saturating_sub(local_x)
+    } else {
+        local_x
+    };
+    let target_x = effective_x
+        .saturating_sub(pad_x)
+        .saturating_add(scroll_x)
+        .max(0);
+    measurer.hit_byte_index(text, target_x, spec)
 }
 
 pub fn layout_tree<M: TextMeasurer>(

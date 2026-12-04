@@ -310,6 +310,65 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
         (s, pre_start, pre_end, caret_byte)
     }
 
+    fn map_display_hit_to_committed(
+        &self,
+        disp_hit: usize,
+        pre_start_b: usize,
+        pre_end_b: usize,
+    ) -> usize {
+        let text = self.text();
+        let cur = self.cursor.min(text.len());
+        if disp_hit <= pre_start_b {
+            if self.password {
+                byte_index_of_nth_char(&text[..cur], disp_hit)
+            } else {
+                disp_hit.min(cur)
+            }
+        } else if disp_hit < pre_end_b {
+            cur
+        } else {
+            let suffix_disp = disp_hit - pre_end_b;
+            if self.password {
+                cur + byte_index_of_nth_char(&text[cur..], suffix_disp)
+            } else {
+                cur + suffix_disp.min(text.len() - cur)
+            }
+        }
+    }
+
+    /// Place cursor at the UTF-8 char boundary nearest to widget-local `local_x` using `measurer`.
+    pub fn place_cursor_with_measurer(
+        &mut self,
+        local_x: i32,
+        box_width: u32,
+        font: FontId,
+        measurer: &impl liuli::core::layout::TextMeasurer,
+        rtl: bool,
+    ) -> bool {
+        let mut tmp = [0u8; MAX_DISPLAY_BYTES];
+        let (disp, pre_start_b, pre_end_b, caret_b) = self.format_display(&mut tmp);
+        let spec = TextMeasureSpec::new(font, u32::MAX / 4)
+            .max_lines(1)
+            .wrap(WrapMode::None)
+            .ellipsis(EllipsisMode::None);
+        let caret_x = measurer.caret_x(disp, caret_b, spec);
+        let text_w = measurer.caret_x(disp, disp.len(), spec);
+        let inner_w = box_width.saturating_sub((TEXT_BOX_PAD_X * 2) as u32) as i32;
+        let scroll_x = ensure_caret_visible_scroll(caret_x, text_w, inner_w, 0);
+        let disp_hit = caret_hit_with_padding(
+            measurer,
+            disp,
+            local_x,
+            box_width,
+            TEXT_BOX_PAD_X,
+            scroll_x,
+            spec,
+            rtl,
+        );
+        let best_pos = self.map_display_hit_to_committed(disp_hit, pre_start_b, pre_end_b);
+        self.set_cursor_at_committed(best_pos)
+    }
+
     /// Move committed cursor to the boundary closest to widget-local `local_x`.
     pub fn set_cursor_from_x(
         &mut self,
@@ -317,62 +376,38 @@ impl<const CAP: usize> FixedTextEditor<CAP> {
         scroll_x: i32,
         font: Option<&Lf4Font<'_>>,
     ) -> bool {
-        self.place_display_cursor(local_x, scroll_x, font)
-    }
-
-    fn place_display_cursor(
-        &mut self,
-        local_x: i32,
-        scroll_x: i32,
-        font: Option<&Lf4Font<'_>>,
-    ) -> bool {
-        let target_x = local_x
-            .saturating_sub(TEXT_BOX_PAD_X)
-            .saturating_add(scroll_x)
-            .max(0);
-        let text = self.text();
-        let cur = self.cursor.min(text.len());
-        let pre = self.preedit();
-        let masked = self.password;
-        let mut best_pos = 0usize;
-        let mut best_dist = target_x.abs();
-        let mut pen_q2 = 0i32;
-        let mut prev: Option<char> = None;
-        let mut pos = 0usize;
-        let mut rem_budget = MAX_DISPLAY_BYTES;
-        let mut step_slice = |slice: &str, committed: bool, mask_chars: bool| {
-            for (idx, ch) in slice.char_indices() {
-                let c = if mask_chars { '*' } else { ch };
-                let cost = if mask_chars { 1 } else { ch.len_utf8() };
-                if cost > rem_budget {
-                    break;
-                }
-                rem_budget -= cost;
-                pen_q2 += char_adv_q2(c, prev, font);
-                prev = Some(c);
-                if committed {
-                    pos += ch.len_utf8();
-                }
-                let boundary_x = (pen_q2 + 2) >> 2;
-                let dist = (target_x - boundary_x).abs();
-                let is_tail = committed && idx + ch.len_utf8() == slice.len() && pre.is_empty();
-                if dist < best_dist || (is_tail && dist == best_dist) {
-                    best_dist = dist;
-                    best_pos = pos;
-                }
-            }
+        let mut tmp = [0u8; MAX_DISPLAY_BYTES];
+        let (disp, pre_start_b, pre_end_b, _) = self.format_display(&mut tmp);
+        let spec = TextMeasureSpec::new(FontId::Body16, u32::MAX / 4)
+            .max_lines(1)
+            .wrap(WrapMode::None)
+            .ellipsis(EllipsisMode::None);
+        let disp_hit = if let Some(f) = font {
+            let fonts = FontSet::single(*f);
+            caret_hit_with_padding(
+                &fonts,
+                disp,
+                local_x,
+                u32::MAX / 2,
+                TEXT_BOX_PAD_X,
+                scroll_x,
+                spec,
+                false,
+            )
+        } else {
+            caret_hit_with_padding(
+                &FallbackMonospaceMeasurer,
+                disp,
+                local_x,
+                u32::MAX / 2,
+                TEXT_BOX_PAD_X,
+                scroll_x,
+                spec,
+                false,
+            )
         };
-        step_slice(&text[..cur], true, masked);
-        step_slice(pre, false, self.masks_preedit());
-        step_slice(&text[cur..], true, masked);
-
-        let changed = self.cursor != best_pos || self.preedit_len > 0;
-        self.cursor = best_pos;
-        self.preedit_len = 0;
-        if changed {
-            self.rev = self.rev.wrapping_add(1).max(1);
-        }
-        changed
+        let best_pos = self.map_display_hit_to_committed(disp_hit, pre_start_b, pre_end_b);
+        self.set_cursor_at_committed(best_pos)
     }
 
     fn set_cursor_at_committed(&mut self, best_pos: usize) -> bool {
@@ -402,6 +437,14 @@ impl<const CAP: usize> core::str::FromStr for FixedTextEditor<CAP> {
 }
 
 #[inline]
+fn byte_index_of_nth_char(s: &str, n: usize) -> usize {
+    if n == 0 {
+        return 0;
+    }
+    s.char_indices().nth(n).map_or(s.len(), |(idx, _)| idx)
+}
+
+#[inline]
 fn utf8_prefix_len(s: &str, max_bytes: usize) -> usize {
     let mut take = 0usize;
     for (idx, ch) in s.char_indices() {
@@ -415,60 +458,26 @@ fn utf8_prefix_len(s: &str, max_bytes: usize) -> usize {
     take
 }
 
-fn char_adv_q2(ch: char, prev: Option<char>, font: Option<&Lf4Font<'_>>) -> i32 {
-    if let Some(f) = font {
-        let (g, from_fb) = f.lookup_or_fallback(ch);
-        let base = if f.advance_is_q2() {
-            i32::from(g.metrics.advance)
-        } else {
-            i32::from(g.metrics.advance) * 4
-        };
-        let kern = if let Some(p) = prev
-            && !from_fb
-            && f.has_kerning()
-        {
-            let k = i32::from(f.kerning(p, ch));
-            if f.advance_is_q2() { k } else { k * 4 }
-        } else {
-            0
-        };
-        (base + kern).max(0)
-    } else if ch.is_ascii() {
-        8 * 4
-    } else {
-        16 * 4
-    }
-}
+struct FallbackMonospaceMeasurer;
 
-fn measure_editor_spans<const CAP: usize>(
-    editor: &FixedTextEditor<CAP>,
-    font: Option<&Lf4Font<'_>>,
-) -> (i32, i32, i32, i32) {
-    let text = editor.text();
-    let cur = editor.cursor().min(text.len());
-    let pre = editor.preedit();
-    let masked = editor.is_password();
-    let mut pen_q2 = 0i32;
-    let mut prev: Option<char> = None;
-    let mut rem_budget = MAX_DISPLAY_BYTES;
-    let mut advance_slice = |slice: &str, mask_chars: bool| -> i32 {
-        for ch in slice.chars() {
-            let cost = if mask_chars { 1 } else { ch.len_utf8() };
-            if cost > rem_budget {
-                break;
-            }
-            rem_budget -= cost;
-            let c = if mask_chars { '*' } else { ch };
-            pen_q2 += char_adv_q2(c, prev, font);
-            prev = Some(c);
+impl liuli::core::layout::TextMeasurer for FallbackMonospaceMeasurer {
+    fn line_height(&self, _font: FontId) -> u32 {
+        16
+    }
+
+    fn measure(&self, text: &str, spec: TextMeasureSpec) -> liuli::core::layout::TextMeasureOut {
+        let mut w = 0u32;
+        for ch in text.chars() {
+            w = w.saturating_add(if ch.is_ascii() { 8 } else { 16 });
         }
-        (pen_q2 + 2) >> 2
-    };
-    let pre_start_x = advance_slice(&text[..cur], masked);
-    let pre_end_x = advance_slice(pre, editor.masks_preedit());
-    let caret_x = pre_end_x;
-    let total_w = advance_slice(&text[cur..], masked);
-    (total_w, pre_start_x, pre_end_x, caret_x)
+        let w = w.min(spec.max_width);
+        liuli::core::layout::TextMeasureOut {
+            size: Size::new(w, 16),
+            ink: Rect::new(0, 0, w, 16),
+            lines: 1,
+            cacheable: true,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1828,7 +1837,7 @@ pub fn paint_text_box<const CAP: usize>(
         let pre_end_x = measure_span(&disp[..pre_end_b]);
         let caret_x = measure_span(&disp[..caret_b]);
         let total_w = measure_span(disp);
-        let scroll_x = (caret_x + 3 - inner.w as i32).max(0);
+        let scroll_x = ensure_caret_visible_scroll(caret_x, total_w, inner.w as i32, 0);
 
         let draw_w = (total_w.max(0) as u32).saturating_add(16).max(inner.w);
         canvas.node_text(
@@ -1871,10 +1880,18 @@ pub fn text_box_on_pointer<const CAP: usize>(
     if ev.phase != PointerPhase::Down {
         return false;
     }
-    let inner_w = ev.size.width.saturating_sub((TEXT_BOX_PAD_X * 2) as u32) as i32;
-    let (_, _, _, caret_x) = measure_editor_spans(editor, font);
-    let scroll_x = (caret_x + 3 - inner_w).max(0);
-    editor.place_display_cursor(ev.local.x, scroll_x, font)
+    if let Some(f) = font {
+        let fonts = FontSet::single(*f);
+        editor.place_cursor_with_measurer(ev.local.x, ev.size.width, FontId::Body16, &fonts, ev.rtl)
+    } else {
+        editor.place_cursor_with_measurer(
+            ev.local.x,
+            ev.size.width,
+            FontId::Body16,
+            &FallbackMonospaceMeasurer,
+            ev.rtl,
+        )
+    }
 }
 
 /// Handle touch press on `TextBox` using an arbitrary [`TextMeasurer`] for exact proportional/CJK metrics.
@@ -1887,59 +1904,7 @@ pub fn text_box_on_pointer_measured<const CAP: usize>(
     if ev.phase != PointerPhase::Down {
         return false;
     }
-    let measure_w = |s: &str| -> i32 {
-        measurer
-            .measure_text(font, s, u32::MAX / 4, 1, false, TextAlign::Start)
-            .size
-            .width as i32
-    };
-    let mut tmp = [0u8; MAX_DISPLAY_BYTES];
-    let (disp, _, _, caret_b) = editor.format_display(&mut tmp);
-    let caret_x = measure_w(&disp[..caret_b]);
-    let inner_w = ev.size.width.saturating_sub((TEXT_BOX_PAD_X * 2) as u32) as i32;
-    let scroll_x = (caret_x + 3 - inner_w).max(0);
-    let target_x = ev
-        .local
-        .x
-        .saturating_sub(TEXT_BOX_PAD_X)
-        .saturating_add(scroll_x)
-        .max(0);
-
-    let text = editor.text();
-    let cur = editor.cursor().min(text.len());
-    let pre = editor.preedit();
-    let masked = editor.password;
-    let mut disp_bytes = 0usize;
-    let mut pos = 0usize;
-    let mut best_pos = 0usize;
-    let mut best_dist = target_x.abs();
-    let mut rem_budget = disp.len();
-
-    let mut step_slice = |slice: &str, committed: bool, mask_chars: bool| {
-        for (idx, ch) in slice.char_indices() {
-            let step_bytes = if mask_chars { 1 } else { ch.len_utf8() };
-            if step_bytes > rem_budget {
-                break;
-            }
-            rem_budget -= step_bytes;
-            disp_bytes += step_bytes;
-            if committed {
-                pos += ch.len_utf8();
-            }
-            let boundary_x = measure_w(&disp[..disp_bytes]);
-            let dist = (target_x - boundary_x).abs();
-            let is_tail = committed && idx + ch.len_utf8() == slice.len() && pre.is_empty();
-            if dist < best_dist || (is_tail && dist == best_dist) {
-                best_dist = dist;
-                best_pos = pos;
-            }
-        }
-    };
-    step_slice(&text[..cur], true, masked);
-    step_slice(pre, false, editor.masks_preedit());
-    step_slice(&text[cur..], true, masked);
-
-    editor.set_cursor_at_committed(best_pos)
+    editor.place_cursor_with_measurer(ev.local.x, ev.size.width, font, &measurer, ev.rtl)
 }
 
 /// Synchronized controller bundling [`FixedTextEditor`] + [`ImeState`] with automatic preedit sync.

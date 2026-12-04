@@ -116,6 +116,22 @@ impl<A: App, F: TextMeasurer> TextMeasurer for AppMeasure<'_, A, F> {
     ) -> liuli_core::layout::TextMeasureOut {
         self.0.measure_with_resolved_align(text, spec, resolved)
     }
+    fn caret_x(
+        &self,
+        text: &str,
+        byte_index: usize,
+        spec: liuli_core::layout::TextMeasureSpec,
+    ) -> i32 {
+        self.0.caret_x(text, byte_index, spec)
+    }
+    fn hit_byte_index(
+        &self,
+        text: &str,
+        target_x: i32,
+        spec: liuli_core::layout::TextMeasureSpec,
+    ) -> usize {
+        self.0.hit_byte_index(text, target_x, spec)
+    }
 }
 
 struct FontsOnlyMeasure<'a, F>(&'a F);
@@ -143,6 +159,22 @@ impl<F: TextMeasurer> TextMeasurer for FontsOnlyMeasure<'_, F> {
         resolved: bool,
     ) -> liuli_core::layout::TextMeasureOut {
         self.0.measure_with_resolved_align(text, spec, resolved)
+    }
+    fn caret_x(
+        &self,
+        text: &str,
+        byte_index: usize,
+        spec: liuli_core::layout::TextMeasureSpec,
+    ) -> i32 {
+        self.0.caret_x(text, byte_index, spec)
+    }
+    fn hit_byte_index(
+        &self,
+        text: &str,
+        target_x: i32,
+        spec: liuli_core::layout::TextMeasureSpec,
+    ) -> usize {
+        self.0.hit_byte_index(text, target_x, spec)
     }
 }
 
@@ -4712,6 +4744,22 @@ mod tests {
                 spec: liuli_core::layout::TextMeasureSpec,
             ) -> liuli_core::layout::TextMeasureOut {
                 self.current().measure(text, spec)
+            }
+            fn caret_x(
+                &self,
+                text: &str,
+                byte_index: usize,
+                spec: liuli_core::layout::TextMeasureSpec,
+            ) -> i32 {
+                self.current().caret_x(text, byte_index, spec)
+            }
+            fn hit_byte_index(
+                &self,
+                text: &str,
+                target_x: i32,
+                spec: liuli_core::layout::TextMeasureSpec,
+            ) -> usize {
+                self.current().hit_byte_index(text, target_x, spec)
             }
         }
 
