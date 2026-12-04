@@ -1008,6 +1008,12 @@ impl NodeKind {
                 | Self::TabPanel
         )
     }
+
+    /// True for standalone leaf node kinds that can repaint incrementally without
+    /// rebuilding children or bypassing parent-owned bar indicators.
+    pub const fn supports_incremental_paint(self) -> bool {
+        !self.is_container() && !matches!(self, Self::Tab | Self::Sparkline)
+    }
 }
 
 /// How an overlay interacts with focus trapping and scrim taps.
@@ -4548,13 +4554,29 @@ impl crate::scene::Properties for ViewBuilder<'_> {
     }
 
     fn text(&mut self, key: Key, value: fmt::Arguments<'_>) -> Result<(), BuildError> {
+        self.text_for(key, NodeKind::Label, value)
+    }
+    fn text_for(
+        &mut self,
+        key: Key,
+        kind: NodeKind,
+        value: fmt::Arguments<'_>,
+    ) -> Result<(), BuildError> {
+        if !kind.uses_text_slot() {
+            return Err(BuildError::InvalidKind);
+        }
         let Some(i) = self.draft.nodes[..usize::from(self.draft.count)]
             .iter()
             .position(|n| n.key == key)
         else {
             return Ok(());
         };
-        self.set_label(i, key, value)
+        self.operation_key = Some(key);
+        if self.draft.nodes[i].kind != kind {
+            return Err(BuildError::InvalidKind);
+        }
+        self.record_property(i);
+        self.set_bound_text(i, key, value)
     }
     fn slider(&mut self, key: Key, value: i16) -> Result<(), BuildError> {
         if let Some(i) = self.draft.nodes[..usize::from(self.draft.count)]
@@ -4625,7 +4647,7 @@ impl crate::scene::Properties for MountedProperty<'_, '_> {
         Ok(())
     }
     fn text(&mut self, key: Key, value: fmt::Arguments<'_>) -> Result<(), BuildError> {
-        self.builder.set_label(self.slot, key, value)
+        self.text_for(key, NodeKind::Label, value)
     }
     fn text_for(
         &mut self,
@@ -4633,7 +4655,7 @@ impl crate::scene::Properties for MountedProperty<'_, '_> {
         kind: NodeKind,
         args: fmt::Arguments<'_>,
     ) -> Result<(), BuildError> {
-        if !kind.uses_text_slot() {
+        if !kind.uses_text_slot() || self.builder.draft.nodes[self.slot].kind != kind {
             return Err(BuildError::InvalidKind);
         }
         self.builder.record_property(self.slot);
@@ -4696,19 +4718,6 @@ impl crate::scene::Properties for MountedProperty<'_, '_> {
 }
 
 impl<'a> ViewBuilder<'a> {
-    fn set_label(
-        &mut self,
-        i: usize,
-        key: Key,
-        value: fmt::Arguments<'_>,
-    ) -> Result<(), BuildError> {
-        self.operation_key = Some(key);
-        if self.draft.nodes[i].kind != NodeKind::Label {
-            return Err(BuildError::InvalidKind);
-        }
-        self.record_property(i);
-        self.set_bound_text(i, key, value)
-    }
     fn set_bound_text(
         &mut self,
         i: usize,

@@ -81,6 +81,11 @@ pub trait Properties {
             Err(BuildError::InvalidKind)
         }
     }
+    #[cfg(feature = "output-routing")]
+    fn slider(&mut self, key: Key, value: i16) -> Result<(), BuildError> {
+        self.value(key, crate::view::NodeKind::Slider, value)
+    }
+    #[cfg(not(feature = "output-routing"))]
     fn slider(&mut self, key: Key, value: i16) -> Result<(), BuildError>;
     #[cfg(feature = "output-routing")]
     fn samples(
@@ -136,12 +141,12 @@ pub trait Properties {
         Err(BuildError::InvalidKind)
     }
     #[cfg(feature = "output-routing")]
-    fn progress(&mut self, _key: Key, _value: i16) -> Result<(), BuildError> {
-        Err(BuildError::InvalidKind)
+    fn progress(&mut self, key: Key, value: i16) -> Result<(), BuildError> {
+        self.value(key, crate::view::NodeKind::ProgressBar, value)
     }
     #[cfg(feature = "output-routing")]
-    fn toggle(&mut self, _key: Key, _checked: bool) -> Result<(), BuildError> {
-        Err(BuildError::InvalidKind)
+    fn toggle(&mut self, key: Key, checked: bool) -> Result<(), BuildError> {
+        self.checked(key, crate::view::NodeKind::Toggle, checked)
     }
 }
 

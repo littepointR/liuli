@@ -3500,17 +3500,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
                 return false;
             };
             let node = &tree.nodes[usize::from(slot)];
-            if node.first_child.is_some()
-                || !matches!(
-                    node.kind,
-                    NodeKind::Button
-                        | NodeKind::Label
-                        | NodeKind::Custom
-                        | NodeKind::Slider
-                        | NodeKind::Toggle
-                        | NodeKind::ProgressBar
-                )
-            {
+            if node.first_child.is_some() || !node.kind.supports_incremental_paint() {
                 return false;
             }
             if list
