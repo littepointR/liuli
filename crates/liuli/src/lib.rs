@@ -91,7 +91,7 @@ pub mod prelude {
         SingleButton, SingleButtonConfig, TouchPoint, TouchTracker, TransformGesture, UiAction,
         map_linear_x_value,
     };
-    pub use liuli_core::layout::TextMeasureSpec;
+    pub use liuli_core::layout::{TextMeasureSpec, intrinsic_text_height};
     pub use liuli_core::paint::{
         GRADIENT_DIAGONAL, GRADIENT_HORIZONTAL, GRADIENT_VERTICAL, INVERT_ALPHA, PaintOverride,
         PaintState, SceneResources, SliceSceneResources, TextId, WidgetCanvas,
@@ -104,6 +104,7 @@ pub mod prelude {
         IndicatorShape, IndicatorSpan, LayoutExtra, LayoutMotion, PartMetrics, VisualState,
         WidgetPart, WidgetPartStyle,
     };
+    pub use liuli_core::parts::{PartId, PartMap, PartRect, PartSlots, WidgetParts};
     pub use liuli_core::path::{FillRule, Path, PathPaint, PathVerb, PreparedPath};
     pub use liuli_core::props::{Button, Column, Label, Props, Root, Slider};
     #[cfg(feature = "output-routing")]

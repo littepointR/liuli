@@ -34,6 +34,8 @@ pub mod node;
 pub mod output;
 pub mod paint;
 pub mod part_style;
+pub mod parts;
+pub use parts::{PartId, PartMap, PartRect, PartSlots, WidgetParts};
 pub mod path;
 pub mod path_ring;
 #[cfg(feature = "raster-profile")]

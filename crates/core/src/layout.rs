@@ -244,6 +244,20 @@ impl<T: TextMeasurer + ?Sized> TextMeasurer for &T {
     }
 }
 
+/// Returns the intrinsic pixel height for `lines` lines of `font` plus `vertical_padding`.
+#[inline]
+pub fn intrinsic_text_height(
+    measurer: &dyn TextMeasurer,
+    font: FontId,
+    lines: u32,
+    vertical_padding: u32,
+) -> u32 {
+    measurer
+        .line_height(font)
+        .saturating_mul(lines)
+        .saturating_add(vertical_padding)
+}
+
 pub fn layout_tree<M: TextMeasurer>(
     tree: &mut RetainedTree,
     screen: Rect,

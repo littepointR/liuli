@@ -864,6 +864,93 @@ pub fn paint_date_picker(
     Ok(())
 }
 
+/// Resolved sub-part geometry for the `Calendar` widget in local coordinates.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default)]
+pub struct CalendarParts;
+
+impl CalendarParts {
+    pub const PREV: PartId = PartId(0);
+    pub const NEXT: PartId = PartId(1);
+    pub const HEADER: PartId = PartId(2);
+    pub const WEEKDAY_BAND: PartId = PartId(3);
+    pub const DAY_BASE: u16 = 4;
+
+    #[inline]
+    pub const fn day_cell(slot: u8) -> PartId {
+        PartId(Self::DAY_BASE + slot as u16)
+    }
+
+    #[inline]
+    pub const fn day_slot(id: PartId) -> Option<u8> {
+        if id.0 >= Self::DAY_BASE && id.0 < Self::DAY_BASE + 42 {
+            Some((id.0 - Self::DAY_BASE) as u8)
+        } else {
+            None
+        }
+    }
+}
+
+impl WidgetParts for CalendarParts {
+    fn resolve_parts(&self, size: Size, rtl: bool, out: &mut PartSlots<'_>) {
+        if size.width < 56 || size.height < 50 {
+            return;
+        }
+        let micro_cal = size.height < 84;
+        let header_h = if micro_cal {
+            12
+        } else {
+            (size.height / 7).clamp(16, 28)
+        };
+        let weekday_h = if micro_cal {
+            0
+        } else {
+            (size.height / 10).clamp(10, 16)
+        };
+        let icon_sz = (header_h.saturating_sub(4)).clamp(7, 12);
+        // Reserve enough space between the arrows for the compact YYYY-MM (27 pixels).
+        let arrow_region = (icon_sz + 6).min((size.width - 27) / 2);
+        let left_arrow = Rect::new(0, 0, arrow_region, header_h);
+        let right_arrow = Rect::new(
+            (size.width - arrow_region) as i32,
+            0,
+            arrow_region,
+            header_h,
+        );
+        if rtl {
+            let _ = out.push(Self::NEXT, left_arrow);
+            let _ = out.push(Self::PREV, right_arrow);
+        } else {
+            let _ = out.push(Self::PREV, left_arrow);
+            let _ = out.push(Self::NEXT, right_arrow);
+        }
+        let _ = out.push(
+            Self::HEADER,
+            Rect::new(
+                arrow_region as i32,
+                0,
+                size.width - arrow_region * 2,
+                header_h,
+            ),
+        );
+        let cell_w = (size.width / 7).max(6);
+        let left_pad = ((size.width.saturating_sub(cell_w * 7)) / 2) as i32;
+        let _ = out.push(
+            Self::WEEKDAY_BAND,
+            Rect::new(left_pad, header_h as i32, cell_w * 7, weekday_h),
+        );
+        let grid_y0 = (header_h + weekday_h) as i32;
+        let cell_h = ((size.height.saturating_sub(header_h + weekday_h)) / 6).max(6);
+        for slot in 0..42u8 {
+            let r = u32::from(slot) / 7;
+            let raw_c = u32::from(slot) % 7;
+            let c = if rtl { 6 - raw_c } else { raw_c };
+            let cx = left_pad + (c as i32) * (cell_w as i32);
+            let cy = grid_y0 + (r as i32) * (cell_h as i32);
+            let _ = out.push(Self::day_cell(slot), Rect::new(cx, cy, cell_w, cell_h));
+        }
+    }
+}
+
 /// Interactive month-grid calendar widget state.
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub struct CalendarState {
@@ -1049,54 +1136,30 @@ impl CalendarState {
                 }
             }
         }
-        if size.width < 56 || size.height < 50 {
+        let Some(hit) = PartMap::<46>::resolve(&CalendarParts, size, rtl).hit(event.local) else {
             return false;
-        }
-        let micro_cal = size.height < 84;
-        let header_h = if micro_cal {
-            12i32
-        } else {
-            (size.height / 7).clamp(16, 28) as i32
         };
-        if event.local.y < header_h {
-            if event.local.x < header_h + 8 {
-                self.shift_month(if rtl { 1 } else { -1 });
-                return true;
+        if hit == CalendarParts::PREV {
+            self.shift_month(-1);
+            return true;
+        }
+        if hit == CalendarParts::NEXT {
+            self.shift_month(1);
+            return true;
+        }
+        if let Some(slot) = CalendarParts::day_slot(hit) {
+            let first = CalendarDate::new(self.view_year, self.view_month, 1);
+            let lead = if self.monday_first {
+                first.weekday_mon0() as i32
+            } else {
+                first.weekday_sun0() as i32
+            };
+            let day_num = i32::from(slot) - lead + 1;
+            let dim = CalendarDate::days_in_month(self.view_year, self.view_month) as i32;
+            if (1..=dim).contains(&day_num) {
+                let candidate = CalendarDate::new(self.view_year, self.view_month, day_num as u8);
+                return self.select_date(candidate);
             }
-            if event.local.x >= (size.width as i32) - (header_h + 8) {
-                self.shift_month(if rtl { -1 } else { 1 });
-                return true;
-            }
-            return false;
-        }
-        let weekday_h = if micro_cal {
-            0i32
-        } else {
-            (size.height / 10).clamp(10, 16) as i32
-        };
-        let grid_y0 = header_h + weekday_h;
-        if event.local.y < grid_y0 {
-            return false;
-        }
-        let cell_w = (size.width / 7).max(6) as i32;
-        let left_pad = ((size.width.saturating_sub((cell_w as u32) * 7)) / 2) as i32;
-        let cell_h = ((size.height as i32 - grid_y0) / 6).max(6);
-        let vis_col = ((event.local.x - left_pad).max(0) / cell_w).clamp(0, 6);
-        let col = if rtl { 6 - vis_col } else { vis_col };
-        let row = ((event.local.y - grid_y0) / cell_h).clamp(0, 5);
-        let slot = row * 7 + col;
-
-        let first = CalendarDate::new(self.view_year, self.view_month, 1);
-        let lead = if self.monday_first {
-            first.weekday_mon0() as i32
-        } else {
-            first.weekday_sun0() as i32
-        };
-        let day_num = slot - lead + 1;
-        let dim = CalendarDate::days_in_month(self.view_year, self.view_month) as i32;
-        if (1..=dim).contains(&day_num) {
-            let candidate = CalendarDate::new(self.view_year, self.view_month, day_num as u8);
-            return self.select_date(candidate);
         }
         false
     }
@@ -1252,27 +1315,26 @@ pub fn paint_calendar(
     )?;
 
     let micro_cal = sz.height < 84;
-    let header_h = if micro_cal {
-        12
-    } else {
-        (sz.height / 7).clamp(16, 28)
-    };
-    let weekday_h = if micro_cal {
-        0
-    } else {
-        (sz.height / 10).clamp(10, 16)
-    };
+    let parts = PartMap::<46>::resolve(&CalendarParts, sz, rtl);
+    let prev_rect = parts.rect(CalendarParts::PREV).unwrap_or(Rect::ZERO);
+    let next_rect = parts.rect(CalendarParts::NEXT).unwrap_or(Rect::ZERO);
+    let left_rect = if rtl { next_rect } else { prev_rect };
+    let right_rect = if rtl { prev_rect } else { next_rect };
+    let header_h = left_rect.h;
     let icon_sz = (header_h.saturating_sub(4)).clamp(7, 12);
-    // Reserve enough space between the arrows for the compact YYYY-MM (27 pixels).
-    let arrow_region = (icon_sz + 6).min((sz.width - 27) / 2);
     let iy = ((header_h.saturating_sub(icon_sz)) / 2) as i32;
     canvas.icon(
-        Rect::new((arrow_region - icon_sz) as i32, iy, icon_sz, icon_sz),
+        Rect::new(
+            left_rect.x + left_rect.w.saturating_sub(icon_sz) as i32,
+            iy,
+            icon_sz,
+            icon_sz,
+        ),
         IconKind::ChevronLeft,
         props.fg,
     )?;
     canvas.icon(
-        Rect::new((sz.width - arrow_region) as i32, iy, icon_sz, icon_sz),
+        Rect::new(right_rect.x, iy, icon_sz, icon_sz),
         IconKind::ChevronRight,
         props.fg,
     )?;
@@ -1288,20 +1350,19 @@ pub fn paint_calendar(
     let small_lh = canvas.line_height(FontId::Small12);
     paint_calendar_number(
         canvas,
-        Rect::new(
-            arrow_region as i32,
-            0,
-            sz.width - arrow_region * 2,
-            header_h,
-        ),
+        parts.rect(CalendarParts::HEADER).unwrap_or(Rect::ZERO),
         ym_str,
         props.fg,
         font,
         lh,
     )?;
 
-    let cell_w = (sz.width / 7).max(6);
-    let left_pad = ((sz.width.saturating_sub(cell_w * 7)) / 2) as i32;
+    let weekday_rect = parts
+        .rect(CalendarParts::WEEKDAY_BAND)
+        .unwrap_or(Rect::ZERO);
+    let weekday_h = weekday_rect.h;
+    let cell_w = weekday_rect.w / 7;
+    let left_pad = weekday_rect.x;
     const MON_HDR: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
     const SUN_HDR: [&str; 7] = ["S", "M", "T", "W", "T", "F", "S"];
     let custom_hdrs;
@@ -1320,7 +1381,7 @@ pub fn paint_calendar(
         mix_rgb565(bg, props.fg, 170)
     };
     if weekday_h > 0 {
-        let wty = header_h as i32 + ((weekday_h.saturating_sub(small_lh)) / 2) as i32;
+        let wty = weekday_rect.y + ((weekday_h.saturating_sub(small_lh)) / 2) as i32;
         for (c, &lbl) in hdrs.iter().enumerate() {
             let vis_c = if rtl { 6 - c } else { c };
             canvas.text(
@@ -1338,8 +1399,6 @@ pub fn paint_calendar(
         }
     }
 
-    let grid_y0 = (header_h + weekday_h) as i32;
-    let cell_h = ((sz.height.saturating_sub(header_h + weekday_h)) / 6).max(6);
     let first = CalendarDate::new(state.view_year, state.view_month, 1);
     let lead = if state.monday_first {
         first.weekday_mon0() as usize
@@ -1356,14 +1415,16 @@ pub fn paint_calendar(
 
     for d in 1..=dim {
         let slot = lead + d - 1;
-        let r = slot / 7;
-        let raw_c = slot % 7;
-        let c = if rtl { 6 - raw_c } else { raw_c };
-        if r >= 6 {
+        if slot >= 42 {
             break;
         }
-        let cx = left_pad + (c as i32) * (cell_w as i32);
-        let cy = grid_y0 + (r as i32) * (cell_h as i32);
+        let cell = parts
+            .rect(CalendarParts::day_cell(slot as u8))
+            .unwrap_or(Rect::ZERO);
+        let cx = cell.x;
+        let cy = cell.y;
+        let cell_w = cell.w;
+        let cell_h = cell.h;
         let date = CalendarDate::new(state.view_year, state.view_month, d as u8);
         let is_sel = date == state.selected;
         let is_today = state.today == Some(date);

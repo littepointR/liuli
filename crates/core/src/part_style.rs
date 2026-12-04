@@ -206,6 +206,55 @@ impl WidgetBehavior {
         paint: None,
         on_pointer: None,
     };
+
+    #[inline]
+    pub const fn with_measure(
+        mut self,
+        measure: fn(
+            &crate::view::StoredProps,
+            PartMetrics,
+            crate::view::FontId,
+            Size,
+            &dyn crate::layout::TextMeasurer,
+        ) -> Size,
+    ) -> Self {
+        self.measure = Some(measure);
+        self
+    }
+
+    #[inline]
+    pub const fn with_layout(
+        mut self,
+        layout: fn(&crate::view::StoredProps, &[Size], Size, &mut [Rect]) -> Size,
+    ) -> Self {
+        self.layout = Some(layout);
+        self
+    }
+
+    #[inline]
+    pub const fn with_paint(
+        mut self,
+        paint: fn(
+            &crate::view::StoredProps,
+            crate::paint::PaintState,
+            &mut crate::paint::WidgetCanvas<'_>,
+        ) -> Result<crate::paint::PaintOverride, BuildError>,
+    ) -> Self {
+        self.paint = Some(paint);
+        self
+    }
+
+    #[inline]
+    pub const fn with_on_pointer(
+        mut self,
+        on_pointer: fn(
+            &crate::view::StoredProps,
+            crate::input::PointerEvent,
+        ) -> Option<crate::input::ActionKind>,
+    ) -> Self {
+        self.on_pointer = Some(on_pointer);
+        self
+    }
 }
 impl Default for WidgetBehavior {
     fn default() -> Self {

@@ -72,8 +72,8 @@ pub use data::{
     paint_spinner, rich_text, rich_text_with_input, spinner,
 };
 pub use datetime::{
-    CalendarDate, CalendarState, DatePickerState, DurationPickerState, TimeOfDay, TimePickerState,
-    WeekdayRepeat, WeekdayRepeatState, calendar, date_picker, duration_picker,
+    CalendarDate, CalendarParts, CalendarState, DatePickerState, DurationPickerState, TimeOfDay,
+    TimePickerState, WeekdayRepeat, WeekdayRepeatState, calendar, date_picker, duration_picker,
     duration_picker_sized, paint_calendar, paint_date_picker, paint_duration_picker,
     paint_time_picker, paint_weekday_repeat, time_picker, weekday_repeat,
 };
