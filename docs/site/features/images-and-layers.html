@@ -39,19 +39,29 @@
 <div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>1. 图片压缩与按需挂载</h3><p>离线将源图转换为紧凑 16 位色加可选透明掩码的只读资源，并在声明卡片时标定是否采用独立图层或毛玻璃材质。</p></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>2. 缓存复用避免重复绘制</h3><p>在列表平移或滚动过程中，增强光栅器自动比对图层内容变更；纯位移图层直接搬移复用现有离屏像素，避免重复栅格化耗时。</p></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>3. 合成变换保持命中准确</h3><p>三维倾斜投影在输出合成阶段执行扫描行水平缩放映射，而底层点击触摸区域与焦点边界依然与操作逻辑紧密协同。</p></div></div></div>
 <h2 id="典型用法"><a class="anchor-link" href="#典型用法" title="复制小节链接">#</a>典型用法</h2>
 <div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="静态资产与旋转贴图">静态资产与旋转贴图</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="运行时透明、模糊与 Y 轴旋转">运行时透明、模糊与 Y 轴旋转</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">const</span> TAPE_LOGO: &amp;[<span class="tok-ty">u8</span>] = include_bytes!(<span class="tok-str">&quot;../assets/tape.l565&quot;</span>);
+<span class="tok-kw">static</span> TAPE_BMP: <span class="tok-ty">Bitmap</span> = <span class="tok-kw">match</span> <span class="tok-ty">Bitmap</span>::from_asset(TAPE_LOGO) {
+    <span class="tok-ty">Some</span>(bmp) =&gt; bmp,
+    <span class="tok-ty">None</span> =&gt; panic!(<span class="tok-str">&quot;invalid L565 asset&quot;</span>),
+};
+<span class="tok-com">// 启用 bitmap-pivot 时可绕源图任意像素轴心旋转：</span>
+<span class="tok-com">// static NEEDLE: Bitmap = TAPE_BMP.around_pivot(12, 48).unwrap();</span>
 
 <span class="tok-com">// turn: 0..=255 对应 0°..360°，alpha: 0..=15</span>
-canvas.bitmap(<span class="tok-ty">Rect</span>::new(<span class="tok-num">10</span>, <span class="tok-num">10</span>, <span class="tok-num">120</span>, <span class="tok-num">80</span>), &amp;<span class="tok-ty">Bitmap</span>::from_asset(TAPE_LOGO).unwrap(), turn, <span class="tok-num">15</span>)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> spec = <span class="tok-ty">SurfaceSpec</span>::CARD
-    .with_material(<span class="tok-ty">Material</span>::GLASS)
+canvas.bitmap(<span class="tok-ty">Rect</span>::new(<span class="tok-num">10</span>, <span class="tok-num">10</span>, <span class="tok-num">120</span>, <span class="tok-num">80</span>), &amp;TAPE_BMP, turn, <span class="tok-num">15</span>)?;</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// 使用 SurfaceSpec + ThemedUi::card 自动配置玻璃材质与离屏合成：</span>
+<span class="tok-kw">let</span> spec = <span class="tok-ty">SurfaceSpec</span>::CARD
+    .with_material(<span class="tok-ty">Material</span>::glass(<span class="tok-num">6</span>, <span class="tok-num">7</span>))
     .with_compositor(<span class="tok-ty">Compositor</span>::isolated(alpha_0_to_15, <span class="tok-ty">Projection</span>(turn_0_to_255)));
 ui.card(K_SLEEVE, spec, |c| { ... })?;
+ui.raw().animate_layer(K_SLEEVE, opacity_0_to_15, turn_0_to_255)?;
+
+<span class="tok-com">// 若需手动为普通容器附加背景模糊（不与同一键的隔离 card 重复 decorate）：</span>
+ui.raw().column(K_PANEL, <span class="tok-ty">Props</span>::new().size(<span class="tok-ty">Length</span>::<span class="tok-ty">Px</span>(<span class="tok-num">120</span>), <span class="tok-ty">Length</span>::<span class="tok-ty">Px</span>(<span class="tok-num">80</span>)), |c| { ... })?;
 ui.raw().decorate(
-    K_SLEEVE,
+    K_PANEL,
     <span class="tok-ty">SurfaceStyle</span>::FLAT.with_layer(<span class="tok-ty">Layer</span>::OPAQUE.with_backdrop_radius(<span class="tok-num">6</span>)),
-)?;
-ui.raw().animate_layer(K_SLEEVE, opacity_0_to_15, turn_0_to_255)?;</code></pre></div></div></div>
+)?;</code></pre></div></div></div>
 <h2 id="配置速查"><a class="anchor-link" href="#配置速查" title="复制小节链接">#</a>配置速查</h2>
-<div class="table-wrap"><table><thead><tr><th>类型与特性</th><th>用途说明</th><th>硬件与内存说明</th></tr></thead><tbody><tr data-filterable><td><code>Bitmap::from_asset</code> / <code>StoredBitmap</code> / <code>L565_*</code></td><td>只读区 L565 RLE + A4 透明通道位图</td><td>无整图内存拷贝，逐条带直接合成</td></tr><tr data-filterable><td><code>Compositor</code> / <code>Projection</code> / <code>animate_layer</code> / <code>set_layout_motion</code></td><td>0..255 Y 轴三维倾斜、离屏合成与透明渐变</td><td>需开启 <code>liuli/layers</code> 特性</td></tr><tr data-filterable><td><code>DrawAccel</code> / <code>present_with_accel</code></td><td>对接 STM32 DMA2D / 硬件混合加速接口</td><td>保持默认软件 <code>SoftAccel</code> 可零适配直接运行</td></tr><tr data-filterable><td><code>layer-pool</code> / <code>MemoryPlan</code></td><td>受控固定页内存池隔离离屏层缓冲</td><td><code>.data</code> 段依然严守 <code>0 B</code></td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>类型与特性</th><th>用途说明</th><th>硬件与内存说明</th></tr></thead><tbody><tr data-filterable><td><code>Bitmap::from_asset</code> / <code>BitmapView::around_pivot</code> / <code>StoredBitmap</code> / <code>L565_*</code></td><td>只读区 L565 RLE + A4 透明通道位图与 <code>bitmap-pivot</code> 偏心轴心旋转</td><td>无整图内存拷贝，逐条带直接合成</td></tr><tr data-filterable><td><code>Compositor</code> / <code>Projection</code> / <code>animate_layer</code> / <code>set_layout_motion</code></td><td>0..255 Y 轴三维倾斜、离屏合成与透明渐变</td><td>需开启 <code>liuli/layers</code> 特性</td></tr><tr data-filterable><td><code>DrawAccel</code> / <code>present_with_accel</code></td><td>对接 STM32 DMA2D / 硬件混合加速接口</td><td>保持默认软件 <code>SoftAccel</code> 可零适配直接运行</td></tr><tr data-filterable><td><code>layer-pool</code> / <code>MemoryPlan</code></td><td>受控固定页内存池隔离离屏层缓冲</td><td><code>.data</code> 段依然严守 <code>0 B</code></td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../features/fonts-and-i18n.html"><small>← 上一篇</small><div>字体、塑形与多语言</div></a><a data-dir="next" style="text-align:right" href="../features/footprint.html"><small>下一篇 →</small><div>按需裁剪与容量预算</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#工作原理">工作原理</a><a class="toc-l2" href="#典型用法">典型用法</a><a class="toc-l2" href="#配置速查">配置速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

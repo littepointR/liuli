@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANUAL_DIR = ROOT / "docs" / "manual"
 SITE_DIR = ROOT / "docs" / "site"
 ASSETS_SRC_DIR = ROOT / "docs" / "assets"
-DEMOS_SRC = ROOT / "tools" / "doc-demos.js"
+DEMOS_SRC = ROOT / "apps" / "manual-demo" / "browser.js"
 SUMMARY_PATH = MANUAL_DIR / "SUMMARY.md"
 
 
@@ -1636,6 +1636,15 @@ def build_sidebar_html(nav: list[NavEntry], active_rel: str, prefix: str) -> str
     return "".join(parts)
 
 
+def render_demos_js() -> str:
+    board_dir = ROOT / "boards/nucleo-u545re-q"
+    manifest = tomllib.loads((board_dir / "Cargo.toml").read_text(encoding="utf-8"))
+    profile = json.dumps(manifest["package"]["metadata"]["b1"])
+    adapter = (board_dir / "b1.mjs").read_text(encoding="utf-8").replace("export function attachB1", "function attachB1")
+    source = DEMOS_SRC.read_text(encoding="utf-8")
+    return source.replace("/* U545_B1_PROFILE */ null", profile).replace("  /* U545_B1_ADAPTER */", adapter.rstrip())
+
+
 def build_site(nav: list[NavEntry]) -> dict[Path, list[tuple[int, str, str]]]:
     if SITE_DIR.exists():
         shutil.rmtree(SITE_DIR)
@@ -1644,7 +1653,7 @@ def build_site(nav: list[NavEntry]) -> dict[Path, list[tuple[int, str, str]]]:
     (SITE_DIR / "app.js").write_text(APP_JS, encoding="utf-8", newline="\n")
 
     if DEMOS_SRC.is_file():
-        shutil.copy2(DEMOS_SRC, SITE_DIR / "demos.js")
+        (SITE_DIR / "demos.js").write_text(render_demos_js(), encoding="utf-8", newline="\n")
     dst_ast = SITE_DIR / "assets"
     dst_ast.mkdir(parents=True, exist_ok=True)
     if ASSETS_SRC_DIR.is_dir():
@@ -1952,13 +1961,13 @@ def run_checks(nav: list[NavEntry], headings_by_md: dict[Path, list[tuple[int, s
     # 4. Generated HTML broken ref, leaked directives, valid playgrounds, zero <select>, JS asset paths
     demos_js = DEMOS_SRC.read_text(encoding="utf-8") if DEMOS_SRC.is_file() else ""
     if re.search(r"<select\b", demos_js, flags=re.IGNORECASE):
-        errors.append("tools/doc-demos.js: contains forbidden native '<select>' element")
+        errors.append("apps/manual-demo/browser.js: contains forbidden native '<select>' element")
     if "LiuliWeb.mount" not in demos_js:
-        errors.append("tools/doc-demos.js: must mount interactive demos through LiuliWeb.mount (host/web)")
+        errors.append("apps/manual-demo/browser.js: must mount interactive demos through LiuliWeb.mount (host/web)")
     wasm_builder = (ROOT / "tools" / "build-wasm-demos.py").read_text(encoding="utf-8")
     for legacy_sym in ("wasm_init", "wasm_pointer", "wasm_present", "wasm_rgba_ptr", "wasm_mono_ptr", "wasm_metrics_ptr"):
         if legacy_sym in demos_js:
-            errors.append(f"tools/doc-demos.js: still references removed custom WASM export '{legacy_sym}'")
+            errors.append(f"apps/manual-demo/browser.js: still references removed custom WASM export '{legacy_sym}'")
         if legacy_sym in wasm_builder:
             errors.append(f"tools/build-wasm-demos.py: still defines removed custom WASM export '{legacy_sym}'")
     for req_asset in ("assets/liuli-web.mjs", "assets/liuli-web.js"):
@@ -1967,7 +1976,7 @@ def run_checks(nav: list[NavEntry], headings_by_md: dict[Path, list[tuple[int, s
     for am in re.finditer(r"""["'](assets/[^"'`$]+)["']""", demos_js):
         asset_ref = am.group(1)
         if not (SITE_DIR / asset_ref).exists():
-            errors.append(f"tools/doc-demos.js: missing referenced site asset '{asset_ref}'")
+            errors.append(f"apps/manual-demo/browser.js: missing referenced site asset '{asset_ref}'")
 
     registered_demos = set(re.findall(r'"([a-z0-9-]+)":\s*mount', demos_js))
     if not SITE_DIR.is_dir():
@@ -1983,7 +1992,7 @@ def run_checks(nav: list[NavEntry], headings_by_md: dict[Path, list[tuple[int, s
                     errors.append(f"{rel_h}: unrendered directive marker '{leak.strip()}'")
             for pg_id in re.findall(r'data-playground="([^"]+)"', txt):
                 if pg_id not in registered_demos:
-                    errors.append(f"{rel_h}: unknown playground ID '{pg_id}' not in tools/doc-demos.js")
+                    errors.append(f"{rel_h}: unknown playground ID '{pg_id}' not in apps/manual-demo/browser.js")
             for m in re.finditer(r'\b(?:href|src)="([^"]+)"', txt):
                 ref = m.group(1)
                 if re.match(r"^[a-zA-Z]+://", ref) or ref.startswith("#"):

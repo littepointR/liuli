@@ -654,39 +654,33 @@
     });
   }
 
+  const B1_PROFILE = /* U545_B1_PROFILE */ null;
+  const B1_KEYS = { next: 0, previous: 1, activate: 2, back: 3 };
+  const B1_LABELS = { next: "切项", previous: "上一项", activate: "确认", back: "返回" };
+
+  /* U545_B1_ADAPTER */
+
   function wireB1Button(btn, stage) {
     if (!btn) return;
-    let downAt = 0;
-    let down = false;
-    function setPress(pressed) {
-      if (!stage.host || stage.needsMount || !isMonoPageStage(stage)) return;
-      stage.cmdQueue.push([91, pressed ? 1 : 0]);
-      stage.host.tick();
+    const cfg = B1_PROFILE;
+    btn.title = "U545 板载 B1：短按" + B1_LABELS[cfg.short_input] + " · 按住 " +
+      (cfg.short_max_ms / 1000) + "s " + B1_LABELS[cfg.mid_input] + " · 按住 " +
+      (cfg.mid_max_ms / 1000) + "s " + B1_LABELS[cfg.long_input];
+    let pressed = false;
+    function showPress() {
+      if (stage.host && !stage.needsMount && isMonoPageStage(stage)) {
+        stage.cmdQueue.push([91, pressed ? 1 : 0]);
+        stage.host.tick();
+      }
     }
-    btn.addEventListener("pointerdown", function (e) {
-      if (e.button !== 0) return;
-      down = true;
-      downAt = performance.now();
-      activateStage(stage, true).then(function () {
-        if (down) setPress(true);
-      });
-    });
-    btn.addEventListener("pointerup", function () {
-      if (!down) return;
-      down = false;
-      const dt = performance.now() - downAt;
-      setPress(false);
-      const code = dt >= 1800 ? 3 : dt >= 550 ? 2 : 0;
-      dispatchStageKey(stage, code);
-    });
-    btn.addEventListener("pointercancel", function () {
-      if (!down) return;
-      down = false;
-      setPress(false);
-    });
-    btn.addEventListener("click", function (e) {
-      if (e.detail === 0) dispatchStageKey(stage, 0);
-    });
+    attachB1(btn, cfg, down => {
+      pressed = down;
+      if (!stage.host || stage.needsMount) {
+        if (down) activateStage(stage, true).then(host => { if (host && pressed) showPress(); });
+      } else {
+        showPress();
+      }
+    }, action => dispatchStageKey(stage, B1_KEYS[action]));
   }
 
   /* =========================================================================
@@ -845,7 +839,7 @@
       '        <button type="button" class="hw-key" data-wk="0" title="下移焦点">Next ▸</button>' +
       '        <button type="button" class="hw-key ok" data-wk="2" title="短按确认 / 触发">OK</button>' +
       '        <button type="button" class="hw-key" data-wk="3" title="返回">Back</button>' +
-      '        <button type="button" class="hw-key b1" style="display:' + (initProf === 4 || initProf === 5 ? "inline-flex" : "none") + '" title="模拟 U545 板载蓝色 B1：按住内缩 · 短按切项 · 长按 0.6s 确认 · 按住 2s 返回">B1 按键</button>' +
+      '        <button type="button" class="hw-key b1" style="display:' + (initProf === 4 || initProf === 5 ? "inline-flex" : "none") + '">B1 按键</button>' +
       '        <div class="hw-dial" title="旋转手轮或滚轮增减 (Adjust)"></div>' +
       '        <button type="button" class="hw-key" data-wk="5" title="反向微调">-1</button>' +
       '        <button type="button" class="hw-key" data-wk="4" title="正向微调">+1</button>' +
@@ -1048,7 +1042,7 @@
         bezel: "hw-oled",
         size: "128 × 64 SSD1306 I2C (MonoPage flow-motion)",
         tags: ["flow-motion 弹簧动效", "异速反白游标", "双页连动滑移", "8页差分直刷"],
-        desc: "直接在蓝底四针 I²C OLED 上运行 Nucleo-U545RE-Q 同款 MonoPage 动态页面流：顶部进度条与标题采用弹簧平滑跟随，焦点选中条采用异速双弹簧弹性拉扯反白，按住 B1 即刻呈现向内收缩反馈，切页时双页水平连动滑动。",
+        desc: "直接在蓝底四针 I²C OLED 上运行 Nucleo-U545RE-Q 同款 MonoPage 动态页面流：顶部进度条与标题采用弹簧平滑跟随，焦点选中条采用异速双弹簧弹性拉扯反白，B1 按下通过去抖后呈现向内收缩反馈，切页时双页水平连动滑动。",
         spots: [
           { x: "88%", y: "12%", text: "Top 16 px 琥珀区 (Page 0..1)：8×13B 标题与弹簧跟随进度条" },
           { x: "88%", y: "44%", text: "Bottom 48 px 冰青区 (Page 2..7)：异速双弹簧反白焦点条、按压内缩与双页滑移" }
@@ -1171,7 +1165,7 @@
       '      <button type="button" class="hw-key" data-hk="0">Next ▸</button>' +
       '      <button type="button" class="hw-key ok" data-hk="2">OK / Enter</button>' +
       '      <button type="button" class="hw-key" data-hk="3">Back</button>' +
-      '      <button type="button" class="hw-key b1 hero-b1" title="U545 板载蓝色 B1：按住内缩 · 短按切项 · 长按 0.6s 确认 · 按住 2s 返回">B1 按键</button>' +
+      '      <button type="button" class="hw-key b1 hero-b1">B1 按键</button>' +
       '    </div>' +
       '    <div class="hero-res-badge"></div>' +
       '  </div>' +
@@ -1504,7 +1498,7 @@
   /* 11. ZERO-COST FOOTPRINT CALCULATOR (Modern Pills + Custom Slider) */
   function mountBudgetCalculator(host) {
     const opts = [
-      { label: "内置 29 矢量图标", flash: 2034, bss: 0, on: true },
+      { label: "内置 27 矢量图标", flash: 2034, bss: 0, on: true },
       { label: "投影与圆角遮罩", flash: 8284, bss: 164, on: true },
       { label: "owned-images 位图扩展", flash: 408, bss: 32, on: false },
       { label: "layers 图层合成引擎", flash: 33632, bss: 4372, on: false },
@@ -1543,11 +1537,11 @@
     function draw() {
       ui.body.querySelector(".bc-nv").textContent = String(nodes);
       ui.body.querySelector(".bc-nd").value = String(nodes);
-      let flash = 97192 + Math.round(((nodes - 2) / 62) * 41262);
+      let flash = 98744 + Math.round(((nodes - 2) / 62) * 43198);
       let bss = 3024 + Math.round((nodes - 2) * 1047.5);
       opts.forEach(function (o) { if (o.on) { flash += o.flash; bss += o.bss; } });
       if (nodes === 64 && opts[0].on && opts[1].on && !opts[2].on && !opts[3].on && !opts[4].on && !opts[5].on) {
-        flash = 148772;
+        flash = 152260;
         bss = 67976;
       }
       ui.body.querySelector(".bf").textContent = flash.toLocaleString() + " B (" + (flash / 1024).toFixed(1) + " KiB)";
@@ -1640,7 +1634,7 @@
     });
     ui.body.innerHTML =
       '<div class="pg-pill-bar ic-cats" style="margin-bottom:12px">' +
-      [["All", "全部图标"], ["UI", "界面导航"], ["Action", "交互动作"], ["HMI", "仪表传感器"], ["Alert", "状态告警"]].map(function (c, i) {
+      [["All", "全部图标"], ["UI", "界面导航"], ["Action", "交互动作"], ["Media", "媒体控制"], ["HMI", "仪表传感器"], ["Alert", "状态告警"]].map(function (c, i) {
         return '<button type="button" class="pg-pill' + (i === 0 ? " active" : "") + '" data-cat="' + c[0] + '">' + esc(c[1]) + '</button>';
       }).join("") +
       '</div><div class="icon-chip-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px"></div>';

@@ -36,6 +36,7 @@
 <div class="pg-mount" data-playground="wg-dropdown-roller"></div>
 <h2 id="视觉表现"><a class="anchor-link" href="#视觉表现" title="复制小节链接">#</a>视觉表现</h2>
 <div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>锚定防裁切浮层</strong><span class="card-badge">浮层定位</span></div><div class="info-card-body"><p>标准下拉在文档流内直接展开；锚定下拉浮层不挤压下方排版，触及屏幕上下边缘时自动翻转展开方向，退场支持平滑淡隐。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>居中渐变滚筒</strong><span class="card-badge">列表滚动</span></div><div class="info-card-body"><p>滚筒中心行突出显示，相邻上下条目逐步弱化；动效开启后按滚动进度连续插值，单色屏自动切换为线框居中高亮条。</p></div></div></div>
+<p>下拉按钮按实际分配的宽度显示箭头。按钮窄于 136 像素时，选择值占用整个文字区。分栏扩宽后箭头重新出现。</p>
 <h2 id="交互方式"><a class="anchor-link" href="#交互方式" title="复制小节链接">#</a>交互方式</h2>
 <div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>点击选定与滑滚切项</strong><span class="card-badge">触摸交互</span></div><div class="info-card-body"><p>点开下拉选项并选中某行后面板自动闭合；滚筒支持竖直滑动切换，并可开启首尾回绕满足高频串口波特率或音阶循环。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>不展开快速步进</strong><span class="card-badge">旋钮按键</span></div><div class="info-card-body"><p>物理编码器与键盘聚焦状态可直接步进切选条目，在展开态按返回键安全收起面板并将焦点归还原触发器。</p></div></div></div>
 <h2 id="接入示例"><a class="anchor-link" href="#接入示例" title="复制小节链接">#</a>接入示例</h2>
@@ -53,8 +54,8 @@ roller(
 }
 
 <span class="tok-kw">fn</span> on_action(m: &amp;<span class="tok-ty">Model</span>, ev: <span class="tok-ty">UiAction</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">Msg</span>&gt; {
-    <span class="tok-com">// 统一浮层下拉：</span>
-    <span class="tok-com">// let (ch, picked) = m.dd.on_action(ev, Key(51), Key(52), 1000, 3);</span>
+    <span class="tok-com">// 统一浮层下拉（传入 [trigger, overlay] = Key(50), Key(51)）：</span>
+    <span class="tok-com">// let (ch, picked) = m.dd.on_action(ev, Key(50), Key(51), 1000, 3);</span>
     <span class="tok-com">// Roller 同时支持 m.roller.on_pointer(ev.size, ev) 竖向跟手拖拽与 m.roller.handle_action(ev.kind) 步进</span>
     <span class="tok-ty">Some</span>(<span class="tok-ty">Msg</span>::<span class="tok-ty">Dispatch</span>(ev))
 }</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">fn</span> paint_model(m: &amp;<span class="tok-ty">Model</span>, key: <span class="tok-ty">Key</span>, props: &amp;<span class="tok-ty">StoredProps</span>, canvas: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">WidgetCanvas</span>&lt;&#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {

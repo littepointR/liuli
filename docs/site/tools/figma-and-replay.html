@@ -50,7 +50,7 @@ python tools/liuli-i18n.py <span class="tok-attr">--self-test</span></code></pre
 <span class="tok-com"># 4. 量化为 RGB565 后执行设计图与真机截屏像素比对
 </span>python tools/liuli-figma.py diff <span class="tok-attr">--expected</span> ref.png <span class="tok-attr">--actual</span> sim.png <span class="tok-attr">--rgb565-quantize</span> <span class="tok-attr">--max-mismatch-pct</span> 0.5 <span class="tok-attr">--diff-out</span> diff.png</code></pre></div></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>实板触控录制与全仓回归</h3><p>从开发板串口抓包抽取确定性触摸与按键事件流，并在桌面仿真器与文档系统一键完成像素与接口防腐检查：</p>
 <div class="code-wrap"><div class="code-head"><span class="code-lang">powershell</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-powershell"><span class="tok-com"># 1. 从串口抓包抽取出确定性事件流
-</span>python tools/export-touch-trace.py <span class="tok-attr">--log</span> apps/alarms/tests/fixtures/s3-long-press.serial.gz <span class="tok-attr">--out</span> target/board.trace
+</span>python tools/export-touch-trace.py <span class="tok-attr">--log</span> boards/waveshare-s3-amoled/traces/s3-long-press.serial.gz <span class="tok-attr">--out</span> target/board.trace
 
 <span class="tok-com"># 2. 跑通桌面所有维度/多字号/实板轨迹的像素级回归
 </span>python tools/check-ui.py <span class="tok-attr">--screenshots</span> target/ui-shots</code></pre></div></div></div></div>

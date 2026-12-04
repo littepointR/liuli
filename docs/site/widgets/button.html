@@ -63,16 +63,18 @@ badge_button(
 );
 ui.with_parts(parts, |u| {
     <span class="tok-kw">let</span> props = with_ink_ripple(
-        u.theme().button(<span class="tok-ty">ButtonVariant</span>::<span class="tok-ty">Danger</span>)
-            .text(<span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;急停&quot;</span>))
-            .icon(<span class="tok-ty">IconKind</span>::<span class="tok-ty">Warning</span>),
+        <span class="tok-ty">NodeProps</span> {
+            text: <span class="tok-ty">TextRef</span>::<span class="tok-ty">Static</span>(<span class="tok-str">&quot;急停&quot;</span>),
+            icon: <span class="tok-ty">IconKind</span>::<span class="tok-ty">Warning</span>,
+            ..u.theme().button(<span class="tok-ty">ButtonVariant</span>::<span class="tok-ty">Danger</span>).into()
+        },
         u.theme().colors.accent,
         <span class="tok-num">220</span>,
     );
-    u.raw().button(<span class="tok-ty">Key</span>(<span class="tok-num">13</span>), props)
+    u.raw().leaf(<span class="tok-ty">Key</span>(<span class="tok-num">13</span>), <span class="tok-ty">NodeKind</span>::<span class="tok-ty">Button</span>, props)
 })?;</code></pre></div></div></div>
 <h2 id="接口速查"><a class="anchor-link" href="#接口速查" title="复制小节链接">#</a>接口速查</h2>
-<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>ThemedUi::button</code></td><td>渲染标准语义按钮</td><td><code>(key, text, icon, ButtonVariant)</code></td></tr><tr data-filterable><td><code>ThemedUi::button_enabled</code></td><td>受控启用或禁用按钮</td><td>禁用后自动跳过键盘与编码器焦点</td></tr><tr data-filterable><td><code>ThemedUi::elevated_button</code></td><td>带抬升表面与投影的按钮</td><td><code>(key, text, icon, ButtonVariant, Elevation)</code></td></tr><tr data-filterable><td><code>button_props</code></td><td>构造扩展按钮属性模板</td><td>可叠加角标、图标与局部配色</td></tr><tr data-filterable><td><code>badge_button</code></td><td>带计数角标的复合按钮</td><td>需传入 3 个互不冲突的连续 <code>Key</code></td></tr><tr data-filterable><td><code>ComponentParts::with_button</code></td><td>覆写按压底色、圆角与波纹</td><td>搭配 <code>WidgetPartStyle</code> 与 <code>with_ink_ripple</code></td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>接口或类型</th><th>职责</th><th>参数与约束</th></tr></thead><tbody><tr data-filterable><td><code>ThemedUi::button</code></td><td>渲染标准语义按钮</td><td><code>(key, text, icon, ButtonVariant)</code></td></tr><tr data-filterable><td><code>ThemedUi::button_enabled</code></td><td>受控启用或禁用按钮</td><td>禁用后自动跳过键盘与编码器焦点</td></tr><tr data-filterable><td><code>ThemedUi::elevated_button</code></td><td>带抬升表面与投影的按钮</td><td><code>(key, text, icon, ButtonVariant, Elevation)</code></td></tr><tr data-filterable><td><code>ThemedUi::button_props</code></td><td>挂载已设置主题或绑定的按钮</td><td><code>(key, props)</code> 返回 <code>Result&lt;(), BuildError&gt;</code></td></tr><tr data-filterable><td><code>badge_button</code></td><td>带计数角标的复合按钮</td><td>需传入 3 个互不冲突的连续 <code>Key</code></td></tr><tr data-filterable><td><code>ComponentParts::with_button</code></td><td>覆写按压底色、圆角与波纹</td><td>搭配 <code>WidgetPartStyle</code> 与 <code>with_ink_ripple</code></td></tr></tbody></table></div>
       <div class="pager"><a data-dir="prev" href="../widgets/index.html"><small>← 上一篇</small><div>控件选型地图</div></a><a data-dir="next" style="text-align:right" href="../widgets/switch-checkbox.html"><small>下一篇 →</small><div>Switch &amp; Check 选择</div></a></div>
     </main>
     <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#视觉表现">视觉表现</a><a class="toc-l2" href="#交互方式">交互方式</a><a class="toc-l2" href="#接入示例">接入示例</a><a class="toc-l2" href="#接口速查">接口速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>

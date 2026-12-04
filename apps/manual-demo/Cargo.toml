@@ -1,0 +1,26 @@
+[package]
+name = "liuli-wasm-demos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+embedded-graphics-core = { version = "=0.4.1", default-features = false }
+embedded-graphics = { version = "=0.8.2", default-features = false }
+liuli = { path = "../../crates/liuli", features = ["design-system", "enhanced", "misc-fixed", "mono", "scroll-copy", "inspector", "output-routing"] }
+liuli-web = { path = "../../host/web" }
+liuli-widgets = { path = "../../crates/widgets", features = ["output-routing", "design-system", "mono", "flow-motion", "flow-elevation"] }
+liuli-themes = { path = "../../crates/themes", features = ["layers"] }
+liuli-menu-demo = { path = "../menu-demo", features = ["output-routing"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

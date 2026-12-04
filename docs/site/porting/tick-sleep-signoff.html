@@ -35,7 +35,9 @@
 <div class="specs-bar"><div class="spec-pill"><span>分类</span><strong>时钟与输入</strong></div><div class="spec-pill"><span>溢出保护</span><strong>32位单调映射</strong></div><div class="spec-pill"><span>验证方式</span><strong>实板串口回放与像素对比</strong></div></div>
 <h2 id="接入步骤"><a class="anchor-link" href="#接入步骤" title="复制小节链接">#</a>接入步骤</h2>
 <div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>触摸快照差分防丢包</h3><p>硬件轮询仅上报道当前接触点集，借助接触点追踪器可在任意帧前后自动推出抬起、移动与按下严格次序，且仅当事件安全投递进队列后才推进内部状态：</p>
-<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">let</span> <span class="tok-kw">mut</span> tracker = <span class="tok-ty">TouchTracker</span>::&lt;<span class="tok-num">5</span>&gt;::new();
+<div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">use</span> liuli::core::input::{<span class="tok-ty">TouchQueue</span>, <span class="tok-ty">TouchSample</span>};
+
+<span class="tok-kw">let</span> <span class="tok-kw">mut</span> tracker = <span class="tok-ty">TouchTracker</span>::&lt;<span class="tok-num">5</span>&gt;::new();
 <span class="tok-kw">let</span> _ = tracker.try_update(&amp;points[..count], |raw_ev| {
     queue.push(now_u32, <span class="tok-ty">TouchSample</span>::<span class="tok-ty">Input</span>(raw_ev));
     <span class="tok-ty">Ok</span>::&lt;(), ()&gt;(())
