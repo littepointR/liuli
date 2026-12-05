@@ -7,7 +7,7 @@ python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --
 python tools/build-ui.py --offline --app device-ui/Cargo.toml --action run -- --example preview
 ~~~
 
-第二条命令默认打开原生桌面模拟窗口（传入 `--web` 时启动浏览器预览并打印本机地址）。第一条命令会用模板应用构建两帧，对照完整重绘。第二条命令会提供交互预览。模板在 `device-ui/src/lib.rs` 实现 `App`。模板启用 `output-routing`。亮度事件通过 `Input::Brightness.set(model, v)` 修改状态。百分比标签和滑块通过 `liuli_widgets::bind!` 在视图中声明对 `Input::Brightness` 的依赖。主题决定布局。引擎只对已挂载且输入改变的输出求值，文字度量、命令数量或布局变化时自动重建。普通 `scene` 和 `layout` 的调用方使用 `type ViewState = ();`。桌面和设备使用相同的键、布局和逻辑坐标。在 api/liuli/index.html 和 api/liuli_widgets/index.html 查看 API。
+第二条命令默认打开原生桌面模拟窗口（传入 `--web` 时启动浏览器预览并打印本机地址）。第一条命令会用模板应用构建两帧，对照完整重绘。第二条命令会提供交互预览。模板在 `device-ui/src/lib.rs` 实现 `App`。模板启用 `output-routing`。亮度事件通过 `Input::Brightness.set(model, v)` 修改状态。百分比标签和滑块通过 `liuli_widgets::bind!` 在视图中声明对 `Input::Brightness` 的依赖。页面声明布局，主题提供控件的默认外观。引擎只对已挂载且输入改变的输出求值，文字度量、命令数量或布局变化时自动重建。普通 `scene` 和 `layout` 的调用方使用 `type ViewState = ();`。桌面和设备使用相同的键、布局和逻辑坐标。在 api/liuli/index.html 和 api/liuli_widgets/index.html 查看 API。
 
 ## 按模型字段更新控件
 
@@ -62,7 +62,35 @@ const EDIT_VALUE: Output = Output::slider(Inputs::Draft.source());
 
 ### 固定页面的编译期声明
 
-控件集合和顺序固定时，可以用 `fixed_page!` 声明整页。在 `PageNode::leaf` 中使用 `Props::<Label>::new().text(bind!(Input::Brightness, "{:>3}%")).fixed()`，在滑块中使用 `.value(bind!(Input::Brightness))`。宏从同一份声明导出节点数和父子位置，只为有绑定的控件生成绑定记录，只为非默认范围生成范围记录，并在编译时检查重复的键。模板把页面传给 `OutputView::fixed`。主题回调通过 `PageStyle` 取得当前控件的样式接口，完整构建时运行。拖动时引擎直接求值与亮度关联的输出。由业务数据决定列表长度、插入或删除节点的页面使用 `OutputView::tracked` 或 `OutputView::pages`。[完整设备应用](../templates/device-ui/src/lib.rs) · [属性和容量规划](capacity.md)
+控件集合和顺序固定时，可以用 `fixed_page!` 声明整页。花括号表示父子关系，同级控件按书写顺序排列。例如，用同一字段驱动百分比读数和滑块：
+
+```rust
+fixed_page! {
+    static CONTROLS = root(ROOT) {
+        column(COLUMN).gap(4) {
+            label(READOUT).text(bind!(Input::Brightness, "{:>3}%"));
+            slider(BRIGHTNESS).range(0, 100, 1).value(bind!(Input::Brightness));
+        }
+    };
+}
+```
+
+固定数量的重复控件可以写成 `repeat(i, COUNT) { label(Key(100 + i as u32)).text(NAMES[i]); }`，其中 `i` 从 `0` 到 `COUNT - 1`。使用底层控件种类时，在它所属的容器内写 `node(key, kind, props)`。编译器检查整页的键是否重复，只为有绑定的控件生成绑定记录，只为非默认范围生成范围记录。
+
+`OutputView::fixed` 的最后一个参数为整页选择主题。模板点击 `Theme` 按钮时翻转 `Light` 字段，根背景、按钮、正文和滑块在下一次挂载时一起换色。拖动亮度不重新选择主题。
+
+```rust
+OutputView::fixed(
+    layout_inputs!([light = Input::Light.source()], light),
+    Input::read,
+    &CONTROLS,
+    |light| if *light { &Theme::LIGHT } else { &Theme::DARK },
+)
+```
+
+普通按钮使用主题的表面色。主操作可以声明 `button(SAVE).variant(ButtonVariant::Primary).text("Save");`。显式写出的宽度、字体、颜色和零内边距优先于主题默认值，绑定值最后生效。普通 `column` 不自动增加内边距。使用 `node(key, kind, props)` 时由传入的完整属性决定外观；只用原生默认值的页面可选择 `|_| &()`。
+
+由业务数据决定列表长度、插入或删除节点的页面使用 `OutputView::tracked` 或 `OutputView::pages`。[完整设备应用](../templates/device-ui/src/lib.rs) · [属性和容量规划](capacity.md)
 
 ### 同一个控件有多个输出
 

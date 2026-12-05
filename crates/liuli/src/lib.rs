@@ -22,9 +22,9 @@ pub mod prelude {
     pub use embedded_graphics_core::pixelcolor::{PixelColor, Rgb565};
     pub use embedded_graphics_core::primitives::Rectangle;
     pub use liuli_core::scene::{Properties, Scene, layout, property_scene, scene};
-    pub use liuli_core::view::LayoutContext;
     #[cfg(feature = "output-routing")]
-    pub use liuli_core::view::{FixedPage, PageNode};
+    pub use liuli_core::view::FixedPage;
+    pub use liuli_core::view::LayoutContext;
     #[cfg(feature = "output-routing")]
     pub use liuli_core::{
         fixed_page, layout_inputs, output,
@@ -109,9 +109,11 @@ pub mod prelude {
     };
     pub use liuli_core::parts::{PartId, PartMap, PartRect, PartSlots, WidgetParts};
     pub use liuli_core::path::{FillRule, Path, PathPaint, PathVerb, PreparedPath};
-    pub use liuli_core::props::{Button, Column, Label, Props, Root, Slider};
     #[cfg(feature = "output-routing")]
-    pub use liuli_core::props::{FixedLeaf, PageStyle};
+    pub use liuli_core::props::FixedLeaf;
+    pub use liuli_core::props::{
+        Button, Column, Label, PageControl, PageTheme, Props, Root, Slider,
+    };
     pub use liuli_core::time::{
         AnimProp, ClockTracker, Easing, InstantMs, MAX_REPEAT_STEPS_PER_ADVANCE, MonotonicClock32,
         NextWakeup, REPEAT_DELAY_MS, REPEAT_PERIOD_MS, ScrollPhysics, Tween,

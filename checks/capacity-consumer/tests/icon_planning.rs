@@ -9,50 +9,31 @@ const WIDTH: Length = Length::Px(74);
 const HEIGHT: Length = Length::Px(18);
 const ACTIVE: Source<bool> = Source::new(0);
 
-const fn controls(label: IconKind, button: IconKind, tab: IconKind) -> [PageNode; 5] {
-    [
-        PageNode::root(ROOT, Props::new().dir(LayoutDir::Rtl)),
-        PageNode::column(CONTENT, ROOT, Props::new()),
-        PageNode::leaf(
-            Key(3),
-            CONTENT,
-            Props::<Label>::new()
-                .size(WIDTH, HEIGHT)
-                .text("Label")
-                .icon(label)
-                .fixed(),
-        ),
-        PageNode::leaf(
-            Key(4),
-            CONTENT,
-            Props::<Button>::new()
-                .size(WIDTH, HEIGHT)
-                .text("Button")
-                .icon(button)
-                .fixed(),
-        ),
-        PageNode::child(
-            Key(5),
-            CONTENT,
-            NodeKind::Tab,
-            NodeProps::new()
-                .size(WIDTH, HEIGHT)
-                .text(TextRef::Static("Tab"))
-                .icon(tab),
-        ),
-    ]
+macro_rules! controls {
+    ($name:ident, $label:expr, $button:expr, $tab:expr) => {
+        fixed_page! {
+            static $name = root(ROOT).dir(LayoutDir::Rtl) {
+                column(CONTENT) {
+                    label(Key(3)).size(WIDTH, HEIGHT).text("Label").icon($label);
+                    button(Key(4)).size(WIDTH, HEIGHT).text("Button").icon($button);
+                    node(Key(5), NodeKind::Tab, NodeProps::new()
+                        .size(WIDTH, HEIGHT).text(TextRef::Static("Tab")).icon($tab));
+                }
+            };
+        }
+    };
 }
-fixed_page! { static PLAIN = controls(OFF, OFF, OFF); }
-fixed_page! { static BUTTON = controls(OFF, GLYPH, OFF); }
-fixed_page! { static LABEL = controls(GLYPH, OFF, OFF); }
-fixed_page! { static TAB = controls(OFF, OFF, GLYPH); }
+controls!(PLAIN, OFF, OFF, OFF);
+controls!(BUTTON, OFF, GLYPH, OFF);
+controls!(LABEL, GLYPH, OFF, OFF);
+controls!(TAB, OFF, OFF, GLYPH);
 fixed_page! {
-    static PAINTED = [
-        PageNode::root(ROOT, Props::new()),
-        PageNode::column(CONTENT, ROOT, Props::new()),
-        PageNode::child(Key(3), CONTENT, NodeKind::Custom, NodeProps::new().size(WIDTH, HEIGHT)),
-        PageNode::child(Key(4), CONTENT, NodeKind::Button, NodeProps::new().size(WIDTH, HEIGHT).paint_mode(PaintMode::Override)),
-    ];
+    static PAINTED = root(ROOT) {
+        column(CONTENT) {
+            node(Key(3), NodeKind::Custom, NodeProps::new().size(WIDTH, HEIGHT));
+            node(Key(4), NodeKind::Button, NodeProps::new().size(WIDTH, HEIGHT).paint_mode(PaintMode::Override));
+        }
+    };
 }
 
 static PAINT_SLOT: PartPainter = PartPainter(|part, _, canvas| {
@@ -65,12 +46,12 @@ static PAINT_SLOT: PartPainter = PartPainter(|part, _, canvas| {
 });
 const PARTS: WidgetPartStyle = WidgetPartStyle::new().with_painter(Some(&PAINT_SLOT));
 fixed_page! {
-    static STYLED = [
-        PageNode::root(ROOT, Props::new()),
-        PageNode::column(CONTENT, ROOT, Props::new()),
-        PageNode::leaf(Key(3), CONTENT, Props::<Button>::new().size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS).fixed()),
-        PageNode::child(Key(4), CONTENT, NodeKind::Tab, NodeProps::new().size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS)),
-    ];
+    static STYLED = root(ROOT) {
+        column(CONTENT) {
+            button(Key(3)).size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS);
+            node(Key(4), NodeKind::Tab, NodeProps::new().size(WIDTH, HEIGHT).icon(GLYPH).with_parts(PARTS));
+        }
+    };
 }
 
 struct Screen<const CASE: u8>;
@@ -85,11 +66,7 @@ impl<const CASE: u8> App for Screen<CASE> {
                     layout_inputs!([on = ACTIVE], on),
                     |model, _| Some(SourceValue::scalar(model)),
                     &$page,
-                    |on, _, node| {
-                        if *on && let PageStyle::Other(_, mut style) = node {
-                            style.bg(Rgb565::new(0, 0, 1));
-                        }
-                    },
+                    |_| &(),
                 )
             };
         }

@@ -9,18 +9,12 @@ output_sources! {struct Field for Model {
 }}
 const FILL: Props<Root> = Props::new().size(Length::Fill(1), Length::Fill(1));
 fixed_page! {
-    static PAGE = [
-        PageNode::root(ROOT, FILL),
-        PageNode::leaf(
-            LABEL,
-            ROOT,
-            Props::<Label>::new()
-                .size(Length::Px(45), Length::Px(20))
-                .text(bind!(Field::Level, "{:03}"))
-                .fg(bind!(Field::Color))
-                .fixed(),
-        ),
-    ];
+    static PAGE = root(ROOT).size(Length::Fill(1), Length::Fill(1)) {
+        label(LABEL)
+            .size(Length::Px(45), Length::Px(20))
+            .text(bind!(Field::Level, "{:03}"))
+            .fg(bind!(Field::Color));
+    };
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,7 +53,7 @@ impl<const FIXED: bool> App for Panel<FIXED> {
     type ViewState = ();
     type Msg = Model;
     const OUTPUT_VIEW: Option<OutputView<Model, ()>> = Some(if FIXED {
-        OutputView::fixed(layout_inputs!([], ()), read, &PAGE, |_, _, _| {})
+        OutputView::fixed(layout_inputs!([], ()), read, &PAGE, |_| &())
     } else {
         OutputView::tracked(layout_inputs!([], ()), read, dynamic)
     });

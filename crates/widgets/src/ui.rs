@@ -347,7 +347,10 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     ) -> Result<(), BuildError> {
         self.button_props(
             key,
-            self.theme.button(variant).text(label.into()).icon(icon),
+            Props::<Button>::new()
+                .variant(variant)
+                .text(label.into())
+                .icon(icon),
         )
     }
 
@@ -381,7 +384,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     where
         Props<Button, V, C>: liuli::core::props::LeafProps<Button>,
     {
-        self.ui.button(key, props)?;
+        self.ui.button(key, props.with_theme(&self.theme))?;
         #[cfg(feature = "interactive-overlays")]
         if self.theme.interaction.proximity_radius > 0 {
             let _ = self
@@ -485,7 +488,7 @@ impl<'a, 'b, 'p> ThemedUi<'a, 'b, 'p> {
     where
         Props<Label, V, C>: liuli::core::props::LeafProps<Label>,
     {
-        self.ui.label(key, props)
+        self.ui.label(key, props.with_theme(&self.theme))
     }
 
     #[track_caller]

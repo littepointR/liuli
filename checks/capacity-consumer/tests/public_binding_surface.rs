@@ -176,39 +176,28 @@ const SLIDER_PRESET: NodeProps = NodeProps::new()
     .bg(Rgb565::new(3, 6, 10))
     .accent(Rgb565::new(0, 63, 15));
 
+struct PanelTheme;
+impl PageTheme for PanelTheme {
+    fn defaults(&self, control: PageControl) -> Option<NodeProps> {
+        match control {
+            PageControl::Button { .. } => Some(BUTTON_PRESET),
+            PageControl::Label => Some(LABEL_PRESET),
+            PageControl::Slider => Some(SLIDER_PRESET),
+            _ => None,
+        }
+    }
+}
+
 fixed_page! {
-    static FIXED_PAGE = [
-        PageNode::root(KEY_ROOT, Props::new().size(Length::Fill(1), Length::Fill(1))),
-        PageNode::child(
-            KEY_COL,
-            KEY_ROOT,
-            NodeKind::Column,
-            NodeProps::new().size(Length::Fill(1), Length::Fill(1)).padding(EdgeInsets::all(4)).gap(4),
-        ),
-        PageNode::leaf(
-            KEY_BUTTON,
-            KEY_COL,
-            Props::<Button>::new()
+    static FIXED_PAGE = root(KEY_ROOT).size(Length::Fill(1), Length::Fill(1)) {
+        column(KEY_COL).size(Length::Fill(1), Length::Fill(1)).padding(EdgeInsets::all(4)).gap(4) {
+            button(KEY_BUTTON)
                 .text(FIXED_BUTTON_TEXT.for_control(NodeKind::Button))
-                .fg(third_party_bind!(@fg Inputs::Accent))
-                .fixed(),
-        ),
-        PageNode::leaf(
-            KEY_LABEL,
-            KEY_COL,
-            Props::<Label>::new()
-                .text(FIXED_LABEL_TEXT)
-                .fixed(),
-        ),
-        PageNode::leaf(
-            KEY_SLIDER,
-            KEY_COL,
-            Props::<Slider>::new()
-                .range(0, 99, 1)
-                .value(&FIXED_SLIDER_VAL)
-                .fixed(),
-        ),
-    ];
+                .fg(third_party_bind!(@fg Inputs::Accent));
+            label(KEY_LABEL).text(FIXED_LABEL_TEXT);
+            slider(KEY_SLIDER).range(0, 99, 1).value(&FIXED_SLIDER_VAL);
+        }
+    };
 }
 
 struct FixedConsumerApp;
@@ -221,20 +210,9 @@ impl App for FixedConsumerApp {
         layout_inputs!([], ()),
         Inputs::read,
         &FIXED_PAGE,
-        |_, key, target| {
+        |_| {
             FIXED_MOUNTS.set(FIXED_MOUNTS.get() + 1);
-            match (key, target) {
-                (KEY_BUTTON, PageStyle::Button(mut style)) => {
-                    BUTTON_PRESET.apply_appearance(&mut style);
-                }
-                (KEY_LABEL, PageStyle::Label(mut style)) => {
-                    style.apply_appearance(&LABEL_PRESET);
-                }
-                (KEY_SLIDER, PageStyle::Slider(mut style)) => {
-                    SLIDER_PRESET.apply_appearance(&mut style);
-                }
-                _ => {}
-            }
+            &PanelTheme
         },
     ));
 
@@ -284,19 +262,11 @@ impl App for DynamicConsumerApp {
                             .padding(EdgeInsets::all(4))
                             .gap(4),
                         |col| {
-                            let mut preset = Props::<Button>::new();
-                            BUTTON_PRESET.apply_appearance(&mut preset.style());
-                            let base: NodeProps = preset.into();
                             third_party_control(
                                 col,
                                 KEY_BUTTON,
                                 Props::<Button>::new()
-                                    .size(base.width, base.height)
-                                    .bg(base.bg.unwrap())
-                                    .fg(base.fg)
-                                    .accent(base.accent)
-                                    .border(base.border_color.unwrap(), base.border_width)
-                                    .radius(base.radius)
+                                    .with_theme(&PanelTheme)
                                     .text(third_party_bind!(values, Inputs::Level, "Go {:02}")),
                             )?;
                             third_party_control(

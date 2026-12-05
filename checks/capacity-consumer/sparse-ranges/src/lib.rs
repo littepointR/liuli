@@ -22,47 +22,26 @@ const SECOND_VALUE: Source<i16> = Source::new(10);
 const FIRST_OUTPUT: Output = Output::slider(FIRST_VALUE);
 const SECOND_OUTPUT: Output = Output::slider(SECOND_VALUE);
 
-const fn slider(key: Key, range: NumericRange, output: &'static Output) -> PageNode {
-    PageNode::leaf(
-        key,
-        Key(2),
-        Props::<Slider>::new()
-            .size(Length::Px(100), Length::Px(20))
-            .focusable(true)
-            .range(range.min, range.max, range.step)
-            .value(output)
-            .fixed(),
-    )
+macro_rules! panel {
+    ($name:ident, $first:ident, $second:ident) => {
+        fixed_page! {
+            static $name = root(Key(1)).size(Length::Fill(1), Length::Fill(1)) {
+                column(Key(2)).size(Length::Fill(1), Length::Fill(1)) {
+                    repeat(i, NODES - 4) {
+                        label(Key(12 + i as u32)).visible(false).font(FontId(6)).text("reading");
+                    }
+                    slider(FIRST).size(Length::Px(100), Length::Px(20)).focusable(true)
+                        .range($first.min, $first.max, $first.step).value(&FIRST_OUTPUT);
+                    slider(SECOND).size(Length::Px(100), Length::Px(20)).focusable(true)
+                        .range($second.min, $second.max, $second.step).value(&SECOND_OUTPUT);
+                }
+            };
+        }
+    };
 }
 
-const fn page_nodes(first: NumericRange, second: NumericRange) -> [PageNode; NODES] {
-    let root = PageNode::root(Key(1), Props::new().size(Length::Fill(1), Length::Fill(1)));
-    let mut nodes = [root; NODES];
-    nodes[1] = PageNode::column(
-        Key(2),
-        Key(1),
-        Props::new().size(Length::Fill(1), Length::Fill(1)),
-    );
-    let mut i = 2;
-    while i < NODES - 2 {
-        nodes[i] = PageNode::leaf(
-            Key(i as u32 + 10),
-            Key(2),
-            Props::<Label>::new()
-                .visible(false)
-                .font(FontId(6))
-                .text("reading")
-                .fixed(),
-        );
-        i += 1;
-    }
-    nodes[NODES - 2] = slider(FIRST, first, &FIRST_OUTPUT);
-    nodes[NODES - 1] = slider(SECOND, second, &SECOND_OUTPUT);
-    nodes
-}
-
-fixed_page! { static FRONT = page_nodes(TEMPERATURE, SPEED); }
-fixed_page! { static BACK = page_nodes(SPEED, TEMPERATURE); }
+panel!(FRONT, TEMPERATURE, SPEED);
+panel!(BACK, SPEED, TEMPERATURE);
 
 fn read(m: &[i16; 2], field: Source) -> Option<SourceValue<'_>> {
     if field.index() == FIRST_VALUE.index() {
@@ -80,9 +59,9 @@ impl<const REVERSED: bool> App for Panel<REVERSED> {
     type Msg = (usize, i16);
     type ViewState = ();
     const OUTPUT_VIEW: Option<OutputView<Self::Model, ()>> = Some(if REVERSED {
-        OutputView::fixed(layout_inputs!([], ()), read, &BACK, |_, _, _| {})
+        OutputView::fixed(layout_inputs!([], ()), read, &BACK, |_| &())
     } else {
-        OutputView::fixed(layout_inputs!([], ()), read, &FRONT, |_, _, _| {})
+        OutputView::fixed(layout_inputs!([], ()), read, &FRONT, |_| &())
     });
     fn on_action(_: &Self::Model, action: UiAction) -> Option<Self::Msg> {
         let ActionKind::SetValue(v) = action.kind else {
@@ -135,18 +114,18 @@ pub const INDICATOR: Rgb565 = Rgb565::new(29, 3, 17);
 pub const RANGED_BUTTON: Key = Key(302);
 pub const CUSTOM_INK: Rgb565 = Rgb565::new(2, 49, 3);
 fixed_page! {
-    static METER = [
-        PageNode::root(Key(1), Props::new().size(Length::Fill(1), Length::Fill(1))),
-        PageNode::child(FIRST, Key(1), NodeKind::ProgressBar, NodeProps::new()
+    static METER = root(Key(1)).size(Length::Fill(1), Length::Fill(1)) {
+        node(FIRST, NodeKind::ProgressBar, NodeProps::new()
+            .accent(INDICATOR)
             .size(Length::Px(100), Length::Px(12))
             .range(TEMPERATURE.min, TEMPERATURE.max, TEMPERATURE.step)
-            .value(30)),
-        PageNode::child(SECOND, Key(1), NodeKind::Custom, NodeProps::new()
+            .value(30));
+        node(SECOND, NodeKind::Custom, NodeProps::new()
             .size(Length::Px(12), Length::Px(12))
-            .range(SPEED.min, SPEED.max, SPEED.step)),
-        PageNode::child(RANGED_BUTTON, Key(1), NodeKind::Button, NodeProps::new()
-            .ranged_value(true).range(SPEED.min, SPEED.max, SPEED.step)),
-    ];
+            .range(SPEED.min, SPEED.max, SPEED.step));
+        node(RANGED_BUTTON, NodeKind::Button, NodeProps::new()
+            .ranged_value(true).range(SPEED.min, SPEED.max, SPEED.step));
+    };
 }
 impl App for Meter {
     type Model = ();
@@ -156,11 +135,7 @@ impl App for Meter {
         layout_inputs!([], ()),
         |_, _| None,
         &METER,
-        |_, _, style| {
-            if let PageStyle::Other(NodeKind::ProgressBar, mut bar) = style {
-                bar.accent(INDICATOR);
-            }
-        },
+        |_| &(),
     ));
     fn update(_: &mut (), _: (), _: InstantMs) -> Change {
         Change::Unchanged

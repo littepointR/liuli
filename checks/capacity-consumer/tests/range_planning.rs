@@ -11,35 +11,29 @@ const B: NumericRange = NumericRange {
     step: 2,
 };
 
-const fn page(a: NumericRange, b: NumericRange) -> [PageNode; 3] {
-    [
-        PageNode::root(Key(1), Props::new()),
-        PageNode::leaf(
-            Key(2),
-            Key(1),
-            Props::<Slider>::new().range(a.min, a.max, a.step).fixed(),
-        ),
-        PageNode::leaf(
-            Key(3),
-            Key(1),
-            Props::<Slider>::new().range(b.min, b.max, b.step).fixed(),
-        ),
-    ]
+macro_rules! range_page {
+    ($name:ident, $a:expr, $b:expr) => {
+        fixed_page! {
+            static $name = root(Key(1)) {
+                slider(Key(2)).range($a.min, $a.max, $a.step);
+                slider(Key(3)).range($b.min, $b.max, $b.step);
+            };
+        }
+    };
 }
 
-fixed_page! { static DEFAULT = page(NumericRange::DEFAULT, NumericRange::DEFAULT); }
-fixed_page! { static CUSTOM = page(A, NumericRange::DEFAULT); }
-fixed_page! { static MULTIPLE = page(A, B); }
+range_page!(DEFAULT, NumericRange::DEFAULT, NumericRange::DEFAULT);
+range_page!(CUSTOM, A, NumericRange::DEFAULT);
+range_page!(MULTIPLE, A, B);
 
 const RAW: Output = Output::new(NodeKind::Slider, 1, |_, _, key, output| {
     output.slider(key, 17)
 });
 fixed_page! {
-    static CUSTOM_EMITTER = [
-        PageNode::root(Key(1), Props::new()),
-        PageNode::leaf(Key(2), Key(1), Props::<Slider>::new().value(&RAW).fixed()),
-        PageNode::leaf(Key(3), Key(1), Props::<Label>::new().fixed()),
-    ];
+    static CUSTOM_EMITTER = root(Key(1)) {
+        slider(Key(2)).value(&RAW);
+        label(Key(3));
+    };
 }
 
 const LEVEL: Source<i16> = Source::new(0);
@@ -60,22 +54,10 @@ const WIDGET: Output = output!(
     LeafUpdate::new().range(0, level)
 );
 fixed_page! {
-    static BOUND = [
-        PageNode::root(Key(1), Props::new()),
-        PageNode::leaf(
-            Key(2),
-            Key(1),
-            Props::<Label>::new().text(&TEXT).palette(&COLORS).fixed(),
-        ),
-        PageNode::leaf(
-            Key(3),
-            Key(1),
-            Props::<Slider>::new()
-                .range(A.min, A.max, A.step)
-                .value(&VALUE)
-                .fixed(),
-        ),
-    ];
+    static BOUND = root(Key(1)) {
+        label(Key(2)).text(&TEXT).palette(&COLORS);
+        slider(Key(3)).range(A.min, A.max, A.step).value(&VALUE);
+    };
 }
 
 struct Example<const MODE: usize>;
@@ -90,7 +72,7 @@ impl<const MODE: usize> App for Example<MODE> {
                     layout_inputs!([], ()),
                     |_, _| Some(SourceValue::scalar(&17i16)),
                     &$page,
-                    |_, _, _| {},
+                    |_| &(),
                 )
             };
         }
@@ -209,7 +191,7 @@ fn an_overridden_scene_keeps_its_own_layout_and_general_firmware_support() {
             layout_inputs!([], false),
             |_, _| None,
             &DEFAULT,
-            |_, _, _| {},
+            |_| &(),
         ));
         fn view(slider: &bool) -> impl Scene<bool> {
             property_scene(
@@ -311,10 +293,7 @@ fn a_fixed_page_rejects_a_foreign_page_source_during_planning_and_mount() {
     struct WrongScope;
     const VALUE: Output = Output::slider(Source::from_address(0x101));
     fixed_page! {
-        static WRONG = [
-            PageNode::root(Key(1), Props::new()),
-            PageNode::leaf(Key(2), Key(1), Props::<Slider>::new().value(&VALUE).fixed()),
-        ];
+        static WRONG = root(Key(1)) { slider(Key(2)).value(&VALUE); };
     }
     impl App for WrongScope {
         type Model = i16;
@@ -324,7 +303,7 @@ fn a_fixed_page_rejects_a_foreign_page_source_during_planning_and_mount() {
             layout_inputs!([], ()),
             |model, _| Some(SourceValue::scalar(model)),
             &WRONG,
-            |_, _, _| {},
+            |_| &(),
         ));
         fn update(_: &mut i16, _: (), _: InstantMs) -> Change {
             Change::Unchanged
@@ -350,13 +329,11 @@ fn a_fixed_page_rejects_a_foreign_page_source_during_planning_and_mount() {
 fn a_packed_tab_key_does_not_turn_into_a_slider_range() {
     struct Tabs;
     fixed_page! {
-        static PAGE = [
-            PageNode::root(Key(1), Props::new()),
+        static PAGE = root(Key(1)) {
             // The low and high halves of this page key also happen to be a
             // valid numeric interval. The kind determines their meaning.
-            PageNode::child(Key(2), Key(1), NodeKind::TabPanel,
-                NodeProps::new().range(2, 7, 1)),
-        ];
+            node(Key(2), NodeKind::TabPanel, NodeProps::new().range(2, 7, 1));
+        };
     }
     impl App for Tabs {
         type Model = ();
@@ -366,7 +343,7 @@ fn a_packed_tab_key_does_not_turn_into_a_slider_range() {
             layout_inputs!([], ()),
             |_, _| None,
             &PAGE,
-            |_, _, _| {},
+            |_| &(),
         ));
         fn update(_: &mut (), _: (), _: InstantMs) -> Change {
             Change::Unchanged

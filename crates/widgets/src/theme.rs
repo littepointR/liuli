@@ -115,6 +115,23 @@ impl Default for Theme {
     }
 }
 
+impl PageTheme for Theme {
+    fn defaults(&self, control: PageControl) -> Option<NodeProps> {
+        Some(match control {
+            PageControl::Root => NodeProps {
+                bg: Some(self.background),
+                monochrome: Some(self.is_monochrome()),
+                style_source: self.source.declared(),
+                ..NodeProps::new()
+            },
+            PageControl::Column => return None,
+            PageControl::Button { variant, enabled } => self.button_appearance(variant, enabled),
+            PageControl::Label => self.paragraph(),
+            PageControl::Slider => self.slider(0),
+        })
+    }
+}
+
 const SLIDER_GEOMETRY: WidgetGeometry = WidgetGeometry {
     focus: FocusTarget::Part(&FocusPart {
         part: WidgetPart::Track,
@@ -1091,21 +1108,17 @@ impl Theme {
 
     #[track_caller]
     pub fn button_state(&self, variant: ButtonVariant, enabled: bool) -> Props<Button> {
-        let mut props = Props::new().enabled(enabled);
-        self.style_button(&mut props.style(), variant);
-        props
+        Props::<Button>::new()
+            .variant(variant)
+            .enabled(enabled)
+            .with_theme(self)
     }
 
-    /// Apply the theme to a button, preserving its content and input policy.
     #[track_caller]
-    pub fn style_button(
-        &self,
-        target: &mut liuli::core::props::Style<'_, Button>,
-        variant: ButtonVariant,
-    ) {
+    fn button_appearance(&self, variant: ButtonVariant, enabled: bool) -> NodeProps {
         let mut preset = self.control();
         preset.parts = self.parts.resolve(crate::WidgetClass::BUTTON);
-        if target.enabled() {
+        if enabled {
             preset.style_source = self.source.declared().with_variant(variant.name());
             preset.overlay_color = self.interaction.ink_color.unwrap_or(self.accent);
             preset = preset.state_motion(self.motion.state(MotionState::Pressed, None));
@@ -1154,7 +1167,7 @@ impl Theme {
             preset.fg = self.text_muted;
             preset.press_feedback = PressFeedback::None;
         }
-        preset.apply_appearance(target);
+        preset
     }
 
     #[track_caller]

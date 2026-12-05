@@ -22,7 +22,7 @@ impl App for Device {
         layout_inputs!([light = Input::Light.source()], light),
         Input::read,
         &CONTROLS,
-        style,
+        |light| if *light { &Theme::LIGHT } else { &Theme::DARK },
     ));
 
     fn update(model: &mut DeviceModel, msg: Message, _: InstantMs) -> Change {
@@ -47,57 +47,20 @@ const READOUT: Key = Key(4);
 const BRIGHTNESS: Key = Key(5);
 
 fixed_page! {
-    static CONTROLS = [
-        PageNode::root(
-            ROOT,
-            Props::new().size(Length::Fill(1), Length::Fill(1)),
-        ),
-        PageNode::column(
-            COLUMN,
-            ROOT,
-            Props::new()
-                .size(Length::Fill(1), Length::Fill(1))
-                .align_cross(Align::Center)
-                .justify(Justify::Center),
-        ),
-        PageNode::leaf(
-            THEME,
-            COLUMN,
-            Props::<Button>::new().text("Theme").fixed(),
-        ),
-        PageNode::leaf(
-            READOUT,
-            COLUMN,
-            Props::<Label>::new()
-                .size(Length::Content, Length::Content)
+    static CONTROLS = root(ROOT).size(Length::Fill(1), Length::Fill(1)) {
+        column(COLUMN)
+            .size(Length::Fill(1), Length::Fill(1))
+            .align_cross(Align::Center)
+            .justify(Justify::Center)
+        {
+            button(THEME).variant(ButtonVariant::Primary).text("Theme");
+            label(READOUT)
                 .max_lines(1)
-                .text(bind!(Input::Brightness, "{:>3}%"))
-                .fixed(),
-        ),
-        PageNode::leaf(
-            BRIGHTNESS,
-            COLUMN,
-            Props::<Slider>::new()
-                .size(Length::Content, Length::Content)
+                .text(bind!(Input::Brightness, "{:>3}%"));
+            slider(BRIGHTNESS)
                 .range(0, 100, 1)
                 .focusable(true)
-                .value(bind!(Input::Brightness))
-                .fixed(),
-        ),
-    ];
-}
-
-fn style(light: &bool, _: Key, node: PageStyle<'_>) {
-    let theme = if *light { &Theme::LIGHT } else { &Theme::DARK };
-    match node {
-        PageStyle::Root(mut root) => root.bg(theme.background),
-        PageStyle::Column(mut column) => column.padding(EdgeInsets::all(theme.spacing())),
-        PageStyle::Button(mut button) => theme.style_button(&mut button, ButtonVariant::Primary),
-        PageStyle::Label(mut label) => label.fg(theme.text),
-        PageStyle::Slider(mut slider) => {
-            slider.fg(theme.text);
-            slider.accent(theme.accent);
+                .value(bind!(Input::Brightness));
         }
-        _ => {}
-    }
+    };
 }

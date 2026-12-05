@@ -22,42 +22,22 @@ pub const fn key(index: usize) -> Key {
     }
 }
 
-const fn nodes() -> [PageNode; WIDE_NODES] {
-    let root = PageNode::root(Key(1), Props::new().size(Length::Fill(1), Length::Fill(1)));
-    let mut nodes = [root; WIDE_NODES];
-    nodes[1] = PageNode::column(
-        Key(2),
-        Key(1),
-        Props::new().size(Length::Fill(1), Length::Fill(1)),
-    );
-    nodes[2] = PageNode::leaf(
-        LABEL,
-        Key(2),
-        Props::<Label>::new().visible(false).text("range").fixed(),
-    );
-    let mut index = 0;
-    while index < COUNT {
-        let range = bounds(index);
-        nodes[index + 3] = if index == 0 {
-            slider(key(index), range, &FIRST_OUTPUT)
-        } else if index == COUNT - 1 {
-            slider(key(index), range, &SECOND_OUTPUT)
-        } else {
-            PageNode::leaf(
-                key(index),
-                Key(2),
-                Props::<Slider>::new()
-                    .visible(false)
-                    .range(range.min, range.max, range.step)
-                    .fixed(),
-            )
-        };
-        index += 1;
-    }
-    nodes
+fixed_page! {
+    static WIDE = root(Key(1)).size(Length::Fill(1), Length::Fill(1)) {
+        column(Key(2)).size(Length::Fill(1), Length::Fill(1)) {
+            label(LABEL).visible(false).text("range");
+            slider(FIRST).size(Length::Px(100), Length::Px(20)).focusable(true)
+                .range(bounds(0).min, bounds(0).max, bounds(0).step).value(&FIRST_OUTPUT);
+            repeat(i, COUNT - 2) {
+                slider(key(i + 1)).visible(false)
+                    .range(bounds(i + 1).min, bounds(i + 1).max, bounds(i + 1).step);
+            }
+            slider(SECOND).size(Length::Px(100), Length::Px(20)).focusable(true)
+                .range(bounds(COUNT - 1).min, bounds(COUNT - 1).max, bounds(COUNT - 1).step)
+                .value(&SECOND_OUTPUT);
+        }
+    };
 }
-
-fixed_page! { static WIDE = nodes(); }
 
 pub struct Wide;
 impl App for Wide {
@@ -68,7 +48,7 @@ impl App for Wide {
         layout_inputs!([], ()),
         read,
         &WIDE,
-        |_, _, _| {},
+        |_| &(),
     ));
     fn update(m: &mut Self::Model, msg: Self::Msg, now: InstantMs) -> Change {
         Panel::<false>::update(m, msg, now)

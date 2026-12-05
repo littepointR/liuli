@@ -1100,7 +1100,7 @@ enum Layout<M, S> {
     Projected(Build<S>),
     Fixed {
         page: &'static dyn crate::view::MountFixedPage,
-        style: fn(&S, Key, crate::props::PageStyle<'_>),
+        theme: fn(&S) -> &dyn crate::props::PageTheme,
     },
     Model(Build<M>),
     Pages {
@@ -1116,18 +1116,18 @@ pub struct OutputView<M, S> {
     layout: Layout<M, S>,
 }
 impl<M, S> OutputView<M, S> {
-    /// Mount a compile-time page. Its style callback receives the projected state,
-    /// node key and the appearance properties supported by that node.
+    /// Select a theme once per full mount. Explicit properties and bound
+    /// outputs take precedence. Select `&()` for native, unthemed defaults.
     pub const fn fixed<const N: usize, const B: usize, const W: usize, const R: usize>(
         inputs: LayoutInputs<S>,
         read: Reader<M>,
         page: &'static crate::view::FixedPage<N, B, W, R>,
-        style: fn(&S, Key, crate::props::PageStyle<'_>),
+        theme: fn(&S) -> &dyn crate::props::PageTheme,
     ) -> Self {
         Self {
             state: LayoutState::Inputs(inputs),
             read,
-            layout: Layout::Fixed { page, style },
+            layout: Layout::Fixed { page, theme },
         }
     }
 
@@ -1275,9 +1275,7 @@ impl<A: ?Sized, M, S> Scene<S> for Declared<'_, A, M, S> {
         let values = OutputValues::in_page(&read, page);
         match plan.layout {
             Layout::Projected(build) => build(&state, values, out),
-            Layout::Fixed { page, style } => {
-                page.mount(values, out, &|key, target| style(&state, key, target))
-            }
+            Layout::Fixed { page, theme } => page.mount(values, out, theme(&state)),
             Layout::Model(build) | Layout::Pages { build, .. } => build(self.model, values, out),
         }
     }

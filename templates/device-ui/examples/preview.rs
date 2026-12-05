@@ -98,6 +98,7 @@ mod tests {
 
     #[test]
     fn brightness_drag_and_theme_change_match_full_rebuilds() {
+        use liuli_widgets::Theme;
         let mount = |store| {
             let font = Lf4Font::from_bytes(include_bytes!("../assets/body.lf4")).unwrap();
             AppSession::<Device>::new(
@@ -114,6 +115,24 @@ mod tests {
         let mut full_store = Box::new(Storage::new());
         let mut live = mount(&mut store);
         let mut full = mount(&mut full_store);
+        let check_theme = |session: &AppSession<'_, '_, Device>, theme: Theme| {
+            let tree = session.engine().active_tree();
+            let root = &tree.node_by_key(Key(1)).unwrap().props;
+            let button = &tree.node_by_key(Key(2)).unwrap().props;
+            let label = &tree.node_by_key(Key(4)).unwrap().props;
+            let slider = &tree.node_by_key(Key(5)).unwrap().props;
+            assert_eq!(root.bg(), Some(theme.background));
+            assert_eq!(
+                (button.bg(), button.fg),
+                (Some(theme.accent), theme.on_accent)
+            );
+            assert_eq!(label.fg, theme.text);
+            assert_eq!(
+                (slider.bg(), slider.fg, slider.accent),
+                (Some(theme.surface_alt), theme.colors.knob, theme.accent)
+            );
+        };
+        check_theme(&live, Theme::DARK);
         let area = live
             .engine()
             .active_tree()
@@ -140,6 +159,7 @@ mod tests {
             trace.record_raw(InstantMs(16 * (index as u64 + 1)), event);
         }
         let reused = compare_rebuilt_trace(&mut live, &mut full, trace.as_str()).unwrap();
+        assert_eq!(live.engine().focus().focused_key(), Some(Key(5)));
         let value = live
             .engine()
             .active_tree()
@@ -172,11 +192,9 @@ mod tests {
         theme.record_raw(InstantMs(80), RawInput::PointerDown { id, pos });
         theme.record_raw(InstantMs(96), RawInput::PointerUp { id, pos });
         compare_rebuilt_trace(&mut live, &mut full, theme.as_str()).unwrap();
+        check_theme(&live, Theme::LIGHT);
+        assert_eq!(live.engine().focus().focused_key(), Some(Key(2)));
         let tree = live.engine().active_tree();
-        assert_eq!(
-            tree.node_by_key(Key(1)).unwrap().props.bg(),
-            Some(liuli_widgets::Theme::LIGHT.background)
-        );
         assert_eq!(tree.node_by_key(Key(5)).unwrap().props.value, value);
 
         let mut drag = Trace::new();
@@ -186,6 +204,7 @@ mod tests {
         drag.record_raw(InstantMs(432), RawInput::PointerMove { id, pos: at(40) });
         drag.record_raw(InstantMs(448), RawInput::PointerUp { id, pos: at(40) });
         let reused = compare_rebuilt_trace(&mut live, &mut full, drag.as_str()).unwrap();
+        assert_eq!(live.engine().focus().focused_key(), Some(Key(5)));
         assert!(
             reused[2],
             "second drag rebuilt after theme change: {reused:?}"

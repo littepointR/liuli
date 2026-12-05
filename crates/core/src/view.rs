@@ -3,13 +3,16 @@ use core::fmt::{self, Write};
 #[cfg(feature = "output-routing")]
 mod fixed;
 #[cfg(feature = "output-routing")]
-mod fixed_page;
+#[doc(hidden)]
+pub mod fixed_page;
 #[cfg(feature = "output-routing")]
 use fixed::{FixedNode, FixedTree};
 #[cfg(feature = "output-routing")]
+pub use fixed_page::FixedPage;
+#[cfg(feature = "output-routing")]
 pub(crate) use fixed_page::MountFixedPage;
 #[cfg(feature = "output-routing")]
-pub use fixed_page::{FixedPage, PageDefinition, PageNode};
+use fixed_page::PageDefinition;
 
 use crate::capacity::{BuildError, MAX_DEPTH, MAX_NODES, MAX_SPARKLINE_SAMPLES, MAX_SPARKLINES};
 

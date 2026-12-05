@@ -1006,51 +1006,29 @@ const METER_FG_BG: Rgb565 = Rgb565::new(1, 3, 7);
 const METER_ACCENT: Rgb565 = Rgb565::new(12, 23, 7);
 const LEVEL_BUTTON: Key = Key(90);
 fixed_page! {
-    static LEVEL_PAGE = [
-        PageNode::root(
-            Key(1),
-            Props::new().size(Length::Fill(1), Length::Fill(1)),
-        ),
-        PageNode::column(
-            Key(2),
-            Key(1),
-            Props::new().size(Length::Fill(1), Length::Fill(1)),
-        ),
-        PageNode::leaf(
-            COUNT,
-            Key(2),
-            Props::<Label>::new()
+    static LEVEL_PAGE = root(Key(1)).size(Length::Fill(1), Length::Fill(1)) {
+        column(Key(2)).size(Length::Fill(1), Length::Fill(1)) {
+            label(COUNT)
                 .size(Length::Px(80), Length::Px(18))
                 .bg(METER_FG_BG)
                 .accent(METER_ACCENT)
                 .fg(liuli_widgets::bind!(LevelFields::Ink))
-                .text(liuli_widgets::bind!(LevelFields::Amount, "{:02}"))
-                .fixed(),
-        ),
-        PageNode::leaf(
-            LOAD,
-            Key(2),
-            Props::<Slider>::new()
+                .text(liuli_widgets::bind!(LevelFields::Amount, "{:02}"));
+            slider(LOAD)
                 .size(Length::Px(80), Length::Px(18))
                 .bg(METER_FG_BG)
                 .accent(METER_ACCENT)
                 .range(0, 100, 1)
                 .fg(liuli_widgets::bind!(LevelFields::Ink))
-                .value(liuli_widgets::bind!(LevelFields::Amount))
-                .fixed(),
-        ),
-        PageNode::leaf(
-            LEVEL_BUTTON,
-            Key(2),
-            Props::<Button>::new()
+                .value(liuli_widgets::bind!(LevelFields::Amount));
+            button(LEVEL_BUTTON)
                 .size(Length::Px(80), Length::Px(18))
                 .bg(METER_FG_BG)
                 .accent(METER_ACCENT)
                 .text(liuli_widgets::bind!(LevelFields::Amount, "Set {:02}"))
-                .fg(liuli_widgets::bind!(LevelFields::Ink))
-                .fixed(),
-        ),
-    ];
+                .fg(liuli_widgets::bind!(LevelFields::Ink));
+        }
+    };
 }
 
 struct ColoredMeter<const FIXED: bool>;
@@ -1063,7 +1041,10 @@ impl<const FIXED: bool> App for ColoredMeter<FIXED> {
             layout_inputs!([], ()),
             LevelFields::read,
             &LEVEL_PAGE,
-            |_, _, _| BUILDS.set(BUILDS.get() + 1),
+            |_| {
+                BUILDS.set(BUILDS.get() + 1);
+                &()
+            },
         )
     } else {
         OutputView::tracked(

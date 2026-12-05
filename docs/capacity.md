@@ -65,7 +65,7 @@ python device-ui/board/build.py --profile basic --offline --out target/starter
 
 ## 标签、滑块与属性绑定
 
-`liuli::prelude::*` 提供 `Props<Root>`、`Props<Column>`、`Props<Button>`、`Props<Label>` 和 `Props<Slider>`。根节点可以设置背景和内边距。列还能设置 `.gap(...)`、`.align_cross(...)` 和 `.justify(...)`。按钮和标签可以设置文字和图标，滑块可以设置范围和数值。固定页面使用 `PageNode::root`、`PageNode::column` 和 `PageNode::leaf`。动态构建使用 `root`、`column`、`button`、`label` 和 `slider`，编译器从方法名推导 `Props::new()` 的控件类型。实现自定义控件或按运行时种类挂载节点时，底层的 `leaf` 和 `container` 接受 `NodeKind` 和 `NodeProps`。
+`liuli::prelude::*` 提供 `Props<Root>`、`Props<Column>`、`Props<Button>`、`Props<Label>` 和 `Props<Slider>`。根节点可以设置背景和内边距。列还能设置 `.gap(...)`、`.align_cross(...)` 和 `.justify(...)`。按钮和标签可以设置文字和图标，滑块可以设置范围和数值。固定页面在 `fixed_page!` 中用 `root`、`column`、`button`、`label` 和 `slider` 嵌套声明。动态构建使用同名方法，编译器从方法名推导 `Props::new()` 的控件类型。实现自定义控件或按运行时种类挂载节点时，底层的 `leaf` 和 `container` 接受 `NodeKind` 和 `NodeProps`。
 
 启用 `output-routing` 后，普通页面在构建回调中把 `values` 传给 `liuli_widgets::bind!`。这个标签同时绑定一个数值字段和一个 `Rgb565` 字段，滑块和标签共用数值来源。
 
@@ -82,9 +82,9 @@ ui.slider(Key(5), Props::new()
 
 改变 `TextColor` 只更新前景色，背景和强调色继续使用控件声明的值。需要同时改变三种颜色时，`.palette(bind!(values => &COLORS))` 接受通过 `output!(palette(...), ...)` 声明的颜色组。一个控件可以同时拥有文字或数值绑定和一个颜色绑定。
 
-在 `FixedPage` 的常量声明中省略 `values`。例如 `Props::<Label>::new().text(bind!(Input::Brightness, "{:>3}%")).fg(bind!(Input::TextColor)).fixed()` 可直接交给 `PageNode::leaf`。模型值在挂载和更新时读取。把 `.value(bind!(Input::Brightness))` 换成 `.value(50)` 即可使用固定值。
+在 `fixed_page!` 的嵌套声明中省略 `values`，例如 `label(READOUT).text(bind!(Input::Brightness, "{:>3}%")).fg(bind!(Input::TextColor));`。模型值在挂载和更新时读取。把 `.value(bind!(Input::Brightness))` 换成 `.value(50)` 即可使用固定值。
 
-`fixed_page!` 既接受节点列表，也接受返回 `[PageNode; N]` 的常量表达式，例如 `fixed_page! { static PANEL = panel_nodes(); }`。声明里有几项绑定，固件就保存几项程序引用和目标位置。没有绑定的节点不占这两张表。每个实际使用的来源只保存覆盖本页绑定数的订阅位。局部提交预算不足时，页面仍能挂载并在变化时完整更新。
+`fixed_page!` 按嵌套声明计算节点数。`repeat(i, COUNT)` 在编译时展开，重复块本身不占节点。声明里有几项绑定，固件就保存几项程序引用和目标位置。没有绑定的节点不占这两张表。每个实际使用的来源只保存覆盖本页绑定数的订阅位。局部提交预算不足时，页面仍能挂载并在变化时完整更新。
 
 ## 选择产品能力
 

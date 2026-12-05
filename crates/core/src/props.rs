@@ -51,13 +51,12 @@
 //! ```
 //!
 //! ```compile_fail
-//! use liuli_core::{props::{Column, Props}, view::{Key, PageNode}};
-//! const BAD: PageNode = PageNode::root(Key(1), Props::<Column>::new());
+//! use liuli_core::{fixed_page, view::{Justify, Key}};
+//! fixed_page! { static BAD = root(Key(1)).justify(Justify::Center) {}; }
 //! ```
-mod style;
-#[cfg(feature = "output-routing")]
-pub use style::PageStyle;
-pub use style::Style;
+mod appearance;
+pub(crate) use appearance::Appearance;
+pub use appearance::{ButtonVariant, PageControl, PageTheme};
 
 use core::marker::PhantomData;
 
@@ -83,7 +82,7 @@ pub struct Label;
 #[derive(Copy, Clone)]
 pub struct Slider;
 
-/// Typed native leaf control descriptor used by [`Props`] and [`Style`].
+/// Typed native leaf control descriptor used by [`Props`].
 pub trait Control {
     const KIND: NodeKind;
     type Value: Copy;
@@ -157,6 +156,7 @@ const fn ranged_value(value: i16, min: i16, max: i16) -> i16 {
 #[derive(Clone, Copy)]
 pub struct Props<W, V = (), C = ()> {
     base: NodeProps,
+    pub(crate) appearance: Appearance,
     body: V,
     colors: C,
     marker: PhantomData<fn() -> W>,
@@ -170,6 +170,7 @@ impl<W: Widget> Props<W> {
     #[cfg_attr(feature = "inspector", track_caller)]
     pub const fn new() -> Self {
         Self {
+            appearance: Appearance::EMPTY,
             base: if matches!(W::NODE_KIND, NodeKind::Button) {
                 NodeProps::new().input(crate::input::InputSpec::TRIGGER)
             } else {
@@ -189,6 +190,16 @@ impl<W: Widget> From<Props<W>> for NodeProps {
     }
 }
 
+impl<W: Widget, V, C> Props<W, V, C> {
+    /// Supply theme defaults for an unstyled control. Explicit properties,
+    /// bindings and a preset already selected by the caller take precedence.
+    #[inline]
+    pub fn with_theme(mut self, theme: &(impl PageTheme + ?Sized)) -> Self {
+        self.appearance.apply(W::NODE_KIND, &mut self.base, theme);
+        self
+    }
+}
+
 impl<W, V: Copy, C: Copy> Props<W, V, C> {
     pub const fn with_parts(mut self, style: crate::part_style::WidgetPartStyle) -> Self {
         self.base = self.base.with_parts(style);
@@ -199,34 +210,42 @@ impl<W, V: Copy, C: Copy> Props<W, V, C> {
         self
     }
     pub const fn smooth_corners(mut self, smooth: bool) -> Self {
+        self.appearance.fields |= Appearance::SMOOTH;
         self.base = self.base.smooth_corners(smooth);
         self
     }
     pub const fn padding(mut self, value: EdgeInsets) -> Self {
+        self.appearance.fields |= Appearance::PADDING;
         self.base = self.base.padding(value);
         self
     }
     pub const fn width(mut self, width: Length) -> Self {
+        self.appearance.fields |= Appearance::WIDTH;
         self.base = self.base.width(width);
         self
     }
     pub const fn height(mut self, height: Length) -> Self {
+        self.appearance.fields |= Appearance::HEIGHT;
         self.base = self.base.height(height);
         self
     }
     pub const fn border(mut self, color: Rgb565, width: u8) -> Self {
+        self.appearance.fields |= Appearance::BORDER;
         self.base = self.base.border(color, width);
         self
     }
     pub const fn radius(mut self, radius: u8) -> Self {
+        self.appearance.fields |= Appearance::RADIUS;
         self.base = self.base.radius(radius);
         self
     }
     pub const fn size(mut self, width: Length, height: Length) -> Self {
+        self.appearance.fields |= Appearance::WIDTH | Appearance::HEIGHT;
         self.base = self.base.size(width, height);
         self
     }
     pub const fn bg(mut self, color: Rgb565) -> Self {
+        self.appearance.fields |= Appearance::BG;
         self.base = self.base.bg(color);
         self
     }
@@ -240,10 +259,12 @@ impl<W: Control, V: Copy, C: Copy> Props<W, V, C> {
 
     #[cfg(not(feature = "output-routing"))]
     pub const fn fg(mut self, color: Rgb565) -> Self {
+        self.appearance.fields |= Appearance::FG;
         self.base = self.base.fg(color);
         self
     }
     pub const fn accent(mut self, color: Rgb565) -> Self {
+        self.appearance.fields |= Appearance::ACCENT;
         self.base = self.base.accent(color);
         self
     }
@@ -265,6 +286,7 @@ impl<W: Control, V: Copy> Props<W, V> {
             base: self.base,
             body: self.body,
             colors: Foreground(color),
+            appearance: self.appearance,
             marker: PhantomData,
         }
     }
@@ -274,6 +296,7 @@ impl<W: Control, V: Copy> Props<W, V> {
             base: self.base,
             body: self.body,
             colors: Colors(palette),
+            appearance: self.appearance,
             marker: PhantomData,
         }
     }
@@ -295,6 +318,7 @@ impl<W: Container> Props<W> {
         self
     }
     pub const fn monochrome(mut self, monochrome: bool) -> Self {
+        self.appearance.fields |= Appearance::MONO;
         self.base = self.base.monochrome(monochrome);
         self
     }
@@ -307,15 +331,16 @@ impl<W: Container> Props<W> {
     }
 }
 impl<V: Copy, C: Copy> Props<Button, V, C> {
+    pub const fn variant(mut self, variant: ButtonVariant) -> Self {
+        if self.appearance.variant as u8 != variant as u8 {
+            self.appearance.fields &= !Appearance::RESOLVED;
+        }
+        self.appearance.variant = variant;
+        self
+    }
     pub const fn checked(mut self, checked: bool) -> Self {
         self.base = self.base.checked(checked);
         self
-    }
-}
-impl Props<Button> {
-    /// Borrow this button's appearance while building a theme preset.
-    pub fn style(&mut self) -> Style<'_, Button> {
-        Style::new(&mut self.base)
     }
 }
 impl Props<Column> {
@@ -334,15 +359,18 @@ impl<W: TextControl, V: Copy, C: Copy> Props<W, V, C> {
         Props {
             base: self.base,
             body: text,
+            appearance: self.appearance,
             colors: self.colors,
             marker: PhantomData,
         }
     }
     pub const fn ellipsis(mut self, mode: crate::view::EllipsisMode) -> Self {
+        self.appearance.fields |= Appearance::ELLIPSIS;
         self.base = self.base.ellipsis(mode);
         self
     }
     pub const fn wrap(mut self, mode: crate::view::WrapMode) -> Self {
+        self.appearance.fields |= Appearance::WRAP;
         self.base = self.base.wrap(mode);
         self
     }
@@ -355,10 +383,12 @@ impl<W: TextControl, V: Copy, C: Copy> Props<W, V, C> {
         self
     }
     pub const fn max_lines(mut self, n: u8) -> Self {
+        self.appearance.fields |= Appearance::MAX_LINES;
         self.base = self.base.max_lines(n);
         self
     }
     pub const fn font(mut self, font: FontId) -> Self {
+        self.appearance.fields |= Appearance::FONT;
         self.base = self.base.font(font);
         self
     }
@@ -372,6 +402,7 @@ impl<V: Copy, C: Copy> Props<Slider, V, C> {
         Props {
             base: self.base,
             body: value,
+            appearance: self.appearance,
             colors: self.colors,
             marker: PhantomData,
         }
@@ -385,6 +416,9 @@ impl<V: Copy, C: Copy> Props<Slider, V, C> {
 }
 impl<W: FocusControl, V: Copy, C: Copy> Props<W, V, C> {
     pub const fn enabled(mut self, enabled: bool) -> Self {
+        if self.base.enabled != enabled {
+            self.appearance.fields &= !Appearance::RESOLVED;
+        }
         self.base = self.base.enabled(enabled);
         self
     }
@@ -401,6 +435,7 @@ impl<W: FocusControl, V: Copy, C: Copy> Props<W, V, C> {
         self
     }
     pub const fn focus_ring(mut self, color: Rgb565, ring: crate::view::FocusRingStyle) -> Self {
+        self.appearance.fields |= Appearance::FOCUS;
         self.base.focus_color = color;
         self.base.focus_ring = ring;
         self
@@ -631,6 +666,7 @@ constant_leaf!(Button, &'static str);
 #[derive(Clone, Copy)]
 pub struct FixedLeaf {
     kind: NodeKind,
+    pub(crate) appearance: Appearance,
     props: NodeProps,
     programs: [Option<&'static Output>; 2],
 }
@@ -685,6 +721,7 @@ macro_rules! static_body {
                 }
                 let $leaf = FixedLeaf {
                     kind: <$control>::KIND,
+                    appearance: self.appearance,
                     props: self.base,
                     programs: [None, None],
                 };
@@ -701,6 +738,7 @@ macro_rules! static_body {
             pub const fn fixed(self) -> FixedLeaf {
                 let mut leaf = self.fixed_body();
                 leaf.props.fg = self.colors.0;
+                leaf.appearance.fields |= Appearance::FG;
                 leaf
             }
         }
@@ -729,6 +767,7 @@ macro_rules! static_body {
             pub const fn fixed(self) -> FixedLeaf {
                 let mut leaf = self.fixed_body();
                 leaf.props = apply_palette(leaf.props, self.colors.0);
+                leaf.appearance.fields |= Appearance::FG | Appearance::BG | Appearance::ACCENT;
                 leaf
             }
         }

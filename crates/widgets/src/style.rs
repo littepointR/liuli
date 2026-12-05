@@ -207,30 +207,7 @@ impl Default for SurfaceSpec {
     }
 }
 
-/// Semantic button emphasis hierarchy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ButtonVariant {
-    #[default]
-    Surface,
-    Primary,
-    Secondary,
-    Outline,
-    Ghost,
-    Danger,
-}
-
-impl ButtonVariant {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Surface => "surface",
-            Self::Primary => "primary",
-            Self::Secondary => "secondary",
-            Self::Outline => "outline",
-            Self::Ghost => "ghost",
-            Self::Danger => "danger",
-        }
-    }
-}
+pub use liuli::core::props::ButtonVariant;
 
 /// Output of resolving a `SurfaceSpec` against a `Theme`: layout/visual `NodeProps` plus optional `SurfaceStyle`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
