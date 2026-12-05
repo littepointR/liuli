@@ -61,22 +61,53 @@ ui.set_anchor(K_POP, AnchorSpec::new(K_TRIGGER, AnchorPlacement::BottomStart))?;
 ```
 @tab 轨道网格与响应式断点
 ```rust
-// 需启用 Cargo 特性: liuli = { features = ["responsive-grid"] }
+// 需启用 Cargo 特性: liuli = { features = ["grid-tracks", "responsive-grid"] }
 const WIDE_COLS: &[GridTrack] = &[GridTrack::Px(96), GridTrack::Fr(1), GridTrack::Content];
 const WIDE_ROWS: &[GridTrack] = &[GridTrack::Content, GridTrack::Content];
-const NARROW_COLS: &[GridTrack] = &[GridTrack::Fr(1)];
-const NARROW_ROWS: &[GridTrack] = &[GridTrack::Content, GridTrack::Content, GridTrack::Content];
-const BREAKPOINTS: &[GridBreakpoint] = &[
-    GridBreakpoint::new(0, GridTemplate::new(NARROW_COLS, NARROW_ROWS)),
-    GridBreakpoint::new(480, GridTemplate::new(WIDE_COLS, WIDE_ROWS)),
+const WIDE_CELLS: &[GridCell] = &[
+    GridCell::new(0, 0, 1, 2), // 第 1 个直属子元素：第 0 列跨 2 行
+    GridCell::new(1, 0, 2, 1), // 第 2 个直属子元素：第 1 列跨 2 列
 ];
+const NARROW_COLS: &[GridTrack] = &[GridTrack::Fr(1)];
+const NARROW_ROWS: &[GridTrack] = &[GridTrack::Content, GridTrack::Content];
+const NARROW_CELLS: &[GridCell] = &[GridCell::new(0, 0, 1, 1), GridCell::new(0, 1, 1, 1)];
 
-ui.responsive_grid(K_GRID, BREAKPOINTS, NodeProps::new().width(Length::Fill(1)).gap(8), |g| {
-    g.cell(GridCell::new(0, 0).row_span(2), |c| c.custom(K_AVATAR, NodeProps::new()))?;
-    g.cell(GridCell::new(1, 0).col_span(2), |c| c.label(K_NAME, Props::new()))
+static NARROW: GridTemplate = GridTemplate { columns: NARROW_COLS, rows: NARROW_ROWS, cells: NARROW_CELLS };
+static WIDE_TMPL: GridTemplate = GridTemplate { columns: WIDE_COLS, rows: WIDE_ROWS, cells: WIDE_CELLS };
+static WIDE_BP: GridBreakpoint = GridBreakpoint { min_width: 480, template: &WIDE_TMPL };
+
+ui.responsive_grid(K_GRID, &NARROW, &WIDE_BP, NodeProps::new().width(Length::Fill(1)).gap(8), |g| {
+    g.custom(K_AVATAR, NodeProps::new())?;
+    g.label(K_NAME, Props::new().text("Sensor A"))
 })?;
 ```
+@tab 页面 DSL 布局与网格
+```rust
+page! { page GRID_PAGE(Key(1)) {
+    theme: Theme::DARK;
+    Column {
+        width: Fill; height: Fill; padding: 8; gap: 6;
+        Grid(Key(10)) {
+            tracks: &NARROW;
+            breakpoint: &WIDE_BP;
+            width: Fill; gap: 8;
+            Custom(Key(11)) { size: (Px(48), Px(48)); aspect_ratio: 1000; }
+            Label(Key(12)) { text: "Sensor A"; margin: EdgeInsets::symmetric(4, 0); }
+        }
+    }
+}}
+
+// impl App 内接入自适应布局（resolve_layout）自动启用 const ADAPTIVE_LAYOUT = true
+page! { interactions(m) {
+    layout(cx) => {
+        let wide = cx.current_rect(Key(10)).is_some_and(|r| r.w >= 480);
+        if m.wide != wide { m.wide = wide; true } else { false }
+    };
+}}
+```
 :::
+
+更多后挂载布局属性（`constraints`、`offset`、`sticky`、`anchor`、`z_index`）见 [页面 DSL 与数据绑定](page-dsl.md)。
 
 ## 配置速查
 

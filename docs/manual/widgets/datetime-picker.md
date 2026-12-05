@@ -30,10 +30,45 @@
 
 ## 接入示例
 
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
 :::tabs
-@tab 声明挂载
+@tab 页面 DSL
+```rust
+page! { page DATETIME(Key(1)) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    Column {
+        gap: 6;
+        DatePicker(Key(200)) {
+            state: model.dp; width: Fill; height: 92;
+        }
+        TimePicker(Key(201)) {
+            state: model.tp; width: Fill; height: 84;
+        }
+        DurationPickerSized(Key(202)) {
+            state: model.dur; width: Fill; height: 76;
+        }
+        WeekdayRepeat(Key(203)) {
+            state: model.wk; width: Fill;
+        }
+    }
+}}
+
+// impl App 内集成触摸、旋钮步进与绘制：
+page! { interactions(m) {
+    pointer(Key(200), ev) => Some(Msg::DatePointer(ev));
+    pointer(Key(203), ev) => Some(Msg::WeekdayPointer(ev));
+    paint(Key(200), p, c) => paint_date_picker(m.dp, p, c.state, c);
+    paint(Key(201), p, c) => paint_time_picker(m.tp, p, c.state, c);
+    paint(Key(202), p, c) => paint_duration_picker(m.dur, p, c.state, c);
+    paint(Key(203), p, c) => paint_weekday_repeat(m.wk, Some(["一","二","三","四","五","六","日"]), p, c.state, c);
+}}
+```
+@tab Rust 构建器
 ```rust
 let dp = DatePickerState::new(CalendarDate::new(2026, 11, 30))
+    .with_order(DateOrder::Ymd)
     .with_range(CalendarDate::new(2020, 1, 1), CalendarDate::new(2035, 12, 31));
 let tp = TimePickerState::new(TimeOfDay::new(7, 30, 0), true, false);
 let dur = DurationPickerState::new(900, 12 * 3600);
@@ -44,37 +79,46 @@ time_picker(ui.raw(), Key(201), tp, Length::Fill(1), 84, theme)?;
 duration_picker(ui.raw(), Key(202), dur, Length::Fill(1), theme)?;
 weekday_repeat(ui.raw(), Key(203), wk, Length::Fill(1), theme)?;
 ```
-@tab 事件响应
+@tab 绘制与 DateField 弹窗
 ```rust
-fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
-    if ev.key == Key(200) {
-        let mut s = m.dp;
-        if s.on_action(ev) { return Some(Msg::Date(s)); }
-    }
-    None
-}
-```
-@tab 绘制回调
-```rust
-fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    let ps = canvas.state;
-    match k {
-        Key(200) => paint_date_picker(m.dp, props, ps, canvas),
-        Key(201) => paint_time_picker(m.tp, props, ps, canvas),
-        Key(202) => paint_duration_picker(m.dur, props, ps, canvas),
-        Key(203) => paint_weekday_repeat(m.wk, Some(["一","二","三","四","五","六","日"]), props, ps, canvas),
-        _ => Ok(()),
-    }
-}
+// DateField 把“显示/触发文本框 + 弹出日历 + 可选年月快选”打包在连续键段内：
+// Model: birthday: DateField::new(BIRTHDAY, cal).with_period_picker(Key(1200))
+let labels = DateFieldLabels {
+    previous_year: "-1 yr", next_year: "+1 yr", cancel: "取消", confirm: "确定",
+};
+let mut tui = ThemedUi::new(ui, theme);
+model.birthday.field(&mut tui)?;
+model.birthday.overlay(&mut tui, &labels)?;
+// 在 paint_model 中委托给 DateField::paint，在 on_action / on_pointer 中委托 on_action / on_pointer
 ```
 :::
 
+真实工程实例：[LVGL Profile DateField](../../../apps/lvgl-widgets/src/pages.rs) · [Widget Demo 日期与时间](../../../apps/widget-demo/src/showcase/inputs.rs) · [单色日期时间页](../../../apps/mono-demo/src/pages.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **高度驱动滚筒 / 内联切换**：`DatePickerState`、`TimePickerState` 与 `DurationPickerState` 基于共享滚轮引擎构建，高度充裕时自动展开多列滚筒；缩入窄弹窗或 `128×64` 微屏后自动折叠为单行横向分段微调（避免被裁剪）。`duration_picker` 采用主题默认高度，需要固定高滚筒时调用 `duration_picker_sized`。
+- **历法、列序与区间约束**：`DatePickerState` 支持 `with_order(DateOrder::{Ymd, Mdy, Dmy})` 与 `with_range(min, max)`，跨月调年时自动把日数收敛到平/闰月真实天数；`TimePickerState` 支持 `12h`/`24h` 及可选秒位（12h 下可通过 `with_am_pm_labels` 本地化）；`DurationPickerState` 严格钳位在 `0..=max_seconds`。
+- **星期连选与编辑草稿语义**：`WeekdayRepeatState` 同时响应单点反转和横向划动连选，支持 `with_labels` 与 `with_rtl`；`DateField` 维护草稿与提交值分离，取消关闭弹层时自动还原原日期。
+
+### 页面 DSL 语法
+
+```rust
+DatePicker(K) { state: dp; width: Fill; height: 92; }
+TimePicker(K) { state: tp; width: Fill; height: 84; }
+DurationPicker(K) { state: dur; width: Fill; }
+DurationPickerSized(K) { state: dur; width: Fill; height: 76; }
+WeekdayRepeat(K) { state: wk; width: Fill; }
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
 | `DatePickerState` / `DateOrder` / `date_picker` / `paint_date_picker` | 响应式年月日滚筒或内联选择 | `with_range` 设定起止年界，`with_order` 支持 `Ymd`/`Mdy`/`Dmy` 本地化列序与宽度 |
-| `TimePickerState` / `time_picker` / `paint_time_picker` | `12h` / `24h` 及可选秒位钟表 | 支持分列竖向拖拽、邻行点拨、旋钮 `.on_action` 与 `.on_pointer` |
+| `TimePickerState` / `time_picker` / `paint_time_picker` | `12h` / `24h` 及可选秒位钟表 | 支持分列竖向拖拽、邻行点拨、`with_am_pm_labels`、旋钮 `.on_action` 与 `.on_pointer` |
 | `DurationPickerState` / `duration_picker` / `duration_picker_sized` / `paint_duration_picker` | 计时长度限定选择 | 始终钳位在 `0..=max_seconds`；`duration_picker_sized` 可显式指定滚筒高度 |
 | `WeekdayRepeatState` / `weekday_repeat` / `paint_weekday_repeat` | 星期循环周期位图 | 支持单点切换与横向滑动连选，含 `NONE` / `WEEKDAYS` / `WEEKENDS` / `EVERY_DAY` |
 | `date_field::{DateField, DateFieldEvent, DateFieldLabels}` | 带草稿/提交弹窗与年月快选器的可编辑日期字段 | 需为字段及其弹出日历预留连续键区（含可选 `with_period_picker` 年月切换） |

@@ -137,11 +137,11 @@ page! {
                 } else {
                     Label { text: "已收起"; }
                 }
-                show product_controls::record(3);
-                mount liuli_widgets::badge_button(
-                    [Key(500), Key(501), Key(502)],
-                    TextRef::Static("详情"), TextRef::Static("!"), theme.accent, theme
-                ) => |event: UiAction| decode_badge(event);
+                product_controls::Record { id: 3; }
+                liuli_widgets::dsl::BadgeButton {
+                    keys: [Key(500), Key(501), Key(502)]; label: TextRef::Static("详情");
+                    badge_text: TextRef::Static("!"); badge_bg: theme.accent;
+                } => |event: UiAction| decode_badge(event);
             }
         }
     }
@@ -150,7 +150,7 @@ page! {
 
 - `if` / `else if` / `else` 选择子树。`match mode { Mode::A => { … } Mode::B => { … } }` 选择互斥页面；若模式要取出数据，用 `match selected variants([None, Some(SAMPLE)]) { None => { … } Some(id) => { … } }`。规划时覆盖备选，设备上只挂载当前分支。
 - `bounded(MAX, sample_at)` 给出业务上限和仅用于主机规划的逐行样本。样本应有不同键并覆盖支持的内容尺寸。即使初始集合为空，规划器也会运行最大行数。若行只依赖数字索引，可写 `for i in 0..count bounded(MAX) { … }`。超出上限报告 `BuildError::ItemLimit`，保留上一棵已提交的树。动态行根使用稳定业务键；省略键的子节点以行键加声明位置偏移派生。为每行预留不重叠的键段，或给子节点显式业务键。重排不改变记录身份，挂载时会检查键冲突。
-- `show expression;` 接受实现 `Component` 的库内或第三方控件，使用它自己的容量声明。`mount path(args…);` 在首个参数传入当前 `Children`，其余参数按原签名传递。也可写 `mount |ui| { … };` 调用多项公开构建操作。可选 `=> decoder` 接受 `UiAction` 并返回 `Option<Msg>`；返回 `None` 继续分发。整页共用的解码器写 `on_action: decode;`，签名为 `fn(&Model, UiAction) -> Option<Msg>`。两者都只生成消息，业务状态仍由 `App::update` 修改。
+- 库内、第三方和应用自己的控件都写作 `ControlName { … }`。单键控件在块内写事件和 `output: &PROGRAM;`。含多个交互目标的控件可在块后写 `=> decoder;`：解码器接受 `UiAction` 并返回 `Option<Msg>`；返回 `None` 继续分发。整页共用的解码器写 `on_action: decode;`，签名为 `fn(&Model, UiAction) -> Option<Msg>`。两者都只生成消息，业务状态仍由 `App::update` 修改。
 
 已有 `OutputView::pages` 或 `OutputView::tracked` 的应用可以保留路由和布局投影，用 `scene` 返回 `Scene`，或用 `children` 向现有容器写入带稳定键的子树。两种表达式都支持局部 `let`；`values:` 接收当前路由传入的 `OutputValues`。例如，下面的子树保留进度条的局部更新：
 
@@ -177,25 +177,38 @@ page! { children(ui) {
 | 功能 | 声明入口 | 验证位置 |
 |---|---|---|
 | 原生节点、布局、主题、绑定及九类 `UiAction` | 命名页、`scene`、`fragment`、`children`；`bind key => &OUTPUT;` 也可订阅组合控件内的叶节点 | [独立页面消费者](../checks/capacity-consumer/tests/page_dsl.rs) |
-| 控件库的 60 个自由构建函数 | `widget path { 参数名: 值; … };`；启用 `liuli-widgets/output-routing`，各控件原有 feature 仍适用 | [公开参数契约](../crates/widgets/tests/page_widgets.rs)、[OLED 导航与表单](../apps/mono-demo/src/pages.rs) |
-| 固定行高、可变行高的虚拟列表，表单尾部，页签的前后配件，弹层内容 | `slot!` 直接写子树；有几处内容参数就可传几个 slot。`show` 仍使用 `Component` 自带的静态容量契约 | [手册的虚拟列表](../apps/manual-demo/src/lib.rs)、[告警](../apps/alarms/src/lib.rs) |
-| Tabs、菜单、日期字段、响应式抽屉、底部面板，以及应用自己的组合控件 | `widget receiver.method(…)` 或 `show component;`；`=> decoder` 收到整个控件的动作，`include` 转发子树自己的动作 | [OLED](../apps/mono-demo/src/pages.rs)、[共享菜单](../apps/menu-demo/src/lib.rs) |
+| 控件库的 75 个公开页面控件 | `ControlName(KEY) { 参数名: 值; … }`；启用 `liuli-widgets/output-routing`，各控件原有 feature 仍适用 | [公开参数契约](../crates/widgets/tests/page_widgets.rs)、[OLED 导航与表单](../apps/mono-demo/src/pages.rs) |
+| 固定行高、可变行高的虚拟列表，表单尾部，页签的前后配件，弹层内容 | `slot!` 直接写子树；有几处内容参数就可传几个 slot。返回 `Component` 的控件仍使用自身的静态容量契约 | [手册的虚拟列表](../apps/manual-demo/src/lib.rs)、[告警](../apps/alarms/src/lib.rs) |
+| Tabs、菜单、日期字段、响应式抽屉、底部面板，以及应用自己的组合控件 | `NavigationDrawer { controller: …; … }` 等具名控件；`=> decoder` 收到整个控件的动作，`include` 转发子树自己的动作 | [OLED](../apps/mono-demo/src/pages.rs)、[共享菜单](../apps/menu-demo/src/lib.rs) |
 | 侧滑、下拉刷新、滚动协调、动画和页面过渡 | 节点上的 `apply:`、应用上的 `interactions`；动效仍由原控制器按同一时钟推进 | [主题页侧滑](../apps/widget-demo/src/theme_showcase.rs)、[OLED 动画](../apps/mono-demo/src/lib.rs) |
-| 图表、二维码、富文本、编辑器和软键盘 | 有构建函数的控件直接用 `widget`；仅提供画法的图表用 `Custom` 与 `paint` 关联模型和库中的画法。`pointer`、`text`、`transform` 可分别路由输入 | [IME 示例及指针回放](../crates/widgets/examples/ime_demo.rs) |
+| 图表、二维码、富文本、编辑器和软键盘 | `QrCode`、`RichText`、`TextBox` 等直接按名称声明；仅提供画法的图表用 `Custom` 与 `paint` 关联模型和库中的画法。`pointer`、`text`、`transform` 可分别路由输入 | [IME 示例及指针回放](../crates/widgets/examples/ime_demo.rs) |
 
-**按参数名使用控件。** 声明中的属性名取自公开 Rust 函数的参数（主题参数统一写 `theme`，省略时继承）。缺失、拼错或重复的参数都是编译错误。覆盖的构建函数如下；同一行列出的变体保留各自原有语义。
-
-| 类别 | 构建函数 |
-|---|---|
-| 选择、输入和数值 | `checkbox`、`inputs::checkbox_enabled`、`radio`、`dropdown`、`roller`、`multi_line_editor`、`selector`、`number_editor`、`spin_box`、`pin_input`、`pin_input_sized`、`ipv4_input`、`hex_input`、`range_slider`、`color_temp_slider` |
-| 读数和文字 | `meter`、`arc_knob`、`ticked_slider`、`slider_readout`、`badge_button`、`gauge`、`spinner`、`rich_text`、`rich_text_with_input`、`marquee_label`、`qr_code` |
-| 日期和输入法 | `calendar`、`date_picker`、`time_picker`、`duration_picker`、`duration_picker_sized`、`weekday_repeat`、`text_box`、`text_box_with_focus`、`soft_keyboard`、`soft_keyboard_measured`、`soft_keyboard_nodes` |
-| 列表、表格和导航 | `virtual_list`、`virtual_list_with_policy`、`virtual_list_fill`、`variable_virtual_list`、`variable_virtual_list_fill`、`data_table`、`tabs`、`tab_strip` |
-| 表单和 HMI | `form_row`、`accordion_header`、`tree_row`、`wizard_steps`、`wizard_steps_row`、`banner`、`empty_state`、`softkey_bar` |
-| 浮层 | `dialog`、`dialog_with_presence`、`toast`、`anchored_popover`、`anchored_popover_with_policy`、`dropdown_with_presence`、`apply_modal_backdrop_scale` |
+**所有控件使用同一种声明。** 用 `use liuli_widgets::dsl::*;` 导入控件库提供的名称，或按需导入 `liuli_widgets::dsl::Checkbox`。`Button(KEY) { … }` 和 `Checkbox(KEY) { … }` 的键和事件写在相同位置：
 
 ```rust
-widget liuli_widgets::virtual_list {
+Column {
+    Button(RESET) { text: "重置"; activated => Msg::Reset; }
+    Checkbox(REMEMBER) {
+        label: TextRef::Static("记住选择"); checked: model.remember;
+        activated => Msg::ToggleRemember;
+    }
+}
+```
+
+遇到同名控件可以写完整路径，例如 `my_controls::Button(KEY) { … }`，或导入为另一个大写开头的名字。单键控件可以使用自动键。动态行根和 `children` 中需要显式键；内部自行派生多个键的 `AccordionHeader` 也需要显式基键。用 `keys` 或 `base_key` 指定一组键的控件按自己的契约传参；事件来自多个子键时，在 `}` 后写 `=> decoder;`。主题参数 `theme` 省略时继承。缺失、拼错或重复的属性在编译时报错。
+
+| 类别 | 页面控件 |
+|---|---|
+| 选择、输入和数值 | `Checkbox`、`CheckboxEnabled`、`Radio`、`Dropdown`、`Roller`、`MultiLineEditor`、`Selector`、`NumberEditor`、`SpinBox`、`PinInput`、`PinInputSized`、`Ipv4Input`、`HexInput`、`RangeSlider`、`ColorTempSlider` |
+| 读数和文字 | `Meter`、`TickedSlider`、`SliderReadout`、`BadgeButton`、`Gauge`、`Spinner`、`RichText`、`RichTextWithInput`、`MarqueeLabel`、`QrCode` |
+| 日期和输入法 | `Calendar`、`DatePicker`、`TimePicker`、`DurationPicker`、`DurationPickerSized`、`WeekdayRepeat`、`TextBox`、`TextBoxWithFocus`、`SoftKeyboard`、`SoftKeyboardMeasured`、`SoftKeyboardNodes` |
+| 列表、表格和导航 | `VirtualList`、`VirtualListWithPolicy`、`VirtualListFill`、`VariableVirtualList`、`VariableVirtualListFill`、`DataTable`、`Tabs`、`TabStrip` |
+| 表单和 HMI | `FormRow`、`AccordionHeader`、`TreeRow`、`WizardSteps`、`WizardStepsRow`、`Banner`、`EmptyState`、`SoftkeyBar` |
+| 容器、控制器和作用域 | `Card`、`SurfaceColumn`、`ThemeScope`、`EffectsScope`、`ToggleRow`、`DateField`、`DateFieldOverlay`、`SelectableTable`、`TabsPanel`、`TabbedPages`、`Menu`、`NavigationDrawer`、`BottomSheet`、`RefreshIndicator`、`CollapsingHeader`、`SwipeDismiss`、`OverscrollGlow` |
+| 浮层 | `Dialog`、`DialogWithPresence`、`Toast`、`AnchoredPopover`、`AnchoredPopoverWithPolicy`、`DropdownWithPresence` |
+
+```rust
+VirtualList {
     keys: [LIST, BEFORE, AFTER]; count: 1000;
     row_height: ROW_HEIGHT; offset: model.offset; viewport: model.height;
     row: slot! { |index| from row_for_key;
@@ -204,12 +217,12 @@ widget liuli_widgets::virtual_list {
             activated => Msg::Select(index);
         }
     };
-};
+}
 ```
 
 `row_for_key: fn(Key) -> Option<u32>` 把事件目标还原为业务行。只在行内声明事件时需要它。多参数 slot 的解码器返回元组，例如 `Option<(u32, u16)>`。解码器应校验当前有效的键；引擎只向已挂载的目标发输入。分发不遍历全部记录，也不再运行构建函数。行根用稳定键。需要在空数据时规划未来窗口的应用应提供最大记录数、视口和有代表性的行数据，或使用 `VirtualRows::rows` 的静态容量契约。
 
-按位置调用时，`widget f(a, b);` 与 `widget ctrl.view(a, b);` 都把当前父容器作为第一个参数；`_` 可以指定其他位置，例如 `widget ThemedUi::new(_, theme).card(CARD, spec, slot! { … });`。普通 slot 继承页面主题，`ThemedUi` 的 slot 继承控件实际使用的局部主题。回调的父容器不在首位时写 `slot! { |key, _| … }`。自定义构建函数可以用 `#[liuli::page_widget]` 发布命名参数；`page!` 不需要知道控件所在的 crate。
+控件需要控制器时，用属性传入状态；例如 `BottomSheet { controller: &model.sheet; keys: KEYS; content: slot! { … }; }`。普通 slot 继承页面主题，`ThemedUi` 的 slot 继承控件实际使用的局部主题。回调的父容器不在首位时写 `slot! { |key, _| … }`。第三方用 `#[liuli::page_widget(name = Battery)]` 发布构建函数；返回 `impl Component` 的工厂用 `#[liuli::page_widget(component, name = Battery)]`；调用方导入后直接声明 `Battery(KEY) { … }`。从单个 `key` 派生多个内部键的构建器用 `#[liuli::page_widget(explicit_key)]` 要求调用方分配键段。
 
 **复用带动作的子树。** 下面的函数可以在命名页、场景或另一个 fragment 中写 `include details(model, id);`。子树沿用调用方的输出读取器和主题，可以声明自己的 `inputs:` 或覆盖 `theme:`。省略的节点键派生自 fragment 的基键，挂载多个实例时应分配不相交的键段。
 
@@ -668,7 +681,7 @@ try_message、try_dispatch 和 try_advance 提供事务结果。Busy 会交还�
 ### 3. 扩展控件、表单、图表与转场
 `liuli_widgets` 提供高阶组件，全部保持 `#![no_std]` 与有界内存：
 - **表单与数值日时**（`inputs`、`numeric`、`datetime`、`date_field`）：`checkbox` / `paint_checkbox`、`radio` / `paint_radio`、`dropdown`（`DropdownState`）、`roller`（`RollerState`）、多行文本编辑器 `multi_line_editor` / `paint_multi_line_editor`（`MultiLineState`）、`SpinBox`、`PinInput`、`Ipv4Input`、`HexInput`、`RangeSlider`、`color_temp_slider`、`slider_readout`、`DatePicker`、`Calendar`、`TimePicker`、`DurationPicker`、`WeekdayRepeat` 与 `date_field::DateField`。
-- **数据展示与仪表**（`data`、`charts`、`radial`）：`data_table`、`SelectableTable`（`output-routing`）、`gauge` / `paint_gauge`（`GaugeSpec`）、`spinner`、`radial::{RadialScale, DialFace}`、`rich_text` / `paint_rich_text`（`TextSpan`）、`Marquee`、`QrCode`、`CartesianChart` 以及 `paint_area_chart` / `paint_bar_chart` / `paint_stacked_bar_chart` / `paint_horizontal_bar_chart` / `paint_multi_line_chart` / `paint_donut_chart` / `paint_waveform` / `paint_status_grid` / `paint_telemetry_chart`（`ChartSeries`）。
+- **数据展示与仪表**（`data`、`charts`、`radial`）：`data_table`、`SelectableTable`（`output-routing`）、`gauge` / `paint_gauge`（`GaugeSpec`、`GaugeDial`）、`spinner`、`radial::{RadialScale, DialFace}`、`rich_text` / `paint_rich_text`（`TextSpan`）、`Marquee`、`QrCode`、`CartesianChart` 以及 `paint_area_chart` / `paint_bar_chart` / `paint_stacked_bar_chart` / `paint_horizontal_bar_chart` / `paint_multi_line_chart` / `paint_donut_chart` / `paint_waveform` / `paint_status_grid` / `paint_telemetry_chart`（`ChartSeries`）。
 - **HMI 与弹层**（`hmi`、`overlays`）：`form_row`、`accordion_header`、`tree_row`、`wizard_steps`、`banner`、`empty_state`、`softkey_bar`、`BottomSheet`、`NavigationDrawer` 与 `anchored_popover`。
 - **页面转场**使用 `PageTransition` 和 `TransitionFrame`。预设、组合与自定义用法见本页“控件状态动画与主题”与“模型持有的动画”。
 

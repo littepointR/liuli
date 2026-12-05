@@ -1,12 +1,14 @@
 # 控件选型地图
 
 :::lead
-按交互方式与屏幕特性定位所需组件，每页提供七种面板实屏演示与接入速查。
+按交互方式与屏幕特性定位所需组件，每页均提供七种面板实屏演示、专有属性说明、页面 DSL 语法与真实可运行接入实例。
 :::
 
 <input type="search" class="inline-filter" data-filter-input placeholder="输入关键字筛选控件（例如：旋钮、OLED、日期、二维码、虚拟列表、抽屉）..." />
 
 :::playground widget-finder
+
+> 尚未熟悉嵌套页声明、字段绑定与槽位语法？先阅读 [页面 DSL 与数据绑定总览](../features/page-dsl.md)。
 
 ## 基础与选择
 

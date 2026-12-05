@@ -13,9 +13,13 @@
 :::tabs
 @tab 彩色面板驱动
 ```rust
-use liuli::render::drivers::{DisplayCmdBus, Gc9a01, Ili9341, Ili9488, PanelConfig, Rm67162, St7789};
+use liuli::render::drivers::{
+    DisplayCmdBus, Gc9a01, Ili9341, Ili9488, InitCommand, PanelConfig, Rm67162, St7789,
+};
 
-let mut lcd = St7789::new(bus, PanelConfig::new(240, 320));
+static OVERRIDE_CMDS: [InitCommand; 1] = [InitCommand::new(0xB2, &[0x0C, 0x0C, 0x00, 0x33, 0x33])];
+let mut lcd = St7789::new(bus, PanelConfig::new(240, 320))
+    .with_extra_init(&OVERRIDE_CMDS); // 也可用 with_init_override 完全替换内置初始化序列
 lcd.init()?;
 
 let mut amoled = Rm67162::new(qspi_bus, PanelConfig::new(240, 536));

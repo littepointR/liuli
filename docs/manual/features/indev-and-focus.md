@@ -70,15 +70,41 @@ fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
     }
 }
 ```
+@tab 页面 DSL 动作与交互路由
+```rust
+page! { page CONTROLS(Key(1)) {
+    theme: Theme::DARK;
+    Column {
+        Slider(K_GAIN) {
+            range: 0..=100; step: 5;
+            changed(v) => Msg::Gain(v);
+            adjusted(s) => Msg::Gain((model.gain + s * 5).clamp(0, 100));
+        }
+        Button(K_SAVE) {
+            text: "保存";
+            activated => Msg::Save;
+            long_pressed => Msg::SaveAsPreset; // 未显式设 input: 时自动开启 long_press 标志
+        }
+        Toggle(K_MUTE) { checked: model.mute; toggled => Msg::Mute; }
+    }
+}}
+
+page! { interactions(m) {
+    pointer(K_CUSTOM, ev) if !ev.drag_exceeded() => Some(Msg::Tap(ev.local));
+    transform(K_CANVAS, g) if m.zoomable => Some(Msg::Transform(g));
+    back(Some(K_MENU)) => Some(Msg::Back);
+}}
+```
 :::
 
 ## 配置速查
 
 | 配置项 / 接口 | 默认值 | 说明 |
 |---|---|---|
-| `InputProfile` (`HYBRID`/`TOUCH_ONLY`/`ENCODER`/`KEYPAD`...) | `InputProfile::HYBRID` | 开放结构体，配置 `pointer`、`focus_nav`、`direct_adjust_single_editable`、`drag_threshold_px`、`repeat_delay_ms` 等 |
-| `InputSpec` (`TRIGGER`/`STEPPER`/`SCRUB_X`/`WHEEL_Y`...) | `InputSpec::READ_ONLY` | 开放结构体，通过 `NodeProps::input(...)` 一站式声明焦点、锁轴捕获与 `segments` (`1..=16`) |
+| `InputProfile` (`HYBRID`/`TOUCH_ONLY`/`ENCODER`/`KEYPAD`...) | `InputProfile::HYBRID` | 开放结构体，支持单指拖动阈值 `drag_threshold_px` 与独立双指捏合滞后 `pinch_slop_px`（默认 `0`），以及 `pointer`、`focus_nav`、`repeat_delay_ms` 等 |
+| `InputSpec` (`TRIGGER`/`TOGGLE`/`LINEAR_X`/`STEPPER`/`SCRUB_X`/`WHEEL_Y`...) | `InputSpec::READ_ONLY` | 开放结构体，通过 `NodeProps::input(...)` 一站式声明焦点、开关切换（`TOGGLE`）、横轴绝对映射（`LINEAR_X`）与 `segments` (`1..=16`) |
+| `PointerEvent::drag_threshold_px` / `drag_exceeded` / `drag_exceeded_x` / `drag_exceeded_y` | 来自 `InputProfile` | 控件自研指针响应统一读取当前输入档案下发的拖拽死区阈值，避免硬编码像素门槛 |
 | `SingleButton` / `SingleButtonConfig` / `RotaryDetent` | `30 / 600 / 2000 ms` | 零堆 `#![no_std]` 单按键消抖三段分类器与正交编码器脉冲分频器 |
-| `PointerCaptureMode` (`None`/`LockX`/`LockY`/`Free`) | `None` | 控制触控滑动竞争仲裁，`EdgeMask` 支持边缘侧滑返回 |
+| `PointerCaptureMode` (`None`/`LockX`/`LockY`/`Free`/`LinearX`) | `None` | 控制触控滑动竞争仲裁（`LinearX` 把横向拖拽映射为 `SetValue`），`EdgeMask` 支持边缘侧滑返回 |
 | `Engine::new_in_place_with_profile` / `set_input_profile` | `HYBRID` | 初始化或运行时热切换板级输入档案（如蓝牙键盘/外接旋钮热插拔） |
 | `App::on_focus_lost` / `App::text_target_for_focus` | 默认无操作 / 返回当前焦点键 | 失焦清理临时编辑或预编辑状态；软键盘持焦点时可将输入法归属保持在原文本框 |

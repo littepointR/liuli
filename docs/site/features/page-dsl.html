@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-root="../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>页面 DSL 与数据绑定 · 琉璃 liuli 1.0.0</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
+  <link rel="stylesheet" href="../style.css" />
+</head>
+<body>
+  <div id="scrollProgress" class="scroll-progress"></div>
+  <header class="topbar">
+    <div class="brand">
+      <button class="btn-ui menu-btn" type="button" onclick="toggleSidebar()">目录</button>
+      <a href="../index.html" style="display:flex;align-items:center;gap:9px;color:inherit;text-decoration:none">
+        <img src="../assets/logo.svg" alt="琉璃 logo" />
+        <span>琉璃 liuli</span>
+      </a>
+      <span class="brand-badge">v1.0.0</span>
+    </div>
+    <div class="top-actions">
+      <button class="btn-ui" type="button" onclick="openSearch()">搜索 <kbd>⌘K</kbd></button>
+      <button class="btn-ui" type="button" onclick="toggleWideMode(this)" title="切换宽屏代码视角">宽屏</button>
+      <button class="btn-ui" type="button" onclick="toggleFontComfort(this)" title="放大正文字号">字号</button>
+      <button class="btn-ui" type="button" onclick="toggleDocTheme()">明暗</button>
+    </div>
+  </header>
+  <div class="shell">
+    <nav id="sidebar" class="sidebar"><div class="nav-group"><div class="nav-heading">总览</div><a class="nav-link" href="../index.html">为什么选择琉璃</a></div><div class="nav-group"><div class="nav-heading">快速上手</div><a class="nav-link" href="../getting-started/desktop.html">5 分钟桌面跑通</a><a class="nav-link" href="../getting-started/mcu.html">MCU 裸机点亮</a></div><div class="nav-group"><div class="nav-heading">核心特性</div><a class="nav-link" href="../features/transactions.html">帧事务与回滚</a><a class="nav-link active" href="../features/page-dsl.html">页面 DSL 与数据绑定</a><a class="nav-link" href="../features/layout.html">多屏自适应布局</a><a class="nav-link" href="../features/scrolling.html">滚动与嵌套联动</a><a class="nav-link" href="../features/indev-and-focus.html">输入、焦点与旋钮</a><a class="nav-link" href="../features/styles-and-themes.html">样式、主题与波纹</a><a class="nav-link" href="../features/monochrome.html">1bpp 单色降级</a><a class="nav-link" href="../features/animations.html">物理动效与转场</a><a class="nav-link" href="../features/fonts-and-i18n.html">字体、塑形与多语言</a><a class="nav-link" href="../features/images-and-layers.html">图片、图层与 3D 变换</a><a class="nav-link" href="../features/footprint.html">按需裁剪与容量预算</a></div><div class="nav-group"><div class="nav-heading">控件库</div><a class="nav-link" href="../widgets/index.html">控件选型地图</a><details class="nav-sub" data-sub-id="控件库::基础与选择" open><summary>基础与选择</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/button.html">Button 按钮</a><a class="nav-link" href="../widgets/switch-checkbox.html">Switch &amp; Check 选择</a><a class="nav-link" href="../widgets/slider.html">Slider &amp; Range 滑块</a><a class="nav-link" href="../widgets/arc-knob.html">Slider 圆弧轨道</a><a class="nav-link" href="../widgets/dropdown-roller.html">Dropdown &amp; Roller</a></div></details><details class="nav-sub" data-sub-id="控件库::数值、日期与文本" open><summary>数值、日期与文本</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/spinbox.html">SpinBox 定点数字</a><a class="nav-link" href="../widgets/segmented-inputs.html">PIN / IPv4 / Hex</a><a class="nav-link" href="../widgets/datetime-picker.html">Date &amp; Time 选择</a><a class="nav-link" href="../widgets/calendar.html">Calendar 月历</a><a class="nav-link" href="../widgets/textbox-ime.html">TextBox &amp; 软键盘</a><a class="nav-link" href="../widgets/rich-text.html">RichText 富文本</a></div></details><details class="nav-sub" data-sub-id="控件库::仪表、图表与表格" open><summary>仪表、图表与表格</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/gauge-progress.html">Gauge &amp; Progress</a><a class="nav-link" href="../widgets/chart.html">Telemetry &amp; Charts</a><a class="nav-link" href="../widgets/waveform-grid.html">Waveform &amp; Grid</a><a class="nav-link" href="../widgets/table-list.html">Table &amp; VirtualList</a></div></details><details class="nav-sub" data-sub-id="控件库::导航、HMI 与弹层" open><summary>导航、HMI 与弹层</summary><div class="nav-sub-body"><a class="nav-link" href="../widgets/tabs-navigator.html">Tabs &amp; Navigator</a><a class="nav-link" href="../widgets/menu.html">Menu 虚拟菜单</a><a class="nav-link" href="../widgets/hmi.html">HMI 表单与树</a><a class="nav-link" href="../widgets/overlays.html">Overlays &amp; Sheet</a><a class="nav-link" href="../widgets/qrcode.html">QrCode 离线码</a></div></details></div><div class="nav-group"><div class="nav-heading">硬件移植</div><a class="nav-link" href="../porting/display-and-dma.html">显示总线与双缓冲 DMA</a><a class="nav-link" href="../porting/builtin-drivers.html">内置面板与触控驱动</a><a class="nav-link" href="../porting/tick-sleep-signoff.html">时钟、休眠与真机验收</a></div><div class="nav-group"><div class="nav-heading">工具与排障</div><a class="nav-link" href="../tools/figma-and-replay.html">字体 Figma 与回放</a><a class="nav-link" href="../tools/troubleshooting.html">占用基线与报错速查</a></div></nav>
+    <script>(function(){var s=document.getElementById('sidebar');if(!s)return;try{var m=JSON.parse(sessionStorage.getItem('liuli_nav_subs')||'{}');s.querySelectorAll('details[data-sub-id]').forEach(function(d){var k=d.getAttribute('data-sub-id');if(d.querySelector('.nav-link.active'))d.open=true;else if(k in m)d.open=!!m[k];});var y=sessionStorage.getItem('liuli_sidebar_scroll');if(y!==null)s.scrollTop=parseInt(y,10)||0;}catch(_){}})();</script>
+    <main class="main">
+      <div class="eyebrow">核心特性 / 页面 DSL 与数据绑定</div>
+      <h1 id="页面-dsl-与数据绑定"><a class="anchor-link" href="#页面-dsl-与数据绑定" title="复制小节链接">#</a>页面 DSL 与数据绑定</h1>
+<div class="doc-lead"><p>纯安全声明式页面宏在宿主机编译期完成结构校验与容量折叠，自动区分只读固定页表与受作用域保护的动态构建函数，配合字段订阅、槽位内容、可复用片段与分组交互路由实现零解释器开销的响应式界面。</p></div>
+<div class="specs-bar"><div class="spec-pill"><span>模块</span><strong>声明式页面宏</strong></div><div class="spec-pill"><span>特性门</span><strong>默认页面语法 (局部更新需 output-routing)</strong></div><div class="spec-pill"><span>运行时解释器</span><strong>无 (编译期展开)</strong></div><div class="spec-pill"><span>覆盖范围</span><strong>21 类原生节点 · 75 个控件构建器 · 29 类应用钩子</strong></div></div>
+<div class="pg-mount" data-playground="hero-showcase"></div>
+<h2 id="工作原理"><a class="anchor-link" href="#工作原理" title="复制小节链接">#</a>工作原理</h2>
+<div class="cards-grid cols-2"><div class="info-card" data-filterable><div class="info-card-hdr"><strong>固定页与动态页自动分流</strong><span class="card-badge">编译期静态决策</span></div><div class="info-card-body"><p>页面宏在编译器检查节点种类、父子层次、数值范围与字段读写依赖。若整棵树仅由原生节点、常量尺寸、静态循环及可独立路由的输出属性构成，宏自动生成只读常量固定页表，连主模型结构也不常驻重算；一旦包含条件分支、有界列表、局部变量或复合控件构建器，宏切换为带精确脏源掩码的动态构建函数，且未变化分支跳过建树。</p></div></div><div class="info-card" data-filterable><div class="info-card-hdr"><strong>一次遍历同时生成构建与分发</strong><span class="card-badge">动作路线零重算</span></div><div class="info-card-body"><p>包含局部条件与受控行循环的片段或槽位会在同一轮编译展开中分别导出建树闭包与动作解码分支。事件派发时直接比对显式键或通过查表反推业务主键，既不构造屏幕之外的虚拟列表行，也不把只读用于消息编码的模型字段引入页面重布局依赖。</p></div></div></div>
+<div class="steps-rail"><div class="step-item"><div class="step-num">1</div><div class="step-content"><h3>1. 声明模型数据源与页面结构</h3><p>先在模型上用输出源声明需要订阅局部刷新的字段或投影键，再用页面宏以花括号嵌套描述根节点、容器、原生叶子控件以及复用的组合控件，使用比例撑满、内容自适应或显式像素表达布局意图。</p></div></div><div class="step-item"><div class="step-num">2</div><div class="step-content"><h3>2. 主题借用筛选与字段局部路由</h3><p>页面主题支持直接指定静态预设或按条件在多个命名预设间切换。固定页在运行时只保存极小的主题索引号，切换分支之外的参数变化不触发整页重挂；模型字段发生修改并返回变更掩码后，引擎仅重算并局部提交受影响的叶子属性。</p></div></div><div class="step-item"><div class="step-num">3</div><div class="step-content"><h3>3. 槽位插槽、可复用片段与交互路由器</h3><p>对虚拟列表行、表单尾部或弹层正文，通过带键反查函数的槽位原语直接注入声明式子树；多处复用的带事件子树抽离为强类型片段；指针、滚动、输入法编辑、自定义测量、自绘及动画等二十九类应用钩子在独立交互路由器块内按需生成，未声明的回调零代码生成。</p></div></div></div>
+<h2 id="典型用法"><a class="anchor-link" href="#典型用法" title="复制小节链接">#</a>典型用法</h2>
+<p><code>Button(KEY) { … }</code> 和 <code>Checkbox(KEY) { … }</code> 使用同一种声明。用 <code>use liuli_widgets::dsl::*;</code> 导入控件名，直接在控件内写 <code>activated =&gt; …;</code> 等动作。应用也可用 <code>#[liuli::page_widget(name = Battery)]</code> 为自己的控件提供相同入口。</p>
+<div class="tabs-box"><div class="tabs-bar"><button type="button" class="tab-btn active" data-tidx="0" data-tlabel="固定页与字段订阅">固定页与字段订阅</button><button type="button" class="tab-btn" data-tidx="1" data-tlabel="动态子树与有界列表">动态子树与有界列表</button><button type="button" class="tab-btn" data-tidx="2" data-tlabel="组合控件、槽位与片段">组合控件、槽位与片段</button><button type="button" class="tab-btn" data-tidx="3" data-tlabel="交互路由与单色流式页">交互路由与单色流式页</button></div><div class="tab-panel active" data-pidx="0"><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust">#![no_std]
+<span class="tok-kw">use</span> liuli::prelude::*;
+<span class="tok-kw">use</span> liuli_widgets::<span class="tok-ty">Theme</span>;
+
+#[derive(<span class="tok-ty">Default</span>)]
+<span class="tok-kw">pub</span> <span class="tok-kw">struct</span> <span class="tok-ty">DeviceModel</span> {
+    light: <span class="tok-ty">bool</span>,
+    brightness: <span class="tok-ty">i16</span>,
+}
+
+<span class="tok-kw">pub</span> <span class="tok-kw">enum</span> <span class="tok-ty">Message</span> {
+    <span class="tok-ty">Theme</span>,
+    <span class="tok-ty">Brightness</span>(<span class="tok-ty">i16</span>),
+}
+
+output_sources! {
+    <span class="tok-kw">struct</span> <span class="tok-ty">Input</span> <span class="tok-kw">for</span> <span class="tok-ty">DeviceModel</span> {
+        <span class="tok-ty">Brightness</span>: <span class="tok-ty">i16</span> =&gt; brightness,
+        <span class="tok-ty">Light</span>: <span class="tok-ty">bool</span> =&gt; light,
+    }
+}
+
+<span class="tok-kw">const</span> ROOT: <span class="tok-ty">Key</span> = <span class="tok-ty">Key</span>(<span class="tok-num">1</span>);
+<span class="tok-kw">const</span> THEME: <span class="tok-ty">Key</span> = <span class="tok-ty">Key</span>(<span class="tok-num">2</span>);
+<span class="tok-kw">const</span> READOUT: <span class="tok-ty">Key</span> = <span class="tok-ty">Key</span>(<span class="tok-num">4</span>);
+<span class="tok-kw">const</span> BRIGHTNESS: <span class="tok-ty">Key</span> = <span class="tok-ty">Key</span>(<span class="tok-num">5</span>);
+
+page! {
+    page CONTROLS(ROOT) {
+        inputs: <span class="tok-ty">Input</span>;
+        theme: <span class="tok-kw">if</span> light { <span class="tok-ty">Theme</span>::LIGHT } <span class="tok-kw">else</span> { <span class="tok-ty">Theme</span>::DARK };
+
+        <span class="tok-ty">Column</span> {
+            width: <span class="tok-ty">Fill</span>;
+            height: <span class="tok-ty">Fill</span>;
+            align: <span class="tok-ty">Center</span>;
+            <span class="tok-ty">Button</span>(THEME) {
+                text: <span class="tok-str">&quot;Theme&quot;</span>;
+                variant: <span class="tok-ty">Primary</span>;
+                activated =&gt; <span class="tok-ty">Message</span>::<span class="tok-ty">Theme</span>;
+            }
+            <span class="tok-ty">Label</span>(READOUT) {
+                text: <span class="tok-str">&quot;{brightness:&gt;3}%&quot;</span>;
+                max_lines: <span class="tok-num">1</span>;
+            }
+            <span class="tok-ty">Slider</span>(BRIGHTNESS) {
+                range: <span class="tok-num">0</span>..=<span class="tok-num">100</span>;
+                value: brightness;
+                changed(v) =&gt; <span class="tok-ty">Message</span>::<span class="tok-ty">Brightness</span>(v);
+            }
+        }
+    }
+}
+
+<span class="tok-kw">impl</span> <span class="tok-ty">App</span> <span class="tok-kw">for</span> <span class="tok-ty">Device</span> {
+    <span class="tok-kw">type</span> <span class="tok-ty">Model</span> = <span class="tok-ty">DeviceModel</span>;
+    <span class="tok-kw">type</span> <span class="tok-ty">Msg</span> = <span class="tok-ty">Message</span>;
+    CONTROLS!();
+
+    <span class="tok-kw">fn</span> update(model: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">DeviceModel</span>, msg: <span class="tok-ty">Message</span>, _: <span class="tok-ty">InstantMs</span>) -&gt; <span class="tok-ty">Change</span> {
+        <span class="tok-kw">match</span> msg {
+            <span class="tok-ty">Message</span>::<span class="tok-ty">Theme</span> =&gt; <span class="tok-ty">Input</span>::<span class="tok-ty">Light</span>.set(model, !model.light),
+            <span class="tok-ty">Message</span>::<span class="tok-ty">Brightness</span>(v) =&gt; <span class="tok-ty">Input</span>::<span class="tok-ty">Brightness</span>.set(model, v),
+        }
+    }
+}</code></pre></div></div><div class="tab-panel" data-pidx="1" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">const</span> SAMPLES: [<span class="tok-ty">u32</span>; <span class="tok-num">3</span>] = [<span class="tok-num">11</span>, <span class="tok-num">22</span>, <span class="tok-num">33</span>];
+<span class="tok-kw">const</span> <span class="tok-kw">fn</span> row_key(id: <span class="tok-ty">u32</span>) -&gt; <span class="tok-ty">Key</span> { <span class="tok-ty">Key</span>(<span class="tok-num">2000</span> + id * <span class="tok-num">8</span>) }
+
+page! {
+    page RECORDS(ROOT) {
+        inputs: <span class="tok-ty">Fields</span>;
+        theme: <span class="tok-ty">Theme</span>::DARK;
+        <span class="tok-ty">ScrollY</span> {
+            <span class="tok-ty">Column</span> {
+                <span class="tok-kw">if</span> open {
+                    <span class="tok-kw">for</span> id <span class="tok-kw">in</span> rows.iter().copied() bounded(<span class="tok-num">3</span>, |i| SAMPLES[i]) {
+                        <span class="tok-ty">Button</span>(row_key(id)) {
+                            text: <span class="tok-str">&quot;记录 {id}&quot;</span>;
+                            activated =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Select</span>(id);
+                            long_pressed =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Inspect</span>(id);
+                        }
+                    }
+                } <span class="tok-kw">else</span> {
+                    <span class="tok-ty">Label</span> { text: <span class="tok-str">&quot;已收起&quot;</span>; }
+                }
+
+                <span class="tok-kw">match</span> mode variants([<span class="tok-ty">Mode</span>::<span class="tok-ty">List</span>, <span class="tok-ty">Mode</span>::<span class="tok-ty">Detail</span>(SAMPLES[<span class="tok-num">0</span>])]) {
+                    <span class="tok-ty">Mode</span>::<span class="tok-ty">List</span> =&gt; { <span class="tok-ty">Label</span> { text: <span class="tok-str">&quot;列表模式&quot;</span>; } }
+                    <span class="tok-ty">Mode</span>::<span class="tok-ty">Detail</span>(id) =&gt; {
+                        <span class="tok-kw">let</span> caption = ui.text_fmt(format_args!(<span class="tok-str">&quot;条目 #{id}&quot;</span>))?;
+                        <span class="tok-ty">Button</span> { text: caption; activated =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Open</span>(id); }
+                    }
+                }
+
+                <span class="tok-kw">for</span> i <span class="tok-kw">in</span> <span class="tok-num">0</span>..<span class="tok-num">3usize</span> {
+                    <span class="tok-ty">Label</span>(<span class="tok-ty">Key</span>(<span class="tok-num">50</span> + i <span class="tok-kw">as</span> <span class="tok-ty">u32</span>)) { text: TAGS[i]; }
+                }
+            }
+        }
+    }
+}</code></pre></div></div><div class="tab-panel" data-pidx="2" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-com">// 1. 定义可复用的带动作片段（可选指定继承父级主题类型）</span>
+<span class="tok-kw">fn</span> details(model: &amp;<span class="tok-ty">Model</span>, id: <span class="tok-ty">u32</span>) -&gt; <span class="tok-kw">impl</span> <span class="tok-ty">Fragment</span>&lt;<span class="tok-ty">Msg</span>, <span class="tok-ty">Theme</span>&gt; + &#x27;_ {
+    page! { fragment::&lt;<span class="tok-ty">Theme</span>&gt;(<span class="tok-ty">Key</span>(<span class="tok-num">300</span> + id * <span class="tok-num">16</span>)) {
+        inputs: <span class="tok-ty">Fields</span>;
+        <span class="tok-ty">Label</span> { text: <span class="tok-str">&quot;详情&quot;</span>; }
+        <span class="tok-ty">ProgressBar</span> { value: level; }
+        <span class="tok-kw">if</span> model.can_save {
+            <span class="tok-ty">Button</span> { text: <span class="tok-str">&quot;保存&quot;</span>; activated =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Save</span>(id); }
+        }
+    }}
+}
+
+<span class="tok-com">// 2. 控件库发布可导入的控件名称与插槽参数</span>
+#[liuli::page_widget(name = <span class="tok-ty">AccessoryBar</span>)]
+<span class="tok-kw">pub</span> <span class="tok-kw">fn</span> accessory_bar(
+    ui: &amp;<span class="tok-kw">mut</span> <span class="tok-ty">Children</span>&lt;&#x27;_, &#x27;_&gt;,
+    leading: <span class="tok-kw">impl</span> <span class="tok-ty">FnOnce</span>(&amp;<span class="tok-kw">mut</span> <span class="tok-ty">Children</span>&lt;&#x27;_, &#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt;,
+    trailing: <span class="tok-kw">impl</span> <span class="tok-ty">FnOnce</span>(&amp;<span class="tok-kw">mut</span> <span class="tok-ty">Children</span>&lt;&#x27;_, &#x27;_&gt;) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt;,
+) -&gt; <span class="tok-ty">Result</span>&lt;(), <span class="tok-ty">BuildError</span>&gt; {
+    leading(ui)?;
+    trailing(ui)
+}
+
+<span class="tok-com">// 3. 在页面中调用具名参数控件、slot!、ThemedUi 作用域与片段引入</span>
+page! { page PANEL(<span class="tok-ty">Key</span>(<span class="tok-num">1</span>)) {
+    inputs: <span class="tok-ty">Fields</span>;
+    theme: <span class="tok-ty">Theme</span>::DARK;
+    <span class="tok-ty">Column</span> {
+        include details(model, model.selected);
+        <span class="tok-ty">AccessoryBar</span> {
+            leading: slot! { <span class="tok-ty">Label</span> { text: <span class="tok-str">&quot;记录&quot;</span>; } };
+            trailing: slot! { <span class="tok-ty">Button</span> { text: <span class="tok-str">&quot;保存&quot;</span>; activated =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Save</span>(model.selected); } };
+        }
+        <span class="tok-ty">ThemeScope</span> { style: <span class="tok-ty">Theme</span>::LIGHT; content: slot! {
+            <span class="tok-ty">Label</span>(<span class="tok-ty">Key</span>(<span class="tok-num">901</span>)) { text: <span class="tok-str">&quot;亮色局部作用域&quot;</span>; }
+        }; }
+        <span class="tok-ty">VirtualList</span> {
+            keys: [<span class="tok-ty">Key</span>(<span class="tok-num">70</span>), <span class="tok-ty">Key</span>(<span class="tok-num">71</span>), <span class="tok-ty">Key</span>(<span class="tok-num">72</span>)];
+            count: <span class="tok-num">1000</span>; row_height: core::num::<span class="tok-ty">NonZeroU16</span>::new(<span class="tok-num">24</span>).unwrap();
+            offset: model.offset; viewport: <span class="tok-num">120</span>;
+            row: slot! { |index| from |key: <span class="tok-ty">Key</span>| key.<span class="tok-num">0</span>.checked_sub(<span class="tok-num">1000</span>).filter(|i| *i &lt; <span class="tok-num">1000</span>);
+                <span class="tok-ty">Button</span>(<span class="tok-ty">Key</span>(<span class="tok-num">1000</span> + index)) { height: <span class="tok-ty">Px</span>(<span class="tok-num">24</span>); text: <span class="tok-str">&quot;Row {index}&quot;</span>; activated =&gt; <span class="tok-ty">Msg</span>::<span class="tok-ty">Select</span>(index); }
+            };
+        }
+        <span class="tok-ty">Dialog</span> { keys: DLG_KEYS; spec: spec; } =&gt; decode_dlg;
+    }
+}}</code></pre></div></div><div class="tab-panel" data-pidx="3" hidden><div class="code-wrap"><div class="code-head"><span class="code-lang">rust</span><button class="copy-btn" type="button" onclick="copyCode(this)">复制</button></div><pre><code class="lang-rust"><span class="tok-kw">impl</span> <span class="tok-ty">App</span> <span class="tok-kw">for</span> <span class="tok-ty">EditorApp</span> {
+    <span class="tok-kw">type</span> <span class="tok-ty">Model</span> = <span class="tok-ty">EditorModel</span>;
+    <span class="tok-kw">type</span> <span class="tok-ty">Msg</span> = <span class="tok-ty">EditorMsg</span>;
+    EDITOR_PAGE!(model(<span class="tok-ty">Fields</span>::read));
+
+    page! { interactions(m) {
+        pointer(KEYBOARD, ev) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">EditorMsg</span>::<span class="tok-ty">KeyboardPointer</span>(ev));
+        scroll(LIST, y) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">EditorMsg</span>::<span class="tok-ty">Scroll</span>(y));
+        text(EDITOR, input, _) <span class="tok-kw">if</span> m.editing =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">Fields</span>::<span class="tok-ty">Editor</span>.edit(m, |e| e.apply(input)));
+        text_target(KEYBOARD) =&gt; EDITOR;
+        back(<span class="tok-ty">Some</span>(MENU_KEY)) =&gt; <span class="tok-ty">Some</span>(<span class="tok-ty">EditorMsg</span>::<span class="tok-ty">MenuBack</span>);
+        animate(SHEET) =&gt; &amp;<span class="tok-kw">mut</span> m.sheet;
+        layout(cx) =&gt; m.list.sync_layout(cx, LIST);
+    }}
+}
+
+<span class="tok-com">// 同构声明保留树与 1bpp OLED 的单色流式页面（liuli_widgets::flow::page!）：</span>
+<span class="tok-kw">pub</span> <span class="tok-kw">const</span> FLOW_PAGE: liuli_widgets::flow::<span class="tok-ty">FlowLayout</span>&lt;<span class="tok-num">6</span>&gt; = liuli_widgets::flow::page! {
+    <span class="tok-ty">Column</span>(<span class="tok-ty">Key</span>(<span class="tok-num">801</span>)) {
+        <span class="tok-ty">Row</span>(HEADER) {
+            <span class="tok-ty">Title</span>(TITLE) {}
+            <span class="tok-ty">ProgressBar</span>(GAUGE) {}
+        }
+        <span class="tok-ty">Menu</span>(MENU) {}
+        <span class="tok-ty">Label</span>(HELP) {}
+    }
+};</code></pre></div></div></div>
+<h2 id="配置速查"><a class="anchor-link" href="#配置速查" title="复制小节链接">#</a>配置速查</h2>
+<h3 id="入口形态与主题规则"><a class="anchor-link" href="#入口形态与主题规则" title="复制小节链接">#</a>入口形态与主题规则</h3>
+<div class="table-wrap"><table><thead><tr><th>声明原语</th><th>返回类型 / 展开位置</th><th>核心用途与约束</th></tr></thead><tbody><tr data-filterable><td><code>page! { page NAME(ROOT) { ... } }</code></td><td>生成静态页或动态页构建器及 <code>NAME!</code> 宏</td><td>仅含原生固定节点/常量布局/可路由绑定时折叠为 <code>FixedPage</code>（ROM 只读表），否则自动退为动态构建函数</td></tr><tr data-filterable><td><code>fixed_page! { page NAME(ROOT) { ... } }</code></td><td>编译期强制校验为静态 <code>FixedPage</code></td><td>若误写动态分支、组合控件或运行时属性，宏直接报错拦截，适合极端低体积固定界面</td></tr><tr data-filterable><td><code>NAME!();</code> / <code>NAME!(model(Fields::read));</code></td><td>在 <code>impl App</code> 内展开</td><td>生成 <code>ViewState</code>、<code>OUTPUT_VIEW</code> 和 <code>on_action</code>；后者改用 <code>OutputView::model</code> 借用全模型构建并支持局部输出刷新</td></tr><tr data-filterable><td><code>page! { scene(ROOT) { ... } }</code></td><td>实现 <code>Scene</code>（含动作时兼实现 <code>ActionRoute&lt;Msg&gt;</code>）</td><td>嵌入传统 <code>App::view</code>，用 <code>scene.dispatch(event)</code> 转发动作；支持 <code>values:</code> 与 <code>on_action:</code></td></tr><tr data-filterable><td><code>page! { children(ui) { ... } }</code></td><td>向已有 <code>Children</code> 挂载子树（含动作时返回解码闭包）</td><td>在局部辅助函数或组件内部用声明式语法构建子元素，支持 <code>let</code> 与 <code>values:</code></td></tr><tr data-filterable><td><code>page! { fragment::&lt;Theme&gt;(base_key) { ... } }</code></td><td><code>impl Fragment&lt;Msg, Theme&gt; + &#x27;_</code></td><td>可在命名页、<code>scene</code> 或其它片段中通过 <code>include expr;</code> 多次复用，省略键自动派生自 <code>base_key</code></td></tr><tr data-filterable><td><code>inputs: Group;</code> / <code>theme: Expr;</code> / <code>on_action: fn;</code></td><td>写在根节点顶部</td><td>在多个静态预设间用 <code>if</code>/<code>match</code> 切换时仅保存枚举标签且借用预设；若读取模型动态字段构造主题则在相应字段变化时重挂</td></tr></tbody></table></div>
+<h3 id="全部原生节点与专有属性"><a class="anchor-link" href="#全部原生节点与专有属性" title="复制小节链接">#</a>全部原生节点与专有属性</h3>
+<div class="table-wrap"><table><thead><tr><th>类别</th><th>节点名</th><th>默认语义与专有属性</th></tr></thead><tbody><tr data-filterable><td>根与容器</td><td><code>page</code> 的根节点、<code>Column</code>、<code>Row</code>、<code>Wrap</code>、<code>Stack</code></td><td>页面自身是根，默认填满视口 <code>(Fill, Fill)</code>，可设 <code>theme_id</code>；<code>Column</code> 专有 <code>gap</code>、<code>justify</code> 及双向简写 <code>align: Start/Center/End</code>（不混用单轴）；通用容器属性含 <code>dir</code>、<code>align_cross</code>、<code>clip_children</code>、<code>monochrome</code></td></tr><tr data-filterable><td>滚动与遮罩</td><td><code>ScrollX</code>、<code>ScrollY</code>、<code>Modal</code></td><td>滚动容器支持 <code>scroll_policy</code>、<code>initial_scroll_offset</code>（直属子项主轴禁止 <code>Fill</code>）；<code>Modal</code> 专有 <code>overlay_policy: OverlayPolicy::{Modal, LightDismiss, Modeless}</code> 与 <code>dismissed =&gt; ...</code></td></tr><tr data-filterable><td>网格布局</td><td><code>Grid</code></td><td>等分列用 <code>grid_cols: n;</code>；轨道网格（<code>grid-tracks</code>）用 <code>tracks: &amp;TEMPLATE;</code>；响应式断点（<code>responsive-grid</code>）追加 <code>breakpoint: &amp;BREAKPOINT;</code>（必须同时提供 <code>tracks</code>）</td></tr><tr data-filterable><td>原生页签</td><td><code>TabBar</code>、<code>Tab</code>、<code>TabPanel</code></td><td><code>TabBar</code> 默认 <code>FocusScope::GroupImmediateWrap</code> 并支持 <code>tab_layout: TabLayout::{Scroll, Wrap, Columns}</code>；<code>Tab</code> 默认 <code>InputSpec::TRIGGER</code> 并支持 <code>text</code>/<code>icon</code>/<code>checked</code>；<code>TabPanel</code> 支持 <code>active_tab: Key;</code></td></tr><tr data-filterable><td>原生扩展与直传</td><td><code>CustomContainer</code>、<code>Native</code></td><td><code>CustomContainer</code> 承载自定义子项布局；<code>Native(key) { kind: NodeKind::...; props: node_props; }</code> 直接透传 <code>NodeKind</code> 与完整 <code>NodeProps</code> 并保留部分输出订阅</td></tr><tr data-filterable><td>通用尺寸与外观</td><td>全部节点</td><td><code>width</code>/<code>height</code>（支持 <code>Fill</code>、<code>Fill(w)</code>、<code>Content</code>、<code>Px(px)</code> 或 <code>Length</code>）、<code>size: (w, h)</code>、<code>padding: 0</code> 或 <code>EdgeInsets</code>、<code>bg</code>、<code>border: (c, w)</code>、<code>radius</code>、<code>smooth_corners</code>、<code>parts</code>、<code>visible</code>、<code>geometry</code>、<code>style_source</code>、<code>state_motion</code>、<code>state_motion_channels</code>、<code>reduced_motion</code></td></tr><tr data-filterable><td>文本与按钮</td><td><code>Label</code>、<code>Button</code></td><td>共享 <code>text</code>、<code>icon</code>、<code>font</code>、<code>text_align</code>、<code>wrap</code>、<code>ellipsis</code>、<code>max_lines</code>、<code>fit_font</code>、<code>line_spacing</code>、<code>letter_spacing</code>、<code>underline</code>、<code>strikethrough</code>、<code>text_gamma</code>、<code>subpixel</code>、<code>fg</code>、<code>palette</code>；<code>Button</code> 默认 <code>InputSpec::TRIGGER</code>，专有 <code>variant</code>（6 语义变体）与 <code>checked</code></td></tr><tr data-filterable><td>数值与进度</td><td><code>Slider</code>、<code>Toggle</code>、<code>ProgressBar</code>、<code>Sparkline</code></td><td><code>Slider</code> 默认 <code>focusable(true)</code>、<code>range: 0..=100</code>、<code>step: 1</code>、<code>PointerCaptureMode::LinearX</code>，可用 <code>track: SliderTrack::ARC</code> 切换为圆弧轨道；<code>Toggle</code> 默认 <code>InputSpec::TOGGLE</code>；<code>ProgressBar</code> 绑定 <code>value</code>（<code>Output::progress</code>）；<code>Sparkline</code> 绑定 <code>samples: ring;</code></td></tr><tr data-filterable><td>自绘叶子</td><td><code>Custom</code></td><td>结合 <code>geometry</code>（<code>WidgetBehavior</code>）或 <code>App</code> 交互中的 <code>paint</code>/<code>measure</code> 实现自定义视觉，配合 <code>revision</code>、<code>samples</code>、<code>widget: LeafUpdate::new()...</code> 或 <code>input</code> 完成增量驱动与输入路由</td></tr></tbody></table></div>
+<h3 id="后挂载布局与图层修饰属性"><a class="anchor-link" href="#后挂载布局与图层修饰属性" title="复制小节链接">#</a>后挂载布局与图层修饰属性</h3>
+<p>以下属性用于原生容器或叶子节点，在节点挂载后调用对应的 <code>Children</code> 操作。提供单键的库控件同样支持 <code>apply</code>、<code>output</code> 和 <code>outputs</code>。复合控件有多个目标时，使用 <code>bind 子键 =&gt; &amp;PROGRAM;</code> 绑定具体子节点。</p>
+<div class="table-wrap"><table><thead><tr><th>DSL 属性名</th><th>对应 <code>Children</code> 操作与用途</th></tr></thead><tbody><tr data-filterable><td><code>margin</code> / <code>offset</code> / <code>constraints</code> / <code>aspect_ratio</code></td><td><code>set_margin</code>（外边距）、<code>set_offset</code>（绘制与命中偏移）、<code>set_layout_constraints</code>（<code>(min_w, max_w, min_h, max_h)</code>）、<code>set_aspect_ratio</code>（宽高比）</td></tr><tr data-filterable><td><code>sticky</code> / <code>anchor</code> / <code>z_index</code></td><td><code>set_sticky</code>（滚动吸顶）、<code>set_anchor</code>（<code>AnchorSpec</code> 防裁切停靠）、<code>set_z_index</code>（堆叠次序 <code>i8</code>）</td></tr><tr data-filterable><td><code>hit_slop</code> / <code>paint_overflow</code> / <code>proximity_hover</code> / <code>edge_pan</code></td><td><code>set_hit_slop</code>（扩大触控热区）、<code>set_paint_overflow</code>（越界描边/阴影像素）、<code>set_proximity_hover</code>（邻近微光半径）、<code>set_edge_pan</code>（边缘拖拽触发）</td></tr><tr data-filterable><td><code>surface</code> / <code>layout_motion</code> / <code>flow_collapse_y</code></td><td><code>decorate</code>（注入 <code>SurfaceStyle</code> 材质与投影）、<code>set_layout_motion</code>、<code>set_flow_collapse_y</code>（<code>CollapsingHeader</code> 折叠联动）</td></tr><tr data-filterable><td><code>part_overlay</code></td><td><code>style_parts</code>（在节点已有的部件样式之上合并覆盖）</td></tr><tr data-filterable><td><code>layer</code> / <code>layer_transform</code></td><td><code>animate_layer(opacity, turn)</code> 与 <code>animate_layer_transform</code>（<code>layers</code> 特性下驱动透明度与 3D/矩阵变换）</td></tr><tr data-filterable><td><code>revision</code> / <code>custom_target</code></td><td><code>set_custom_rev</code>（标定自绘内容版本号）与 <code>set_custom_target</code></td></tr><tr data-filterable><td><code>apply</code></td><td>在节点挂载后执行修饰调用 <code>apply: model.swipe_back.attach(interactive);</code>（宏自动在首位注入 <code>(ui, node_key, ...)</code>）</td></tr></tbody></table></div>
+<h3 id="字段订阅与内联事件"><a class="anchor-link" href="#字段订阅与内联事件" title="复制小节链接">#</a>字段订阅与内联事件</h3>
+<ul><li><strong>局部可路由属性</strong>：<code>text: &quot;亮度 {brightness:&gt;3}%&quot;;</code>（遵循 Rust 格式化，字面花括号写 <code>{{</code>/<code>}}</code>）、<code>value</code>、<code>checked</code>、<code>fg</code>、<code>palette</code>、<code>samples</code>、<code>widget: LeafUpdate::new().value(v).checked(on)</code>、<code>output: &amp;PROGRAM</code>、<code>outputs: [&amp;A, &amp;B]</code>（两个输出不得写同一属性），以及独立语句 <code>bind target_key =&gt; &amp;PROGRAM;</code>。当 <code>props:</code> 与绑定混用时，按 <code>主题预设 &lt; 显式属性 &lt; 输出绑定</code> 生效。</li><li><strong>9 类内联事件与自动输入标志</strong>：在控件块内直接写 <code>activated =&gt; Msg::...;</code>、<code>changed(v) =&gt; Msg::...(v);</code>、<code>toggled =&gt; ...;</code>、<code>dismissed =&gt; ...;</code>、<code>swiped_left =&gt; ...;</code>、<code>swiped_right =&gt; ...;</code>、<code>long_pressed =&gt; ...;</code>、<code>adjusted(delta) =&gt; ...;</code>、<code>navigated(dir) =&gt; ...;</code>。若节点未显式覆盖 <code>input:</code>，声明 <code>long_pressed</code>、<code>swiped_*</code>、<code>toggled</code>（非 <code>Toggle</code> 节点）或 <code>navigated</code> 会自动为 <code>InputSpec</code> 开启对应标志；<code>Button</code> 与 <code>Label</code> 不允许声明 <code>changed(v)</code>。</li><li><strong>复合控件命名与槽位语法</strong>：<code>ControlName { param: expr; ... } =&gt; decoder;</code> 按公开函数参数名传递，支持 <code>theme</code> 省略继承；内容回调传 <code>slot! { ... }</code> 或带业务反查的行槽 <code>slot! { |idx| from lookup_fn; ... }</code>（行根须显式提供稳定业务键）。<code>include</code> 复用已经声明的片段并转发其事件；<code>bind</code> 给已有节点绑定输出。</li></ul>
+<h3 id="应用交互钩子速查"><a class="anchor-link" href="#应用交互钩子速查" title="复制小节链接">#</a>应用交互钩子速查</h3>
+<p>在 <code>impl App</code> 中编写 <code>page! { interactions(m) { ... } }</code>，共支持以下 29 类钩子（同一钩子的多条匹配分支按顺序生成 <code>match</code>）：</p>
+<div class="table-wrap"><table><thead><tr><th>类别</th><th>可用钩子名称</th><th>自动联动与说明</th></tr></thead><tbody><tr data-filterable><td>输入与焦点导航</td><td><code>action(ev)</code>、<code>back(focus)</code>、<code>pointer(key, ev)</code>、<code>transform(key, g)</code>、<code>text(key, input, now)</code>、<code>text_message(key, input)</code>、<code>text_target(focus_key)</code>、<code>focus_lost(scope, lost, next, now)</code>、<code>tab_key(key)</code></td><td><code>text</code>/<code>text_message</code> 与 <code>transform</code> 自动使用相同的 <code>key</code> 和 <code>if</code> 守卫生成 <code>accepts_text</code> 与 <code>accepts_transform</code>；<code>text</code> 返回 <code>Option&lt;Change&gt;</code>，<code>text_message</code> 返回 <code>Option&lt;Msg&gt;</code></td></tr><tr data-filterable><td>滚动与嵌套联动</td><td><code>scroll(key, offset)</code>、<code>scroll_controller(key)</code>、<code>pre_scroll(key, delta, phase, now)</code>、<code>overscroll(key, unconsumed, at_end, phase, now)</code>、<code>scroll_update(update, now)</code></td><td>声明 <code>pre_scroll</code>、<code>overscroll</code> 或 <code>scroll_update</code> 时自动设置 <code>const NESTED_SCROLL: bool = true;</code></td></tr><tr data-filterable><td>自适应布局与自绘</td><td><code>layout(cx)</code>、<code>layout_committed()</code>、<code>measure(key, font, available, metrics)</code>、<code>layout_custom(key, child_sizes, available, out_rects)</code>、<code>paint(key, props, canvas)</code>、<code>paint_override(key, kind, props, state, canvas)</code>、<code>sources(key)</code></td><td>声明 <code>layout</code> 时自动设置 <code>const ADAPTIVE_LAYOUT: bool = true;</code>；<code>sources(key)</code> 对应 <code>App::custom_view_sources</code>（返回字段脏掩码或 <code>0</code>）</td></tr><tr data-filterable><td>页面记忆生命周期</td><td><code>page_id()</code>、<code>page_restore(id)</code>、<code>page_committed(id, focus, scroll_key, offset)</code></td><td>与 <code>Tabs</code>、<code>Navigator</code> 及跨页焦点/滚动恢复协同</td></tr><tr data-filterable><td>动画与定时器</td><td><code>animate(key) =&gt; &amp;mut m.anim;</code>、<code>animate_with(visitor);</code>、<code>paint_only(key)</code>、<code>animation_change(key)</code>、<code>deadline(now)</code>、<code>timer(now)</code></td><td><code>paint_only</code>（<code>animation_paints_only</code>）可跳过动画布局重排；<code>animate_with</code> 适于委托多个子控制器批量注册</td></tr></tbody></table></div>
+<div class="callout callout-tip"><div class="callout-title">实战建议 Tip</div><div class="callout-body">完整可运行参考：<a href="../../../templates/device-ui/src/lib.rs">设备应用模板</a> · <a href="../../../checks/capacity-consumer/tests/page_dsl.rs">页面 DSL 全特性消费者测试</a> · <a href="../../../crates/widgets/tests/page_widgets.rs">75 个控件参数契约测试</a> · <a href="../../sdk.md#页面-dsl节点绑定和动作">SDK 页面 DSL 专节</a></div></div>
+      <div class="pager"><a data-dir="prev" href="../features/transactions.html"><small>← 上一篇</small><div>帧事务与回滚</div></a><a data-dir="next" style="text-align:right" href="../features/layout.html"><small>下一篇 →</small><div>多屏自适应布局</div></a></div>
+    </main>
+    <aside class="toc"><div class="toc-title">本页速查</div><a class="toc-l2" href="#工作原理">工作原理</a><a class="toc-l2" href="#典型用法">典型用法</a><a class="toc-l2" href="#配置速查">配置速查</a><a class="toc-l3" href="#入口形态与主题规则">入口形态与主题规则</a><a class="toc-l3" href="#全部原生节点与专有属性">全部原生节点与专有属性</a><a class="toc-l3" href="#后挂载布局与图层修饰属性">后挂载布局与图层修饰属性</a><a class="toc-l3" href="#字段订阅与内联事件">字段订阅与内联事件</a><a class="toc-l3" href="#应用交互钩子速查">应用交互钩子速查</a><span class="toc-top" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ 回到顶部</span></aside>
+  </div>
+  <div id="searchBackdrop" class="search-backdrop">
+    <div class="search-modal">
+      <input id="searchInput" type="search" placeholder="输入控件名、特性、Error 或 HAL 驱动 (↑↓ 选择 · Enter 跳转)..." autocomplete="off" />
+      <div id="searchResults" class="search-results"></div>
+    </div>
+  </div>
+  <script src="../search-index.js"></script>
+  <script src="../app.js"></script>
+  <script src="../assets/liuli-web.js"></script>
+  <script src="../assets/liuli-wasm.js"></script>
+  <script src="../demos.js"></script>
+</body>
+</html>

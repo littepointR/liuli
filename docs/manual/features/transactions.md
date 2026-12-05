@@ -67,7 +67,7 @@ let _ = engine.invalidate_screen(); // 熄屏唤醒或外部修改显存后标�
 let _ = engine.reemit_commands();   // 不重建业务树，仅重放绘制命令
 let _ = engine.reload_fonts(new_fonts, now);
 ```
-@tab 字段路由局部提交 (output-routing)
+@tab 页面 DSL 路由提交 (output-routing)
 ```rust
 output_sources! {
     struct Input for DeviceModel {
@@ -76,23 +76,28 @@ output_sources! {
     }
 }
 
+page! {
+    page CONTROLS(ROOT) {
+        inputs: Input;
+        theme: if light { Theme::LIGHT } else { Theme::DARK };
+        Column {
+            Button(THEME) { text: "Theme"; activated => Message::Theme; }
+            Label(READOUT) { text: "{brightness:>3}%"; }
+            Slider(BRIGHTNESS) { range: 0..=100; value: brightness; changed(v) => Message::Brightness(v); }
+        }
+    }
+}
+
 impl App for Device {
     type Model = DeviceModel;
-    type ViewState = bool;
     type Msg = Message;
-    const OUTPUT_VIEW: Option<OutputView<Self::Model, Self::ViewState>> = Some(
-        OutputView::tracked(
-            layout_inputs!([light = Input::Light.source()], light),
-            Input::read,
-            controls,
-        ),
-    );
+    CONTROLS!(); // 生成 ViewState、OUTPUT_VIEW 与 on_action；动态页可用 CONTROLS!(model(Input::read))
     // update 中调用 Input::Brightness.set(model, v) 返回 Change::Sources(mask)
 }
 ```
 :::
 
-启用 `input-trace` 的录制宿主可以调用 `Engine::try_dispatch_with_receipt`。返回值包含分发结果和是否应记录本次原始输入。成功的输入均可录制，包括没有命中控件的输入。绘制失败时，引擎根据应用已经收到的通知和保留的交互状态给出录制标记。DMA 忙、时间倒退、输入前重试失败及完整回滚的输入均返回 `false` 标记。
+真实完整示例见 [页面 DSL 与数据绑定](page-dsl.md) 与 [设备模板](../../../templates/device-ui/src/lib.rs)。启用 `input-trace` 的录制宿主可以调用 `Engine::try_dispatch_with_receipt`。返回值包含分发结果和是否应记录本次原始输入。成功的输入均可录制，包括没有命中控件的输入。绘制失败时，引擎根据应用已经收到的通知和保留的交互状态给出录制标记。DMA 忙、时间倒退、输入前重试失败及完整回滚的输入均返回 `false` 标记。
 
 ## 配置速查
 

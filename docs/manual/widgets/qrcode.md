@@ -30,23 +30,63 @@
 
 ## 接入示例
 
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
 :::tabs
-@tab 声明挂载
+@tab 页面 DSL
 ```rust
-// 在 Model 预先编好矩阵（仅 148 B），避免在每次 view 重复计算：
+output_sources! {
+    struct QrFields for Model {
+        QrRev: u32 => qr_rev,
+    }
+}
+const QR_REV: Output = output!(
+    widget(NodeKind::Custom),
+    [rev = QrFields::QrRev.source()],
+    LeafUpdate::new().revision(rev)
+);
+const SAMPLE_QR: Option<liuli_widgets::QrCode> = liuli_widgets::QrCode::encode_bytes(b"pair", QrEcc::Low);
+
+page! { page PAIRING_QR(Key(1)) {
+    inputs: QrFields;
+    theme: Theme::DARK;
+    Column {
+        align: Center;
+        match model.qr.as_ref() variants([None, SAMPLE_QR.as_ref()]) {
+            Some(q) => {
+                QrCode(Key(700)) { qr: q; side_px: 96; output: &QR_REV; }
+            }
+            None => {}
+        }
+    }
+}}
+
+page! { interactions(m) {
+    paint(Key(700), props, canvas) => match &m.qr {
+        Some(q) => paint_qr_code(q, 2, props, canvas),
+        None => Ok(()),
+    };
+}}
+```
+@tab 更新载荷与局部重绘
+```rust
+// 在 Model 预先编好矩阵（仅 148 B），避免在每次 view 重复计算；
+// 载荷变更后重新编码并递增版本号返回局部脏源，不重建整页：
+let next = liuli_widgets::QrCode::encode_bytes(new_url.as_bytes(), QrEcc::Low);
+let structure_changed = model.qr.is_some() != next.is_some();
+model.qr = next;
+let revision = model.qr_rev.wrapping_add(1);
+let change = QrFields::QrRev.set(model, revision);
+return if structure_changed { Change::View } else { change };
+```
+@tab Rust 构建器与绘制
+```rust
 let qr = QrCode::encode_bytes(b"https://liuli.dev/bind?id=A1024", QrEcc::Medium);
 
 if let Some(ref q) = model.qr {
     qr_code(ui.raw(), Key(700), q, 96, theme)?;
 }
-```
-@tab 更新内容
-```rust
-// 载荷变更后重新编码即自动刷新版本戳触发脏区重绘：
-model.qr = QrCode::encode_bytes(new_url.as_bytes(), QrEcc::Low);
-```
-@tab 绘制回调
-```rust
+
 fn paint_model(m: &Model, k: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     if k == Key(700)
         && let Some(ref q) = m.qr
@@ -58,7 +98,26 @@ fn paint_model(m: &Model, k: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> 
 ```
 :::
 
+真实工程实例：[单色配网二维码](../../../apps/mono-demo/src/pages.rs) · [手册实验台二维码](../../../apps/manual-demo/src/lib.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **字节容量与安全溢出**：`QrCode::encode_bytes(bytes, ecc)` 在纯栈上执行版本号 `1..=4` 的 Reed-Solomon 编码（`148 B` 结构体），`QrEcc::Low` 最多容纳 `78 B`、`QrEcc::Medium` 最多 `62 B`；输入超限时安全返回 `None` 而不发生越界或静默截断。建议预先编码保存在模型中，避免每帧构建重复计算。
+- **暗主题防反色与静区尺度**：`paint_qr_code(qr, quiet_modules, props, canvas)` 在暗黑主题下自动反转为亮底黑点静区（保证手机摄像头稳定识别），并按可用正方形边长 `side_px` 取最大整数倍放大（消除半像素插值模糊）；在 `128×64` 屏幕建议保持 `quiet_modules >= 2` 且 `side_px >= 50`。
+- **行指令合并**：光栅化时自动把同行连续黑块合并成单条填充指令，大幅节省 `LIULI_MAX_COMMANDS`。
+
+### 页面 DSL 语法
+
+```rust
+QrCode(Key(700)) {
+    qr: q;
+    side_px: 96;
+}
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|

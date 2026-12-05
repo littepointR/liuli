@@ -23,7 +23,7 @@
     BUTTON: 1,
     SWITCH_CHECK: 2,
     SLIDER: 3,
-    ARC_KNOB: 4,
+    ARC_SLIDER: 4,
     DROPDOWN_ROLLER: 5,
     SPINBOX: 6,
     SEGMENTED: 7,
@@ -1812,13 +1812,13 @@ if (typeof module === "object" && module.exports) {
     });
   }
 
-  function mountArcKnobLab(host) {
+  function mountArcSliderLab(host) {
     return mountWasmLab(host, {
-      scene: SCENES.ARC_KNOB,
+      scene: SCENES.ARC_SLIDER,
       defaultProfile: 2,
       title: "两百七十度弧形旋钮",
       subtitle: "沿圆环拖动感受底部九十度对称死区（默认挂载 GC9A01 圆形旋钮屏）",
-      code: 'arc_knob(ui.raw(), Key(110), 96, 0..=100, gain, 5, TextRef::Static("GAIN"), theme)?;',
+      code: 'Slider(Key(110)) { track: SliderTrack::ARC; size: (Px(96), Px(96)); range: 0..=100; step: 5; value: gain; text: "GAIN"; }',
       buildControls: function (pane, api) {
         addSliderControl(pane, "GAIN 通道增益", 0, 100, 68, 1, "%", function (v) { api.runAction(1, v, true); });
         addSliderControl(pane, "MIX 混合比例", 0, 100, 35, 1, "%", function (v) { api.runAction(2, v, true); });
@@ -2080,7 +2080,7 @@ if (typeof module === "object" && module.exports) {
     "wg-button": mountButtonLab,
     "wg-switch-checkbox": mountSwitchCheckboxLab,
     "wg-slider": mountSliderLab,
-    "wg-arc-knob": mountArcKnobLab,
+    "wg-arc-knob": mountArcSliderLab,
     "wg-dropdown-roller": mountDropdownRollerLab,
     "wg-spinbox": mountSpinBoxLab,
     "wg-segmented": mountSegmentedLab,

@@ -30,33 +30,51 @@
 
 ## 接入示例
 
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
+`RichText` 和 `RichTextWithInput` 的 `height: 0` 表示按内容测量。默认的 `widget-behaviors` 提供测量函数；关闭它时，传入显式像素高度，或在应用中实现 `measure_custom`。
+
 :::tabs
-@tab 声明挂载
-```rust
-rich_text_with_input(
-    ui.raw(), Key(300), Length::Fill(1), 44, InputSpec::TAP, theme,
-)?;
-```
-@tab 事件响应
+@tab 页面 DSL
 ```rust
 const TEXT_OPTIONS: RichTextOptions = RichTextOptions::DEFAULT
     .with_max_lines(2, true)
     .with_align(TextAlign::Center);
 
-// 在 Model 中为这个控件保存 link_press: RichTextLinkPress，初值为 Default::default()。
-fn on_pointer(_: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
-    (key == Key(300)).then_some(Msg::LinkPointer(ev))
-}
+page! { page STATUS_TEXT(Key(1)) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    Column {
+        gap: 6;
+        // 1. 原生 Label：支持 "{field:>3}" 局部订阅、自适应字号、省略与渐变着色
+        Label(Key(299)) {
+            text: "负载 {load:>3}%";
+            font: FontId::Body16;
+            max_lines: 1;
+            ellipsis: EllipsisMode::End;
+            fg: if overload { theme.danger } else { theme.text };
+        }
+        // 2. 富文本（含超链接点击）：使用 rich_text_with_input 声明 InputSpec::TAP
+        RichTextWithInput(Key(300)) {
+            width: Fill; height: 44; input: InputSpec::TAP;
+        }
+        // 3. 溢出跑马灯标签
+        MarqueeLabel(Key(301)) {
+            props: theme.caption().text(TextRef::Static(model.notice));
+            marquee: &model.marquee;
+        }
+    }
+}}
 
-// 在 update 的 Msg::LinkPointer(ev) 分支调用。spans、fonts 和字号与绘制保持一致。
-let spans = build_spans(m.theme);
-if let Some(link) = m.link_press.on_pointer(
-    Some(&m.fonts), &spans, m.theme.font(), TEXT_OPTIONS, ev,
-) {
-    m.open_link(link);
-}
+// impl App 内接入链接交互缓存（无需重复构建 spans/fonts）与跑马灯时钟：
+page! { interactions(m) {
+    pointer(Key(300), ev) => (m.rich_link.on_pointer(ev) == Some(1)).then_some(Msg::OpenDetails);
+    paint(Key(300), p, c) => m.rich_link.paint_with(&build_spans(m.theme), TEXT_OPTIONS, p, c);
+    paint(Key(301), p, c) => paint_marquee_label(&m.marquee, p, c.state, c);
+    animate(Key(301)) => &mut m.marquee;
+}}
 ```
-@tab 绘制回调
+@tab 链接交互与缓存
 ```rust
 fn build_spans(theme: Theme) -> [TextSpan<'static>; 5] {
     [
@@ -64,29 +82,60 @@ fn build_spans(theme: Theme) -> [TextSpan<'static>; 5] {
         TextSpan::new(" 设备运行 "),
         TextSpan::badge("正常", theme.background, theme.success),
         TextSpan::new(" · 点击 "),
-        TextSpan::new("查看详情").with_underline(true).with_link(101),
+        TextSpan::new("查看详情").with_underline(true).with_link(1),
     ]
 }
 
-// 在 paint_model 中调用。
-paint_rich_text_with(&build_spans(m.theme), TEXT_OPTIONS, props, canvas)?;
+// 方式 A：RichTextInteraction<LINKS>（推荐）——绘制时缓存全部链接区域并实现 WidgetParts
+// Model: rich_link: RichTextInteraction::new()
+// paint 时调用 m.rich_link.paint_with(&spans, TEXT_OPTIONS, props, canvas)
+// on_pointer 时只需 m.rich_link.on_pointer(ev)
+
+// 方式 B：无缓存时使用 RichTextLinkPress + 相同字体/选项重算命中：
+if let Some(link) = m.link_press.on_pointer(
+    Some(&m.fonts), &build_spans(m.theme), m.theme.font(), TEXT_OPTIONS, ev,
+) {
+    m.open_link(link);
+}
 ```
-@tab 聚焦跑马灯
+@tab 跑马灯与 Rust 构建器
 ```rust
+rich_text_with_input(ui.raw(), Key(300), Length::Fill(1), 44, InputSpec::TAP, theme)?;
+
 let mut marquee = Marquee::new().with_mode(MarqueeMode::OnFocus).with_pause_ms(600);
 marquee.set_focused(true, now);
 marquee_label(ui.raw(), Key(301), theme.caption().text(long_text), &marquee)?;
-// paint_model 中调用:
-paint_marquee_label(&marquee, props, state, canvas)?;
 ```
 :::
 
+真实工程实例：[Widget Demo 富文本交互页](../../../apps/widget-demo/src/showcase/overview.rs) · [文档实验台富文本源码](../../../apps/manual-demo/src/lib.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **原生 `Label` 与文本排版属性**：支持 `text`（`"{field:>3}"` 订阅及 `{{`/`}}` 字面转义）、`font`、`text_align`、`wrap`（`WrapMode`）、`ellipsis`（`EllipsisMode`）、`max_lines`、`fit_font`（单行自动降字号防裁切）、`line_spacing`、`letter_spacing`、`underline`、`strikethrough`、`text_gamma`、`subpixel`；单行且不含结构改变时自动走局部属性提交。
+- **富文本输入权限与零重建命中**：`rich_text` 默认 `InputSpec::READ_ONLY`；带 `with_link(id)` 超链接时必须使用 `rich_text_with_input(..., InputSpec::TAP)`（附加 `.with_focusable(true)` 后可同时响应按键/旋钮 `Activate`）。推荐在模型中持有 `RichTextInteraction<LINKS>`，在绘制阶段同步缓存全部分段链接矩形并在指针回调中直接命中，无需重复构造 `TextSpan` 与 `FontSet`。
+- **跑马灯休眠守则**：`marquee_label` 强制锁定 `max_lines = 1`；文本未溢出视口或处于静止/减弱动效模式时不会安排定时器，保持零唤醒功耗。
+
+### 页面 DSL 语法
+
+```rust
+Label(KEY) {
+    text: "{level:>3}%"; font: FontId::Body16; max_lines: 1;
+    ellipsis: EllipsisMode::End; wrap: WrapMode::Word; fit_font: true;
+}
+RichText(Key(300)) { width: Fill; height: 44; }
+RichTextWithInput(Key(300)) { width: Fill; height: 44; input: InputSpec::TAP; }
+MarqueeLabel(Key(301)) { props: caption_props; marquee: &m.marquee; }
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `TextSpan` | 富文本片段构造与样式链 | `new`/`badge`/`icon`；`with_font`/`with_color`/`with_bold`/`with_underline`/`with_strikethrough`/`with_bg`/`with_border`/`with_link` |
-| `RichTextOptions` | 折行、对齐与省略号策略 | `with_max_lines` / `with_align` / `with_wrap`（单色自动继承） |
+| `TextSpan` | 富文本片段构造与样式链 | `new`/`badge`/`icon`；`with_font`/`with_color`/`with_bold`/`with_underline`/`with_strikethrough`/`with_bg`/`with_border`/`with_icon`/`with_link` |
+| `RichTextOptions` | 折行、对齐与省略号策略 | `with_max_lines` / `with_line_gap` / `with_align` / `with_wrap` / `with_rtl`（单色自动继承） |
 | `rich_text` / `rich_text_with_input` | 挂载纯展示文本或显式指定输入角色 | 触摸链接使用 `InputSpec::TAP`。加上 `.with_focusable(true)` 可同时接收键盘或旋钮的 `Activate`；应用选择默认链接。整块确认可用 `InputSpec::TRIGGER` |
 | `RichTextLinkPress::on_pointer` | 接收按下、移动、释放及取消，在同一链接完成点击时返回编号 | 每个控件保存独立状态，按事件携带的方向和实际尺寸命中当前排版 |
 | `RichTextInteraction` | 绘制时缓存所有链接矩形并在点击时直接命中（支持 `WidgetParts`） | 无需在指针回调中重建 `TextSpan` 与 `FontSet` |

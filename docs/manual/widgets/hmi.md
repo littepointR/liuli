@@ -30,8 +30,66 @@
 
 ## 接入示例
 
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
 :::tabs
-@tab 声明挂载
+@tab 页面 DSL
+```rust
+page! { page HMI_PANEL(Key(1)) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    ScrollY {
+        Column {
+            gap: 4;
+            Banner {
+                base_key: 630;
+                kind: BannerKind::Warning;
+                message: TextRef::Static("未检出 SD 卡");
+                action_label: Some(TextRef::Static("重试"));
+            } => |ev| banner_action_triggered(ev, 630).then_some(Msg::RetryMountSd);
+
+            FormRow {
+                base_key: 600;
+                spec: FormRowSpec::new(TextRef::Static("过流保护"))
+                    .with_icon(IconKind::Warning)
+                    .with_error(TextRef::Static("超上限"))
+                    .auto_compact(viewport_w);
+                trailing: slot! { Toggle(Key(608)) { checked: ocp; toggled => Msg::ToggleOcp; } };
+            }
+
+            AccordionHeader(Key(610)) {
+                title: TextRef::Static("串口通道");
+                summary: Some(TextRef::Static("4 已开启")); expanded: model.exp;
+                activated => Msg::ToggleAccordion;
+            }
+
+            TreeRow(Key(615)) {
+                spec: TreeNodeSpec::new(TextRef::Static("Bus0"), 0).with_children(true, model.exp);
+                activated => Msg::ToggleTreeNode;
+            }
+
+            // 自绘单节点进度步进条（窄屏自动缩为序号圆圈）或无标签上限的原生子节点步骤条：
+            WizardSteps(Key(620)) {
+                steps: &["配网", "校验", "完成"]; current: model.step; height: 36;
+            } => |ev| wizard_steps_on_action(ev, Key(620), model.step, 3).map(Msg::SetStep);
+            WizardStepsRow {
+                base_key: Key(625); steps: &["配网", "校验", "完成"]; current: model.step; error_mask: 0;
+            } => |ev| wizard_steps_row_action(ev, Key(625), 3).map(Msg::SetStep);
+
+            SoftkeyBar {
+                base_key: 670; labels: &["返回", "校准", "保存", "帮助"]; active_idx: Some(1);
+            } => |ev| softkey_bar_action(ev, 670, 4).map(Msg::SoftKey);
+
+            EmptyState {
+                base_key: 650; icon: IconKind::Search;
+                title: TextRef::Static("暂无记录"); subtitle: TextRef::Static("请先采集数据");
+                action_label: Some(TextRef::Static("采集"));
+            } => |ev| empty_state_action_triggered(ev, 650).then_some(Msg::SampleNow);
+        }
+    }
+}}
+```
+@tab Rust 构建器与动作解码
 ```rust
 form_row(ui.raw(), 600, FormRowSpec::new(TextRef::Static("过流保护")).with_icon(IconKind::Warning).with_error(TextRef::Static("超上限")), theme, |tr| {
     ThemedUi::new(tr, theme).toggle(Key(608), model.ocp)
@@ -43,19 +101,7 @@ banner(ui.raw(), 630, BannerKind::Warning, TextRef::Static("未检出 SD 卡"), 
 empty_state(ui.raw(), 650, IconKind::Search, TextRef::Static("暂无记录"), TextRef::Static("请先采集数据"), None, theme)?;
 softkey_bar(ui.raw(), 670, &["返回", "校准", "保存", "帮助"], Some(1), theme)?;
 ```
-@tab 事件响应
-```rust
-fn on_action(_m: &Model, ev: UiAction) -> Option<Msg> {
-    match (ev.key, ev.kind) {
-        (Key(610), ActionKind::Activate) => Some(Msg::ToggleAccordion),
-        (Key(615), ActionKind::Activate) => Some(Msg::ToggleTreeNode),
-        (Key(633), ActionKind::Activate) => Some(Msg::RetryMountSd), // banner action = base + 3
-        (Key(672), ActionKind::Activate) => Some(Msg::Calibrate),    // softkey[1] = base + 2
-        _ => None,
-    }
-}
-```
-@tab 绘制回调（关闭 widget-behaviors 时）
+@tab 关闭默认行为时手绘
 ```rust
 // 默认开启 widget-behaviors 时 tree_row 与 wizard_steps 已自完备绘制；
 // 若关闭默认特性，或在额外警示条纹键上自定义绘制，可在 paint_model 中处理：
@@ -72,7 +118,34 @@ fn paint_model(m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas
 ```
 :::
 
+真实工程实例：[单色 HMI 全家桶页面](../../../apps/mono-demo/src/pages.rs) · [Widget Demo 表单与引导](../../../apps/widget-demo/src/showcase/views.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **连续键区间与槽位间隔**：
+  - `form_row` 占用 `base_key .. base_key + 8` 共 8 个连续键（其中 `value_text` 位于 `base_key + 7`，`trailing` 控件一般从 `base_key + 8` 起），相邻表单行建议间隔 `>= 10`；可通过 `FormRowSpec::with_compact_below(w)` 或 `auto_compact(viewport_w)` 自动切换紧凑上下排布。
+  - `banner` 按钮固定在 `Key(base_key + 3)`；`empty_state` 按钮固定在 `Key(base_key + 4)`；`softkey_bar` 至多占用 `Key(base_key + 1..=4)`。推荐直接用 `banner_action_triggered`、`empty_state_action_triggered` 与 `softkey_bar_action` 解码而非硬编码偏移。
+- **两类步骤条抉择**：`wizard_steps` 为单节点（`< 160 px` 时自动隐藏文本仅显示序号圈，`WizardStepParts` 统一绘制与触摸点击区域，`wizard_steps_on_action` 响应 `SetValue`/`Adjust`/`Activate`）；若需无 128 字节字符串池与 6 步上限、且希望每个步骤作为原生聚焦按钮存在，选用 `wizard_steps_row` 配合 `wizard_steps_row_action`（支持 `error_mask: u8` 标红异常步）。
+- **`tree_row` 局部更新**：`TreeNodeSpec` 展开/收起图标与缩进状态通过 `.series()` 写入 `LeafUpdate`，支持在不重建整棵树的前提下局部更新节点展开状态。
+
+### 页面 DSL 语法
+
+```rust
+FormRow {
+    base_key: 600; spec: spec; trailing: slot! { Toggle(Key(608)) { checked: on; } };
+}
+AccordionHeader(K) { title: t; summary: s; expanded: e; }
+TreeRow(K) { spec: tree_spec; }
+WizardSteps(K) { steps: &["1", "2"]; current: c; height: 32; }
+WizardStepsRow { base_key: K; steps: &["1", "2"]; current: c; error_mask: 0; }
+Banner { base_key: 630; kind: BannerKind::Info; message: m; action_label: a; }
+EmptyState { base_key: 650; icon: ic; title: t; subtitle: s; action_label: a; }
+SoftkeyBar { base_key: 670; labels: &["F1", "Ok"]; active_idx: Some(1); }
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|

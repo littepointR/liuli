@@ -1,7 +1,7 @@
 # 仪表盘与加载圈
 
 :::lead
-全整数定点绘制两百七十度表盘、分段报警弧、进度条与跳过布局重建的高效加载动画圈。
+用整数角度绘制指针仪表，可选开口表盘或 360° 整环。另有分段报警弧、进度条与加载圈。
 :::
 
 :::specs
@@ -30,25 +30,54 @@
 
 ## 接入示例
 
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
 :::tabs
-@tab 声明挂载
+@tab 页面 DSL
+```rust
+const METER_OUT: Output = output!(value(NodeKind::Custom), [v = Fields::Load.source()], v);
+const CPU_RING: GaugeDial = GaugeDial::new(-90, 360);
+
+page! { page TELEMETRY(Key(1)) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    Column {
+        gap: 6;
+        // 1. 原生进度条（Output::progress 局部刷新）
+        ProgressBar(Key(401)) { width: Fill; height: Px(8); value: load; }
+        // 2. 仪表盘、极简指示条与加载旋转圈
+        Gauge(Key(400)) {
+            spec: GaugeSpec { dial: &CPU_RING, min: 0, max: 100, value: model.load, ticks: 6, diameter: 88, label: TextRef::Static("CPU") };
+        }
+        Meter(Key(404)) { range: 0..=100; value: model.load; output: &METER_OUT; }
+        Spinner(Key(402)) { diameter: 28; now: model.now; }
+        // 3. 分段告警弧自定义节点
+        Custom(Key(405)) { size: (Px(96), Px(64)); }
+    }
+}}
+
+page! { interactions(m) {
+    paint_only(Key(402)) => true; // 加载圈旋转仅重绘，跳过整树布局
+    paint(Key(405), props, canvas) => paint_segmented_arc_gauge(m.power, 12, 7, 10, "PWR", props, canvas);
+}}
+```
+@tab Rust 构建器
 ```rust
 let mut ui = ThemedUi::new(root, theme);
 ui.gauge(Key(400), GaugeSpec {
+    dial: &GaugeDial::DEFAULT,
     min: 0, max: 100, value: model.load, ticks: 6, diameter: 88, label: TextRef::Static("CPU"),
 })?;
 ui.progress_bar(Key(401), model.load)?;
 ui.spinner(Key(402), 28, now)?;
 ```
-@tab 重绘优化
+@tab 分段弧与仅重绘优化
 ```rust
 // 让加载指示器旋转时跳过 Flexbox 重布局，并开启指针值平滑随动：
 fn animation_paints_only(k: Key) -> bool { k == Key(402) }
-```
-@tab 绘制回调（关闭 widget-behaviors 时）
-```rust
-// 默认开启 widget-behaviors 时 gauge 与 spinner 已自完备绘制；
-// paint_segmented_arc_gauge 等独立定制仪表或关闭默认特性时在 paint_model 回调：
+
+// 默认开启 widget-behaviors 时 gauge、meter 与 spinner 已自完备绘制；
+// paint_segmented_arc_gauge 或关闭默认特性时在 paint_model 回调：
 fn paint_model(_m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     match k {
         Key(405) => paint_segmented_arc_gauge(8, 12, 7, 10, "PWR", props, canvas),
@@ -58,11 +87,31 @@ fn paint_model(_m: &Model, k: Key, props: &StoredProps, canvas: &mut WidgetCanva
 ```
 :::
 
+真实工程实例：[告警编辑页仪表](../../../apps/alarms/src/lib.rs) · [设备诊断进度条](../../../apps/settings/src/pages/dashboard.rs) · [独立 Catalog 仪表对比](../../../crates/widgets/examples/catalog.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **原生 `ProgressBar`**：通过 `value: field;` 自动编译为 `Output::progress` 局部更新（也可使用 `range: min..=max;` 归一化比例），并用 `ComponentParts::with_progress` / `ThemedUi::progress_bar_styled` 定制轨道与填充圆角。
+- **`GaugeSpec`、`meter` 与 `spinner` 约束**：`gauge` 在 `spec.min > spec.max` 时返回 `BuildError::InvalidRange`；`meter` 与 `meter_component` 默认在开启 `widget-behaviors` 下自完备绘制（支持 `output: &METER_OUT;` 局部更新数值）；`spinner` 依赖 `now: InstantMs` 推算相位，强烈建议在 `interactions` 中配置 `paint_only(KEY) => true;` 跳过无意义的 Flexbox 重排。
+- **分段告警弧**：`paint_segmented_arc_gauge` 根据 `warn_from` 与 `danger_from` 自动着色并在单色屏下调用 `canvas.is_monochrome()` 切换加长高对比弧段。
+
+### 页面 DSL 语法
+
+```rust
+ProgressBar(KEY) { value: load; height: Px(8); }
+Gauge(Key(400)) { spec: spec; }
+Meter(Key(404)) { range: 0..=100; value: v; }
+Spinner(Key(402)) { diameter: 28; now: now; }
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `GaugeSpec` / `gauge` / `paint_gauge` | `270°` 定点 `sin_cos_q12` 指针仪表 | `min`/`max`/`value`/`ticks`/`diameter`/`label` |
+| `GaugeSpec` / `gauge` / `paint_gauge` | 定点 `sin_cos_q12` 指针仪表 | `dial`/`min`/`max`/`value`/`ticks`/`diameter`/`label` |
+| `GaugeDial::new(start_deg, sweep_deg)` | 右侧为 0°，正扫角顺时针，负扫角逆时针 | 默认 `GaugeDial::DEFAULT` 从 135° 扫过 270°。扫角可取 ±1° 到 ±360°；整环刻度均布，接缝不重复画刻度。 |
 | `meter` / `meter_component` / `paint_meter` | 自完备极简数值条/指示表与绘制函数 | `range` 与 `value`，自动响应单色继承；含声明式组件封装 |
 | `radial::{RadialScale, DialFace}` | 可配置角度扫角、主次刻度与指针的圆形仪表基础几何 | 用于定制刻度密度、多弧轨或位图指针仪表 |
 | `paint_segmented_arc_gauge` | 分段告警阈值弧形仪表 | 设定 `warn_from`、`danger_from` 与标签文字，自动读取 `canvas.is_monochrome()` |

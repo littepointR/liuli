@@ -57,13 +57,35 @@ let props = with_ink_ripple(
 );
 ui.raw().leaf(Key(5), NodeKind::Button, props)?;
 ```
+@tab 页面 DSL 主题与部件
+```rust
+page! { page STYLED(Key(1)) {
+    inputs: Fields;
+    // 在预设间按条件切换时，固定页仅保留索引，局部字体/控件默认外观自动应用；
+    // 显式指定的属性优先级高于主题默认值，Output 绑定最终覆盖。
+    theme: if light { Theme::LIGHT } else { Theme::DARK };
+    Column {
+        gap: 6;
+        Button(Key(2)) { text: "确认"; variant: Primary; activated => Msg::Confirm; }
+        Button(Key(3)) {
+            text: "定制部件";
+            parts: WidgetPartStyle::new().with_icon_painter(MY_ICON_PAINTER);
+            activated => Msg::Custom;
+        }
+        ThemeScope { style: Theme::LIGHT; content: slot! {
+            Label(Key(4)) { text: "亮色局部作用域"; }
+        }; }
+    }
+}}
+```
 :::
 
 ## 配置速查
 
 | 关键类型 | 用途 | 裁剪说明 |
 |---|---|---|
+| `PageTheme` / `PageControl` / `Control` / `LeafProps` | 稳定公开的主题继承、类型安全构建与属性接口（含 `apply_appearance`） | 不依赖 `liuli-widgets` 的第三方库亦可实现完全一致的主题化控件 |
 | `ThemePreset` / `SurfaceSpec` / `ResolvedSurface` | 风格预设与表面高度、材质合成规范 | 关闭 `surfaces`/`layers` 后自动退化成实色圆角框 |
 | `Material` / `EffectTier` / `ElevationLevel` | 控制实色、毛玻璃透视与阴影层级 | `liuli_themes` 还额外附带 MD1 / MD2 / MD3 / iOS / Fluent / Mono (`liuli_themes::mono` / `DesignSystem::Mono`) |
-| `ComponentParts` / `WidgetPart` / `WidgetClass` | 按部件或类别覆写轨道色、描边、圆角与自定义绘件（含 `WidgetClass::TEXT_INPUT` / `NAV_ITEM`、`with_text_input`） | 受 `MAX_PART_STYLES` 限制，未定制节点零开销；`Theme` 颜色通过 `Deref<Target = ColorScheme>` 与标量只读方法保持单源同步 |
-| `contrast_ratio_x10` / `Typography` / `font_min_line_height` / `Shape` / `InteractionStyle` | 对比度测量（`10..=210`）、字号最小行高推导（`Small12..=Display28`）、平滑超椭圆圆角（`with_smooth_corners`）、邻近照明半径（`with_proximity_radius`）与双影参数 | 与 Figma 设计令牌离线校检规则一致；`Theme::with_reduced_motion` 独立保护无障碍降动效 |
+| `ComponentParts` / `WidgetPart` / `WidgetClass` / `IconPainter` / `WidgetParts` / `PartMap` | 按部件或类别覆写轨道色、图标画法（`with_icon_painter`）、描边与零分配局部几何 | 受 `MAX_PART_STYLES` 限制，未定制节点零开销；`Theme` 颜色通过 `Deref<Target = ColorScheme>` 与标量只读方法保持单源同步 |
+| `contrast_ratio_x10` / `Typography` / `Theme::min_control_height_measured` / `row_height_measured` / `font_min_line_height` / `Shape` / `InteractionStyle` | 对比度测量（`10..=210`）、字体度量控件/行高计算、`Small12..=Display28` 基准、平滑超椭圆圆角（`with_smooth_corners`）、邻近照明半径与双影参数 | 与 Figma 设计令牌离线校检规则一致；`Theme::with_reduced_motion` 独立保护无障碍降动效 |

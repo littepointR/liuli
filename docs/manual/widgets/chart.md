@@ -31,32 +31,60 @@
 ## 接入示例
 
 :::tabs
-@tab 声明挂载
+@tab 页面 DSL
 ```rust
-ui.raw().custom(
-    Key(410),
-    NodeProps::new()
-        .size(Length::Fill(1), Length::Px(140))
-        .fg(theme.text)
-        .accent(theme.accent)
-        .font(theme.typography.caption),
-)?;
+page! { page ANALYTICS(Key(1)) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    Column {
+        gap: 6;
+        // 挂载带横向拖拽游标的自绘遥测图节点；font 决定坐标轴刻度的测量字号
+        Custom(Key(410)) {
+            size: (Fill, Px(140));
+            fg: theme.text;
+            accent: theme.accent;
+            font: theme.typography.caption;
+            input: InputSpec::SCRUB_X;
+            revision: model.chart_rev;
+        }
+    }
+}}
+
+// impl App 内接入游标缓存 TelemetryInteraction、增量数据源隔离与重绘：
+page! { interactions(m) {
+    sources(Key(410)) => Fields::Samples.source().mask() | Fields::Cursor.source().mask();
+    paint(Key(410), props, canvas) => {
+        let series = [ChartSeries { name: "T1", color: m.theme.accent, values: &m.samples }];
+        let axis = ChartAxisSpec::DEFAULT
+            .with_range(0, 100)
+            .with_x_labels(&["-30s", "现在"])
+            .with_unit("°C")
+            .with_caption_font(m.theme.typography.caption);
+        let band = ThresholdBand::new(m.theme.danger).with_upper(80).with_lower(15);
+        m.telemetry.paint_with_cursor(&series, axis, Some(band), m.cursor, props, canvas)
+    };
+}}
 ```
-@tab 事件响应
+@tab TelemetryInteraction 游标缓存
 ```rust
+// Model: telemetry: TelemetryInteraction::new()（绘时缓存绘图区与字高，避免 on_pointer 重复建表）
 fn on_pointer(m: &Model, k: Key, ev: PointerEvent) -> Option<Msg> {
-    if k == Key(410) && matches!(ev.phase, PointerPhase::Down | PointerPhase::Move) {
-        let axis = ChartAxisSpec::DEFAULT.with_range(0, 100).with_x_labels(&["-30s", "现在"]).with_unit("°C");
-        let line_height = m.fonts.small12().line_height();
-        let plot = telemetry_plot_rect(ev.size, &axis, 1, line_height);
-        if let Some(idx) = chart_index_from_x(plot, m.samples.len(), ev.local.x) {
-            return Some(Msg::Cursor(idx));
+    if k == Key(410) {
+        let mut cursor = m.telemetry;
+        if cursor.on_pointer(ev) {
+            return Some(Msg::SetCursor(cursor.sample_index()));
         }
     }
     None
 }
+
+// 若不缓存，也可手动用 telemetry_plot_rect + chart_index_from_x 反算：
+let axis = ChartAxisSpec::DEFAULT.with_range(0, 100).with_x_labels(&["-30s", "现在"]).with_unit("°C");
+let line_height = m.fonts.small12().line_height();
+let plot = telemetry_plot_rect(ev.size, &axis, 1, line_height);
+let idx = chart_index_from_x(plot, m.samples.len(), ev.local.x);
 ```
-@tab 绘制回调
+@tab 多家族图表绘制
 ```rust
 let series = [ChartSeries { name: "T1", color: theme.accent, values: &m.samples }];
 let axis = ChartAxisSpec::DEFAULT.with_range(0, 100).with_x_labels(&["-30s", "现在"]).with_unit("°C");
@@ -68,12 +96,33 @@ paint_area_chart(series[0], axis, props, canvas)?;
 paint_multi_line_chart(&series, 0, 100, props, canvas)?;
 paint_bar_chart(&series, 0, 100, props, canvas)?;
 paint_stacked_bar_chart(&series, 200, props, canvas)?;
-paint_horizontal_bar_chart(&items, 100, "%", props, canvas)?;
-paint_donut_chart(&slices, 56, "78%", props, canvas)?;
+paint_horizontal_bar_chart_with_font(&items, 100, "%", theme.typography.caption, props, canvas)?;
+paint_donut_chart_with_font(&slices, 56, "78%", theme.typography.caption, props, canvas)?;
 ```
 :::
 
+真实工程实例：[Widget Demo 遥测交互缓存](../../../apps/widget-demo/src/showcase/overview.rs) · [仪表盘采样图](../../../apps/settings/src/pages/dashboard.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **游标零重建缓存 (`TelemetryInteraction`)**：遥测图坐标系边界随标签单位与 `ChartAxisSpec::with_caption_font` 变化；通过 `TelemetryInteraction::paint` / `paint_with_cursor` 在绘制阶段同步记录实际绘图区与字体行高，`on_pointer(ev)` 可直接从 `ev.local.x` 映射最近采样下标并在触摸释放外不再重复构造坐标配置。
+- **输入角色与增量数据源**：开启触屏游标拖拽需在 `Custom` 上声明 `input: InputSpec::SCRUB_X;`（静态图表保留默认只读即可简化焦点环）；启用 `output-routing` 时配合 `interactions { sources(KEY) => ...; }` 精确限定触发该图表重绘的模型字段，并用 `revision` 通知画布内容已变更。
+- **多家族字体与单色策略**：`paint_horizontal_bar_chart_with_font` 与 `paint_donut_chart_with_font` 支持传入自定义说明字号（否则继承 `props.font` 或小字号）；单色模式下自动组合 `StrokeDash`、`SeriesMarker` 与 `FillPattern` 区分系列。
+
+### 页面 DSL 语法
+
+```rust
+Custom(Key(410)) {
+    size: (Fill, Px(140));
+    fg: theme.text; accent: theme.accent; font: theme.typography.caption;
+    input: InputSpec::SCRUB_X;
+    revision: model.chart_rev;
+}
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|

@@ -40,7 +40,7 @@ let mut eg = EgDisplaySink(my_eg_display);
 
 ### 开启双缓冲并发传输
 
-将两条八行条带缓冲交由协调器调度。外设发送当前缓冲时，处理器可以计算下一条带。带有数据缓存的板卡应按缓存行对齐缓冲区，并在发送前清理对应的缓存行。下例使用 32 字节对齐的 `AlignedBand`。
+将两条八行条带缓冲交由协调器调度。外设发送当前缓冲时，处理器可以计算下一条带。带有数据缓存的板卡应按缓存行对齐缓冲区（可选 `AlignedBand4`、`AlignedBand8`、`AlignedBand16`、`AlignedBand`（32 B）或 `AlignedBand64`），并在发送前清理对应的缓存行。下例使用 32 字节对齐的 `AlignedBand`。
 
 ```rust
 use liuli::render::dma::{AlignedBand, DmaCoordinator};

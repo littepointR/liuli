@@ -21,7 +21,7 @@
 | 专题入口 | 内容 |
 |---|---|
 | [交互式工程师文档门户](docs/site/index.html) | 33 组实时 WASM 控件与内核游乐场、7 种屏幕光学渲染与 `⌘K` 全文搜索 |
-| [工程师手册 (Markdown)](docs/manual/index.md) | 39 篇体系化手册：结构、控件图鉴、显示与 DMA 移植及排障速查 |
+| [工程师手册 (Markdown)](docs/manual/index.md) | 40 篇体系化手册：页面 DSL、核心架构、20 类控件图鉴（含专有属性与 DSL 语法）及硬件移植 |
 | [容量推导与按需裁剪](docs/capacity.md) | 动态组件的业务上限、独立控件包与产品构建 |
 | [框架契约与局部更新](docs/framework-contract.md) | 增量输出路由、字段所有权、原子提交与预算验收 |
 | [图层内存与块池](docs/layer-memory.md) | 离屏图层像素预算、固定块池与 2D 加速配置 |
@@ -65,7 +65,7 @@ python tools/build-docs.py --check
 ## 1.0.0 核心特性概览
 
 - **`.bss` 零拷贝静态存储与双树原子回滚**：预分配两棵保留树与单份命令列表（启用 `layers` 时为双缓冲命令列表；迁移后 2 节点极简探针 Flash **`98,744 B`**、`.bss` **`3,024 B`**、**`.data = 0 B`**，静态标签路由零绑定基准 **`85,932 B`** H743 / **`86,348 B`** U545 Flash、**`2,624 B`** `.bss`），建树溢出通过 `BuildError` 原子回滚保护现有界面与焦点。
-- **字段路由局部更新 (`output-routing`)**：通过 `output_sources!`、`output_pages!`、`OutputView` 与 `liuli_widgets::bind!` 声明输入字段依赖与互斥页槽位，仅重算受影响输出并在事务校验后原子发布；几何或命令结构变化时回退完整重建。
+- **声明式页面 DSL 与字段路由局部更新 (`output-routing`)**：通过 `page!` / `fixed_page!` / `interactions` 与 `output_sources!`、`output_pages!`、`liuli_widgets::bind!` 在编译期展开静态固定页表或受控动态构建器（无运行时解释器），仅重算受影响输出并在事务校验后原子发布；完整语法见 [页面 DSL 与数据绑定](docs/manual/features/page-dsl.md)。
 - **Pay-for-Use 编译期按需裁剪**：`--no-default-features` 下零额外成本（`liuli` 默认仅启用 `drivers`）；可独立按需选用 `output-routing`、`mono`、`layers`、`layer-pool`、`overlays`、`surfaces`、`part-painters`、`interactions`、`layout-plus`、`grid-tracks`、`responsive-grid`、`bitmap-pivot`、`scroll-coord`、`scroll-copy`、`sparse-repair`、`misc-fixed`、`mono-design-system`、`design-system`、`multitouch`、`complex-text`、`enhanced` 以及细粒度 `LIULI_*` 预算开关。
 - **完备的商业级控件与 `1bpp` 自适应降级**：涵盖标准基础交互、定点小数 `SpinBox` / PIN / IPv4 / Hex / `RangeSlider`、响应式滚筒/内联 `DatePicker` / `Calendar` / `TimePicker` / `WeekdayRepeat`、富文本与内置中文拼音/T9软键盘、遥测/面积/堆叠/水平条/环形/示波器/矩阵图表、千条 `virtual_list`、`Tabs`、`Menu`、HMI 网格/树/向导、`QrCode` 二维码与 `BottomSheet` 弹簧浮层，并针对单色 OLED/E-Ink 自动启用虚线/网纹/加粗与反色高对比方案。
 - **全能型显示/触摸与 ping-pong DMA**：支持同步 `DisplaySink`、流式字节适配器与编译期所有权安全的双缓冲 `DmaCoordinator`（`AlignedBand`、Cache 清洗、`TeGate` 撕裂门、`wire_order` 自动转端序），内置 `St7789`/`Ili9341`/`Ili9488`/`Gc9a01`/`Rm67162`/`Ssd1306`/`Sh1106`/`St7565`/`Ssd1680` 与 `Gt911`/`Ft3168`/`Cst816`/`Xpt2046` 解码器。

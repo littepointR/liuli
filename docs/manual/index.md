@@ -21,8 +21,9 @@
 
 :::bento
 @card 五分钟桌面跑通 | getting-started/desktop.md | 桌面预览 | 无需开发板，直接运行桌面模拟窗口、查看脏区重绘并执行像素回归
+@card 页面 DSL 与数据绑定 | features/page-dsl.md | 声明式语法 | 用嵌套页面、字段订阅、槽位与分组交互路由编写零解释器界面
 @card 裸机芯片点亮骨架 | getting-started/mcu.md | 硬件点亮 | 获取静态存储声明、同步刷屏接口与按需休眠事件循环最小工程结构
-@card 探索二十类控件图鉴 | widgets/index.md | 实屏沙盒 | 每类控件配备七种真实面板光学预览、编码器操纵台与可复制接入范例
+@card 探索二十类控件图鉴 | widgets/index.md | 实屏沙盒 | 每类控件配备七种真实面板光学预览、专有属性说明与可复制接入范例
 @card 按需裁剪与容量推演 | features/footprint.md | 预算控制 | 实时估算节点数与缓存上限，掌握只为你启用的特性付费的链接原则
 :::
 

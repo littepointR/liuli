@@ -61,6 +61,15 @@ ui.raw().decorate(
     K_PANEL,
     SurfaceStyle::FLAT.with_layer(Layer::OPAQUE.with_backdrop_radius(6)),
 )?;
+
+// 页面 DSL 等价声明（surface / layer / layer_transform / layout_motion）：
+page! { children(ui) {
+    Column(K_PANEL) {
+        size: (Px(120), Px(80));
+        surface: SurfaceStyle::FLAT.with_layer(Layer::OPAQUE.with_backdrop_radius(6));
+        layer: (opacity_0_to_15, turn_0_to_255);
+    }
+}}
 ```
 :::
 
@@ -69,6 +78,6 @@ ui.raw().decorate(
 | 类型与特性 | 用途说明 | 硬件与内存说明 |
 |---|---|---|
 | `Bitmap::from_asset` / `BitmapView::around_pivot` / `StoredBitmap` / `L565_*` | 只读区 L565 RLE + A4 透明通道位图与 `bitmap-pivot` 偏心轴心旋转 | 无整图内存拷贝，逐条带直接合成 |
-| `Compositor` / `Projection` / `animate_layer` / `set_layout_motion` | 0..255 Y 轴三维倾斜、离屏合成与透明渐变 | 需开启 `liuli/layers` 特性 |
+| `Compositor` / `Projection` / `animate_layer` / `animate_layer_transform` / `set_layout_motion` | 0..255 Y 轴三维倾斜、离屏合成与透明渐变（页面 DSL 中对应 `layer:` / `layer_transform:` / `layout_motion:`） | 需开启 `liuli/layers` 特性 |
 | `DrawAccel` / `present_with_accel` | 对接 STM32 DMA2D / 硬件混合加速接口 | 保持默认软件 `SoftAccel` 可零适配直接运行 |
-| `layer-pool` / `MemoryPlan` | 受控固定页内存池隔离离屏层缓冲 | `.data` 段依然严守 `0 B` |
+| `layer-pool` / `LayerCache::with_budget` / `MemoryPlan` | 受控固定页内存池隔离离屏层缓冲并可显式限定像素预算 | `.data` 段依然严守 `0 B` |

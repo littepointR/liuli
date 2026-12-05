@@ -51,6 +51,27 @@ python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features enhanc
 # 同步核算阴影、部件覆写与弹层等辅助表容量
 python tools/build-ui.py --app apps/widget-demo/Cargo.toml --app-features enhanced --plan-only --plan-aux --offline
 ```
+@tab 页面 DSL 并发规划
+```rust
+page! { page PLANNED(ROOT) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    Column {
+        // 1. match / variants 自动按“最大并发分支”而非总和计算峰值
+        match page variants([Page::Dash, Page::Detail(SAMPLE_ID)]) {
+            Page::Dash => { Label { text: "总览"; } }
+            Page::Detail(id) => { Button { text: "条目 {id}"; activated => Msg::Open(id); } }
+        }
+        // 2. if / else 纳入叠加并发上限；bounded 列表按样本与 MAX 推导容量
+        if confirm_open {
+            Dialog { keys: DLG_KEYS; spec: spec; }
+        }
+        for id in rows.iter().copied() bounded(8, |i| SAMPLES[i]) {
+            Label(Key(200 + id)) { text: "行 {id}"; }
+        }
+    }
+}}
+```
 :::
 
 ## 配置速查

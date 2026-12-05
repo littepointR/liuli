@@ -30,8 +30,42 @@
 
 ## 接入示例
 
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
 :::tabs
-@tab 声明挂载
+@tab 页面 DSL
+```rust
+page! { page PANEL(Key(1)) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    Column {
+        gap: 6;
+        // 1. 原生按钮：省略 input 时声明 long_pressed 会自动启用长按标志
+        Button(Key(10)) {
+            text: "应用设置";
+            icon: IconKind::Check;
+            variant: Primary;
+            activated => Msg::Apply;
+            long_pressed => Msg::SaveDefault;
+        }
+        // 2. 动态禁用态与字段插值
+        Button(Key(11)) {
+            text: "次数 {count}";
+            variant: Outline;
+            enabled: model.unlocked;
+            activated => Msg::Run;
+        }
+        // 3. 告警角标复合按钮（占用 [20, 21, 22]，点击事件目标为中间按键 Key(21)）
+        BadgeButton {
+            keys: [Key(20), Key(21), Key(22)];
+            label: TextRef::Static("告警");
+            badge_text: TextRef::Static("12");
+            badge_bg: theme.danger;
+        } => |ev| (ev.key == Key(21) && ev.kind == ActionKind::Activate).then_some(Msg::OpenAlarms);
+    }
+}}
+```
+@tab Rust 构建器
 ```rust
 let mut ui = ThemedUi::new(root, theme);
 ui.button(Key(10), TextRef::Static("应用设置"), IconKind::Check, ButtonVariant::Primary)?;
@@ -47,18 +81,7 @@ badge_button(
     theme,
 )?;
 ```
-@tab 事件响应
-```rust
-fn on_action(_m: &Model, ev: UiAction) -> Option<Msg> {
-    match (ev.key, ev.kind) {
-        (Key(10), ActionKind::Activate) => Some(Msg::Apply),
-        (Key(21), ActionKind::Activate) => Some(Msg::OpenAlarms),
-        (Key(10), ActionKind::LongPress) => Some(Msg::SaveDefault),
-        _ => None,
-    }
-}
-```
-@tab 局部定制
+@tab 局部定制与波纹
 ```rust
 let parts = ComponentParts::DEFAULT.with_button(
     WidgetPartStyle::new().with_pressed_bg(rgb8(210, 120, 40)),
@@ -78,7 +101,42 @@ ui.with_parts(parts, |u| {
 ```
 :::
 
+真实工程实例：[设备模板按钮](../../../templates/device-ui/src/lib.rs) · [设置页按钮](../../../apps/settings/src/pages/settings.rs) · [Widget Demo 控件页](../../../apps/widget-demo/src/showcase/controls.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **默认输入角色**：原生 `Button` 默认携带 `InputSpec::TRIGGER`（点击、键盘/旋钮确认均可激活）。未显式覆盖 `input:` 时，声明 `long_pressed`、`swiped_left`/`swiped_right` 或 `toggled` 会自动补齐相应手势标志；`enabled: false` 自动跳过焦点环并屏蔽按压。
+- **专有属性**：`variant`（`Surface`/`Primary`/`Secondary`/`Outline`/`Ghost`/`Danger`，切换变体或禁用态会刷新主题预设解析）、`checked`（切换/选中态外观）、`icon`（27 类 `IconKind`）、`text`（支持 `"{field}"` 局部订阅，不可声明 `changed(v)`）、`max_lines` / `wrap` / `ellipsis` / `fit_font` / `font` / `text_align`、`fg` / `palette`、`focus_ring: (color, style)`、`press_feedback`、`parts`（可注入 `WidgetPartStyle::with_icon_painter` 替换图标画法）。
+- **复合按钮键规划**：`badge_button` 必须提供 3 个互不冲突的 `keys: [容器键, 按钮键, 角标键]`，用户触发的 `ActionKind::Activate` 来自 `keys[1]`。
+
+### 页面 DSL 语法
+
+```rust
+// 原生 Button 完整属性
+Button(KEY) {
+    text: "确定";          // 或 "{field:>3}" 局部订阅 / TextRef 表达式
+    variant: Primary;      // 简写枚举，也支持 ButtonVariant::...
+    icon: IconKind::Check;
+    checked: is_selected;
+    enabled: can_click;
+    focusable: true;
+    clickable: true;
+    activated => Msg::Confirm;
+    long_pressed => Msg::Options;
+}
+
+// 命名参数复合组件（theme 省略时继承当前页面主题）
+BadgeButton {
+    keys: [K_ROW, K_BTN, K_BADGE];
+    label: TextRef::Static("告警");
+    badge_text: TextRef::Static("3");
+    badge_bg: theme.danger;
+} => |ev| (ev.key == K_BTN && ev.kind == ActionKind::Activate).then_some(Msg::Open);
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
@@ -86,5 +144,5 @@ ui.with_parts(parts, |u| {
 | `ThemedUi::button_enabled` | 受控启用或禁用按钮 | 禁用后自动跳过键盘与编码器焦点 |
 | `ThemedUi::elevated_button` | 带抬升表面与投影的按钮 | `(key, text, icon, ButtonVariant, Elevation)` |
 | `ThemedUi::button_props` | 挂载已设置主题或绑定的按钮 | `(key, props)` 返回 `Result<(), BuildError>` |
-| `badge_button` | 带计数角标的复合按钮 | 需传入 3 个互不冲突的连续 `Key` |
-| `ComponentParts::with_button` | 覆写按压底色、圆角与波纹 | 搭配 `WidgetPartStyle` 与 `with_ink_ripple` |
+| `badge_button` | 带计数角标的复合按钮 | 需传入 3 个互不冲突的连续 `Key`；支持 `BadgeButton { ... }` |
+| `ComponentParts::with_button` / `IconPainter` | 覆写按压底色、圆角、波纹或自定义图标画法 | 搭配 `WidgetPartStyle`（`with_icon_painter`）与 `with_ink_ripple` |

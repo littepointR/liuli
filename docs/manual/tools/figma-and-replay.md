@@ -55,13 +55,17 @@ python tools/liuli-figma.py diff --expected ref.png --actual sim.png --rgb565-qu
 从开发板串口抓包抽取确定性触摸与按键事件流，并在桌面仿真器与文档系统一键完成像素与接口防腐检查：
 
 ```powershell
-# 1. 从串口抓包抽取出确定性事件流
+# 1. 从串口抓包抽取出确定性事件流（亦可直接调用 host/sim 中的 liuli-trace CLI）
 python tools/export-touch-trace.py --log boards/waveshare-s3-amoled/traces/s3-long-press.serial.gz --out target/board.trace
+cargo run -p liuli-sim --bin liuli-trace -- --help
 
 # 2. 跑通桌面所有维度/多字号/实板轨迹的像素级回归
 python tools/check-ui.py --screenshots target/ui-shots
 ```
 :::
+
+> [!NOTE]
+> `liuli-trace 1` 脚本规范同时支持 `CoreTraceOp::Extension { name, args }` 扩展指令以承载特定板卡或组合扩展事件，详细见 [Trace 语法](../../replay-format.md)。
 
 ## 规范与文档校验
 

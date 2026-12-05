@@ -1,7 +1,7 @@
-# 弧形旋钮
+# Slider 圆弧轨道
 
 :::lead
-带九十度底部对称死区的两百七十度旋钮，全整数定点解算触控角度与编码器步进。
+同一个滑块可以沿直线或圆弧调节数值。圆弧默认从左下方顺时针扫过两百七十度，也可以扫满一圈。
 :::
 
 :::specs
@@ -14,7 +14,7 @@
 
 :::cards
 @item 死区保护弧轨 | 几何结构
-有效弧轨跨度两百七十度，正下方保留九十度对称隔离区。满值与零值不首尾相连，防止指尖滑过底端中心时发生剧烈跳变。
+默认轨道在正下方留出九十度死区。整环的首尾重合，拖过接缝时停在当前一端，抬手后可重新点选另一端。
 @item 1bpp 单色适配 | 清晰度降级
 彩屏以柔和底环衬托亮色值弧；单色 OLED 与墨水屏自动切换为一像素精准圆环轮廓与高对比实心亮弧段。
 :::
@@ -30,49 +30,65 @@
 
 ## 接入示例
 
+从 `liuli_widgets` 导入 `SliderTrack`。`Slider` 是原生节点；改变轨道不会改变键、绑定或事件。
+
 :::tabs
-@tab 声明挂载
+@tab 页面 DSL
 ```rust
-arc_knob(
-    ui.raw(),
-    Key(40),
-    72,          // 控件直径 (px)
-    0..=100,     // 合法闭区间
-    model.gain,  // 当前数值
-    5,           // 量化步长
-    TextRef::Static("GAIN"),
-    theme,
-)?;
-```
-@tab 事件响应
-```rust
-// 默认开启 widget-behaviors 时，arc_knob 自动解算触摸角度并派发 SetValue；
-// 关闭默认特性时可通过 on_pointer + arc_knob_from_pointer 手动换算。
-fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
-    match (ev.key, ev.kind) {
-        (Key(40), ActionKind::SetValue(v)) => Some(Msg::SetGain(v)),
-        (Key(40), ActionKind::Adjust(s))   => Some(Msg::SetGain(m.gain + s * 5)),
-        _ => None,
+page! { page KNOB(Key(1)) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    Column {
+        align: Center;
+        Slider(Key(40)) {
+            track: SliderTrack::ARC;
+            size: (Px(72), Px(72));
+            range: 0..=100;
+            value: gain;
+            step: 5;
+            text: "GAIN";
+            changed(v) => Msg::SetGain(v);
+        }
     }
-}
+}}
 ```
-@tab 绘制回调（关闭 widget-behaviors 时）
+@tab Rust 构建器
 ```rust
-// 默认 widget-behaviors 已自动绘制；仅关闭默认特性时在 paint_model 回调：
-fn paint_model(_m: &Model, key: Key, props: &StoredProps, canvas: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
-    if key == Key(40) {
-        return paint_arc_knob(props, canvas.state, canvas);
-    }
-    Ok(())
-}
+const RING: SliderTrack = SliderTrack::arc(-90, 360);
+let props = theme.slider(model.gain)
+    .range(0, 100, 5)
+    .size(Length::Px(72), Length::Px(72))
+    .text(TextRef::Static("GAIN"));
+ui.raw().leaf(Key(40), NodeKind::Slider, RING.apply(props))?;
 ```
 :::
 
+真实工程实例：[Widget Demo 旋钮](../../../apps/widget-demo/src/showcase/controls.rs) · [单色旋钮页面](../../../apps/mono-demo/src/pages.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- 右侧为 0°，正扫角顺时针。`SliderTrack::arc(start_deg, sweep_deg)` 支持 ±1° 到 ±360°。扫角不足一圈时，缺口内的触点取较近端点；圆心附近忽略角度抖动。
+- 默认的 `widget-behaviors` 提供圆弧绘制与触摸行为。`range`、`step` 和可选的末端值与直线滑块一致。
+
+### 页面 DSL 语法
+
+```rust
+const RING: SliderTrack = SliderTrack::arc(-90, 360);
+// page! 内：
+Slider(Key(40)) {
+    track: RING; size: (Px(72), Px(72));
+    range: 0..=100; step: 5; value: gain;
+    changed(v) => Msg::SetGain(v);
+}
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
-| `arc_knob` | 声明弧形旋钮自定义节点 | `(ui, key, diameter, range, value, step, label, theme)` |
-| `arc_knob_from_pointer` | 指针位置转量化数值 | `(ev, min, max, step)` -> 对齐步长的 `i16` |
-| `paint_arc_knob` | 绘制弧轨、刻度与中心读数 | 默认 `widget-behaviors` 自动绘制；关闭时需在 `App::paint_model` 中回调 |
+| `SliderTrack::LINEAR` / `SliderTrack::ARC` | 水平轨道 / 默认 270° 圆弧 | 省略 `track` 时使用原生水平滑块 |
+| `arc_slider_action` | 解算圆弧输入 | `(props, event)` → `Option<ActionKind>` |
+| `paint_arc_slider` | 绘制弧轨、手柄与中心文字 | 关闭默认行为时可从原生节点的 `paint_override` 调用 |
 | `radial::{RadialScale, DialFace}` | 自定义角刻度、主次刻度线与指针几何 | 适用于自绘仪表盘与旋转指针控件 |

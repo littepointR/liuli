@@ -30,41 +30,102 @@
 
 ## 接入示例
 
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
 :::tabs
-@tab 声明页签
+@tab 页面 DSL
 ```rust
 const PAGES: &[TabPage<TabId, MyModel>] = &[
     TabPage::new(TabId::Overview, Key(10), TextRef::Static("总览"), page_overview).with_icon(IconKind::Gauge),
     TabPage::new(TabId::Settings, Key(11), TextRef::Static("参数"), page_settings).with_icon(IconKind::Sliders),
 ];
 
-Tabs::new(PAGES, model.active_tab)?
-    .with_policy(TabsPolicy::CYCLIC_PANEL.with_activation(TabActivation::OnConfirm))
-    .view(ui.raw(), [Key(1), Key(2)], model, theme)?;
-// 亦提供快捷函数：tab_strip(...) / tabs(...) / Children::tab_panel(...)（或 liuli_widgets::components::tab_panel）
-```
-@tab 事件响应
-```rust
-fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
-    if let Ok(t) = Tabs::new(PAGES, m.active_tab) {
-        if let Some(id) = t.selection(ev) {
-            return Some(Msg::SelectTab(id));
+page! { page DASHBOARD(Key(1)) {
+    theme: Theme::DARK;
+    Column {
+        // 方式 A：原生 TabBar + Tab + TabPanel 声明页签结构与激活页
+        TabBar(Key(2)) {
+            tab_layout: TabLayout::Columns(2);
+            Tab(Key(10)) { text: "总览"; icon: IconKind::Gauge; checked: model.tab == TabId::Overview; activated => Msg::SelectTab(TabId::Overview); }
+            Tab(Key(11)) { text: "参数"; icon: IconKind::Sliders; checked: model.tab == TabId::Settings; activated => Msg::SelectTab(TabId::Settings); }
+        }
+        TabPanel(Key(3)) {
+            active_tab: match model.tab { TabId::Overview => Key(10), TabId::Settings => Key(11) };
+            match model.tab {
+                TabId::Overview => { include overview_fragment(model); }
+                TabId::Settings => { include settings_fragment(model); }
+            }
         }
     }
-    None
-}
+}}
+
+// impl App 内接入页面身份与跨页焦点/滚动恢复：
+page! { interactions(m) {
+    page_id() => m.tab as u8;
+    tab_key(k) => matches!(k, Key(10) | Key(11));
+    page_restore(id) => m.saved_restore[id as usize];
+    page_committed(id, focus, scroll_key, offset) => {
+        m.saved_restore[id as usize] = PageRestore { focus, scroll_key, offset };
+    };
+}}
 ```
-@tab 栈与状态回收
+@tab 组合 Tabs 与路由栈
 ```rust
+// 在页面 DSL 中挂载组合 Tabs（只构建当前活动页，容量规划自动取全部分支最大需求）：
+TabbedPages {
+    keys: [Key(1), Key(2)]; model: model;
+    tabs: &liuli_widgets::Tabs::new(PAGES, model.active_tab)?
+        .with_policy(TabsPolicy::CYCLIC_PANEL.with_activation(TabActivation::OnConfirm));
+} => |ev| {
+        liuli_widgets::Tabs::new(PAGES, model.active_tab).ok().and_then(|t| t.selection(ev)).map(Msg::SelectTab)
+    };
+
+// 或者单独挂载页签条（tabs / tab_strip）：
+TabStrip(Key(5)) {
+    items: &[(Key(10), TextRef::Static("总览")), (Key(11), TextRef::Static("参数"))];
+    selected: model.selected_key;
+    layout: TabLayout::Wrap { max_rows: 2 };
+}
+
+// Navigator 定长零堆页面路由栈（出栈可携带强类型结果）：
 let mut nav = Navigator::<Route, 8>::new(Route::Home);
 let _ = nav.push(Route::EditAlarm(12));
 let ret: Result<RouteReturn<Route, bool>, bool> = nav.pop_with(true);
-
 model.local_state.retain(|page, _k| page == cur_page_id);
+```
+@tab Rust 构建器
+```rust
+let tabs = Tabs::new(PAGES, model.active_tab)?
+    .with_policy(TabsPolicy::CYCLIC_PANEL.with_activation(TabActivation::OnConfirm));
+tabs.view(ui.raw(), [Key(1), Key(2)], model, theme)?;
+// 亦提供快捷函数：tab_strip(...) / tabs(...) / Children::tab_panel(...)（或 liuli_widgets::components::tab_panel）
 ```
 :::
 
+真实工程实例：[设置终端标签容器](../../../apps/settings/src/terminal.rs) · [Widget Demo 多级页签](../../../apps/widget-demo/src/pages.rs) · [Alarms Navigator 路由](../../../apps/alarms/src/lib.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **原生 `TabBar` / `Tab` / `TabPanel` 语义**：`TabBar` 默认使用 `FocusScope::GroupImmediateWrap`（整组页签在顺序焦点导航中作为单一停靠点，组内左右键切换）并接受 `tab_layout: TabLayout::{Scroll, Wrap { max_rows }, Columns(n)}`；`Tab` 默认 `InputSpec::TRIGGER` 并接受 `text`/`icon`/`checked`（通过 `ComponentParts::with_tab` + `IndicatorLayout`/`IndicatorShape`/`IndicatorMotion` 定制指示条）；`TabPanel` 通过 `active_tab: Key` 关联活动页签并承载跨页焦点/滚动记忆。
+- **`Tabs` 唯一性与懒建造**：`Tabs::new(PAGES, active)` 检查组内业务 ID 与控件 `Key` 唯一性，重复时原子返回 `BuildError::DuplicateKey`。`TabLayout::Columns(n)` 均分栏宽，`Wrap { max_rows }` 超出后自动退回单行横滚。
+- **零堆栈与页局部状态回收**：`Navigator<R, N>` 始终保留根页；`KeyedState<T, N>` 超容量返回 `StateCapacity`，在销毁或退栈后应及时调用 `retain` 清理条目。
+
+### 页面 DSL 语法
+
+```rust
+TabBar(K_BAR) {
+    tab_layout: TabLayout::Columns(3);
+    Tab(K_TAB1) { text: "总览"; checked: on; activated => Msg::Tab(0); }
+}
+TabPanel(K_PANEL) { active_tab: active_key; /* 当前内容页 */ }
+
+Tabs(K_TABS) { items: ITEMS; selected: sel; }
+TabStrip(K_TABS) { items: ITEMS; selected: sel; layout: TabLayout::Wrap { max_rows: 2 }; }
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|

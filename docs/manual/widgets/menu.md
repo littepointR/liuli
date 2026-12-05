@@ -31,7 +31,7 @@
 ## 接入示例
 
 :::tabs
-@tab 声明菜单
+@tab 页面 DSL
 ```rust
 const ITEMS: &[MenuItem<'static, AppAct>] = &[
     MenuItem::branch(1, "显示与亮度", SUB_DISP),
@@ -39,41 +39,90 @@ const ITEMS: &[MenuItem<'static, AppAct>] = &[
 ];
 const MENU: Menu<'static, AppAct, 16, 480, 28> = Menu::new(Key(100), ITEMS, "返回");
 
+page! { page MAIN_MENU(Key(1)) {
+    theme: Theme::DARK;
+    Column {
+        // 控件使用已声明菜单和当前导航状态
+        liuli_widgets::dsl::Menu { menu: MENU; state: &model.menu_state; } => |ev| {
+            MENU.contains_key(ev.key).then_some(Msg::MenuAction(ev))
+        };
+    }
+}}
+
+// impl App 内集成单双栏自适应排版、滚动同步、返回拦截与 menu-motion 翻页转场：
+page! { interactions(m) {
+    layout(cx) => MENU.resolve_layout(&mut m.menu_state, cx, m.theme);
+    layout_committed() => m.menu_state.layout_committed();
+    scroll(k, y) if MENU.owns_scroll_key(&m.menu_state, k) => Some(Msg::MenuScroll(k, y));
+    back(focus) if MENU.can_back(&m.menu_state, focus) => Some(Msg::MenuBack);
+    animate(MENU.key) => m.menu_state.animation_slot();
+}}
+```
+@tab 单色流式页 DSL
+```rust
+use liuli_widgets::flow::{FlowLayout, page};
+
+// 同一份结构声明兼顾彩屏保留树与 128×64 1bpp 单色直出缓冲：
+pub const PAGE: FlowLayout<6> = page! {
+    Column(Key(801)) {
+        Row(HEADER) {
+            Title(TITLE) {}
+            ProgressBar(GAUGE) {}
+        }
+        Menu(MENU) {}
+        Label(HELP) {}
+    }
+};
+
+// 启用 flow-motion 后可使用异速弹簧反白焦点、按压内缩、进度条弹簧与双页水平滑动：
+let mut mono_page: MonoPage<'static, 6, 3, 1> = MonoPage::new(&PAGE, style, SCREEN)
+    .with_rtl(is_rtl);
+mono_page.pressed(down, now);
+mono_page.draw(&mut frame, &values, MENU, now);
+// 触摸页边软键与菜单条目的统一布局命中：
+let hit = mono_page.on_pointer_with_softkeys(&mut mono_menu, ev, now);
+```
+@tab Rust 构建与事件
+```rust
 // presentation 支持 MenuPresentation::{Auto, SinglePane, SplitPane}
 ui.raw().show(MENU.component(&model.menu_state, theme))?;
-```
-@tab 事件响应
-```rust
+
 match MENU.handle(&mut model.menu_state, ev, theme, now) {
     MenuOutcome::Navigated => { /* 钻取子级或返回父级 */ }
     MenuOutcome::Action(act) => { /* 分发叶子业务操作 act */ }
     MenuOutcome::DepthLimit | MenuOutcome::Ignored => {}
 }
-// 也可直接使用 MENU.input / MENU.scroll / MENU.arrange
-// 在 App::layout_committed 中调用：model.menu_state.layout_committed();
-```
-@tab 单色流布局与动效
-```rust
-// 启用 flow-motion 后可使用异速弹簧反白焦点、按压内缩、进度条弹簧与双页水平滑动
-let style = MonoStyle {
-    title: MonoFont::new(bold_8x13()).unwrap(),
-    body: MonoFont::new(medium_6x10()).unwrap(),
-    inset: 2,
-    gap: 3,
-    row_height: 13,
-    meter_height: 6,
-    title_leading: 1,
-};
-let mut mono_page: MonoPage<'static, 6, 3, 1> = MonoPage::new(&PAGE, style, SCREEN);
-mono_page.pressed(down, now); // 按压内缩反馈
-mono_page.draw(&mut frame, &values, MENU, now); // 如需关闭可调用 mono_page.set_reduced_motion(true)
-
 // 彩屏保留树开启 menu-motion 翻页转场：
 model.menu_state.bind_animation(MENU.key, bind);
 ```
 :::
 
+真实工程实例：[共享流式菜单页 `flow::page!`](../../../apps/menu-demo/src/lib.rs) · [单色菜单与流式页](../../../apps/mono-demo/src/pages.rs) · [U545 OLED 板级单键驱动](../../../boards/nucleo-u545re-q/src/animated.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **键空间步距与常量容量泛型**：`Menu<'a, A, ITEMS, HEIGHT, MIN_ROW>` 的泛型参数分别约束单层最大条目数 `ITEMS`、规划参考高度 `HEIGHT`（默认覆盖 `u16::MAX`）和最小行高 `MIN_ROW`（默认 `16 px`）。每个条目 `id: u16` 在整棵树内须全局唯一且按 `key + (id + 1) * 8` 预留 `8` 个连续 `Key`，勿与场景中其他控件重叠。运行期动态加载菜单时，需用 `with_text_budget::<BYTES, _>(...)` 显式声明窗口文本字节预算。
+- **自适应单双栏切换**：当宽度高于 `pane_width` 且 `MenuPresentation` 为 `Auto` 或 `SplitPane` 时自动展开左右双栏；须在 `interactions` 中配置 `layout(cx)`、`layout_committed()` 与 `scroll(k, y)` 以同步宽度变更与可见锚点滚动偏移。
+- **流式同构 DSL (`flow::page!`)**：支持 `Column`、`Row`、`Title`、`ProgressBar`、`Menu`、`Label` 六类节点，编译期校验父子拓扑与键唯一性；彩屏端调用 `PAGE.mount` 接入保留树，`1bpp` 端由 `MonoPage` 与 `MenuPainter`（支持 `with_rtl` / `with_inset`）按实际排版矩形直出像素并支持 `on_pointer_with_softkeys`。
+
+### 页面 DSL 语法
+
+```rust
+// 保留树页面引用菜单组件：
+liuli_widgets::dsl::Menu { menu: MENU; state: &m.menu_state; } => decoder;
+
+// 同构流式页定义（liuli_widgets::flow::page!）：
+pub const PAGE: FlowLayout<5> = liuli_widgets::flow::page! {
+    Column(Key(801)) {
+        Row(HEADER) { Title(TITLE) {} ProgressBar(GAUGE) {} }
+        Menu(MENU) {}
+    }
+};
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|

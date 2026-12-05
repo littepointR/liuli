@@ -114,6 +114,14 @@ RUST_TYPES = {
     "Navigator", "Tabs", "TabPage", "TabLayout", "Menu", "MenuState", "BottomSheet",
     "NavigationDrawer", "OverlayPresence", "PageTransition", "TransitionKind",
     "InputSpec", "InputProfile", "SingleButton", "SingleButtonConfig", "RotaryDetent",
+    "FixedPage", "PageNode", "PageTheme", "PageControl", "OutputView", "OutputValues",
+    "Output", "LeafUpdate", "Palette", "Fragment", "WidgetParts", "PartMap",
+    "SampleRing", "TelemetryInteraction", "RichTextInteraction", "RichTextLinkPress",
+    "VirtualListState", "SwipeBack", "SelectableTable", "DateField", "DateFieldLabels",
+    "CalendarLabels", "CalendarParts", "CalendarTitleOrder", "DateOrder",
+    "SoftKeyboardParts", "SoftKeyLabels", "WizardStepParts", "MenuPainter",
+    "MonoPage", "MonoStyle", "FlowLayout", "FlowValues", "GridTemplate", "GridTrack",
+    "GridCell", "GridBreakpoint", "IconPainter", "InitCommand",
 }
 
 

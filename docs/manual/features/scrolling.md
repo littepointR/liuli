@@ -32,6 +32,8 @@
 
 ## 典型用法
 
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
 :::tabs
 @tab 折叠页头与越界光晕
 ```rust
@@ -61,6 +63,32 @@ variable_virtual_list(
     |list, idx, row_h| build_row(list, idx, row_h),
 )?;
 ```
+@tab 页面 DSL 与自适应虚化列表
+```rust
+page! { page LIST_PAGE(Key(1)) {
+    theme: Theme::DARK;
+    Column {
+        // 搭配 VirtualListState::sync_layout 自动填充父容器视口，无需硬编码像素高
+        VirtualListFill {
+            keys: [Key(10), Key(11), Key(12)];
+            count: model.row_count;
+            row_height: core::num::NonZeroU16::new(36).unwrap();
+            state: &model.list;
+            policy: ScrollPolicy::FREE;
+            row: slot! { |idx| from |k: Key| k.0.checked_sub(1000).filter(|i| *i < model.row_count);
+                Button(Key(1000 + idx)) { height: Px(36); text: "条目 #{idx}"; activated => Msg::Open(idx); }
+            };
+        }
+    }
+}}
+
+page! { interactions(m) {
+    layout(cx) => m.list.sync_layout(cx, Key(10));
+    scroll(Key(10), y) => Some(Msg::Scroll(y));
+    pre_scroll(k, delta, p, now) => m.header.on_pre_scroll(delta, m.list.offset);
+    overscroll(k, unconsumed, at_end, p, now) => m.glow.on_overscroll(unconsumed, at_end, p, now);
+}}
+```
 :::
 
 ## 配置速查
@@ -68,6 +96,6 @@ variable_virtual_list(
 | 类型 / 开关 | 用途 | 关键边界 |
 |---|---|---|
 | `ScrollPolicy::FREE` / `ScrollPolicy::DIRECT` | 惯性滑行与直接拖拽 / 磁吸停靠 | 在 `ui.scroll_y` 内部直属子项垂直方向**禁用** `Length::Fill(1)` |
-| `NESTED_SCROLL` / `CollapsingHeader` | 折叠页头、下拉刷新与边界光晕协同 | 需配合 `on_pre_scroll` 与 `on_overscroll` 使用 |
-| `PullToRefresh` / `OverscrollGlow` / `HeightCache` | 下拉加载状态、光晕脉冲与不等高缓存 | `InvalidScrollFill` 检查防止布局无限拉伸 |
+| `NESTED_SCROLL` / `CollapsingHeader` | 折叠页头、下拉刷新与边界光晕协同 | 需配合 `on_pre_scroll` 与 `on_overscroll`（或在 `interactions` 声明同名钩子自动开启） |
+| `PullToRefresh` (`for_theme`) / `OverscrollGlow` / `HeightCache` / `VirtualListState` | 主题度量自适应下拉刷新、光晕、不等高缓存与视口同步 | `PullToRefresh::for_theme` 根据主题密度与字体缩放拉动阈值；`InvalidScrollFill` 检查防止布局无限拉伸 |
 | `ScrollHistory` / `ScrollCopyCost` | 控制 `scroll-copy` 硬件搬移策略 | 未配双显存的系统保持默认直接重绘即可 |

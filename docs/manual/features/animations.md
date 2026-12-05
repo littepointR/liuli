@@ -54,6 +54,32 @@ impl App for ScopeApp {
     fn animation_paints_only(key: Key) -> bool { key == K_WAVE }
 }
 ```
+@tab 页面 DSL 动效绑定
+```rust
+page! { page MOTION_PAGE(Key(1)) {
+    theme: Theme::DARK;
+    Column {
+        Custom(K_WAVE) { size: (Fill, Px(80)); }
+        Button(K_BTN) {
+            text: "弹性按键";
+            state_motion: StateMotion::new(MotionState::Pressed, 180, Easing::EaseOutCubic);
+            activated => Msg::Ping;
+        }
+        Custom(K_CARD) {
+            size: (Fill, Px(64));
+            layout_motion: LayoutMotion::DEFAULT;
+        }
+    }
+}}
+
+page! { interactions(m) {
+    animate(K_WAVE) => &mut m.wave_anim;
+    animate_with(|bind| m.sheet.bind_animations(bind));
+    paint_only(K_WAVE) => true;
+    deadline(now) => m.next_tick(now);
+    timer(now) => m.on_sample_tick(now);
+}}
+```
 :::
 
 ## 配置速查

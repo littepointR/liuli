@@ -30,8 +30,45 @@
 
 ## 接入示例
 
+`Slider` 默认沿横轴取值。设置 `track: SliderTrack::ARC;` 即切换为[圆弧轨道](arc-knob.md)，仍使用相同的 `range`、`step`、`value` 和 `changed(v)`。
+
+页面示例使用 `use liuli_widgets::dsl::*;` 导入控件名。
+
 :::tabs
-@tab 模型与消息
+@tab 页面 DSL
+```rust
+page! { page SLIDERS(Key(1)) {
+    inputs: Fields;
+    theme: Theme::DARK;
+    Column {
+        gap: 8;
+        // 1. 原生 Slider + 内联字段订阅与变化事件
+        Slider(Key(10)) {
+            range: 0..=100; step: 5; value: volume;
+            changed(v) => Msg::Volume(v);
+            adjusted(d) => Msg::Volume((volume + d * 5).clamp(0, 100));
+        }
+        // 2. 物理刻度尺、手势冒泡读数、双向区间及色温条
+        TickedSlider(Key(13)) {
+            range: 0..=100; value: model.volume; step: 10; ticks: 6;
+            changed(v) => Msg::Volume(v);
+        }
+        SliderReadout(Key(14)) {
+            range: 0..=100; step: 1;
+            reading: liuli_widgets::bind!(values, Fields::Volume, "{}%");
+            fonts: model.measurer();
+        }
+        RangeSlider(Key(11)) {
+            state: *model.temp_band.state(); width: Fill;
+            output: &RANGE_OUT;
+        }
+        ColorTempSlider(Key(12)) {
+            kelvin: model.kelvin; min_k: 2700; max_k: 6500;
+        }
+    }
+}}
+```
+@tab 模型与局部更新
 ```rust
 struct Model {
     volume: i16,
@@ -39,57 +76,29 @@ struct Model {
     temp_band: Control<RangeSliderState>,
 }
 
-fn initial_model() -> Model {
-    Model {
-        volume: 50,
-        kelvin: 4500,
-        temp_band: Control::new(Key(11), RangeSliderState::new(20, 80, 0, 100, 10)),
+output_sources! {
+    struct Fields for Model {
+        Volume: i16 => volume,
+        Band: [RangeSliderState] => temp_band @ |c| c.state().revision(),
     }
 }
-
-enum Msg {
-    Volume(i16),
-    Kelvin(i16),
-    Band(InputDispatch<'static>),
-}
+const RANGE_OUT: Output = output!(
+    widget(NodeKind::Custom),
+    [ref x = Fields::Band.source()],
+    LeafUpdate::new().revision(x.state().revision()).segment(Some(x.state().active_segment()))
+);
 ```
-@tab 声明挂载
+@tab Rust 构建器与绘制
 ```rust
 let mut ui = ThemedUi::new(root, theme);
 ui.slider_range(Key(10), 0, 100, 5, model.volume)?;
 ui.ticked_slider(Key(13), 0..=100, model.volume, 10, 6)?;
-// 拖动时附带手柄锚定读数气泡（开启 output-routing 时也可传入 bind!(values, field, "{}%")）：
 slider_readout(ui.raw(), Key(14), 0..=100, 1, (model.volume, TextRef::Static("50%")), fonts)?;
 model.temp_band.mount(ui.raw(), Length::Fill(1), theme)?;
 color_temp_slider(ui.raw(), Key(12), model.kelvin, 2700, 6500, theme)?;
-```
-@tab 事件响应
-```rust
-fn on_action(m: &Model, ev: UiAction) -> Option<Msg> {
-    match (ev.key, ev.kind) {
-        (Key(10) | Key(13), ActionKind::SetValue(v)) => Some(Msg::Volume(v)),
-        (Key(12), ActionKind::SetValue(k)) => Some(Msg::Kelvin(k)),
-        _ if m.temp_band.contains_key(ev.key) => Some(Msg::Band(InputDispatch::action(ev))),
-        _ => None,
-    }
-}
 
-fn on_pointer(m: &Model, key: Key, ev: PointerEvent) -> Option<Msg> {
-    m.temp_band.contains_key(key).then_some(Msg::Band(InputDispatch::pointer(key, ev)))
-}
-
-fn update(m: &mut Model, msg: Msg, _: InstantMs) -> Change {
-    match msg {
-        Msg::Band(input) => return input.control(&mut m.temp_band).finish(),
-        Msg::Volume(v) => m.volume = v,
-        Msg::Kelvin(k) => m.kelvin = k,
-    }
-    Change::View
-}
-```
-@tab 绘制回调
-```rust
-// ui.ticked_slider 在默认 widget-behaviors 下已自完备绘制；此处仅绘制自定义 RangeSlider 节点
+// ui.ticked_slider 与 color_temp_slider 在默认 widget-behaviors 下自完备绘制；
+// RangeSlider 节点通过 interactions 或 paint_model 分发：
 fn paint_model(m: &Model, key: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -> Result<(), BuildError> {
     PaintDispatch::new(key, p, c).control(&m.temp_band)?;
     Ok(())
@@ -97,7 +106,28 @@ fn paint_model(m: &Model, key: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -
 ```
 :::
 
+真实工程实例：[设备模板滑块](../../../templates/device-ui/src/lib.rs) · [LVGL Profile 浮动读数](../../../apps/lvgl-widgets/src/pages.rs) · [Widget Demo 区间滑块](../../../apps/widget-demo/src/showcase/inputs.rs)
+
 ## 接口速查
+
+### 特殊属性与语义约束
+
+- **原生 `Slider` 边界与交互**：默认 `focusable: true`、`range: 0..=100`、`step: 1` 及水平锁轴手势（`PointerCaptureMode::LinearX` / `InputSpec::LINEAR_X`）。若 `min > max` 或 `step <= 0` 在建树或运行期报错 `BuildError::InvalidRange`；模型下发 `value:` 时自动夹紧至区间且不触发 `changed(v)`，仅用户调节派发 `SetValue(v)` / `Adjust(d)`。通过 `ComponentParts::with_slider` 可定制轨道及游标半径/配色。
+- **`slider_readout` 联动契约**：由 `#[page_widget(ThemedUi)]` 发布并受 `widget-behaviors` 门控，同一个 `reading` 参数（字面元组 `(value, text)` 或 `bind!(values, field, fmt)`）同时驱动滑块位置与手柄上方浮动读数气泡，须传入 `fonts: &dyn TextMeasurer` 以测算气泡宽高。
+- **双端区间与色温条**：`RangeSliderState` 强制维持 `low <= high`（`active_segment()` 返回当前 `0`/`1` 活动游标，`with_rtl(bool)` 支持右向左翻转，`RangeSliderParts` 提供轨道与双游标共享几何）；`color_temp_slider` 将 `[min_k, max_k]` 映射为开尔文色温过渡（`paint_color_temp_slider_with_caption` 支持自定义读数字号）。
+
+### 页面 DSL 语法
+
+```rust
+Slider(KEY) { range: 0..=100; step: 5; value: volume; changed(v) => Msg::Volume(v); }
+TickedSlider(K) { range: 0..=100; value: v; step: 10; ticks: 5; }
+SliderReadout(K) { range: 0..=100; step: 1; reading: r; fonts: f; }
+NumberEditor(K) { range: 0..=100; value: v; step: 1; }
+RangeSlider(K) { state: range_state; width: Fill; }
+ColorTempSlider(K) { kelvin: k; min_k: 2700; max_k: 6500; }
+```
+
+### 接口与状态速查
 
 | 接口或类型 | 职责 | 参数与约束 |
 |---|---|---|
@@ -105,6 +135,6 @@ fn paint_model(m: &Model, key: Key, p: &StoredProps, c: &mut WidgetCanvas<'_>) -
 | `slider_readout` / `WidgetValue` / `Binding` / `bind!` | 带浮动读数气泡的滑块与字段绑定契约 | 传入 `(value, text)` 字面元组或 `bind!(values, field, fmt)` |
 | `number_editor` / `numeric_control` | 数值微调框及加减步进组合控件 | 接受 `impl WidgetValue<i16>`，支持 `output-routing` 局部更新 |
 | `ticked_slider` / `paint_ticked_slider` | 内置等分刻度的滑块 | 自完备行为自动叠画刻度，`paint_ticked_slider` 也可在自定义覆盖中复用 |
-| `RangeSliderState` / `range_slider` | 双游标区间滑块与状态 | `active_thumb` 为 0 时编辑低端，为 1 时编辑高端，`paint_range_slider` 绘图 |
+| `RangeSliderState` / `RangeSliderParts` / `range_slider` | 双游标区间滑块、部件几何与状态 | `active_thumb` 为 `0`/`1`，`paint_range_slider` 绘图，支持 `with_rtl` |
 | `color_temp_slider` / `paint_color_temp_slider` / `paint_color_temp_slider_with_caption` | 开尔文色温调节条 | 例如传入 `2700..=6500` 区间；`_with_caption` 可指定读数字号 |
 | `ActionKind::SetValue` / `Adjust` | 滑块绝对赋值与步进动作 | 横向拖拽与编码器增量共用一套协议 |

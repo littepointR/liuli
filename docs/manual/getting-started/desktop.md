@@ -81,8 +81,67 @@ liuli_web::export_app!(create);
 
 ### 编写应用视图与状态循环
 
-每个应用只需定义状态与消息类型，并实现状态更新、声明视图和动作响应。值未变化时返回未改变标记可跳过无意义重绘，触屏滑块与编码器增量共用同一响应入口：
+每个应用只需定义状态与消息类型，并实现状态更新、声明视图和动作响应。值未变化时返回未改变标记可跳过无意义重绘，触屏滑块与编码器增量共用同一响应入口；完整语法见 [页面 DSL 与数据绑定](../features/page-dsl.md)：
 
+:::tabs
+@tab 页面 DSL (推荐)
+```rust
+use liuli::prelude::*;
+use liuli_widgets::Theme;
+
+#[derive(Default)]
+pub struct MyModel { pub brightness: i16, pub light: bool }
+
+#[derive(Copy, Clone)]
+pub enum MyMsg { Set(i16), Theme }
+
+output_sources! {
+    struct Input for MyModel {
+        Brightness: i16 => brightness,
+        Light: bool => light,
+    }
+}
+
+const K_ROOT: Key = Key(1);
+const K_THEME: Key = Key(2);
+const K_READOUT: Key = Key(4);
+const K_SLIDER: Key = Key(10);
+
+page! {
+    page CONTROLS(K_ROOT) {
+        inputs: Input;
+        theme: if light { Theme::LIGHT } else { Theme::DARK };
+
+        Column {
+            width: Fill; height: Fill; align: Center;
+            Button(K_THEME) {
+                text: "切换主题"; variant: Primary;
+                activated => MyMsg::Theme;
+            }
+            Label(K_READOUT) { text: "{brightness:>3}%"; max_lines: 1; }
+            Slider(K_SLIDER) {
+                range: 0..=100; value: brightness;
+                changed(v) => MyMsg::Set(v);
+            }
+        }
+    }
+}
+
+pub struct MyApp;
+impl App for MyApp {
+    type Model = MyModel;
+    type Msg = MyMsg;
+    CONTROLS!();
+
+    fn update(m: &mut Self::Model, msg: Self::Msg, _: InstantMs) -> Change {
+        match msg {
+            MyMsg::Theme => Input::Light.set(m, !m.light),
+            MyMsg::Set(v) => Input::Brightness.set(m, v.clamp(0, 100)),
+        }
+    }
+}
+```
+@tab Rust 构建器
 ```rust
 use liuli::prelude::*;
 use liuli_widgets::{ButtonVariant, Theme, ThemedUi};
@@ -142,6 +201,7 @@ impl App for MyApp {
     }
 }
 ```
+:::
 
 ### 运行无头回归测试
 

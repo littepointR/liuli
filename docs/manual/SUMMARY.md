@@ -12,6 +12,7 @@
 ## 核心特性
 
 - [帧事务与回滚](features/transactions.md)
+- [页面 DSL 与数据绑定](features/page-dsl.md)
 - [多屏自适应布局](features/layout.md)
 - [滚动与嵌套联动](features/scrolling.md)
 - [输入、焦点与旋钮](features/indev-and-focus.md)
@@ -31,7 +32,7 @@
 - [Button 按钮](widgets/button.md)
 - [Switch & Check 选择](widgets/switch-checkbox.md)
 - [Slider & Range 滑块](widgets/slider.md)
-- [ArcKnob 弧形旋钮](widgets/arc-knob.md)
+- [Slider 圆弧轨道](widgets/arc-knob.md)
 - [Dropdown & Roller](widgets/dropdown-roller.md)
 
 ### 数值、日期与文本
