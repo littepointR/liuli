@@ -2651,11 +2651,45 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let version = self.scene_version;
         let pending = self.view_pending;
         let tree = self.storage.active_tree();
+        let previous_focus = Self::paint_focus_info_for(tree, &tx.focus, &tx.pointer);
+        let current_focus =
+            Self::paint_focus_info_for(tree, &self.storage.focus, self.storage.pointer_state());
         #[cfg(all(feature = "output-routing", liuli_output_widget))]
         let pressed = if dirty {
             tx.pressed_mask.changed(Self::pressed_mask(tree))
         } else {
             NodeMask::ZERO
+        };
+        #[cfg(all(
+            feature = "interactions",
+            feature = "output-routing",
+            liuli_output_widget
+        ))]
+        let (previous_focus, pressed) = {
+            let mut affected = pressed;
+            // Only the old and new owner can paint a press origin. Require both
+            // to pass the same routed repaint checks as a changed pressed bit.
+            if previous_focus.press_origin_slot != current_focus.press_origin_slot
+                || previous_focus.press_origin_local != current_focus.press_origin_local
+            {
+                for slot in [
+                    previous_focus.press_origin_slot,
+                    current_focus.press_origin_slot,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    affected.set(usize::from(slot));
+                }
+            }
+            (
+                PaintFocusInfo {
+                    press_origin_slot: current_focus.press_origin_slot,
+                    press_origin_local: current_focus.press_origin_local,
+                    ..previous_focus
+                },
+                affected,
+            )
         };
         #[cfg(all(feature = "output-routing", liuli_output_widget))]
         let press_eligible = !pressed.any() || tree.effects.is_empty();
@@ -2663,12 +2697,7 @@ impl<'s, 'f, A: App, F: FontProvider + TextMeasurer> Engine<'s, 'f, A, F> {
         let press_eligible = !dirty || tx.pressed_mask == Self::pressed_mask(tree);
         let commit = if self.property_layout.is_some()
             && tx.scroll_log.entries().0.is_empty()
-            && Self::paint_focus_info_for(tree, &tx.focus, &tx.pointer)
-                == Self::paint_focus_info_for(
-                    tree,
-                    &self.storage.focus,
-                    self.storage.pointer_state(),
-                )
+            && previous_focus == current_focus
             && press_eligible
             && self.try_property_view(
                 now,
